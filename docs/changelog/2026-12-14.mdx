@@ -41,6 +41,8 @@ NemoClaw v0.0.148 improves OpenClaw and Hermes backup and upgrade recovery, fixe
   Related change: [PR #15220](https://github.com/NVIDIA/NemoClaw/pull/15220).
 - OpenClaw sandboxes onboarded on WSL2 export cleanly with `nemoclaw config export` without failing dashboard-bind drift or startup-profile checks.
   Related change: [PR #15183](https://github.com/NVIDIA/NemoClaw/pull/15183).
+- `nemoclaw config export` writes the managed gateway as `target: { docker: { port } }` instead of the retired `runtime` and managed `endpoint` fields so exported files pass `nemoclaw plan` in v1 without manual edits.
+  Related change: [PR #14750](https://github.com/NVIDIA/NemoClaw/pull/14750).
 - `nemoclaw <sandbox> doctor` prints a `Muse tool disclosure` warning when a registered OpenClaw sandbox uses a managed Muse/vLLM profile with recorded `direct` tool disclosure and suggests rebuilding with `--tool-disclosure progressive`.
   `doctor --fix` does not apply that rebuild automatically.
   Related change: [PR #15138](https://github.com/NVIDIA/NemoClaw/pull/15138).
