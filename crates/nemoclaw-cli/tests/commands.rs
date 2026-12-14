@@ -281,16 +281,16 @@ fn guard_bundle(directory: &std::path::Path) {
     .unwrap();
 }
 
-/// Without a deployment in the state directory, handover fails with exit
-/// status 1, says what to do first, and writes no project.
+/// Without a deployment in the state directory, exporting it as HCL fails
+/// with exit status 1, says what to do first, and writes no project.
 #[test]
-fn handover_without_a_deployment_refuses_and_writes_no_project() {
+fn exporting_hcl_without_a_deployment_refuses_and_writes_no_project() {
     let directory = tempfile::tempdir().unwrap();
     let bundle = directory.path().join("bundle");
     guard_bundle(&bundle);
     let project = directory.path().join("project");
     let output = crate::nemoclaw()
-        .args(["handover", "--progress", "off", "--output"])
+        .args(["export", "--format", "hcl", "--progress", "off", "--output"])
         .arg(&project)
         .arg("--bundle")
         .arg(&bundle)

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    args::{Cli, Command, OutputFormat},
+    args::{Cli, Command, ExportFormat, OutputFormat},
     dispatch::CommandResult,
     style::{Palette, Tone},
 };
@@ -41,7 +41,10 @@ impl RenderContext {
             Command::Apply { file, .. } => ("Apply", Some(file.clone())),
             Command::Destroy { .. } => ("Destroy", None),
             Command::Compile { file, .. } => ("Compile", Some(file.clone())),
-            Command::Handover { .. } => ("Handover", None),
+            Command::Export {
+                format: ExportFormat::Hcl,
+                ..
+            } => ("Handover", None),
             Command::Export { .. } => ("Export", None),
             Command::Onboard { file, .. } => ("Onboard", file.clone()),
             Command::OpenShell { .. } => ("OpenShell", None),

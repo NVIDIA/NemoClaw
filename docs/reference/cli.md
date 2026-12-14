@@ -22,7 +22,7 @@ Each command takes the following input and has the following result:
 | `nemoclaw apply FILE` | YAML path or `-` for stdin | Text result. Computes a checked plan and applies it. |
 | `nemoclaw export` | Retained state, without YAML | Observed YAML after configuration and ownership checks. |
 | `nemoclaw compile FILE --output DIR` | YAML path or `-` for stdin | A new OpenTofu project in HCL, written once to `DIR`, which must be new or empty. Reads no state and no target. |
-| `nemoclaw handover --output DIR` | Retained state, without YAML | The deployment's OpenTofu project in HCL, written once to `DIR`, which must be new or empty, with a copy of the deployment's OpenTofu state. Every command then refuses the state directory. |
+| `nemoclaw export --format hcl --output DIR` | Retained state, without YAML | The deployment's OpenTofu project in HCL, written once to `DIR`, which must be new or empty, with a copy of the deployment's OpenTofu state. Every command then refuses the state directory. |
 | `nemoclaw destroy` | Retained state, without YAML | Text result. Removes owned workloads under the retention rules. |
 | `nemoclaw openshell [--] ARGS` (alias `osh`) | Retained state and any referenced TLS files | Runs the bundle's pinned OpenShell CLI against the saved gateway and workspace. Supports gateways with no authentication, mTLS, or OIDC. |
 
@@ -139,7 +139,8 @@ Loopback service ports must be free across deployments on that engine.
 
 ### Handing a Deployment Over to HCL
 
-`nemoclaw handover --output DIR` hands an existing deployment over, once, to an OpenTofu project that your team owns.
+`nemoclaw export --format hcl --output DIR` hands an existing deployment over, once, to an OpenTofu project that your team owns.
+Unlike the YAML export, it ends NemoClaw's management of the deployment.
 It writes the project as `compile` does, from the deployment's saved configuration and ownership generations, and copies the deployment's OpenTofu state to `DIR/terraform.tfstate` under the same resource addresses, so OpenTofu manages the running resources instead of creating new ones.
 `DIR` must be new or empty.
 

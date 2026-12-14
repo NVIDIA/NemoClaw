@@ -11,6 +11,13 @@ pub(crate) enum OutputFormat {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ExportFormat {
+    #[default]
+    Yaml,
+    Hcl,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum ProgressMode {
     #[default]
     Auto,
@@ -103,18 +110,16 @@ pub(crate) enum Command {
         #[arg(long)]
         docker_desktop: bool,
     },
-    /// Hand the deployment over, once, to a new OpenTofu project in HCL with its OpenTofu state.
-    #[command(after_help = "Examples:\n  nemoclaw handover --output spark-tofu")]
-    Handover {
-        /// New or empty directory for the project and the deployment's OpenTofu state.
-        #[arg(short, long, value_name = "DIR")]
-        output: PathBuf,
-    },
-    /// Export observed configuration without secret values.
-    #[command(after_help = "Examples:\n  nemoclaw export --output spark.yaml\n  nemoclaw export")]
+    /// Export observed configuration without secret values, or hand the deployment over to an OpenTofu project in HCL.
+    #[command(
+        after_help = "Examples:\n  nemoclaw export --output spark.yaml\n  nemoclaw export\n  nemoclaw export --format hcl --output spark-tofu"
+    )]
     Export {
-        /// Write YAML to this file instead of standard output.
-        #[arg(short, long, value_name = "FILE")]
+        /// yaml, or hcl to hand the deployment over, once, to a new OpenTofu project with its OpenTofu state.
+        #[arg(long, value_enum, default_value = "yaml", value_name = "FORMAT")]
+        format: ExportFormat,
+        /// Write YAML to this file instead of standard output; with --format hcl, the new or empty directory for the project.
+        #[arg(short, long, value_name = "PATH", required_if_eq("format", "hcl"))]
         output: Option<PathBuf>,
     },
     /// Remove owned workloads while retaining persistent data.
@@ -132,7 +137,6 @@ impl Command {
                 *output
             }
             Self::Compile { .. }
-            | Self::Handover { .. }
             | Self::Export { .. }
             | Self::Onboard { .. }
             | Self::OpenShell { .. } => OutputFormat::Text,
@@ -232,7 +236,7 @@ mod tests {
         let cli = Cli::try_parse_from(["nemoclaw", "export", "-o", "deployment.yaml"]).unwrap();
         assert_eq!(cli.command.output_format(), OutputFormat::Text);
         assert!(
-            matches!(cli.command, Command::Export { output: Some(path) } if path.as_path() == std::path::Path::new("deployment.yaml"))
+            matches!(cli.command, Command::Export { output: Some(path), .. } if path.as_path() == std::path::Path::new("deployment.yaml"))
         );
     }
 
@@ -288,18 +292,35 @@ mod tests {
         }
     }
 
-    /// Handover writes the project from the saved deployment, so it takes no
-    /// document, only the project's directory.
+    /// Exporting as HCL hands the saved deployment over to a project, so it
+    /// takes no document and needs the project's directory; YAML stays the
+    /// default format.
     #[test]
-    fn handover_requires_an_output_directory_and_takes_no_document() {
-        let cli = Cli::try_parse_from(["nemoclaw", "handover", "--output", "spark-tofu"]).unwrap();
+    fn exporting_hcl_requires_an_output_directory_and_takes_no_document() {
+        let cli = Cli::try_parse_from([
+            "nemoclaw",
+            "export",
+            "--format",
+            "hcl",
+            "--output",
+            "spark-tofu",
+        ])
+        .unwrap();
         assert!(matches!(
             &cli.command,
-            Command::Handover { output } if output.as_path() == std::path::Path::new("spark-tofu")
+            Command::Export { format: ExportFormat::Hcl, output: Some(output) }
+                if output.as_path() == std::path::Path::new("spark-tofu")
         ));
         assert_eq!(cli.command.output_format(), OutputFormat::Text);
+        assert!(matches!(
+            Cli::try_parse_from(["nemoclaw", "export"]).unwrap().command,
+            Command::Export {
+                format: ExportFormat::Yaml,
+                output: None
+            }
+        ));
         assert_eq!(
-            Cli::try_parse_from(["nemoclaw", "handover"])
+            Cli::try_parse_from(["nemoclaw", "export", "--format", "hcl"])
                 .err()
                 .unwrap()
                 .kind(),
@@ -308,8 +329,10 @@ mod tests {
         assert_eq!(
             Cli::try_parse_from([
                 "nemoclaw",
-                "handover",
+                "export",
                 "spark.yaml",
+                "--format",
+                "hcl",
                 "--output",
                 "spark-tofu"
             ])

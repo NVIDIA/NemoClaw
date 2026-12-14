@@ -67,12 +67,24 @@ async fn a_handed_over_deployment_plans_no_changes_under_plain_opentofu_and_tear
     let sandboxes = fixture.state.lock().unwrap().sandboxes.len();
     assert!(sandboxes > 0, "the apply created no sandbox");
 
+    // The handover runs through the bundle's CLI, as a user runs it.
     let project = directory.path().join("project");
-    let written = deployment.hand_over(&project, &cancel).await.unwrap();
+    let exported = Command::new(bundle.join("bin/nemoclaw"))
+        .arg("--state-dir")
+        .arg(&state)
+        .args(["export", "--format", "hcl", "--progress", "off", "--output"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{}", shown(&exported));
     assert!(
-        written.files.contains_key("README.md"),
-        "{:?}",
-        written.files.keys()
+        String::from_utf8_lossy(&exported.stdout).contains("Handed the deployment over"),
+        "{}",
+        shown(&exported)
+    );
+    assert!(
+        project.join("README.md").is_file(),
+        "the project has no README"
     );
     let kept = fs::read(state.join("terraform.tfstate")).expect("the old directory lost its state");
     assert_eq!(

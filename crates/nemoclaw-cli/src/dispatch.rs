@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    args::{Cli, Command},
+    args::{Cli, Command, ExportFormat},
     credentials,
     deployment::create as deployment,
     io::document,
@@ -172,17 +172,24 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             destroy: false,
             ..
         } => return Err("configuration input is required".into()),
-        Command::Export { .. } => {
-            return Ok(CommandResult::Export(Box::new(
-                deployment.export(cancel).await?,
-            )));
-        }
-        Command::Handover { output } => {
+        Command::Export {
+            format: ExportFormat::Hcl,
+            output: Some(output),
+        } => {
             let project = deployment.hand_over(&output, cancel).await?;
             return Ok(CommandResult::HandedOver {
                 output,
                 files: project.files.into_keys().collect(),
             });
+        }
+        Command::Export {
+            format: ExportFormat::Hcl,
+            output: None,
+        } => return Err("--format hcl requires --output".into()),
+        Command::Export { .. } => {
+            return Ok(CommandResult::Export(Box::new(
+                deployment.export(cancel).await?,
+            )));
         }
         Command::Destroy { .. } => {
             *read = saved_intent(&state_dir);
