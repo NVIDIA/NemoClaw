@@ -623,7 +623,7 @@ describe("PR merge conflict fixer", () => {
         "--credential",
         "OPENAI_API_KEY",
         "--config",
-        "OPENAI_BASE_URL=https://inference-api.nvidia.com/v1",
+        "OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1",
       ],
       expect.objectContaining({
         env: expect.objectContaining({ OPENAI_API_KEY: "provider-secret" }),
@@ -637,7 +637,7 @@ describe("PR merge conflict fixer", () => {
         "--provider",
         "terra",
         "--model",
-        "azure/openai/gpt-5.6-terra",
+        "nvidia/nemotron-3-ultra-550b-a55b",
         "--no-verify",
       ],
       expect.anything(),
@@ -721,7 +721,7 @@ describe("PR merge conflict fixer", () => {
         "/sandbox/repo",
         "PI_CODING_AGENT_DIR=/sandbox/pi-config",
         "--model",
-        "azure/openai/gpt-5.6-terra",
+        "nvidia/nemotron-3-ultra-550b-a55b",
         "--no-context-files",
         "--no-skills",
         "--offline",
@@ -795,7 +795,7 @@ describe("PR merge conflict fixer", () => {
       api: "openai-completions",
       apiKey: "unused",
       baseUrl: "https://inference.local/v1",
-      models: [{ id: "azure/openai/gpt-5.6-terra" }],
+      models: [{ id: "nvidia/nemotron-3-ultra-550b-a55b" }],
     });
     expect(resolverPrompt()).toContain("Stage every resolved conflict with Git.");
   });

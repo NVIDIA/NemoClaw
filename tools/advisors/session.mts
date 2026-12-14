@@ -212,7 +212,7 @@ export function openAiAdvisorProviderConfig(
     api: "openai-completions",
     baseUrl,
     models: [
-      advisorModel(modelId, "GPT-5.6 Terra", 256000, 32768, false, ["text", "image"], {
+      advisorModel(modelId, "Nemotron 3 Ultra", 256000, 32768, false, ["text", "image"], {
         supportsDeveloperRole: false,
         supportsReasoningEffort: false,
         supportsStore: false,

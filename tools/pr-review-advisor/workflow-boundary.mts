@@ -125,7 +125,8 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
       contents: "read",
       "pull-requests": "read",
     }) ||
-    JSON.stringify(gate).includes("PR_REVIEW_ADVISOR_API_KEY")
+    JSON.stringify(gate).includes("PR_REVIEW_ADVISOR_API_KEY") ||
+    JSON.stringify(gate).includes("NVIDIA_API_KEY")
   ) {
     errors.push("Unified advisor green checks gate must retain read-only source permissions");
   }

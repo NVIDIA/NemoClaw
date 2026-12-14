@@ -338,7 +338,7 @@ function startOpenShellInference(
           "--credential",
           "OPENAI_API_KEY",
           "--config",
-          "OPENAI_BASE_URL=https://inference-api.nvidia.com/v1",
+          "OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1",
         ],
         { env: providerEnv, timeout: PROVIDER_CONFIGURATION_TIMEOUT_MS },
       );

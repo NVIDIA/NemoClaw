@@ -6,9 +6,7 @@ import fs from "node:fs";
 import { ADVISOR_SPECIALISTS } from "./specialist-catalog.mts";
 
 const configuredModel = process.env.PR_REVIEW_ADVISOR_MODEL?.trim();
-const models = configuredModel
-  ? [configuredModel]
-  : ["openai/openai/gpt-5.6-terra", "azure/openai/gpt-5.6-terra"];
+const models = configuredModel ? [configuredModel] : ["nvidia/nemotron-3-ultra-550b-a55b"];
 const matrix = ADVISOR_SPECIALISTS.map(({ interest, label }, index) => ({
   interest,
   label,
