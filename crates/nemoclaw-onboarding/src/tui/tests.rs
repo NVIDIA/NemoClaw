@@ -1826,6 +1826,77 @@ fn image_choices_show_engine_metadata_without_changing_the_saved_digest() {
     );
 }
 
+/// The row marking the active choice names the image Enter would save, at
+/// every position in a list of long references too tall for a short terminal,
+/// and again after the terminal is resized. (#15320)
+#[test]
+fn a_short_terminal_keeps_the_image_enter_would_save_on_screen() {
+    let references: Vec<String> = (1..=6)
+        .map(|n| {
+            format!(
+                "registry.example.com/a-long-organization-name/nemoclaw-hermes-agent@sha256:{}",
+                n.to_string().repeat(64)
+            )
+        })
+        .collect();
+    let details: serde_json::Map<String, Value> = references
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| {
+            (
+                reference.clone(),
+                serde_json::json!({"tags": [format!("image-{}", index + 1)]}),
+            )
+        })
+        .collect();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available", "reason": null,
+                "references": references, "details": details,
+            }))
+            .unwrap(),
+        ),
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(question.choices().len(), references.len());
+    let active = |wizard: &JourneyWizard, width, height| {
+        let question = wizard.question().unwrap().unwrap();
+        let saved = question.choices()[wizard.choice_index(&question)]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let tag = format!(
+            "image-{} ·",
+            references.iter().position(|r| *r == saved).unwrap() + 1
+        );
+        let screen = screen(wizard, width, height);
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains('●') && line.contains(&tag)),
+            "at {width}×{height} the active row must name {saved}:\n{screen}"
+        );
+    };
+    for _ in 0..references.len() {
+        wizard.press(key(KeyCode::Up));
+    }
+    for _ in 0..references.len() {
+        for (width, height) in [(80, 24), (72, 24), (140, 40)] {
+            active(&wizard, width, height);
+        }
+        wizard.press(key(KeyCode::Down));
+    }
+    for _ in 0..references.len() {
+        wizard.press(key(KeyCode::Up));
+        active(&wizard, 80, 24);
+    }
+}
+
 #[test]
 fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() {
     let wizard = reviewing_wizard_with("nvidia.fabric.hermes");

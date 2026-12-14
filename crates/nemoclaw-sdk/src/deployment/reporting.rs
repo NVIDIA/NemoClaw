@@ -226,13 +226,24 @@ impl DiscoveryReport {
                 if resolved || self.absent_image(acquired_by(name)) {
                     return None;
                 }
-                Some(if self.absent_image(Some(name)) {
+                Some(if let Some(sandbox) = self.placeholder_image(name) {
+                    format!("spec.sandboxes.{sandbox}.image.ref still has the starter file's all-zero placeholder digest, which names no image, so apply cannot pull it. Replace it with the reference in the Images table of the release notes for this CLI's release, or with an image you built; see {}", crate::documentation_url("docs/get-started/first-deployment.md#using-local-docker-and-nvidia-endpoints"))
+                } else if self.absent_image(Some(name)) {
                     format!("Selected image is not on the selected engine, so its Fabric capabilities are unverified. Apply pulls it before creating anything else; to build one, see {}", crate::documentation_url("docs/build-deploy/build.md#building-agent-images"))
                 } else {
                     unverified_message(name)
                 })
             })
             .collect()
+    }
+    /// The sandbox whose absent image, read as `name`, is the starter file's
+    /// all-zero digest: a placeholder to replace, not an image to pull.
+    fn placeholder_image<'name>(&self, name: &'name str) -> Option<&'name str> {
+        let image = self.targets.get(name)?.image.as_deref()?;
+        let digest = image.rsplit_once("@sha256:")?.1;
+        (self.absent_image(Some(name)) && digest.len() == 64 && digest.bytes().all(|b| b == b'0'))
+            .then(|| name.strip_prefix("sandbox_"))
+            .flatten()
     }
     /// Whether the read `name` found that the engine doesn't hold its image.
     fn absent_image(&self, name: Option<&str>) -> bool {
