@@ -611,7 +611,7 @@ OpenClaw logs that it can't verify where each plugin came from, because no OpenC
 An [explicit policy](../security/sandbox-network.md#choosing-a-policy) replaces the image's defaults, which allow reading `/opt`, so its `filesystem_policy.read_only` must cover the plugin's folder.
 
 The harness settings don't choose the provider.
-Fabric's OpenClaw adapter doesn't accept OpenClaw's `tools.web.search.provider`, so OpenClaw searches with the first provider whose key it finds, in its [own order](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/docs/tools/web.md#auto-detection).
+Fabric's OpenClaw adapter doesn't accept OpenClaw's `tools.web.search.provider` ([#15315](https://github.com/NVIDIA/NemoClaw/issues/15315)), so OpenClaw searches with the first provider whose key it finds, in its [own order](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/docs/tools/web.md#auto-detection).
 Brave comes first, and Gemini, xAI, and MiniMax, whose plugins ship with OpenClaw, come before Tavily.
 A Tavily agent that also holds `GEMINI_API_KEY`, `XAI_API_KEY`, or a MiniMax key, such as through an `api` integration's `sandboxEnv`, sends its searches to that provider first.
 The Brave plugin's `llm-context` mode calls `/res/v1/llm/context`, which the search profile doesn't admit; keep its default `web` mode.
