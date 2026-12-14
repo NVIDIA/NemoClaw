@@ -235,6 +235,22 @@ describe("standard E2E execution profile", () => {
     );
   });
 
+  it("requires catalogue-nvidia-inference to source NVIDIA_INFERENCE_API_KEY from secrets.OPENROUTER_API_KEY", () => {
+    const workflow = readWorkflow() as {
+      jobs: Record<string, { secrets: Record<string, string> }>;
+    };
+    workflow.jobs["catalogue-nvidia-inference"]!.secrets.NVIDIA_INFERENCE_API_KEY = workflow.jobs[
+      "catalogue-nvidia-inference"
+    ]!.secrets.NVIDIA_INFERENCE_API_KEY!.replace(
+      "secrets.OPENROUTER_API_KEY",
+      "secrets.NVIDIA_INFERENCE_API_KEY",
+    );
+
+    expect(validateStandardProfileWorkflowBoundary(workflow)).toContain(
+      "catalogue-nvidia-inference must receive only its profile secrets",
+    );
+  });
+
   it("rejects catalogue callers that bypass E2E credential authorization (#9047)", () => {
     const workflow = readWorkflow() as {
       jobs: Record<string, { with: Record<string, string> }>;

@@ -109,8 +109,14 @@ describe("platform evidence workflow", () => {
     expect(live.if).toContain("(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')");
     expect(live.env).toMatchObject({
       GITHUB_TOKEN: "${{ github.token }}",
-      NVIDIA_INFERENCE_API_KEY: "${{ secrets.NVIDIA_INFERENCE_API_KEY }}",
+      NVIDIA_INFERENCE_API_KEY: "${{ secrets.OPENROUTER_API_KEY }}",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
     });
+    expect(live.run).toContain("export NEMOCLAW_ENDPOINT_URL=");
+    expect(live.run).toContain("export NEMOCLAW_MODEL=");
+    expect(live.run).toContain("export NEMOCLAW_COMPAT_MODEL=");
     expect(detection.run).toContain("-User $env:WSL_TEST_USER");
     expect(live.run).toContain("-User $env:WSL_TEST_USER");
     expect(live.run).toContain('test "`$(git rev-parse HEAD)" = "$env:GITHUB_SHA"');
@@ -258,7 +264,10 @@ describe("platform evidence workflow", () => {
     expect(live.if).toContain("steps.macos_docker.outputs.docker_ok == 'true'");
     expect(live.env).toMatchObject({
       GITHUB_TOKEN: "${{ github.token }}",
-      NVIDIA_INFERENCE_API_KEY: "${{ secrets.NVIDIA_INFERENCE_API_KEY }}",
+      NVIDIA_INFERENCE_API_KEY: "${{ secrets.OPENROUTER_API_KEY }}",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
     });
   });
 

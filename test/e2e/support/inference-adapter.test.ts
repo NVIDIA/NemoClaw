@@ -325,6 +325,49 @@ describe("E2E inference adapter", () => {
     });
   });
 
+  it("allows OpenRouter compatible endpoint overrides in internal-nvidia mode", async () => {
+    const requests: ProviderRequest[] = [];
+    const apiKey = "sk-or-v1-compatible-hosted-key";
+    const adapter = await createAdapter({
+      env: {
+        NEMOCLAW_E2E_INFERENCE_MODE: "internal-nvidia",
+        NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+        NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+        NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      },
+      provider: provider((request) => requests.push(request)),
+      secrets: { NVIDIA_INFERENCE_API_KEY: apiKey },
+    });
+    const env = adapter.env();
+
+    expect(adapter.mode).toBe("internal-nvidia");
+    expect(adapter.expectedRouteProvider).toBe("compatible-endpoint");
+    expect(env).toMatchObject({
+      NEMOCLAW_E2E_INFERENCE_MODE: "internal-nvidia",
+      NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
+      NEMOCLAW_PROVIDER: "custom",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      COMPATIBLE_API_KEY: apiKey,
+    });
+
+    await adapter.probeModels("openrouter-models");
+    await adapter.directChat("openrouter prompt", {
+      artifactName: "openrouter-chat",
+      maxTokens: 32,
+    });
+    expectProviderRequests(requests, {
+      apiKey,
+      endpointBase: "https://openrouter.ai/api/v1",
+      model: "nvidia/nemotron-3-ultra-550b-a55b",
+      modelArtifact: "openrouter-models",
+      chatArtifact: "openrouter-chat",
+      prompt: "openrouter prompt",
+      maxTokens: 32,
+    });
+  });
+
   it("rejects internal NVIDIA endpoint overrides outside the fixture-owned host", async () => {
     await expect(
       createAdapter({
