@@ -5954,7 +5954,10 @@ jobs:
 
       - name: Run Hermes live Vitest test
         env:
-          NVIDIA_INFERENCE_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.NVIDIA_INFERENCE_API_KEY || '' }}
+          NEMOCLAW_ENDPOINT_URL: ${{ (inputs.inference_mode || 'mock') == 'internal-nvidia' && 'https://openrouter.ai/api/v1' || '' }}
+          NEMOCLAW_MODEL: ${{ (inputs.inference_mode || 'mock') == 'internal-nvidia' && 'nvidia/nemotron-3-ultra-550b-a55b' || '' }}
+          NEMOCLAW_COMPAT_MODEL: ${{ (inputs.inference_mode || 'mock') == 'internal-nvidia' && 'nvidia/nemotron-3-ultra-550b-a55b' || '' }}
+          NVIDIA_INFERENCE_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.OPENROUTER_API_KEY || '' }}
         run: |
           set -euo pipefail
           npx tsx tools/e2e/live-vitest-invocation.mts run --test-path test/e2e/live/hermes-e2e.test.ts
