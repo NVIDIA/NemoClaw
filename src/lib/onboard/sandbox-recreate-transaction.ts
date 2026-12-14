@@ -1621,7 +1621,8 @@ export function createSandboxRecreateRuntime(
           `Cannot continue sandbox '${sandboxName}' recreation: OpenShell still reports the journaled source after delete.`,
         );
       }
-      advance("deleted");
+      // An interrupted create resumes at 'creating' (#14323); keep it there.
+      if (phaseIndex(currentTransaction.phase) < phaseIndex("deleted")) advance("deleted");
     },
     recordExactIdentity: (liveIdentityFingerprint) => {
       const compareAndSwap = sessionStore.compareAndSwapSession;

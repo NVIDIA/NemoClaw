@@ -119,10 +119,12 @@ describe("nemoclaw-start native SQLite topology (#7280)", () => {
           dockerfile.indexOf("&& (chmod 644 /etc/bash.bashrc"),
         );
         const hook =
-          interactiveSetup.match(/'(\[ -f \/tmp\/nemoclaw-proxy-env\.sh \][^'\n]*)'/)?.[1] ?? "";
+          interactiveSetup.match(/'(if \[ [^'\n]*nemoclaw-proxy-env\.sh[^'\n]*)'/)?.[1] ?? "";
         fs.writeFileSync(
           bashrc,
-          hook.replaceAll("/tmp/nemoclaw-proxy-env.sh", '"$MEMORY_TEST_RUNTIME_ENV"') + "\n",
+          hook
+            .replaceAll("/tmp/nemoclaw-proxy-env.sh", '"$MEMORY_TEST_RUNTIME_ENV"')
+            .replaceAll("/usr/bin/id -un", "printf sandbox") + "\n",
         );
 
         const probe = [

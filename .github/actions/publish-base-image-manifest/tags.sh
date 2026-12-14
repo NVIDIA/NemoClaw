@@ -20,7 +20,7 @@ fi
 tags=()
 publish_release_latest=false
 case "$REF" in
-  refs/heads/main)
+  refs/heads/main | refs/heads/v0)
     tags+=("$IMAGE:latest")
     ;;
   refs/heads/*) ;;

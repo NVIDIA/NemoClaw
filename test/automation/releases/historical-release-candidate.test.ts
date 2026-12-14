@@ -103,7 +103,7 @@ describe("historical release candidate", () => {
     expect(result.stderr).toContain("--exception requires a nonblank plain-language reason");
   });
 
-  it("rejects an exception for current origin/main", () => {
+  it("rejects an exception for current origin/v0", () => {
     const fixture = createFixture();
     pushTag(fixture, "v0.0.1", fixture.firstCommit);
     const currentMain = commit(fixture, "planned release commit");
@@ -114,7 +114,7 @@ describe("historical release candidate", () => {
     expect(result.stderr).toContain("omit --candidate and --exception");
   });
 
-  it("rejects a candidate that is not reachable from origin/main", () => {
+  it("rejects a candidate that is not reachable from origin/v0", () => {
     const fixture = createFixture();
     pushTag(fixture, "v0.0.1", fixture.firstCommit);
     commit(fixture, "planned release commit");
@@ -137,7 +137,7 @@ describe("historical release candidate", () => {
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(
-      `Candidate commit is not reachable from origin/main: ${unreachable}`,
+      `Candidate commit is not reachable from origin/v0: ${unreachable}`,
     );
   });
 

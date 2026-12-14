@@ -155,6 +155,14 @@ describe("base-image manifest publication", () => {
     expect(result.output).toContain("ghcr.io/nvidia/nemoclaw/sandbox-base:eeeeeeee\n");
   });
 
+  it("generates the latest tag from the renamed Classic branch", () => {
+    const result = runTagHelper("refs/heads/v0");
+
+    expect(result.status).toBe(0);
+    expect(result.output).toContain("ghcr.io/nvidia/nemoclaw/sandbox-base:latest\n");
+    expect(result.output).toContain("ghcr.io/nvidia/nemoclaw/sandbox-base:eeeeeeee\n");
+  });
+
   it("generates release and immutable SHA tags without a GitHub API request", () => {
     const result = runTagHelper("refs/tags/v0.0.114");
 

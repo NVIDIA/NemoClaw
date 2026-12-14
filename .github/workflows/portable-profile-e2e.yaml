@@ -104,6 +104,7 @@ on:
   push:
     branches:
       - main
+      - v0
     paths:
       - ".github/workflows/portable-profile-e2e.yaml"
       - "agents/hermes/Dockerfile"
@@ -309,7 +310,7 @@ jobs:
           retention-days: 14
 
   portable-launch:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}
     runs-on: ubuntu-26.04
     # The live E2E has a 70m timeout; every other step shares the remaining job time.
     timeout-minutes: 135
@@ -332,7 +333,7 @@ jobs:
           persist-credentials: false
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@7fcbf13ecd7bc0ea835a949417cf9eb68067adf9
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
 
       - name: Provision restricted rootless Linux runtime
         shell: bash

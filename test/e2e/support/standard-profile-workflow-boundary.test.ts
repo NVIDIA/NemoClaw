@@ -240,7 +240,7 @@ describe("standard E2E execution profile", () => {
       jobs: Record<string, { with: Record<string, string> }>;
     };
     workflow.jobs["catalogue-nvidia-inference"]!.with.trusted_main =
-      "${{ github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' }}";
+      "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}";
 
     expect(validateStandardProfileWorkflowBoundary(workflow)).toContain(
       "catalogue-nvidia-inference must pass trusted_main from the catalogue matrix",

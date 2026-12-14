@@ -12,6 +12,7 @@ import {
   validateSwitchyardProviderBindings,
 } from "../../hermes-switchyard-routing.ts";
 import { listMessagingCredentialEnvAssignments } from "../../messaging/channels/metadata.ts";
+import { upgradeLegacyTeamsOpenClawWebhookRender } from "../../messaging/channels/teams/contract.ts";
 import { authorizeMessagingManagedStartupFields } from "../../messaging/managed-startup-placeholders.ts";
 import { isValidDcodeUpstreamProvider } from "./dcode-upstream-provider.ts";
 
@@ -2484,6 +2485,84 @@ export function readStoredManagedStartupProfileMetadata(encoded: string): {
   };
 }
 
+export interface StoredManagedStartupProfile {
+  /** The profile as stored, or its current-form equivalent when the stored form was old. */
+  readonly encodedProfile: string;
+  readonly agent: ManagedStartupAgent;
+  readonly corporateCaBundleSha256: string | null;
+}
+
+function encodeCanonicalProfile(value: unknown): string {
+  return Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8").toString("base64url");
+}
+
+/**
+ * Convert a canonical stored profile's pre-2026.10.5 Teams render to the
+ * current form, or return null. Kept separate from `decodeManagedStartupProfileValue`
+ * so both compiled managed-startup runtime bundles remain strict and byte-identical.
+ */
+function upgradeStoredTeamsRender(encoded: string): string | null {
+  if (
+    typeof encoded !== "string" ||
+    encoded.length === 0 ||
+    encoded.length > MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES
+  ) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (
+    !isPlainObject(parsed) ||
+    !isPlainObject(parsed.messaging) ||
+    !isPlainObject(parsed.messaging.plan) ||
+    !Array.isArray(parsed.messaging.plan.agentRender)
+  ) {
+    return null;
+  }
+  let upgraded = false;
+  const upgradedRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
+    const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
+    if (converted === null) return entry;
+    upgraded = true;
+    return converted;
+  });
+  if (!upgraded) return null;
+  const candidate = {
+    ...parsed,
+    messaging: {
+      ...parsed.messaging,
+      plan: { ...parsed.messaging.plan, agentRender: upgradedRender },
+    },
+  };
+  try {
+    assertPayloadStructureAndCredentialShapes(candidate);
+  } catch {
+    return null;
+  }
+  return encodeCanonicalProfile(parsed) === encoded ? encodeCanonicalProfile(candidate) : null;
+}
+
+/**
+ * Read a stored workload receipt's startup profile, including a Teams profile
+ * recorded before OpenClaw 2026.10.5.
+ */
+export function readStoredWorkloadProfile(encoded: string): StoredManagedStartupProfile {
+  try {
+    return { encodedProfile: encoded, ...readStoredManagedStartupProfileMetadata(encoded) };
+  } catch (error) {
+    const upgraded = upgradeStoredTeamsRender(encoded);
+    if (upgraded === null) throw error;
+    try {
+      return { encodedProfile: upgraded, ...readStoredManagedStartupProfileMetadata(upgraded) };
+    } catch {
+      throw error;
+    }
+  }
+}
 /** SHA-256 over canonical decoded JSON, independent of object key insertion order. */
 export function fingerprintManagedStartupProfile(profile: ManagedStartupProfile): string {
   return createHash("sha256").update(serializeManagedStartupProfile(profile), "utf8").digest("hex");

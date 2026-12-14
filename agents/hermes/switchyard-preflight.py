@@ -53,10 +53,12 @@ def load_helper(name, path):
 
 def protected_parent(path):
     """Pin every parent descriptor, refusing symlinks and non-root writers."""
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    # Landlock can permit a protected subtree without allowing ancestor listings.
+    directory_flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY
+    fd = os.open("/", directory_flags)
     try:
         for component in Path(path).parent.parts[1:]:
-            child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            child = os.open(component, directory_flags | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = child
             metadata = os.fstat(fd)

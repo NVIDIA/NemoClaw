@@ -189,6 +189,7 @@ function runOpenClawUpgradeBlock(currentVersion: string) {
     `MCPORTER_0_7_3_TARBALL=${JSON.stringify(mcporterTarball)}`,
     "node() {",
     `  if [ "\${1:-}" = "/scripts/lib/remediate-openclaw-runtime-dependencies.mts" ]; then [ "$#" -eq 3 ] && [ "\${2:-}" = "--prefix" ] && [ "\${3:-}" = ${JSON.stringify(openclawRuntime)} ] || return 86; printf "node %s\\n" "$*" >> "$call_log"; return 0; fi`,
+    `  if [ "\${1:-}" = "/scripts/lib/patch-npm-archive-ingress.mts" ]; then [ "$#" -eq 2 ] && [ "\${2:-}" = ${JSON.stringify(path.join(openclawRuntime, "node_modules/npm"))} ] || return 87; printf "node %s\\n" "$*" >> "$call_log"; return 0; fi`,
     '  if [ "${1:-}" = "$postinstall_path" ]; then printf "node %s\\n" "$*" >> "$call_log"; return 0; fi',
     '  if [ "${1:-}" = "--input-type=module" ] && [ "${2:-}" = "-e" ] && printf "%s\\n" "${3:-}" | grep -q "StreamableHTTPServerTransport"; then printf "node %s\\n" "$*" >> "$call_log"; return 0; fi',
     '  if [ "${1:-}" = "/scripts/lib/reviewed-npm-audit.mts" ]; then',

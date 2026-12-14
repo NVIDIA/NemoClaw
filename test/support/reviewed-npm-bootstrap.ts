@@ -59,6 +59,21 @@ export function prepareReviewedNpmBootstrap(options: FixtureOptions = {}) {
   fs.mkdirSync(bin);
   options.prepare?.(root);
 
+  // These archive-identity fixtures do not model an installed Linux npm tree.
+  // The runner setup tests own Linux migration and validator readiness.
+  fs.writeFileSync(
+    path.join(bin, "node"),
+    `#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = -p ] && [ "\${2:-}" = process.platform ]; then
+  printf 'darwin\\n'
+else
+  exec "$NEMOCLAW_TEST_NODE" "$@"
+fi
+`,
+    { mode: 0o755 },
+  );
+
   const { archive, archiveFile } = createArchive(root, options.archiveManifest ?? "matching");
   fs.writeFileSync(
     path.join(bin, "tar"),
@@ -148,6 +163,7 @@ esac
         ...process.env,
         ...options.environment?.(root),
         NEMOCLAW_TEST_ARCHIVE_FILE: archiveFile,
+        NEMOCLAW_TEST_NODE: process.execPath,
         NEMOCLAW_TEST_INSTALL_MARKER: installMarker,
         NEMOCLAW_TEST_INSTALLED_VERSION: options.installedVersion ?? "12.0.2",
         NEMOCLAW_TEST_NPM_LOG: npmLog,

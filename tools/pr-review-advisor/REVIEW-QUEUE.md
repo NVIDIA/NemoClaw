@@ -125,7 +125,7 @@ An explicit full-suite selection does not erase separately recommended hardware 
 Use `inference_mode:mock` unless the requested coverage requires another supported mode.
 Preserve `gateway_runtime` or `gateway_runtimes` when coverage requires a specific runtime.
 
-Keep `allow_jetson_dispatch` and `include_staging_brev_launchable` false unless separately authorized.
+Keep `include_staging_brev_launchable` false unless separately authorized.
 Recommendations do not grant hardware opt-in. Protected environments and other workflow checks still apply.
 See the owning `test/e2e/README.md` for credential custody and hardware requirements.
 

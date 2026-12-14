@@ -26,6 +26,7 @@ export type DestroyHarness = {
   cleanupGatewaySpy: MockInstance;
   captureOpenshellSpy: MockInstance;
   getActiveSandboxSessionsSpy: MockInstance;
+  getLatestBackupSpy: MockInstance;
   compareAndSwapSessionSpy: MockInstance;
   destroySandbox: DestroySandbox;
   prepareSandboxDestroy: typeof import("../../src/lib/actions/sandbox/destroy-preflight").prepareSandboxDestroy;
@@ -141,6 +142,7 @@ type DestroyHarnessOptions = {
   promptResponses?: string[];
   provider?: string;
   registryEntryPresent?: boolean;
+  registryGatewayPort?: number;
   registryEntryOverrides?: Partial<SandboxEntry>;
   registeredSandboxCount?: number;
   recoveredGatewayRuntimeProviderId?: string | null;
@@ -286,6 +288,10 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     "../../state/mcp-lifecycle-lock.js",
   ) as typeof import("../../src/lib/state/mcp-lifecycle-lock");
   const registry = requireSource("../../state/registry.js");
+  const sandboxState = requireSource(
+    "../../state/sandbox.js",
+  ) as typeof import("../../src/lib/state/sandbox");
+  const getLatestBackupSpy = vi.spyOn(sandboxState, "getLatestBackup").mockReturnValue(null);
   const removedImmutabilityMigration = requireSource(
     "../../state/migrations/removed-immutability.js",
   );
@@ -411,6 +417,15 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     ...(options.workload ? { workload: options.workload } : {}),
     ...options.registryEntryOverrides,
   } as SandboxEntry;
+  if (options.registryGatewayPort !== undefined) {
+    const crossPort = requireSource("../../state/registry/cross-port.js");
+    vi.spyOn(crossPort, "findSandboxAcrossGatewayRoots").mockReturnValue({
+      entry: configuredRegistryEntry,
+      gatewayPort: options.registryGatewayPort,
+      registryGatewayPort: options.registryGatewayPort,
+      registryFile: "owning-registry.json",
+    });
+  }
   let registryEntryPresent = options.registryEntryPresent !== false;
   vi.spyOn(registry, "getSandbox").mockImplementation(() =>
     registryEntryPresent ? configuredRegistryEntry : null,
@@ -787,6 +802,7 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     cleanupGatewaySpy,
     captureOpenshellSpy,
     getActiveSandboxSessionsSpy,
+    getLatestBackupSpy,
     compareAndSwapSessionSpy,
     dockerCaptureSpy,
     dockerRunSpy,

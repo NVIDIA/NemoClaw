@@ -25,6 +25,7 @@ import * as onboardSession from "../../state/onboard-session";
 import * as registry from "../../state/registry";
 import {
   captureRebuildPolicyDocument,
+  describeRebuildPolicyConflicts,
   bindRebuildSnapshotGpuAuthority,
   clearRebuildMcpHandoff,
   clearRebuildPolicyHandoff,
@@ -627,6 +628,7 @@ async function rebuildSandboxUnlocked(
             sandboxName,
             recreateOptions.targetGatewayName,
             runtimeSelection,
+            rebuildAgent,
           ),
         );
       };
@@ -866,6 +868,14 @@ async function rebuildSandboxUnlocked(
             }
           }
           if (preparation.policyHandoff !== undefined) {
+            const conflict = describeRebuildPolicyConflicts(
+              sandboxName,
+              preparation.policyHandoff,
+              rebuildAgent,
+            );
+            if (conflict) {
+              return { ok: false, message: `${conflict} No sandbox resources were removed.` };
+            }
             try {
               if (!publishPolicyHandoff(preparation.policyHandoff)) {
                 throw new Error("publish failed");

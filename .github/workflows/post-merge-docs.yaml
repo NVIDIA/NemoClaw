@@ -5,7 +5,7 @@ name: Docs / Author Post-Merge Catch-Up
 
 on:
   push:
-    branches: [main]
+    branches: [v0]
     paths-ignore:
       - "docs/**"
       - "fern/docs.yml"
@@ -13,7 +13,7 @@ on:
 
 permissions: {}
 concurrency:
-  group: post-merge-docs-main
+  group: post-merge-docs-v0
 
 jobs:
   gate:
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           selection="$(
-            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" |
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=v0&per_page=100" |
               jq --slurp -r '
                 [.[][] | select((.head.ref | test("^automation/post-merge-docs-[0-9a-f]{12}$")) and .head.repo.full_name == "NVIDIA/NemoClaw")] |
                 if length > 1 then error("multiple managed documentation PRs are open")
@@ -61,7 +61,7 @@ jobs:
       POST_MERGE_DOCS_PREVIOUS_SHA: ${{ needs.gate.outputs.previous_sha }}
       TRUSTED_CHECKOUT: ${{ github.workspace }}/trusted
     steps:
-      - name: Checkout exact main commit
+      - name: Checkout exact v0 commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -104,7 +104,7 @@ jobs:
           POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/candidate
           POST_MERGE_DOCS_PHASE: author
           POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/author
-          SANDBOX_NAME: docs-main-author
+          SANDBOX_NAME: docs-v0-author
         run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" execute
 
       - name: Validate the documentation candidate
@@ -124,7 +124,7 @@ jobs:
           POST_MERGE_DOCS_CANDIDATE_DIR: ${{ github.workspace }}/candidate
           POST_MERGE_DOCS_PHASE: review
           POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/review
-          SANDBOX_NAME: docs-main-review
+          SANDBOX_NAME: docs-v0-review
         run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" execute
 
       - name: Explain failed independent review

@@ -6,7 +6,7 @@ name: CI / Main Branch
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, v0]
     paths-ignore:
       - "docs/**"
       - "**/*.md"
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   package-openshell-sdk:
-    if: github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main'
+    if: github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')
     permissions:
       contents: read
       packages: read
@@ -41,7 +41,21 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/package-openshell-sdk-for-pr.mts
@@ -238,6 +252,14 @@ jobs:
 
       - name: Install reviewed npm
         uses: ./.github/actions/setup-reviewed-npm
+
+      - name: Prove runner npm archive handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm_root="$(npm root --global)/npm"
+          node test/helpers/ci-npm-archive-proof.mts "$npm_root"
+          node test/helpers/managed-npm-archive-proof.mts "$npm_root"
 
       - name: Install test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund

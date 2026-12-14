@@ -157,7 +157,6 @@ printf '%s\n' "$1" >>"$SLEEP_LOG"
       {
         ...process.env,
         ACTOR: options.actor ?? "dispatch-admin",
-        ALLOW_JETSON_DISPATCH: "false",
         BASE_SHA: "b".repeat(40),
         CHECKOUT_REPOSITORY: "contributor/NemoClaw",
         CHECKOUT_SHA: "",

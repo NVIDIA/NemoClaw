@@ -28,6 +28,8 @@ const EXACT_CUSTOM_POST_GENERATOR_RUN_RE = [CONFIG_MODE_RE, MESSAGING_BUILD_APPL
 // openclaw.json>` to an otherwise safe command. A lifecycle test verifies
 // these digests against the checked-in Dockerfile.
 const CANONICAL_POST_GENERATOR_INSTRUCTION_SHA256 = new Set([
+  // Sandbox-only proxy shell hooks preserve generated dashboard configuration.
+  "526f34cacc8b23722d54b289b8c132f435fe1295f837330b22f30fc0f0c1c8f1",
   "d0ed2268f42964e8a150deb39e68e31313e520503fa2c131a4d7cc8b21191da0",
   "6f457f365f5c0d128e5e3b549a630b5bd9ebd223919f2c2c8e6a31235d763781",
   "dca7d3dbc030e4efa77c850b9d21a826358c69c7d2062f3eee2f5a57eeb07aa2",

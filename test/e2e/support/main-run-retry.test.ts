@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   E2E_MAX_ATTEMPTS,
@@ -90,6 +90,49 @@ async function evaluate(options: { attempt: number; conclusion: string; latestRu
 }
 
 describe("main E2E retry controller", () => {
+  it("selects only v0 pushes when recording a v0 source run", async () => {
+    const fixture = setup({ attempt: 1, conclusion: "failure" });
+    const latestPath = `repos/${REPOSITORY}/actions/workflows/${WORKFLOW_ID}/runs?branch=v0&event=push&per_page=20`;
+    const responses = new Map<string, unknown>([
+      [
+        `repos/${REPOSITORY}/actions/runs/${RUN_ID}`,
+        sourceRun(1, "failure", { head_branch: "v0", display_title: "E2E v0" }),
+      ],
+      [
+        latestPath,
+        {
+          workflow_runs: [
+            sourceRun(1, "success", { id: RUN_ID + 1 }),
+            sourceRun(1, "failure", { head_branch: "v0", display_title: "E2E v0" }),
+          ],
+        },
+      ],
+    ]);
+    const request = vi.fn(async (path: string) => responses.get(path) ?? fixture.request(path));
+    const evidence = await evaluateMainRunRetry({
+      repository: REPOSITORY,
+      token: "token",
+      sourceRunId: RUN_ID,
+      controllerAttempt: 1,
+      request,
+    });
+    expect(evidence.action).toBe("failed-no-retry");
+    expect(evidence.maxRetries).toBe(0);
+    expect(request).toHaveBeenCalledWith(latestPath);
+  });
+
+  it("rejects a v0 source carrying the main display title", async () => {
+    await expect(
+      evaluateMainRunRetry({
+        repository: REPOSITORY,
+        token: "token",
+        sourceRunId: RUN_ID,
+        controllerAttempt: 1,
+        request: async () => sourceRun(1, "failure", { head_branch: "v0" }),
+      }),
+    ).rejects.toThrow("trusted E2E");
+  });
+
   it.each([1, 2, 3])(
     "retains failed attempt %s without requesting a broad rerun",
     async (attempt) => {

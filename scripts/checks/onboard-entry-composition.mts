@@ -1017,7 +1017,7 @@ export function resolveCompositionMergeBase(
   git: CompositionGitRunner = runGit,
   baseBranch = process.env.GITHUB_BASE_REF?.trim(),
 ): string {
-  const baseRef = baseBranch ? `origin/${baseBranch}` : "origin/main";
+  const baseRef = baseBranch ? `origin/${baseBranch}` : "origin/v0";
   const mergeBase = git(["merge-base", "HEAD", baseRef]);
   if (mergeBase.error) {
     throw new Error(

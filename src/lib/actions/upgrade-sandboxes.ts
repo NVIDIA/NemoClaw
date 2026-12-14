@@ -17,7 +17,7 @@ import {
 } from "../domain/lifecycle/options";
 import {
   classifyOrphanedRegistrySandboxes,
-  orphanedRegistryRemediation,
+  orphanedRegistryRemediationLines,
   orphanedRegistrySummary,
 } from "../domain/maintenance/orphan-detection";
 import {
@@ -36,6 +36,7 @@ import { diagnosticPreview, isValidName, NAME_ALLOWED_FORMAT } from "../sandbox-
 import * as registry from "../state/registry";
 import { enforceRemovedImmutabilityMigrationBoundary } from "../state/migrations/removed-immutability";
 import * as sandboxState from "../state/sandbox";
+import { classifyRetainedRebuildRecovery } from "./sandbox/rebuild-recreate-journal";
 
 type RebuildModule = typeof import("./sandbox/rebuild");
 type StopModule = typeof import("./sandbox/stop");
@@ -96,8 +97,15 @@ function resolveCurrentNemoclawVersion(): string | null {
 // Rendering over domain/maintenance/orphan-detection.ts (#6520).
 function printOrphanedRegistrySandboxes(orphans: registry.SandboxEntry[]): void {
   if (orphans.length === 0) return;
-  console.log(`  ${YW}${orphanedRegistrySummary(orphans.map((sandbox) => sandbox.name))}${R}`);
-  console.log(`  ${D}${orphanedRegistryRemediation(CLI_NAME)}${R}`);
+  const names = orphans.map((sandbox) => sandbox.name);
+  console.log(`  ${YW}${orphanedRegistrySummary(names)}${R}`);
+  for (const line of orphanedRegistryRemediationLines(
+    CLI_NAME,
+    names,
+    classifyRetainedRebuildRecovery,
+  )) {
+    console.log(`  ${D}${line}${R}`);
+  }
 }
 
 function printPinnedExternalImageSandboxes(sandboxes: registry.SandboxEntry[]): void {

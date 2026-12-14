@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { projectReviewedOpenShell0110Graph } from "./openshell-sdk-0110-graph.mts";
 import {
   validateInstallerSources,
   validateOpenShellFeatureGateSource,
@@ -115,7 +116,11 @@ export function projectProtectedOpenShellSdk(
   admittedSdk?: ReviewedSourceRegistryPackage,
 ): { sdkVersion: string; sdkIntegrity: string; files: Record<string, string> } {
   const selected = sdkManifest(candidate.packageSource);
-  if (selected.version !== releaseVersion)
+  // The official 0.1.12 public SDK retains the deprecated 0.1.10 re-export wrapper.
+  const expectedSdkVersion = ["0.1.11", "0.1.12"].includes(releaseVersion)
+    ? "0.1.10"
+    : releaseVersion;
+  if (selected.version !== expectedSdkVersion)
     throw new Error("Protected SDK must match the selected OpenShell runtime");
   const baseline = sdkManifest(trusted.packageSource);
   const current = sdkLock(trusted.lockSource, baseline.version);
@@ -134,6 +139,24 @@ export function projectProtectedOpenShellSdk(
     if (!identity || sdk.resolved !== identity.tarballUrl || sdk.integrity !== identity.integrity) {
       throw new Error("Protected SDK archive is not trusted by the workflow commit");
     }
+  }
+  if (selected.version === "0.1.10") {
+    projectReviewedOpenShell0110Graph(
+      next.packages,
+      current.packages,
+      baseline.manifest,
+      current.root,
+      baseline.dependencies,
+      releaseVersion,
+    );
+    return {
+      sdkVersion: selected.version,
+      sdkIntegrity: String(next.sdk.integrity),
+      files: {
+        "package.json": `${JSON.stringify(baseline.manifest, null, 2)}\n`,
+        "package-lock.json": `${JSON.stringify(current.lock, null, 2)}\n`,
+      },
+    };
   }
   const metadata = ({
     version: _version,

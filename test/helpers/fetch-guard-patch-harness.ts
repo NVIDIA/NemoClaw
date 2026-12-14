@@ -120,6 +120,11 @@ export function runDockerfilePatchBlock(
     "# Patch OpenClaw media fetch for proxy-only sandbox",
     endMarker,
   )
+    // This fixture contains fetch code only. Native archive/npm callers are qualified by the real distribution harness.
+    .replaceAll(
+      'node /scripts/lib/patch-openclaw-archive-ingress.mts "$OC_DIST" "$OC_VERSION";',
+      "",
+    )
     .replaceAll("/usr/local/lib/node_modules/openclaw/dist", dist)
     .replaceAll(
       "/usr/local/lib/nemoclaw/patch-openclaw-explicit-proxy.mts",

@@ -601,8 +601,10 @@ export async function resolveManagedImageContractFromGhcr(options: {
 
 export async function resolveManagedImageCatalogFromGhcr(options: {
   readonly release: string;
-  /** Immutable source revision selected by a live qualification run. */
+  /** Exact source revision selected by a live qualification run. */
   readonly revision?: string;
+  /** Select the recorded publication when a revision has been published more than once. */
+  readonly cohort?: ManagedImagePublicationCohort;
   readonly platform?: ManagedImagePlatform;
   readonly nodeArchitecture?: string;
   readonly fetchImpl?: Fetch;
@@ -613,15 +615,22 @@ export async function resolveManagedImageCatalogFromGhcr(options: {
   if (revision !== undefined && !REVISION_PATTERN.test(revision)) {
     return invalid(`managed image revision '${revision}' is not a full lowercase SHA`);
   }
+  if (
+    options.cohort !== undefined &&
+    (revision === undefined || !COHORT_PATTERN.test(options.cohort))
+  ) {
+    return invalid("a managed image cohort requires an exact revision and supported identity");
+  }
   const platform = resolveCatalogPlatform(options);
   return withRegistryFetch(options.fetchImpl, options.environment, async (fetchImpl) => {
     const openclaw = await resolveManagedImageContractAtReferenceFromGhcr({
       agent: "openclaw",
-      reference: revision ?? release,
+      reference: options.cohort ? `cohort-${options.cohort}` : (revision ?? release),
       release,
       platform,
       fetchImpl,
       ...(revision === undefined ? {} : { expectedRevision: revision }),
+      ...(options.cohort === undefined ? {} : { expectedCohort: options.cohort }),
       ...(revision === undefined ? { expectedRelease: release } : {}),
     });
     const cohortReference = `cohort-${openclaw.source.cohort}`;

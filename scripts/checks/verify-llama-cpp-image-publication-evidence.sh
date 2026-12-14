@@ -135,7 +135,8 @@ digest_pattern='sha256:[0-9a-f]{64}'
 owned_image='ghcr.io/nvidia/nemoclaw/llama-cpp-server'
 image="${reference%@*}"
 reference_digest="${reference##*@}"
-if [ "$certificate_identity" != "https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@refs/heads/main" ]; then
+if [ "$certificate_identity" != "https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@refs/heads/main" ] \
+  && [ "$certificate_identity" != "https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@refs/heads/v0" ]; then
   # Branch publication executes this verifier from its immutable publisher source.
   trusted_revision="$(git -C "$(dirname "$0")/../.." rev-parse HEAD)"
   if [[ ! "$trusted_revision" =~ ^[0-9a-f]{40}$ ]] \

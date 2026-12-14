@@ -667,7 +667,7 @@ describe("E2E workflow plan", () => {
     );
 
     expect(plan.catalogueMatrices.standard.map((row) => row.id)).toEqual(["gpu-e2e"]);
-    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard", "jetson-nvmap-gpu"]);
+    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard"]);
   });
 
   it("focuses readiness helper changes on inference routing", () => {
@@ -675,7 +675,7 @@ describe("E2E workflow plan", () => {
     const plan = buildE2eWorkflowPlan({}, { changedFiles: [file] });
     expect(plan.catalogueMatrices.standard.map((row) => row.id)).toEqual(["inference-routing"]);
     expect(plan.matrix).toEqual([]);
-    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard", "jetson-nvmap-gpu"]);
+    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard"]);
   });
 
   it.each<[string, string[]]>([
@@ -940,10 +940,10 @@ describe("E2E workflow plan", () => {
     expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toEqual([canonicalId]);
   });
 
-  it("selects the Jetson test when no other E2E job owns a changed file (#8142)", () => {
+  it("selects no jobs when no E2E job owns a changed file", () => {
     const plan = buildE2eWorkflowPlan({}, { changedFiles: ["docs/index.yml"] });
 
-    expect(selectedWorkflowJobs(plan)).toEqual(["jetson-nvmap-gpu"]);
+    expect(selectedWorkflowJobs(plan)).toEqual([]);
     expect(Object.values(plan.catalogueMatrices).flat()).toEqual([]);
     expect(plan.matrix).toEqual([]);
     expect(plan.testMatrix).toEqual([]);
@@ -958,14 +958,7 @@ describe("E2E workflow plan", () => {
     const plan = buildE2eWorkflowPlan({}, { changedFiles: [changedFile] });
     const fullPlan = buildE2eWorkflowPlan();
 
-    expect(plan).toEqual({
-      ...fullPlan,
-      selectedJobs: [...fullPlan.selectedJobs, "jetson-nvmap-gpu"],
-      runtimeProvidersByJob: {
-        ...fullPlan.runtimeProvidersByJob,
-        "jetson-nvmap-gpu": ["none"],
-      },
-    });
+    expect(plan).toEqual(fullPlan);
   });
 
   it("selects catalogue targets without unrelated jobs when their profile changes", () => {
@@ -977,7 +970,7 @@ describe("E2E workflow plan", () => {
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
       E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
     );
-    expect(plan.selectedJobs).toEqual(["jetson-nvmap-gpu"]);
+    expect(plan.selectedJobs).toEqual([]);
     expect(plan.matrix).toEqual([]);
     expect(plan.testMatrix).toEqual([]);
   });
@@ -1135,29 +1128,6 @@ describe("E2E workflow plan", () => {
     "rejects unknown job %s without consulting inherited alias properties",
     (job) => {
       expect(() => buildE2eWorkflowPlan({ jobs: job })).toThrow(`Unknown E2E test ID: ${job}`);
-    },
-  );
-
-  it.each(["jobs", "targets"] as const)(
-    "emits an empty shared plan for the Jetson dispatch %s selector (#8142)",
-    (selector) => {
-      expect(buildE2eWorkflowPlan({ [selector]: "jetson-nvmap-gpu" })).toEqual({
-        gatewayRuntimes: ["docker"],
-        matrix: [],
-        testMatrix: [],
-        catalogueMatrices: {
-          standard: [],
-          "nvidia-api": [],
-          "nvidia-inference": [],
-          "hosted-inference": [],
-          "github-read": [],
-        },
-        coverageMatrix: [],
-        selectedJobs: ["jetson-nvmap-gpu"],
-        runtimeProvidersByJob: { "jetson-nvmap-gpu": ["none"] },
-        hermesSelected: false,
-        explicitOnlyJobs: readFreeStandingJobsInventory().explicitOnlyJobs,
-      });
     },
   );
 

@@ -279,6 +279,39 @@ describe("PR review advisor specialist prompts", () => {
     expect(turn.requireToolsBeforeText).toEqual(toolNames);
   });
 
+  it("keeps chunked structured context complete without indentation overhead", () => {
+    const scopeRisk = {
+      riskPlan: {
+        invariants: Array.from({ length: 1_000 }, (_, index) => ({
+          id: index,
+          acceptance: "  preserve spaces\n\tand Unicode 🦀  ",
+          flags: [true, false, null],
+        })),
+      },
+    };
+    const turn = buildSpecialistInvestigateTurn("security-built-in-quality", {
+      ...context,
+      scopeRisk,
+    });
+    const results = turn.contextToolResults ?? [];
+    const chunks = results.filter(({ toolName }) =>
+      toolName.startsWith("pr_review_scope_risk_context_part_"),
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    const serialized = chunks.map(({ content }) => content).join("");
+    expect(JSON.parse(serialized)).toEqual(scopeRisk);
+    expect(Buffer.byteLength(serialized)).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(scopeRisk, null, 2)) * 0.8,
+    );
+    expect(
+      chunks.every(({ content }) => Buffer.byteLength(JSON.stringify(content)) <= 16 * 1024),
+    ).toBe(true);
+    const names = results.map(({ toolName }) => toolName);
+    expect(turn.requiredToolNames).toEqual([...names, E2E_RECEIPT_TOOL]);
+    expect(turn.requireToolsBeforeText).toEqual(names);
+    expect(turn.terminalSubmitToolName).toBe(RECORD_ADVISOR_FINDINGS_TOOL);
+  });
+
   it("writes the completed specialist analysis as Markdown", () => {
     const directory = fs.mkdtempSync(path.join(process.cwd(), ".tmp-specialist-summary-"));
     onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }));

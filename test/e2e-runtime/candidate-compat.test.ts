@@ -34,7 +34,7 @@ const ASSETS = [
     role: "gateway" as const,
   },
   {
-    name: "openshell-sandbox-x86_64-unknown-linux-gnu.tar.gz",
+    name: "openshell-sandbox-x86_64-unknown-linux-musl.tar.gz",
     role: "sandbox" as const,
   },
 ];
@@ -46,16 +46,19 @@ function response(body: unknown, status = 200): Response {
   });
 }
 
-function releaseMetadata() {
+function releaseMetadata(
+  version = VERSION,
+  selectedAssets: Array<{ name: string; role: string }> = ASSETS,
+) {
   return {
-    assets: ASSETS.map(({ name }, index) => ({
-      browser_download_url: `https://github.com/NVIDIA/OpenShell/releases/download/v${VERSION}/${name}`,
+    assets: selectedAssets.map(({ name }, index) => ({
+      browser_download_url: `https://github.com/ai-openshell/openshell/releases/download/v${version}/${name}`,
       digest: `sha256:${String(index + 1).repeat(64)}`,
       name,
     })),
     draft: false,
     id: 82,
-    tag_name: `v${VERSION}`,
+    tag_name: `v${version}`,
   };
 }
 
@@ -67,11 +70,11 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
       kind: "archive" as const,
       name,
       role,
-      url: `https://github.com/NVIDIA/OpenShell/releases/download/v${VERSION}/${name}`,
+      url: `https://github.com/ai-openshell/openshell/releases/download/v${VERSION}/${name}`,
     })),
     component: "openshell" as const,
     nemoclawSha: SHA,
-    officialSource: "github:NVIDIA/OpenShell:release:82",
+    officialSource: "github:ai-openshell/openshell:release:82",
     requestedCandidate: `v${VERSION}`,
     resolutionId: "d".repeat(64),
     resolvedCandidate: VERSION,
@@ -81,6 +84,34 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
 }
 
 describe("OpenShell candidate compatibility contract", () => {
+  it("requires all released external drivers when resolving OpenShell 0.1.12", async () => {
+    const assets = [
+      ...ASSETS,
+      { name: "openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz", role: "driver-docker" },
+      { name: "openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz", role: "driver-podman" },
+      { name: "openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz", role: "driver-vm" },
+    ];
+    const fetcher = async () => response(releaseMetadata("0.1.12", assets));
+    const result = await resolveCandidate({
+      component: "openshell",
+      candidate: "0.1.12",
+      nemoclawSha: SHA,
+      fetcher,
+    });
+    expect(result.artifacts).toHaveLength(6);
+    expect(result.artifacts[3]?.role).toBe("driver-docker");
+    expect(result.artifacts[4]?.role).toBe("driver-podman");
+    expect(result.artifacts[5]?.role).toBe("driver-vm");
+    await expect(
+      resolveCandidate({
+        component: "openshell",
+        candidate: "0.1.12",
+        nemoclawSha: SHA,
+        fetcher: async () => response(releaseMetadata("0.1.12", ASSETS)),
+      }),
+    ).rejects.toThrow("missing openshell-driver-docker");
+  });
+
   it("links failed evidence to validated jobs and falls back to the workflow run", () => {
     const source = readFileSync(resolve(".github/workflows/candidate-compatibility.yaml"), "utf8");
     const workflow = parseYaml(source) as {
