@@ -872,7 +872,8 @@
         "test/e2e/support/managed-image-activation-diagnostics.test.ts",
         "test/e2e/support/openclaw-stopped-recovery.test.ts",
         "test/security/admin-approval-helper.test.ts",
-        "test/e2e/support/openclaw-owner-diagnostic.test.ts"
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
+        "test/e2e/support/mcp-bridge-deepagents-policy.test.ts"
       ]
     },
     {

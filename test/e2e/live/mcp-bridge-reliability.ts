@@ -910,3 +910,229 @@ export async function rebuildWithoutMcpHostSecret(
   }).catch(() => undefined);
   assertExitZero(rebuild, `${artifactPrefix} rebuild without MCP host secret`);
 }
+
+export const DEEPAGENTS_MCP_CALL_TIMEOUT_MS = 5 * 60_000;
+const MISSING_TOOLS =
+  "mock protocol error: search_tools was not visible before progressive discovery;";
+const POLICY_TRANSITION = "[reason:L7 tunnel closed before inspection because policy changed: ";
+const DENIED_CONNECTION =
+  /^\[(\d+(?:\.\d+)?)\]\s+\[sandbox\]\s+\[OCSF\s*\]\s+\[ocsf\]\s+NET:OPEN\s+\[MED\]\s+DENIED /u;
+
+/** Match the pinned OpenShell generation guard, never an ordinary policy denial. */
+export function hasPolicyTransition(
+  logs: string,
+  targetUrl: string,
+  result: Pick<ShellProbeResult, "startedAt" | "finishedAt">,
+): boolean {
+  if (!URL.canParse(targetUrl)) return false;
+  const target = new URL(targetUrl);
+  const endpoint = `${target.hostname}:${target.port || "443"} [`;
+  const start = Date.parse(result.startedAt ?? "");
+  const end = Date.parse(result.finishedAt ?? "");
+  if (
+    target.protocol !== "https:" ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    end < start
+  )
+    return false;
+  return logs.split(/\r?\n/u).some((line) => {
+    const event = DENIED_CONNECTION.exec(line);
+    const at = event ? Number(event[1]) * 1000 : Number.NaN;
+    return (
+      at >= start &&
+      at <= end &&
+      (line.includes(`DENIED ${endpoint}`) || line.includes(` -> ${endpoint}`)) &&
+      line.includes(POLICY_TRANSITION)
+    );
+  });
+}
+
+/** Keep raw proxy logs in memory; retry artifacts contain only the classification. */
+async function readPolicyTransition(options: {
+  host: Pick<HostCliClient, "command" | "openshellCommandPath">;
+  sandboxName: string;
+  targetUrl: string;
+  result: ShellProbeResult;
+  remainingMs: number;
+}): Promise<boolean> {
+  const logs = await options.host.command(
+    options.host.openshellCommandPath,
+    ["logs", options.sandboxName, "-n", "4000", "--since", "5m", "--source", "sandbox"],
+    {
+      artifactName: "deepagents-policy-transition-observation",
+      env: buildAvailabilityProbeEnv(),
+      timeoutMs: Math.max(1, Math.min(10_000, Math.floor(options.remainingMs))),
+      killGraceMs: 0,
+      captureLimitBytes: 4 * 1024 * 1024,
+      persistArtifacts: false,
+    },
+  );
+  return (
+    logs.exitCode === 0 &&
+    logs.signal === null &&
+    !logs.timedOut &&
+    !logs.stdout.startsWith("[shell-probe omitted ") &&
+    hasPolicyTransition(logs.stdout, options.targetUrl, options.result)
+  );
+}
+
+/** Reconcile the controlled mock's zero tool calls before repeating native discovery. */
+export async function retryDeepAgentsPolicyTransition<T extends ShellProbeResult>(options: {
+  agent: string;
+  initialResult: T;
+  resultToken: string;
+  targetUrl?: string | undefined;
+  host: Pick<HostCliClient, "command" | "openshellCommandPath">;
+  sandboxName: string;
+  deadline: number;
+  noToolCall: () => boolean;
+  retry: (attempt: number) => Promise<T>;
+  writeEvidence?: ((evidence: RetryEvidence) => Promise<void>) | undefined;
+  now?: () => number;
+  observe?: (result: T, remainingMs: number) => Promise<boolean>;
+}): Promise<T> {
+  if (
+    options.agent !== "langchain-deepagents-code" ||
+    !options.targetUrl ||
+    !options.writeEvidence
+  ) {
+    return options.initialResult;
+  }
+  const now = options.now ?? (() => performance.now());
+  let transition = false;
+  const outcome = await runBoundedRetry({
+    operation: "native-mcp-discovery-policy-transition",
+    owner: "mcp-bridge-deepagents",
+    idempotence: "reconciled-mutation",
+    maxAttempts: 2,
+    run: async (attempt) => {
+      transition = false;
+      if (attempt > 1 && now() >= options.deadline) return options.initialResult;
+      const result = attempt === 1 ? options.initialResult : await options.retry(attempt);
+      const remainingMs = options.deadline - now();
+      if (
+        result.exitCode === 0 &&
+        result.signal === null &&
+        !result.timedOut &&
+        result.stdout.includes(MISSING_TOOLS) &&
+        !result.stdout.includes(options.resultToken) &&
+        options.noToolCall() &&
+        remainingMs > 0
+      ) {
+        transition = await (options.observe
+          ? options.observe(result, remainingMs)
+          : readPolicyTransition({
+              host: options.host,
+              sandboxName: options.sandboxName,
+              targetUrl: options.targetUrl!,
+              result,
+              remainingMs,
+            }));
+      }
+      return result;
+    },
+    classify: (result) =>
+      result?.exitCode === 0 &&
+      result.signal === null &&
+      !result.timedOut &&
+      result.stdout.includes(options.resultToken)
+        ? { outcome: "passed" }
+        : {
+            outcome: "failed",
+            failureClass: transition ? "transient-external" : "ambiguous-mutation",
+          },
+    reconcile: () => Promise.resolve(options.noToolCall() && now() < options.deadline),
+    onEvidence: options.writeEvidence,
+  });
+  return outcome.value ?? options.initialResult;
+}
+
+/** Keep native command execution and bounded recovery in the existing reliability owner. */
+export async function runMcpAdapterToolCall(
+  host: HostCliClient,
+  sandbox: SandboxClient,
+  options: {
+    agent: "openclaw" | "hermes" | "langchain-deepagents-code";
+    sandboxName: string;
+    artifactName: string;
+    resultToken: string;
+    toolChallenge: string;
+    model: string;
+    mcpUrl?: string | undefined;
+    artifacts?: Pick<ArtifactSink, "writeJson"> | undefined;
+    noToolCall: () => boolean;
+  },
+): Promise<{ result: ShellProbeResult; redactionValues: string[] }> {
+  const prompt = `Call the fake MCP tool exactly once with challenge ${options.toolChallenge} and return its result verbatim.`;
+  const hermesPayload = JSON.stringify({
+    model: options.model,
+    messages: [{ role: "user", content: prompt }],
+    max_tokens: 256,
+  });
+  // ShellProbe redacts these values before it returns command output or writes
+  // artifacts. The HTTP assertion redacts them again before Vitest formats a
+  // bounded failure preview.
+  const hermesRedactionValues = [
+    MCP_BRIDGE_TEST_CREDENTIALS.host,
+    MCP_BRIDGE_TEST_CREDENTIALS.rotatedHost,
+    MCP_BRIDGE_TEST_CREDENTIALS.compatibleEndpoint,
+    options.toolChallenge,
+    prompt,
+    hermesPayload,
+  ];
+  const command =
+    options.agent === "openclaw"
+      ? `nemoclaw-start openclaw agent --agent main --json --thinking off --session-id ${shellQuote(`mcp-e2e-native-${options.artifactName}`)} -m ${shellQuote(prompt)}`
+      : options.agent === "hermes"
+        ? [
+            ...HERMES_MCP_ENV_LOAD_COMMANDS,
+            buildHermesMcpChatProbeScript(hermesPayload, options.resultToken),
+          ].join("\n")
+        : `nemoclaw-start dcode -n ${JSON.stringify(prompt)}`;
+  const deadline = performance.now() + DEEPAGENTS_MCP_CALL_TIMEOUT_MS;
+  const runToolCall = (artifactName: string) =>
+    sandbox.execShell(
+      options.sandboxName,
+      trustedSandboxShellScript(["set -eu", command].join("\n")),
+      {
+        artifactName,
+        env: buildAvailabilityProbeEnv(),
+        captureLimitBytes:
+          options.agent === "hermes" ? HERMES_MCP_FAILURE_CAPTURE_BYTES : undefined,
+        redactionValues: options.agent === "hermes" ? hermesRedactionValues : [],
+        timeoutMs:
+          options.agent === "langchain-deepagents-code"
+            ? Math.max(1, Math.floor(deadline - performance.now()))
+            : 5 * 60_000,
+      },
+    );
+  const initialResult = await runToolCall(options.artifactName);
+  const result =
+    options.agent === "hermes"
+      ? await retryHermesGatewayDraining({
+          initialResult,
+          retry: (attempt) =>
+            runToolCall(`${options.artifactName}-gateway-draining-retry-${attempt}`),
+        })
+      : await retryDeepAgentsPolicyTransition({
+          agent: options.agent,
+          initialResult,
+          resultToken: options.resultToken,
+          targetUrl: options.mcpUrl,
+          host,
+          sandboxName: options.sandboxName,
+          deadline,
+          noToolCall: options.noToolCall,
+          retry: (attempt) => runToolCall(`${options.artifactName}-policy-stale-retry-${attempt}`),
+          writeEvidence: options.artifacts
+            ? async (evidence) => {
+                await options.artifacts!.writeJson(
+                  `${options.artifactName}-retry-evidence.json`,
+                  evidence,
+                );
+              }
+            : undefined,
+        });
+  return { result, redactionValues: hermesRedactionValues };
+}

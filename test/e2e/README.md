@@ -688,6 +688,13 @@ Unknown or unverifiable-owner diagnostics remain failures. The deterministic cla
 bound are covered by `support/mcp-bridge-reliability.test.ts`. The retry has its own command artifact
 and must succeed idempotently from the verified committed source. Production Hermes add owns reload-transport reconciliation, so
 the E2E boundary does not retry a Hermes mutation after transport loss.
+Deep Agents native discovery may repeat once when the mock reports missing discovery tools and
+OpenShell records a policy-transition connection closure for the same endpoint during that command.
+The fixture must first confirm that neither controlled endpoint received a tool call. Ordinary
+policy denials, unavailable logs, and unknown failures remain failures. Both commands and the log
+probe share the original five-minute deadline. Each attempt retains its command artifacts;
+`mcp-bridge-reliability.ts` writes bounded retry evidence without raw policy logs.
+`support/mcp-bridge-deepagents-policy.test.ts` owns the classifier, reconciliation, and deadline checks.
 The workflow records one publication cohort before its PR producer matrix runs. Failed-job reruns
 reuse that cohort and replace only the stable run-scoped artifact owned by each retried agent.
 Consumers accept one complete cohort from the same run at the current or an earlier attempt. They
