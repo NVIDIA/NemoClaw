@@ -121,7 +121,7 @@ describe("PR merge conflict fixer workflow boundary", () => {
   it("keeps credentials and direct network egress out of Pi (#7542)", () => {
     const configure = namedStep(resolve, "Configure OpenShell inference");
     expect(configure.env).toEqual({
-      OPENAI_API_KEY: "${{ secrets.NVIDIA_API_KEY }}",
+      OPENAI_API_KEY: "${{ secrets.OPENROUTER_API_KEY }}",
     });
     expect(configure.run).toBe(resolverInvocation("configure"));
 
@@ -129,7 +129,7 @@ describe("PR merge conflict fixer workflow boundary", () => {
     expect(pi.env).toBeUndefined();
     expect(pi.run).toBe(resolverInvocation("run"));
     expect(namedStep(resolve, "Install OpenShell").run).toContain(
-      "env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY -u NVIDIA_API_KEY",
+      "env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY -u OPENROUTER_API_KEY",
     );
     expect(record(resolve.env).OPENSHELL_GATEWAY_ENDPOINT).toBe("http://127.0.0.1:8080");
     expect(record(resolve.env).PI_IMAGE).toBe(
@@ -140,7 +140,7 @@ describe("PR merge conflict fixer workflow boundary", () => {
     expect(sandboxName.length).toBeLessThanOrEqual(19);
     expect(sandboxName).toMatch(/^(?!.*--)[a-z]([a-z0-9-]*[a-z0-9])?$/u);
     expect(workflowSource.match(/\$\{\{\s*secrets\.[A-Z0-9_]+\s*\}\}/gu)).toEqual([
-      "${{ secrets.NVIDIA_API_KEY }}",
+      "${{ secrets.OPENROUTER_API_KEY }}",
     ]);
     expect(workflowSource).not.toMatch(
       /\b(?:PAT|GitHub App|checks:\s*write|statuses:\s*write)\b/iu,

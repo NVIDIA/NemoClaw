@@ -88,13 +88,13 @@ jobs:
 
       - name: Install OpenShell
         run: |
-          env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY -u NVIDIA_API_KEY \
+          env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY -u OPENROUTER_API_KEY \
             NEMOCLAW_NON_INTERACTIVE=1 \
             bash "$TRUSTED_CHECKOUT/scripts/install-openshell.sh"
 
       - name: Configure OpenShell inference
         env:
-          OPENAI_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: node --no-warnings "$TRUSTED_CHECKOUT/tools/pr-merge-conflict-fixer/resolve.mts" configure
 
       - name: Create the credential-free sandbox

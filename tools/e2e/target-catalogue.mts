@@ -266,9 +266,9 @@ function runtimeAgnosticTarget(
 
 const hostedInference = {
   NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
-  NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1",
-  NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-  NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+  NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+  NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
 } as const;
 
 const nonInteractive = {
@@ -600,9 +600,9 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       NEMOCLAW_SANDBOX_NAME: "e2e-bootstrap",
       NEMOCLAW_RECREATE_SANDBOX: "1",
       NEMOCLAW_PROVIDER: "custom",
-      NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1",
-      NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
       NEMOCLAW_PREFERRED_API: "openai-completions",
       SKIP_DOCKER_PULL: "1",
     },
@@ -1498,9 +1498,9 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       ...nonInteractive,
       NEMOCLAW_AGENT: "hermes",
       NEMOCLAW_PROVIDER: "custom",
-      NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1",
-      NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
       NEMOCLAW_PREFERRED_API: "openai-completions",
       NEMOCLAW_SANDBOX_NAME: "e2e-rebuild-hermes",
       OPENSHELL_GATEWAY: "nemoclaw",

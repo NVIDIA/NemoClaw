@@ -235,14 +235,14 @@ describe("standard E2E execution profile", () => {
     );
   });
 
-  it("requires catalogue-nvidia-inference to source NVIDIA_INFERENCE_API_KEY from secrets.NVIDIA_API_KEY", () => {
+  it("requires catalogue-nvidia-inference to source NVIDIA_INFERENCE_API_KEY from secrets.OPENROUTER_API_KEY", () => {
     const workflow = readWorkflow() as {
       jobs: Record<string, { secrets: Record<string, string> }>;
     };
     workflow.jobs["catalogue-nvidia-inference"]!.secrets.NVIDIA_INFERENCE_API_KEY = workflow.jobs[
       "catalogue-nvidia-inference"
     ]!.secrets.NVIDIA_INFERENCE_API_KEY!.replace(
-      "secrets.NVIDIA_API_KEY",
+      "secrets.OPENROUTER_API_KEY",
       "secrets.NVIDIA_INFERENCE_API_KEY",
     );
 

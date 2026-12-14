@@ -10,6 +10,7 @@ const HOST_CREDENTIALS = [
   "GITHUB_TOKEN",
   "NVIDIA_API_KEY",
   "OPENAI_API_KEY",
+  "OPENROUTER_API_KEY",
   "POST_MERGE_DOCS_API_KEY",
   "PR_REVIEW_ADVISOR_API_KEY",
 ] as const;
@@ -338,7 +339,7 @@ function startOpenShellInference(
           "--credential",
           "OPENAI_API_KEY",
           "--config",
-          "OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1",
+          "OPENAI_BASE_URL=https://openrouter.ai/api/v1",
         ],
         { env: providerEnv, timeout: PROVIDER_CONFIGURATION_TIMEOUT_MS },
       );

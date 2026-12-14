@@ -38,7 +38,7 @@ const guardedCallerSecret = (name: string, hosted = false): string => {
   if (name === "HOSTED_INFERENCE_API_KEY") {
     return `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`;
   }
-  const repoSecret = name === "NVIDIA_INFERENCE_API_KEY" ? "NVIDIA_API_KEY" : name;
+  const repoSecret = name === "NVIDIA_INFERENCE_API_KEY" ? "OPENROUTER_API_KEY" : name;
   return `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${repoSecret} || '' }}`;
 };
 const SKILL_AGENT_UPLOAD_PATH = `${[
