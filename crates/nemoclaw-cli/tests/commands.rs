@@ -4,7 +4,7 @@
 use std::fs;
 
 #[test]
-fn compile_refuses_a_docker_desktop_option_for_other_gateway_targets_without_writing() {
+fn exporting_a_file_refuses_a_docker_desktop_option_for_other_gateway_targets_without_writing() {
     use nemoclaw_sdk::config::{Document, Gateway, ManagedTarget};
 
     let managed = Document::parse(
@@ -26,14 +26,18 @@ fn compile_refuses_a_docker_desktop_option_for_other_gateway_targets_without_wri
         let output = directory.path().join(name);
         fs::write(&input, serde_json::to_vec(&document).unwrap()).unwrap();
         let result = crate::nemoclaw()
-            .arg("compile")
+            .arg("export")
             .arg(&input)
-            .arg("--docker-desktop")
-            .arg("--output")
+            .args(["--format", "hcl", "--docker-desktop", "--output"])
             .arg(&output)
             .output()
             .unwrap();
-        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         assert!(
             String::from_utf8_lossy(&result.stderr)
                 .contains("--docker-desktop requires a managed Docker gateway")

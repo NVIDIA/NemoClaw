@@ -64,6 +64,9 @@ fn main() -> ExitCode {
 
 async fn run() -> ExitCode {
     let cli = Cli::parse();
+    if let Err(error) = cli.check() {
+        error.exit();
+    }
     if let args::Command::OpenShell { args } = &cli.command {
         return openshell::run(&cli, args);
     }
@@ -91,6 +94,7 @@ async fn run() -> ExitCode {
         args::Command::Export {
             format: args::ExportFormat::Yaml,
             output,
+            ..
         } => output.clone(),
         _ => None,
     };

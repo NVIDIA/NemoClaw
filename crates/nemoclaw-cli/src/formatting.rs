@@ -40,7 +40,9 @@ impl RenderContext {
             Command::Plan { file, .. } => ("Plan", file.clone()),
             Command::Apply { file, .. } => ("Apply", Some(file.clone())),
             Command::Destroy { .. } => ("Destroy", None),
-            Command::Compile { file, .. } => ("Compile", Some(file.clone())),
+            Command::Export {
+                file: Some(file), ..
+            } => ("Export", Some(file.clone())),
             Command::Export {
                 format: ExportFormat::Hcl,
                 ..
@@ -201,7 +203,7 @@ pub(crate) fn render(
     }
 }
 
-/// What `compile` wrote, and where to start.
+/// What an HCL export of a file wrote, and where to start.
 fn compiled(output: &std::path::Path, files: &[String]) -> String {
     let directory = terminal_text(&output.display().to_string());
     format!(
