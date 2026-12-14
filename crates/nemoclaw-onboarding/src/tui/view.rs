@@ -87,24 +87,27 @@ impl JourneyWizard {
         .split(body);
         self.render_logo(frame, rows[0], brand.filter(|_| body.width >= 80), compact);
         let asking = self.started && matches!(&current, Ok(Some(_)));
-        let mut lines = if !self.started {
-            welcome()
+        let (mut lines, mut selected_line) = if !self.started {
+            (welcome(), None)
         } else if let Err(error) = &current {
-            vec![
-                Line::from(Span::styled(
-                    terminal_text(&error.to_string()),
-                    Style::new().fg(WARNING),
-                )),
-                Line::from(""),
-                Line::from(Span::styled(
-                    "The questionnaire cannot continue. Press ← to go back or Esc to cancel.",
-                    Style::new().fg(MUTED),
-                )),
-            ]
+            (
+                vec![
+                    Line::from(Span::styled(
+                        terminal_text(&error.to_string()),
+                        Style::new().fg(WARNING),
+                    )),
+                    Line::from(""),
+                    Line::from(Span::styled(
+                        "The questionnaire cannot continue. Press ← to go back or Esc to cancel.",
+                        Style::new().fg(MUTED),
+                    )),
+                ],
+                None,
+            )
         } else if let Ok(Some(question)) = current.as_ref() {
             self.question_lines(question, rows[2].width)
         } else {
-            self.review_lines(review_text_area(rows[2]).width)
+            (self.review_lines(scrollbar_text_area(rows[2]).width), None)
         };
         // Review lists them after the target, so the verdict opens the screen.
         if self.started
@@ -112,14 +115,20 @@ impl JourneyWizard {
             && let Ok(resolution) = self.resolution()
         {
             let mut information = information_lines(&resolution);
+            selected_line = selected_line.map(|line| line + information.len());
             information.append(&mut lines);
             lines = information;
         }
-        let content = Paragraph::new(lines).wrap(Wrap { trim: false });
         if reviewing {
-            self.render_review(frame, rows[2], content);
+            self.render_review(
+                frame,
+                rows[2],
+                Paragraph::new(lines).wrap(Wrap { trim: false }),
+            );
+        } else if let Some(selected_line) = selected_line {
+            self.render_question(frame, rows[2], lines, selected_line);
         } else {
-            frame.render_widget(content, rows[2]);
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), rows[2]);
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
@@ -138,7 +147,7 @@ impl JourneyWizard {
     /// offset is clamped here as well as when scrolling, because a resize can
     /// shrink the limit after the last key press.
     fn render_review(&self, frame: &mut Frame<'_>, area: Rect, content: Paragraph<'_>) {
-        let text = review_text_area(area);
+        let text = scrollbar_text_area(area);
         let height = content.line_count(text.width);
         let limit =
             u16::try_from(height.saturating_sub(usize::from(text.height))).unwrap_or(u16::MAX);
@@ -162,7 +171,77 @@ impl JourneyWizard {
         }
     }
 
-    fn question_lines(&self, question: &JourneyQuestion, width: u16) -> Vec<Line<'static>> {
+    /// Keep the active choice in view when a question's options do not fit.
+    fn render_question(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        lines: Vec<Line<'static>>,
+        selected_line: usize,
+    ) {
+        let content = Paragraph::new(lines.clone()).wrap(Wrap { trim: false });
+        let initial_height = content.line_count(area.width);
+        let text = if initial_height > usize::from(area.height) {
+            scrollbar_text_area(area)
+        } else {
+            area
+        };
+        let height = content.line_count(text.width);
+        let limit =
+            u16::try_from(height.saturating_sub(usize::from(text.height))).unwrap_or(u16::MAX);
+        let offset = if limit == 0 {
+            0
+        } else {
+            let before = Paragraph::new(
+                lines
+                    .iter()
+                    .take(selected_line)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+            .wrap(Wrap { trim: false })
+            .line_count(text.width);
+            let through = Paragraph::new(
+                lines
+                    .iter()
+                    .take(selected_line.saturating_add(1))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+            .wrap(Wrap { trim: false })
+            .line_count(text.width);
+            let viewport = usize::from(text.height);
+            let selected_height = through.saturating_sub(before);
+            let desired = if selected_height > viewport {
+                before
+            } else {
+                through.saturating_sub(viewport)
+            };
+            u16::try_from(desired.min(usize::from(limit))).unwrap_or(limit)
+        };
+        frame.render_widget(content.scroll((offset, 0)), text);
+        if limit > 0 {
+            let mut scrollbar = ScrollbarState::new(usize::from(limit))
+                .position(usize::from(offset))
+                .viewport_content_length(usize::from(text.height));
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .begin_symbol(None)
+                    .end_symbol(None)
+                    .track_symbol(Some("│"))
+                    .thumb_symbol("┃")
+                    .style(Style::new().fg(DIM)),
+                area,
+                &mut scrollbar,
+            );
+        }
+    }
+
+    fn question_lines(
+        &self,
+        question: &JourneyQuestion,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Option<usize>) {
         let mut title = vec![Span::styled(
             terminal_text(&labels::title(question)),
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
@@ -177,6 +256,7 @@ impl JourneyWizard {
             ),
         ]);
         let mut lines = vec![Line::from(title)];
+        let mut selected_line = None;
         if let Some(image) = &self.automatic_image {
             lines.push(Line::from(Span::styled(
                 format!("Automatically selected image: {}", terminal_text(image)),
@@ -299,6 +379,7 @@ impl JourneyWizard {
             if question.omittable() {
                 choices.push("Omit".into());
             }
+            selected_line = Some(lines.len() + selected);
             lines.extend(
                 choices
                     .iter()
@@ -332,7 +413,7 @@ impl JourneyWizard {
                 )));
             }
         }
-        lines
+        (lines, selected_line)
     }
 
     /// The review, with the open configuration file wrapped to `width`.
@@ -596,8 +677,8 @@ fn choice_line(value: &str, active: bool) -> Line<'static> {
     ])
 }
 
-/// The review's scrollbar takes the last column, so its text is one short.
-fn review_text_area(area: Rect) -> Rect {
+/// A scrollbar takes the last column, so its text is one column shorter.
+fn scrollbar_text_area(area: Rect) -> Rect {
     Rect {
         width: area.width.saturating_sub(1),
         ..area

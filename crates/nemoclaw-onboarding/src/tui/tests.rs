@@ -1827,6 +1827,70 @@ fn image_choices_show_engine_metadata_without_changing_the_saved_digest() {
 }
 
 #[test]
+fn a_long_image_selection_stays_visible_on_a_short_terminal_and_in_review() {
+    let references: Vec<String> = (0..6)
+        .map(|index| {
+            format!(
+                "nc-fabric@sha256:{}",
+                char::from(b'a' + index).to_string().repeat(64)
+            )
+        })
+        .collect();
+    let references: Vec<&str> = references.iter().map(String::as_str).collect();
+    let selected = references[5];
+    let selected_head = &selected[..32];
+    let selected_tail = &selected[selected.len() - 16..];
+    let mut wizard = with_local_images(
+        Capabilities::available(),
+        "nvidia.fabric.openclaw",
+        &references,
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(question.choices().len(), references.len());
+
+    wizard.selected = 1;
+    wizard.selection_changed = true;
+    for _ in 0..4 {
+        wizard.next();
+    }
+    assert_eq!(wizard.choice_index(&question), 5);
+
+    for (width, height) in [(80, 24), (100, 24)] {
+        let screen = screen(&wizard, width, height);
+        assert!(
+            flat(&screen).contains(selected_tail),
+            "the selected image is not visible at {width} × {height}: {screen}"
+        );
+        let lines = screen.lines().collect::<Vec<_>>();
+        let selected_row = lines
+            .iter()
+            .position(|line| line.contains(selected_head))
+            .unwrap_or_else(|| {
+                panic!("the selected image is missing at {width} × {height}: {screen}")
+            });
+        assert!(
+            selected_row > 0 && lines[selected_row - 1].contains("●"),
+            "the selected image is not marked as the active choice at {width} × {height}: {screen}"
+        );
+    }
+
+    wizard.advance();
+    assert_eq!(
+        wizard.state().values().pointer(IMAGE_QUESTION),
+        Some(&serde_json::json!(selected)),
+        "Enter must accept the visible selection"
+    );
+    questions_until_review(&mut wizard);
+    wizard.toggle_configuration();
+    let review = review_end(&mut wizard, 160, 100);
+    assert!(
+        flat(&review).contains(selected_tail),
+        "the review must show the image Enter accepted: {review}"
+    );
+}
+
+#[test]
 fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() {
     let wizard = reviewing_wizard_with("nvidia.fabric.hermes");
     let resolution = wizard.state().resolve(&wizard.capabilities).unwrap();
