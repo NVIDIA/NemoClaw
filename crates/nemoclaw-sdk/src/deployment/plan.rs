@@ -990,71 +990,35 @@ pub(super) mod discovery_tests {
         );
     }
 
-    /// The starter file's all-zero digest names no image, so plan says to
-    /// replace it rather than that apply will pull it; an ordinary uncached
-    /// release image keeps the pull message. (#15321)
+    /// A sandbox whose placeholder digest configuration reports loses its
+    /// image reads' deferrals, which would say that apply pulls it; another
+    /// sandbox's absent image keeps them. (#15321)
     #[test]
-    fn the_starter_placeholder_digest_is_reported_for_replacement_not_pulling() {
+    fn skipped_image_reads_drop_only_their_own_deferrals() {
         let absent = || FabricObservation {
             status: ObservationStatus::Unavailable,
             ..FabricObservation::unknown("")
         };
-        let placeholder = format!("nc-fabric@sha256:{}", "0".repeat(64));
-        let release = format!(
-            "ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:{}",
-            "a".repeat(64)
-        );
-        let read = |sandbox: &str, image: &str| {
-            json!({
-                "mode": "data",
-                "address": format!("data.fabric_harnesses.sandbox_{sandbox}"),
-                "values": {"image": image}
-            })
-        };
         let plan: Plan = serde_json::from_value(json!({
-            "planned_values": {
-                "outputs": {"discovery": {"value": {
-                    "engine": encoded(available_engine()),
-                    "sandbox_assistant": encoded(absent()),
-                    "sandbox_assistant_acquired": null,
-                    "sandbox_released": encoded(absent()),
-                    "sandbox_released_acquired": null
-                }}},
-                "root_module": {"resources": [
-                    read("assistant", &placeholder),
-                    read("released", &release)
-                ]}
-            }
+            "planned_values": {"outputs": {"discovery": {"value": {
+                "engine": encoded(available_engine()),
+                "sandbox_assistant": encoded(absent()),
+                "sandbox_assistant_acquired": null,
+                "sandbox_released": encoded(absent()),
+                "sandbox_released_acquired": null
+            }}}}
         }))
         .unwrap();
-        let deferred = deferred(&plan);
-        let [placeholder_message, release_message] = deferred.as_slice() else {
-            panic!("expected one message per sandbox: {deferred:?}");
+        let report = plan
+            .discovery_report(&BTreeSet::new(), &BTreeMap::new(), &BTreeSet::new())
+            .unwrap();
+        assert_eq!(report.deferred().len(), 2, "{:?}", report.deferred());
+        let skipped = BTreeSet::from(["sandbox_assistant".to_owned()]);
+        let deferred = report.deferred_except(&skipped);
+        let [released] = deferred.as_slice() else {
+            panic!("expected only the other sandbox's deferral: {deferred:?}");
         };
-        assert!(
-            placeholder_message.contains("spec.sandboxes.assistant.image.ref"),
-            "{placeholder_message}"
-        );
-        assert!(
-            placeholder_message.contains("placeholder"),
-            "{placeholder_message}"
-        );
-        assert!(
-            !placeholder_message.contains("Apply pulls it"),
-            "{placeholder_message}"
-        );
-        assert!(
-            placeholder_message.contains("Images"),
-            "{placeholder_message}"
-        );
-        assert!(
-            release_message.contains("Apply pulls it"),
-            "{release_message}"
-        );
-        assert!(
-            !release_message.contains("placeholder"),
-            "{release_message}"
-        );
+        assert!(released.contains("Apply pulls it"), "{released}");
     }
 
     /// OpenTofu omits an output that is partly unknown, and keeps the reads

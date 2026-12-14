@@ -182,15 +182,25 @@ impl DiscoveryReport {
     }
     /// Unresolved prerequisites that prevent a complete resource plan.
     pub fn deferred(&self) -> Vec<String> {
-        self.unresolved(false)
+        self.unresolved(false, &BTreeSet::new())
+    }
+    /// Like [`Self::deferred`], without the reads named in `skipped` or the
+    /// reads that wait for their pulls. A caller skips the reads of images
+    /// whose prerequisite the configuration already reports.
+    pub(super) fn deferred_except(&self, skipped: &BTreeSet<String>) -> Vec<String> {
+        self.unresolved(false, skipped)
     }
     /// Supplemental catalog or apply-time readiness facts, not planning gates.
     pub fn unverified(&self) -> Vec<String> {
-        self.unresolved(true)
+        self.unresolved(true, &BTreeSet::new())
     }
-    fn unresolved(&self, advisory: bool) -> Vec<String> {
+    fn unresolved(&self, advisory: bool, skipped: &BTreeSet<String>) -> Vec<String> {
         self.observations
             .iter()
+            .filter(|(name, _)| {
+                !skipped.contains(name.as_str())
+                    && !acquired_by(name).is_some_and(|read| skipped.contains(read))
+            })
             .filter_map(|(name, observation)| {
                 use crate::discovery::ObservationStatus::Available;
                 use {DiscoveryObservation as Discovery, ReportedObservation as Reported};
@@ -226,24 +236,13 @@ impl DiscoveryReport {
                 if resolved || self.absent_image(acquired_by(name)) {
                     return None;
                 }
-                Some(if let Some(sandbox) = self.placeholder_image(name) {
-                    format!("spec.sandboxes.{sandbox}.image.ref still has the starter file's all-zero placeholder digest, which names no image, so apply cannot pull it. Replace it with the reference in the Images table of the release notes for this CLI's release, or with an image you built; see {}", crate::documentation_url("docs/get-started/first-deployment.md#using-local-docker-and-nvidia-endpoints"))
-                } else if self.absent_image(Some(name)) {
+                Some(if self.absent_image(Some(name)) {
                     format!("Selected image is not on the selected engine, so its Fabric capabilities are unverified. Apply pulls it before creating anything else; to build one, see {}", crate::documentation_url("docs/build-deploy/build.md#building-agent-images"))
                 } else {
                     unverified_message(name)
                 })
             })
             .collect()
-    }
-    /// The sandbox whose absent image, read as `name`, is the starter file's
-    /// all-zero digest: a placeholder to replace, not an image to pull.
-    fn placeholder_image<'name>(&self, name: &'name str) -> Option<&'name str> {
-        let image = self.targets.get(name)?.image.as_deref()?;
-        let digest = image.rsplit_once("@sha256:")?.1;
-        (self.absent_image(Some(name)) && digest.len() == 64 && digest.bytes().all(|b| b == b'0'))
-            .then(|| name.strip_prefix("sandbox_"))
-            .flatten()
     }
     /// Whether the read `name` found that the engine doesn't hold its image.
     fn absent_image(&self, name: Option<&str>) -> bool {
