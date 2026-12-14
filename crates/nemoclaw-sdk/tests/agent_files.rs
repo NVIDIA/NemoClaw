@@ -5,7 +5,7 @@
 //! lists them.
 use nemoclaw_sdk::{
     compile::{Generations, targets},
-    config::{ConfigError, Document, MAX_DOCUMENT_BYTES},
+    config::{AgentDocument, ConfigError, Document, MAX_DOCUMENT_BYTES},
     fabric_config,
 };
 use serde_json::Value;
@@ -384,6 +384,86 @@ fn an_agent_file_is_refused_with_its_name_and_line() {
         let refusal = rejection(directory.parse(&deployment("v1alpha2", NAMES_FILE)));
         assert!(refusal.starts_with(expected), "{expected}\n{refusal}");
     }
+}
+
+#[test]
+fn fabric_type_errors_keep_the_agent_file_field_and_position() {
+    let directory = Directory::new(&AGENT_FILE.replace("[read]", "read"));
+    let error = directory
+        .parse(&shared_deployment())
+        .and_then(|document| targets(&document, &generations()))
+        .unwrap_err();
+    let [diagnostic] = error.diagnostics() else {
+        panic!("expected one error for the shared agent file: {error}");
+    };
+    assert_eq!(
+        diagnostic.file.as_deref(),
+        Some("agents/researcher.yaml"),
+        "{error}"
+    );
+    assert_eq!(diagnostic.path.as_deref(), Some("spec.tools.enabled"));
+    assert_eq!((diagnostic.line, diagnostic.column), (Some(6), Some(14)));
+    assert!(
+        error
+            .to_string()
+            .starts_with("agents/researcher.yaml: spec.tools.enabled (line 6, column 14):"),
+        "{error}"
+    );
+}
+
+#[test]
+fn fabric_diagnostics_locate_nested_values_without_printing_them_or_map_keys() {
+    for (line, field, rejected) in [
+        ("  tools: {enabled: [read, 42]}", "tools.enabled[1]", "42"),
+        (
+            "  instructions: {system: {mode: PRIVATE_MODE, content: text}}",
+            "instructions.system.mode",
+            "PRIVATE_MODE",
+        ),
+        (
+            "  skills: {paths: PRIVATE_PATH}",
+            "skills.paths",
+            "PRIVATE_PATH",
+        ),
+        (
+            "  mcp: {servers: {PRIVATE/name~1: {transport: stdio, url: 42, exposure: harness_native}}}",
+            "mcp.servers.[entry].url",
+            "42",
+        ),
+        // A server name stays private even when another section declares
+        // a field with that name.
+        (
+            "  mcp: {servers: {enabled: {transport: stdio, url: 42, exposure: harness_native}}}",
+            "mcp.servers.[entry].url",
+            "42",
+        ),
+        ("  workflow: {target_id: 42}", "workflow.target_id", "42"),
+    ] {
+        let source = format!(
+            "apiVersion: nemoclaw.nvidia.com/v1alpha2\nkind: NemoClawAgent\nspec:\n{line}\n"
+        );
+        let error = AgentDocument::parse(source.as_bytes()).unwrap_err();
+        let [diagnostic] = error.diagnostics() else {
+            panic!("{error}");
+        };
+        assert_eq!(diagnostic.path, Some(format!("spec.{field}")), "{error}");
+        assert_eq!(diagnostic.line, Some(4));
+        assert_eq!(diagnostic.column, Some(line.find(rejected).unwrap() + 1));
+        assert!(!error.to_string().contains("PRIVATE"), "{error}");
+    }
+}
+
+#[test]
+fn checking_fabric_types_preserves_nulls_and_adapter_extensions() {
+    let file = AGENT_FILE.replace("enabled: [read]", "enabled: null\n    extra: {setting: 1}");
+    let directory = Directory::new(&file);
+    let document = directory
+        .parse(&deployment("v1alpha2", NAMES_FILE))
+        .unwrap();
+    assert_eq!(
+        compiled(&document).0["tools"],
+        serde_json::json!({"enabled": null, "extra": {"setting": 1}})
+    );
 }
 
 #[test]

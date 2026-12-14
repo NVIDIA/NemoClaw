@@ -230,6 +230,50 @@ fn terminal_brand_and_color_respect_streams_and_no_color() {
 }
 
 #[test]
+fn plan_reports_a_fabric_type_error_in_the_agent_file_in_json() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("deployment.yaml");
+    let text = include_str!("../../../examples/agents/local.yaml")
+        .replace("v1alpha1", "v1alpha2")
+        .replace(
+            "        name: main\n",
+            "        name: main\n        file: {path: agent.yaml}\n",
+        );
+    fs::write(&config, text).unwrap();
+    fs::write(
+        directory.path().join("agent.yaml"),
+        "apiVersion: nemoclaw.nvidia.com/v1alpha2\nkind: NemoClawAgent\nspec:\n  tools:\n    enabled: PRIVATE_VALUE\n",
+    )
+    .unwrap();
+    let state = directory.path().join("state");
+    let output = crate::nemoclaw()
+        .args([
+            "plan",
+            "-o",
+            "json",
+            "--progress",
+            "off",
+            "--non-interactive",
+        ])
+        .arg(config)
+        .arg("--state-dir")
+        .arg(&state)
+        .arg("--bundle")
+        .arg(directory.path().join("missing-bundle"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostic = &result["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["file"], "agent.yaml", "{result}");
+    assert_eq!(diagnostic["path"], "spec.tools.enabled");
+    assert_eq!(diagnostic["line"], 5);
+    assert_eq!(diagnostic["column"], 14);
+    assert!(!result.to_string().contains("PRIVATE_VALUE"));
+    assert!(!state.exists());
+}
+
+#[test]
 fn a_configuration_failure_lists_each_error_with_its_place() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join("input.yaml");

@@ -597,11 +597,76 @@ pub(crate) fn validate_input(value: &Value, source: Option<&str>) -> Result<(), 
         .map_err(|error| locate(error, value, source))
 }
 
-/// An agent file's schema errors, placed in its `source`.
+/// Keep the exact pointer for YAML positions, but only show field names
+/// declared on their parent. A server named `enabled` is still a map entry.
+fn fabric_diagnostic(section: &str, rejected: &serde_path_to_error::Path) -> ConfigError {
+    use serde_path_to_error::Segment;
+
+    static FABRIC: LazyLock<Value> = LazyLock::new(|| {
+        schemars::generate::SchemaSettings::draft2020_12()
+            .with(|settings| settings.inline_subschemas = true)
+            .into_generator()
+            .into_root_schema_for::<nemo_fabric_core::FabricConfig>()
+            .to_value()
+    });
+    let mut schema = &FABRIC["properties"][section];
+    let mut pointer = format!("/spec/{section}");
+    let mut path = format!("spec.{section}");
+    for segment in rejected {
+        match segment {
+            Segment::Map { key } => {
+                pointer.push_str(&format!("/{}", escape(key)));
+                if let Some(property) = schema["properties"].get(key) {
+                    path.push('.');
+                    path.push_str(key);
+                    schema = property;
+                } else {
+                    path.push_str(".[entry]");
+                    schema = &schema["additionalProperties"];
+                }
+            }
+            Segment::Seq { index } => {
+                pointer.push_str(&format!("/{index}"));
+                path.push_str(&format!("[{index}]"));
+                schema = &schema["items"];
+            }
+            // Enum variants and Serde's error text can contain rejected values.
+            Segment::Enum { .. } | Segment::Unknown => break,
+        }
+    }
+    let mut diagnostic = located(&pointer, None, "invalid public Fabric configuration");
+    diagnostic.path = Some(path);
+    diagnostic.into()
+}
+
+/// Check the types that `FabricConfig` deserializes while the agent file's
+/// YAML positions are available. Keep the original maps for the adapter.
+fn fabric_sections(spec: &Value) -> Result<(), ConfigError> {
+    use nemo_fabric_core::{
+        InstructionsConfig, McpConfig, SkillConfig, ToolsConfig, WorkflowConfig,
+    };
+
+    fn section<T: serde::de::DeserializeOwned>(spec: &Value, name: &str) -> Option<ConfigError> {
+        let error = serde_path_to_error::deserialize::<_, T>(spec.get(name)?).err()?;
+        Some(fabric_diagnostic(name, error.path()))
+    }
+
+    let errors = [
+        section::<InstructionsConfig>(spec, "instructions"),
+        section::<ToolsConfig>(spec, "tools"),
+        section::<SkillConfig>(spec, "skills"),
+        section::<McpConfig>(spec, "mcp"),
+        section::<WorkflowConfig>(spec, "workflow"),
+    ];
+    ConfigError::collect(errors.into_iter().flatten()).map_or(Ok(()), Err)
+}
+
+/// An agent file's schema and Fabric type errors, placed in its `source`.
 pub(crate) fn validate_agent_input(value: &Value, source: &str) -> Result<(), ConfigError> {
     static AGENT: LazyLock<jsonschema::Validator> =
         LazyLock::new(|| compile(super::agent_schema_ref()));
     check(&AGENT, value, super::agent_schema_ref(), Some(source))
+        .and_then(|()| fabric_sections(&value["spec"]))
         .map_err(|error| locate(error, value, Some(source)))
 }
 

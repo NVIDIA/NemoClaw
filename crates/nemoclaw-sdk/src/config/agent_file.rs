@@ -258,8 +258,9 @@ fn resolve(directory: &Path, path: &str, pointer: &str) -> Result<ResolvedAgentF
 }
 
 impl AgentDocument {
-    /// Read and validate a `NemoClawAgent` file's text under the deployment
-    /// document's YAML restrictions and the agent file schema.
+    /// Read a `NemoClawAgent` file under the deployment's YAML restrictions.
+    /// Check its schema and Fabric's public section types without applying
+    /// defaults or interpreting adapter settings.
     ///
     /// # Errors
     /// Returns an error for unreadable, oversized, malformed, or invalid input,
