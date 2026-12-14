@@ -24,6 +24,7 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
+  "test/e2e/support/brev-public-fixture-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
   "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
@@ -45,6 +46,24 @@ function runTests(...tests: string[]): () => string[] {
 }
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
+  {
+    pattern:
+      /(?:^|\/)(?:\.github\/workflows\/(?:public-fixture-key-canary|e2e-public-fixture-canary)\.yaml|tools\/e2e\/public-fixture-key-canary\.py)$/,
+    testsToRun: runTests(
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+      "test/e2e/support/brev-public-fixture-handoff.test.ts",
+      "test/e2e/support/public-fixture-key-canary.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)(?:\.github\/actions\/(?:brev-public-fixtures|unseal-public-fixture)\/action\.yaml|\.github\/workflows\/e2e-public-fixtures\.yaml|tools\/e2e\/brev-public-fixture(?:-handoff|-ownership)?\.mts)$/,
+    testsToRun: runTests(
+      "test/e2e/support/brev-public-fixture-controller.test.ts",
+      "test/e2e/support/brev-public-fixture-handoff.test.ts",
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+    ),
+  },
   {
     pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
     testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
@@ -569,16 +588,19 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/e2e/support/e2e-manifests.test.ts"),
   },
   {
-    pattern: /(?:^|\/)\.github\/workflows\/e2e\.yaml$/,
+    pattern:
+      /(?:^|\/)(?:\.github\/workflows\/e2e(?:-public-fixture-consumer)?\.yaml|tools\/e2e\/public-fixture-consumer-workflow\.mts)$/,
     testsToRun: runTests(
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
     ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/e2e-standard-profile\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/standard-profile-workflow-boundary.test.ts",
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
       "test/e2e/support/openshell-sdk-install.test.ts",
     ),
   },

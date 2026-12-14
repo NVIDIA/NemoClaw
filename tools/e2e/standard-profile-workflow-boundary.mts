@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import YAML from "yaml";
+import { validateBrevPublicFixtureJob } from "./brev-public-fixture-workflow-boundary.mts";
 import { E2E_EXECUTION_PROFILES } from "./target-catalogue.mts";
 import { TRUSTED_HERMES_SWAP_SCRIPT } from "./trusted-hermes-swap-workflow-boundary.mts";
 import {
@@ -58,7 +60,7 @@ const PROFILE_JOBS = {
     job: "catalogue-standard",
     matrix: "catalogue_standard_matrix",
     credentialBoundary: "no provider credential",
-    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME"],
+    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "PUBLIC_FIXTURE_SESSION_KEY"],
     githubToken: false,
     maxParallel: undefined,
   },
@@ -169,6 +171,9 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
         "base-image-publication",
         "generate-matrix",
         "package-openshell-sdk",
+        ...(contract.job === "catalogue-standard"
+          ? ["public-fixture-plan", "prepare-public-fixtures"]
+          : []),
       ]) ||
       job.uses !== PROFILE_WORKFLOW
     ) {
@@ -181,7 +186,8 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
     }
     const matrixOutput = `needs.generate-matrix.outputs.${contract.matrix}`;
     if (
-      job.if !== `\${{ ${matrixOutput} != '[]' }}` ||
+      job.if !==
+        `\${{ ${contract.job === "catalogue-standard" ? "always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && " : ""}${matrixOutput} != '[]' }}` ||
       record(record(job.strategy).matrix).include !== `\${{ fromJSON(${matrixOutput}) }}`
     ) {
       errors.push(`${contract.job} must use its generated catalogue matrix`);
@@ -213,6 +219,22 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
       managed_image_receipt: "${{ needs.base-image-publication.outputs.managed_image_receipt }}",
       workload_source: "${{ needs.generate-matrix.outputs.workload_source }}",
       credential_boundary: contract.credentialBoundary,
+      public_fixture_artifact_id:
+        contract.job === "catalogue-standard"
+          ? "${{ needs.prepare-public-fixtures.outputs.artifact_id }}"
+          : undefined,
+      public_fixture_attempt:
+        contract.job === "catalogue-standard"
+          ? "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}"
+          : undefined,
+      public_fixture_required:
+        contract.job === "catalogue-standard"
+          ? "${{ matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && (needs.public-fixture-plan.result != 'success' || contains(fromJSON(needs.public-fixture-plan.outputs.lanes || '[]'), 'anthropic')) }}"
+          : undefined,
+      public_fixture_ready:
+        contract.job === "catalogue-standard"
+          ? "${{ needs.public-fixture-plan.result == 'success' && needs.prepare-public-fixtures.result == 'success' }}"
+          : undefined,
       catalogue_id: "${{ matrix.id }}",
       hosted_inference_model:
         contract.job === "catalogue-hosted-inference" ? "${{ vars[matrix.model_env] }}" : undefined,
@@ -249,7 +271,9 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
       contract.secrets.some(
         (name) =>
           callerSecrets[name] !==
-          guardedCallerSecret(name, contract.job === "catalogue-hosted-inference"),
+          (name === "PUBLIC_FIXTURE_SESSION_KEY"
+            ? "${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && needs.provision-public-fixtures.outputs.session_anthropic || '' }}"
+            : guardedCallerSecret(name, contract.job === "catalogue-hosted-inference")),
       )
     ) {
       errors.push(`${contract.job} must receive only its profile secrets`);
@@ -302,6 +326,10 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
       [
         ...Object.keys(requiredInputs),
         "hosted_inference_model",
+        "public_fixture_artifact_id",
+        "public_fixture_attempt",
+        "public_fixture_required",
+        "public_fixture_ready",
         "upgrade_pr_number",
         "upgrade_base_sha",
       ]
@@ -323,7 +351,18 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
   ) {
     errors.push("standard E2E profile must accept an optional selected hosted model");
   }
-  for (const name of ["upgrade_pr_number", "upgrade_base_sha"]) {
+  for (const name of ["public_fixture_required", "public_fixture_ready"]) {
+    if (!isDeepStrictEqual(record(inputs[name]), { default: false, type: "boolean" }))
+      errors.push(
+        "standard E2E profile must keep managed fixture guards optional for unrelated rows",
+      );
+  }
+  for (const name of [
+    "upgrade_pr_number",
+    "upgrade_base_sha",
+    "public_fixture_artifact_id",
+    "public_fixture_attempt",
+  ]) {
     if (
       !isDeepStrictEqual(record(inputs[name]), { required: false, type: "string", default: "" })
     ) {
@@ -336,6 +375,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "NVIDIA_API_KEY",
     "NVIDIA_INFERENCE_API_KEY",
     "HOSTED_INFERENCE_API_KEY",
+    "PUBLIC_FIXTURE_SESSION_KEY",
   ];
   const declaredSecrets = record(call.secrets);
   if (
@@ -391,11 +431,16 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     if (jobEnv[name] !== expected) errors.push(`standard E2E profile must set ${name}`);
   }
 
+  errors.push(...validateBrevPublicFixtureJob(runJob, "anthropic"));
   const workflowSteps = steps(runJob.steps);
   const expectedStepNames = [
     "Validate catalogue execution plan",
     "Provision trusted Hermes E2E swap",
     "Set up the pinned v1 protoc",
+    "Require managed public fixture preparation for this row",
+    "Reject stale public fixture preparation on partial reruns",
+    "Download managed public HTTPS fixtures",
+    "Unseal only this lane's forwarding identity",
     undefined,
     "Authenticate to Docker Hub",
     "Install target host dependencies",
@@ -410,6 +455,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "Install OpenShell CLI",
     "Install OpenShell CLI without workflow credentials",
     "Prepare GPU launch-readiness runtime directory",
+    "Configure managed public HTTPS fixtures",
     "Run catalogue E2E target",
     "Finalize runner comparison telemetry",
     "Write E2E evidence manifest",
@@ -510,7 +556,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     checkoutWith.ref !== "${{ inputs.candidate_sha }}" ||
     checkoutWith["fetch-depth"] !== 0 ||
     checkoutWith["persist-credentials"] !== false ||
-    workflowSteps.indexOf(checkout ?? {}) !== 3
+    workflowSteps.indexOf(checkout ?? {}) !== 7
   ) {
     errors.push("standard E2E profile must check out checkout_sha without credentials");
   }
@@ -871,7 +917,9 @@ export function validateStandardProfileWorkflowBoundary(
   workflow: WorkflowRecord,
   profilePath = DEFAULT_PROFILE_PATH,
 ): string[] {
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
+  const errors: string[] = [...expanded.errors];
   validateProfileCallers(errors, workflow);
   validateProfileWorkflow(errors, record(YAML.parse(readFileSync(profilePath, "utf8"))));
   return errors;

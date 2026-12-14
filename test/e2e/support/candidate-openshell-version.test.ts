@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import YAML from "yaml";
+import { readWorkflow } from "../../helpers/e2e-workflow-contract";
 import assert from "node:assert/strict";
 import { describe, expect, it, vi } from "vitest";
 import * as installerPins from "../../../scripts/checks/extract-installer-pins.mts";
@@ -236,7 +236,9 @@ function prepareRuntimeFixture(
   location = "local",
 ) {
   const runtime = reviewedOpenShellMcpRuntime(version);
-  const workflow = YAML.parse(readFileSync(".github/workflows/e2e.yaml", "utf8"));
+  const workflow = readWorkflow() as {
+    jobs: Record<string, { steps: Array<{ name: string; run: string }> }>;
+  };
   const home = join(directory, "home");
   const bin = { local: join(home, ".local", "bin"), path: join(directory, "active-bin") }[
     location
@@ -258,6 +260,7 @@ function prepareRuntimeFixture(
   const step = workflow.jobs[job].steps.find(
     (step: { name: string }) => step.name === "Install OpenShell CLI",
   );
+  assert.ok(step, "expanded runtime job must install OpenShell CLI");
   return {
     runtime,
     bin,

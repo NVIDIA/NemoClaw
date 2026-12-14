@@ -374,6 +374,7 @@ describe("authenticated MCP live fixtures", () => {
       { mode: 0o755 },
     );
 
+    const observation = progressProbe();
     try {
       let failure: unknown;
       try {
@@ -381,7 +382,7 @@ describe("authenticated MCP live fixtures", () => {
           cloudflaredBin: cloudflared,
           cleanup: { add: vi.fn() },
           label: "redaction fixture",
-          progress: progressProbe().progress,
+          progress: observation.progress,
           server: { port: 43123, close: async () => {} },
         });
       } catch (error) {
@@ -415,6 +416,7 @@ describe("authenticated MCP live fixtures", () => {
       expect(message).not.toContain("tunnel-password-value");
       expect(message).not.toContain("tunnel-payload");
     } finally {
+      observation.progress.stop();
       fs.rmSync(directory, { force: true, recursive: true });
     }
   });
@@ -459,6 +461,26 @@ describe("authenticated MCP live fixtures", () => {
       expect(message).not.toContain(`${credentialPrefix}${credentialTail}`);
     } finally {
       fs.rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  it("rejects a missing environment CA before binding the HTTPS listener", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-mcp-missing-ca-"));
+    const certificate = path.join(directory, "server.crt");
+    const key = path.join(directory, "server.key");
+    fs.writeFileSync(certificate, fixtureTls.cert);
+    fs.writeFileSync(key, fixtureTls.key);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_CERT", certificate);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_KEY", key);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_CA_CERT", path.join(directory, "missing-ca"));
+    const listen = vi.spyOn(https.Server.prototype, "listen");
+    try {
+      await expect(startFakeMcpHttpsServer({ secret: "fixture-secret" })).rejects.toThrow();
+      expect(listen).not.toHaveBeenCalled();
+    } finally {
+      listen.mockRestore();
+      vi.unstubAllEnvs();
+      fs.rmSync(directory, { recursive: true, force: true });
     }
   });
 
