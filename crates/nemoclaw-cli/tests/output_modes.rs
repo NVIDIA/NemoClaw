@@ -233,7 +233,7 @@ fn terminal_brand_and_color_respect_streams_and_no_color() {
 fn plan_reports_a_fabric_type_error_in_the_agent_file_in_json() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join("deployment.yaml");
-    let text = include_str!("../../../examples/agents/local.yaml")
+    let text = include_str!("../../../examples/agents/fabric-openclaw.yaml")
         .replace("v1alpha1", "v1alpha2")
         .replace(
             "        name: main\n",
