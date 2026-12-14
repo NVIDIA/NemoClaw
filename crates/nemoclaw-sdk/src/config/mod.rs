@@ -148,6 +148,32 @@ impl Document {
         serde_saphyr::to_string(self)
             .map_err(|_| ConfigError::new("cannot serialize configuration"))
     }
+
+    /// Count the bytes `yaml` would write for an inlined deployment, stopping
+    /// at the reader's limit without allocating the output string.
+    pub(crate) fn validate_export_size(&self) -> Result<(), ConfigError> {
+        struct Size(u64);
+        impl std::fmt::Write for Size {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.0 += text.len() as u64;
+                if self.0 > MAX_DOCUMENT_BYTES {
+                    return Err(std::fmt::Error);
+                }
+                Ok(())
+            }
+        }
+        let mut size = Size(0);
+        serde_saphyr::to_fmt_writer(&mut size, self).map_err(|_| {
+            if size.0 > MAX_DOCUMENT_BYTES {
+                ConfigError::new(
+                    "exported YAML would exceed 1 MiB; reduce the deployment size. Shared agent file sections count once per sandbox",
+                )
+            } else {
+                ConfigError::new("cannot serialize configuration")
+            }
+        })
+    }
+
     pub fn digest(&self) -> String {
         // Named declaration order is not deployment intent; retain authored order on export.
         let mut canonical = self.clone();

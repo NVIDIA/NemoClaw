@@ -33,6 +33,7 @@ Empty or zero selects a default only where stated.
 - The parser checks memory threshold ordering and GPU/KV budget relationships; that a recipe's GPU belongs to a hardware profile's GPU family; recipe path safety, byte-length limits, environment-map conflicts, snapshot file uniqueness, directory conflicts, and total-size overflow.
 - Schema validation does not observe hardware, image labels, model weights, credentials, ownership, connectivity, or inference readiness. Those checks run during the relevant SDK operation.
 - Only a document read from a file can name an agent file. Plan, apply, and compile read each one relative to the document's directory, under the document's YAML restrictions and its own 1 MiB limit, and check it against the agent file schema; errors name the file and line. A pinned digest must match the file's bytes. The intent record keeps the sections each file held, so destroy and export do not read the file, and finishing an interrupted apply refuses a file whose sections changed for a sandbox that apply had not finished creating.
+- A deployment that names agent files must also fit in 1 MiB of YAML after the SDK applies defaults and writes the sections inline once per sandbox. Export checks the limit again after refreshing the deployment.
 
 ## Document Structure
 

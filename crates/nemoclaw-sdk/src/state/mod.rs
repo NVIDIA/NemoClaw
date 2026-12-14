@@ -186,46 +186,44 @@ impl Record {
         if !self.pending {
             return Ok(());
         }
-        let targets = crate::compile::targets(document, &self.generations)?;
-        let changed: Vec<&String> = self
-            .pending_creations
-            .iter()
-            .filter(|(address, desired)| {
-                !targets
-                    .iter()
-                    .any(|target| &target.address == *address && &target.values == *desired)
-            })
-            .map(|(address, _)| address)
-            .collect();
-        if changed.is_empty() {
-            return Ok(());
-        }
-        // A pending sandbox whose agent file now holds other sections:
-        // name the file and the digest apply recorded.
-        for (sandbox, recorded) in &self.agent_files {
+        let conflict = Error::Conflict(
+            "unfinished creation requires its original resource configuration; retain the pending resource while revising unrelated intent",
+        );
+        // The sandbox row omits the agent's sections. It can be the only
+        // creation still pending if OpenTofu never started the agent. A
+        // retry can move the same sections between a file and the document.
+        for previous in self.document.sandboxes() {
+            let sandbox = previous.name;
             let addresses = [
                 format!("openshell_sandbox.{sandbox}"),
                 format!("{}.{sandbox}", nemoclaw_fabric::agent::RESOURCE_TYPE),
                 crate::compile::agent_configuration_address(sandbox),
             ];
-            let pending = changed.iter().any(|address| addresses.contains(address));
-            let sections = document
-                .spec
-                .sandboxes
-                .get(sandbox)
-                .and_then(|configured| configured.agent.resolved_file.as_ref())
-                .map(|resolved| &resolved.sections);
-            if pending && sections != Some(&recorded.sections) {
+            if addresses
+                .iter()
+                .any(|address| self.pending_creations.contains_key(address))
+                && let Some(current) = document.spec.sandboxes.get(sandbox)
+                && current.agent.fabric_sections()? != previous.agent.fabric_sections()?
+            {
+                let Some(recorded) = &previous.agent.resolved_file else {
+                    return Err(conflict);
+                };
                 return Err(Error::AgentFileChanged {
-                    sandbox: sandbox.clone(),
+                    sandbox: sandbox.to_owned(),
                     path: recorded.path.clone(),
                     digest: recorded.digest.clone(),
                 });
             }
         }
-        Err(Error::Conflict(
-            "unfinished creation requires its original resource configuration; retain the pending resource while revising unrelated intent",
-        ))
+        let targets = crate::compile::targets(document, &self.generations)?;
+        if self.pending_creations.iter().any(|(address, desired)| {
+            !targets
+                .iter()
+                .any(|target| &target.address == address && &target.values == desired)
+        }) {
+            return Err(conflict);
+        }
+        Ok(())
     }
     pub fn begin_apply(
         &mut self,

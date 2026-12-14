@@ -77,6 +77,8 @@ spec:
 - An agent that names a file sets none of the five sections inline, and the file holds only them: no `metadata` and no other agent field.
 - Plan, apply, and `nemoclaw compile` read the file, so they refuse a deployment that names one from standard input, and `nemoclaw onboard` doesn't take one. Errors name the file and the line in it.
 - Several agents can name one file.
+  Each file can be at most 1 MiB, and the deployment must still fit in 1 MiB of YAML with defaults and the sections written inline.
+  A shared file's sections count once for each sandbox that uses it.
 - To pin the file, set `digest` to `sha256:` and the hash `sha256sum` prints for it. Plan then refuses any other bytes, so changing the file takes a deployment edit, as changing an image digest does.
 
 Apply replaces the sandbox only when the file's sections change; an edit to comments or formatting replaces nothing.

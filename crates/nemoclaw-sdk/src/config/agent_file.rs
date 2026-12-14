@@ -128,15 +128,17 @@ impl Document {
         errors.finish()
     }
 
-    /// Check that each agent's file was read, and that what was
-    /// read is that file: its path, and the digest the document pins.
+    /// Check each file's path and pin, and that the deployment still fits
+    /// in one document when export writes the sections inline.
     pub(super) fn validate_agent_files(&self) -> Result<(), ConfigError> {
         let mut errors = Errors::default();
+        let mut has_files = false;
         for sandbox in self.sandboxes() {
             let agent = &sandbox.agent;
             let pointer = format!("/spec/sandboxes/{}/agent", sandbox.name);
             match (&agent.file, &agent.resolved_file) {
                 (Some(file), Some(resolved)) => {
+                    has_files = true;
                     let consistent = resolved.path == file.path
                         && file
                             .digest
@@ -164,7 +166,13 @@ impl Document {
                 (None, None) => {}
             }
         }
-        errors.finish()
+        errors.finish()?;
+        if has_files {
+            self.clone()
+                .with_inline_agent_files()
+                .validate_export_size()?;
+        }
+        Ok(())
     }
 
     /// The agent file sections each agent holds, by sandbox name.

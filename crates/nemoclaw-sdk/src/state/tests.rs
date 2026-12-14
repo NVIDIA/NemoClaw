@@ -1007,6 +1007,40 @@ fn recovery_refuses_only_a_pending_sandbox_whose_agent_file_sections_changed() {
         ("assistant", "agent.yaml", &recorded.digest)
     );
     assert!(error.to_string().contains(&recorded.digest), "{error}");
+
+    // OpenTofu saved the configuration, started the sandbox, and never
+    // started the agent. Only the sandbox's create reply is missing.
+    let sandbox = "openshell_sandbox.assistant".to_owned();
+    let configuration = crate::compile::agent_configuration_address("assistant");
+    record.forget_unstarted_creations(
+        &BTreeSet::new(),
+        &[configuration.clone(), sandbox.clone()].into(),
+    );
+    let binding = StateBinding {
+        id: "configuration-id".into(),
+        ..Default::default()
+    };
+    record.reconcile_pending_creations(&[(configuration, binding)].into());
+    assert_eq!(record.pending_creation_addresses(), [sandbox].into());
+    record.validate_pending_intent(&commented).unwrap();
+    assert!(matches!(
+        record.validate_pending_intent(&changed),
+        Err(Error::AgentFileChanged { digest, .. }) if digest == recorded.digest
+    ));
+
+    // A retry may move the same sections inline. If it too is interrupted,
+    // the sandbox still needs those sections, whichever form supplies them.
+    let inline = commented.with_inline_agent_files();
+    record.validate_pending_intent(&inline).unwrap();
+    let earlier = record.pending_creation_addresses();
+    record.begin_apply(&inline, BTreeMap::new());
+    record.forget_unstarted_creations(&earlier, &BTreeSet::new());
+    record.validate_pending_intent(&document).unwrap();
+    assert!(matches!(
+        record.validate_pending_intent(&changed),
+        Err(Error::Conflict(_))
+    ));
+
     // Once the creation finishes, a changed file is an ordinary revision.
     record.finish_apply();
     record.validate_pending_intent(&changed).unwrap();

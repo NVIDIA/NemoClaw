@@ -226,6 +226,8 @@ pub(super) fn exported(
     // file held inline.
     let document = document.with_inline_agent_files();
     document.validate()?;
+    // An observed credential reference can be longer than the applied one.
+    document.validate_export_size()?;
     Ok(document)
 }
 
@@ -518,14 +520,22 @@ mod tests {
         assert!(exported_examples > 20, "examples were not found");
     }
 
-    /// An agent whose Fabric sections came from an agent file exports
-    /// them inline, from state alone: the file is gone when export runs.
-    #[test]
-    fn export_writes_agent_file_sections_inline() {
+    /// The agent file is gone by the time the caller exports the deployment.
+    fn document_with_agent_file(prompt_bytes: usize) -> Document {
         let files = tempfile::tempdir().unwrap();
         std::fs::write(
             files.path().join("agent.yaml"),
-            "apiVersion: nemoclaw.nvidia.com/v1alpha2\nkind: NemoClawAgent\nspec:\n  tools:\n    enabled: [read]\n",
+            format!(
+                "apiVersion: nemoclaw.nvidia.com/v1alpha2
+kind: NemoClawAgent
+spec:
+  tools:
+    enabled: [read]
+  instructions:
+    system:
+      content: {}\n",
+                "x".repeat(prompt_bytes)
+            ),
         )
         .unwrap();
         let text = include_str!("../../tests/fixtures/config/local.yaml")
@@ -534,16 +544,63 @@ mod tests {
                 "        name: main\n",
                 "        name: main\n        file:\n          path: agent.yaml\n",
             );
-        let mut document = Document::parse_in(text.as_bytes(), files.path()).unwrap();
-        document.defaults();
+        Document::parse_in(text.as_bytes(), files.path()).unwrap()
+    }
+
+    #[test]
+    fn export_writes_agent_file_sections_inline() {
+        let document = document_with_agent_file(256);
         let generations = generations(&document);
         let observations = echoed(&document, &generations);
-        files.close().unwrap();
         let exported = exported(document.clone(), &generations, &observations).unwrap();
         let agent = &exported.spec.sandboxes["assistant"].agent;
         assert!(agent.file.is_none() && agent.resolved_file.is_none());
         assert_eq!(agent.tools.as_ref().unwrap()["enabled"][0], "read");
         assert_eq!(exported, document.with_inline_agent_files());
+    }
+
+    #[test]
+    fn export_rechecks_the_inline_size_after_refresh() {
+        let deployment = |bytes| {
+            let mut document = document_with_agent_file(bytes);
+            let mut reviewer = document.spec.sandboxes["assistant"].clone();
+            reviewer.agent.name = "reviewer".into();
+            document.spec.sandboxes.insert("reviewer".into(), reviewer);
+            let provider = document.spec.inference_providers.get_mut("local").unwrap();
+            provider.endpoint = "https://models.example/v1".into();
+            provider.credential = Some(SecretRef { env: "KEY".into() });
+            document
+        };
+        // Start with a block scalar. Each extra prompt byte appears twice
+        // in the export; use the deployment name for any remaining byte.
+        let initial = deployment(256).with_inline_agent_files().yaml().unwrap();
+        let limit = crate::config::MAX_DOCUMENT_BYTES as usize;
+        let room = limit - initial.len();
+        let mut document = deployment(256 + room / 2);
+        if room % 2 == 1 {
+            document.metadata.name.push('x');
+        }
+        let generations = generations(&document);
+        let mut observations = echoed(&document, &generations);
+        let snapshot = exported(document.clone(), &generations, &observations).unwrap();
+        let yaml = snapshot.yaml().unwrap();
+        assert_eq!(yaml.len(), limit);
+        let reread = Document::parse(yaml.as_bytes()).unwrap();
+        assert_eq!(echoed(&reread, &generations), observations);
+
+        // A longer observed reference adds one byte to the export, whether
+        // the caller applied the original deployment or its inline export.
+        let provider = observations
+            .values_mut()
+            .find(|row| row["credential_env"] == "KEY")
+            .unwrap();
+        provider["credential_env"] = json!("KEYS");
+        for applied in [document, reread] {
+            let Err(error) = exported(applied, &generations, &observations) else {
+                panic!("export returned a document too large to reapply");
+            };
+            assert!(error.to_string().contains("1 MiB"), "{error}");
+        }
     }
 
     /// Export refreshes with only the graph's provider configuration. Each

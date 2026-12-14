@@ -5,7 +5,7 @@
 //! lists them.
 use nemoclaw_sdk::{
     compile::{Generations, targets},
-    config::{ConfigError, Document},
+    config::{ConfigError, Document, MAX_DOCUMENT_BYTES},
     fabric_config,
 };
 use serde_json::Value;
@@ -178,22 +178,46 @@ fn a_pinned_digest_takes_only_the_file_it_names() {
         .unwrap();
 }
 
-#[test]
-fn agents_that_name_one_file_each_take_its_sections() {
-    let directory = Directory::new(AGENT_FILE);
+fn shared_deployment() -> String {
     let mut text = deployment("v1alpha2", NAMES_FILE);
     let researcher = text.split_once("    researcher:\n").unwrap().1.to_owned();
     text.push_str(&format!(
         "    reviewer:\n{}",
         researcher.replace("name: researcher", "name: reviewer")
     ));
-    let document = directory.parse(&text).unwrap();
+    text
+}
+
+#[test]
+fn agents_that_name_one_file_each_take_its_sections() {
+    let directory = Directory::new(AGENT_FILE);
+    let document = directory.parse(&shared_deployment()).unwrap();
     let sections = |sandbox: &str| {
         fabric_config::for_sandbox(&document, document.sandbox(sandbox).unwrap()).unwrap()["tools"]
             .clone()
     };
     assert_eq!(sections("researcher"), sections("reviewer"));
     assert_eq!(sections("reviewer")["enabled"][0], "read");
+}
+
+#[test]
+fn the_export_limit_counts_each_copy_of_a_shared_agent_file() {
+    // The prompt fits once, but not twice with the rest of the deployment.
+    let prompt = "x".repeat(MAX_DOCUMENT_BYTES as usize / 2);
+    let directory = Directory::new(&AGENT_FILE.replace("Research", &prompt));
+    let mut document = directory
+        .parse(&deployment("v1alpha2", NAMES_FILE))
+        .unwrap();
+    let Err(error) = directory.parse(&shared_deployment()) else {
+        panic!("accepted a deployment whose inline export exceeds 1 MiB");
+    };
+    assert!(error.to_string().contains("1 MiB"), "{error}");
+
+    // SDK callers can also attach a second copy after parsing.
+    let mut reviewer = document.spec.sandboxes["researcher"].clone();
+    reviewer.agent.name = "reviewer".into();
+    document.spec.sandboxes.insert("reviewer".into(), reviewer);
+    assert!(document.validate().is_err());
 }
 
 #[test]
