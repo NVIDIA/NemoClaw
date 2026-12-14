@@ -1895,6 +1895,22 @@ fn a_short_terminal_keeps_the_image_enter_would_save_on_screen() {
         wizard.press(key(KeyCode::Up));
         active(&wizard, 80, 24);
     }
+    // The last image is drawn only after scrolling; Enter must save it.
+    for _ in 0..references.len() {
+        wizard.press(key(KeyCode::Down));
+    }
+    active(&wizard, 80, 24);
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer(IMAGE_QUESTION)
+            .and_then(Value::as_str),
+        references.last().map(String::as_str),
+        "Enter must save the image the screen showed as active"
+    );
 }
 
 #[test]
