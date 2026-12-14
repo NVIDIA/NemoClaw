@@ -297,9 +297,25 @@ RUN mkdir -p /src/cua \
     && tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
         -I 'gzip -n' -cf /sources/cua-driver-source.tar.gz LICENSE.md package.json libs/cua-driver
 
+FROM base AS openclaw-plugins
+# OpenClaw publishes its Brave and Tavily web search plugins as npm packages
+# apart from its image. Each is built for one OpenClaw release, so move their
+# pins in versions.json with OPENCLAW_IMAGE; `cargo images qualify` checks
+# that they load in the OpenClaw the image carries.
+COPY --from=sources /openclaw-brave-plugin.tgz /openclaw-tavily-plugin.tgz /tmp/
+RUN for plugin in brave tavily; do \
+        mkdir -p "/plugins/$plugin" \
+        && tar -xzf "/tmp/openclaw-$plugin-plugin.tgz" -C "/plugins/$plugin" \
+            --strip-components=1 --no-same-owner || exit 1; \
+    done \
+    && chmod -R u=rwX,go=rX /plugins
+
 FROM interactive AS openclaw
 # Upstream owns /app as its own user; the sandbox only reads it.
 COPY --from=openclaw-upstream --chown=0:0 /app /app
+# Deployments load these through Fabric's plugins.external setting. OpenClaw
+# refuses plugin folders that another user owns or that anyone can write.
+COPY --from=openclaw-plugins --chown=0:0 /plugins /opt/nemoclaw/openclaw-plugins
 # OpenClaw's published image omits its license.
 COPY --from=sources --chmod=0644 /openclaw-LICENSE /opt/nemoclaw/source/openclaw-LICENSE
 COPY --from=openclaw-sources --chmod=0644 /sources/ubrn-source.tgz /sources/cua-driver-source.tar.gz /sources/README.md /opt/nemoclaw/source/openclaw/

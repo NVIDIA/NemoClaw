@@ -700,8 +700,8 @@ pub fn build(
 /// Facts about an image's assembly, gathered by its own shell: the files its
 /// provenance and runtime declare, the hashes of its retained sources, its user,
 /// the owners and modes under `/sandbox` and of the `TMPDIR` its runtime
-/// declares, any installer or toolchain left, and what Hermes's own interfaces
-/// need in a Hermes image.
+/// declares, any installer or toolchain left, what Hermes's own interfaces
+/// need in a Hermes image, and which packaged plugins load in an OpenClaw image.
 const ASSEMBLY_FACTS: &str = r#"
 echo '=== provenance'; cat /opt/nemoclaw/provenance.json; echo
 echo '=== runtime'; cat /opt/nemoclaw/runtime.json; echo
@@ -725,6 +725,33 @@ if [ -d /opt/hermes ]; then
   /opt/fabric/bin/python -c 'import aiohttp' 2>/dev/null && echo aiohttp
   [ -f "${HERMES_WEB_DIST:-}/index.html" ] && echo dashboard
   [ -f /opt/hermes/hermes_cli/tui_dist/entry.js ] && [ -x "${HERMES_NODE:-}" ] && echo tui
+fi
+echo '=== openclaw plugins'
+if [ -x /usr/local/bin/openclaw ] && [ -d /opt/nemoclaw/openclaw-plugins ]; then
+  home=$(mktemp -d)
+  node -e '
+    const fs = require("fs");
+    const root = "/opt/nemoclaw/openclaw-plugins";
+    const ids = fs.readdirSync(root);
+    fs.writeFileSync(process.argv[1], JSON.stringify({plugins: {
+      load: {paths: ids.map((id) => `${root}/${id}`)},
+      entries: Object.fromEntries(ids.map((id) => [id, {enabled: true}])),
+    }}));
+  ' "$home/openclaw.json"
+  HOME="$home" OPENCLAW_STATE_DIR="$home/state" OPENCLAW_CONFIG_PATH="$home/openclaw.json" DO_NOT_TRACK=1 \
+    openclaw plugins list --json 2>/dev/null | node -e '
+      let raw = "";
+      process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
+        const start = raw.indexOf("{");
+        const plugins = start < 0 ? [] : JSON.parse(raw.slice(start)).plugins || [];
+        for (const plugin of plugins) {
+          if (plugin.origin === "config" && plugin.status === "loaded"
+              && String(plugin.source).startsWith("/opt/nemoclaw/openclaw-plugins/")) {
+            console.log(plugin.id);
+          }
+        }
+      });
+    '
 fi
 true
 "#;
@@ -785,6 +812,20 @@ pub fn check_assembly(facts: &str) -> Vec<String> {
         ] {
             if !interfaces.contains(&fact) {
                 problems.push(problem.into());
+            }
+        }
+    }
+    // OpenClaw's Brave and Tavily web search plugins ship apart from OpenClaw,
+    // so the OpenClaw image packages them for `plugins.external`. Each must
+    // load in the OpenClaw the image carries; a plugin built for another
+    // OpenClaw release doesn't.
+    if provenance["harness"] == "openclaw" {
+        let loaded = section("openclaw plugins");
+        for plugin in ["brave", "tavily"] {
+            if !loaded.contains(&plugin) {
+                problems.push(format!(
+                    "the OpenClaw image's {plugin} web search plugin doesn't load in its OpenClaw"
+                ));
             }
         }
     }

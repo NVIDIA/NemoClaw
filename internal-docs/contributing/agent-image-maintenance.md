@@ -11,6 +11,10 @@ OpenClaw's npm package has no lockfile, so the agent image copies `/app` from Op
 When an agent starts, Fabric's OpenClaw adapter refuses versions outside `SUPPORTED_OPENCLAW_VERSIONS` in the pinned Fabric source.
 When you change the Fabric pin, check that set; if it changed, pin the digest of OpenClaw's published image for a supported version, then rebuild and qualify the OpenClaw image.
 
+The image also carries OpenClaw's Brave and Tavily web search plugins, which OpenClaw publishes as npm packages apart from its image: `openclaw-brave-plugin.tgz` and `openclaw-tavily-plugin.tgz` under `imageSources.fabric` in [`versions.json`](../../versions.json).
+Each plugin release requires the OpenClaw release it was built for or a later one, so when you move `OPENCLAW_IMAGE`, pin both packages at the same version.
+`cargo images qualify` reports a plugin that doesn't load in the image's OpenClaw.
+
 ## Updating the Hermes Pin
 
 The agent image installs Hermes Agent from the release source archive that `hermes.tar.gz` pins under `imageSources.fabric` in [`versions.json`](../../versions.json), by URL and SHA-256.

@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One OpenClaw agent that searches the web with Brave. The OpenClaw image
+# carries OpenClaw's Brave and Tavily plugins; the harness settings load the
+# Brave plugin, and OpenShell holds the key and admits only Brave's search
+# requests. Set your own deployment UID, endpoints, model, and image digest,
+# and set BRAVE_API_KEY on the host that runs apply.
+# docs/agents-inference/agents.md#searching-with-openclaw shows the Tavily
+# variant and how to verify a search.
+
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: web-search-openclaw
+  uid: e9a6f4cb-2630-451f-b08b-85818203f965
+spec:
+  gateway:
+    management: external
+    target:
+      docker: {}
+    endpoint: http://127.0.0.1:17681
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    researcher:
+      image:
+        # Replace with the digest of an OpenClaw image you built; see docs/build-deploy/build.md#building-agent-images.
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          plugins:
+            external:
+              paths: [/opt/nemoclaw/openclaw-plugins/brave]
+              entries:
+                brave: {enabled: true}
+      agent:
+        name: researcher
+        integrations:
+          search:
+            kind: webSearch
+            provider: brave
+            credential:
+              env: BRAVE_API_KEY
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b

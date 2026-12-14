@@ -148,6 +148,26 @@ fn a_hermes_image_carries_what_hermes_interfaces_need() {
     }
 }
 
+/// Facts for an OpenClaw image whose packaged Brave and Tavily search plugins
+/// load in the OpenClaw it carries.
+fn openclaw_facts() -> String {
+    facts().replace(r#""harness":"agent""#, r#""harness":"openclaw""#)
+        + "=== openclaw plugins\nbrave\ntavily\n"
+}
+
+#[test]
+fn an_openclaw_image_loads_its_packaged_search_plugins() {
+    assert_eq!(check_assembly(&openclaw_facts()), Vec::<String>::new());
+    for plugin in ["brave", "tavily"] {
+        let changed = openclaw_facts().replace(&format!("{plugin}\n"), "");
+        let problems = check_assembly(&changed);
+        assert!(
+            problems.iter().any(|found| found.contains(plugin)),
+            "{plugin} -> {problems:?}"
+        );
+    }
+}
+
 /// The reference runtime runs as an OpenShell sandbox would run it: offline,
 /// read-only, with only its sandbox storage writable, serving through Fabric's
 /// `fabric-agent-ctl`. Nothing is mounted: Fabric's adapters are Fabric's to test.
