@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "schemaMeta": {
+    "schemaVersion": "6.0",
+    "clientId": "2247027956751513",
+    "clientName": "NemoClaw",
+    "definitionVersion": "2.0",
+    "personalization": "anonymous"
+  },
+  "description": "One finished NemoClaw v1 CLI command that changes a deployment, as a flat record of categories, counts, and a random install ID.",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/events/nemoclaw_deployment_finished"
+    }
+  ],
+  "definitions": {
+    "types": {},
+    "events": {
+      "nemoclaw_deployment_finished": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nvidiaSource",
+          "installId",
+          "firstRun",
+          "testLabel",
+          "buildKind",
+          "version",
+          "previousVersion",
+          "operation",
+          "outcome",
+          "effect",
+          "failureStage",
+          "durationMs",
+          "os",
+          "arch",
+          "hostContext",
+          "deploymentSource",
+          "cloud",
+          "hardware",
+          "harnesses",
+          "models",
+          "inferenceHosts",
+          "computeDriver",
+          "sandboxCount",
+          "agentCount",
+          "webSearch",
+          "mcpConfigured"
+        ],
+        "properties": {
+          "nvidiaSource": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "installId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "firstRun": {
+            "type": "boolean"
+          },
+          "testLabel": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "buildKind": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "previousVersion": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "operation": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "outcome": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "effect": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "failureStage": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "os": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "arch": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "hostContext": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "deploymentSource": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "cloud": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "hardware": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "harnesses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "inferenceHosts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "computeDriver": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "sandboxCount": {
+            "type": "integer"
+          },
+          "agentCount": {
+            "type": "integer"
+          },
+          "webSearch": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "mcpConfigured": {
+            "type": "boolean"
+          }
+        },
+        "description": "One finished apply, destroy, or configuration-writing onboard: build and version, command outcome and failure stage, host OS, chip and platform category, harness, model, inference host and runtime categories, counts, optional features, and QA label.",
+        "eventMeta": {
+          "service": "telemetry",
+          "gdpr": {
+            "category": "functional",
+            "description": "Command and configuration categories, model and harness names as configured, a random, user-resettable install ID, and for inference only the endpoint's main domain, or its host name on a shared platform domain such as nvidia.com; no user, machine, deployment or sandbox names, credentials, content, URL paths, ports, IP addresses, file paths, image names, or error text."
+          }
+        }
+      }
+    }
+  }
+}
