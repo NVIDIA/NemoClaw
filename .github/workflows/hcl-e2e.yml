@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       target:
-        description: RTX PRO 6000 by default, or a qualified DGX Station or Spark.
+        description: RTX PRO 6000 by default, DGX Station, DGX Spark, or RTX Spark under WSL2.
         type: string
         default: rtx-pro-6000
       hosted:
@@ -121,6 +121,10 @@ jobs:
               platform=linux_arm64 persistent=true
               if [[ $TARGET == dgx-spark ]]; then runner=colossus-gb10
               else runner=colossus-gb300; fi ;;
+            rtx-spark)
+              # Keep RTX application qualification manual until its cases pass.
+              [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
+              runner=colossus-rtx-spark platform=linux_arm64 persistent=true ;;
             *) echo "Unknown target: $TARGET" >&2; exit 1 ;;
           esac
           printf 'runner=%s\nplatform=%s\npersistent=%s\n' "$runner" "$platform" "$persistent" >> "$GITHUB_OUTPUT"
@@ -152,7 +156,7 @@ jobs:
           # is its example.
           documents=$("$tool" changes cases --all | jq -c .documents)
           # Station and Spark cases run on their own runners.
-          if [[ $TARGET == dgx-station || $TARGET == dgx-spark ]]; then
+          if [[ $TARGET == dgx-station || $TARGET == dgx-spark || $TARGET == rtx-spark ]]; then
             CASES=$(jq -c --arg target "$TARGET" '.runners.gpu = (.runners[$target] // []) | .runners.hosted = []' <<< "$CASES")
           fi
           if [[ -n $JOBS ]]; then
@@ -251,12 +255,20 @@ jobs:
           case "$TARGET" in
             dgx-station) gpu=GB300 ;;
             dgx-spark) gpu=GB10 ;;
+            rtx-spark)
+              # WSL reports GPU names differently; the model's hardware profile
+              # checks the CUDA device during apply, then inference exercises it.
+              [[ $(uname -r) == *[Mm]icrosoft*WSL2* ]]
+              test -c /dev/dxg
+              gpu='' ;;
             *) exit 1 ;;
           esac
           test "$(uname -m)" = aarch64
           . /etc/os-release
           test "$ID:$VERSION_ID" = ubuntu:24.04
-          nvidia-smi --query-gpu=name --format=csv,noheader | grep -q "$gpu"
+          if [[ -n $gpu ]]; then
+            nvidia-smi --query-gpu=name --format=csv,noheader | grep -q "$gpu"
+          fi
           docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1
       # Since v0.37.0, Buildx starts a runtime image's base pull only after the
       # supervisor target finishes (https://github.com/docker/buildx/issues/4216).
@@ -439,7 +451,7 @@ jobs:
         if: >-
           always() && steps.destroy.outcome == 'success' &&
           steps.model_cache_cleanup.outcome == 'success' &&
-          (inputs.target == 'dgx-spark' || inputs.target == 'dgx-station')
+          needs.cases.outputs.persistent == 'true'
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -d $NEMOCLAW_HCL_RUN/deployment ]] || exit 0
           executable="$GITHUB_WORKSPACE/.build/e2e"
