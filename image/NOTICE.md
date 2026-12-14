@@ -40,8 +40,6 @@ These files are unmodified upstream copies whose exact source commits and SHA-25
 Move these notice pins with the corresponding versions in Fabric's or Hermes's dependency lock.
 They supplement retained upstream attributions; they do not establish complete notice or source coverage for embedded native executables or frontend bundles.
 
-The OpenClaw image unpacks OpenClaw's Brave and Tavily web search plugins from the npm archives that `versions.json` pins, under `/opt/nemoclaw/openclaw-plugins`.
-OpenClaw's MIT license, retained as above, covers both plugins; the `typebox` package that the Tavily plugin bundles keeps its MIT license in its own folder.
 Pi's builder follows Fabric's focused installation recipe and packs its adapter, common, and contract packages; those pinned packages are not published on npm.
 The runtime contains their packed code and npm's locked dependencies, including Pi's declared peers, without the Fabric source tests.
 Fabric owns those source tests.

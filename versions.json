@@ -268,14 +268,6 @@
         "url": "https://raw.githubusercontent.com/openclaw/openclaw/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/LICENSE",
         "sha256": "9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4"
       },
-      "openclaw-brave-plugin.tgz": {
-        "url": "https://registry.npmjs.org/@openclaw/brave-plugin/-/brave-plugin-2026.11.13.tgz",
-        "sha256": "7e7f2e890e47c701110a13cceb851ff47cd8547ae19733e0ef747a12fdaeb071"
-      },
-      "openclaw-tavily-plugin.tgz": {
-        "url": "https://registry.npmjs.org/@openclaw/tavily-plugin/-/tavily-plugin-2026.11.13.tgz",
-        "sha256": "7e47c7a8b142e312f7001a722814863502a0f5a17543e02e07b8854d550b5869"
-      },
       "bun-LICENSE.md": {
         "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/LICENSE.md",
         "sha256": "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd"
