@@ -335,7 +335,7 @@ jobs:
             done
             docker logout ghcr.io
           else
-            zstd -d -c -q ".build/ci/live-images$SUFFIX.tar.zst" | docker load
+            docker load --input ".build/ci/live-images$SUFFIX.tar.zst"
             for name in "${agent_names[@]}"; do docker tag "nc-live-images:$name" "nc-fabric:$name"; done
           fi
           # A case builds the model runtime images its services run, from the
