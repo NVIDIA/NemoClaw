@@ -12,6 +12,7 @@
 | Managed vLLM on DGX Station | [Qwen and Nemotron configurations](vllm/dgx-station/README.md) |
 | Managed vLLM on RTX Spark through WSL2 | [Qwen3.6 35B-A3B variants](vllm/rtx-spark-wsl2/README.md) |
 | Remote AMD64 vLLM with a local Docker gateway | [Three OpenClaw sandboxes and a shared policy](vllm/remote/amd64/README.md) |
+| Trace model and tool calls without a GPU or inference key | [Hermes with NeMo Relay and a local Phoenix viewer](relay-hermes/README.md) |
 
 ## OpenClaw with Hosted Inference
 

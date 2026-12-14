@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../../../schemas/nemoclaw-v1alpha1.schema.json
+
+# Local Linux Docker only. The model fixture requests one read-only tool
+# call, then returns a fixed answer. No GPU or inference credential is needed.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: relay-hermes
+  uid: 6be46053-45a1-4720-8cd7-60a6aa388d8a
+spec:
+  gateway:
+    management: managed
+    target:
+      docker:
+        engine: unix:///var/run/docker.sock
+        port: 17683
+        networkCIDR: 172.30.215.0/24
+    config:
+      # The dedicated Docker supervisor reaches loopback on the engine host.
+      # No infrastructure traces or OCSF event export.
+      openshell.gateway.otlp.agent:
+        enabled: true
+        endpoint: http://127.0.0.1:14318
+        protocol: http/protobuf
+  services:
+    model:
+      kind: container
+      image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+      user: "101:101"
+      publication:
+        bindAddress: 172.30.215.1
+        port: 18080
+      readiness: {path: /v1/models, timeoutSeconds: 30}
+      files:
+        # Read the in-memory task list, then finish when Hermes supplies the
+        # tool result. Neither the prompt nor the tool output is logged.
+        /etc/nginx/fixture.js: |
+          function complete(r) {
+            const messages = JSON.parse(r.requestText).messages;
+            const last = messages[messages.length - 1];
+            const done = last.role === "tool";
+            if (done && !/"todos"\s*:\s*\[/.test(last.content)) {
+              r.return(400, "Expected a task list");
+              return;
+            }
+            const delta = done ? {content: "RELAY_OK"} : {
+              tool_calls: [{index: 0, id: "call_read_" + messages.length, type: "function",
+                function: {name: "todo_list", arguments: "{}"}}]
+            };
+            function chunk(choice, usage) {
+              return "data: " + JSON.stringify({
+                id: "chatcmpl-relay", object: "chat.completion.chunk", created: 0,
+                model: "fixture-model", choices: [choice], usage
+              }) + "\n\n";
+            }
+            delta.role = "assistant";
+            r.return(200, chunk({index: 0, delta, finish_reason: null}) +
+              chunk({index: 0, delta: {}, finish_reason: done ? "stop" : "tool_calls"},
+                {prompt_tokens: 2, completion_tokens: 1, total_tokens: 3}) +
+              "data: [DONE]\n\n");
+          }
+          export default {complete};
+        /etc/nginx/nginx.conf: |
+          load_module /usr/lib/nginx/modules/ngx_http_js_module.so;
+          worker_processes 1;
+          pid /tmp/nginx.pid;
+          events { worker_connections 128; }
+          http {
+            js_import fixture from /etc/nginx/fixture.js;
+            access_log off;
+            client_max_body_size 128k;
+            client_body_buffer_size 128k;
+            client_body_temp_path /tmp/client_temp;
+            proxy_temp_path /tmp/proxy_temp;
+            fastcgi_temp_path /tmp/fastcgi_temp;
+            uwsgi_temp_path /tmp/uwsgi_temp;
+            scgi_temp_path /tmp/scgi_temp;
+            server {
+              listen 18080;
+              location = /v1/models {
+                default_type application/json;
+                return 200 '{"object":"list","data":[{"id":"fixture-model","object":"model"}]}';
+              }
+              location = /v1/chat/completions {
+                default_type text/event-stream;
+                js_content fixture.complete;
+              }
+              location / { return 404; }
+            }
+          }
+  inferenceProviders:
+    fixture:
+      provider: openai
+      api: openai-completions
+      serviceRef: model
+  sandboxes:
+    assistant:
+      image:
+        # Replace with the local build's RepoDigest (see README.md).
+        ref: nc-relay-hermes@sha256:af0b19ec5d268303a135c99cf0bbef950e35e3398344cb598c0e003e40bb7818
+      network: {tier: isolated}
+      harness:
+        kind: nvidia.fabric.hermes
+        settings:
+          # The fixture calls the selected tool directly, without discovery.
+          tools: {tool_search: {enabled: false}}
+          auxiliary:
+            title_generation: {enabled: false}
+            background_review: {enabled: false}
+        runtime: {max_turns: 3}
+        telemetry:
+          providers:
+            relay: {}
+        relay:
+          observability:
+            version: 4
+            enable_full_payloads: false
+            # This is OpenShell's reserved in-sandbox receiver, not a host
+            # address. The agent needs no collector grant or credentials.
+            insecure_http_hosts: ["192.0.0.8"]
+            opentelemetry:
+              enabled: true
+              endpoints:
+                - type: openinference
+                  transport: http_binary
+                  endpoint: http://192.0.0.8:4318/v1/traces
+                  service_name: hermes-relay
+      agent:
+        name: main
+        tools: {enabled: [todo]}
+        inference:
+          routes:
+            - name: primary
+              providerRef: fixture
+              overrides: {model: fixture-model}
