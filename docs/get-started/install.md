@@ -13,6 +13,37 @@ OpenShell 0.1.12 does not provide a native Windows CLI.
 <a name="choosing-an-installation-method"></a>
 <a name="installing-the-bundle"></a>
 
+## Installing With One Command
+
+On Linux AMD64 or ARM64 with glibc 2.35 or later, including Ubuntu under WSL2, or on Apple silicon macOS, one command installs the release for your user and then starts [onboarding](onboard.md).
+It requires `curl`.
+
+1. Change to the directory where onboarding should save `deployment.yaml`.
+2. Run the installer.
+
+   ```sh
+   curl -fsSL https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/nemoclaw-install.sh | sh
+   ```
+
+   The installer refuses other hosts before downloading anything.
+   It checks the archive against the release's `SHA256SUMS`.
+   If [GitHub CLI is installed and signed in](#preparing-to-verify-downloads), it also verifies the attestations, as the manual procedures below do.
+   Without GitHub CLI, the output says that it skipped them.
+   To stop instead, add `-s -- --require-attestation` after `sh`.
+3. Follow onboarding, which saves `deployment.yaml` and prints the commands to plan and apply it.
+   Without a terminal, the installer prints the onboarding command instead of starting it.
+
+The installer puts the release in `~/.local/opt/nemoclaw/v0.1.0`, links `~/.local/opt/nemoclaw/current` to its bundle, and adds `~/.local/opt/nemoclaw/current/bin` to `PATH` in your shell's startup file.
+Open a new shell to run `nemoclaw`.
+If another `nemoclaw` that isn't a v1 bundle, such as NemoClaw Classic's, comes first on `PATH`, the installer leaves `PATH` unchanged and prints the full path of the new CLI.
+To list the options, such as `--no-onboard` and `--no-modify-path`, add `-s -- --help` after `sh`.
+
+To upgrade, run the command from a newer release.
+The installer keeps each release in its own directory and moves `current` to the new one, so existing deployments keep the bundle that created them.
+To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux), then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.
+
+To choose a platform or verify every download yourself, use one of the procedures below instead.
+
 ## Choosing Your Operating System
 
 Use [**macOS**](install.md?language=macos#installing-with-the-macos-installer) for the Apple silicon package, [**Windows**](install.md?language=windows#installing-with-the-windows-installer) for the native x64 package or archive, or [**Linux and macOS Archives**](install.md?language=linux#installing-on-linux-or-macos) for Linux, WSL2, and the Apple silicon archive.

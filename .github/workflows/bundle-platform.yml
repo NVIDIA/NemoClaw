@@ -89,10 +89,12 @@ on:
         default: false
       installer:
         description: >-
-          Test the platform's installer: build it from the bundle, then install,
-          upgrade, and uninstall it. On darwin_arm64, also check that unsupported
-          Macs refuse it; on windows_amd64, that a failed upgrade restores the
-          installed release and that an older installer doesn't replace it.
+          Test the platform's installers. On darwin_arm64 and windows_amd64, build
+          the platform's installer from the bundle, then install, upgrade, and
+          uninstall it. On darwin_arm64, also check that unsupported Macs refuse
+          it; on windows_amd64, that a failed upgrade restores the installed
+          release and that an older installer doesn't replace it. On Linux and
+          darwin_arm64, test the curl installer and install the bundle with it.
         type: boolean
         default: false
     # The caller reports the macOS and Windows suites' timings from these.
@@ -563,6 +565,34 @@ jobs:
         run: |
           rustc --edition=2021 -D warnings --test tools/release/macos-installer.rs -o "$RUNNER_TEMP/installer-tests"
           "$RUNNER_TEMP/installer-tests" --ignored --exact tests::an_unsupported_mac_refuses_the_installer_and_says_why --nocapture
+
+  # The curl installer's tests in tools/release/curl-installer/tests.rs: the
+  # script runs as `curl | sh` runs it against stand-in releases, then
+  # installs this run's bundle, whose CLI a new shell must find with its
+  # bundle. They run beside the contract and integration tests.
+  curl-installer:
+    name: Curl installer
+    needs: bundle
+    if: ${{ !cancelled() && inputs.installer && inputs.platform != 'windows_amd64' && needs.bundle.result == 'success' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.bundle.outputs.artifact }}
+          path: .build/ci
+      - name: Extract the bundle
+        run: tar -xf .build/ci/bundle.tar
+      - name: Run the curl installer's tests
+        env:
+          NEMOCLAW_TEST_BUNDLE: ${{ github.workspace }}/dist/${{ inputs.platform }}
+        run: |
+          rustfmt --edition 2021 --check tools/release/curl-installer/tests.rs
+          rustc --edition=2021 -D warnings --test tools/release/curl-installer/tests.rs -o "$RUNNER_TEMP/curl-installer-tests"
+          "$RUNNER_TEMP/curl-installer-tests" --include-ignored
 
   # Builds the Windows installer from this run's bundle with WiX Toolset, as
   # Release / Stage does from the signed bundle, and installs it for the

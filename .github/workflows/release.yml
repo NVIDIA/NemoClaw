@@ -1071,6 +1071,10 @@ jobs:
             mkdir -p "$cli"
             cp "$RUNNER_TEMP/installer"/nemoclaw-"$GITHUB_REF_NAME"-* "$cli/"
           fi
+          # The curl installer installs the release it's attached to by default.
+          mkdir -p "$cli"
+          sed "s/^release_tag=\$/release_tag=$GITHUB_REF_NAME/" tools/release/curl-installer/install.sh > "$cli/nemoclaw-install.sh"
+          grep -qx "release_tag=$GITHUB_REF_NAME" "$cli/nemoclaw-install.sh"
           PATH="$PWD/target/debug:$PATH" bash .github/scripts/pack-cli-bundles.sh \
             "$RUNNER_TEMP/ci-bundles" "$RUNNER_TEMP/signed" "$cli"
           bash .github/scripts/record-cli-signing.sh "$RUNNER_TEMP/signed" "$cli" "$RUNNER_TEMP/cli-signing.md"
@@ -1639,7 +1643,7 @@ jobs:
           sha256sum --check --strict SHA256SUMS
           # A release without an installer has no .pkg or .msi file.
           shopt -s nullglob
-          for file in nemoclaw-*.tar.gz nemoclaw-*.pkg nemoclaw-*.msi SHA256SUMS; do
+          for file in nemoclaw-*.tar.gz nemoclaw-*.pkg nemoclaw-*.msi nemoclaw-*.sh SHA256SUMS; do
             if ! gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --format json > /dev/null; then
               echo "::error::$file has no valid build provenance attestation from this repository."
               exit 1

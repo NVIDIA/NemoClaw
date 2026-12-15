@@ -564,6 +564,7 @@ fn installer_inputs_select_the_installer_checks_and_a_fresh_bundle() {
         "tools/release/macos-installer/welcome.html",
         "tools/release/windows-installer.rs",
         "tools/release/windows-installer/NemoClaw.wxs",
+        "tools/release/curl-installer/install.sh",
         "crates/nemoclaw-cli/src/deployment.rs",
     ] {
         let repo = Repo::new();
