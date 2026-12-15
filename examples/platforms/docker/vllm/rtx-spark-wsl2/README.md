@@ -20,12 +20,14 @@ Because `serving.modelName` is omitted, vLLM advertises the model as `nvidia/Qwe
 
 | Setting | Value |
 |---|---|
-| Context length | 32,768 tokens |
+| Context length | 65,536 tokens for Hermes; 32,768 for OpenClaw and Deep Agents |
 | Concurrency | 1 sequence, 1,024 max batched tokens |
 | Parsers | `qwen3_coder` tool parser with auto tool choice; `qwen3` reasoning parser |
 | Execution | Eager mode (`enforceEager: true`), no speculative decoding, 1,800 s startup timeout |
 | Memory budget | 32 GiB GPU budget, 28 GiB host reserve, 4 GiB KV cache |
 | Output limit | 8,192 max tokens, 300 s agent timeout |
+
+Hermes requires at least 64,000 context tokens, so its server exposes 65,536 while keeping the same GPU and KV-cache budgets.
 
 This configuration follows V0's Qwen3.6 35B-A3B NVFP4 model choice using only settings V1's managed vLLM schema supports.
 It does not select backend-specific flags from V0's vLLM recipes that V1 does not expose, including FP8 KV-cache dtype, explicit FlashInfer/Marlin backend flags, prefix caching, async scheduling, lazy loading, or `fastsafetensors`.

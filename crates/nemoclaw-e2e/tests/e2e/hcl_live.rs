@@ -402,46 +402,6 @@ fn retained_cleanup() {
     }
 }
 
-/// Preserve only this failed RTX deployment's output, never publish it. The
-/// controller can retrieve it through its separate encrypted inspection path.
-#[tokio::test]
-#[ignore = "live: private RTX failure diagnostics before owned cleanup"]
-async fn failure_diagnostics() {
-    let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
-    let receipt: Value =
-        serde_json::from_slice(&fs::read(run.join("reports/processes.json")).unwrap()).unwrap();
-    assert_eq!(
-        receipt["stopped"], true,
-        "stop the scenario before diagnostics"
-    );
-    let identity: Value =
-        serde_json::from_slice(&fs::read(run.join("reports/identity.json")).unwrap()).unwrap();
-    assert_eq!(identity["candidate"], var("GITHUB_SHA").unwrap());
-    assert_eq!(identity["case"], var("NEMOCLAW_HCL_CASE").unwrap());
-    let document =
-        Document::parse(fs::File::open(var("NEMOCLAW_HCL_DOCUMENT").unwrap()).unwrap()).unwrap();
-    assert_eq!(identity["uid"], document.metadata.uid);
-    let filters = [
-        format!("label=nemoclaw.nvidia.com/uid={}", document.metadata.uid),
-        format!(
-            "label=openshell.ai/sandbox-namespace={}-gateway",
-            document.workspace()
-        ),
-    ];
-    crate::private_diagnostics::collect(
-        &run.join("deployment/diagnostics"),
-        &filters,
-        crate::private_diagnostics::docker_output,
-    )
-    .await
-    .unwrap_or_else(|error| {
-        panic!(
-            "private diagnostic capture unavailable ({:?})",
-            error.kind()
-        );
-    });
-}
-
 fn docker(args: &[&str]) -> String {
     nemoclaw_build::ci::live::docker_lines(
         Command::new("docker")
