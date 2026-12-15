@@ -16,3 +16,5 @@ mod hcl_live;
 mod hosted_parity;
 #[path = "scenarios.rs"]
 mod scenarios;
+
+mod private_diagnostics;

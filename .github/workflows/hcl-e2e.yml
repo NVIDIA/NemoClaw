@@ -383,6 +383,7 @@ jobs:
             echo "NEMOCLAW_HCL_DOCUMENT=$(realpath "$document")"
           } >> "$GITHUB_ENV"
       - name: Run the scenario
+        id: scenario
         working-directory: crates/nemoclaw-e2e
         env:
           # Only the cases that read the key receive it.
@@ -395,6 +396,13 @@ jobs:
           setsid --wait "$GITHUB_WORKSPACE/.build/e2e" hcl_live::supervised_case --exact --ignored --nocapture &
           trap 'pkill -KILL --session "$(pgrep --parent $!)"' INT TERM
           wait $!
+      - name: Preserve private RTX failure diagnostics
+        if: failure() && inputs.target == 'rtx-spark' && steps.scenario.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          umask 077
+          "$NEMOCLAW_HCL_RUN/e2e" hcl_live::failure_diagnostics --exact --ignored --nocapture
       # Cleanup requires the supervisor's confirmation. A cancelled scenario gives
       # none, so a persistent runner removes its containers by their labels.
       - name: Destroy
