@@ -87,8 +87,10 @@ impl JourneyWizard {
         .split(body);
         self.render_logo(frame, rows[0], brand.filter(|_| body.width >= 80), compact);
         let asking = self.started && matches!(&current, Ok(Some(_)));
-        // The line of the active choice, which must stay on screen.
+        // The line of the active choice, which must stay on screen, and the
+        // question's title line, which stays above it when the list scrolls.
         let mut focus = None;
+        let mut title = None;
         let mut lines = if !self.started {
             welcome()
         } else if let Err(error) = &current {
@@ -106,6 +108,7 @@ impl JourneyWizard {
         } else if let Ok(Some(question)) = current.as_ref() {
             let (lines, active) = self.question_lines(question, rows[2].width);
             focus = active;
+            title = Some(0);
             lines
         } else {
             self.review_lines(review_text_area(rows[2]).width)
@@ -117,6 +120,7 @@ impl JourneyWizard {
         {
             let mut information = information_lines(&resolution);
             focus = focus.map(|line| line + information.len());
+            title = title.map(|line| line + information.len());
             information.append(&mut lines);
             lines = information;
         }
@@ -127,7 +131,7 @@ impl JourneyWizard {
                 Paragraph::new(lines).wrap(Wrap { trim: false }),
             );
         } else {
-            render_question(frame, rows[2], lines, focus);
+            render_question(frame, rows[2], lines, focus, title);
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
@@ -616,12 +620,14 @@ fn choice_line(value: &str, active: bool) -> Line<'static> {
 /// enough to show the whole active choice at `focus`, or its first row when it
 /// alone is taller than the area, so the row marked active is always the one
 /// Enter accepts. The offset comes from the current size on every draw, so a
-/// resize can't leave the choice offscreen.
+/// resize can't leave the choice offscreen. When that scrolls the `title`
+/// line away, it is pinned above the rest instead.
 fn render_question(
     frame: &mut Frame<'_>,
     area: Rect,
     lines: Vec<Line<'static>>,
     focus: Option<usize>,
+    title: Option<usize>,
 ) {
     let wrapped = |lines: &[Line<'static>], width| {
         Paragraph::new(lines.to_vec())
@@ -635,11 +641,30 @@ fn render_question(
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
         return;
     };
-    let text = review_text_area(area);
+    let mut text = review_text_area(area);
     let start = wrapped(&lines[..focus], text.width);
     let end = start + wrapped(&lines[focus..=focus], text.width);
+    let offset_in = |height: u16| end.saturating_sub(usize::from(height)).min(start);
+    let mut offset = offset_in(text.height);
+    if let Some(title) = title.filter(|&title| title < focus)
+        && offset > wrapped(&lines[..title], text.width)
+    {
+        let rows = u16::try_from(wrapped(&lines[title..=title], text.width))
+            .unwrap_or(u16::MAX)
+            .min(text.height.saturating_sub(1));
+        let pinned = Rect {
+            height: rows,
+            ..text
+        };
+        frame.render_widget(
+            Paragraph::new(lines[title].clone()).wrap(Wrap { trim: false }),
+            pinned,
+        );
+        text.y += rows;
+        text.height -= rows;
+        offset = offset_in(text.height);
+    }
     let limit = wrapped(&lines, text.width).saturating_sub(usize::from(text.height));
-    let offset = end.saturating_sub(usize::from(text.height)).min(start);
     let offset = u16::try_from(offset).unwrap_or(u16::MAX);
     let limit = u16::try_from(limit).unwrap_or(u16::MAX);
     frame.render_widget(
@@ -649,7 +674,11 @@ fn render_question(
         text,
     );
     if limit > 0 {
-        render_scrollbar(frame, area, limit, offset);
+        let scrolled = Rect {
+            width: area.width,
+            ..text
+        };
+        render_scrollbar(frame, scrolled, limit, offset);
     }
 }
 
