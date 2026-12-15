@@ -710,6 +710,13 @@ Unknown or unverifiable-owner diagnostics remain failures. The deterministic cla
 bound are covered by `support/mcp-bridge-reliability.test.ts`. The retry has its own command artifact
 and must succeed idempotently from the verified committed source. Production Hermes add owns reload-transport reconciliation, so
 the E2E boundary does not retry a Hermes mutation after transport loss.
+Deep Agents native discovery may repeat once when the mock reports missing discovery tools and
+OpenShell records a policy-transition connection closure for the same endpoint during that command.
+The fixture must first confirm that neither controlled endpoint received a tool call. Ordinary
+policy denials, unavailable logs, and unknown failures remain failures. Both commands and the log
+probe share the original five-minute deadline. Each attempt retains its command artifacts;
+`mcp-bridge-reliability.ts` writes bounded retry evidence without raw policy logs.
+`support/mcp-bridge-deepagents-policy.test.ts` owns the classifier, reconciliation, and deadline checks.
 The workflow records one publication cohort before its PR producer matrix runs. Failed-job reruns
 reuse that cohort and replace only the stable run-scoped artifact owned by each retried agent.
 Consumers accept one complete cohort from the same run at the current or an earlier attempt. They
@@ -1273,7 +1280,60 @@ The OpenClaw native NVIDIA switch variant starts with the public NVIDIA endpoint
 This exercises fresh creation with the endpoint already present in OpenClaw's bundled policy (#14013), then checks inference, restart, rebuild, provider switching, and cleanup.
 The mock Anthropic switch variant starts with an authenticated OpenAI-compatible fixture.
 The Anthropic variant starts on a native OpenAI-compatible route, then switches to a native Anthropic endpoint.
-Both Anthropic-variant endpoints use public HTTPS quick tunnels from the verified cloudflared package.
+Both Anthropic-variant endpoints require publicly trusted HTTPS.
+Docker MCP and Anthropic-switch CI publish their fixtures through one owned CPU Brev relay per job.
+Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
+The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
+Separate fresh GitHub-hosted jobs prepare and remove the relays. Only those jobs receive the Brev API key.
+Setup verifies that the saved API-key organization matches `BREV_ORG_ID` before reading or changing workspaces.
+An empty Brev organization is valid. SSH endpoint discovery waits for the workspace to finish provisioning.
+Candidate jobs receive the preparation artifact ID; they never execute credentialed Brev steps.
+Preparation publishes non-secret ownership metadata and AES-256-GCM-encrypted forwarding keys with one-day retention.
+Configure five distinct 256-bit hexadecimal Actions secrets: `PUBLIC_FIXTURE_KEY_MCP_OPENCLAW`,
+`PUBLIC_FIXTURE_KEY_MCP_HERMES`, `PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS`, `PUBLIC_FIXTURE_KEY_CREDENTIAL`, and `PUBLIC_FIXTURE_KEY_ANTHROPIC`.
+Only trusted preparation and cleanup jobs receive these reusable ownership secrets.
+Cleanup resolves each lane independently, so an unavailable sibling key cannot suppress authenticated recovery.
+Recovery requests deletion of every visible owned VM before polling their absence, and fails if any remain.
+Preparation derives a separate wrapping key for each run, attempt, and lane.
+Runnerless workflow calls pass only the selected session key to a candidate consumer as a secret.
+The pinned unseal action authenticates run, attempt, lane, and VM identity before writing the private forwarding key.
+Candidate code receives its own forwarding identity and session key, which cannot unwrap another lane or run.
+A separate preparation-status job exposes only artifact ID and attempt to aggregate jobs, which serialize dependency results.
+Cleanup downloads the immutable artifact by ID, independently of candidate runner files or PATH.
+A failed download or incomplete lane record selects authenticated recovery for that lane without blocking its siblings.
+Successful recovery can satisfy cleanup; failed reconciliation or missing absence receipts still fail the job.
+Cleanup reconciles authenticated VM names for every earlier attempt of the same run and lane, including after a successful state restore.
+It retains available VM-ID bindings and preserves other runs, lanes, unsigned names, and future attempts.
+Discovery continues through the existing visibility window, and a final inventory read must confirm absence before the deadline.
+Keep the lane keys unchanged until every owned VM is verified absent.
+The PR key-handoff canary uses synthetic identities and generated test keys, with no repository fixture or Brev secrets.
+It exercises artifact upload/download and the pinned unseal action on disposable GitHub-hosted runners.
+Its consumer scans runner context memory for the selected key and rejects either the synthetic ownership key or sibling key.
+The probe pauses only its disposable runner processes during the snapshot; a separate watchdog resumes them if the probe exits.
+It checks overlapping ASCII and UTF-16 key windows across read boundaries. An incomplete snapshot gets one fresh scan
+within the same time and byte budgets, including a new positive control; unreadable memory remains inconclusive.
+Linux guard pages can retain writable mapping permissions while holding no data. The probe excludes a page only when
+the kernel's pagemap guard bit identifies a nonresident guard marker. Linux also sets the swap bit for this marker;
+ordinary swapped pages lack the guard bit and remain subject to verification. Other unreadable pages still fail verification.
+A successful canary establishes that handoff boundary; it does not qualify real public endpoints or product assertions.
+Workflow contract checks compare the validated file with its immutable source. If squash merging removes the pinned commit
+from local Git history, they read the canonical public HTTPS source without credentials. Missing or different content fails validation.
+The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
+The relay verifies HTTPS origins against the fixture CA and hostname, and direct origin agents keep loopback traffic off ambient proxies.
+Trusted setup installs a per-VM SSH host key, pins its public key, and erases the local server key before candidate execution.
+Public certificate validation, endpoint boundaries, three attempts, 45-second readiness deadlines, and product assertions remain required.
+Always-run trusted cleanup deletes each verified workspace by ID and uploads `public-fixture-cleanup-<attempt>` absence receipts.
+Relevant E2E and release qualification require successful preparation and cleanup.
+A failed-job cleanup rerun retains the original preparation attempt and artifact ID.
+Consumer-only reruns reject stale preparation before setup. Rerun all jobs, or rerun from `provision-public-fixtures`, to create fresh relays.
+Preparation refuses another attempt while this run still owns a prior attempt's VM. Reconcile that cleanup first.
+A preparation failure, missing absence receipt, or cleanup failure blocks qualification.
+If the runner is lost, rerun the cleanup job with the retained preparation outputs.
+If preparation could not upload its state, the cleanup job recovers authenticated run-named VMs without the artifact.
+Unrelated catalogue rows and Podman rows remain runnable when managed preparation fails; affected Docker rows fail before candidate checkout.
+Comparison revisions without the managed tunnel helper retain verified cloudflared and do not provision unused relays.
+Standalone runs without managed configuration retain the reviewed cloudflared prerequisite.
+Temporary registration instrumentation from #15276 has been removed after observing HTTP 429 setup rejections.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.
 The local HTTP hop stays on the runner; host and sandbox probes use the same public endpoint without private-host trust overrides.
 Its mock rejects a missing or incorrect credential, and the existing sandbox request and OpenClaw model run must both succeed.

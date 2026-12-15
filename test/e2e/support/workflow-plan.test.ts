@@ -455,12 +455,12 @@ describe("E2E workflow plan", () => {
     [
       "agent-turn-latency",
       {
-        profile: "nvidia-inference",
+        profile: "nvidia-api",
         installMode: "authenticated",
         installNonInteractive: true,
         hostPreparation: "hermes-swap",
         runnerComparison: true,
-        compatibleApiKey: true,
+        compatibleApiKey: false,
       },
     ],
     [
