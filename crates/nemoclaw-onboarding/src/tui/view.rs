@@ -184,19 +184,23 @@ impl JourneyWizard {
         ]);
         let mut lines = vec![Line::from(title)];
         if let Some(image) = &self.automatic_image {
-            lines.push(Line::from(Span::styled(
-                format!("Automatically selected image: {}", terminal_text(image)),
-                Style::new().fg(MUTED),
-            )));
-            let source = self.capabilities.image_release(image).map_or_else(
-                || "It is the only image discovered for this harness.".to_owned(),
-                |release| format!("Suggested by {release}; apply pulls and verifies it."),
-            );
-            lines.push(Line::from(Span::styled(source, Style::new().fg(MUTED))));
-            lines.push(Line::from(Span::styled(
-                "Press ← back to change it.",
-                Style::new().fg(MUTED),
-            )));
+            // The release's image comes with the harness; a local image is a
+            // default that going back asks about.
+            let notes = match self.capabilities.image_release(image) {
+                Some(release) => [
+                    format!("Image for this harness: {}", terminal_text(image)),
+                    format!("Published by {release}; apply pulls and verifies it."),
+                    "Choose another harness to change it.".to_owned(),
+                ],
+                None => [
+                    format!("Automatically selected image: {}", terminal_text(image)),
+                    "It is the only image discovered for this harness.".to_owned(),
+                    "Press ← back to change it.".to_owned(),
+                ],
+            };
+            for note in notes {
+                lines.push(Line::from(Span::styled(note, Style::new().fg(MUTED))));
+            }
         }
         if let Some(service) = labels::service(question) {
             lines.push(Line::from(Span::styled(

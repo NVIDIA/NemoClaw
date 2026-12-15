@@ -35,7 +35,7 @@ pub(crate) struct JourneyWizard {
     /// The engines this machine's environment names, read before the first question.
     pub(super) local_engine_candidates: Vec<DiscoveryRequest>,
     pub(super) input: String,
-    /// The image selected by discovery, shown on the following question.
+    /// The image the journey selected, shown on the following question.
     pub(super) automatic_image: Option<String>,
     pub(super) error: Option<String>,
     pub(super) started: bool,
@@ -163,10 +163,7 @@ impl JourneyWizard {
             .state
             .answer_single_agent_images(&self.capabilities, &self.observations)
         {
-            // The chosen image is a default the user didn't confirm: going
-            // back from the next question asks for it.
-            self.history.push(before);
-            self.automatic_image = self
+            let image = self
                 .state
                 .values()
                 .pointer("/spec/sandboxes")
@@ -177,6 +174,16 @@ impl JourneyWizard {
                         .find_map(|sandbox| sandbox.pointer("/image/ref").and_then(Value::as_str))
                 })
                 .map(str::to_owned);
+            // A local image is a default the user didn't confirm: going back
+            // from the next question asks for it. The release's image comes
+            // with the harness, so going back asks for the harness instead.
+            if image
+                .as_deref()
+                .is_none_or(|image| self.capabilities.image_release(image).is_none())
+            {
+                self.history.push(before);
+            }
+            self.automatic_image = image;
         }
         self.invalidate();
     }
