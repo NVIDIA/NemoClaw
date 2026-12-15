@@ -8,7 +8,21 @@ use std::process::{Command, Stdio};
 
 const VOLUME: &str = "nemoclaw-ci-engine-cache";
 
-/// One case's model volume, the image whose `cp` copies, and the directory of
+/// Copy the kept directory `$1` into a model volume that has no caches yet.
+const RESTORE: &str = r#"
+test -d "/cache/$1/vllm-cache" && test ! -e /data/vllm-cache || exit 1
+cp -a "/cache/$1/vllm-cache" /data/ || { rm -rf /data/vllm-cache; exit 1; }
+"#;
+
+/// Add this run's caches to the kept directory `$1`. tar skips a kept file in
+/// every version; cp spells that differently from one coreutils release to the
+/// next.
+const PUBLISH: &str = r#"
+test -d /data/vllm-cache && mkdir -p "/cache/$1" || exit 1
+tar -C /data -cf - vllm-cache | tar -C "/cache/$1" --skip-old-files -xf -
+"#;
+
+/// One case's model volume, the image whose tools copy, and the directory of
 /// the kept volume that its model selects.
 pub struct EngineCache {
     volume: String,
@@ -45,27 +59,17 @@ impl EngineCache {
     /// host model cache creates that volume before apply, so a run without it
     /// starts cold.
     pub fn restore(&self, docker: impl Fn() -> Command) -> bool {
-        self.copy(
-            docker,
-            ["/cache:ro", "/data"],
-            r#"test -d "/cache/$1/vllm-cache" && test ! -e /data/vllm-cache || exit 1
-cp -a "/cache/$1/vllm-cache" /data/ || { rm -rf /data/vllm-cache; exit 1; }"#,
-        )
+        self.copy(docker, ["/cache:ro", "/data"], RESTORE)
     }
 
     /// Add what this successful run compiled. A kept file is never replaced,
     /// so no run changes what an earlier one relies on.
     pub fn publish(&self, docker: impl Fn() -> Command) -> bool {
-        self.copy(
-            docker,
-            ["/cache", "/data:ro"],
-            r#"test -d /data/vllm-cache && mkdir -p "/cache/$1" || exit 1
-cp -a --update=none /data/vllm-cache "/cache/$1/""#,
-        )
+        self.copy(docker, ["/cache", "/data:ro"], PUBLISH)
     }
 
-    /// Run `script` in a container that mounts the kept volume and this run's.
-    /// Docker would create a missing run volume without its owner's label.
+    /// Run `script` offline in a container that mounts the kept volume and this
+    /// run's. Docker would create a missing run volume without its owner's label.
     fn copy(&self, docker: impl Fn() -> Command, [kept, data]: [&str; 2], script: &str) -> bool {
         let succeeds = |command: &mut Command| {
             command
@@ -77,7 +81,7 @@ cp -a --update=none /data/vllm-cache "/cache/$1/""#,
         succeeds(docker().args(["volume", "inspect", &self.volume]))
             && succeeds(
                 docker()
-                    .args(["run", "--rm", "--network", "none"])
+                    .args(["run", "--rm", "--runtime=runc", "--network=none"])
                     .args(["--entrypoint", "/bin/sh", "--volume"])
                     .arg(format!("{VOLUME}:{kept}"))
                     .arg("--volume")
