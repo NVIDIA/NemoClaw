@@ -14,6 +14,7 @@ use crate::{
 };
 
 pub(crate) const NAME: &str = "/metadata/name";
+pub(crate) const NETWORK_PRESETS: &str = "network:presets";
 pub(crate) const INFERENCE_PRESET: &str = "inference:preset";
 
 /// The pointer to the only sandbox, `/spec/sandboxes/<name>`. Sandboxes are
@@ -254,7 +255,11 @@ impl JourneyDefinition {
             ));
         }
         for field in &self.ask {
-            if field == NAME || is_harness_question(field) || field == INFERENCE_PRESET {
+            if field == NAME
+                || is_harness_question(field)
+                || field == INFERENCE_PRESET
+                || field == NETWORK_PRESETS
+            {
                 continue;
             }
             if self.sdk_field_known(field) {

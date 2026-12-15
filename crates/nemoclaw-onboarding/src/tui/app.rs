@@ -22,6 +22,7 @@ pub(crate) struct JourneyWizard {
     pub(super) selected: usize,
     pub(super) selection_changed: bool,
     pub(super) custom_answer: bool,
+    checked: Option<Vec<Value>>,
     observations: DiscoveryObservations,
     /// The last resolution of `state` with `observations`. Resolving
     /// validates and parses the whole document, and the view, the next
@@ -59,6 +60,7 @@ impl JourneyWizard {
             selected: 0,
             selection_changed: false,
             custom_answer: false,
+            checked: None,
             observations: DiscoveryObservations::new(),
             resolution: RefCell::new(None),
             resolutions: Cell::new(0),
@@ -205,7 +207,41 @@ impl JourneyWizard {
         self.started && matches!(self.question(), Ok(None))
     }
 
+    pub(super) fn checked(&self, question: &JourneyQuestion) -> Vec<Value> {
+        self.checked.clone().unwrap_or_else(|| {
+            question
+                .suggestion()
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
+
+    fn toggle_choice(&mut self) {
+        let Ok(Some(question)) = self.question() else {
+            return;
+        };
+        let Some(choice) = question.choices().get(self.choice_index(&question)) else {
+            return;
+        };
+        if !question.choice_enabled(choice) {
+            self.error = Some("This preset conflicts with a grant supplied by the template. Rename that grant or edit network access manually.".into());
+            return;
+        }
+        let mut checked = self.checked(&question);
+        if checked.contains(choice) {
+            checked.retain(|value| value != choice);
+        } else {
+            checked.push(choice.clone());
+        }
+        self.checked = Some(checked);
+        self.error = None;
+    }
+
     pub(super) fn choice_index(&self, question: &JourneyQuestion) -> usize {
+        if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection {
+            return self.selected;
+        }
         if self.selection_changed {
             return self.selected;
         }
@@ -244,6 +280,7 @@ impl JourneyWizard {
         self.selected = 0;
         self.selection_changed = false;
         self.custom_answer = false;
+        self.checked = None;
         self.input.clear();
         self.error = None;
         Ok(())
@@ -275,6 +312,12 @@ impl JourneyWizard {
     }
 
     pub(super) fn back(&mut self) {
+        let network_selection = self
+            .state
+            .selected_network_presets()
+            .iter()
+            .map(|name| Value::String(name.clone()))
+            .collect();
         self.automatic_image = None;
         if let Some(previous) = self.history.pop() {
             self.state = previous;
@@ -284,6 +327,12 @@ impl JourneyWizard {
             self.selected = 0;
             self.selection_changed = false;
             self.custom_answer = false;
+            self.checked = None;
+            if self.question().ok().flatten().is_some_and(|q| {
+                q.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+            }) {
+                self.checked = Some(network_selection);
+            }
             self.input.clear();
             self.error = None;
         } else {
@@ -353,6 +402,9 @@ impl JourneyWizard {
         &self,
         question: &JourneyQuestion,
     ) -> Result<Option<Value>, String> {
+        if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection {
+            return Ok(Some(Value::Array(self.checked(question))));
+        }
         if !question.choices().is_empty() {
             if question.allows_custom_answer() && self.custom_answer {
                 return if self.input.trim().is_empty() {
@@ -434,6 +486,13 @@ impl JourneyWizard {
             KeyCode::Char('a') if control => self.input.clear(),
             KeyCode::Tab if self.reviewing() => self.toggle_configuration(),
             KeyCode::Tab => self.edit_suggestion(),
+            KeyCode::Char(' ')
+                if self.question().ok().flatten().is_some_and(|q| {
+                    q.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+                }) =>
+            {
+                self.toggle_choice()
+            }
             KeyCode::Enter => self.advance(),
             KeyCode::Left => self.back(),
             KeyCode::Up => self.previous(),

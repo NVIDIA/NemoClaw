@@ -112,6 +112,7 @@ impl<'a> QuestionResolver<'a> {
             &mut work,
         )?;
 
+        self.collect_network_presets(&mut work);
         policy.apply(&self.authored.values, &mut work);
         Ok(self.resolution(work, assessment))
     }
@@ -126,7 +127,13 @@ impl<'a> QuestionResolver<'a> {
                 kept
             },
             warnings: work.warnings,
-            information: self.catalog_information(),
+            information: {
+                let mut information = self.catalog_information();
+                if let Some(note) = self.network_presets_note() {
+                    information.push(note);
+                }
+                information
+            },
             unverified: work.unverified,
             assessment,
             target_required: !self.definition.target_prerequisites.is_empty(),

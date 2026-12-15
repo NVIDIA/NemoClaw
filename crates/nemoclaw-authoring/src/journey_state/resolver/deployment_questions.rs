@@ -21,6 +21,10 @@ impl QuestionResolver<'_> {
                 inspect_values,
                 active_routes.as_deref(),
             )? {
+                if self.definition.ask.contains(NETWORK_PRESETS) && field.path.contains("/network/")
+                {
+                    continue;
+                }
                 if self.decisions.accepted.contains(&field.path)
                     || questions.iter().any(|question| question.id == field.path)
                     || known_engine.as_ref() == Some(&field.path)

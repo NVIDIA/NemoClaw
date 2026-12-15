@@ -107,6 +107,7 @@ fn load_journey(
         // until onboarding has a channel journey. Optional native settings
         // keep theirs too; Fabric-required and invalid ones are still asked.
         .omit([JourneyScope::ActiveAdapterSettings])
+        .ask(["network:presets"])
         .ask([JourneyScope::DeploymentFields])
         .omit([
             "/spec/gateway/target/docker/port",
@@ -147,6 +148,20 @@ fn write_path(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onboarding_offers_network_presets() {
+        let capabilities = Capabilities::available();
+        let journey = load_journey(Source::Defaults, &capabilities).unwrap();
+        assert!(
+            journey
+                .resolve(&capabilities)
+                .unwrap()
+                .question("network:presets")
+                .is_some(),
+            "onboarding must offer network presets"
+        );
+    }
 
     #[test]
     fn default_source_starts_a_sparse_journey_with_existing_questions() {

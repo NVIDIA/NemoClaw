@@ -18,6 +18,7 @@ mod identity;
 mod journey_definition;
 mod journey_state;
 mod journey_tree;
+mod network_presets;
 mod partial_document;
 mod provider_presets;
 mod target_assessment;
@@ -35,6 +36,7 @@ pub use journey_state::{
     DecisionStatus, JourneyQuestion, JourneyQuestionKind, JourneyQuestionReason, JourneyResolution,
     JourneyState,
 };
+pub use network_presets::{NetworkPreset, network_presets};
 pub use partial_document::{PartialAssessment, PartialDocument, PartialIssue, PartialIssueKind};
 pub use provider_presets::ProviderPreset;
 pub use target_assessment::{CompatibilityStatus, DiscoveryAssessment, assess_target};

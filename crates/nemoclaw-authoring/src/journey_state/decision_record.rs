@@ -12,6 +12,7 @@ pub(super) struct DecisionRecord {
     pub(super) targets: BTreeMap<String, QuestionTarget>,
     pub(super) reopened_by: BTreeMap<String, String>,
     pub(super) omitted: BTreeSet<String>,
+    pub(super) network_presets: Vec<String>,
     pub(super) selected_presets: BTreeMap<usize, ProviderPreset>,
     pub(super) accepted_presets: BTreeSet<usize>,
     pub(super) accepted_model_settings: BTreeSet<(usize, String)>,

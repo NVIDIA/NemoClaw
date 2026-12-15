@@ -480,6 +480,7 @@ fn default_journey_asks_route_choices_and_leaves_adapter_settings_at_their_defau
             "/metadata/name",
             "/spec/gateway/target",
             "inference:preset",
+            "network:presets",
             "/spec/sandboxes/assistant/image/ref",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
             "/spec/gateway/target/docker/engine",
@@ -3601,4 +3602,58 @@ fn the_review_footer_fits_the_narrowest_terminal() {
         }
         wizard.toggle_configuration();
     }
+}
+
+#[test]
+fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    for _ in 0..40 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|q| q.id() == "network:presets")
+        {
+            break;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert_eq!(wizard.question().unwrap().unwrap().id(), "network:presets");
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    let rendered = screen(&wizard, 120, 45);
+    assert!(rendered.contains("[x] github"), "{rendered}");
+    assert!(rendered.contains("[x] npm"), "{rendered}");
+    wizard.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+    assert!(grants.get("github").is_some(), "agent needs GitHub access");
+    assert!(
+        grants.get("github-tools").is_some(),
+        "tools need GitHub access"
+    );
+    assert!(grants.get("npm").is_some(), "agent needs npm access");
+    assert!(grants.get("npm-tools").is_some(), "tools need npm access");
+    wizard.back();
+    let revisited = screen(&wizard, 120, 45);
+    assert!(
+        revisited.contains("[x] github"),
+        "revisiting must retain selections: {revisited}"
+    );
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.advance();
+    let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+    assert!(
+        grants.get("github").is_none(),
+        "deselection removes the harness grant"
+    );
+    assert!(
+        grants.get("github-tools").is_none(),
+        "deselection removes the tool grant"
+    );
+    assert!(grants.get("npm").is_some(), "other selections survive");
 }
