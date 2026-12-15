@@ -425,8 +425,9 @@ fn default_path_reaches_a_valid_document_through_the_new_wizard() {
 }
 
 /// The agent image the tests type, since no default image exists to suggest.
+/// It isn't the all-zero placeholder digest, which onboarding refuses.
 const AGENT_IMAGE: &str =
-    "nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+    "nc-fabric@sha256:6666666666666666666666666666666666666666666666666666666666666666";
 
 /// The default journey with the agent image answered, since the journey has no
 /// default image to suggest.
@@ -1118,10 +1119,18 @@ fn example_reaches_review(relative: &str) {
     let mut wizard = JourneyWizard::new(capabilities, state);
     let mut missing_text = std::collections::BTreeSet::new();
     for _ in 0..100 {
-        if let Ok(Some(question)) = wizard.question()
-            && let Some(missing) = super::labels::missing_text(&question)
-        {
-            missing_text.insert(format!("{} has no {missing}", question.id()));
+        if let Ok(Some(question)) = wizard.question() {
+            if let Some(missing) = super::labels::missing_text(&question) {
+                missing_text.insert(format!("{} has no {missing}", question.id()));
+            }
+            // A user replaces the example's placeholder digest, which
+            // onboarding refuses.
+            if wizard
+                .placeholder(&question)
+                .is_some_and(|suggested| nemoclaw_sdk::config::is_placeholder_image(&suggested))
+            {
+                type_text(&mut wizard, AGENT_IMAGE);
+            }
         }
         wizard.advance();
         if wizard.accepted || wizard.error.is_some() {
@@ -2274,6 +2283,35 @@ fn a_template_image_is_asked_about_unless_it_is_the_one_local_image() {
         .unwrap()
         .map(|question| question.id().to_owned());
     assert_ne!(next.as_deref(), Some(IMAGE_QUESTION));
+}
+
+/// On an engine without a matching image, the starter template's placeholder
+/// digest is offered at the image question, but neither Enter nor delegating
+/// the remaining answers saves it; a real digest still can be. (#15321)
+#[test]
+fn the_template_placeholder_digest_is_not_saved_as_the_image() {
+    let placeholder = format!("@sha256:{}", "0".repeat(64));
+    let mut wizard = template_at_the_image_question(|_| {}, &[]);
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let error = wizard.error.clone().expect("Enter refuses the placeholder");
+    assert!(error.contains("placeholder"), "{error}");
+    wizard.delegate();
+    assert!(!wizard.reviewing(), "delegating must not accept it either");
+    assert!(
+        !wizard
+            .configuration()
+            .and_then(Result::ok)
+            .is_some_and(|yaml| yaml.contains(&placeholder))
+    );
+    type_text(&mut wizard, OPENCLAW_IMAGE);
+    wizard.advance();
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(IMAGE_QUESTION),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
+    );
 }
 
 #[test]

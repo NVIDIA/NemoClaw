@@ -49,6 +49,14 @@ impl Errors {
 
 pub use nemoclaw_backend::{validate_endpoint, validate_endpoint_url};
 
+/// Whether `reference` has the all-zero digest that the onboarding starter
+/// file and the shipped examples use as a placeholder. It names no image.
+pub fn is_placeholder_image(reference: &str) -> bool {
+    reference
+        .rsplit_once("@sha256:")
+        .is_some_and(|(_, digest)| digest.len() == 64 && digest.bytes().all(|byte| byte == b'0'))
+}
+
 pub fn is_fabric_harness(harness: &str) -> bool {
     harness.parse::<super::HarnessKind>().is_ok()
 }
@@ -65,16 +73,7 @@ impl Document {
     /// placeholder, in name order.
     pub fn placeholder_image_sandboxes(&self) -> impl Iterator<Item = &str> {
         self.sandboxes()
-            .filter(|sandbox| {
-                sandbox
-                    .definition
-                    .image
-                    .ref_
-                    .rsplit_once("@sha256:")
-                    .is_some_and(|(_, digest)| {
-                        digest.len() == 64 && digest.bytes().all(|byte| byte == b'0')
-                    })
-            })
+            .filter(|sandbox| is_placeholder_image(&sandbox.definition.image.ref_))
             .map(|sandbox| sandbox.name)
     }
 
