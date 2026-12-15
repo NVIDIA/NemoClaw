@@ -11,7 +11,7 @@ mod plan;
 mod reporting;
 pub use reporting::{
     DiscoveryObservation, DiscoveryReport, DiscoveryScope, DiscoveryTarget, PlanObservation,
-    ReportedObservation, ResourceInventoryEntry, ResourceSource,
+    ReportedObservation, ResourceInventoryEntry, ResourceSource, RetainedObjects,
 };
 mod runtime;
 mod timing;
@@ -129,6 +129,11 @@ pub struct OperationResult {
     pub unverified: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retained: Vec<String>,
+    /// The engine objects that hold a retained resource, by its address in
+    /// `retained`, for the resources whose objects NemoClaw names: a managed
+    /// Docker or Podman gateway's storage.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retained_objects: BTreeMap<String, RetainedObjects>,
     #[serde(default, skip_serializing_if = "DiscoveryReport::is_empty")]
     pub discovery: DiscoveryReport,
     /// URLs the gateway reported for each sandbox's service exposures, by
@@ -169,6 +174,7 @@ impl OperationResult {
             resource_sources: BTreeMap::new(),
             unverified: Vec::new(),
             retained: Vec::new(),
+            retained_objects: BTreeMap::new(),
             discovery: DiscoveryReport::default(),
             service_urls: BTreeMap::new(),
             agents: BTreeMap::new(),

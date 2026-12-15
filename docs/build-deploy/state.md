@@ -289,6 +289,7 @@ Their names start with the deployment's workspace, `WS` below: `nc-` followed by
 | `proxy credentials/NAME` | Volume `WS-ollama-proxy-NAME-auth` |
 
 On Podman, the same objects exist with the same names and label, in the Podman engine the deployment selects.
+`plan --destroy` and `destroy` list the `gateway storage` objects by name under it, with the engine and the subnet the network reserves; a later deployment on the same engine can't use that subnet until you remove the network.
 
 ### Finding Retained Kubernetes Objects
 

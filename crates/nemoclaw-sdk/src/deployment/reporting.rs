@@ -32,8 +32,59 @@ pub struct ResourceSource {
     pub name: String,
     pub path: String,
 }
+/// The objects that hold a retained resource on a Docker or Podman engine,
+/// named from the deployment's UID rather than listed from the engine, and
+/// the subnet its network reserves there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetainedObjects {
+    /// The engine that holds the objects.
+    pub engine: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<String>,
+    /// Containers that destroy keeps; none of them runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub containers: Vec<String>,
+    /// The IPv4 subnet the networks reserve on the engine until they're removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
+}
 
 impl OperationResult {
+    /// Name the engine objects behind each retained resource that has any:
+    /// a managed Docker or Podman gateway's storage, which keeps its data
+    /// volume, its network, and the container that initialized the volume.
+    pub(super) fn describe_retained_objects(
+        &mut self,
+        document: &Document,
+        generations: &crate::compile::Generations,
+    ) -> Result<(), Error> {
+        const GATEWAY_STORAGE: &str = "openshell_gateway_storage.runtime";
+        if !self
+            .retained
+            .iter()
+            .any(|address| address == GATEWAY_STORAGE)
+        {
+            return Ok(());
+        }
+        let Some(gateway) = crate::compile::local_gateway(document, generations)? else {
+            return Ok(());
+        };
+        let storage = gateway.storage();
+        self.retained_objects.insert(
+            GATEWAY_STORAGE.into(),
+            RetainedObjects {
+                engine: storage.engine().into(),
+                volumes: vec![storage.volume()],
+                networks: vec![storage.network()],
+                containers: vec![storage.initializer()],
+                subnet: Some(storage.network_cidr().into()),
+            },
+        );
+        Ok(())
+    }
     pub(super) fn describe_sources(&mut self, document: &Document) -> Result<(), Error> {
         for provider in document.selected_providers()? {
             if provider.key != provider.name {
@@ -527,6 +578,84 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::Digest;
+    const GATEWAY_STORAGE: &str = "openshell_gateway_storage.runtime";
+
+    fn retained_objects(document: &Document, retained: &[&str]) -> OperationResult {
+        let generations = crate::state::Record::new(document.clone())
+            .unwrap()
+            .generations;
+        let mut result = OperationResult::planned(Vec::new());
+        result.retained = retained.iter().map(|&address| address.into()).collect();
+        result
+            .describe_retained_objects(document, &generations)
+            .unwrap();
+        result
+    }
+
+    #[test]
+    fn retained_local_gateway_storage_names_its_objects_and_reserved_subnet() {
+        for input in [
+            include_str!("../../tests/fixtures/config/spark.yaml"),
+            include_str!("../../../../examples/platforms/podman/managed-podman.yaml"),
+        ] {
+            let document = Document::parse(input.as_bytes()).unwrap();
+            let gateway = document.spec.gateway.as_local_managed().unwrap();
+            // Each name is the deployment's workspace, `nc-` and the first 16
+            // hexadecimal digits of the UID's SHA-256 digest, as the retained
+            // Docker objects table in docs/build-deploy/state.md states.
+            let digest: String = sha2::Sha256::digest(document.metadata.uid.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            let workspace = format!("nc-{}", &digest[..16]);
+            let result = retained_objects(&document, &[GATEWAY_STORAGE]);
+            assert_eq!(
+                result.retained_objects,
+                BTreeMap::from([(
+                    GATEWAY_STORAGE.to_owned(),
+                    RetainedObjects {
+                        engine: gateway.engine().to_owned(),
+                        volumes: vec![format!("{workspace}-gateway-data")],
+                        networks: vec![format!("{workspace}-network")],
+                        containers: vec![format!("{workspace}-gateway-initialize")],
+                        subnet: Some(gateway.network_cidr().to_owned()),
+                    },
+                )]),
+                "{}",
+                document.metadata.name
+            );
+            assert!(!gateway.network_cidr().is_empty());
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(
+                json["retainedObjects"][GATEWAY_STORAGE]["subnet"],
+                gateway.network_cidr()
+            );
+
+            // Destroy that kept no gateway storage, after an image-only
+            // failure, names nothing.
+            let result = retained_objects(&document, &[]);
+            assert!(result.retained_objects.is_empty());
+            assert!(
+                serde_json::to_value(&result)
+                    .unwrap()
+                    .get("retainedObjects")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn retained_cluster_storage_names_no_engine_objects() {
+        let document = Document::parse(
+            include_bytes!("../../../../examples/platforms/kubernetes/managed-development.yaml")
+                .as_slice(),
+        )
+        .unwrap();
+        let result = retained_objects(&document, &["openshell_kubernetes_storage.runtime"]);
+        assert!(result.retained_objects.is_empty());
+    }
+
     #[test]
     fn inline_and_scoped_provider_sources_preserve_authored_names_without_values() {
         let mut input: Value =

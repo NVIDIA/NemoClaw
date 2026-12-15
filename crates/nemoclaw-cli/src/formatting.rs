@@ -340,6 +340,31 @@ pub(crate) fn resource_label(address: &str) -> String {
     terminal_text(&label)
 }
 
+/// The engine objects that hold one retained resource, indented under it.
+fn retained_objects(objects: &nemoclaw_sdk::RetainedObjects) -> String {
+    let mut lines = vec![format!("engine     {}", objects.engine)];
+    lines.extend(
+        objects
+            .volumes
+            .iter()
+            .map(|name| format!("volume     {name}")),
+    );
+    lines.extend(objects.networks.iter().map(|name| match &objects.subnet {
+        Some(subnet) => format!("network    {name}, reserving {subnet}"),
+        None => format!("network    {name}"),
+    }));
+    lines.extend(
+        objects
+            .containers
+            .iter()
+            .map(|name| format!("container  {name}")),
+    );
+    lines
+        .iter()
+        .map(|line| format!("    {}\n", terminal_text(line)))
+        .collect()
+}
+
 fn action_label(actions: &[String]) -> String {
     if actions.is_empty() {
         "unspecified action".into()
@@ -590,6 +615,19 @@ fn operation(result: &OperationResult, context: &RenderContext) -> String {
             if context.verbose && label != *resource {
                 output.push_str(&format!("    {}\n", terminal_text(resource)));
             }
+            if let Some(objects) = result.retained_objects.get(resource) {
+                output.push_str(&retained_objects(objects));
+            }
+        }
+        if !result.retained_objects.is_empty() {
+            // A kept network still reserves its subnet, so a later deployment
+            // can conflict with it; the reader decides whether to remove it.
+            output.push_str(&format!(
+                "\nA retained network reserves its subnet until it's removed. To keep or remove these objects, refer to {}.\n",
+                terminal_text(&nemoclaw_sdk::documentation_url(
+                    "docs/build-deploy/state.md#finding-retained-docker-objects"
+                ))
+            ));
         }
     }
     if matches!(context.operation, "Destroy" | "Destroy plan")
@@ -1737,6 +1775,52 @@ mod tests {
         let (remove, keep) = text.split_once("Retained resources:").unwrap();
         assert!(remove.contains("Deletes sandbox files"));
         assert!(keep.contains("model cache/qwen"));
+    }
+
+    #[test]
+    fn destroy_names_the_objects_and_subnet_that_retained_gateway_storage_keeps() {
+        let storage = json!({
+            "engine":"unix:///var/run/docker.sock",
+            "volumes":["nc-0123456789abcdef-gateway-data"],
+            "networks":["nc-0123456789abcdef-network"],
+            "containers":["nc-0123456789abcdef-gateway-initialize"],
+            "subnet":"10.200.7.0/24"
+        });
+        for (args, outcome) in [
+            (&["nemoclaw", "plan", "--destroy"][..], "planned"),
+            (&["nemoclaw", "destroy"][..], "destroyed"),
+        ] {
+            let text = render(
+                args,
+                json!({"outcome":outcome,"changes":[],
+                    "retained":["openshell_gateway_storage.runtime","docker_volume.inference_storage_inference_qwen"],
+                    "retainedObjects":{"openshell_gateway_storage.runtime":storage}}),
+            );
+            let (_, keep) = text.split_once("Retained resources:").unwrap();
+            let (storage, model) = keep.split_once("model cache/qwen").unwrap();
+            assert!(storage.contains("gateway storage"), "{text}");
+            for object in [
+                "unix:///var/run/docker.sock",
+                "nc-0123456789abcdef-gateway-data",
+                "nc-0123456789abcdef-network",
+                "nc-0123456789abcdef-gateway-initialize",
+                "10.200.7.0/24",
+            ] {
+                assert!(storage.contains(object), "{object} missing from:\n{text}");
+            }
+            assert!(!model.contains("nc-0123456789abcdef"), "{text}");
+            assert!(
+                keep.contains("docs/build-deploy/state.md#finding-retained-docker-objects"),
+                "{text}"
+            );
+        }
+        // A cluster's retained storage has no engine objects to name, and no
+        // pointer to the Docker inventory.
+        let text = render(
+            &["nemoclaw", "destroy"],
+            json!({"outcome":"destroyed","changes":[],"retained":["openshell_kubernetes_storage.runtime"]}),
+        );
+        assert!(!text.contains("finding-retained-docker-objects"), "{text}");
     }
 
     #[test]
