@@ -301,13 +301,12 @@ it.each([
       /restricted public fixture host did not become ready \(polls=\d+, vm_seen=\d+s, shell=READY, shell_ready=\d+s, endpoints_opened=\d+s, ssh_endpoint=\d+s, probes=[1-9]\d*, last_probe=/u,
     );
     expect(result.stderr).toContain(`last_probe=${probe})`);
-    const forbidden = ["HOST_ONLY_API_SECRET", f.name, "ownedvm", "brev.nvidia.com", "FakeHostKey"];
-    expect(result.stdout + result.stderr).not.toMatch(
-      new RegExp(
-        forbidden.map((value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|"),
-        "u",
-      ),
-    );
+    const output = result.stdout + result.stderr;
+    expect(output).not.toContain("HOST_ONLY_API_SECRET");
+    expect(output).not.toContain(f.name);
+    expect(output).not.toContain("ownedvm");
+    expect(output).not.toContain("brev.nvidia.com");
+    expect(output).not.toContain("FakeHostKey");
     expect(f.run("cleanup").status).toBe(0);
   },
 );
