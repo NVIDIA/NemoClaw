@@ -206,6 +206,24 @@ For Spark Hermes alone, use `-f hcl-jobs=spark-hermes`. For both harnesses,
 use `-f hcl-jobs=spark-openclaw,spark-hermes`. Both cases use the catalog's
 Spark examples and the shared inference and cleanup scenario; dispatch remains manual.
 
+RTX Spark uses that same persistent-runner path in the ARM64 WSL2 guest, with
+`hcl-target=rtx-spark` and the shared `colossus-rtx-spark` label. Select
+`rtxsparkwsl2-openclaw`, `rtxsparkwsl2-hermes`, or both:
+
+```bash
+gh workflow run rust.yml --repo NVIDIA/NemoClaw --ref "pull-request/<number>" \
+  -f suite=hcl -f hcl-target=rtx-spark -f hcl-hosted=false \
+  -f hcl-jobs=rtxsparkwsl2-openclaw,rtxsparkwsl2-hermes
+```
+
+Use `--ref v1` after the change is merged. The PR branch must have the same
+trusted admission and current-head checks described above. RTX application
+dispatch stays manual during qualification; the automatic hardware target list
+still excludes RTX. Enabling a catalog row makes it selectable and does not
+establish live inference qualification. Both cases retain their pinned Qwen3.6
+35B-A3B NVFP4 examples and use the existing model lifecycle scenario and owned
+resource cleanup. They do not require the Nemotron model-cache helper.
+
 For a reviewer-requested extra case, dispatch CI / Bundle with `suite=hcl` on the PR's current admitted `pull-request/<number>` branch with that case ID in `hcl-jobs`. This starts an additional selection and leaves automatic selections intact. To preview an additive selection locally, use `changes cases --base origin/v1 --add CASE`; reviewed additions do not require an Advisor service.
 
 Build, inference, and cleanup failures fail the run visibly. An offline runner leaves its hardware job queued. A queued PR revision that becomes draft, closes, or is superseded cannot deploy when it reaches a runner; copying the newer head also cancels the superseded revision's automatic run.
@@ -229,11 +247,12 @@ The shared HCL workflow downloads CI / Bundle's Linux ARM64 bundle, test executa
 |---|---|---|
 | Station | `colossus-gb300` | `openclaw-dgx-station.yaml` or `hermes-dgx-station.yaml`, which select Nemotron 3.5 Super VL |
 | Spark | `colossus-gb10` | `openclaw-dgx-spark.yaml` or `hermes-dgx-spark.yaml`, retaining their pinned Nemotron 3 Super NVFP4 model and Spark memory settings |
+| RTX Spark | `colossus-rtx-spark` | `openclaw-windows-wsl2-rtx-spark.yaml` or `hermes-windows-wsl2-rtx-spark.yaml`, retaining their pinned Qwen3.6 35B-A3B NVFP4 model and WSL2 memory settings |
 
 Each case runs the QA plan's 005-DEPLOY as `005-DEPLOY-E2E`: a plan that adds no Docker object, apply, `READY` and then `391` from the agent, and destroy; independent Docker observations verify owned runtime cleanup. The uploaded reports include `results.json`, the QA team's run record for each deployment: test ID, run ID such as `STATION-HERMES-005-E2E`, commit, result, and run link. Record the E2E commit, job URL, actual runner identity, and uploaded identity, inference and cleanup outcomes. A successful run establishes that case on that host; it does not establish renewal or replacement readiness. Leave #13934 open until its remaining capacity acceptance criteria have evidence.
 
 Each attempt retains its bundle, executable, configuration and private state under `$HOME/.local/state/nemoclaw-ci/hcl/<run-id>-<attempt>-<case-id>/`. Published reports contain outcomes and candidate/UID/case identity only.
-After successful destroy and Docker verification, Station and Spark jobs remove
+After successful destroy and Docker verification, persistent hardware jobs remove
 that attempt's UID-labeled initializer containers, volumes, and networks.
 Both targets release any model-cache mount first; shared host model files remain.
 Failed teardown leaves resources for recovery. Later attempts use fresh UIDs and
