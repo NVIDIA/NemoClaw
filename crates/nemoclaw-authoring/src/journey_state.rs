@@ -352,11 +352,6 @@ impl JourneyState {
         })
     }
 
-    /// Presets selected in this session; supplied grants are not inferred.
-    pub fn selected_network_presets(&self) -> &[String] {
-        &self.decisions.network_presets
-    }
-
     pub fn values(&self) -> &Value {
         &self.authored.values
     }

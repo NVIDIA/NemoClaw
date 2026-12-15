@@ -18,7 +18,7 @@ pub(crate) struct JourneyWizard {
     pub(super) capabilities: Capabilities,
     /// Private, with `observations`, so every change clears `resolution`.
     state: JourneyState,
-    pub(super) history: Vec<JourneyState>,
+    pub(super) history: Vec<(JourneyState, Option<Vec<Value>>)>,
     pub(super) selected: usize,
     pub(super) selection_changed: bool,
     pub(super) custom_answer: bool,
@@ -167,7 +167,7 @@ impl JourneyWizard {
         {
             // The chosen image is a default the user didn't confirm: going
             // back from the next question asks for it.
-            self.history.push(before);
+            self.history.push((before, self.checked.take()));
             self.automatic_image = self
                 .state
                 .values()
@@ -207,14 +207,11 @@ impl JourneyWizard {
         self.started && matches!(self.question(), Ok(None))
     }
 
-    pub(super) fn checked(&self, question: &JourneyQuestion) -> Vec<Value> {
-        self.checked.clone().unwrap_or_else(|| {
-            question
-                .suggestion()
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        })
+    pub(super) fn checked<'a>(&'a self, question: &'a JourneyQuestion) -> &'a [Value] {
+        self.checked
+            .as_deref()
+            .or_else(|| question.suggestion()?.as_array().map(Vec::as_slice))
+            .unwrap_or_default()
     }
 
     fn toggle_choice(&mut self) {
@@ -228,7 +225,7 @@ impl JourneyWizard {
             self.error = Some("This preset conflicts with a grant supplied by the template. Rename that grant or edit network access manually.".into());
             return;
         }
-        let mut checked = self.checked(&question);
+        let mut checked = self.checked(&question).to_vec();
         if checked.contains(choice) {
             checked.retain(|value| value != choice);
         } else {
@@ -239,10 +236,9 @@ impl JourneyWizard {
     }
 
     pub(super) fn choice_index(&self, question: &JourneyQuestion) -> usize {
-        if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection {
-            return self.selected;
-        }
-        if self.selection_changed {
+        if self.selection_changed
+            || question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+        {
             return self.selected;
         }
         question
@@ -275,7 +271,7 @@ impl JourneyWizard {
         }
         answered?;
         self.automatic_image = None;
-        self.history.push(previous);
+        self.history.push((previous, self.checked.take()));
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
@@ -292,7 +288,7 @@ impl JourneyWizard {
             .delegate_remaining(&self.capabilities, &self.observations)
         {
             Ok(delegated) => {
-                self.history.push(self.state.clone());
+                self.history.push((self.state.clone(), self.checked.take()));
                 self.state = delegated;
                 self.changed();
                 self.error = None;
@@ -312,14 +308,8 @@ impl JourneyWizard {
     }
 
     pub(super) fn back(&mut self) {
-        let network_selection = self
-            .state
-            .selected_network_presets()
-            .iter()
-            .map(|name| Value::String(name.clone()))
-            .collect();
         self.automatic_image = None;
-        if let Some(previous) = self.history.pop() {
+        if let Some((previous, checked)) = self.history.pop() {
             self.state = previous;
             // Answering the image again would skip the question going back
             // just reached.
@@ -327,12 +317,7 @@ impl JourneyWizard {
             self.selected = 0;
             self.selection_changed = false;
             self.custom_answer = false;
-            self.checked = None;
-            if self.question().ok().flatten().is_some_and(|q| {
-                q.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
-            }) {
-                self.checked = Some(network_selection);
-            }
+            self.checked = checked;
             self.input.clear();
             self.error = None;
         } else {
@@ -403,7 +388,7 @@ impl JourneyWizard {
         question: &JourneyQuestion,
     ) -> Result<Option<Value>, String> {
         if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection {
-            return Ok(Some(Value::Array(self.checked(question))));
+            return Ok(Some(Value::Array(self.checked(question).to_vec())));
         }
         if !question.choices().is_empty() {
             if question.allows_custom_answer() && self.custom_answer {
