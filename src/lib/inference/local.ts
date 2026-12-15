@@ -31,6 +31,7 @@ import {
   containerCanReachHostLoopback,
   isWsl,
   probeWindowsProcessTcpListener,
+  type WindowsProcessTcpListenerObservation,
   type WslDetectionOptions,
 } from "../platform";
 import { type CaptureResult, run, runCapture, runCaptureEx, shellQuote } from "../runner";
@@ -238,6 +239,10 @@ export interface WindowsHostOllamaRouteProtectionOptions {
   env?: NodeJS.ProcessEnv;
   dockerContextIsDefault?: typeof dockerContextIsDefaultFromBuild;
   loopbackOnly?: boolean;
+  loopbackObservation?: WindowsProcessTcpListenerObservation;
+  runCaptureEx?: RunCaptureExFn;
+  nowMs?: () => number;
+  sleepMs?: (milliseconds: number) => void;
   prepareDockerEnvironment?: PrepareDockerEnvironmentFn;
 }
 
@@ -261,26 +266,44 @@ function sameWindowsPidSet(left: readonly number[] | null, right: readonly numbe
   );
 }
 
-function probeWindowsHostOllamaLoopbackOnly(runCaptureImpl: RunCaptureFn): boolean {
-  const observation = probeWindowsProcessTcpListener(runCaptureImpl, {
-    processName: "ollama",
-    port: OLLAMA_PORT,
-    timeoutMs: WINDOWS_HOST_OLLAMA_PROBE_TIMEOUT_MS,
-  });
+function evaluateWindowsHostOllamaLoopbackObservation(
+  observation: WindowsProcessTcpListenerObservation,
+): boolean {
   if (observation.status === "loopback") {
     if (observation.pids.length > 0) {
       _verifiedWindowsOllamaLoopbackPids = observation.pids;
     }
     return true;
   }
-  if (observation.status === "non-loopback" || observation.pids.length === 0) {
+  if (observation.status === "omitted") {
+    // Windows 11 26H1 ARM64 Build 28000.3501 can omit the active listener row from
+    // an otherwise valid TCP table once HTTP traffic creates TIME_WAIT connections.
+    // Preserve loopbackOnly only when the exact same ollama.exe PID set was already
+    // positively verified in this process.
+    if (sameWindowsPidSet(_verifiedWindowsOllamaLoopbackPids, observation.pids)) {
+      return true;
+    }
     _verifiedWindowsOllamaLoopbackPids = null;
     return false;
   }
-  // Windows 11 26H1 ARM64 Build 28000.3501 can omit the active listener row from
-  // TCP tables once HTTP traffic creates TIME_WAIT connections. Preserve loopbackOnly
-  // only when the exact same ollama.exe PID set was already positively verified.
-  return sameWindowsPidSet(_verifiedWindowsOllamaLoopbackPids, observation.pids);
+  // Reject non-loopback listeners and failed/timed-out/deadline-exhausted probes.
+  _verifiedWindowsOllamaLoopbackPids = null;
+  return false;
+}
+
+function probeWindowsHostOllamaLoopbackOnly(
+  runCaptureImpl: RunCaptureFn,
+  options: Pick<WindowsHostOllamaRouteProtectionOptions, "runCaptureEx" | "nowMs" | "sleepMs"> = {},
+): boolean {
+  const observation = probeWindowsProcessTcpListener(runCaptureImpl, {
+    processName: "ollama",
+    port: OLLAMA_PORT,
+    timeoutMs: WINDOWS_HOST_OLLAMA_PROBE_TIMEOUT_MS,
+    runCaptureEx: options.runCaptureEx,
+    nowMs: options.nowMs,
+    sleepMs: options.sleepMs,
+  });
+  return evaluateWindowsHostOllamaLoopbackObservation(observation);
 }
 
 /** Revalidate every control before a Windows-host Ollama route is accepted. */
@@ -316,10 +339,17 @@ function probeWindowsHostOllamaRouteProtectionImpl(
       protected: false,
     };
   }
-  if (options.loopbackOnly === false) {
-    _verifiedWindowsOllamaLoopbackPids = null;
+  let loopbackOnly: boolean;
+  if (options.loopbackObservation !== undefined) {
+    loopbackOnly = evaluateWindowsHostOllamaLoopbackObservation(options.loopbackObservation);
+  } else if (options.loopbackOnly !== undefined) {
+    if (options.loopbackOnly === false) {
+      _verifiedWindowsOllamaLoopbackPids = null;
+    }
+    loopbackOnly = options.loopbackOnly;
+  } else {
+    loopbackOnly = probeWindowsHostOllamaLoopbackOnly(runCaptureImpl, options);
   }
-  const loopbackOnly = options.loopbackOnly ?? probeWindowsHostOllamaLoopbackOnly(runCaptureImpl);
 
   const capture = createOllamaApiCapture(
     runCaptureImpl,

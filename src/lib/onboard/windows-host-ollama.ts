@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { OLLAMA_PORT } from "../core/ports";
-import { isWsl, windowsProcessListensOnlyOnLoopback } from "../platform";
-import { runCapture } from "../runner";
+import {
+  isWsl,
+  probeWindowsProcessTcpListener,
+  type WindowsProcessTcpListenerObservation,
+} from "../platform";
+import { type CaptureResult, runCapture } from "../runner";
 
 export interface WindowsHostOllamaState {
   // True when an ollama install is observable on the Windows host (either
@@ -18,6 +22,8 @@ export interface WindowsHostOllamaState {
   // on 0.0.0.0 / ::. Windows-host reuse requires this state; wildcard
   // listeners are routed through the loopback repair action.
   loopbackOnly: boolean;
+  /** Structured pre-HTTP listener observation, when PID identity was observed. */
+  loopbackObservation?: WindowsProcessTcpListenerObservation;
 }
 
 const POWERSHELL = "powershell.exe";
@@ -39,6 +45,7 @@ const GET_KNOWN_OLLAMA_INSTALL_PATH =
 export interface DetectWindowsHostOllamaDeps {
   isWsl: () => boolean;
   runCapture: typeof runCapture;
+  runCaptureEx?: (cmd: string[], opts?: { timeout?: number }) => CaptureResult;
 }
 
 function resolveDeps(
@@ -47,6 +54,7 @@ function resolveDeps(
   return {
     isWsl: overrides.isWsl ?? isWsl,
     runCapture: overrides.runCapture ?? runCapture,
+    runCaptureEx: overrides.runCaptureEx,
   };
 }
 
@@ -76,11 +84,14 @@ function probeInstalledPath(deps: DetectWindowsHostOllamaDeps): string {
   return powershell(GET_KNOWN_OLLAMA_INSTALL_PATH, deps);
 }
 
-function probeLoopbackOnly(deps: DetectWindowsHostOllamaDeps): boolean {
-  return windowsProcessListensOnlyOnLoopback(deps.runCapture, {
+function probeLoopbackObservation(
+  deps: DetectWindowsHostOllamaDeps,
+): WindowsProcessTcpListenerObservation {
+  return probeWindowsProcessTcpListener(deps.runCapture, {
     processName: "ollama",
     port: OLLAMA_PORT,
     timeoutMs: WINDOWS_HOST_OLLAMA_PROBE_TIMEOUT_MS,
+    runCaptureEx: deps.runCaptureEx,
   });
 }
 
@@ -95,6 +106,12 @@ export function detectWindowsHostOllama(
   // `installed` reflects binary presence on disk, not a live daemon. Onboard
   // still gates Start/Restart on reachability and loopback binding (#3949).
   const installed = installedPath.length > 0;
-  const loopbackOnly = installed ? probeLoopbackOnly(deps) : false;
-  return { installed, installedPath, loopbackOnly };
+  const loopbackObservation = installed ? probeLoopbackObservation(deps) : undefined;
+  const loopbackOnly = loopbackObservation?.status === "loopback";
+  return {
+    installed,
+    installedPath,
+    loopbackOnly,
+    ...(loopbackObservation && loopbackObservation.pids.length > 0 ? { loopbackObservation } : {}),
+  };
 }

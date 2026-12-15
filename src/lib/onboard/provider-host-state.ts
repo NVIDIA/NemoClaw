@@ -224,6 +224,9 @@ export function detectInferenceProviderHostState(
           wslDetection: { isWsl },
           env: input.env,
           loopbackOnly: hasWindowsOllama ? winOllamaState.loopbackOnly : undefined,
+          ...(hasWindowsOllama && winOllamaState.loopbackObservation
+            ? { loopbackObservation: winOllamaState.loopbackObservation }
+            : {}),
           prepareDockerEnvironment: deps.prepareDockerEnvironment,
         });
   const windowsOllamaReachable = windowsOllamaProtection.reachable;

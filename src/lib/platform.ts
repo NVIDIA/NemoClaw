@@ -67,16 +67,28 @@ type WindowsInteropCapture = (
   options?: { ignoreError?: boolean; timeout?: number },
 ) => string;
 
+export interface WindowsInteropCaptureResult {
+  stdout: string;
+  exitCode: number | null;
+  timedOut: boolean;
+}
+
+export type WindowsInteropCaptureEx = (
+  command: string[],
+  options?: { timeout?: number },
+) => WindowsInteropCaptureResult;
+
 export interface WindowsProcessTcpListenerProbe {
   processName: string;
   port: number;
   timeoutMs: number;
   nowMs?: () => number;
   sleepMs?: (milliseconds: number) => void;
+  runCaptureEx?: WindowsInteropCaptureEx;
 }
 
 export interface WindowsProcessTcpListenerObservation {
-  status: "loopback" | "non-loopback" | "empty";
+  status: "loopback" | "non-loopback" | "omitted" | "failed";
   /** Sorted unique PIDs of matching Windows processes observed during the probe, if available. */
   pids: readonly number[];
 }
@@ -86,6 +98,16 @@ const WINDOWS_LISTENER_FALLBACK_RESERVE_MS = 1_000;
 const WINDOWS_NETSTAT_MAX_ATTEMPTS = 8;
 const WINDOWS_NETSTAT_RETRY_DELAY_MS = 100;
 const WINDOWS_POWERSHELL_PIDS_PREFIX = "PIDS:";
+const RUN_CAPTURE_EX_SYMBOL = Symbol.for("nemoclaw.runner.runCaptureEx");
+
+function resolveWindowsInteropCaptureEx(
+  runCaptureImpl: WindowsInteropCapture,
+  explicit?: WindowsInteropCaptureEx,
+): WindowsInteropCaptureEx | undefined {
+  if (explicit) return explicit;
+  const attached = (runCaptureImpl as unknown as Record<symbol, unknown>)[RUN_CAPTURE_EX_SYMBOL];
+  return typeof attached === "function" ? (attached as WindowsInteropCaptureEx) : undefined;
+}
 
 function defaultSleepMs(milliseconds: number): void {
   if (milliseconds <= 0 || !Number.isFinite(milliseconds)) return;
@@ -159,32 +181,74 @@ export function parseWindowsNetstatListenerAddresses(
   return addresses;
 }
 
+function hasWindowsNetstatTcpRows(output: string): boolean {
+  for (const line of output.split(/\r?\n/)) {
+    const columns = line.trim().split(/\s+/);
+    if (columns.length === 5 && columns[0] === "TCP" && /^\d+$/.test(columns[4])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function captureWindowsInterop(
+  runCaptureImpl: WindowsInteropCapture,
+  runCaptureExImpl: WindowsInteropCaptureEx | undefined,
+  command: string[],
+  timeoutMs: number,
+): { ok: boolean; stdout: string } {
+  if (runCaptureExImpl) {
+    const result = runCaptureExImpl(command, { timeout: timeoutMs });
+    return {
+      ok: result.exitCode === 0 && !result.timedOut,
+      stdout: result.stdout,
+    };
+  }
+  return {
+    ok: true,
+    stdout: runCaptureImpl(command, { ignoreError: true, timeout: timeoutMs }),
+  };
+}
+
 function probeWindowsLoopbackListenersWithNetstat(
   runCaptureImpl: WindowsInteropCapture,
+  runCaptureExImpl: WindowsInteropCaptureEx | undefined,
   processName: string,
   port: number,
   remainingTimeoutMs: () => number,
   sleepMsImpl: (milliseconds: number) => void,
 ): WindowsProcessTcpListenerObservation {
-  if (/["\r\n\0]/.test(processName)) return { status: "empty", pids: [] };
+  if (/["\r\n\0]/.test(processName)) return { status: "failed", pids: [] };
   const tasklistTimeoutMs = remainingTimeoutMs();
-  if (tasklistTimeoutMs <= 0) return { status: "empty", pids: [] };
+  if (tasklistTimeoutMs <= 0) return { status: "failed", pids: [] };
   const imageName = processName.toLowerCase().endsWith(".exe") ? processName : `${processName}.exe`;
-  const tasklistOutput = runCaptureImpl(
+  const tasklistResult = captureWindowsInterop(
+    runCaptureImpl,
+    runCaptureExImpl,
     ["tasklist.exe", "/FI", `IMAGENAME eq ${imageName}`, "/FO", "CSV", "/NH"],
-    { ignoreError: true, timeout: tasklistTimeoutMs },
+    tasklistTimeoutMs,
   );
-  const processPids = parseWindowsTasklistPids(tasklistOutput, imageName);
-  if (processPids.size === 0) return { status: "empty", pids: [] };
+  if (!tasklistResult.ok) return { status: "failed", pids: [] };
+  const processPids = parseWindowsTasklistPids(tasklistResult.stdout, imageName);
+  if (processPids.size === 0) return { status: "failed", pids: [] };
   const sortedPids = [...processPids].sort((a, b) => a - b);
+  let observedValidTcpTable = false;
   for (let attempt = 0; attempt < WINDOWS_NETSTAT_MAX_ATTEMPTS; attempt += 1) {
     const netstatTimeoutMs = remainingTimeoutMs();
-    if (netstatTimeoutMs <= 0) break;
-    const netstatOutput = runCaptureImpl(["netstat.exe", "-ano"], {
-      ignoreError: true,
-      timeout: netstatTimeoutMs,
-    });
-    const addresses = parseWindowsNetstatListenerAddresses(netstatOutput, port, processPids);
+    if (netstatTimeoutMs <= 0) {
+      return { status: "failed", pids: sortedPids };
+    }
+    const netstatResult = captureWindowsInterop(
+      runCaptureImpl,
+      runCaptureExImpl,
+      ["netstat.exe", "-ano"],
+      netstatTimeoutMs,
+    );
+    if (!netstatResult.ok || !hasWindowsNetstatTcpRows(netstatResult.stdout)) {
+      return { status: "failed", pids: sortedPids };
+    }
+    observedValidTcpTable = true;
+    const addresses = parseWindowsNetstatListenerAddresses(netstatResult.stdout, port, processPids);
     if (addresses.length > 0) {
       return {
         status: addresses.every(isWindowsLoopbackAddress) ? "loopback" : "non-loopback",
@@ -193,11 +257,13 @@ function probeWindowsLoopbackListenersWithNetstat(
     }
     if (attempt + 1 < WINDOWS_NETSTAT_MAX_ATTEMPTS) {
       const remaining = remainingTimeoutMs();
-      if (remaining <= WINDOWS_NETSTAT_RETRY_DELAY_MS) break;
+      if (remaining <= WINDOWS_NETSTAT_RETRY_DELAY_MS) {
+        return { status: "failed", pids: sortedPids };
+      }
       sleepMsImpl(WINDOWS_NETSTAT_RETRY_DELAY_MS);
     }
   }
-  return { status: "empty", pids: sortedPids };
+  return { status: observedValidTcpTable ? "omitted" : "failed", pids: sortedPids };
 }
 
 /** Observe whether matching Windows process listeners on a TCP port use loopback only. */
@@ -214,7 +280,7 @@ export function probeWindowsProcessTcpListener(
     !Number.isFinite(probe.timeoutMs) ||
     probe.timeoutMs <= 0
   ) {
-    return { status: "empty", pids: [] };
+    return { status: "failed", pids: [] };
   }
   const nowMs = probe.nowMs ?? (() => performance.now());
   const sleepMsImpl = probe.sleepMs ?? defaultSleepMs;
@@ -238,23 +304,26 @@ export function probeWindowsProcessTcpListener(
     "if ($rows.Count -gt 0) { " +
     `'${WINDOWS_POWERSHELL_PIDS_PREFIX}' + (($processPids | Sort-Object -Unique) -join ','); ` +
     "$rows | Select-Object -ExpandProperty LocalAddress } }";
-  const primaryOutput = runCaptureImpl(
+  const runCaptureExImpl = resolveWindowsInteropCaptureEx(runCaptureImpl, probe.runCaptureEx);
+  const primaryResult = captureWindowsInterop(
+    runCaptureImpl,
+    runCaptureExImpl,
     ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-    {
-      ignoreError: true,
-      timeout: primaryTimeoutMs,
-    },
+    primaryTimeoutMs,
   );
-  const { addresses, pids } = parseWindowsPowerShellListenerOutput(primaryOutput);
-  if (addresses.length > 0) {
-    return {
-      status: addresses.every(isWindowsLoopbackAddress) ? "loopback" : "non-loopback",
-      pids,
-    };
+  if (primaryResult.ok) {
+    const { addresses, pids } = parseWindowsPowerShellListenerOutput(primaryResult.stdout);
+    if (addresses.length > 0) {
+      return {
+        status: addresses.every(isWindowsLoopbackAddress) ? "loopback" : "non-loopback",
+        pids,
+      };
+    }
   }
   // Fall back to direct IP Helper tools when WMI/CIM Get-NetTCPConnection returns empty or fails.
   return probeWindowsLoopbackListenersWithNetstat(
     runCaptureImpl,
+    runCaptureExImpl,
     processName,
     probe.port,
     remainingTimeoutMs,
