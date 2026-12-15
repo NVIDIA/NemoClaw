@@ -493,6 +493,7 @@ nemoclaw_state_dir() { printf '%s\\n' '${stateDir}'; }
 nemoclaw_gateway_name() { printf '%s\\n' 'nemoclaw-20369'; }
 registered_sandbox_count() { printf '1\\n'; }
 require_openshell_compatible_sandbox_names() { :; }
+require_compatible_legacy_nvidia_sandboxes() { :; }
 confirm_legacy_managed_image_recovery() { :; }
 run_preupgrade_backup() { :; }
 installed_openshell_version() { printf '0.0.85\\n'; }
