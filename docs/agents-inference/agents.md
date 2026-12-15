@@ -582,16 +582,88 @@ Unused definitions create no resources or credentials.
 
 OpenShell supplies the credential and the network grant.
 The agent's own tools make the search requests.
-NemoClaw doesn't install search plugins or configure harness-native search.
-OpenClaw's Brave and Tavily plugins can't be configured through Fabric's OpenClaw adapter ([#13361](https://github.com/NVIDIA/NemoClaw/issues/13361)).
+NemoClaw doesn't configure harness-native search: Hermes selects a search backend on its own, and an OpenClaw agent loads a search plugin from a prepared volume, as [searching with OpenClaw](#searching-with-openclaw) describes.
 The [managed search tests](../../crates/nemoclaw-sdk/tests/web_search.rs) cover profile selection, grants, credentials, and authored scope.
 Native tool behavior, account quota, and live search results require separate qualification ([#12641](https://github.com/NVIDIA/NemoClaw/issues/12641)).
+
+### Searching With OpenClaw
+
+OpenClaw publishes its Brave and Tavily search plugins apart from OpenClaw, and the OpenClaw image doesn't carry them.
+Prepare them on a volume, mount it in the sandbox, and load the provider's plugin through the harness's external plugin settings, as [Configuring Plugins](#configuring-plugins) describes for any plugin.
+The [OpenClaw web search example](../../examples/features/web-search-openclaw.yaml) shows the whole deployment with a managed Docker gateway.
+On Docker:
+
+1. Run `nemoclaw plan` with the deployment YAML and note the OpenShell workspace it reports.
+2. Create the volume with the approval labels for that workspace:
+
+   ```sh
+   docker volume create \
+     --label openshell.ai/sandbox-attachable=true \
+     --label openshell.ai/sandbox-attachable-workspace=WORKSPACE \
+     openclaw-search-plugins
+   ```
+
+3. Fill it from the OpenClaw image the sandbox runs.
+   A plugin release requires the OpenClaw release it was built for or a later one, so the command reads the image's OpenClaw version and packs both plugins at that version; npm checks each package against the registry's checksum:
+
+   ```sh
+   docker run --rm --user 0 --entrypoint /bin/sh -v openclaw-search-plugins:/plugins IMAGE -c '
+     set -e
+     version=$(openclaw --version | cut -d" " -f2)
+     cd /tmp
+     npm pack --silent "@openclaw/brave-plugin@$version" "@openclaw/tavily-plugin@$version"
+     for plugin in brave tavily; do
+       mkdir -p "/plugins/$plugin"
+       tar -xzf "openclaw-$plugin-plugin-$version.tgz" -C "/plugins/$plugin" --strip-components=1 --no-same-owner
+     done
+     chmod -R u=rwX,go=rX /plugins'
+   ```
+
+   OpenClaw refuses a plugin folder that another user owns or that anyone can write, and these root-owned folders are neither.
+   Fill the volume again when you move the sandbox to an image with another OpenClaw release.
+4. Allow driver configuration on the gateway, mount the volume read-only, and load the provider's plugin beside the agent's search definition:
+
+   ```yaml
+   sandboxes:
+     researcher:
+       driverConfig:
+         docker:
+           mounts:
+             - type: volume
+               source: openclaw-search-plugins
+               target: /sandbox/plugins
+               read_only: true
+       harness:
+         kind: nvidia.fabric.openclaw
+         settings:
+           plugins:
+             external:
+               paths: [/sandbox/plugins/brave]
+               entries:
+                 brave: {enabled: true}
+   ```
+
+   A managed gateway takes `allow_driver_config: true`, as the example sets it; an external gateway's administrator enables it, as [mounted volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) describes, along with Podman and Kubernetes storage.
+5. Set the search key's variable on the applying host and apply.
+
+To search with Tavily, load `/sandbox/plugins/tavily` under the `tavily` entry, and use a definition with `provider: tavily` that references `TAVILY_API_KEY`.
+Both plugins read the provider's own variable, `BRAVE_API_KEY` or `TAVILY_API_KEY`, so neither definition needs `sandboxEnv`.
+The OpenClaw image's harness executables are Node.js and the Python that runs Fabric's adapter, so a script run with either can send an admitted search request with the key.
+The agent doesn't start when an enabled plugin doesn't load, such as after a mistyped path or entry, or with a plugin built for a later OpenClaw.
+OpenClaw logs that it can't verify where each plugin came from, because no OpenClaw installation record names its folder; the plugin still loads.
+An [explicit policy](../security/sandbox-network.md#choosing-a-policy) replaces the image's defaults, so its `filesystem_policy` must allow reading the mount.
+
+The harness settings don't choose the provider.
+Fabric's OpenClaw adapter doesn't accept OpenClaw's `tools.web.search.provider` ([#15315](https://github.com/NVIDIA/NemoClaw/issues/15315)), so OpenClaw searches with the first provider whose key it finds, in its [own order](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/docs/tools/web.md#auto-detection).
+Brave comes first, and Gemini, xAI, and MiniMax, whose plugins ship with OpenClaw, come before Tavily.
+A Tavily agent that also holds `GEMINI_API_KEY`, `XAI_API_KEY`, or a MiniMax key, such as through an `api` integration's `sandboxEnv`, tries that provider first and falls back to Tavily only when that provider fails, such as when no grant admits it.
+The Brave plugin's `llm-context` mode calls `/res/v1/llm/context`, which the search profile doesn't admit; keep its default `web` mode.
 
 ### Verifying a Search
 
 Apply sends no search request, so a successful apply does not show that the agent can search.
 After apply, send a prompt that asks for a search, as [Running One Agent Request](#running-one-agent-request) describes.
-`web_search` is Hermes's search tool:
+Hermes and OpenClaw both name their search tool `web_search`:
 
 ```sh
 (umask 077; set -C; printf '%s\n' '"Use the web_search tool to find the Brave Search API documentation. Reply with the URL from the search result."' |
@@ -626,6 +698,7 @@ nemoclaw osh -- sandbox exec -n SANDBOX --no-tty -- env | cut -d= -f1 | grep -E 
 
 A Hermes sandbox needs `BRAVE_SEARCH_API_KEY` for Brave or `TAVILY_API_KEY` for Tavily.
 With only `BRAVE_API_KEY`, Hermes tries its other web search backends, and the sandbox's network policy can deny them.
+An OpenClaw sandbox needs `BRAVE_API_KEY` for Brave or `TAVILY_API_KEY` for Tavily, and the provider's plugin loaded.
 
 ## Pi Model Selection
 
