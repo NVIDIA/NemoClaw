@@ -25,7 +25,7 @@ use std::{
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
     37,
-    "2f26b44f58f319e5f1c42725f5ab0f4d82eba7fdacdcad4614ef7f0198643218",
+    "46c3b6979f6b6507cc8777762f7223bf1378369fab19b4c95c625719abfb1046",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 

@@ -48,10 +48,16 @@ spec:
         name: researcher
         integrations:
           search:
-            kind: webSearch
-            provider: brave
+            kind: api
+            endpoints: [https://api.search.brave.com]
             credential:
               env: BRAVE_API_KEY
+            # OpenClaw's Brave plugin reads the key from this variable.
+            sandboxEnv: BRAVE_API_KEY
+            authStyle: header
+            headerName: X-Subscription-Token
+            rules:
+              - allow: {method: GET, path: /res/v1/web/search}
         inference:
           routes:
             - name: primary
