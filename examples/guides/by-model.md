@@ -149,6 +149,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
 - [multiple-sandboxes.yaml](../features/multiple-sandboxes.yaml)
 - [web-search.yaml](../features/web-search.yaml)
+- [web-search-pi.yaml](../features/web-search-pi.yaml)
 
 ## replace-with-supported-model
 

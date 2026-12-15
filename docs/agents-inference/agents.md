@@ -505,6 +505,92 @@ For API keys, use a [credential reference](#key-authenticated-apis) and configur
 Keep secret values out of YAML.
 See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
 
+### Searching the Web Through MCP
+
+An agent can search through an MCP server instead of a native search tool.
+The [Pi web search example](../../examples/features/web-search-pi.yaml) connects Pi to Tavily's hosted MCP server with a [key-authenticated API](#key-authenticated-apis) and a header that carries the key's placeholder:
+
+```yaml
+agent:
+  integrations:
+    tavily-mcp:
+      kind: api
+      endpoints: [https://mcp.tavily.com/mcp]
+      credential:
+        env: TAVILY_API_KEY
+      sandboxEnv: TAVILY_API_KEY
+  mcp:
+    servers:
+      tavily:
+        transport: streamable-http
+        url: https://mcp.tavily.com/mcp/
+        custom_headers:
+          Authorization: Bearer ${TAVILY_API_KEY}
+        allowed_tools: [tavily_search, tavily_extract]
+        exposure: harness_native
+```
+
+Pi replaces `${TAVILY_API_KEY}` in a header with that variable's value in the sandbox, the placeholder, and OpenShell sends the key in its place to `mcp.tavily.com`.
+The `api` integration admits every MCP method and tool at the endpoint, so `allowed_tools` is what limits the agent to search and extraction; Tavily's MCP server also offers `tavily_crawl`, `tavily_map`, and `tavily_research`.
+
+Brave's MCP server runs in the sandbox over stdio and reads the key from `BRAVE_API_KEY`, which a `kind: webSearch` Brave definition sets.
+Install it on a volume from the sandbox's own image, mount the volume, and start the server with Node.js:
+
+1. Run `nemoclaw plan` with the deployment YAML and note the OpenShell workspace it reports.
+2. Create the volume with the approval labels for that workspace, and install the server:
+
+   ```sh
+   docker volume create \
+     --label openshell.ai/sandbox-attachable=true \
+     --label openshell.ai/sandbox-attachable-workspace=WORKSPACE \
+     pi-search-mcp
+   docker run --rm --user 0 --entrypoint /bin/sh -v pi-search-mcp:/mcp IMAGE -c '
+     set -e
+     npm install --prefix /mcp/brave --omit=dev --no-audit --no-fund @brave/brave-search-mcp-server@2.2.0
+     chmod -R u=rwX,go=rX /mcp'
+   ```
+
+3. Allow driver configuration on the gateway, mount the volume read-only, and configure the server beside the definition:
+
+   ```yaml
+   sandboxes:
+     researcher:
+       driverConfig:
+         docker:
+           mounts:
+             - type: volume
+               source: pi-search-mcp
+               target: /sandbox/mcp
+               read_only: true
+       harness:
+         kind: nvidia.fabric.pi
+       agent:
+         integrations:
+           search:
+             kind: webSearch
+             provider: brave
+             credential:
+               env: BRAVE_API_KEY
+         mcp:
+           servers:
+             brave:
+               transport: stdio
+               url: node
+               args: [/sandbox/mcp/brave/node_modules/@brave/brave-search-mcp-server/dist/index.js]
+               env: {BRAVE_MCP_ENABLED_TOOLS: brave_web_search}
+               allowed_tools: [brave_web_search]
+               exposure: harness_native
+   ```
+
+   A managed gateway takes `allow_driver_config: true`; an external gateway's administrator enables it, as [mounted volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) describes.
+
+Pi's stdio servers inherit the agent's environment, so the server finds the placeholder that the definition puts in `BRAVE_API_KEY`.
+The definition admits only Brave's `GET /res/v1/web/search`, so OpenShell refuses the server's other tools, such as image or news search, with `403 policy_denied`; `BRAVE_MCP_ENABLED_TOOLS` keeps them out of the agent's tool list.
+Without the definition, the server finds no key and exits.
+Pi doesn't start when a configured MCP server doesn't connect within 10 seconds, such as that server or an endpoint the sandbox can't reach.
+The pinned Fabric [Pi guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/pi.mdx#configure-mcp-servers) describes Pi's MCP settings.
+Other harnesses' MCP clients differ in how they pass headers and environment; [#15263](https://github.com/NVIDIA/NemoClaw/issues/15263) tracks them.
+
 ## Configuring Plugins
 
 Set `harness.settings.plugins.bundled.entries` for shipped plugins and `external.paths` plus `external.entries` for prepared plugin folders.

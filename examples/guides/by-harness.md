@@ -103,6 +103,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 - [fabric-pi.yaml](../agents/fabric-pi.yaml)
 - [multiple-sandboxes.yaml](../features/multiple-sandboxes.yaml)
+- [web-search-pi.yaml](../features/web-search-pi.yaml)
 - [pi-small.yaml](../platforms/docker/vllm/dgx-spark/pi-small.yaml)
 - [shared-model.yaml](../platforms/docker/vllm/dgx-spark/shared-model.yaml)
 - [two-models.yaml](../platforms/docker/vllm/dgx-spark/two-models.yaml)

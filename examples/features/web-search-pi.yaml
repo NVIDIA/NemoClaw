@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One Pi agent that searches the web through Tavily's hosted MCP server.
+# OpenShell holds the key and sends it to mcp.tavily.com in place of the
+# placeholder that Pi puts in the Authorization header. Replace the UID,
+# endpoint, model, and image digest, and set TAVILY_API_KEY on the host that
+# runs apply. docs/agents-inference/agents.md#searching-the-web-through-mcp
+# shows the Brave variant, which runs Brave's MCP server in the sandbox.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: web-search-pi
+  uid: cbabf35f-b3de-43b0-81d6-02ff465bdeac
+spec:
+  gateway:
+    management: external
+    target:
+      docker: {}
+    endpoint: http://127.0.0.1:17681
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    researcher:
+      image:
+        # Replace with the digest of a Pi image you built; see docs/build-deploy/build.md#building-agent-images.
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      harness:
+        kind: nvidia.fabric.pi
+      agent:
+        name: researcher
+        integrations:
+          tavily-mcp:
+            kind: api
+            endpoints: [https://mcp.tavily.com/mcp]
+            credential:
+              env: TAVILY_API_KEY
+            sandboxEnv: TAVILY_API_KEY
+        mcp:
+          servers:
+            tavily:
+              transport: streamable-http
+              url: https://mcp.tavily.com/mcp/
+              custom_headers:
+                Authorization: Bearer ${TAVILY_API_KEY}
+              allowed_tools: [tavily_search, tavily_extract]
+              exposure: harness_native
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b
+                maxTokens: 4096
+                extensions:
+                  context_window: 32768
+                  input: ["text"]
+                  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}

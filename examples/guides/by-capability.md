@@ -65,6 +65,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 - [application-container.yaml](../features/application-container.yaml)
 - [web-search.yaml](../features/web-search.yaml)
+- [web-search-pi.yaml](../features/web-search-pi.yaml)
 
 ## Travel Configurations
 
