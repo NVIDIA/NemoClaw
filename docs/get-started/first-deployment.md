@@ -146,6 +146,7 @@ A zero exit status does not mean the preview is complete.
    Proceed only if every remaining deferral is expected to resolve during apply.
    For example, an initial plan can be incomplete if apply must start a fresh gateway, prompt for a missing inference key, or pull an image absent from the engine.
    Stop for unexplained deferrals or prerequisites that apply cannot resolve.
+   For example, a deferral that reports the starter file's placeholder digest means `spec.sandboxes.assistant.image.ref` still needs the release reference you copied in [Using Local Docker and NVIDIA Endpoints](#using-local-docker-and-nvidia-endpoints); apply refuses that digest before it changes anything.
    Generate a new preview after any YAML edit.
 
 ### Applying the Reviewed Configuration
