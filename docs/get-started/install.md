@@ -26,10 +26,8 @@ It requires `curl`.
    ```
 
    The installer refuses other hosts before downloading anything.
-   It checks the archive against the release's `SHA256SUMS`.
-   If [GitHub CLI is installed and signed in](#preparing-to-verify-downloads), it also verifies the attestations, as the manual procedures below do.
-   Without GitHub CLI, the output says that it skipped them.
-   To stop instead, add `-s -- --require-attestation` after `sh`.
+   It checks the archive against the SHA-256 checksum that the release wrote into the installer.
+   It doesn't verify attestations; to verify them, use one of the manual procedures below.
 3. Follow onboarding, which saves `deployment.yaml` and prints the commands to plan and apply it.
    Without a terminal, the installer prints the onboarding command instead of starting it.
 
@@ -42,7 +40,7 @@ To upgrade, run the command from a newer release.
 The installer keeps each release in its own directory and moves `current` to the new one, so existing deployments keep the bundle that created them.
 To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux), then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.
 
-To choose a platform or verify every download yourself, use one of the procedures below instead.
+To choose a platform or verify attestations, use one of the procedures below instead.
 
 ## Choosing Your Operating System
 

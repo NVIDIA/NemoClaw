@@ -14,9 +14,15 @@
 
 set -eu
 
-# Release staging writes the release's tag on this line, so the script attached
-# to a release installs that release by default. Empty selects the latest.
+# Release staging (stamp.sh) writes the release's tag and the SHA-256 of each
+# of its archives on these lines, so the script attached to a release installs
+# that release by default and accepts only the archives staging packed, even
+# if the release's SHA256SUMS were replaced. Empty selects the latest release,
+# checked against its SHA256SUMS, as is another release chosen with --version.
 release_tag=
+release_sha256_linux_amd64=
+release_sha256_linux_arm64=
+release_sha256_darwin_arm64=
 
 repository=NVIDIA/NemoClaw
 docs=https://github.com/NVIDIA/NemoClaw/blob/v1/docs
@@ -34,11 +40,10 @@ Options:
   --install-dir DIR      Keep releases in DIR (default: ~/.local/opt/nemoclaw).
   --no-modify-path       Leave shell startup files unchanged.
   --no-onboard           Don't start onboarding after installing.
-  --require-attestation  Stop unless GitHub CLI can verify the release's attestations.
   -h, --help             Show this help.
 
 Each option has an environment variable: NEMOCLAW_VERSION, NEMOCLAW_INSTALL_DIR,
-NEMOCLAW_NO_MODIFY_PATH=1, NEMOCLAW_NO_ONBOARD=1, NEMOCLAW_REQUIRE_ATTESTATION=1.
+NEMOCLAW_NO_MODIFY_PATH=1, NEMOCLAW_NO_ONBOARD=1.
 
 Releases stay side by side in DIR/TAG, and DIR/current/bin holds the CLI that
 new shells run. Installing never removes a release or a deployment.
@@ -79,8 +84,6 @@ parse_options() {
   [ "${NEMOCLAW_NO_MODIFY_PATH:-}" != 1 ] || modify_path=false
   onboard=true
   [ "${NEMOCLAW_NO_ONBOARD:-}" != 1 ] || onboard=false
-  require_attestation=false
-  [ "${NEMOCLAW_REQUIRE_ATTESTATION:-}" != 1 ] || require_attestation=true
   while [ $# -gt 0 ]; do
     case $1 in
       --version)
@@ -97,7 +100,6 @@ parse_options() {
       --install-dir=*) prefix=${1#*=} ;;
       --no-modify-path) modify_path=false ;;
       --no-onboard) onboard=false ;;
-      --require-attestation) require_attestation=true ;;
       -h | --help)
         usage
         exit 0
@@ -215,30 +217,6 @@ check_tag() {
     *) fail "$tag isn't a release tag, such as v0.1.1." ;;
   esac
   version=${tag#v}
-  case $tag in
-    *-*) candidate=true ;;
-    *) candidate=false ;;
-  esac
-}
-
-# Only final releases have attestations. Without a signed-in GitHub CLI the
-# checksum still catches a corrupted download, but not a replaced release.
-choose_attestation() {
-  attest=false
-  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    gh_ready=true
-  else
-    gh_ready=false
-  fi
-  if [ "$candidate" = true ]; then
-    [ "$require_attestation" = false ] \
-      || fail "$tag is a release candidate, and only final releases have attestations."
-  elif [ "$gh_ready" = true ]; then
-    attest=true
-  elif [ "$require_attestation" = true ]; then
-    fail "--require-attestation needs GitHub CLI, signed in to github.com." \
-      "Install it from https://cli.github.com/, run 'gh auth login --hostname github.com', and rerun the command."
-  fi
 }
 
 is_bundle_of() {
@@ -249,33 +227,30 @@ is_bundle_of() {
 download_and_verify() {
   download_dir=$(mktemp -d "${TMPDIR:-/tmp}/nemoclaw-install.XXXXXX")
   base=$release_url/download/$tag
+  if [ "$tag" = "$release_tag" ]; then
+    case $platform in
+      linux_amd64) expected=$release_sha256_linux_amd64 ;;
+      linux_arm64) expected=$release_sha256_linux_arm64 ;;
+      darwin_arm64) expected=$release_sha256_darwin_arm64 ;;
+    esac
+    [ -n "$expected" ] || fail "this installer has no checksum for $asset."
+    checksums="the checksum that this installer carries for $tag"
+  else
+    fetch -o "$download_dir/SHA256SUMS" "$base/SHA256SUMS" \
+      || fail "couldn't download $base/SHA256SUMS." "Check that release $tag exists and that github.com is reachable."
+    expected=$(awk -v asset="$asset" '$2 == asset || $2 == "*" asset { print $1; count++ } END { if (count != 1) exit 1 }' \
+      "$download_dir/SHA256SUMS") \
+      || fail "the release's SHA256SUMS has no single checksum for $asset."
+    checksums="the checksum in the release's SHA256SUMS"
+  fi
   say "Downloading $asset"
-  fetch -o "$download_dir/SHA256SUMS" "$base/SHA256SUMS" \
-    || fail "couldn't download $base/SHA256SUMS." "Check that release $tag exists and that github.com is reachable."
   fetch_archive "$download_dir/$asset" "$base/$asset" \
     || fail "couldn't download $base/$asset." "Check that release $tag exists and has an archive for $platform."
-  expected=$(awk -v asset="$asset" '$2 == asset || $2 == "*" asset { print $1; count++ } END { if (count != 1) exit 1 }' \
-    "$download_dir/SHA256SUMS") \
-    || fail "the release's SHA256SUMS has no single checksum for $asset."
   actual=$(cd "$download_dir" && $hash_tool "$asset" | awk '{ print $1 }')
   [ "$actual" = "$expected" ] \
-    || fail "$asset doesn't match its checksum in SHA256SUMS; the download is corrupted or isn't the released file." \
+    || fail "$asset doesn't match $checksums; the download is corrupted or isn't the released file." \
       "Nothing was installed. Rerun the command to download it again."
-  say "Checksum verified against the release's SHA256SUMS"
-  if [ "$attest" = true ]; then
-    for file in SHA256SUMS "$asset"; do
-      gh attestation verify "$download_dir/$file" --repo "$repository" >/dev/null 2>&1 \
-        || fail "GitHub CLI couldn't verify the attestation for $file from $repository." \
-          "Nothing was installed. Check 'gh attestation verify $file --repo $repository' on the downloaded file."
-    done
-    say "Attestations verified with GitHub CLI"
-  elif [ "$candidate" = true ]; then
-    say "Attestations not checked: release candidates have none"
-  else
-    say "Attestations not checked: GitHub CLI isn't installed or signed in."
-    say "  The checksum catches a corrupted download, not a replaced release. To verify provenance too,"
-    say "  install GitHub CLI, sign in with 'gh auth login', and rerun with --require-attestation."
-  fi
+  say "Verified the archive against $checksums"
 }
 
 install_release() {
@@ -411,7 +386,6 @@ main() {
   require_tools
   resolve_tag
   check_tag
-  choose_attestation
   asset=nemoclaw-$tag-$platform.tar.gz
   say "Installing NemoClaw Agent Configs $tag$latest for $platform"
   install_release

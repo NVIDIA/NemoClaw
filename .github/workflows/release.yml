@@ -1071,12 +1071,10 @@ jobs:
             mkdir -p "$cli"
             cp "$RUNNER_TEMP/installer"/nemoclaw-"$GITHUB_REF_NAME"-* "$cli/"
           fi
-          # The curl installer installs the release it's attached to by default.
-          mkdir -p "$cli"
-          sed "s/^release_tag=\$/release_tag=$GITHUB_REF_NAME/" tools/release/curl-installer/install.sh > "$cli/nemoclaw-install.sh"
-          grep -qx "release_tag=$GITHUB_REF_NAME" "$cli/nemoclaw-install.sh"
           PATH="$PWD/target/debug:$PATH" bash .github/scripts/pack-cli-bundles.sh \
             "$RUNNER_TEMP/ci-bundles" "$RUNNER_TEMP/signed" "$cli"
+          # The curl installer carries the release's tag and archive checksums.
+          bash tools/release/curl-installer/stamp.sh "$GITHUB_REF_NAME" "$cli"
           bash .github/scripts/record-cli-signing.sh "$RUNNER_TEMP/signed" "$cli" "$RUNNER_TEMP/cli-signing.md"
           # A final release attests these digests.
           {

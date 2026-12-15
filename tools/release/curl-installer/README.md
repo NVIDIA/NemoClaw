@@ -4,8 +4,9 @@
 # Curl Installer
 
 [`install.sh`](install.sh) installs a release's Linux or Apple silicon macOS archive for the current user and then starts `nemoclaw onboard`.
-Release staging attaches it to each release as `nemoclaw-install.sh`, with that release's tag written on its `release_tag=` line, so a release's copy installs that release by default.
-An unstamped copy, such as this file, installs the latest release.
+Release staging runs [`stamp.sh`](stamp.sh) to attach it to each release as `nemoclaw-install.sh`, with the release's tag and the SHA-256 of each Linux and macOS archive written on its `release_tag=` and `release_sha256_PLATFORM=` lines, and lists it in `SHA256SUMS`.
+A release's copy installs that release by default and accepts only the archives staging packed, even if the release's `SHA256SUMS` were replaced, as Classic's installer pins the OpenShell digests it accepts.
+An unstamped copy, such as this file, installs the latest release, and any copy checks a release chosen with `--version` against that release's `SHA256SUMS`.
 [Installing the CLI](../../../docs/get-started/install.md#installing-with-one-command) documents the command.
 
 ## What It Changes
@@ -13,9 +14,8 @@ An unstamped copy, such as this file, installs the latest release.
 The script runs on Linux AMD64, Linux ARM64 with glibc 2.35 or later, and Apple silicon macOS.
 It refuses other hosts before downloading anything.
 
-1. It downloads the archive and `SHA256SUMS` and checks the archive's checksum.
-   When GitHub CLI is installed and signed in, it also verifies both files' attestations, which only final releases have.
-   `--require-attestation` stops the install when it can't.
+1. It downloads the archive and checks its checksum.
+   It doesn't verify attestations; the [manual procedures](../../../docs/get-started/install.md#choosing-your-operating-system) do.
 2. It unpacks the archive into `~/.local/opt/nemoclaw/TAG`, the directory the manual procedure uses, through a temporary directory beside it, and checks that the CLI reports the release's version.
    An existing release directory is reused when it holds that release's bundle; otherwise the script stops without changing it.
 3. It points the `current` link at the release's `dist/PLATFORM` directory.
@@ -30,7 +30,7 @@ The script doesn't install Docker or other prerequisites, and doesn't plan or ap
 
 ## Testing
 
-[`tests.rs`](tests.rs) runs the script as `curl | sh` runs it, against stand-in releases served over local HTTP through `NEMOCLAW_RELEASE_URL`, with stand-ins for `uname`, `getconf`, `sysctl`, and `gh` where a test needs another host or tool.
+[`tests.rs`](tests.rs) runs the script as `curl | sh` runs it, against stand-in releases served over local HTTP through `NEMOCLAW_RELEASE_URL`, with stand-ins for `uname`, `getconf`, and `sysctl` where a test needs another host, and stamps copies with `stamp.sh` as staging does.
 Compile and run it from the repository root:
 
 ```sh

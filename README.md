@@ -19,7 +19,7 @@ On Linux or Apple silicon macOS, install the v0.1.0 CLI and start onboarding wit
 curl -fsSL https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/nemoclaw-install.sh | sh
 ```
 
-To verify every download yourself or use the macOS and Windows installers, [install the CLI manually](https://docs.nvidia.com/nemoclaw/v1/install). Then follow the [first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started) to verify an OpenClaw reply.
+To verify attestations or use the macOS and Windows installers, [install the CLI manually](https://docs.nvidia.com/nemoclaw/v1/install). Then follow the [first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started) to verify an OpenClaw reply.
 
 On Windows ARM64, which has no native bundle, [onboard from source in WSL2](https://docs.nvidia.com/nemoclaw/v1/from-source).
 

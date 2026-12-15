@@ -11,8 +11,9 @@
 //!
 //! Each test serves stand-in releases over local HTTP through
 //! `NEMOCLAW_RELEASE_URL`, with a stand-in `nemoclaw` that records the
-//! commands it runs, and puts stand-ins for `uname`, `getconf`, `sysctl`, and
-//! `gh` first on `PATH` where a test needs another host or tool.
+//! commands it runs, and puts stand-ins for `uname`, `getconf`, and `sysctl`
+//! first on `PATH` where a test needs another host. `stamp.sh` prepares the
+//! copy that release staging attaches.
 //!
 //! The ignored test installs a real bundle: set `NEMOCLAW_TEST_BUNDLE` to an
 //! extracted bundle's `dist/PLATFORM` directory for this host's platform.
@@ -197,9 +198,7 @@ impl Fixture {
         let home = root.join("home");
         let tools = root.join("tools");
         fs::create_dir_all(&home).unwrap();
-        // GitHub CLI isn't signed in unless a test says otherwise, whatever the
-        // host's own gh would report.
-        write_executable(&tools.join("gh"), "#!/bin/sh\nexit 1\n");
+        fs::create_dir_all(&tools).unwrap();
         Self {
             root,
             home,
@@ -217,10 +216,32 @@ impl Fixture {
             sums.push_str(&format!("{}  {asset}\n", sha256(&archive)));
             self.publish(tag, &asset, &archive);
         }
+        fs::write(self.release_dir(tag).join("SHA256SUMS"), &sums).unwrap();
         self.server.route(
             &format!("/download/{tag}/SHA256SUMS"),
             Route::File(sums.into_bytes()),
         );
+    }
+
+    /// Where `tag`'s archives and `SHA256SUMS` are, as staging packs them.
+    fn release_dir(&self, tag: &str) -> PathBuf {
+        self.root.join("releases").join(tag)
+    }
+
+    /// Stamp the installer for `tag` as release staging does, and use the copy
+    /// it attaches. Returns the release's `SHA256SUMS` afterwards.
+    fn stamp(&mut self, tag: &str) -> String {
+        let stamp = Path::new(file!()).with_file_name("stamp.sh");
+        let output = Command::new("bash")
+            .arg(stamp)
+            .arg(tag)
+            .arg(self.release_dir(tag))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "stamping: {}", text(&output));
+        let stamped = self.release_dir(tag).join("nemoclaw-install.sh");
+        self.script = fs::read_to_string(&stamped).unwrap();
+        fs::read_to_string(self.release_dir(tag).join("SHA256SUMS")).unwrap()
     }
 
     /// Pack an archive of `tag` for each platform, whose stand-in CLI reports
@@ -489,17 +510,62 @@ fn a_chosen_release_installs_instead_of_the_latest() {
 }
 
 #[test]
-fn a_script_stamped_with_a_release_installs_that_release_by_default() {
+fn the_installer_staging_attaches_installs_its_release_by_default() {
     let mut fixture = Fixture::new();
     fixture.release("v0.1.0");
     fixture.release("v0.1.1");
     fixture.latest("v0.1.1");
-    assert!(fixture.script.contains("\nrelease_tag=\n"));
-    fixture.script = fixture
-        .script
-        .replace("\nrelease_tag=\n", "\nrelease_tag=v0.1.0\n");
+    let sums = fixture.stamp("v0.1.0");
 
     let output = fixture.install(&[]);
+
+    assert_success(&output);
+    assert_eq!(
+        version_of(&fixture.prefix().join("current/bin/nemoclaw")),
+        "nemoclaw 0.1.0"
+    );
+    let attached = fixture.release_dir("v0.1.0").join("nemoclaw-install.sh");
+    assert!(
+        sums.contains(&format!("{}  nemoclaw-install.sh\n", sha256(&attached))),
+        "SHA256SUMS lists the attached installer:\n{sums}"
+    );
+}
+
+#[test]
+fn the_attached_installer_refuses_a_replaced_archive_whose_sha256sums_was_replaced_too() {
+    let mut fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    fixture.stamp("v0.1.0");
+    // A complete archive and a SHA256SUMS that agree with each other, but
+    // aren't what staging packed.
+    let mut sums = String::new();
+    for (asset, archive) in fixture.archives("v0.1.0", "0.1.0", "replaced") {
+        sums.push_str(&format!("{}  {asset}\n", sha256(&archive)));
+        fixture.publish("v0.1.0", &asset, &archive);
+    }
+    fixture.replace("/download/v0.1.0/SHA256SUMS", sums.as_bytes());
+
+    let output = fixture.install(&[]);
+
+    assert_failure(&output);
+    assert!(nothing_installed(&fixture), "{}", text(&output));
+    assert!(
+        text(&output).to_lowercase().contains("checksum"),
+        "the error names the failed check:\n{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn the_attached_installer_checks_another_chosen_release_against_that_releases_sha256sums() {
+    let mut fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.release("v0.1.1");
+    fixture.latest("v0.1.1");
+    fixture.stamp("v0.1.1");
+
+    let output = fixture.install(&["--version", "v0.1.0"]);
 
     assert_success(&output);
     assert_eq!(
@@ -810,94 +876,6 @@ fn a_classic_release_is_refused_before_anything_is_downloaded() {
     assert_failure(&output);
     assert!(fixture.server.requests().is_empty());
     assert!(text(&output).contains("Classic"), "{}", text(&output));
-}
-
-/// A signed-in GitHub CLI that records each attestation it's asked to verify
-/// and accepts files whose names don't contain `reject`.
-const ATTESTING_GH: &str = r#"#!/bin/sh
-[ "$1 $2" = "auth status" ] && exit 0
-if [ "$1 $2" = "attestation verify" ]; then
-  echo "$3 $4 $5" >> "$HOME/gh.log"
-  case "$(cat "$3")" in *reject*) exit 1 ;; esac
-  exit 0
-fi
-exit 1
-"#;
-
-#[test]
-fn a_signed_in_github_cli_verifies_the_archive_and_checksums_attestations() {
-    let fixture = Fixture::new();
-    fixture.release("v0.1.0");
-    fixture.latest("v0.1.0");
-    fixture.tool("gh", ATTESTING_GH);
-
-    let output = fixture.install(&[]);
-
-    assert_success(&output);
-    let log = fs::read_to_string(fixture.home.join("gh.log")).unwrap_or_default();
-    for file in [
-        "SHA256SUMS --repo NVIDIA/NemoClaw",
-        ".tar.gz --repo NVIDIA/NemoClaw",
-    ] {
-        assert!(
-            log.lines().any(|line| line.contains(file)),
-            "gh verified {file}: {log:?}"
-        );
-    }
-}
-
-#[test]
-fn a_failed_attestation_stops_the_install_and_leaves_nothing_installed() {
-    let fixture = Fixture::new();
-    fixture.release("v0.1.0");
-    fixture.latest("v0.1.0");
-    fixture.tool("gh", ATTESTING_GH);
-    let sums = fixture.root.join("sums");
-    // Checksums that still match, with a line the stand-in gh rejects.
-    let published = Command::new("curl")
-        .args(["-fsS", "-o"])
-        .arg(&sums)
-        .arg(format!(
-            "{}/download/v0.1.0/SHA256SUMS",
-            fixture.server.url()
-        ))
-        .status()
-        .unwrap();
-    assert!(published.success());
-    let mut contents = fs::read_to_string(&sums).unwrap();
-    contents.push_str("0000  reject\n");
-    fixture.replace("/download/v0.1.0/SHA256SUMS", contents.as_bytes());
-
-    let output = fixture.install(&[]);
-
-    assert_failure(&output);
-    assert!(nothing_installed(&fixture), "{}", text(&output));
-    assert!(
-        text(&output).to_lowercase().contains("attestation"),
-        "{}",
-        text(&output)
-    );
-}
-
-#[test]
-fn requiring_attestations_without_a_signed_in_github_cli_stops_before_downloading() {
-    let fixture = Fixture::new();
-    fixture.release("v0.1.0");
-    fixture.latest("v0.1.0");
-
-    let output = fixture.install(&["--require-attestation"]);
-
-    assert_failure(&output);
-    assert!(
-        !fixture
-            .server
-            .requests()
-            .iter()
-            .any(|path| path.starts_with("/download/")),
-        "{:?}",
-        fixture.server.requests()
-    );
-    assert!(text(&output).contains("gh auth login"), "{}", text(&output));
 }
 
 #[test]
