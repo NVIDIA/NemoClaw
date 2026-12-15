@@ -153,9 +153,12 @@ impl fmt::Display for ObservationError {
             Self::MissingContext(context) => {
                 write!(f, "the kubeconfig has no context named {context}")
             }
+            // A Unix socket path may hold line breaks; escape them so the
+            // endpoint can't pass for guidance on a line of its own.
             Self::EngineUnavailable(endpoint) => write!(
                 f,
-                "cannot connect to engine {endpoint}; start its Docker or Podman daemon, such as Docker Desktop, and retry"
+                "cannot connect to engine {}; start its Docker or Podman daemon, such as Docker Desktop, and retry",
+                endpoint.escape_debug()
             ),
         }
     }
@@ -231,4 +234,19 @@ pub enum ObservationStatus {
     Available,
     Unavailable,
     Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unavailable_engine_keeps_line_breaks_in_its_endpoint_out_of_the_diagnostic() {
+        let message =
+            ObservationError::EngineUnavailable("unix:///run/a\nstart nothing\r.sock".into())
+                .to_string();
+        assert!(!message.contains(['\n', '\r']), "{message}");
+        assert!(message.contains("unix:///run/a"), "{message}");
+        assert!(message.contains("Docker Desktop"), "{message}");
+    }
 }
