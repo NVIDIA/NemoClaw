@@ -78,7 +78,39 @@ describe("OpenClaw pricing with overlapping OpenRouter providers", () => {
     expect(content).toBe(preset);
     const endpoint = YAML.parse(content).network_policies["openclaw-pricing"].endpoints[0];
     expect(endpoint.allowed_ips).toBeUndefined();
+    expect(endpoint.tls).toBeUndefined();
     expect(endpoint.rules).toEqual([{ allow: { method: "GET", path: "/api/v1/models" } }]);
+
+    const autoTlsContent = materializeOpenClawPricingPins(
+      live(
+        { key: "_provider_nemoclaw_openrouter_api_v1", tls: "" },
+        { key: "native_hosted_inference" },
+      ),
+      preset,
+    );
+    expect(autoTlsContent).toBe(preset);
+
+    const unpinnedExplicitTlsCurrent = live(
+      { key: "_provider_nemoclaw_openrouter_api_v1", tls: "terminate" },
+      { key: "native_hosted_inference", tls: "terminate" },
+    );
+    const unpinnedExplicitTlsContent = materializeOpenClawPricingPins(
+      unpinnedExplicitTlsCurrent,
+      preset,
+    );
+    const explicitEndpoint = YAML.parse(unpinnedExplicitTlsContent).network_policies[
+      "openclaw-pricing"
+    ].endpoints[0];
+    expect(explicitEndpoint.allowed_ips).toBeUndefined();
+    expect(explicitEndpoint.tls).toBe("terminate");
+    expect(explicitEndpoint.rules).toEqual([{ allow: { method: "GET", path: "/api/v1/models" } }]);
+    const mergedExplicit = YAML.parse(unpinnedExplicitTlsCurrent);
+    mergedExplicit.network_policies["openclaw-pricing"] = YAML.parse(
+      unpinnedExplicitTlsContent,
+    ).network_policies["openclaw-pricing"];
+    expect(
+      describeRebuildPolicyConflicts("alpha", YAML.stringify(mergedExplicit), "openclaw"),
+    ).toBeNull();
   });
 
   it("fails closed for a mixed or conflicting overlap", () => {
@@ -121,7 +153,7 @@ describe("OpenClaw pricing with overlapping OpenRouter providers", () => {
     ).toThrow("conflicting TLS settings");
     expect(() =>
       materializeOpenClawPricingPins(
-        live({ key: "native_hosted_inference", pins: ["34.117.59.81"], tls: "" }),
+        live({ key: "native_hosted_inference", pins: ["34.117.59.81"], tls: 123 }),
         preset,
       ),
     ).toThrow("invalid TLS setting");
