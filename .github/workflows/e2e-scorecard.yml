@@ -3,6 +3,12 @@
 
 name: E2E / Slack scorecard
 on:
+  workflow_dispatch:
+    inputs:
+      preview_commit:
+        description: Exact PR revision for the one-time visual check.
+        type: string
+        required: true
   workflow_run:
     workflows: [CI / Bundle]
     branches: [v1]
@@ -12,6 +18,52 @@ permissions:
   actions: read
 
 jobs:
+  preview:
+    name: Send the PR 15344 visual check
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'NVIDIA/NemoClaw' &&
+      github.ref == 'refs/heads/ci/e2e-scorecard-api-error' &&
+      github.actor == 'cuongdangn' && github.triggering_actor == 'cuongdangn' &&
+      github.run_attempt == 1 && inputs.preview_commit == github.sha
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/workflows/e2e-scorecard.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Send this revision's cards for a failing job list
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_DAILY }}
+        shell: bash
+        run: |
+          [[ -n $SLACK_WEBHOOK_URL ]] || { echo 'Daily webhook is unavailable'; exit 1; }
+          # The scorecard's own step from this revision, run with a gh that fails as GitHub can.
+          yq '.jobs.scorecard.steps[] | select(.name == "Post E2E results") | .run' \
+            .github/workflows/e2e-scorecard.yml > "$RUNNER_TEMP/post.sh"
+          mkdir "$RUNNER_TEMP/fake"
+          cat > "$RUNNER_TEMP/fake/gh" <<'GH'
+          #!/bin/bash
+          printf '%s\n' "$FAKE_GH_ERROR" >&2
+          exit 1
+          GH
+          chmod +x "$RUNNER_TEMP/fake/gh"
+          jq -n '{text: "*TEST · PR #15344* · The next three cards replay run #4546, attempt 2, with the job list failing: three 502s, a 404, and three failures to reach GitHub."}' |
+            curl --fail --silent --show-error --proto '=https' --output /dev/null \
+              --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL"
+          for error in 'gh: Server Error (HTTP 502)' 'gh: Not Found (HTTP 404)' \
+              'Get "https://api.github.com/repos/NVIDIA/NemoClaw/actions/runs/49506160653/attempts/2/jobs?per_page=100": dial tcp: lookup api.github.com: no such host'; do
+            PATH="$RUNNER_TEMP/fake:$PATH" FAKE_GH_ERROR="$error" GH_TOKEN=unused \
+              RUN_BRANCH=v1 RUN_ID=49506160653 RUN_ATTEMPT=2 RUN_CONCLUSION=success RUN_MODE=Push SELECTED_SUITE= \
+              RUN_ACTOR=cuongdangn RUN_NUMBER=4546 RUN_STARTED_AT=2026-12-15T10:01:24Z RUN_UPDATED_AT=2026-12-15T10:04:41Z \
+              HEAD_SHA=33201289ce6242805ad393429091ea88e0f6b4bf \
+              HEAD_MESSAGE='fix(images): give concurrent Cargo steps separate cache mounts (#15338)' \
+              bash --noprofile --norc -eo pipefail "$RUNNER_TEMP/post.sh"
+          done
   scorecard:
     if: >-
       github.repository == 'NVIDIA/NemoClaw' &&
