@@ -252,8 +252,9 @@ A missing or changed verified file stops runtime preparation without silently re
 SDK plan and export don't inspect model-file inventories.
 Apply consumes the runtime's current readiness result.
 
-The model volume also keeps vLLM's caches in `/data/vllm-cache`: its compile cache and, in `flashinfer-autotune`, FlashInfer's autotune results, so a replaced container reuses them instead of compiling and tuning again.
+The model volume also keeps vLLM's caches in `/data/vllm-cache`: its compile cache, the kernels that FlashInfer and Triton compile, and, in `flashinfer-autotune`, FlashInfer's autotune results, so a replaced container reuses them instead of compiling and tuning again.
 FlashInfer reuses autotune results only while FlashInfer, its CUDA libraries, and the GPU model stay the same.
+A vLLM image with other FlashInfer or Triton versions compiles its own kernels and keeps them beside the earlier ones.
 
 The model and recipe metadata formats require a matching CLI and provider bundle and runtime image built from this checkout.
 Use a fresh deployment for these formats.

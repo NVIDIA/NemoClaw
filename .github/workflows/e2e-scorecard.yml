@@ -68,15 +68,39 @@ jobs:
           run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
           actions_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions"
           run_url="$actions_url/runs/$RUN_ID"
-          if ! jobs=$(gh api --paginate --slurp "$run/jobs?per_page=100"); then
-            echo '::warning::Job results unavailable. Sending the workflow conclusion.'
+          # Read the run's jobs, trying again after a GitHub 5xx answer or a failure to reach GitHub,
+          # which can pass later; other errors, such as 404, won't. gh reports "gh: MESSAGE (HTTP NNN)"
+          # when GitHub answers with an error and 'Get "URL": CAUSE' when it can't reach GitHub; the
+          # card names MESSAGE or CAUSE.
+          jobs_error=''
+          error_file=$(mktemp)
+          for tries in 1 2 3; do
+            if jobs=$(gh api --paginate --slurp "$run/jobs?per_page=100" 2> "$error_file"); then
+              jobs_error=''
+              (( tries == 1 )) || echo "::notice::Read the job results on try $tries of 3."
+              break
+            fi
+            cat "$error_file" >&2
             jobs=null
+            jobs_error=$(head -n 1 "$error_file" | sed -E -e 's/^gh: //' -e 's/^[A-Za-z]+ "[^"]*": //' | cut -c 1-100)
+            http_status=$(grep -oE '\(HTTP [0-9]{3}\)' "$error_file" | head -n 1 | tr -dc '0-9' || true)
+            if [[ -n $http_status && $http_status != 5?? ]] || (( tries == 3 )); then
+              break
+            fi
+            delay=$(( tries == 1 ? 10 : 30 ))
+            echo "::warning::Job results try $tries of 3 failed (${jobs_error:-no error message}); trying again in $delay s."
+            sleep "$delay"
+          done
+          rm -f "$error_file"
+          if [[ $jobs == null ]]; then
+            echo "::warning::Job results unavailable (GitHub API: ${jobs_error:-no error message}). Sending the workflow conclusion."
           fi
           # The top-level text carries the outcome, so notifications show it. Slack draws the
           # colored bar beside the attachment that holds the details.
           payload=$(jq -e --arg url "$run_url" --arg actions "$actions_url" --arg mode "$RUN_MODE" --arg branch "$RUN_BRANCH" \
               --arg attempt "$RUN_ATTEMPT" --arg actor "$RUN_ACTOR" --arg selected "$SELECTED_SUITE" \
               --arg number "$RUN_NUMBER" --arg sha "$HEAD_SHA" --arg message "$HEAD_MESSAGE" \
+              --arg reason "$jobs_error" \
               --arg started "$RUN_STARTED_AT" --arg updated "$RUN_UPDATED_AT" --arg conclusion "$RUN_CONCLUSION" '
             def e2e:
               .name | (
@@ -169,7 +193,8 @@ jobs:
                [(if $counts != "" then "E2E: \($counts)." else empty end), "The failure is outside E2E."] | join(" ")
              elif $status == "Run cancelled" and $counts != "" then "E2E: \($counts)"
              else $counts end) as $summary |
-            ([(if ($have_jobs | not) then "Job results unavailable."
+            ([(if ($have_jobs | not) then
+                 "Job results unavailable\(if $reason != "" then " (GitHub API: \($reason | slack_label))" else "" end)."
                elif ($tests | length) == $skipped and $status != "No E2E jobs ran" then "No E2E jobs ran." else empty end),
               (if ($have_jobs | not) or ($conclusion == "cancelled" and $status != "Run cancelled") or
                   ($conclusion | IN("success", "failure", "cancelled") | not) then "CI / Bundle: \($conclusion)." else empty end)]

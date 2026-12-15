@@ -40,9 +40,6 @@ These files are unmodified upstream copies whose exact source commits and SHA-25
 Move these notice pins with the corresponding versions in Fabric's or Hermes's dependency lock.
 They supplement retained upstream attributions; they do not establish complete notice or source coverage for embedded native executables or frontend bundles.
 
-OpenClaw installs the pinned search plugin archives through its native installer; the image packages them in OpenClaw’s bundled-plugin directory.
-Examples select plugin IDs without filesystem paths.
-Hermes plugin placement remains in the Dockerfile because the pinned Fabric supplies its Tavily assets and placement instructions without an installation command.
 Pi's builder follows Fabric's focused installation recipe and packs its adapter, common, and contract packages; those pinned packages are not published on npm.
 The runtime contains their packed code and npm's locked dependencies, including Pi's declared peers, without the Fabric source tests.
 Fabric owns those source tests.

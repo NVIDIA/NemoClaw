@@ -264,7 +264,7 @@ failure and never remove another run's deployment to make a host available.
 For persistent Nemotron vLLM cases, host provisioning can install the root-owned
 `/usr/local/libexec/colorunner-model-cache` helper. A successful cold run publishes
 its verified model files. Subsequent runs mount those files read-only into a
-fresh model volume; engine caches, status, credentials, and deployment state stay
+fresh model volume; status, credentials, and deployment state stay
 per run. Managed and external DGX setup install the helper. E2E cache eligibility
 is limited to pinned `nvidia/NVIDIA-Nemotron-*` repositories in the `super` service
 on `unix:///var/run/docker.sock`. Qwen, other models and engines, remote Docker,
@@ -272,6 +272,16 @@ and multiple vLLM services keep their original paths. The RTX PRO 6000 lane is
 unchanged. The workflow does not configure host storage. Hosts without the
 helper keep the original acquisition path. The cache survives image replacement
 on an intact host, but does not provide cross-host persistence.
+
+Those cases also reuse the model server's engine caches: the kernels that vLLM
+compiles and its autotune results, in `/data/vllm-cache`. Before apply, the case
+copies what earlier successful cases kept in the `nemoclaw-ci-engine-cache` Docker
+volume into the model volume that the helper created. After a successful
+scenario, it adds the files that this run compiled and never replaces a kept
+file. `reports/engine-cache.json` records both steps. The volume has one directory
+for each model revision and belongs to the runner's Docker engine, so a host
+without the helper, a new model revision, and a new vLLM image each start cold
+once.
 
 RTX Spark is the separate ARM64 Windows/WSL target. Its Qwen3.6
 [example](../../examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
