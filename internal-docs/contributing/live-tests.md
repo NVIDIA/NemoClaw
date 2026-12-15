@@ -228,7 +228,7 @@ For a reviewer-requested extra case, dispatch CI / Bundle with `suite=hcl` on th
 
 Build, inference, and cleanup failures fail the run visibly. An offline runner leaves its hardware job queued. A queued PR revision that becomes draft, closes, or is superseded cannot deploy when it reaches a runner; copying the newer head also cancels the superseded revision's automatic run.
 
-Colorunner must prepare Ubuntu 24.04 ARM64, the intended GPU (GB300 for Station or GB10 for Spark), Docker/Buildx, NVIDIA Container Toolkit, container GPU access, and the containerd image store. CI does not provision the host or manage its lease.
+Colorunner invokes pinned GoldenPath V1 preparation, then manages runner registration, service health and routing. GoldenPath owns host preparation and verification; NemoClaw owns deployment validation and application E2Es. Station and DGX Spark need native Ubuntu 24.04 ARM64 with the intended GPU (GB300 or GB10). RTX Spark needs a prepared Windows ARM64 image and its owned Ubuntu 24.04 ARM64 WSL2 guest with an admitted N1X GPU. All three need Docker/Buildx, NVIDIA Container Toolkit, container GPU access and the containerd image store. CI does not provision the host or manage its lease. Host-preparation evidence and a connectivity smoke do not establish model inference.
 Before Spark dispatch, complete the capacity checks in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934): record the SSA owner, admitted lease window, limits and recovery procedure; verify host identity and GPU access; and qualify the persistent runner with a manual smoke on its unique label. Keep the exact smoke commit, runner ID and run URL. The smoke confirms job delivery; capacity, inference, and cleanup need their own evidence.
 
 On controller-managed GB300 (`gb300-`), DGX Spark (`gb10-`), and RTX Spark
@@ -305,12 +305,12 @@ once.
 RTX Spark is the separate ARM64 Windows/WSL target. Its Qwen3.6
 [example](../../examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
 uses the `qwen` service and keeps the original acquisition path rather than the `super`/Nemotron cache helper. When cache reuse is extended to RTX Spark, install the trusted helper
-inside its owned Linux guest with its Docker daemon. Automated rollout depends
-on authenticated Windows/WSL preparation and an RTX Spark E2E lane, neither of
-which this workflow enables. Track these prerequisites in
-[#14554](https://github.com/NVIDIA/NemoClaw/issues/14554) and
-[#13936](https://github.com/NVIDIA/NemoClaw/issues/13936). Qualify cache reuse and cleanup through WSL
-stop/start and Windows reboot before claiming RTX Spark readiness.
+inside its owned Linux guest with its Docker daemon. Windows/WSL host preparation
+and the RTX E2E lane are established separately from cache reuse. Track the
+remaining cache qualification in
+[#13936](https://github.com/NVIDIA/NemoClaw/issues/13936). Qualify cache reuse and
+cleanup through WSL stop/start and Windows reboot before claiming cache
+readiness. A passing uncached application run does not establish those outcomes.
 
 The case records cache availability and publication or release outcomes in
 `reports/model-cache.json`. Invalid entries fall back to acquisition before
@@ -372,7 +372,7 @@ destroy and independent Docker cleanup succeed, or through the verified
 pre-deployment recovery path above. Set `document` and `executable`
 to its original bound configuration and E2E executable. DGX retains them at
 `$run/case.yaml` and `$run/e2e`. RTX Spark recovery must run inside the same owned
-WSL guest once that lane is available:
+WSL guest:
 
 ```bash
 NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
