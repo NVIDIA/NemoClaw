@@ -64,6 +64,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 ## Tools and Applications
 
 - [application-container.yaml](../features/application-container.yaml)
+- [web-search-openclaw.yaml](../features/web-search-openclaw.yaml)
 - [web-search.yaml](../features/web-search.yaml)
 
 ## Travel Configurations

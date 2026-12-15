@@ -67,6 +67,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
 - [multiple-sandboxes.yaml](../features/multiple-sandboxes.yaml)
+- [web-search-openclaw.yaml](../features/web-search-openclaw.yaml)
 - [openclaw.yaml](../onboarding/openclaw.yaml)
 - [managed-ollama-gpu.yaml](../platforms/docker/ollama/dgx-spark/managed-ollama-gpu.yaml)
 - [managed-ollama.yaml](../platforms/docker/ollama/dgx-spark/managed-ollama.yaml)
