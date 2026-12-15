@@ -3946,18 +3946,15 @@ fn express_on_a_docker_engine_that_refused_the_user_names_the_refusal() {
     wizard.remember(DiscoveryObservations::new().with(
         DiscoveryQuery::Engine(candidate),
         DiscoveryObservation::Engine(EngineObservation {
-            reason: Some(
-                "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock"
-                    .into(),
-            ),
+            reason: Some("observation permission denied".into()),
             ..engine_observation(ObservationStatus::Unknown)
         }),
     ));
     check_express(&mut wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
-    let text = flat(&screen(&wizard, 160, 40));
+    let text = flat(&screen(&wizard, 240, 40));
     assert!(
         text.contains(
-            "The Docker engine at unix:///var/run/docker.sock didn't answer: permission denied"
+            "The Docker engine at unix:///var/run/docker.sock didn't answer: observation permission denied."
         ),
         "{text}"
     );

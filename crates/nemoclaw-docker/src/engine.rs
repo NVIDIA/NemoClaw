@@ -249,8 +249,26 @@ pub fn remote(error: &bollard::errors::Error) -> Error {
         bollard::errors::Error::DockerResponseServerError {
             status_code: 403, ..
         } => ObservationError::Permission.into(),
+        // A socket the user may not open, such as Docker's outside the
+        // docker group, refuses the connection before any HTTP status.
+        _ if refused_locally(error) => ObservationError::Permission.into(),
         _ => ObservationError::Transport.into(),
     }
+}
+
+/// Whether `error` was caused by an I/O permission failure.
+fn refused_locally(error: &bollard::errors::Error) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = cause {
+        if current
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            return true;
+        }
+        cause = current.source();
+    }
+    false
 }
 
 /// A missing object is `None`, distinct from a failed read.
