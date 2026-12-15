@@ -321,6 +321,8 @@ The named GPU must report `NVIDIA GB10`, or the placeholder with the firmware id
 The profile's architecture, compute, and memory checks still apply.
 
 The `rtx-spark` profile accepts the base `NVIDIA RTX Spark N1X` identity and the documented 5120-core and 6144-core GPU names from NVIDIA's [GPU identification guide](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/latest/gpu-identification.html) and [pinned system-readiness reference](https://github.com/NVIDIA/NemoClaw/blob/4ce30c292c0a518ee713f2d10460d473bb904637/docs/reference/system-readiness.mdx).
+An N1X development GPU reporting `NVIDIA JMJWOA-Generic-GPU` qualifies only on an ARM64 WSL2 execution host with exactly one observed GPU, PCI vendor/device identity `10de:2e2a`, and compute capability 12.1.
+The observed name remains unchanged. Driver minimums and host-memory budgets still apply; GPU identification does not establish that a model fits.
 Its compute-capability minimum is 12.1, as listed in NVIDIA's [CUDA GPU table](https://developer.nvidia.com/cuda/gpus).
 The profile doesn't assume that every N1X configuration has 128 GB of memory.
 The service's serving budget and host reserve must fit observed RAM.

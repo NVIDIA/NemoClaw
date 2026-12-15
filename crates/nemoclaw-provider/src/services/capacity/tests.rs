@@ -51,6 +51,7 @@ pub(crate) fn capacity() -> Capacity {
         total: 128 * GIB,
         available: 120 * GIB,
         gpus: vec![Gpu {
+            pci_device_id: None,
             index: 0,
             uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
             name: "NVIDIA GB10".into(),
@@ -130,6 +131,7 @@ fn combined_accounting_includes_mixed_installers_and_dedicated_utilization() {
         ..capacity()
     };
     host.set_gpus(vec![Gpu {
+        pci_device_id: None,
         name: "NVIDIA H100".into(),
         compute_capability: 90,
         memory: Some(GpuMemory {
@@ -159,6 +161,7 @@ fn uuid(index: u32) -> String {
 /// An H100 with `total_gib` GiB, all of it free.
 fn h100(index: u32, total_gib: u64) -> Gpu {
     Gpu {
+        pci_device_id: None,
         index,
         uuid: uuid(index),
         name: "NVIDIA H100 80GB HBM3".into(),

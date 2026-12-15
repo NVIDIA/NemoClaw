@@ -17,6 +17,67 @@ fn rtx_spark_serves_on_arm64_using_shared_memory_without_framebuffer_counters() 
     assert_eq!(serving_memory(&service, &capacity).unwrap(), 128 * GIB);
 }
 
+fn development_capacity() -> Capacity {
+    let mut capacity = rtx_spark_capacity("NVIDIA JMJWOA-Generic-GPU");
+    capacity.wsl2 = true;
+    nemoclaw_runtime::hardware::nvidia::apply_observations(
+        &mut capacity,
+        "0, GPU-development, NVIDIA JMJWOA-Generic-GPU, 12.1, 111758, 100000, 616.99, 0x2E2A10DE",
+        "",
+    )
+    .unwrap();
+    capacity
+}
+
+#[test]
+fn rtx_spark_admits_the_n1x_development_gpu_with_pci_and_wsl_identity() {
+    rtx_spark_service()
+        .check_capacity(&development_capacity(), true, 0, 0)
+        .expect("the observed N1X development identity must pass without a product-name alias");
+}
+
+#[test]
+fn rtx_spark_development_identity_keeps_platform_gpu_and_memory_guards() {
+    let service = rtx_spark_service();
+    for mismatch in [
+        "architecture",
+        "native-linux",
+        "missing-pci",
+        "vendor",
+        "device",
+        "name",
+        "compute",
+        "higher-compute",
+        "driver",
+        "two-gpus",
+        "no-gpu",
+        "total",
+        "available",
+    ] {
+        let mut capacity = development_capacity();
+        match mismatch {
+            "architecture" => capacity.architecture = "amd64".into(),
+            "native-linux" => capacity.wsl2 = false,
+            "missing-pci" => capacity.gpus[0].pci_device_id = None,
+            "vendor" => capacity.gpus[0].pci_device_id = Some(0x2e2a_1002),
+            "device" => capacity.gpus[0].pci_device_id = Some(0x2e03_10de),
+            "name" => capacity.gpus[0].name = "NVIDIA JMJWOA-Generic-GB10".into(),
+            "compute" => capacity.gpus[0].compute_capability = 120,
+            "higher-compute" => capacity.gpus[0].compute_capability = 122,
+            "driver" => capacity.gpus[0].driver_major = 579,
+            "two-gpus" => capacity.gpus.push(capacity.gpus[0].clone()),
+            "no-gpu" => capacity.gpus.clear(),
+            "total" => capacity.total = 115 * GIB,
+            "available" => capacity.available = 107 * GIB,
+            _ => unreachable!(),
+        }
+        assert!(
+            service.check_capacity(&capacity, true, 0, 0).is_err(),
+            "{mismatch}"
+        );
+    }
+}
+
 #[test]
 fn rtx_spark_accepts_documented_n1x_names_and_rejects_unrecognized_gpu_identities() {
     let service = rtx_spark_service();
@@ -144,6 +205,7 @@ fn rtx_spark_capacity(gpu: &str) -> Capacity {
         ..Default::default()
     };
     capacity.set_gpus(vec![Gpu {
+        pci_device_id: None,
         index: 0,
         uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
         name: gpu.into(),

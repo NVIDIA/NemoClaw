@@ -15,6 +15,7 @@ section() { printf '\n==nemoclaw:%s==\n' "$1"; }
 smi() { nvidia-smi "$1" --format=csv,noheader,nounits ${gpu:+"--id=$gpu"}; }
 section os; uname -s
 section machine; uname -m
+section kernel; head -c 258 /proc/sys/kernel/osrelease 2>/dev/null || :
 section context; docker context inspect --format '{{.Endpoints.docker.Host}}'
 section docker_host; printf '%s\n' "${DOCKER_HOST-}"
 section info; docker info --format '{{json .}}'
@@ -26,14 +27,15 @@ for field in product_name product_family board_name; do
   section "$field"; head -c 258 "/sys/class/dmi/id/$field" 2>/dev/null || :
 done
 section model; head -c 258 /sys/firmware/devicetree/base/model 2>/dev/null || :
-section gpu; smi --query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version
+section gpu; smi --query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version,pci.device_id
 section processes; smi --query-compute-apps=pid
 "#;
 
 const MARKER: &str = "\n==nemoclaw:";
-const SECTIONS: [&str; 13] = [
+const SECTIONS: [&str; 14] = [
     "os",
     "machine",
+    "kernel",
     "context",
     "docker_host",
     "info",
@@ -168,6 +170,7 @@ fn decode(bytes: &[u8]) -> Result<HostObservation, Error> {
     }
     let mut capacity = super::read_memory(memory.as_bytes())?;
     capacity.architecture = daemon_architecture.into();
+    capacity.wsl2 = super::is_wsl2_kernel(get("kernel")?);
     super::nvidia::apply_observations(&mut capacity, get("gpu")?, get("processes")?)?;
     capacity.firmware = super::firmware::FirmwareIdentity::from_observations([
         get("product_name")?,
@@ -209,6 +212,11 @@ mod tests {
         push(&mut text, "os", Some("Linux\n".into()));
         push(
             &mut text,
+            "kernel",
+            Some(field("kernel").unwrap_or_default()),
+        );
+        push(
+            &mut text,
             "machine",
             machine.map(|machine| format!("{machine}\n")),
         );
@@ -224,9 +232,10 @@ mod tests {
         push(&mut text, "memory", field("memory"));
         let gpu = match ["gpu", "compute_capability", "gpu_memory", "driver"].map(field) {
             [Some(name), Some(compute), Some(memory), Some(driver)] => Some(format!(
-                "0, GPU-00000000-0000-0000-0000-000000000000, {name}, {}, {}, {driver}\n",
+                "0, GPU-00000000-0000-0000-0000-000000000000, {name}, {}, {}, {driver}, {}\n",
                 compute.trim(),
-                memory.trim()
+                memory.trim(),
+                field("pci_device_id").unwrap_or_else(|| "N/A".into())
             )),
             _ => None,
         };
@@ -249,6 +258,38 @@ mod tests {
             "gpu":"NVIDIA GB10", "driver":"580.0", "processes":"", "disk_free":1000000000000_u64,
             "compute_capability":"12.1\n", "gpu_memory":"[N/A], [N/A]\n"
         })
+    }
+
+    #[test]
+    fn remote_n1x_development_admission_requires_pci_and_wsl_observations() {
+        let mut value = spark();
+        value["gpu"] = json!("NVIDIA JMJWOA-Generic-GPU");
+        value["driver"] = json!("616.99");
+        value["kernel"] = json!("6.6.87.2-microsoft-standard-WSL2\n");
+        value["pci_device_id"] = json!("0x2E2A10DE");
+        let hardware: nemoclaw_runtime::vllm::ServiceHardware =
+            serde_json::from_value(json!({"profile":"rtx-spark"})).unwrap();
+        let capacity = decode(&value).unwrap().capacity;
+        assert_eq!(capacity.gpus[0].pci_device_id, Some(0x2e2a_10de));
+        hardware
+            .check_compatibility(&capacity)
+            .expect("remote evidence must reach admission");
+        for (key, invalid) in [
+            ("pci_device_id", "N/A"),
+            ("pci_device_id", "0x2E2A1002"),
+            ("kernel", ""),
+            ("kernel", "6.6.87.2"),
+            ("kernel", "6.6.87.2-microsoft-standard-WSL2 extra"),
+        ] {
+            let mut invalid_value = value.clone();
+            invalid_value[key] = json!(invalid);
+            assert!(
+                hardware
+                    .check_compatibility(&decode(&invalid_value).unwrap().capacity)
+                    .is_err(),
+                "{key}={invalid}"
+            );
+        }
     }
 
     #[test]
@@ -342,7 +383,9 @@ mod tests {
             valid.replace("unix:///var/run/docker.sock", "tcp://10.0.0.8:2375"),
             valid.replace("docker_host==\n\n", "docker_host==\nssh://elsewhere\n"),
             valid.replace("/var/lib/docker", "relative"),
-            format!("{valid}{MARKER}gpu==\n0, GPU-1, NVIDIA GB10, 12.1, [N/A], [N/A], 580.0\n"),
+            format!(
+                "{valid}{MARKER}gpu==\n0, GPU-1, NVIDIA GB10, 12.1, [N/A], [N/A], 580.0, N/A\n"
+            ),
             format!("{valid}{MARKER}unexpected==\n"),
             format!("noise{valid}"),
         ] {
@@ -365,6 +408,8 @@ mod tests {
             let docker_root = root.path().join("docker-root");
             fs::create_dir(&bin).unwrap();
             fs::create_dir(&docker_root).unwrap();
+            fs::create_dir_all(root.path().join("proc/sys/kernel")).unwrap();
+            fs::write(root.path().join("proc/sys/kernel/osrelease"), "6.6.0\n").unwrap();
             let firmware = root.path().join("sys/class/dmi/id");
             fs::create_dir_all(&firmware).unwrap();
             for (name, value) in [
@@ -400,7 +445,19 @@ mod tests {
         /// Run a command line as the SSH host's login shell would.
         fn run(&self, command: &str) -> std::process::Output {
             // Read fixture firmware while keeping the collector's shell commands unchanged.
-            let command = command.replace("/sys/", &format!("{}/sys/", self.root.path().display()));
+            let command = command
+                .replace(
+                    "/sys/class/",
+                    &format!("{}/sys/class/", self.root.path().display()),
+                )
+                .replace(
+                    "/sys/firmware/",
+                    &format!("{}/sys/firmware/", self.root.path().display()),
+                )
+                .replace(
+                    "/proc/sys/kernel/osrelease",
+                    &format!("{}/proc/sys/kernel/osrelease", self.root.path().display()),
+                );
             let bin = self.root.path().join("bin");
             let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
             std::fs::remove_file(self.root.path().join("calls")).ok();
@@ -422,7 +479,7 @@ mod tests {
     #[test]
     fn collector_script_queries_compute_and_memory_and_parses_on_linux() {
         let host = FakeHost::new(&crate::hardware::fake_nvidia_smi(&[
-            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.0",
+            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.0, N/A",
         ]));
         let result = host.run(&remote_command(None));
         assert!(
@@ -449,9 +506,35 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn collector_script_reads_pci_and_kernel_facts_from_the_execution_host() {
+        let host = FakeHost::new(&crate::hardware::fake_nvidia_smi(&[
+            "0, GPU-development, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 616.99, 0x2E2A10DE",
+        ]));
+        std::fs::write(
+            host.root.path().join("proc/sys/kernel/osrelease"),
+            "6.6.87.2-microsoft-standard-WSL2\n",
+        )
+        .unwrap();
+        let result = host.run(&remote_command(None));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let capacity = super::decode(&result.stdout).unwrap().capacity;
+        assert!(capacity.wsl2);
+        assert_eq!(capacity.gpus[0].pci_device_id, Some(0x2e2a_10de));
+        std::fs::write(host.root.path().join("proc/sys/kernel/osrelease"), "").unwrap();
+        let result = host.run(&remote_command(None));
+        assert!(result.status.success());
+        assert!(!super::decode(&result.stdout).unwrap().capacity.wsl2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn collector_script_reads_remote_firmware_for_a_placeholder_gpu() {
         let host = FakeHost::new(&crate::hardware::fake_nvidia_smi(&[
-            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 580.142",
+            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 580.142, N/A",
         ]));
         let result = host.run(&remote_command(Some("0")));
         assert!(
@@ -541,7 +624,9 @@ mod tests {
                 } else {
                     "NVIDIA H200 NVL, 9.0, 143771, 143000"
                 };
-                format!("{index}, GPU-{index}0000000-0000-0000-0000-000000000000, {gpu}, 580.65")
+                format!(
+                    "{index}, GPU-{index}0000000-0000-0000-0000-000000000000, {gpu}, 580.65, N/A"
+                )
             })
             .collect();
         let host = FakeHost::new(&crate::hardware::fake_nvidia_smi(&rows));
