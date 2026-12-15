@@ -187,6 +187,13 @@ export function detectInferenceProviderHostState(
   const platform = input.platform ?? process.platform;
   const isWsl = deps.isWsl({ platform, env: input.env });
   const hasOllama = deps.hostCommandExists("ollama");
+  // Inspect the Windows Ollama listener before findReachableOllamaHost() sends HTTP
+  // probes that create TIME_WAIT sockets (Windows 11 Build 28000.3501 can omit the
+  // active listener row from TCP tables once TIME_WAIT rows exist on port 11434).
+  const winOllamaState =
+    input.probeOllama === false
+      ? { installed: false, installedPath: "", loopbackOnly: false }
+      : deps.detectWindowsHostOllama();
   let discoveredOllamaHost = input.probeOllama === false ? null : deps.findReachableOllamaHost();
   const vllmRunning = input.probeVllm === false ? false : probeVllmRunning(deps);
   const vllmProfile = deps.detectVllmProfile(input.gpu);
@@ -208,10 +215,6 @@ export function detectInferenceProviderHostState(
   const containerRuntime = isWsl ? deps.getContainerRuntime() : null;
   const windowsHostOllamaDockerRequirement =
     deps.getWindowsHostOllamaDockerRequirement(containerRuntime);
-  const winOllamaState =
-    input.probeOllama === false
-      ? { installed: false, installedPath: "", loopbackOnly: false }
-      : deps.detectWindowsHostOllama();
   const hasWindowsOllama = winOllamaState.installed;
   const windowsOllamaProtection =
     input.probeOllama === false

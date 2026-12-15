@@ -723,6 +723,67 @@ describe("Windows-host Ollama transport", () => {
     expect(getOllamaModelOptions(capture)).toEqual(["qwen3:0.6b"]);
   });
 
+  it("preserves verified loopback continuity for the same Ollama PID set when TCP tables omit the listener row", () => {
+    let omitListenerRow = false;
+    let activePid = "7312";
+    let hostValidationStatus = "403";
+    const capture = vi.fn((command: readonly string[]) => {
+      const interopResponses: Record<string, string> = {
+        "powershell.exe": omitListenerRow ? "" : `PIDS:${activePid}\r\n127.0.0.1\r\n`,
+        "tasklist.exe": `"ollama.exe","${activePid}","Services","0","36,060 K"\r\n`,
+        "netstat.exe": omitListenerRow
+          ? "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n"
+          : `  TCP    127.0.0.1:11434        0.0.0.0:0              CLOSED          ${activePid}\r\n`,
+      };
+      return command.includes("Host: rebinding.invalid")
+        ? hostValidationStatus
+        : command.some((argument) => argument.endsWith("/api/tags"))
+          ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+          : (interopResponses[command[0]] ?? "");
+    });
+
+    const probeOptions = {
+      runtime: "docker-desktop" as const,
+      wslDetection: { isWsl: true },
+      prepareDockerEnvironment: isolatedDockerEnvironment,
+    };
+
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: true,
+      reachable: true,
+      hostValidationEnabled: true,
+      protected: true,
+    });
+
+    // Build 28000.3501 omits the listener row after TIME_WAIT traffic, but PID 7312 is unchanged.
+    omitListenerRow = true;
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: true,
+      reachable: true,
+      hostValidationEnabled: true,
+      protected: true,
+    });
+
+    // Host validation is still re-checked live and fails closed immediately.
+    hostValidationStatus = "200";
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: true,
+      reachable: true,
+      hostValidationEnabled: false,
+      protected: false,
+    });
+
+    // A restarted daemon (new PID) cannot inherit the old PID's loopback verification.
+    hostValidationStatus = "403";
+    activePid = "8888";
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: false,
+      reachable: true,
+      hostValidationEnabled: true,
+      protected: false,
+    });
+  });
+
   it("reports the failing route-protection check when Windows-host model discovery is blocked", () => {
     setResolvedOllamaHost(OLLAMA_HOST_DOCKER_INTERNAL);
     const capture = vi.fn((command: readonly string[]) =>

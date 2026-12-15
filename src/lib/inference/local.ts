@@ -30,7 +30,7 @@ import {
   type ContainerRuntime,
   containerCanReachHostLoopback,
   isWsl,
-  windowsProcessListensOnlyOnLoopback,
+  probeWindowsProcessTcpListener,
   type WslDetectionOptions,
 } from "../platform";
 import { type CaptureResult, run, runCapture, runCaptureEx, shellQuote } from "../runner";
@@ -250,12 +250,37 @@ function windowsHostOllamaRawRouteSupported(
   return containerCanReachHostLoopback(runtime, wslDetection) && dockerContextIsDefault(env);
 }
 
+let _verifiedWindowsOllamaLoopbackPids: readonly number[] | null = null;
+
+function sameWindowsPidSet(left: readonly number[] | null, right: readonly number[]): boolean {
+  return (
+    left !== null &&
+    left.length > 0 &&
+    left.length === right.length &&
+    left.every((pid, index) => pid === right[index])
+  );
+}
+
 function probeWindowsHostOllamaLoopbackOnly(runCaptureImpl: RunCaptureFn): boolean {
-  return windowsProcessListensOnlyOnLoopback(runCaptureImpl, {
+  const observation = probeWindowsProcessTcpListener(runCaptureImpl, {
     processName: "ollama",
     port: OLLAMA_PORT,
     timeoutMs: WINDOWS_HOST_OLLAMA_PROBE_TIMEOUT_MS,
   });
+  if (observation.status === "loopback") {
+    if (observation.pids.length > 0) {
+      _verifiedWindowsOllamaLoopbackPids = observation.pids;
+    }
+    return true;
+  }
+  if (observation.status === "non-loopback" || observation.pids.length === 0) {
+    _verifiedWindowsOllamaLoopbackPids = null;
+    return false;
+  }
+  // Windows 11 26H1 ARM64 Build 28000.3501 can omit the active listener row from
+  // TCP tables once HTTP traffic creates TIME_WAIT connections. Preserve loopbackOnly
+  // only when the exact same ollama.exe PID set was already positively verified.
+  return sameWindowsPidSet(_verifiedWindowsOllamaLoopbackPids, observation.pids);
 }
 
 /** Revalidate every control before a Windows-host Ollama route is accepted. */
@@ -290,6 +315,9 @@ function probeWindowsHostOllamaRouteProtectionImpl(
       hostValidationEnabled: false,
       protected: false,
     };
+  }
+  if (options.loopbackOnly === false) {
+    _verifiedWindowsOllamaLoopbackPids = null;
   }
   const loopbackOnly = options.loopbackOnly ?? probeWindowsHostOllamaLoopbackOnly(runCaptureImpl);
 
@@ -522,6 +550,7 @@ export function clearPersistedOllamaHost(
 ): void {
   removeLocalAdapterFile(ollamaHostReceiptPath(stateRoot));
   _resolvedOllamaHost = null;
+  _verifiedWindowsOllamaLoopbackPids = null;
 }
 
 export function clearPersistedOllamaHostIfUnused(
@@ -619,6 +648,7 @@ export function prepareOllamaApiExecution(
     });
     if (!protection.protected) {
       _resolvedOllamaHost = null;
+      _verifiedWindowsOllamaLoopbackPids = null;
       throw new Error(
         "Windows-host Ollama request blocked because the protected route no longer validates " +
           `(loopbackOnly=${protection.loopbackOnly}, reachable=${protection.reachable}, ` +
@@ -711,6 +741,7 @@ export function createOllamaApiCaptureEx(
 
 export function resetOllamaHostCache(): void {
   _resolvedOllamaHost = null;
+  _verifiedWindowsOllamaLoopbackPids = null;
 }
 
 // Explicitly pin the resolved host without probing. Used after a deliberate

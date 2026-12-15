@@ -72,13 +72,51 @@ export interface WindowsProcessTcpListenerProbe {
   port: number;
   timeoutMs: number;
   nowMs?: () => number;
+  sleepMs?: (milliseconds: number) => void;
+}
+
+export interface WindowsProcessTcpListenerObservation {
+  status: "loopback" | "non-loopback" | "empty";
+  /** Sorted unique PIDs of matching Windows processes observed during the probe, if available. */
+  pids: readonly number[];
 }
 
 // Reserve part of the shared listener probe budget so native fallback still runs if PowerShell stalls.
 const WINDOWS_LISTENER_FALLBACK_RESERVE_MS = 1_000;
+const WINDOWS_NETSTAT_MAX_ATTEMPTS = 3;
+const WINDOWS_NETSTAT_RETRY_DELAY_MS = 150;
+const WINDOWS_POWERSHELL_PIDS_PREFIX = "PIDS:";
+
+function defaultSleepMs(milliseconds: number): void {
+  if (milliseconds <= 0 || !Number.isFinite(milliseconds)) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
 
 function isWindowsLoopbackAddress(address: string): boolean {
   return address === "127.0.0.1" || address === "::1";
+}
+
+function parseWindowsPowerShellListenerOutput(output: string): {
+  addresses: string[];
+  pids: number[];
+} {
+  const addresses: string[] = [];
+  const pidSet = new Set<number>();
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith(WINDOWS_POWERSHELL_PIDS_PREFIX)) {
+      for (const token of line.slice(WINDOWS_POWERSHELL_PIDS_PREFIX.length).split(",")) {
+        const trimmed = token.trim();
+        if (!/^\d+$/.test(trimmed)) continue;
+        const pid = Number(trimmed);
+        if (Number.isSafeInteger(pid) && pid > 0) pidSet.add(pid);
+      }
+      continue;
+    }
+    addresses.push(line);
+  }
+  return { addresses, pids: [...pidSet].sort((a, b) => a - b) };
 }
 
 /** Parse matching PIDs from `tasklist.exe /FO CSV /NH` output. */
@@ -126,32 +164,47 @@ function probeWindowsLoopbackListenersWithNetstat(
   processName: string,
   port: number,
   remainingTimeoutMs: () => number,
-): boolean {
-  if (/["\r\n\0]/.test(processName)) return false;
+  sleepMsImpl: (milliseconds: number) => void,
+): WindowsProcessTcpListenerObservation {
+  if (/["\r\n\0]/.test(processName)) return { status: "empty", pids: [] };
   const tasklistTimeoutMs = remainingTimeoutMs();
-  if (tasklistTimeoutMs <= 0) return false;
+  if (tasklistTimeoutMs <= 0) return { status: "empty", pids: [] };
   const imageName = processName.toLowerCase().endsWith(".exe") ? processName : `${processName}.exe`;
   const tasklistOutput = runCaptureImpl(
     ["tasklist.exe", "/FI", `IMAGENAME eq ${imageName}`, "/FO", "CSV", "/NH"],
     { ignoreError: true, timeout: tasklistTimeoutMs },
   );
   const processPids = parseWindowsTasklistPids(tasklistOutput, imageName);
-  if (processPids.size === 0) return false;
-  const netstatTimeoutMs = remainingTimeoutMs();
-  if (netstatTimeoutMs <= 0) return false;
-  const netstatOutput = runCaptureImpl(["netstat.exe", "-ano"], {
-    ignoreError: true,
-    timeout: netstatTimeoutMs,
-  });
-  const addresses = parseWindowsNetstatListenerAddresses(netstatOutput, port, processPids);
-  return addresses.length > 0 && addresses.every(isWindowsLoopbackAddress);
+  if (processPids.size === 0) return { status: "empty", pids: [] };
+  const sortedPids = [...processPids].sort((a, b) => a - b);
+  for (let attempt = 0; attempt < WINDOWS_NETSTAT_MAX_ATTEMPTS; attempt += 1) {
+    const netstatTimeoutMs = remainingTimeoutMs();
+    if (netstatTimeoutMs <= 0) break;
+    const netstatOutput = runCaptureImpl(["netstat.exe", "-ano"], {
+      ignoreError: true,
+      timeout: netstatTimeoutMs,
+    });
+    const addresses = parseWindowsNetstatListenerAddresses(netstatOutput, port, processPids);
+    if (addresses.length > 0) {
+      return {
+        status: addresses.every(isWindowsLoopbackAddress) ? "loopback" : "non-loopback",
+        pids: sortedPids,
+      };
+    }
+    if (attempt + 1 < WINDOWS_NETSTAT_MAX_ATTEMPTS) {
+      const remaining = remainingTimeoutMs();
+      if (remaining <= WINDOWS_NETSTAT_RETRY_DELAY_MS) break;
+      sleepMsImpl(WINDOWS_NETSTAT_RETRY_DELAY_MS);
+    }
+  }
+  return { status: "empty", pids: sortedPids };
 }
 
-/** Require every matching Windows process listener on a TCP port to use loopback. */
-export function windowsProcessListensOnlyOnLoopback(
+/** Observe whether matching Windows process listeners on a TCP port use loopback only. */
+export function probeWindowsProcessTcpListener(
   runCaptureImpl: WindowsInteropCapture,
   probe: WindowsProcessTcpListenerProbe,
-): boolean {
+): WindowsProcessTcpListenerObservation {
   const processName = probe.processName.trim();
   if (
     !processName ||
@@ -161,9 +214,10 @@ export function windowsProcessListensOnlyOnLoopback(
     !Number.isFinite(probe.timeoutMs) ||
     probe.timeoutMs <= 0
   ) {
-    return false;
+    return { status: "empty", pids: [] };
   }
   const nowMs = probe.nowMs ?? (() => performance.now());
+  const sleepMsImpl = probe.sleepMs ?? defaultSleepMs;
   const deadlineMs = nowMs() + probe.timeoutMs;
   const remainingTimeoutMs = (): number => Math.floor(deadlineMs - nowMs());
   const fallbackReserveMs = Math.min(
@@ -172,25 +226,31 @@ export function windowsProcessListensOnlyOnLoopback(
   );
   const primaryTimeoutMs = Math.max(1, Math.floor(probe.timeoutMs - fallbackReserveMs));
   const quotedProcessName = `'${processName.replace(/'/g, "''")}'`;
+  // Match listening sockets by foreign endpoint (RemotePort 0 + 0.0.0.0/::) rather than
+  // -State Listen because Windows 11 26H1 ARM64 Build 28000.3501 can report active listeners as Closed.
   const script =
     `$processPids = @(Get-Process ${quotedProcessName} -ErrorAction SilentlyContinue | ` +
     "Select-Object -ExpandProperty Id); " +
     "if ($processPids.Count -gt 0) { " +
-    `Get-NetTCPConnection -LocalPort ${probe.port} -State Listen -ErrorAction SilentlyContinue | ` +
-    "Where-Object { $processPids -contains $_.OwningProcess } | " +
-    "Select-Object -ExpandProperty LocalAddress }";
-  const addresses = runCaptureImpl(
+    `$rows = @(Get-NetTCPConnection -LocalPort ${probe.port} -ErrorAction SilentlyContinue | ` +
+    "Where-Object { $processPids -contains $_.OwningProcess -and $_.RemotePort -eq 0 -and " +
+    "($_.RemoteAddress -eq '0.0.0.0' -or $_.RemoteAddress -eq '::') }); " +
+    "if ($rows.Count -gt 0) { " +
+    `'${WINDOWS_POWERSHELL_PIDS_PREFIX}' + (($processPids | Sort-Object -Unique) -join ','); ` +
+    "$rows | Select-Object -ExpandProperty LocalAddress } }";
+  const primaryOutput = runCaptureImpl(
     ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
     {
       ignoreError: true,
       timeout: primaryTimeoutMs,
     },
-  )
-    .split(/\r?\n/)
-    .map((address) => address.trim())
-    .filter(Boolean);
+  );
+  const { addresses, pids } = parseWindowsPowerShellListenerOutput(primaryOutput);
   if (addresses.length > 0) {
-    return addresses.every(isWindowsLoopbackAddress);
+    return {
+      status: addresses.every(isWindowsLoopbackAddress) ? "loopback" : "non-loopback",
+      pids,
+    };
   }
   // Fall back to direct IP Helper tools when WMI/CIM Get-NetTCPConnection returns empty or fails.
   return probeWindowsLoopbackListenersWithNetstat(
@@ -198,7 +258,16 @@ export function windowsProcessListensOnlyOnLoopback(
     processName,
     probe.port,
     remainingTimeoutMs,
+    sleepMsImpl,
   );
+}
+
+/** Require every matching Windows process listener on a TCP port to use loopback. */
+export function windowsProcessListensOnlyOnLoopback(
+  runCaptureImpl: WindowsInteropCapture,
+  probe: WindowsProcessTcpListenerProbe,
+): boolean {
+  return probeWindowsProcessTcpListener(runCaptureImpl, probe).status === "loopback";
 }
 
 const DOCKER_PROBE_TIMEOUT_MS = 3_000;

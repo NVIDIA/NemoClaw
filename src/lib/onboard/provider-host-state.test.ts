@@ -742,6 +742,29 @@ describe("detectInferenceProviderHostState", () => {
     expect(probeWindowsHostOllamaRouteProtection).toHaveBeenCalledOnce();
     expect(resetOllamaHostCache).toHaveBeenCalledOnce();
   });
+
+  it("inspects Windows-host Ollama listener state before findReachableOllamaHost sends HTTP probes", () => {
+    const callOrder: string[] = [];
+    const deps = buildDeps({
+      isWsl: vi.fn(() => true),
+      detectWindowsHostOllama: vi.fn(() => {
+        callOrder.push("detectWindowsHostOllama");
+        return {
+          installed: true,
+          installedPath: "C:\\Users\\tester\\AppData\\Local\\Programs\\Ollama\\ollama.exe",
+          loopbackOnly: true,
+        };
+      }),
+      findReachableOllamaHost: vi.fn(() => {
+        callOrder.push("findReachableOllamaHost");
+        return "host.docker.internal";
+      }),
+    });
+
+    detectWithDeps(deps);
+
+    expect(callOrder).toEqual(["detectWindowsHostOllama", "findReachableOllamaHost"]);
+  });
 });
 
 describe("detectLocalTcpListener", () => {
