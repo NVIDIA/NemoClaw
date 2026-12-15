@@ -4,6 +4,7 @@
 mod args;
 mod credentials;
 mod deployment;
+mod diagnostics;
 mod dispatch;
 mod formatting;
 mod io;
@@ -67,6 +68,19 @@ async fn run() -> ExitCode {
     if let args::Command::OpenShell { args } = &cli.command {
         return openshell::run(&cli, args);
     }
+    if let args::Command::Diagnostics { output } = &cli.command {
+        return match diagnostics::archive(&cli.state_dir, output) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "Cannot archive setup diagnostics: {error}"
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let setup = diagnostics::Capture::new(&cli);
     let started = std::time::Instant::now();
     let label = telemetry::gate::check();
     let operation = match &cli.command {
@@ -97,7 +111,7 @@ async fn run() -> ExitCode {
         tokio::io::stdin(),
         &cancel,
         &force_stop,
-        stage.watch(context.progress(reporter.callback())),
+        setup.watch(stage.watch(context.progress(reporter.callback()))),
         &mut document,
     )
     .await;
@@ -120,6 +134,9 @@ async fn run() -> ExitCode {
         }
     });
     let duration = started.elapsed();
+    if let Err(error) = &result {
+        setup.save(error.as_ref());
+    }
     let code = match result {
         Ok(result) => {
             match formatting::render(result, output_format, &context).and_then(|output| {

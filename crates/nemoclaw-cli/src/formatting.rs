@@ -43,6 +43,7 @@ impl RenderContext {
             Command::Compile { file, .. } => ("Compile", Some(file.clone())),
             Command::Export { .. } => ("Export", None),
             Command::Onboard { file, .. } => ("Onboard", file.clone()),
+            Command::Diagnostics { .. } => ("Diagnostics", None),
             Command::OpenShell { .. } => ("OpenShell", None),
         };
         Self {
