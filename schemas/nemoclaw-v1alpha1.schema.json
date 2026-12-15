@@ -1550,6 +1550,14 @@
               "description": "The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree.",
               "type": "string"
             },
+            "rules": {
+              "description": "The only requests the key is sent with, as OpenShell allow rules that name a method and a path glob, such as GET /res/v1/web/search. OpenShell validates the rules, and they take exactly one HTTPS endpoint that names only a host. Without rules, the key reaches each endpoint's whole path subtree.",
+              "items": {
+                "$ref": "#/$defs/PolicyAllowRule"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "sandboxEnv": {
               "description": "Variable name the sandbox sees for the key, such as NVIDIA_API_KEY for tools that read it. Defaults to `NEMOCLAW_API_<registration>_KEY`.",
               "errorMessage": "api sandboxEnv must be an environment variable name",

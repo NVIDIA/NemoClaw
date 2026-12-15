@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 use super::{ConfigError, Document, NamedSandbox, SecretRef};
+use nemoclaw_openshell::policy::PolicyAllowRule;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,6 +40,21 @@ pub struct Api {
     #[schemars(default, with = "String")]
     /// The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree.
     pub path_template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "Vec<PolicyAllowRule>", length(min = 1))]
+    /// The only requests the key is sent with, as OpenShell allow rules that name a method and a path glob, such as GET /res/v1/web/search. OpenShell validates the rules, and they take exactly one HTTPS endpoint that names only a host. Without rules, the key reaches each endpoint's whole path subtree.
+    pub rules: Option<Vec<PolicyAllowRule>>,
+}
+
+impl Api {
+    /// The REST policy OpenShell enforces for the API's endpoint: the
+    /// requests its rules list, or none, which admits each endpoint's path
+    /// subtree.
+    pub(crate) fn rest_policy(&self) -> Option<String> {
+        self.rules
+            .as_ref()
+            .map(|rules| serde_json::json!({ "rules": rules }).to_string())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -337,6 +353,7 @@ impl RuntimeWebSearch {
             auth_style: Some(auth_style),
             header_name: header_name.map(Into::into),
             path_template: None,
+            rules: None,
         };
         (api, self.provider.rest_policy().to_string())
     }

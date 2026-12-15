@@ -272,9 +272,10 @@ fn targets_with_plans(
             let (api, rest) = search.api();
             (search.registration(&image_scope), api, Some(rest))
         });
-        let apis = apis
-            .into_iter()
-            .map(|api| (api.registration(&image_scope), api.api, None));
+        let apis = apis.into_iter().map(|api| {
+            let rest = api.api.rest_policy();
+            (api.registration(&image_scope), api.api, rest)
+        });
         for (registration, api, rest) in search.into_iter().chain(apis) {
             let target = api_target(
                 &workspace,
