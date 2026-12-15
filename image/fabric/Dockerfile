@@ -374,8 +374,9 @@ RUN --mount=type=cache,target=/root/.cache/nemoclaw-crates \
 ENV HERMES_DISABLE_LAZY_INSTALLS=1
 # Hermes's dashboard and browser chat use these prebuilt assets and this Node.js
 # instead of building or installing their own, which the read-only, offline
-# sandbox would refuse.
-ENV HERMES_WEB_DIST=/opt/hermes/hermes_cli/web_dist HERMES_NODE=/usr/local/bin/node
+# sandbox would refuse. HERMES_TUI_TRUECOLOR keeps 24-bit color when the
+# sandbox supervisor starts the headless runtime with TERM=dumb.
+ENV HERMES_WEB_DIST=/opt/hermes/hermes_cli/web_dist HERMES_NODE=/usr/local/bin/node HERMES_TUI_TRUECOLOR=1
 # Browser chat runs Hermes's terminal UI in a pseudo-terminal, so this image's
 # default policy lets the agent open one; catalog.py adds read_write to it.
 RUN printf '%s\n' '{"nvidia.fabric.hermes": {"files": ["/opt/hermes", "/opt/nemo-relay/plugins/switchyard"], "binaries": [], "read_write": ["/dev/pts", "/dev/ptmx"]}}' > /opt/nemoclaw/adapters.json
