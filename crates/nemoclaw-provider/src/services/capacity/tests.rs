@@ -511,3 +511,36 @@ async fn capacity_observation_counts_combined_budgets_and_largest_reserve_once()
         assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
 }
+
+#[test]
+fn rtx_wsl_combines_gpu_budgets_without_charging_guest_ram() {
+    let mut services = parse(None, &specs()).unwrap();
+    for (service, _) in &mut services {
+        let service = vllm(service);
+        service.hardware = Some(serde_json::from_value(json!({"profile":"rtx-spark"})).unwrap());
+        service.memory.gpu_memory_gib = 32;
+        service.memory.host_reserve_gib = 28;
+    }
+    let mut host = capacity();
+    host.wsl2 = true;
+    host.total = 31 * GIB;
+    host.available = 24 * GIB;
+    host.set_gpus(vec![Gpu {
+        name: "NVIDIA RTX Spark N1X".into(),
+        memory: Some(GpuMemory {
+            total: 64 * GIB,
+            free: 64 * GIB,
+        }),
+        ..host.gpus[0].clone()
+    }]);
+    let observed = account(&services, &host)
+        .expect("GPU carveout budgets are independent of WSL RAM")
+        .total;
+    assert_eq!(
+        (observed.required_bytes, observed.observed_bytes),
+        (64 * GIB, 64 * GIB)
+    );
+    assert!(observed.compatible());
+    vllm(&mut services[1].0).memory.gpu_memory_gib += 1;
+    assert!(!account(&services, &host).unwrap().total.compatible());
+}

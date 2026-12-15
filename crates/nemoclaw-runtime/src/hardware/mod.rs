@@ -27,6 +27,9 @@ pub struct Capacity {
     pub compute_capability: u32,
     /// Framebuffer counters; None means the device reports them as unsupported.
     pub gpu_memory: Option<GpuMemory>,
+    /// CUDA total for the single visible GPU, observed inside the serving image.
+    /// On WSL this includes shared memory that NVML framebuffer counters exclude.
+    pub cuda_total: Option<u64>,
     pub total: u64,
     pub available: u64,
     pub free: u64,

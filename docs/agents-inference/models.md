@@ -325,7 +325,7 @@ An N1X development GPU reporting `NVIDIA JMJWOA-Generic-GPU` qualifies only on a
 The observed name remains unchanged. Driver minimums and host-memory budgets still apply; GPU identification does not establish that a model fits.
 Its compute-capability minimum is 12.1, as listed in NVIDIA's [CUDA GPU table](https://developer.nvidia.com/cuda/gpus).
 The profile doesn't assume that every N1X configuration has 128 GB of memory.
-The service's serving budget and host reserve must fit observed RAM.
+On native Linux, the serving budget and host reserve must fit observed RAM. On WSL2, the GPU carveout and guest RAM are checked separately.
 Accepting this hardware contract doesn't qualify a Windows/WSL deployment or establish successful model inference.
 
 For example, declare an H100 on an AMD64 host and a fixed serving budget:
@@ -347,8 +347,11 @@ The profile's memory architecture determines capacity accounting:
 
 | Memory architecture | Serving budget and observations |
 |---|---|
-| Unified (`dgx-spark`, `rtx-spark`) | CPU and GPU share system RAM; use host total and available memory and preserve the host reserve, `memory.hostReserveGiB`, of at least 28 GiB. Dedicated framebuffer counters can report `N/A`. |
+| Unified on native Linux (`dgx-spark`, `rtx-spark`) | CPU and GPU share system RAM; use host total and available memory and preserve the host reserve, `memory.hostReserveGiB`, of at least 28 GiB. Dedicated framebuffer counters can report `N/A`. |
+| RTX Spark on WSL2 | Admit the fixed serving budget against GPU total and free counters, which report the GPU-only carveout. Require at least the declared host reserve in guest total RAM and 20 GiB available at startup. GPU allocations within the carveout do not count against guest RAM. Missing GPU counters reject startup. |
 | Dedicated (the other current profiles) | Use GPU total and free counters for serving and measure host RAM separately, including on ARM64 Grace systems. Unsupported GPU counters reject the configuration; host RAM is never substituted. The host reserve is at least 6 GiB, and startup needs the reserve plus 20 GiB available: 26 GiB at the minimum, 52 GiB at the default of 32. |
+
+On RTX Spark WSL2, the serving image separately queries CUDA total memory using its installed PyTorch before launch. This total, including the shared GPU budget, determines vLLM's `--gpu-memory-utilization` fraction. It does not increase the admitted GPU budget beyond the carveout. Missing, inconsistent, or failed CUDA observations stop startup; host RAM and NVML totals are not substituted. NVIDIA documents these [distinct memory views](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/latest/uma/umacuda.html#memory-reporting). The host-memory watchdog remains active, and combined service capacity sums GPU budgets against the carveout without adding the host reserve again.
 
 The collectors preserve an explicit unsupported-counter result.
 They don't infer unified memory from `N/A` or from a GPU name.

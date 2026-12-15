@@ -67,8 +67,8 @@ fn rtx_spark_development_identity_keeps_platform_gpu_and_memory_guards() {
             "driver" => capacity.gpus[0].driver_major = 579,
             "two-gpus" => capacity.gpus.push(capacity.gpus[0].clone()),
             "no-gpu" => capacity.gpus.clear(),
-            "total" => capacity.total = 115 * GIB,
-            "available" => capacity.available = 107 * GIB,
+            "total" => capacity.total = 28 * GIB - 1,
+            "available" => capacity.available = 20 * GIB - 1,
             _ => unreachable!(),
         }
         assert!(
@@ -172,6 +172,93 @@ fn rtx_spark_shared_memory_capacity_follows_the_service_budget() {
         .check_compatibility(&capacity)
         .unwrap();
     assert!(service.check_capacity(&capacity, true, 0, 0).is_err());
+}
+
+fn wsl_memory_case() -> (Box<Service>, Capacity) {
+    let mut service = rtx_spark_service();
+    service.memory.gpu_memory_gib = 32;
+    service.memory.kv_cache_gib = 4;
+    let mut capacity = development_capacity();
+    capacity.total = 33_266_212_864;
+    capacity.available = 24 * GIB;
+    capacity.gpus[0].memory = Some(nemoclaw_runtime::hardware::GpuMemory {
+        total: 67_108_864_000,
+        free: 66_936_897_536,
+    });
+    (service, capacity)
+}
+
+#[test]
+fn rtx_wsl_budgets_the_gpu_carveout_separately_from_guest_ram() {
+    let (service, mut capacity) = wsl_memory_case();
+    service
+        .check_capacity(&capacity, true, 0, 0)
+        .expect("GPU-exclusive allocations must not consume the WSL CPU-memory budget");
+    capacity.cuda_total = Some(117_186_465_792);
+    let args = service
+        .arguments("/model", serving_memory(&service, &capacity).unwrap())
+        .unwrap();
+    let utilization = args
+        .windows(2)
+        .find(|pair| pair[0] == "--gpu-memory-utilization")
+        .unwrap();
+    assert_eq!(
+        utilization[1], "0.293",
+        "vLLM's denominator is CUDA total, not NVML or WSL RAM"
+    );
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--kv-cache-memory-bytes", &(4 * GIB).to_string()])
+    );
+}
+
+#[test]
+fn rtx_wsl_refuses_missing_or_insufficient_memory_and_preserves_refresh() {
+    let (service, capacity) = wsl_memory_case();
+    for mismatch in [
+        "gpu-total",
+        "gpu-free",
+        "gpu-missing",
+        "host-total",
+        "host-available",
+    ] {
+        let mut insufficient = capacity.clone();
+        match mismatch {
+            "gpu-total" => insufficient.gpus[0].memory.as_mut().unwrap().total = 32 * GIB - 1,
+            "gpu-free" => insufficient.gpus[0].memory.as_mut().unwrap().free = 32 * GIB - 1,
+            "gpu-missing" => insufficient.gpus[0].memory = None,
+            "host-total" => insufficient.total = 28 * GIB - 1,
+            "host-available" => insufficient.available = 20 * GIB - 1,
+            _ => unreachable!(),
+        }
+        assert!(
+            service.check_capacity(&insufficient, true, 0, 0).is_err(),
+            "{mismatch}"
+        );
+    }
+    let mut running = capacity.clone();
+    running.gpus[0].memory.as_mut().unwrap().free = 0;
+    running.available = 0;
+    service
+        .check_capacity(&running, false, 0, 0)
+        .expect("refresh must not count running allocations as new demand");
+    let mut boundary = capacity;
+    boundary.total = 28 * GIB;
+    boundary.available = 20 * GIB;
+    boundary.gpus[0].memory = Some(nemoclaw_runtime::hardware::GpuMemory {
+        total: 32 * GIB,
+        free: 32 * GIB,
+    });
+    service.check_capacity(&boundary, true, 0, 0).unwrap();
+}
+
+#[test]
+fn rtx_wsl_never_substitutes_host_or_nvml_memory_for_an_unobservable_cuda_total() {
+    let (service, mut capacity) = wsl_memory_case();
+    for total in [None, Some(0), Some(32 * GIB), Some(4096 * GIB + 1)] {
+        capacity.cuda_total = total;
+        assert!(serving_memory(&service, &capacity).is_err(), "{total:?}");
+    }
 }
 
 fn rtx_spark_input() -> Value {
