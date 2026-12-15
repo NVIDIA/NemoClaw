@@ -47,6 +47,12 @@ Use **Up/Down** to move, **Space** to toggle selections, and **Enter** to contin
 All presets start unchecked. Leaving them unchecked preserves the existing access.
 The Brave preset permits network access; it does not configure search or credentials.
 
+Large selections can currently fail during apply because NemoClaw stores the policy input in an OpenShell annotation with an 8,192-byte value limit.
+Selecting all seven presets exceeded that limit in testing; GitHub, npm, and PyPI together passed on both harnesses.
+The limit depends on the complete policy input, including supplied grants, rather than a fixed number of presets.
+Select fewer presets until [the provider snapshot storage fix](https://github.com/NVIDIA/NemoClaw/issues/15363) is delivered.
+If apply fails, it can retain deployment resources; follow [deployment recovery](../build-deploy/usage.md#updates-and-recovery) with the original state directory.
+
 Each selection writes two ordinary named grants: `<preset>` for the agent and `<preset>-tools` for the preset's command line tools.
 Both grants use the same endpoint restrictions.
 Review lists the grants in the **Network** row, and export retains them.
