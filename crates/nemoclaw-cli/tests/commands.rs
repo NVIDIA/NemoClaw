@@ -469,6 +469,49 @@ fn stdin_configuration_requires_environment_credentials_without_prompting() {
     assert!(!stderr.contains("Credential for"), "{stderr}");
 }
 
+/// Apply refuses the starter file's placeholder image before it asks for a
+/// credential, so nobody types a secret into a run that can't succeed.
+#[test]
+fn apply_refuses_the_placeholder_image_before_asking_for_credentials() {
+    use std::{io::Write, process::Stdio};
+
+    let directory = tempfile::tempdir().unwrap();
+    let document = directory.path().join("starter.yaml");
+    fs::write(
+        &document,
+        fs::read_to_string(write_credential_document(directory.path()))
+            .unwrap()
+            .replace(
+                &format!("@sha256:{}", "1".repeat(64)),
+                &format!("@sha256:{}", "0".repeat(64)),
+            ),
+    )
+    .unwrap();
+    let state = directory.path().join("state-must-not-exist");
+    let mut child = crate::nemoclaw()
+        .arg("apply")
+        .arg(&document)
+        .arg("--bundle")
+        .arg(directory.path().join("missing-bundle"))
+        .arg("--state-dir")
+        .arg(&state)
+        .env_remove("STORY_CREDENTIAL_KEY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"unused\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains("Credential for"), "{stderr}");
+    assert!(stderr.contains("placeholder digest"), "{stderr}");
+    assert!(stderr.contains("No runtime resources changed."), "{stderr}");
+    assert!(!state.exists());
+}
+
 /// Plan reads no inference credential, so it neither requires nor asks for
 /// one: without the variable, each form of plan gets as far as the bundle.
 #[test]

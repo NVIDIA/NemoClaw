@@ -148,6 +148,11 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         } => {
             let document = document(&file, &mut stdin, cancel).await?;
             *read = Some(document.clone());
+            // Apply refuses a placeholder image anyway, so refuse it before
+            // asking for a secret the run can't use.
+            if let Some(placeholders) = document.placeholder_images() {
+                return Err(nemoclaw_sdk::Error::Configuration(placeholders).into());
+            }
             let mut lines = tokio::io::BufReader::new(stdin).lines();
             deployment = credentials::attach(
                 deployment,
