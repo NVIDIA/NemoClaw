@@ -39,7 +39,7 @@ Choose the [CLI](../reference/cli.md) or [SDK](../reference/sdk.md) when one YAM
 ## Installing the Providers From a Bundle
 
 The NemoClaw providers ship in the CLI bundle, not in a provider registry.
-Their addresses, such as `nvidia.github.io/nemoclaw/openshell`, name a registry that isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)), so OpenTofu installs them from the bundle's `providers` directory using a filesystem mirror, and the CLI configuration in step 3 keeps OpenTofu from contacting `nvidia.github.io`.
+Their addresses, such as `nvidia.github.io/nemoclaw/openshell`, name a registry that isn't published, so OpenTofu installs them from the bundle's `providers` directory using a filesystem mirror, and the CLI configuration in step 3 keeps OpenTofu from contacting `nvidia.github.io`.
 Use the providers, agent images, and runtime images of one release, as [compatibility](../reference/compatibility.md#using-one-release-together) describes.
 
 Before you start, you need:

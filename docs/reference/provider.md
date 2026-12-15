@@ -90,7 +90,7 @@ The bundle pins these providers:
 None of them exposes ephemeral resources or provider functions.
 
 The NemoClaw providers' addresses are under `nvidia.github.io/nemoclaw`.
-The registry behind that address isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)): the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
+The registry behind that address isn't published: the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
 
 ### OpenShell Resources and Data Sources
 
@@ -1110,7 +1110,7 @@ The Docker and Helm providers have fixed release versions and checksum-pinned na
 
 ## Direct OpenTofu Usage
 
-The providers are not published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+The providers are not published.
 Refer to [compatibility](compatibility.md) for the supported examples, import, adoption, state backends, and what each release guarantees.
 [Using the Providers From Your Own OpenTofu Project](../build-deploy/opentofu-project.md) covers installation, state, pipelines, credentials, and what the CLI and SDK add.
 

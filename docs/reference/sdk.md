@@ -278,11 +278,11 @@ The public Rust API is exported from [the SDK crate](../../crates/nemoclaw-sdk/s
 The [deployment implementation](../../crates/nemoclaw-sdk/src/deployment/mod.rs) defines the lifecycle methods used in the preceding examples.
 Refer to [the provider guide](provider.md) for the bundled OpenTofu boundary and [CLI reference](cli.md) for terminal access.
 
-The SDK crate is not published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+The SDK crate is not published.
 Generate the API reference from the repository root with `cargo doc --locked -p nemoclaw-sdk --no-deps`.
 Open `target/doc/nemoclaw_sdk/index.html` locally.
 The preceding examples can be compiled as a local application without contacting live resources.
 Running the preview requires the declared services and credentials.
 Refer to [compatibility](compatibility.md) for what each release guarantees.
-A hosted API reference follows the documentation site ([#12644](https://github.com/NVIDIA/NemoClaw/issues/12644)).
+No hosted API reference is published.
 A live rehearsal of an application with a secret store is part of [qualification](https://github.com/NVIDIA/NemoClaw/issues/12641).
