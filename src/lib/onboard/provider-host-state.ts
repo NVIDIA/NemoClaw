@@ -11,6 +11,7 @@ import {
   OLLAMA_HOST_DOCKER_INTERNAL,
   OLLAMA_PORT,
   probeWindowsHostOllamaRouteProtection,
+  recordWindowsHostOllamaLoopbackObservation as defaultRecordWindowsHostOllamaLoopbackObservation,
   resetOllamaHostCache as defaultResetOllamaHostCache,
   setResolvedOllamaHost as defaultSetResolvedOllamaHost,
   type RunCaptureFn,
@@ -93,6 +94,7 @@ export interface DetectInferenceProviderHostStateDeps {
   detectLocalTcpListener: (port: number) => boolean | null;
   prepareDockerEnvironment?: Parameters<typeof createOllamaApiCapture>[2];
   probeWindowsHostOllamaRouteProtection: typeof probeWindowsHostOllamaRouteProtection;
+  recordWindowsHostOllamaLoopbackObservation?: typeof defaultRecordWindowsHostOllamaLoopbackObservation;
   resetOllamaHostCache: () => void;
   setResolvedOllamaHost: (host: string) => void;
 }
@@ -129,6 +131,9 @@ function buildDeps(
     prepareDockerEnvironment: overrides.prepareDockerEnvironment,
     probeWindowsHostOllamaRouteProtection:
       overrides.probeWindowsHostOllamaRouteProtection ?? probeWindowsHostOllamaRouteProtection,
+    recordWindowsHostOllamaLoopbackObservation:
+      overrides.recordWindowsHostOllamaLoopbackObservation ??
+      defaultRecordWindowsHostOllamaLoopbackObservation,
     resetOllamaHostCache: overrides.resetOllamaHostCache ?? defaultResetOllamaHostCache,
     setResolvedOllamaHost: overrides.setResolvedOllamaHost ?? defaultSetResolvedOllamaHost,
   };
@@ -194,6 +199,16 @@ export function detectInferenceProviderHostState(
     input.probeOllama === false
       ? { installed: false, installedPath: "", loopbackOnly: false }
       : deps.detectWindowsHostOllama();
+  const seededLoopbackObservation =
+    input.probeOllama !== false && winOllamaState.installed
+      ? winOllamaState.loopbackObservation
+      : undefined;
+  if (seededLoopbackObservation) {
+    (
+      deps.recordWindowsHostOllamaLoopbackObservation ??
+      defaultRecordWindowsHostOllamaLoopbackObservation
+    )(seededLoopbackObservation);
+  }
   let discoveredOllamaHost = input.probeOllama === false ? null : deps.findReachableOllamaHost();
   const vllmRunning = input.probeVllm === false ? false : probeVllmRunning(deps);
   const vllmProfile = deps.detectVllmProfile(input.gpu);
@@ -223,10 +238,12 @@ export function detectInferenceProviderHostState(
           runtime: containerRuntime ?? "unknown",
           wslDetection: { isWsl },
           env: input.env,
-          loopbackOnly: hasWindowsOllama ? winOllamaState.loopbackOnly : undefined,
-          ...(hasWindowsOllama && winOllamaState.loopbackObservation
-            ? { loopbackObservation: winOllamaState.loopbackObservation }
-            : {}),
+          // Never replay a pre-HTTP observation after discovery; when seeded above,
+          // revalidate against current continuity so a newer listener denial is honored.
+          loopbackOnly:
+            hasWindowsOllama && seededLoopbackObservation === undefined
+              ? winOllamaState.loopbackOnly
+              : undefined,
           prepareDockerEnvironment: deps.prepareDockerEnvironment,
         });
   const windowsOllamaReachable = windowsOllamaProtection.reachable;
@@ -316,7 +333,10 @@ export function detectInferenceProviderHostState(
     isWsl,
     hasWindowsOllama,
     winOllamaInstalledPath: winOllamaState.installedPath,
-    winOllamaLoopbackOnly: winOllamaState.loopbackOnly,
+    winOllamaLoopbackOnly:
+      seededLoopbackObservation !== undefined
+        ? windowsOllamaProtection.loopbackOnly
+        : winOllamaState.loopbackOnly,
     windowsOllamaReachable,
     windowsHostOllamaDockerRequirement,
     vllmRunning,

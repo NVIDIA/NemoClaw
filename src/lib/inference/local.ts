@@ -239,7 +239,6 @@ export interface WindowsHostOllamaRouteProtectionOptions {
   env?: NodeJS.ProcessEnv;
   dockerContextIsDefault?: typeof dockerContextIsDefaultFromBuild;
   loopbackOnly?: boolean;
-  loopbackObservation?: WindowsProcessTcpListenerObservation;
   runCaptureEx?: RunCaptureExFn;
   nowMs?: () => number;
   sleepMs?: (milliseconds: number) => void;
@@ -264,6 +263,13 @@ function sameWindowsPidSet(left: readonly number[] | null, right: readonly numbe
     left.length === right.length &&
     left.every((pid, index) => pid === right[index])
   );
+}
+
+/** Record a live Windows listener observation and update loopback PID continuity. */
+export function recordWindowsHostOllamaLoopbackObservation(
+  observation: WindowsProcessTcpListenerObservation,
+): boolean {
+  return evaluateWindowsHostOllamaLoopbackObservation(observation);
 }
 
 function evaluateWindowsHostOllamaLoopbackObservation(
@@ -340,9 +346,7 @@ function probeWindowsHostOllamaRouteProtectionImpl(
     };
   }
   let loopbackOnly: boolean;
-  if (options.loopbackObservation !== undefined) {
-    loopbackOnly = evaluateWindowsHostOllamaLoopbackObservation(options.loopbackObservation);
-  } else if (options.loopbackOnly !== undefined) {
+  if (options.loopbackOnly !== undefined) {
     if (options.loopbackOnly === false) {
       _verifiedWindowsOllamaLoopbackPids = null;
     }

@@ -947,6 +947,93 @@ describe("Windows-host Ollama transport", () => {
     }
   });
 
+  it("honors a newer non-loopback denial after a positive pre-HTTP observation and requires fresh loopback proof", () => {
+    const stateRoot = mkdtempSync(join(tmpdir(), "nemoclaw-ollama-newer-denial-"));
+    try {
+      resetOllamaHostCache();
+      // Probe 0 (pre-HTTP detectWindowsHostOllama): positive loopback for PID 7312
+      // Probe 1 (findReachableOllamaHost): newer non-loopback listener for PID 7312
+      // Probe 2+ (provider selection + model probe): omitted listener row (TIME_WAIT only) for PID 7312
+      const psListenerResponses = ["PIDS:7312\r\n127.0.0.1\r\n", "PIDS:7312\r\n0.0.0.0\r\n"];
+      let listenerProbeCalls = 0;
+      const capture = vi.fn<RunCaptureFn>((command) => {
+        const rendered = command.join(" ");
+        const psResponse = rendered.includes("Get-Command ollama.exe")
+          ? "C:\\Users\\tester\\AppData\\Local\\Programs\\Ollama\\ollama.exe"
+          : rendered.includes("Get-NetTCPConnection")
+            ? (psListenerResponses[listenerProbeCalls++] ?? "")
+            : "";
+        const interopResponses: Record<string, string> = {
+          "powershell.exe": psResponse,
+          "tasklist.exe": '"ollama.exe","7312","Services","0","36,060 K"\r\n',
+          "netstat.exe":
+            "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+        };
+        return command.includes("Host: rebinding.invalid")
+          ? "403"
+          : command.some((argument) => argument.includes("host.docker.internal:11434/api/tags"))
+            ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+            : (interopResponses[command[0]] ?? "");
+      });
+
+      const hostState = detectInferenceProviderHostState({
+        gpu: null,
+        experimental: false,
+        platform: "linux",
+        probeVllm: false,
+        deps: {
+          runCapture: capture,
+          isWsl: () => true,
+          hostCommandExists: (command) => command === "docker",
+          getContainerRuntime: () => "docker-desktop",
+          detectWindowsHostOllama: () =>
+            detectWindowsHostOllama({ isWsl: () => true, runCapture: capture }),
+          findReachableOllamaHost: () =>
+            findReachableOllamaHost(capture, { isWsl: true }, stateRoot, {
+              runtime: "docker-desktop",
+              prepareDockerEnvironment: isolatedDockerEnvironment,
+            }),
+          prepareDockerEnvironment: isolatedDockerEnvironment,
+        },
+      });
+
+      expect(hostState.ollamaHost).toBeNull();
+      expect(hostState.isWindowsHostOllama).toBe(false);
+      expect(hostState.winOllamaLoopbackOnly).toBe(false);
+
+      // Omitted listener rows with the same PID and HTTP 403 stay denied until fresh loopback proof.
+      const omittedProbe = probeWindowsHostOllamaRouteProtection(capture, {
+        runtime: "docker-desktop",
+        wslDetection: { isWsl: true },
+        prepareDockerEnvironment: isolatedDockerEnvironment,
+        sleepMs: () => {},
+      });
+      expect(omittedProbe).toEqual({
+        loopbackOnly: false,
+        reachable: true,
+        hostValidationEnabled: true,
+        protected: false,
+      });
+
+      // A fresh positive loopback observation restores route protection.
+      psListenerResponses[listenerProbeCalls] = "PIDS:7312\r\n127.0.0.1\r\n";
+      const freshPositive = probeWindowsHostOllamaRouteProtection(capture, {
+        runtime: "docker-desktop",
+        wslDetection: { isWsl: true },
+        prepareDockerEnvironment: isolatedDockerEnvironment,
+        sleepMs: () => {},
+      });
+      expect(freshPositive).toEqual({
+        loopbackOnly: true,
+        reachable: true,
+        hostValidationEnabled: true,
+        protected: true,
+      });
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  });
+
   it("reports the failing route-protection check when Windows-host model discovery is blocked", () => {
     setResolvedOllamaHost(OLLAMA_HOST_DOCKER_INTERNAL);
     const capture = vi.fn((command: readonly string[]) =>
