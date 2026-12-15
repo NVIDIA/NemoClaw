@@ -100,7 +100,8 @@ fn copy_state(state: &Path, project: &Path) -> Result<(), ProjectError> {
         .and_then(|mut file| file.write_all(&bytes))
     {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+        // Windows reports a directory in the way as access denied, not as existing.
+        Err(error) if error.kind() == ErrorKind::AlreadyExists || target.exists() => {
             Err(ProjectError::NotEmpty(project.into()))
         }
         Err(error) => Err(ProjectError::Io {
