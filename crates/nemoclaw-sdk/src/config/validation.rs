@@ -49,6 +49,14 @@ impl Errors {
 
 pub use nemoclaw_backend::{validate_endpoint, validate_endpoint_url};
 
+/// Whether `reference` has the all-zero digest that the onboarding starter
+/// file and the shipped examples use as a placeholder. It names no image.
+pub fn is_placeholder_image(reference: &str) -> bool {
+    reference
+        .rsplit_once("@sha256:")
+        .is_some_and(|(_, digest)| digest.len() == 64 && digest.bytes().all(|byte| byte == b'0'))
+}
+
 pub fn is_fabric_harness(harness: &str) -> bool {
     harness.parse::<super::HarnessKind>().is_ok()
 }
@@ -58,6 +66,31 @@ impl Document {
     /// path; [`Document::parse`] adds its position.
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.check().map_err(|error| self.locate(error, None))
+    }
+
+    /// The sandboxes whose image reference still has the all-zero digest that
+    /// the onboarding starter file and the shipped examples use as a
+    /// placeholder, in name order.
+    pub fn placeholder_image_sandboxes(&self) -> impl Iterator<Item = &str> {
+        self.sandboxes()
+            .filter(|sandbox| is_placeholder_image(&sandbox.definition.image.ref_))
+            .map(|sandbox| sandbox.name)
+    }
+
+    /// One diagnostic for each `image.ref` that still has the placeholder
+    /// digest, or `None`. The digest names no image, so apply can't pull it,
+    /// whatever the engine holds; the reference alone shows this, so plan and
+    /// apply report it without reading the engine. The document stays valid,
+    /// so the starter file and examples still serve as templates.
+    pub fn placeholder_images(&self) -> Option<ConfigError> {
+        let message = format!(
+            "still has the all-zero placeholder digest from the starter file or example, which names no image, so apply can't pull it; replace it with the image's reference from the Images table of the release notes for this CLI's release, or with the digest of an image you built; see {}",
+            crate::documentation_url("docs/build-deploy/build.md#building-agent-images")
+        );
+        let errors = self.placeholder_image_sandboxes().map(|name| {
+            ConfigError::at(format!("/spec/sandboxes/{name}/image/ref"), message.clone())
+        });
+        ConfigError::collect(errors).map(|error| self.locate(error, None))
     }
 
     /// Names where each of `error`'s diagnostics is, with its line and column

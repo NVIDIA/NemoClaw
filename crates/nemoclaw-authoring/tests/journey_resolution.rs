@@ -2179,9 +2179,13 @@ fn delegation_facts(capabilities: &Capabilities) -> DelegationFacts {
         discovery::ObservationStatus,
         inference_discovery::{AuthenticationStatus, CredentialObservation, EndpointObservation},
     };
-    let base =
-        PartialDocument::from_yaml(include_bytes!("../../../examples/onboarding/openclaw.yaml"))
-            .unwrap();
+    // Delegation refuses the starter file's placeholder digest, so the
+    // template names a stand-in image instead.
+    let template = include_str!("../../../examples/onboarding/openclaw.yaml").replace(
+        &format!("@sha256:{}", "0".repeat(64)),
+        &format!("@sha256:{}", "1".repeat(64)),
+    );
+    let base = PartialDocument::from_yaml(template.as_bytes()).unwrap();
     let mut state = JourneyDefinition::new("delegate", base)
         .ask([
             "/spec/sandboxes/assistant/harness/kind",
@@ -4461,7 +4465,7 @@ fn minimally_supplied_inline_envelope_materializes_through_one_resolver() {
         ),
         (
             "/spec/sandboxes/assistant/image/ref",
-            json!(format!("nc-fabric@sha256:{}", "0".repeat(64))),
+            json!(format!("nc-fabric@sha256:{}", "1".repeat(64))),
         ),
         ("/spec/sandboxes/assistant/agent/name", json!("primary")),
         (
