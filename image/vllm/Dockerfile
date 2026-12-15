@@ -21,7 +21,9 @@ COPY --from=sources --chmod=u=rwX,go=rX \
     /rust-notice-dimakudosh--difflib--f035fb8e656f27119e23eca9d5b996df14f3885e--LICENSE \
     /rust-notice-redox-os--seahash--74c02182146d1edd7c91a9e6eddefc7390682a70--LICENSE \
     /source/upstream-notices/
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# Cargo locks its package cache outside this mount, so steps that run at the
+# same time get separate caches instead of unpacking the same crates together.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
     set -eu; \
     tar -xzf /out/uv-source.tar.gz -C /source --strip-components=1; \
     mkdir .cargo; \
