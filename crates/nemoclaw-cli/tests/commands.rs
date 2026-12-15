@@ -305,7 +305,7 @@ fn exporting_hcl_without_a_deployment_refuses_and_writes_no_project() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("apply a configuration before handing it over"),
+        stderr.contains("apply a configuration before exporting it"),
         "{stderr}"
     );
     assert!(!project.exists(), "wrote a project");

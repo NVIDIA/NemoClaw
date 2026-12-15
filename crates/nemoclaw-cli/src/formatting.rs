@@ -218,7 +218,7 @@ fn handed_over(output: &std::path::Path, files: &[String], context: &RenderConte
     let directory = terminal_text(&output.display().to_string());
     let state = terminal_text(&context.state_dir.display().to_string());
     format!(
-        "Exported the deployment as an OpenTofu project in {directory}: wrote {}, and copied the deployment's OpenTofu state to terraform.tfstate.\nRun OpenTofu in {directory}; don't run apply or destroy against {state} any more, and delete it once OpenTofu plans no changes there. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n",
+        "Exported the deployment as an OpenTofu project in {directory}: wrote {}, and copied its OpenTofu state.\nDon't run apply or destroy against {state} any more; delete it once OpenTofu plans no changes in {directory}. {directory}/README.md covers providers, credentials, and teardown.\n",
         files.join(", ")
     )
 }

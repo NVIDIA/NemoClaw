@@ -193,7 +193,10 @@ async fn an_export_is_refused_while_a_creation_is_pending() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(refusal.contains("apply is unfinished"), "{refusal}");
+    assert!(
+        refusal.contains("an apply or destroy is unfinished"),
+        "{refusal}"
+    );
     assert!(!project.exists(), "wrote a project");
     assert_eq!(
         fs::read(state.join("terraform.tfstate")).unwrap(),

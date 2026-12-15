@@ -2,47 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-/// Why an operation that reads saved state refuses bindings that don't match
-/// the saved intent.
-pub(super) struct Refusals {
-    /// A replaced object's deposed predecessor is still bound.
-    pub unsettled: &'static str,
-    /// The state binds more or fewer resources than the intent declares.
-    pub incomplete: &'static str,
-    /// The state binds a resource the intent doesn't declare.
-    pub unestablished: &'static str,
-    /// A bound resource's typed settings differ from the intent's.
-    pub differs: &'static str,
-}
-
-pub(super) const EXPORT_REFUSALS: Refusals = Refusals {
-    unsettled: "replacement cleanup is unfinished; apply again before exporting",
-    incomplete: "export requires all declared resource bindings",
-    unestablished: "export requires established resource identity",
-    differs: "resource state differs from intent; no YAML exported",
-};
-
 /// Refuse `bindings` unless they bind exactly the resources in `targets`,
 /// settled, with the typed settings the targets declare.
 pub(super) fn bindings_match(
     targets: &[Target],
     bindings: &BTreeMap<String, StateBinding>,
-    refusals: &Refusals,
 ) -> Result<(), Error> {
     if bindings.values().any(|binding| !binding.deposed.is_empty()) {
-        return Err(Error::Conflict(refusals.unsettled));
+        return Err(Error::Conflict(
+            "replacement cleanup is unfinished; apply again before exporting",
+        ));
     }
     let targets: Vec<_> = targets
         .iter()
         .filter(|target| !target.address.starts_with("data."))
         .collect();
     if bindings.len() != targets.len() {
-        return Err(Error::Conflict(refusals.incomplete));
+        return Err(Error::Conflict(
+            "export requires all declared resource bindings",
+        ));
     }
     for target in &targets {
-        let binding = bindings
-            .get(&target.address)
-            .ok_or(Error::Conflict(refusals.unestablished))?;
+        let binding = bindings.get(&target.address).ok_or(Error::Conflict(
+            "export requires established resource identity",
+        ))?;
         if !plan::disposable(&target.address)
             && (target.values.contains_key("spec")
                 // Gateways, their storage, and Kubernetes resources are typed.
@@ -50,7 +33,9 @@ pub(super) fn bindings_match(
                 || crate::services::resource_behavior(&target.kind).retained_storage)
             && binding.differs(&target.values)
         {
-            return Err(Error::Conflict(refusals.differs));
+            return Err(Error::Conflict(
+                "resource state differs from intent; nothing exported",
+            ));
         }
     }
     Ok(())
@@ -96,7 +81,7 @@ impl Deployment {
             .await?;
         let schema_environment = crate::state::schema_environment(&stage.directory);
         let bindings = stage.bindings(&bundle.tofu(), cancel).await?;
-        bindings_match(&targets, &bindings, &EXPORT_REFUSALS)?;
+        bindings_match(&targets, &bindings)?;
         let targets: Vec<_> = targets
             .iter()
             .filter(|target| !target.address.starts_with("data."))

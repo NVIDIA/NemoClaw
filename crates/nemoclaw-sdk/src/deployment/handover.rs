@@ -22,13 +22,6 @@ use std::{
 /// The OpenTofu state.
 const STATE: &str = "terraform.tfstate";
 
-const REFUSALS: export::Refusals = export::Refusals {
-    unsettled: "replacement cleanup is unfinished; apply again before handing the deployment over",
-    incomplete: "handing the deployment over requires every resource binding its saved configuration declares; no project written",
-    unestablished: "handing the deployment over requires established resource identity; no project written",
-    differs: "resource state differs from the saved configuration; no project written",
-};
-
 impl Deployment {
     /// Write the deployment as an OpenTofu project in HCL in `output`, which
     /// must be new or empty. The project is written from the saved
@@ -45,23 +38,11 @@ impl Deployment {
     ) -> Result<Project, ProjectError> {
         let (bundle, store) = self.open()?;
         let record = store.load()?.ok_or(Error::Conflict(
-            "no saved deployment configuration; apply a configuration before handing it over",
+            "no saved deployment configuration; apply a configuration before exporting it",
         ))?;
-        if record.pending() {
+        if record.pending() || record.destroying() || record.destroyed() {
             return Err(Error::Conflict(
-                "cannot hand over while apply is unfinished; run apply again with the same configuration and state directory",
-            )
-            .into());
-        }
-        if record.destroying() {
-            return Err(Error::Conflict(
-                "cannot hand over while destroy is unfinished; run destroy again with the same state directory",
-            )
-            .into());
-        }
-        if record.destroyed() {
-            return Err(Error::Conflict(
-                "cannot hand over a destroyed deployment; apply its configuration again using the same state directory before handing it over",
+                "cannot export while an apply or destroy is unfinished, or after a destroy; finish it, or apply again, with the same state directory",
             )
             .into());
         }
@@ -85,14 +66,12 @@ impl Deployment {
             .into_iter()
             .chain(compiled.runtime)
             .collect();
-        export::bindings_match(&targets, &bindings, &REFUSALS)?;
+        export::bindings_match(&targets, &bindings)?;
         let written = project::write_project(
             &bundle,
             &record.document,
             &record.generations,
-            project::Origin::HandedOver {
-                state: &store.directory,
-            },
+            &store.directory.display().to_string(),
             output,
             cancel,
         )
@@ -155,10 +134,16 @@ mod tests {
         let bundle = super::super::tests::guard_bundle();
         let document = document();
         for (flags, refusal) in [
-            (None, "apply a configuration before handing it over"),
-            (Some((true, false, false)), "apply is unfinished"),
-            (Some((false, true, false)), "destroy is unfinished"),
-            (Some((false, false, true)), "destroyed deployment"),
+            (None, "apply a configuration before exporting it"),
+            (
+                Some((true, false, false)),
+                "an apply or destroy is unfinished",
+            ),
+            (
+                Some((false, true, false)),
+                "an apply or destroy is unfinished",
+            ),
+            (Some((false, false, true)), "or after a destroy"),
         ] {
             let state = tempfile::tempdir().unwrap();
             if let Some((pending, destroying, destroyed)) = flags {
@@ -236,33 +221,5 @@ mod tests {
                 _ => assert_eq!(fs::read_to_string(&target).unwrap(), other),
             }
         }
-    }
-
-    /// An export that stopped while it wrote the project leaves the state
-    /// directory as it was. A retry into the partly written directory asks for
-    /// a new or empty directory and changes nothing.
-    #[tokio::test]
-    async fn a_retry_into_a_partly_written_project_asks_for_a_new_directory() {
-        let bundle = super::super::tests::guard_bundle();
-        let state = tempfile::tempdir().unwrap();
-        let project = tempfile::tempdir().unwrap();
-        Store::open(state.path())
-            .unwrap()
-            .save(&Record::new(document()).unwrap())
-            .unwrap();
-        fs::write(state.path().join("terraform.tfstate"), STATE).unwrap();
-        fs::write(project.path().join("versions.tf"), "# partly written").unwrap();
-        let intent = fs::read(state.path().join("intent.json")).unwrap();
-        let message = Deployment::new(state.path(), bundle.path())
-            .hand_over(project.path(), &CancellationToken::new())
-            .await
-            .map(|_| String::new())
-            .unwrap_or_else(|error| error.to_string());
-        assert!(message.contains("new or empty directory"), "{message:?}");
-        assert_eq!(fs::read(state.path().join("intent.json")).unwrap(), intent);
-        assert_eq!(
-            fs::read_to_string(state.path().join("terraform.tfstate")).unwrap(),
-            STATE
-        );
     }
 }

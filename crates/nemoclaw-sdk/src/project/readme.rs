@@ -9,20 +9,11 @@ use crate::config::Document;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// What wrote a project, for its README's first sentence.
-#[derive(Clone, Copy)]
-pub(crate) enum Origin<'a> {
-    /// `nemoclaw export FILE --format hcl`, from the document's file as the
-    /// command named it.
-    Compiled { source: &'a str },
-    /// `nemoclaw export --format hcl`, from the deployment in a state
-    /// directory, whose OpenTofu state was copied into the project.
-    HandedOver { state: &'a std::path::Path },
-}
-
 /// What the README describes besides the document.
 pub(crate) struct About<'a> {
-    pub origin: Origin<'a>,
+    /// What the project was written from, for the README's first sentence: the
+    /// document's file, or the deployment's state directory.
+    pub source: &'a str,
     pub version: &'a str,
     pub opentofu: &'a str,
     pub bundle: &'a std::path::Path,
@@ -63,17 +54,10 @@ pub(crate) fn readme(
     about: &About<'_>,
 ) -> String {
     let mut text = format!("# {}\n\n", document.metadata.name);
-    text.push_str(&match about.origin {
-        Origin::Compiled { source } => format!(
-            "`nemoclaw export --format hcl` wrote this OpenTofu project from `{source}` with NemoClaw {}.\n",
-            about.version
-        ),
-        Origin::HandedOver { state } => format!(
-            "`nemoclaw export --format hcl` wrote this OpenTofu project from the deployment in `{}` with NemoClaw {}, and copied the deployment's OpenTofu state to `terraform.tfstate`.\n",
-            state.display(),
-            about.version
-        ),
-    });
+    text.push_str(&format!(
+        "`nemoclaw export --format hcl` wrote this OpenTofu project from `{}` with NemoClaw {}.\n",
+        about.source, about.version
+    ));
     text.push_str(&format!(
         "The project is yours: the NemoClaw CLI never reads, regenerates, or merges it, and later NemoClaw releases don't change it.\n\
          The [guide]({}) explains what the CLI does that plain OpenTofu doesn't.\n",
@@ -256,9 +240,7 @@ mod tests {
             let graph = crate::compile::compile(&document, &generations, "0.1.0").unwrap();
             let kept = super::super::retained(&document, &generations, "0.1.0", &graph).unwrap();
             let about = About {
-                origin: Origin::Compiled {
-                    source: "deployment.yaml",
-                },
+                source: "deployment.yaml",
                 version: "0.1.0",
                 opentofu: "1.0.0",
                 bundle: std::path::Path::new("/bundle"),

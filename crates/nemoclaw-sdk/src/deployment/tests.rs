@@ -1608,7 +1608,7 @@ fn replacement_cleanup_reports_opentofu_objects_within_deployment_scope() {
             .len(),
         1
     );
-    assert!(export::bindings_match(&[], &bindings, &export::EXPORT_REFUSALS).is_err());
+    assert!(export::bindings_match(&[], &bindings).is_err());
     let mut refreshed = old.clone();
     refreshed["deposed"] = json!("refreshed-key");
     refreshed["change"]["before"]["id"] = json!("refreshed-old-object");
