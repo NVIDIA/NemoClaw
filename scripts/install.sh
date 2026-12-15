@@ -3388,6 +3388,10 @@ fix_npm_permissions() {
   (umask g-w,o-w && mkdir -p "$HOME/.npm-global") \
     || error "Could not create the user-local npm directory $HOME/.npm-global."
   assert_user_local_npm_prefix_safe "$HOME/.npm-global"
+  # Mark a ~/.npmrc that npm creates here so that uninstall can remove it.
+  if [[ ! -e "$HOME/.npmrc" ]]; then
+    (umask 077 && mkdir -p "$HOME/.nemoclaw" && : >"$HOME/.nemoclaw/installer_npmrc")
+  fi
   npm config set prefix "$HOME/.npm-global"
   # Keep source .npmrc files and inherited prefix overrides from selecting
   # the rejected toolchain again in later installer subprocesses.

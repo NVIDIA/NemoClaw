@@ -38,6 +38,9 @@ export interface UninstallPaths {
   huggingFaceModelCacheDir: string;
   managedSwapMarkerPath: string;
   nemoclawConfigDir: string;
+  /** Marks a `~/.npmrc` that the installer created to set the user-local npm prefix. */
+  installerNpmrcMarkerPath: string;
+  npmrcPath: string;
   nemoclawShimPath: string;
   /** Sibling CLI shims in the same user-local bin directory. */
   siblingCliShimPaths: Array<{ binName: string; path: string }>;
@@ -71,6 +74,8 @@ export function defaultUninstallPaths(options: UninstallPathOptions): UninstallP
     huggingFaceModelCacheDir: path.join(options.home, ".cache", "huggingface"),
     managedSwapMarkerPath: path.join(options.home, ".nemoclaw", "managed_swap"),
     nemoclawConfigDir: path.join(options.home, ".config", "nemoclaw"),
+    installerNpmrcMarkerPath: path.join(options.home, ".nemoclaw", "installer_npmrc"),
+    npmrcPath: path.join(options.home, ".npmrc"),
     nemoclawShimPath: path.join(options.home, ".local", "bin", "nemoclaw"),
     siblingCliShimPaths: SIBLING_CLI_BINARIES.map((binName) => ({
       binName,

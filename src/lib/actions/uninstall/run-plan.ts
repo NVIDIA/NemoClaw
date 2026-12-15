@@ -2249,6 +2249,30 @@ async function removePortableOpenShellResources(
   return true;
 }
 
+// The block `fix_npm_permissions` in scripts/install.sh appends to a shell profile.
+const INSTALLER_NPM_PATH_BLOCK =
+  /\n# Added by NemoClaw installer\nexport PATH="\$HOME\/\.npm-global\/bin:\$PATH"\n/g;
+
+/**
+ * Remove the `~/.npmrc` the installer created for the user-local npm prefix.
+ * The marker proves the file did not exist before; an edited file is kept.
+ */
+function removeInstallerNpmrc(paths: UninstallPaths, runtime: UninstallRuntime): void {
+  if (!runtime.existsSync(paths.installerNpmrcMarkerPath)) return;
+  try {
+    const prefix = path.join(path.dirname(paths.npmrcPath), ".npm-global");
+    if (fs.readFileSync(paths.npmrcPath, "utf-8").trim() === `prefix=${prefix}`) {
+      runtime.rmSync(paths.npmrcPath, { force: true });
+      runtime.log(`Removed installer-created ${paths.npmrcPath}`);
+    } else {
+      runtime.warn(`Leaving ${paths.npmrcPath} in place because it has been edited.`);
+    }
+  } catch {
+    // The file is already gone.
+  }
+  runtime.rmSync(paths.installerNpmrcMarkerPath, { force: true });
+}
+
 function removeAliases(paths: UninstallPaths, runtime: UninstallRuntime): void {
   for (const profile of paths.shellProfilePaths) {
     if (!runtime.existsSync(profile)) continue;
@@ -2256,7 +2280,8 @@ function removeAliases(paths: UninstallPaths, runtime: UninstallRuntime): void {
       const original = fs.readFileSync(profile, "utf-8");
       const updated = original
         .replace(/^# NemoClaw PATH setup\n[\s\S]*?^# end NemoClaw PATH setup\n?/gm, "")
-        .replace(/^# NemoClaw CLI alias\n.*\n?/gm, "");
+        .replace(/^# NemoClaw CLI alias\n.*\n?/gm, "")
+        .replace(INSTALLER_NPM_PATH_BLOCK, "");
       if (updated !== original) {
         fs.writeFileSync(profile, updated);
         runtime.log(`Removed ${runtimeBranding(runtime).display} PATH entries from ${profile}`);
@@ -2398,6 +2423,7 @@ function removeNemoclawCli(paths: UninstallPaths, runtime: UninstallRuntime): vo
   removeManagedCliShims(paths, runtime);
   removeNvmLeftovers(paths, runtime);
   removeAliases(paths, runtime);
+  removeInstallerNpmrc(paths, runtime);
 }
 
 /**
