@@ -68,6 +68,9 @@ pub enum ObservationError {
     /// The kubeconfig has no context with the configured name. Holds only
     /// that name, never the kubeconfig's contents.
     MissingContext(Box<str>),
+    /// No connection to the engine at this validated endpoint, which holds no
+    /// password, query, or options.
+    EngineUnavailable(Box<str>),
     /// A fixed, non-secret diagnostic from an owning backend.
     Backend(&'static str),
     Rejected {
@@ -150,6 +153,10 @@ impl fmt::Display for ObservationError {
             Self::MissingContext(context) => {
                 write!(f, "the kubeconfig has no context named {context}")
             }
+            Self::EngineUnavailable(endpoint) => write!(
+                f,
+                "cannot connect to engine {endpoint}; start its Docker or Podman daemon, such as Docker Desktop, and retry"
+            ),
         }
     }
 }

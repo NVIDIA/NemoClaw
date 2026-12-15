@@ -30,7 +30,7 @@ impl<'a> BackendRegistry<'a> {
                 installers::ollama::STORAGE_KIND
             };
             let engine = crate::managed::runtime_engine(self.connections, kind, row)
-                .map_err(|_| ObservationError::Backend("engine connection unavailable"))?;
+                .map_err(|_| unavailable(crate::managed::connection_endpoint(kind, row).ok()))?;
             return Ok(Some(Box::new(crate::managed::ManagedBackend::storage(
                 engine,
                 storage_kind,
@@ -38,7 +38,7 @@ impl<'a> BackendRegistry<'a> {
         }
         if crate::managed::ManagedBackend::supports(kind) {
             let engine = crate::managed::runtime_engine(self.connections, kind, row)
-                .map_err(|_| ObservationError::Backend("engine connection unavailable"))?;
+                .map_err(|_| unavailable(crate::managed::connection_endpoint(kind, row).ok()))?;
             return Ok(Some(Box::new(crate::managed::ManagedBackend::new(engine))));
         }
         if crate::kubernetes::KubernetesBackend::supports(kind) {
@@ -52,11 +52,23 @@ impl<'a> BackendRegistry<'a> {
             let engine = self
                 .connections
                 .resolve(endpoint)
-                .map_err(|_| ObservationError::Backend("engine connection unavailable"))?;
+                .map_err(|_| unavailable(Some(endpoint.as_str())))?;
             return Ok(Some(Box::new(installers::ollama::ProxyBackend::new(
                 engine,
             ))));
         }
         Ok(None)
+    }
+}
+
+/// Name the engine a backend couldn't connect to, so the reader knows which
+/// daemon to start. Only a validated endpoint, which holds no password, query,
+/// or options, appears in the diagnostic; any other keeps the fixed message.
+fn unavailable(endpoint: Option<impl AsRef<str>>) -> ObservationError {
+    match endpoint
+        .filter(|endpoint| nemoclaw_docker::validate_engine_endpoint(endpoint.as_ref()).is_ok())
+    {
+        Some(endpoint) => ObservationError::EngineUnavailable(endpoint.as_ref().into()),
+        None => ObservationError::Backend("engine connection unavailable"),
     }
 }

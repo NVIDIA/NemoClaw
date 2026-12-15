@@ -286,3 +286,31 @@ async fn planning_rejects_incompatible_and_unreadable_images_even_when_pulling_i
         }
     }
 }
+
+#[test]
+fn an_engine_without_its_socket_names_the_endpoint_and_how_to_start_it() {
+    // A stopped Docker Desktop leaves no socket behind its documented path.
+    let endpoint = format!(
+        "unix://{}/nemoclaw-missing-engine-{}.sock",
+        std::env::temp_dir()
+            .display()
+            .to_string()
+            .trim_end_matches('/'),
+        std::process::id()
+    );
+    let input = include_str!("../../../../examples/platforms/docker/gateway-only.yaml")
+        .replace("docker: {}", &format!("docker: {{engine: \"{endpoint}\"}}"));
+    let document = Document::parse(input.as_bytes()).unwrap();
+    let generations = [("managed_gateway".into(), "a".repeat(32))].into();
+    let targets = compile::runtime_targets(&document, &generations).unwrap();
+    let connections = Connections::default();
+    for kind in [super::GATEWAY_STORAGE_KIND, super::GATEWAY_KIND] {
+        let target = targets.iter().find(|target| target.kind == kind).unwrap();
+        let Err(error) = BackendRegistry::new(&connections).resolve(kind, &target.values) else {
+            panic!("{kind} resolved an engine without a socket");
+        };
+        let message = error.to_string();
+        assert!(message.contains(&endpoint), "{kind}: {message}");
+        assert!(message.contains("Docker Desktop"), "{kind}: {message}");
+    }
+}
