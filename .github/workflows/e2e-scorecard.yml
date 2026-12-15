@@ -71,7 +71,7 @@ jobs:
           # Read the run's jobs, trying again after a GitHub 5xx answer or a failure to reach GitHub,
           # which can pass later; other errors, such as 404, won't. gh reports "gh: MESSAGE (HTTP NNN)"
           # when GitHub answers with an error and 'Get "URL": CAUSE' when it can't reach GitHub; the
-          # card names MESSAGE or CAUSE and the number of tries.
+          # card names MESSAGE or CAUSE.
           jobs_error=''
           error_file=$(mktemp)
           for tries in 1 2 3; do
@@ -93,14 +93,14 @@ jobs:
           done
           rm -f "$error_file"
           if [[ $jobs == null ]]; then
-            echo "::warning::Job results unavailable after $tries of 3 tries (GitHub API: ${jobs_error:-no error message}). Sending the workflow conclusion."
+            echo "::warning::Job results unavailable (GitHub API: ${jobs_error:-no error message}). Sending the workflow conclusion."
           fi
           # The top-level text carries the outcome, so notifications show it. Slack draws the
           # colored bar beside the attachment that holds the details.
           payload=$(jq -e --arg url "$run_url" --arg actions "$actions_url" --arg mode "$RUN_MODE" --arg branch "$RUN_BRANCH" \
               --arg attempt "$RUN_ATTEMPT" --arg actor "$RUN_ACTOR" --arg selected "$SELECTED_SUITE" \
               --arg number "$RUN_NUMBER" --arg sha "$HEAD_SHA" --arg message "$HEAD_MESSAGE" \
-              --arg reason "$jobs_error" --arg tries "$tries" \
+              --arg reason "$jobs_error" \
               --arg started "$RUN_STARTED_AT" --arg updated "$RUN_UPDATED_AT" --arg conclusion "$RUN_CONCLUSION" '
             def e2e:
               .name | (
@@ -194,9 +194,7 @@ jobs:
              elif $status == "Run cancelled" and $counts != "" then "E2E: \($counts)"
              else $counts end) as $summary |
             ([(if ($have_jobs | not) then
-                 (([(if $reason != "" then "GitHub API: \($reason | slack_label)" else empty end),
-                    (if $tries != "1" then "after \($tries) tries" else empty end)] | join(", ")) as $why |
-                  "Job results unavailable\(if $why != "" then " (\($why))" else "" end).")
+                 "Job results unavailable\(if $reason != "" then " (GitHub API: \($reason | slack_label))" else "" end)."
                elif ($tests | length) == $skipped and $status != "No E2E jobs ran" then "No E2E jobs ran." else empty end),
               (if ($have_jobs | not) or ($conclusion == "cancelled" and $status != "Run cancelled") or
                   ($conclusion | IN("success", "failure", "cancelled") | not) then "CI / Bundle: \($conclusion)." else empty end)]
