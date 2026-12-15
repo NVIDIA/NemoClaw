@@ -273,18 +273,8 @@ pub(super) fn check_express(
     host: Host,
 ) -> Result<(), Box<dyn std::error::Error>> {
     wizard.express_checked = true;
-    let engine = wizard
-        .local_engine_candidates
-        .iter()
-        .find(|candidate| {
-            candidate.compute_driver == nemoclaw_sdk::config::ComputeDriver::Docker
-                && candidate.engine.starts_with("unix://")
-                && wizard.observations().get(*candidate).is_some_and(|engine| {
-                    engine.status == nemoclaw_sdk::discovery::ObservationStatus::Available
-                })
-        })
-        .map(|candidate| candidate.engine.clone());
-    match express::assess(&host, engine.as_deref()) {
+    let engine = local_docker_engine(wizard);
+    match express::assess(&host, engine.as_deref().map_err(Clone::clone)) {
         Some(Offer::Available(offer)) => {
             let state = crate::express_journey(&offer.template, &wizard.capabilities)?;
             wizard.offer_express(offer, state);
@@ -308,6 +298,43 @@ pub(super) fn check_express(
         None => {}
     }
     Ok(())
+}
+
+/// The first local Docker engine on a Unix socket that answered, or why none
+/// did: the first such engine's read failure, which names a refused socket.
+fn local_docker_engine(wizard: &JourneyWizard) -> Result<String, String> {
+    use nemoclaw_sdk::discovery::ObservationStatus;
+    let local: Vec<_> = wizard
+        .local_engine_candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.compute_driver == nemoclaw_sdk::config::ComputeDriver::Docker
+                && candidate.engine.starts_with("unix://")
+        })
+        .collect();
+    if let Some(answered) = local.iter().find(|candidate| {
+        wizard
+            .observations()
+            .get(**candidate)
+            .is_some_and(|engine| engine.status == ObservationStatus::Available)
+    }) {
+        return Ok(answered.engine.clone());
+    }
+    let refused = local.iter().find_map(|candidate| {
+        let reason = wizard.observations().get(*candidate)?.reason.as_deref()?;
+        let mut message = format!(
+            "The Docker engine at {} didn't answer: {}.",
+            candidate.engine,
+            reason.trim_end_matches('.')
+        );
+        if reason.contains("permission denied") {
+            message.push_str(" Add your user to the docker group, then log in again.");
+        }
+        Some(message)
+    });
+    Err(refused.unwrap_or_else(|| {
+        "No local Docker engine answered. Start Docker, then run onboarding again.".into()
+    }))
 }
 
 /// This machine's candidate engines, until each has been asked about once.

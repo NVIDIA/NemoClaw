@@ -3932,3 +3932,34 @@ fn express_waits_for_this_machines_engines_and_is_not_read_when_off() {
     wizard.started = false;
     assert!(!express_pending(&wizard, crate::ExpressMode::Off));
 }
+
+#[test]
+fn express_on_a_docker_engine_that_refused_the_user_names_the_refusal() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: "unix:///var/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    wizard.remember(DiscoveryObservations::new().with(
+        DiscoveryQuery::Engine(candidate),
+        DiscoveryObservation::Engine(EngineObservation {
+            reason: Some(
+                "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock"
+                    .into(),
+            ),
+            ..engine_observation(ObservationStatus::Unknown)
+        }),
+    ));
+    check_express(&mut wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(
+        text.contains(
+            "The Docker engine at unix:///var/run/docker.sock didn't answer: permission denied"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("docker group"), "{text}");
+}

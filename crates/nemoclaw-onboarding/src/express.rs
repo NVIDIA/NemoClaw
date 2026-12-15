@@ -109,20 +109,19 @@ pub(crate) enum Offer {
     Unavailable { platform: Platform, reason: String },
 }
 
-/// Express for `host` with `engine`, the local Docker engine that answered,
-/// or why this DGX Spark or DGX Station doesn't qualify. `None` on any other
-/// machine, including one whose firmware names conflicting products.
-pub(crate) fn assess(host: &Host, engine: Option<&str>) -> Option<Offer> {
+/// Express for `host` with `engine`, the local Docker engine that answered or
+/// why none did, or why this DGX Spark or DGX Station doesn't qualify. `None`
+/// on any other machine, including one whose firmware names conflicting products.
+pub(crate) fn assess(host: &Host, engine: Result<&str, String>) -> Option<Offer> {
     let platform = match host.firmware {
         FirmwareIdentity::DgxSpark => Platform::DgxSpark,
         FirmwareIdentity::DgxStation => Platform::DgxStation,
         _ => return None,
     };
     let unavailable = |reason: String| Offer::Unavailable { platform, reason };
-    let Some(engine) = engine else {
-        return Some(unavailable(
-            "No local Docker engine answered. Start Docker, then run onboarding again.".into(),
-        ));
+    let engine = match engine {
+        Ok(engine) => engine,
+        Err(reason) => return Some(unavailable(reason)),
     };
     let capacity = match &host.capacity {
         Ok(capacity) => capacity,
@@ -307,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_dgx_spark_gets_its_live_case_bound_to_this_engine_with_images_left_to_discovery() {
-        let express = available(assess(&spark(), Some(ENGINE)));
+        let express = available(assess(&spark(), Ok(ENGINE)));
         assert_eq!(express.platform, Platform::DgxSpark);
         assert_eq!(express.gpu, "NVIDIA GB10");
         let template = &express.template;
@@ -343,7 +342,7 @@ mod tests {
     #[test]
     fn a_station_with_a_display_gpu_selects_its_gb300_for_the_model_service() {
         let display = gpu(0, "NVIDIA RTX PRO 2000 Blackwell", 120, Some(16 * GIB));
-        let express = available(assess(&station(vec![display, gb300(1)]), Some(ENGINE)));
+        let express = available(assess(&station(vec![display, gb300(1)]), Ok(ENGINE)));
         assert_eq!(express.platform, Platform::DgxStation);
         assert_eq!(
             express
@@ -351,7 +350,7 @@ mod tests {
                 .pointer("/spec/services/super/container/gpuDevices"),
             Some(&json!([gb300(1).uuid]))
         );
-        let alone = available(assess(&station(vec![gb300(0)]), Some(ENGINE)));
+        let alone = available(assess(&station(vec![gb300(0)]), Ok(ENGINE)));
         assert_eq!(
             alone
                 .template
@@ -367,7 +366,7 @@ mod tests {
             128 * GIB,
             vec![gpu(0, "NVIDIA JMJWOA-Generic-GPU", 121, None)],
         );
-        available(assess(&placeholder, Some(ENGINE)));
+        available(assess(&placeholder, Ok(ENGINE)));
     }
 
     #[test]
@@ -377,23 +376,27 @@ mod tests {
             64 * GIB,
             vec![gpu(0, "NVIDIA GB10", 121, None)],
         );
-        assert!(reason(assess(&small, Some(ENGINE))).contains("host total memory"));
-        assert!(reason(assess(&spark(), None)).contains("No local Docker engine"));
-        assert!(reason(assess(&station(vec![]), Some(ENGINE))).contains("No GB300 GPU"));
+        assert!(reason(assess(&small, Ok(ENGINE))).contains("host total memory"));
         assert!(
-            reason(assess(&station(vec![gb300(0), gb300(1)]), Some(ENGINE)))
+            reason(assess(
+                &spark(),
+                Err("No local Docker engine answered.".into())
+            ))
+            .contains("No local Docker engine")
+        );
+        assert!(reason(assess(&station(vec![]), Ok(ENGINE))).contains("No GB300 GPU"));
+        assert!(
+            reason(assess(&station(vec![gb300(0), gb300(1)]), Ok(ENGINE)))
                 .contains("More than one GB300")
         );
         let unread = Host {
             firmware: FirmwareIdentity::DgxStation,
             capacity: Err("nvidia-smi was not found".into()),
         };
-        assert!(reason(assess(&unread, Some(ENGINE))).contains("nvidia-smi was not found"));
+        assert!(reason(assess(&unread, Ok(ENGINE))).contains("nvidia-smi was not found"));
         let mut old_driver = gb300(0);
         old_driver.driver_major = 570;
-        assert!(
-            reason(assess(&station(vec![old_driver]), Some(ENGINE))).contains("minDriverMajor")
-        );
+        assert!(reason(assess(&station(vec![old_driver]), Ok(ENGINE))).contains("minDriverMajor"));
     }
 
     #[test]
@@ -406,7 +409,7 @@ mod tests {
         ] {
             let mut machine = spark();
             machine.firmware = firmware;
-            assert_eq!(assess(&machine, Some(ENGINE)), None, "{firmware:?}");
+            assert_eq!(assess(&machine, Ok(ENGINE)), None, "{firmware:?}");
         }
     }
 }
