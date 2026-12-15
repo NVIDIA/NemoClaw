@@ -282,7 +282,9 @@ COPY --from=sources --chmod=0644 /colored-source.crate /option-ext-source.crate 
 
 FROM runtime-base AS interactive
 COPY --from=node /node/ /
-RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep && rm -rf /var/lib/apt/lists/*
+# Pi uses rg and fdfind for search and can't download them in an isolated sandbox.
+RUN apt-get update && apt-get install -y --no-install-recommends curl fd-find gh git ripgrep \
+    && rm -rf /var/lib/apt/lists/*
 
 FROM base AS openclaw-sources
 ARG SOURCE_DATE_EPOCH=1789516800
@@ -406,9 +408,8 @@ RUN mkdir -p /opt/pi/adapters/typescript \
     # adapter package, which packing drops; keep it beside the packed adapter.
     && cp -a /opt/fabric-source/adapters/typescript/pi/node_modules /opt/pi/adapters/typescript/pi/
 
-FROM runtime-base AS pi
+FROM interactive AS pi
 COPY --from=sources --chmod=u=rwX,go=rX /pi-LICENSE /opt/nemoclaw/source/pi/
-COPY --from=node /node/ /
 COPY --from=pi-build /opt/pi /opt/fabric-source
 # Fabric discovery skips symlinked directories, so link only the descriptor.
 # Its runner script resolves beside the real file under /opt/fabric-source.
@@ -440,7 +441,7 @@ RUN mkdir -p /opt/opencode/adapters/typescript \
         && rm /opt/opencode/$package/*.tgz || exit 1; \
     done
 
-# Fabric's OpenCode adapter runs on Bun, so this image carries Bun instead of Node.js.
+# Fabric's OpenCode adapter runs on Bun alongside the interactive stage's Node.js.
 # Bun's WebKit fork disables GitHub source archives. Assemble the JSC build tree
 # from the Git commit pinned by the verified Bun sources, including its CMake tests.
 FROM ${PYTHON_IMAGE} AS bun-relink-sources
@@ -499,7 +500,7 @@ RUN set -eu; \
         -I 'gzip -n' -cf /out/webkit.tar.gz .; \
     printf '%s\n' "$revision" > /out/WEBKIT_REVISION
 
-FROM runtime-base AS opencode
+FROM interactive AS opencode
 COPY --from=bun-relink-sources --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/bun/
 COPY image/fabric/BUN-SOURCES.md /opt/nemoclaw/source/bun/README.md
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
