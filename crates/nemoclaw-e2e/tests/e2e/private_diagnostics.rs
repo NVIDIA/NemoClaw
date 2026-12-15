@@ -13,9 +13,28 @@ where
     F: FnMut(Vec<String>) -> Fut,
     Fut: Future<Output = io::Result<Vec<u8>>>,
 {
-    let invalid = || io::Error::other("private diagnostic binding is unconfirmed");
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "private diagnostic binding is unconfirmed",
+        )
+    };
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(directory)?;
+    if std::fs::symlink_metadata(directory)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(invalid());
+    }
     let mut ids = std::collections::BTreeSet::new();
-    for filter in filters {
+    for (index, filter) in filters.iter().enumerate() {
         let bytes = execute(
             [
                 "container",
@@ -30,6 +49,10 @@ where
             .into(),
         )
         .await?;
+        write_private(
+            &directory.join(format!("inventory-{index}.log")),
+            &bytes[..bytes.len().min(2048)],
+        )?;
         for id in std::str::from_utf8(&bytes).map_err(|_| invalid())?.lines() {
             if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(invalid());
@@ -38,20 +61,6 @@ where
         }
     }
     if ids.len() > 4 {
-        return Err(invalid());
-    }
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(directory)?;
-    if std::fs::symlink_metadata(directory)?
-        .file_type()
-        .is_symlink()
-    {
         return Err(invalid());
     }
     for id in ids {
@@ -85,19 +94,21 @@ where
                 .unwrap_or_default();
             contents.extend_from_slice(&output[output.len().saturating_sub(1700)..]);
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        use std::io::Write;
-        options
-            .open(directory.join(format!("container-{id}.log")))?
-            .write_all(&contents)?;
+        write_private(&directory.join(format!("container-{id}.log")), &contents)?;
     }
     Ok(())
+}
+
+fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    use std::io::Write;
+    options.open(path)?.write_all(contents)
 }
 
 /// Bounded read of the local engine. The shell only combines stdout and stderr;
@@ -181,8 +192,8 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_dir(&root).unwrap().count(),
-            1,
-            "only selected containers have diagnostic files"
+            2,
+            "only selected containers and their inventory have diagnostic files"
         );
         #[cfg(unix)]
         {
@@ -208,7 +219,38 @@ mod tests {
             .await
             .is_err()
         );
-        assert!(!root.exists());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn preserves_rejected_inventory_privately_for_investigation() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("diagnostics");
+        let inventory = b"daemon observation unavailable\n";
+        let result = collect(&root, &["label=owned".into()], |_| {
+            std::future::ready(Ok(inventory.to_vec()))
+        })
+        .await;
+        assert!(
+            result.is_err(),
+            "unconfirmed inventory must still fail closed"
+        );
+        assert_eq!(
+            std::fs::read(root.join("inventory-0.log")).unwrap(),
+            inventory
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(root.join("inventory-0.log"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0
+            );
+        }
     }
 
     #[cfg(unix)]

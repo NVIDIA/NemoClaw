@@ -428,16 +428,18 @@ async fn failure_diagnostics() {
             document.workspace()
         ),
     ];
-    assert!(
-        crate::private_diagnostics::collect(
-            &run.join("deployment/diagnostics"),
-            &filters,
-            crate::private_diagnostics::docker_output
-        )
-        .await
-        .is_ok(),
-        "private diagnostic capture unavailable"
-    );
+    crate::private_diagnostics::collect(
+        &run.join("deployment/diagnostics"),
+        &filters,
+        crate::private_diagnostics::docker_output,
+    )
+    .await
+    .unwrap_or_else(|error| {
+        panic!(
+            "private diagnostic capture unavailable ({:?})",
+            error.kind()
+        );
+    });
 }
 
 fn docker(args: &[&str]) -> String {
