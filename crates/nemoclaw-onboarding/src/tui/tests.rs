@@ -1966,6 +1966,44 @@ fn long_tags_leave_the_active_image_digest_on_screen() {
     }
 }
 
+/// Scrolling to a choice far down a long list keeps the question's title on
+/// screen, so the list never appears without saying what it answers. (#15320)
+#[test]
+fn a_scrolled_choice_list_keeps_the_question_title_on_screen() {
+    let tags: Vec<String> = (1..=40)
+        .map(|n| format!("registry.example.com/team/nemoclaw-hermes-agent:release-{n}"))
+        .collect();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available", "reason": null,
+                "references": [HERMES_IMAGE, OLDER_HERMES_IMAGE],
+                "details": {
+                    HERMES_IMAGE: {"tags": tags},
+                    OLDER_HERMES_IMAGE: {"tags": tags},
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    let title = super::labels::title(&wizard.question().unwrap().unwrap());
+    for _ in 0..2 {
+        for (width, height) in [(80, 24), (72, 24)] {
+            let screen = screen(&wizard, width, height);
+            assert_eq!(
+                screen.matches(title.as_str()).count(),
+                1,
+                "at {width}×{height} the title {title:?} must show once:\n{screen}"
+            );
+            assert!(screen.contains('●'), "{screen}");
+        }
+        wizard.press(key(KeyCode::Down));
+    }
+}
+
 #[test]
 fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() {
     let wizard = reviewing_wizard_with("nvidia.fabric.hermes");

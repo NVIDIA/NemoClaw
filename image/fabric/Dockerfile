@@ -65,7 +65,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && tar -xzf /sources/fabric.tar.gz -C /src/fabric --strip-components=1
 # Retain Cargo's exact locked source closure beside the original Fabric archive.
 # The relative vendor configuration also makes the native wheel use those files.
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+# Cargo locks its package cache outside these mounts, so steps that run at the
+# same time get separate caches instead of unpacking the same crates together.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     cd /src/fabric \
     && mkdir -p .cargo \
     && cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml \
@@ -74,7 +76,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 # Archive extraction gives every Fabric revision the same paths and timestamps,
 # so a shared Cargo target cache can link a newer binding against an older core.
 # Share downloads only; compiled artifacts stay in this source-specific layer.
-RUN --mount=type=cache,target=/root/.cache/uv --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/root/.cache/uv --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
     cd /src/fabric \
     && CARGO_NET_OFFLINE=true uv build --python /usr/local/bin/python3 --wheel --out-dir /wheels --config-setting build-args=--locked /src/fabric/sdk/python/nemo-fabric-runtime \
     && uv build --python /usr/local/bin/python3 --wheel --out-dir /wheels /src/fabric/sdk/python/nemo-fabric-evidence \
@@ -126,7 +128,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && rm -rf /var/lib/apt/lists/*
 COPY --from=sources /python-tiktoken-source.tar.gz /sources/
 COPY image/fabric/tiktoken-Cargo.lock /tmp/tiktoken-Cargo.lock
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/root/.cache/uv \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/root/.cache/uv \
     mkdir -p /src/tiktoken/.cargo /out \
     && tar -xzf /sources/python-tiktoken-source.tar.gz -C /src/tiktoken --strip-components=1 \
     && cd /src/tiktoken \
@@ -213,7 +215,7 @@ COPY --from=sources /codex-source.tar.gz /sources/
 COPY --from=upstream-notices /notices/ /out/upstream-notices/
 # Retain every locked Cargo source, including notices embedded in source headers.
 # Cargo 1.100 prepares the sources only; the shipped Codex binaries are unchanged.
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     mkdir -p /src/codex \
     && tar -xzf /sources/codex-source.tar.gz -C /src/codex --strip-components=1 \
     && cd /src/codex/codex-rs \
