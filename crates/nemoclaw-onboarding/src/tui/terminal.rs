@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{app::JourneyWizard, logo::BrandImage};
+use crate::express::{self, ExpressMode, Host, Offer};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use nemoclaw_authoring::{
     Capabilities, DiscoveryAssessment, JourneyQuestionKind, JourneyState, credential_queries,
@@ -53,6 +54,7 @@ pub(crate) async fn run(
     state: JourneyState,
     cancel: &CancellationToken,
     discover: bool,
+    express: ExpressMode,
     output: &Path,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let mut guard = TerminalGuard::enter()?;
@@ -97,6 +99,15 @@ pub(crate) async fn run(
             .await?
         {
             return Ok(None);
+        }
+        if discover && express_pending(&wizard, express) {
+            terminal.draw(|frame| wizard.render_with_brand(frame, brand))?;
+            let read = tokio::select! {
+                () = cancel.cancelled() => return Err(Error::Cancelled.into()),
+                host = Host::read() => host,
+            };
+            check_express(&mut wizard, express, read)?;
+            needs_render = true;
         }
         if needs_render {
             terminal.draw(|frame| wizard.render_with_brand(frame, brand))?;
@@ -242,6 +253,61 @@ async fn wait_for_discovery<T>(
             }
         }
     }
+}
+
+/// Whether this machine is still to be read for Express: on the welcome
+/// screen, once its engines have answered.
+pub(super) fn express_pending(wizard: &JourneyWizard, mode: ExpressMode) -> bool {
+    mode != ExpressMode::Off
+        && !wizard.express_checked
+        && !wizard.started
+        && local_engine_probe(wizard).is_empty()
+}
+
+/// Offer Express from what `host` shows, on the first local Docker engine
+/// that answered. With `ExpressMode::Require`, start Express, or fail with
+/// why this machine doesn't qualify.
+pub(super) fn check_express(
+    wizard: &mut JourneyWizard,
+    mode: ExpressMode,
+    host: Host,
+) -> Result<(), Box<dyn std::error::Error>> {
+    wizard.express_checked = true;
+    let engine = wizard
+        .local_engine_candidates
+        .iter()
+        .find(|candidate| {
+            candidate.compute_driver == nemoclaw_sdk::config::ComputeDriver::Docker
+                && candidate.engine.starts_with("unix://")
+                && wizard.observations().get(*candidate).is_some_and(|engine| {
+                    engine.status == nemoclaw_sdk::discovery::ObservationStatus::Available
+                })
+        })
+        .map(|candidate| candidate.engine.clone());
+    match express::assess(&host, engine.as_deref()) {
+        Some(Offer::Available(offer)) => {
+            let state = crate::express_journey(&offer.template, &wizard.capabilities)?;
+            wizard.offer_express(offer, state);
+            if mode == ExpressMode::Require {
+                wizard.begin(true);
+            }
+        }
+        Some(Offer::Unavailable { platform, reason }) => {
+            if mode == ExpressMode::Require {
+                return Err(format!(
+                    "Express isn't available on this {}: {reason}",
+                    platform.name()
+                )
+                .into());
+            }
+            wizard.express_unavailable(platform, reason);
+        }
+        None if mode == ExpressMode::Require => {
+            return Err("Express needs a DGX Spark or DGX Station.".into());
+        }
+        None => {}
+    }
+    Ok(())
 }
 
 /// This machine's candidate engines, until each has been asked about once.

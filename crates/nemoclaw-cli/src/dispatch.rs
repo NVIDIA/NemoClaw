@@ -71,7 +71,7 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         command,
         ..
     } = cli;
-    if let Command::Onboard { file, output } = &command {
+    if let Command::Onboard { file, output, .. } = &command {
         let source = file.as_deref().map_or(
             nemoclaw_onboarding::Source::Defaults,
             nemoclaw_onboarding::Source::Template,
@@ -80,6 +80,7 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             source,
             output,
             true,
+            command.express_mode(),
             cancel,
             option_env!("NEMOCLAW_BUNDLE_VERSION"),
         )

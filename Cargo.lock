@@ -3145,6 +3145,7 @@ dependencies = [
  "crossterm",
  "nemoclaw-authoring",
  "nemoclaw-discovery",
+ "nemoclaw-runtime",
  "nemoclaw-sdk",
  "ratatui",
  "reqwest 0.13.5",

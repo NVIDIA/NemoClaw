@@ -40,6 +40,36 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
    **Esc** exits without saving.
 
+## Using Express on DGX Spark and DGX Station
+
+On a DGX Spark or DGX Station, onboarding without a template can offer Express, which writes the OpenClaw deployment that CI applies and checks for an agent reply on that platform, as the `SPARK-OPENCLAW` and `STATION-OPENCLAW` rows of the [deployment scenarios](../../examples/scenarios.md) describe.
+Express uses [managed vLLM](../agents-inference/models.md) with NVIDIA Nemotron 3 Super 120B-A12B NVFP4 on DGX Spark and NVIDIA Nemotron 3.5 Super VL 120B-A12B NVFP4 on DGX Station.
+It doesn't install drivers, Docker, or the NVIDIA Container Toolkit; prepare the host first, as the [Nemotron Super guide](../../examples/guides/nemotron-super.md#prepare-the-target-host) describes.
+
+Onboarding offers Express when all of the following are true:
+
+- The machine's firmware identifies it as a DGX Spark or DGX Station, and it runs Linux on ARM64.
+- A local Docker engine answers on a Unix socket.
+- `nvidia-smi` shows exactly one GPU of the platform's family: a GB10 on DGX Spark, or a GB300 on DGX Station.
+- That GPU and the host meet the platform's [hardware profile](../agents-inference/models.md#choosing-a-hardware-profile), including the driver version and, on DGX Spark, host memory.
+
+On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the check that failed, and onboarding continues with the guided questions.
+
+1. Start onboarding without a template.
+
+   ```sh
+   nemoclaw onboard --output my-deployment.yaml
+   ```
+
+2. On the welcome screen, press **Enter** for Express, or **G** for the guided questions.
+3. If the Docker engine holds more than one OpenClaw or vLLM runtime image, choose one. Onboarding selects a sole image itself, or the release's image when the engine has none.
+4. Review the summary and press **Enter** to save.
+
+The saved file targets the Docker engine that answered and leaves ports and the gateway network at their defaults.
+On a DGX Station that also shows a display GPU, the file selects the GB300 by UUID in the model service's `container.gpuDevices`, so it is specific to that machine.
+The first apply downloads the model weights before the agent starts.
+To skip the offer, run `nemoclaw onboard --no-express`; to start Express without the offer, or learn why the machine doesn't qualify, run `nemoclaw onboard --express`.
+
 ## Target Checks
 
 Onboarding checks responding Docker and Podman engines, the selected image and its harness metadata, and the selected route's model catalog.

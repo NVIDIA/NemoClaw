@@ -6,8 +6,9 @@ use super::{
     labels::{label, terminal_text},
     logo::BrandImage,
     terminal::{
-        accept_review, agent_images_probe, ask_target, credential_probe, discover_before_input,
-        image_probe, local_engine_probe, model_catalog_probe, runtime_images_probe,
+        accept_review, agent_images_probe, ask_target, check_express, credential_probe,
+        discover_before_input, express_pending, image_probe, local_engine_probe,
+        model_catalog_probe, runtime_images_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -3737,4 +3738,197 @@ fn an_engine_without_vllm_images_links_the_runtime_build_instructions() {
     assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
     let note = question.note().unwrap_or_default();
     assert!(note.contains("building-a-runtime-image"), "{note}");
+}
+
+/// A machine whose firmware is `firmware`, with 128 GiB of memory and `gpus`.
+fn dgx_host(
+    firmware: nemoclaw_runtime::hardware::firmware::FirmwareIdentity,
+    gpus: &[(&str, u32)],
+) -> crate::express::Host {
+    use nemoclaw_runtime::hardware::{Capacity, GIB, Gpu, GpuMemory};
+    let mut capacity = Capacity {
+        firmware,
+        architecture: "arm64".into(),
+        total: 128 * GIB,
+        available: 120 * GIB,
+        free: 100 * GIB,
+        ..Default::default()
+    };
+    capacity.set_gpus(
+        gpus.iter()
+            .enumerate()
+            .map(|(index, (name, compute))| Gpu {
+                index: index as u32,
+                uuid: format!("GPU-{index}0000000-0000-0000-0000-000000000000"),
+                name: (*name).into(),
+                driver_major: 580,
+                compute_capability: *compute,
+                memory: (*compute == 103).then_some(GpuMemory {
+                    total: 252 * GIB,
+                    free: 250 * GIB,
+                }),
+            })
+            .collect(),
+    );
+    crate::express::Host {
+        firmware,
+        capacity: Ok(capacity),
+    }
+}
+
+fn dgx_spark() -> crate::express::Host {
+    dgx_host(
+        nemoclaw_runtime::hardware::firmware::FirmwareIdentity::DgxSpark,
+        &[("NVIDIA GB10", 121)],
+    )
+}
+
+/// The default journey on a machine whose one Docker engine answered, on the
+/// welcome screen after onboarding read `host` for Express.
+fn welcomed_on(host: crate::express::Host, mode: crate::ExpressMode) -> JourneyWizard {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    assert!(express_pending(&wizard, mode));
+    check_express(&mut wizard, mode, host).unwrap();
+    assert!(!express_pending(&wizard, mode));
+    wizard
+}
+
+#[test]
+fn the_welcome_screen_offers_express_on_a_qualifying_dgx_spark() {
+    let wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(
+        text.contains("Detected DGX Spark with NVIDIA GB10."),
+        "{text}"
+    );
+    assert!(
+        text.contains("nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"),
+        "{text}"
+    );
+    assert!(text.contains("Enter Express"), "{text}");
+    assert!(text.contains("G guided questions"), "{text}");
+}
+
+#[test]
+fn express_asks_only_for_the_images_discovery_leaves_open_and_saves_the_live_case_deployment() {
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[OPENCLAW_IMAGE]));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        SERVICE_IMAGE_QUESTION
+    );
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    wizard.advance();
+    assert!(wizard.accepted, "{:?}", wizard.error);
+    let saved: Value = serde_saphyr::from_str(&wizard.saved_yaml().unwrap()).unwrap();
+    for (pointer, expected) in [
+        ("/spec/gateway/target/docker/engine", DOCKER_ENGINE),
+        ("/spec/sandboxes/assistant/image/ref", OPENCLAW_IMAGE),
+        ("/spec/services/super/image", VLLM_IMAGE),
+        ("/spec/services/super/hardware/profile", "dgx-spark"),
+        (
+            "/spec/sandboxes/assistant/harness/kind",
+            "nvidia.fabric.openclaw",
+        ),
+    ] {
+        assert_eq!(
+            saved.pointer(pointer),
+            Some(&serde_json::json!(expected)),
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn g_on_the_welcome_screen_and_back_from_express_lead_to_the_guided_questions() {
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    wizard.back();
+    assert!(!wizard.started);
+    wizard.press(key(KeyCode::Char('g')));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/spec/sandboxes/assistant/harness/kind"
+    );
+}
+
+#[test]
+fn a_dgx_station_that_fails_a_check_says_why_and_begins_the_guided_questions() {
+    let display_only = dgx_host(
+        nemoclaw_runtime::hardware::firmware::FirmwareIdentity::DgxStation,
+        &[("NVIDIA RTX PRO 2000 Blackwell", 120)],
+    );
+    let mut wizard = welcomed_on(display_only, crate::ExpressMode::Offer);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(
+        text.contains("Express isn't available on this DGX Station: No GB300 GPU"),
+        "{text}"
+    );
+    assert!(text.contains("Enter begin"), "{text}");
+    wizard.advance();
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/spec/sandboxes/assistant/harness/kind"
+    );
+}
+
+#[test]
+fn required_express_starts_without_the_offer_or_fails_with_the_reason() {
+    let wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Require);
+    assert!(wizard.started);
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    for (host, expected) in [
+        (
+            dgx_host(
+                nemoclaw_runtime::hardware::firmware::FirmwareIdentity::Other,
+                &[],
+            ),
+            "Express needs a DGX Spark or DGX Station.",
+        ),
+        (
+            dgx_host(
+                nemoclaw_runtime::hardware::firmware::FirmwareIdentity::DgxStation,
+                &[],
+            ),
+            "Express isn't available on this DGX Station: No GB300 GPU",
+        ),
+    ] {
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.started = false;
+        let error = check_express(&mut wizard, crate::ExpressMode::Require, host)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with(expected), "{error}");
+    }
+}
+
+#[test]
+fn express_waits_for_this_machines_engines_and_is_not_read_when_off() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: DOCKER_ENGINE.into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let wizard =
+        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    let wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    assert!(!express_pending(&wizard, crate::ExpressMode::Off));
 }

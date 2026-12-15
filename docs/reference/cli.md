@@ -161,6 +161,8 @@ Each option applies to the commands in its scope:
 | `--verbose`, `-v` | All commands | Include internal resource addresses and completed-step timings. |
 | `--progress MODE` | All commands | `auto` (default) selects inline terminal progress or plain redirected output. `plain` disables animation. `off` suppresses progress. |
 | `--output FILE`, `-o FILE` | `export`, `onboard` | Write YAML to a file. Onboarding requires a new file. |
+| `--express` | `onboard` | Start [Express](../get-started/onboard.md#using-express-on-dgx-spark-and-dgx-station) without the offer, or fail with the reason this machine doesn't qualify. Cannot be combined with a template or `--no-express`. |
+| `--no-express` | `onboard` | Don't read this machine for Express or offer it. Cannot be combined with a template. |
 | `--output FORMAT`, `-o FORMAT` | `plan`, `apply`, `destroy` | Select `text` (default) or `json`, including destroy previews. |
 | `--non-interactive` | `plan`, `apply` | Resolve credential references from nonempty environment variables and fail instead of prompting when a required reference remains unresolved. |
 | `--destroy` | `plan` | Preview destroy. Cannot be combined with a YAML input. |
