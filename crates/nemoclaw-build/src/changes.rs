@@ -141,7 +141,7 @@ fn installer(base: &str, paths: &Utf8Paths0) -> Decision {
     }
 }
 
-const ALL_RELEASE_IMAGES: [&str; 3] = ["release-agents", "ollama-proxy", "runtimes"];
+const ALL_RELEASE_IMAGES: [&str; 4] = ["release-agents", "ollama-proxy", "runtimes", "cli"];
 
 /// Use the same diff as the build planner, including both sides of a rename.
 /// The agent Dockerfile retains the whole fabric directory in every agent.
@@ -223,6 +223,16 @@ fn scan_images(
         targets.push("runtimes");
     } else {
         targets.extend(runtimes);
+    }
+    // The runner ships the whole bundle, including its retained source tree.
+    if paths.into_iter().any(|path| {
+        path.starts_with("image/cli")
+            || path.starts_with("schemas")
+            || crate::SOURCE_ROOTS
+                .iter()
+                .any(|input| path.starts_with(input))
+    }) {
+        targets.push("cli");
     }
     Ok(targets.into_iter().map(String::from).collect())
 }

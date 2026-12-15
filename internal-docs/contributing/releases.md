@@ -16,6 +16,7 @@ The package is internal: only members of NVIDIA's enterprise can pull it.
 A package that a workflow's token creates inherits this public repository's visibility, so the workflows never create one: staging pushes only to the internal `v1-ci` package, and final promotion pushes only to `v1/<image>` packages that already exist.
 Before the first push, a maintainer creates each package as internal, which makes them its administrator, and grants this repository's Actions write access:
 
+- `v1/cli` for the Linux CLI runner. Provision it before the first final release that includes the runner.
 - `v1-ci`, which holds per-commit images, recorded SBOMs, and staged release indexes before promotion. It must stay internal. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits while keeping staged release indexes and their platforms.
 - `v1/<image>` for each agent image a release ships (`codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`. Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
 - Create a package by pushing any image to it with a personal token that has `write:packages`; it starts internal.
@@ -66,6 +67,11 @@ Until [signing](#signing) is configured, the executables are neither signed nor 
 
 Staging takes the bundles only from CI / Bundle's run for the tag's push, whose attempts all report the tag; a manual run at the tag numbers its bundles.
 If that run fails, staging fails before it pushes release images or drafts the release; rerun the failed jobs, then the staging workflow.
+
+Staging unpacks both checked Linux archives and builds the [CLI runner](../../image/cli/Dockerfile) from those trees.
+The `cli` Bake target copies each platform's entire bundle into `/opt/nemoclaw` without executing its binaries.
+Staging checks the versions and the pushed index digest and records it as `components.cli.image` in `version-pins.json`.
+The runner has no agent metadata bundle.
 
 When a final tag `vX.Y.Z` is pushed at the same commit as a `vX.Y.Z-rc.N` tag whose `CI / Bundle` push run already passed, the [validation plan](../../.github/workflows/validation-plan.yml) reuses that candidate's live Docker, Kubernetes, and GPU/HCL E2E results and skips repeating them.
 The final tag's run still builds all four final-version bundles and runs unit, contract, integration, and macOS and Windows installer checks, while `Release / Stage` enforces that a release candidate staged matching images before publication.
@@ -219,7 +225,7 @@ Before it publishes a final release, the workflow writes the pins again with the
 
 Before anything is signed or packaged, the preflight job runs that command, [`release-pins.sh`](../../.github/scripts/release-pins.sh), with the trusted controller in a fresh checkout.
 It joins the agent and proxy images' platforms as staging will, without pushing them, exports each agent image's metadata, and writes the pins under the final tag, so a release candidate runs the final release's command too.
-It leaves out the runtime images, which are built at the tag while the release is signed and only add pins by digest.
+It leaves out the runtime images and CLI runner, which are built at the tag and only add pins by digest.
 When the preflight fails, nothing is signed, packaged, or staged; its run summary records the controller, the candidate, the image source, the final tag, and the checksums of what it checked.
 Staging stops before it drafts unless the images and metadata it joins, and its other inputs, are the ones the preflight checked; rerun all of the release's jobs after they change.
 
@@ -234,7 +240,9 @@ Docker deployments pull private images through `spec.registries`; Kubernetes dep
 ## Publishing
 
 Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and candidate images stay private in `v1-ci` and `v1/<image>` packages are untouched.
-The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, its notes carry the tag's [support matrix](#support-matrix-and-known-issues), the [security assessment](image-assessment.md#hosted-enforcement) passes, the staged digests in `v1-ci` are unchanged, the `promote` job copies those exact verified digests into existing `v1/<image>:<tag>` packages and confirms them with `release-verify-promotion`, and the [provenance](#verifying-provenance) of every promoted image, CLI archive, and `SHA256SUMS` is attested.
+Staging requires a candidate of the same version at the same commit, with matching platform digests for all agent, proxy, and runtime images.
+Both the candidate and the final release must stage the CLI runner for Linux AMD64 and ARM64. Their runner digests differ because the CLI binary and provider paths embed the tag.
+The workflow publishes a final release's draft without an approval step once the draft's [version pins](#version-pins) match the tag and those images, its notes carry the tag's [support matrix](#support-matrix-and-known-issues), the [security assessment](image-assessment.md#hosted-enforcement) passes, the staged digests in `v1-ci` are unchanged, the `promote` job copies those exact verified digests into existing `v1/<image>:<tag>` packages and confirms them with `release-verify-promotion`, and the [provenance](#verifying-provenance) of every promoted image, CLI archive, and `SHA256SUMS` is attested.
 Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag; they never run promotion, attestation, or publication.
 Publishing a draft by hand and package-administrator privileges bypass the workflow.
 An administrator handles package visibility changes for newly added `v1/<image>` packages; making a package public cannot be undone, and already-public stable packages stay public across subsequent release candidates and final promotions.

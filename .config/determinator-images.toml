@@ -8,10 +8,10 @@
 # Rules apply in order, before determinator's defaults. Keep them aligned with the
 # .dockerignore allowlist and with files the image commands read at runtime.
 
-# Of the runtime images, CI / Images builds only llama.cpp's; the live suites
-# and the bundle cover the vLLM and Ollama images and the supervisor.
+# These images build separately from the per-commit agent and proxy images.
+# The CLI runner uses the tag's own bundle, never a per-commit image.
 [[path-rule]]
-globs = ["image/ollama/**", "image/supervisor/**", "image/vllm/**"]
+globs = ["image/cli/**", "image/ollama/**", "image/supervisor/**", "image/vllm/**"]
 mark-changed = []
 
 # Image build inputs outside crates. determinator ignores .dockerignore and LICENSE by

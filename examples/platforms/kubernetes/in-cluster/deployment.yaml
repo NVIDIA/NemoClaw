@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../../../schemas/nemoclaw-v1alpha1.schema.json
+# Replace the UID and image digest. The Jobs supply the image metadata path
+# and mount the inference key. Omit kubeconfig and context to use the pod.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: in-cluster
+  uid: 658ab629-7868-4588-98e7-c9b28676d921
+spec:
+  gateway:
+    management: managed
+    target:
+      kubernetes:
+        namespace: nemoclaw-agents
+        authentication: {profile: development}
+  inferenceProviders:
+    hosted:
+      provider: openai
+      api: openai-completions
+      endpoint: https://integrate.api.nvidia.com/v1
+      credential: {env: INFERENCE_API_KEY}
+  sandboxes:
+    assistant:
+      image:
+        ref: ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
+      network: {tier: isolated}
+      harness: {kind: nvidia.fabric.openclaw}
+      agent:
+        name: assistant
+        inference:
+          routes:
+            - name: primary
+              providerRef: hosted
+              overrides: {model: nvidia/nemotron-3-ultra-550b-a55b}

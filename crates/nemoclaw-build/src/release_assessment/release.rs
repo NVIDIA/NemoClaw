@@ -70,6 +70,7 @@ pub fn catalog(
                 name,
                 "dummy"
                     | "ollama-proxy"
+                    | "cli"
                     | "vllm"
                     | "ollama"
                     | "llama-cpp"
@@ -91,7 +92,8 @@ pub fn catalog(
         .iter()
         .cloned()
         .chain(
-            std::iter::once("ollama-proxy")
+            ["ollama-proxy", "cli"]
+                .into_iter()
                 .chain(RELEASE_RUNTIMES)
                 .map(str::to_string),
         )
@@ -283,19 +285,22 @@ mod tests {
                 "hermes",
                 "pi",
                 "ollama-proxy",
+                "cli",
                 "vllm",
                 "ollama",
                 "llama-cpp"
             ]
         );
         assert!(catalog(&bytes, &"c".repeat(40), &source).is_err());
-        let bad = serde_json::to_vec(&json!({
-            "candidate_revision": candidate,
-            "source_revision": source,
-            "agents": ["dummy"]
-        }))
-        .unwrap();
-        assert!(catalog(&bad, &candidate, &source).is_err());
+        for reserved in ["dummy", "cli"] {
+            let bad = serde_json::to_vec(&json!({
+                "candidate_revision": candidate,
+                "source_revision": source,
+                "agents": [reserved]
+            }))
+            .unwrap();
+            assert!(catalog(&bad, &candidate, &source).is_err());
+        }
     }
 
     #[test]
@@ -441,7 +446,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_final_release_publishes_only_images_a_release_candidate_staged() {
+    fn a_final_release_matches_candidate_images_and_the_tagged_runner_source() {
         use std::{fs, os::unix::fs::PermissionsExt, process::Command};
         let workflow: Value =
             serde_saphyr::from_str(include_str!("../../../../.github/workflows/release.yml"))
@@ -454,8 +459,8 @@ mod tests {
             .unwrap()["run"]
             .as_str()
             .unwrap();
-        let inventory = |images: &[(&str, &[&str])]| {
-            let images: Vec<Value> = images
+        let inventory = |images: &[(&str, &[&str])], runner: Option<&str>| {
+            let mut images: Vec<Value> = images
                 .iter()
                 .map(|(name, platforms)| {
                     json!({
@@ -466,16 +471,52 @@ mod tests {
                     })
                 })
                 .collect();
+            if let Some(version) = runner {
+                let manifests = ["amd64", "arm64"].map(|arch| {
+                    json!({
+                        "platform": {"os": "linux", "architecture": arch},
+                        "digest": format!("sha256:{version}-{arch}")
+                    })
+                });
+                images.push(json!({
+                    "name": "cli",
+                    "manifests": {"manifests": manifests}
+                }));
+            }
             serde_json::to_vec(&images).unwrap()
         };
-        let tested = inventory(&[("pi", &["sha256:a", "sha256:b"]), ("proxy", &["sha256:c"])]);
-        let reordered = inventory(&[("proxy", &["sha256:c"]), ("pi", &["sha256:b", "sha256:a"])]);
-        let changed = inventory(&[("pi", &["sha256:a", "sha256:d"]), ("proxy", &["sha256:c"])]);
-        for (candidates, final_checksum, allowed) in [
-            (vec![("v0.1.1-rc2", reordered.clone())], hash(&tested), true),
-            (vec![("v0.1.1-rc1", changed.clone())], hash(&tested), false),
-            (vec![("v0.1.10-rc1", tested.clone())], hash(&tested), false),
-            (vec![("v0.1.1-rc2", tested.clone())], hash(b"other"), false),
+        let agents = [
+            ("pi", &["sha256:a", "sha256:b"][..]),
+            ("proxy", &["sha256:c"][..]),
+        ];
+        let tested = inventory(&agents, Some("final"));
+        let reordered = inventory(
+            &[("proxy", &["sha256:c"]), ("pi", &["sha256:b", "sha256:a"])],
+            Some("rc"),
+        );
+        let changed = inventory(
+            &[("pi", &["sha256:a", "sha256:d"]), ("proxy", &["sha256:c"])],
+            Some("rc"),
+        );
+        for (candidate, bytes, final_checksum, revision, allowed) in [
+            (
+                "v0.1.1-rc.2",
+                reordered.clone(),
+                hash(&tested),
+                "same",
+                true,
+            ),
+            ("v0.1.1-rc.2", reordered, hash(&tested), "other", false),
+            (
+                "v0.1.1-rc.1",
+                inventory(&agents, None),
+                hash(&tested),
+                "same",
+                false,
+            ),
+            ("v0.1.1-rc.1", changed, hash(&tested), "same", false),
+            ("v0.1.10-rc.1", tested.clone(), hash(&tested), "same", false),
+            ("v0.1.1-rc.2", tested.clone(), hash(b"other"), "same", false),
         ] {
             let root = tempfile::tempdir().unwrap();
             let fixture = root.path().join("fixture");
@@ -483,12 +524,15 @@ mod tests {
             fs::create_dir(&fixture).unwrap();
             fs::create_dir(&bin).unwrap();
             fs::write(fixture.join("v0.1.1.json"), &tested).unwrap();
-            let mut tags = String::from("v0.1.1\n");
-            for (tag, bytes) in &candidates {
-                fs::write(fixture.join(format!("{tag}.json")), bytes).unwrap();
-                tags.push_str(&format!("{tag}\n"));
-            }
-            fs::write(fixture.join("tags"), tags).unwrap();
+            fs::write(fixture.join(format!("{candidate}.json")), bytes).unwrap();
+            fs::write(fixture.join("tags"), format!("v0.1.1\n{candidate}\n")).unwrap();
+            let git = bin.join("git");
+            fs::write(
+                &git,
+                "#!/bin/sh\ntest \"$1\" = rev-parse || exit 2\necho \"$RC_REVISION\"\n",
+            )
+            .unwrap();
+            fs::set_permissions(git, fs::Permissions::from_mode(0o700)).unwrap();
             let gh = bin.join("gh");
             fs::write(&gh, "#!/bin/sh\ncase \"$1 $2\" in\n'release list') /bin/cat \"$FIXTURE/tags\" ;;\n'release download') tag=$3; out=; while [ $# -gt 0 ]; do [ \"$1\" = --output ] && out=$2; shift; done; [ -f \"$FIXTURE/$tag.json\" ] || exit 1; /bin/cat \"$FIXTURE/$tag.json\" > \"$out\" ;;\n*) exit 2 ;;\nesac\n").unwrap();
             fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
@@ -508,6 +552,8 @@ mod tests {
                 .env("RUNNER_TEMP", root.path())
                 .env("GITHUB_STEP_SUMMARY", root.path().join("summary"))
                 .env("GITHUB_REPOSITORY", "fixture/repository")
+                .env("GITHUB_SHA", "same")
+                .env("RC_REVISION", revision)
                 .env("TAG", "v0.1.1")
                 .env("INVENTORY_SHA256", &final_checksum)
                 .output()

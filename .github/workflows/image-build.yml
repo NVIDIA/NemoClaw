@@ -70,7 +70,8 @@ jobs:
           if [[ $TARGETS != '[]' ]]; then
             mapfile -t groups < <(jq -r '.[]' <<< "$TARGETS")
             docker buildx bake --print "${groups[@]}" > selected.json
-            runtime_names=$(docker buildx bake --print runtimes | jq -ce '.group.runtimes.targets')
+            # The CLI also builds independently on each native runner.
+            runtime_names=$(docker buildx bake --print runtimes | jq -ce '.group.runtimes.targets + ["cli"]')
             names=$(jq -ce --argjson groups "$TARGETS" '
               . as $plan | [$groups[] as $g | ($plan.group[$g].targets // [$g])[]] | unique |
               select(length > 0 and all(.[]; . as $name | ($plan.target[$name].tags | length) > 0))
@@ -256,7 +257,7 @@ jobs:
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "Pushed $(wc -l < .build-image-list) images in $(( $(date +%s) - total )) s." >> "$GITHUB_STEP_SUMMARY"
           docker logout ghcr.io
-  # Each selected runtime builds beside the agent images on a separate native runner.
+  # Each selected runtime or CLI image builds beside the agents on a separate native runner.
   runtimes:
     permissions:
       contents: read
@@ -273,9 +274,11 @@ jobs:
         include:
           - platform: linux_arm64
             runner: ubuntu-24.04-arm
+            bundle_runner: ubuntu-22.04-arm
           - platform: linux_amd64
             runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
+            bundle_runner: ubuntu-22.04
+    runs-on: ${{ matrix.target == 'cli' && matrix.bundle_runner || matrix.runner }}
     timeout-minutes: 90
     steps:
       - name: Require a successful validation plan
@@ -285,28 +288,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The images job saves the build tool's dependencies, which include its
-      # tests' dependencies.
+      # Reuse the native bundle cache only on the matching Ubuntu 22.04 hosts.
       - uses: ./.github/actions/setup-rust
         with:
           platform: ${{ matrix.platform }}
-          cache-prefix: images-v1
-          tools: "false"
+          cache-prefix: ${{ matrix.target == 'cli' && 'native-bundle-v4' || 'images-v1' }}
+          tools: ${{ matrix.target == 'cli' && 'true' || 'false' }}
           save-cache: "false"
       # The images job saves them.
       - name: Restore the verified image sources
+        if: matrix.target != 'cli'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/downloads
           key: image-sources-v1-${{ hashFiles('versions.json') }}
       - name: Fetch the pinned image sources
+        if: matrix.target != 'cli'
         run: cargo images fetch
+      - name: Assemble the native CLI bundle
+        if: matrix.target == 'cli'
+        run: cargo ci bundle
       # The classic image store loads the image; the containerd one's BuildKit
       # rejects rewrite-timestamp with unpack=false.
       - name: Build the runtime image
         env:
           TARGET: ${{ matrix.target }}
         run: docker buildx bake "$TARGET"
+      - name: Check the runner under its default and an assigned UID
+        if: matrix.target == 'cli'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          version=$(dist/"$PLATFORM"/bin/nemoclaw --version)
+          test "$(docker run --rm --read-only --network none nc-fabric:cli --version)" = "$version"
+          test "$(docker run --rm --read-only --network none --user 1000720000:0 nc-fabric:cli --version)" = "$version"
       - name: Run the server's and the supervisor's version commands
         if: matrix.target == 'llama-cpp'
         run: |

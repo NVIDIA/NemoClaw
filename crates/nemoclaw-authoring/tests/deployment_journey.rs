@@ -240,6 +240,9 @@ fn single_sandbox_examples_offer_existing_sdk_values_without_changing_them() {
             }
             let path = entry.path();
             if path.is_dir() {
+                if path.ends_with("platforms/kubernetes/in-cluster/manifests") {
+                    continue;
+                }
                 files(&path, result);
             } else if path
                 .extension()

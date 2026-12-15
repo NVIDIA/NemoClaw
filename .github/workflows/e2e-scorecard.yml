@@ -80,7 +80,7 @@ jobs:
               --arg started "$RUN_STARTED_AT" --arg updated "$RUN_UPDATED_AT" --arg conclusion "$RUN_CONCLUSION" '
             def e2e:
               .name | (
-                test("^linux_(amd64|arm64) / E2E / E2E (Docker tests|Kubernetes \\(kind\\) tests|HCL [a-z0-9-]+|GPU \\([a-z0-9-]+\\) / [a-z0-9-]+)$") or
+                test("^linux_(amd64|arm64) / E2E / E2E (Docker tests|Kubernetes \\(kind\\) [a-z0-9-]+|HCL [a-z0-9-]+|GPU \\([a-z0-9-]+\\) / [a-z0-9-]+)$") or
                 test("^(darwin_arm64|windows_amd64) / E2E installer$") or
                 . == "brev / Lifecycle"
               );

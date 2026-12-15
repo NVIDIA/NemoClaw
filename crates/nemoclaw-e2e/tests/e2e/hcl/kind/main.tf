@@ -129,7 +129,7 @@ locals {
 provider "helm" {
   kubernetes = {
     config_path    = var.kubeconfig
-    config_context = local.kubernetes.context
+    config_context = try(local.kubernetes.context, null)
   }
 }
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Security review, scan binding, and controlled draft publication added for #13523.
 # Stage a release from a semver tag such as v0.1.1-rc.1 on the v1 branch. Join
-# the images CI checked on the tagged history and the tag's runtime images
+# the images CI checked on the tagged history and the tag's runtime and CLI images
 # internally in v1-ci:<image>-<tag>, and create a private draft release listing
 # every digest, with the CLI bundles CI / Bundle built and checked at the tag.
 # Release candidates never write to v1/<image> packages. Only a final stable
@@ -178,8 +178,8 @@ jobs:
   # final release needs are checked before them: by the controller that later
   # assesses the release, in a fresh checkout, with the images staging will
   # push. A release candidate checks them under its final tag, so the final
-  # release's command runs before that tag exists. Runtime images, built at the
-  # tag meanwhile, aren't waited for; they only add pins by digest.
+  # release's command runs before that tag exists. The runtimes and CLI runner
+  # are built at the tag, not taken from SOURCE; they only add pins by digest.
   preflight:
     name: Check the final version pins before signing
     needs: [select, build, security-controller]
@@ -234,7 +234,7 @@ jobs:
           echo '[]' > "$dir/inventory.json"
           checked=
           for image in $NAMES; do
-            case "$image" in vllm|ollama|llama-cpp) continue ;; esac
+            case "$image" in cli|vllm|ollama|llama-cpp) continue ;; esac
             index="$dir/$image.index.json"
             docker buildx imagetools create --dry-run \
               "$CI_PACKAGE:$image-$SOURCE-arm64" "$CI_PACKAGE:$image-$SOURCE-amd64" > "$dir/printed.json"
@@ -1081,6 +1081,24 @@ jobs:
             (cd "$cli" && sha256sum SHA256SUMS)
             echo CHECKSUMS
           } >> "$GITHUB_OUTPUT"
+      # Only the tag's archives contain its stamped executables and provider
+      # paths. The Dockerfile needs no emulation: it only copies files.
+      - name: Package the checked Linux archives as the CLI runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for platform in linux_arm64 linux_amd64; do
+            tar -xzf "$RUNNER_TEMP/cli-bundles/nemoclaw-$TAG-$platform.tar.gz" "dist/$platform"
+            test "$(jq -er .Version "dist/$platform/manifest.json")" = "${TAG#v}"
+          done
+          docker buildx create --name cli --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx bake --builder cli cli --push \
+            --set cli.platform=linux/arm64 --set cli.platform=linux/amd64 \
+            --set "cli.tags=$CI_PACKAGE:cli-$TAG" --metadata-file "$RUNNER_TEMP/cli-image.json"
+          docker logout ghcr.io
       - name: Join each image's platforms
         env:
           NAMES: ${{ steps.images.outputs.names }}
@@ -1106,7 +1124,7 @@ jobs:
             echo
             echo '## CLI'
             echo
-            echo "Each archive holds one platform's \`nemoclaw\` CLI with OpenTofu and the providers, as [CI / Bundle]($CLI_SOURCE) built and checked them at \`$GITHUB_SHA\`. \`SHA256SUMS\` lists their SHA-256 checksums, and the installers' when the release has them."
+            echo "Each archive holds one platform's \`nemoclaw\` CLI with OpenTofu and the providers, as [CI / Bundle]($CLI_SOURCE) built and checked them at \`$GITHUB_SHA\`. The \`cli\` image contains the same Linux bundles. \`SHA256SUMS\` lists their SHA-256 checksums, and the installers' when the release has them."
             echo
             echo '| File | SHA-256 |'
             echo '|---|---|'
@@ -1124,7 +1142,7 @@ jobs:
             case "$TAG" in
               *-*)
                 echo
-                echo "Release candidates stage multi-platform image indexes privately in \`$CI_PACKAGE\` as \`<image>-$TAG\`; public \`$RELEASE_NAMESPACE/<image>\` packages are unchanged. A final release promotes the same verified digests to \`$RELEASE_NAMESPACE/<image>\` after its gates pass."
+                echo "Release candidates stage multi-platform image indexes privately in \`$CI_PACKAGE\` as \`<image>-$TAG\`; public \`$RELEASE_NAMESPACE/<image>\` packages are unchanged. The final release repackages its version-stamped CLI and promotes its verified digests after its gates pass."
                 ;;
             esac
             echo
@@ -1132,14 +1150,19 @@ jobs:
             echo "|---|---|---|"
           } > "$notes"
           for image in $NAMES; do
-            case "$image" in
-              vllm|ollama|llama-cpp) from=$GITHUB_SHA ;;
-              *) from=$SOURCE ;;
-            esac
             staged="$CI_PACKAGE:$image-$TAG"
-            docker buildx imagetools create --tag "$staged" \
-              "$CI_PACKAGE:$image-$from-arm64" "$CI_PACKAGE:$image-$from-amd64"
+            if [ "$image" != cli ]; then
+              case "$image" in
+                vllm|ollama|llama-cpp) from=$GITHUB_SHA ;;
+                *) from=$SOURCE ;;
+              esac
+              docker buildx imagetools create --tag "$staged" \
+                "$CI_PACKAGE:$image-$from-arm64" "$CI_PACKAGE:$image-$from-amd64"
+            fi
             digest=$(docker buildx imagetools inspect "$staged" --format '{{.Manifest.Digest}}')
+            if [ "$image" = cli ]; then
+              test "$digest" = "$(jq -er '.cli["containerimage.digest"]' "$RUNNER_TEMP/cli-image.json")"
+            fi
             docker buildx imagetools inspect "$CI_PACKAGE@$digest" --raw > "$RUNNER_TEMP/index.json"
             jq --arg name "$image" --arg repository "$RELEASE_NAMESPACE/$image" --arg index_digest "$digest" \
               --slurpfile manifests "$RUNNER_TEMP/index.json" \
@@ -1381,21 +1404,29 @@ jobs:
           TAG: ${{ github.ref_name }}
           INVENTORY_SHA256: ${{ needs.stage.outputs.inventory_sha256 }}
         run: |
-          # Ship only images a release candidate of this version staged, so the
-          # release is what was tested. Compare platform manifests by image.
+          # The CLI embeds the tag in the executable and provider paths. Require
+          # the same commit (including the pinned runner base) and both Linux
+          # platforms for it, and identical platform digests for every other image.
           dir="$RUNNER_TEMP/candidates"
           mkdir -p "$dir"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern inventory.json --output "$dir/final.json"
           test "$(sha256sum "$dir/final.json" | cut -d ' ' -f1)" = "$INVENTORY_SHA256"
-          images() { jq -S '[.[] | {name, platforms: ([.manifests.manifests[].digest] | sort)}] | sort_by(.name)' "$1"; }
+          images() {
+            jq -eS '
+              select([.[] | select(.name == "cli") | .manifests.manifests[].platform |
+                .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]) |
+              [.[] | select(.name != "cli") | {name, platforms: ([.manifests.manifests[].digest] | sort)}] |
+              sort_by(.name)' "$1"
+          }
           images "$dir/final.json" > "$dir/final.images"
           gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' > "$dir/tags"
           while read -r candidate; do
-            case "$candidate" in "$TAG"-*) ;; *) continue ;; esac
+            case "$candidate" in "$TAG"-rc.*) ;; *) continue ;; esac
+            [ "$(git rev-parse --verify "refs/tags/$candidate^{commit}")" = "$GITHUB_SHA" ] || continue
             gh release download "$candidate" --repo "$GITHUB_REPOSITORY" --pattern inventory.json \
               --output "$dir/candidate.json" --clobber || continue
             if images "$dir/candidate.json" | cmp -s - "$dir/final.images"; then
-              echo "Release candidate $candidate staged these images." >> "$GITHUB_STEP_SUMMARY"
+              echo "Release candidate $candidate staged these images and the CLI runner at $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           done < "$dir/tags"
