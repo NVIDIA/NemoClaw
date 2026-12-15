@@ -225,7 +225,7 @@ describe("windowsProcessListensOnlyOnLoopback", () => {
       }),
     ).toBe(true);
     expect(netstatCalls).toBe(2);
-    expect(sleeps).toEqual([150]);
+    expect(sleeps).toEqual([100]);
   });
 
   it("does not retry netstat after observing a non-loopback listener", () => {

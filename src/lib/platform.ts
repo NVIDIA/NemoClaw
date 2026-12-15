@@ -83,8 +83,8 @@ export interface WindowsProcessTcpListenerObservation {
 
 // Reserve part of the shared listener probe budget so native fallback still runs if PowerShell stalls.
 const WINDOWS_LISTENER_FALLBACK_RESERVE_MS = 1_000;
-const WINDOWS_NETSTAT_MAX_ATTEMPTS = 3;
-const WINDOWS_NETSTAT_RETRY_DELAY_MS = 150;
+const WINDOWS_NETSTAT_MAX_ATTEMPTS = 8;
+const WINDOWS_NETSTAT_RETRY_DELAY_MS = 100;
 const WINDOWS_POWERSHELL_PIDS_PREFIX = "PIDS:";
 
 function defaultSleepMs(milliseconds: number): void {
