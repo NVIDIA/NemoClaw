@@ -16,12 +16,6 @@ pub enum Error {
         "deployment state was written by a different NemoClaw release (intent record version {recorded}; this release reads {supported}); keep using the CLI bundle that created the deployment, or destroy it with that bundle and create a new deployment; state retained"
     )]
     StateFromOtherRelease { recorded: u64, supported: u32 },
-    /// The deployment belongs to the OpenTofu project it was handed over to.
-    #[error(
-        "this deployment was handed over to the OpenTofu project in {}, which holds its OpenTofu state; run OpenTofu there, because NemoClaw no longer operates on this state directory",
-        .project.display()
-    )]
-    HandedOver { project: std::path::PathBuf },
     #[error("{0}")]
     Conflict(&'static str),
     #[error(

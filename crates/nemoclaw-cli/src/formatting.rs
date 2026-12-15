@@ -212,13 +212,13 @@ fn compiled(output: &std::path::Path, files: &[String]) -> String {
     )
 }
 
-/// What `handover` wrote and copied, and that the state directory is no
-/// longer the deployment's.
+/// What an HCL export of the deployment wrote and copied, and what to do with
+/// the state directory.
 fn handed_over(output: &std::path::Path, files: &[String], context: &RenderContext) -> String {
     let directory = terminal_text(&output.display().to_string());
     let state = terminal_text(&context.state_dir.display().to_string());
     format!(
-        "Handed the deployment over to an OpenTofu project in {directory}: wrote {}, and copied the deployment's OpenTofu state to terraform.tfstate.\nNemoClaw no longer operates on {state}; run OpenTofu in {directory}, and delete {state} once OpenTofu plans no changes there. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n",
+        "Exported the deployment as an OpenTofu project in {directory}: wrote {}, and copied the deployment's OpenTofu state to terraform.tfstate.\nRun OpenTofu in {directory}; don't run apply or destroy against {state} any more, and delete it once OpenTofu plans no changes there. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n",
         files.join(", ")
     )
 }

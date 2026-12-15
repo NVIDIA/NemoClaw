@@ -133,7 +133,7 @@ Neither lock stops another client of the same gateway from changing its objects.
 Keep this state separate from every CLI or SDK deployment.
 Do not point the project at a NemoClaw state directory, and do not edit an SDK-generated graph.
 `tofu import` is not supported, and the providers do not adopt objects they did not create.
-To move an existing deployment with a Docker, Podman, or external gateway to its own project, [`nemoclaw export --format hcl`](../reference/cli.md#handing-a-deployment-over-to-hcl) writes the project and copies the deployment's state into it; the CLI then refuses the deployment's state directory.
+To move an existing deployment with a Docker, Podman, or external gateway to its own project, [`nemoclaw export --format hcl`](../reference/cli.md#handing-a-deployment-over-to-hcl) writes the project and copies the deployment's state into it; stop using the old state directory afterwards.
 
 On a shared gateway, each project, and each OpenTofu workspace such as staging or production, needs its own OpenShell workspace name.
 The travel team takes the name from `var.workspace`, and the travel example names its OpenShell workspace `travel`.

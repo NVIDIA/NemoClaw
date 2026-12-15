@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! Handing a CLI deployment over to an OpenTofu project: plain OpenTofu plans
-//! no changes in the project, every operation refuses the old state
-//! directory, which keeps its copy of the state, and the README's teardown
-//! removes the workloads. A handover while a creation is pending is refused.
+//! Exporting a CLI deployment as an OpenTofu project: plain OpenTofu plans no
+//! changes in the project, the old state directory keeps its copy of the
+//! state, and the README's teardown removes the workloads. An export while a
+//! creation is pending is refused.
 
 use nemoclaw_e2e::openshell::Fixture;
 use nemoclaw_sdk::{CancellationToken, Deployment, config::Document};
@@ -53,7 +53,7 @@ fn shown(output: &Output) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
-async fn a_handed_over_deployment_plans_no_changes_under_plain_opentofu_and_tears_down() {
+async fn an_exported_deployment_plans_no_changes_under_plain_opentofu_and_tears_down() {
     let bundle = PathBuf::from(std::env::var_os("NEMOCLAW_TEST_BUNDLE").unwrap());
     let directory = tempfile::tempdir().unwrap();
     let fixture = Fixture::start().await;
@@ -67,7 +67,7 @@ async fn a_handed_over_deployment_plans_no_changes_under_plain_opentofu_and_tear
     let sandboxes = fixture.state.lock().unwrap().sandboxes.len();
     assert!(sandboxes > 0, "the apply created no sandbox");
 
-    // The handover runs through the bundle's CLI, as a user runs it.
+    // The export runs through the bundle's CLI, as a user runs it.
     let project = directory.path().join("project");
     let exported = Command::new(bundle.join("bin/nemoclaw"))
         .arg("--state-dir")
@@ -78,7 +78,8 @@ async fn a_handed_over_deployment_plans_no_changes_under_plain_opentofu_and_tear
         .unwrap();
     assert!(exported.status.success(), "{}", shown(&exported));
     assert!(
-        String::from_utf8_lossy(&exported.stdout).contains("Handed the deployment over"),
+        String::from_utf8_lossy(&exported.stdout)
+            .contains("Exported the deployment as an OpenTofu project"),
         "{}",
         shown(&exported)
     );
@@ -91,16 +92,6 @@ async fn a_handed_over_deployment_plans_no_changes_under_plain_opentofu_and_tear
         fs::read(project.join("terraform.tfstate")).unwrap(),
         kept,
         "the project's state isn't a copy of the deployment's"
-    );
-
-    let refusal = deployment
-        .plan(&document, &cancel)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        refusal.contains("handed over") && refusal.contains(&project.display().to_string()),
-        "{refusal}"
     );
 
     let init = tofu(&bundle, &project, &["init", "-input=false", "-no-color"]);
@@ -177,7 +168,7 @@ async fn a_handed_over_deployment_plans_no_changes_under_plain_opentofu_and_tear
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
-async fn a_handover_is_refused_while_a_creation_is_pending() {
+async fn an_export_is_refused_while_a_creation_is_pending() {
     let bundle = PathBuf::from(std::env::var_os("NEMOCLAW_TEST_BUNDLE").unwrap());
     let directory = tempfile::tempdir().unwrap();
     let fixture = Fixture::start().await;

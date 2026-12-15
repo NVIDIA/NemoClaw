@@ -42,9 +42,6 @@ pub enum ProjectError {
     Render(String),
     /// The output directory exists and has files.
     NotEmpty(PathBuf),
-    /// A handover's output directory exists and has files, so the handover
-    /// stopped before it recorded the project.
-    HandoverNotEmpty(PathBuf),
     Io {
         path: PathBuf,
         error: std::io::Error,
@@ -67,11 +64,6 @@ impl std::fmt::Display for ProjectError {
             Self::NotEmpty(path) => write!(
                 formatter,
                 "{} already has files; nemoclaw export writes an OpenTofu project only into a new or empty directory",
-                path.display()
-            ),
-            Self::HandoverNotEmpty(path) => write!(
-                formatter,
-                "{} already has files, so nothing was handed over and NemoClaw still manages the deployment; hand it over to a new or empty directory",
                 path.display()
             ),
             Self::Io { path, error } => {
