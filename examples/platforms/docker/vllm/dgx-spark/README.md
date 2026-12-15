@@ -102,4 +102,4 @@ Validation status: parser, schema, compiled resource topology, export round trip
 The [Spark live test](../../../../../internal-docs/contributing/live-tests.md#spark-and-fabric) checks plan and apply on a GB10 host.
 Passing configuration checks alone does not establish model loading, tool use, or performance.
 The two Ollama configurations have no new live evidence recorded here.
-Nemotron Super's recorded Hermes and Deep Agents results, and its untested combinations, are documented in the shared guide.
+Nemotron Super's live cases, its recorded Deep Agents result, and its untested combinations are documented in the shared guide.
