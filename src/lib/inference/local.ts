@@ -276,9 +276,7 @@ function evaluateWindowsHostOllamaLoopbackObservation(
   observation: WindowsProcessTcpListenerObservation,
 ): boolean {
   if (observation.status === "loopback") {
-    if (observation.pids.length > 0) {
-      _verifiedWindowsOllamaLoopbackPids = observation.pids;
-    }
+    _verifiedWindowsOllamaLoopbackPids = observation.pids.length > 0 ? observation.pids : null;
     return true;
   }
   if (observation.status === "omitted") {
@@ -338,6 +336,7 @@ function probeWindowsHostOllamaRouteProtectionImpl(
     options.dockerContextIsDefault,
   );
   if (!supported) {
+    _verifiedWindowsOllamaLoopbackPids = null;
     return {
       loopbackOnly: false,
       reachable: false,

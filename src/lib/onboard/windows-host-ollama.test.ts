@@ -292,6 +292,7 @@ describe("detectWindowsHostOllama", () => {
       installed: true,
       installedPath: knownPath,
       loopbackOnly: false,
+      loopbackObservation: { status: "failed", pids: [] },
     });
   });
 
@@ -331,6 +332,7 @@ describe("detectWindowsHostOllama", () => {
       installed: true,
       installedPath,
       loopbackOnly: false,
+      loopbackObservation: { status: "failed", pids: [] },
     });
     expect(runCapture).toHaveBeenCalledTimes(3);
     expect(runCapture.mock.calls[0]?.[1]).toEqual({ ignoreError: true, timeout: 5_000 });
@@ -356,6 +358,7 @@ describe("detectWindowsHostOllama", () => {
       installed: true,
       installedPath,
       loopbackOnly: true,
+      loopbackObservation: { status: "loopback", pids: [] },
     });
     const listenerCommand = runCapture.mock.calls.find(([command]) =>
       command.join(" ").includes("Get-NetTCPConnection"),

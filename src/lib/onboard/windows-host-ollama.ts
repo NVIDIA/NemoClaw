@@ -22,7 +22,7 @@ export interface WindowsHostOllamaState {
   // on 0.0.0.0 / ::. Windows-host reuse requires this state; wildcard
   // listeners are routed through the loopback repair action.
   loopbackOnly: boolean;
-  /** Structured pre-HTTP listener observation, when PID identity was observed. */
+  /** Structured pre-HTTP listener observation when Ollama is installed. */
   loopbackObservation?: WindowsProcessTcpListenerObservation;
 }
 
@@ -112,6 +112,6 @@ export function detectWindowsHostOllama(
     installed,
     installedPath,
     loopbackOnly,
-    ...(loopbackObservation && loopbackObservation.pids.length > 0 ? { loopbackObservation } : {}),
+    ...(loopbackObservation ? { loopbackObservation } : {}),
   };
 }
