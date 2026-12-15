@@ -43,6 +43,10 @@ pub use target_assessment::{CompatibilityStatus, DiscoveryAssessment, assess_tar
 /// [`nemoclaw_sdk::documentation_url`] for the running build.
 pub const BUILD_AGENT_IMAGES: &str = "docs/build-deploy/build.md#building-agent-images";
 
+/// Source-relative path to the runtime image guide; resolve it with
+/// [`nemoclaw_sdk::documentation_url`] for the running build.
+pub const BUILD_RUNTIME_IMAGES: &str = "docs/build-deploy/build.md#building-a-runtime-image";
+
 mod fingerprint;
 mod sdk_schema;
 mod settings;

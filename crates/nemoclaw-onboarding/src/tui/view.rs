@@ -185,13 +185,25 @@ impl JourneyWizard {
         let mut lines = vec![Line::from(title)];
         if let Some(image) = &self.automatic_image {
             lines.push(Line::from(Span::styled(
-                format!("Automatically selected image: {}", terminal_text(image)),
+                format!(
+                    "Automatically selected image: {}",
+                    terminal_text(&image.reference)
+                ),
                 Style::new().fg(MUTED),
             )));
-            let source = self.capabilities.image_release(image).map_or_else(
-                || "It is the only image discovered for this harness.".to_owned(),
-                |release| format!("Suggested by {release}; apply pulls and verifies it."),
-            );
+            let source = self
+                .capabilities
+                .image_release(&image.reference)
+                .map_or_else(
+                    || {
+                        if image.runtime {
+                            "It is the only image discovered for this service's runtime.".to_owned()
+                        } else {
+                            "It is the only image discovered for this harness.".to_owned()
+                        }
+                    },
+                    |release| format!("Suggested by {release}; apply pulls and verifies it."),
+                );
             lines.push(Line::from(Span::styled(source, Style::new().fg(MUTED))));
             lines.push(Line::from(Span::styled(
                 "Press ← back to change it.",

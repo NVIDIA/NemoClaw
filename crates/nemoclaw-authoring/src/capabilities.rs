@@ -9,6 +9,8 @@ use nemoclaw_sdk::config::HarnessKind;
 #[derive(Clone, Debug)]
 pub struct Capabilities {
     pub(crate) release_images: std::collections::BTreeMap<String, Vec<String>>,
+    /// The release's runtime image for each managed service backend, such as `vllm`.
+    pub(crate) release_runtime_images: std::collections::BTreeMap<String, String>,
     pub(crate) release_tag: Option<String>,
     harnesses: Vec<HarnessKind>,
     pub(crate) fabric_revision: Option<String>,
@@ -54,7 +56,14 @@ impl Capabilities {
                 }
             }
         }
+        let mut runtimes = std::collections::BTreeMap::new();
+        for backend in ["vllm", "ollama", "llama-cpp", "nim"] {
+            if let Some(reference) = pins["components"][backend]["image"].as_str() {
+                runtimes.insert(backend.to_owned(), reference.to_owned());
+            }
+        }
         self.release_images = images;
+        self.release_runtime_images = runtimes;
         self.release_tag = Some(release.to_owned());
         // Resolutions for the capabilities without these suggestions don't apply.
         self.identity = next_identity();
@@ -113,6 +122,7 @@ impl Capabilities {
         harnesses.dedup();
         Self {
             release_images: Default::default(),
+            release_runtime_images: Default::default(),
             release_tag: None,
             harnesses,
             fabric_revision: None,
@@ -135,6 +145,10 @@ impl Capabilities {
             .release_images
             .values()
             .any(|images| images.iter().any(|image| image == reference))
+            || self
+                .release_runtime_images
+                .values()
+                .any(|image| image == reference)
         {
             self.release_tag.as_deref()
         } else {

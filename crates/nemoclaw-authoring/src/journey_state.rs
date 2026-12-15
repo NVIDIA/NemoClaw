@@ -11,6 +11,7 @@ use nemoclaw_sdk::config::{
 };
 use nemoclaw_sdk::discovery::{
     AgentImagesRequest, DiscoveryObservations, DiscoveryRequest, ObservationStatus,
+    RuntimeImagesRequest,
 };
 use nemoclaw_sdk::inference_discovery::AuthenticationStatus;
 use nemoclaw_sdk::json_schema::schema_accepts;
@@ -345,6 +346,36 @@ impl JourneyState {
         })
     }
 
+    /// For the question with ID `question`, when it asks for the image of a
+    /// managed service that runs on a managed Docker gateway's engine, the
+    /// read of that engine's runtime images for the service's backend.
+    pub fn runtime_images_request(&self, question: &str) -> Option<RuntimeImagesRequest> {
+        let name = question
+            .strip_prefix("/spec/services/")?
+            .strip_suffix("/image")?;
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
+        let values = &self.authored.values;
+        let service = values.pointer(&format!("/spec/services/{name}"))?;
+        // A placed service runs on its own host, which onboarding doesn't read.
+        if service.get("placement").is_some()
+            || values
+                .pointer("/spec/gateway/management")
+                .and_then(Value::as_str)
+                != Some("managed")
+        {
+            return None;
+        }
+        let backend = runtime_backend(service.get("kind")?.as_str()?)?;
+        let (target, engine) = gateway_engine(values)?;
+        let engine = values.pointer(&engine)?.as_str()?;
+        (target == "docker" && !engine.is_empty()).then(|| RuntimeImagesRequest {
+            engine: engine.to_owned(),
+            backend: backend.to_owned(),
+        })
+    }
+
     pub fn values(&self) -> &Value {
         &self.authored.values
     }
@@ -415,6 +446,18 @@ impl JourneyState {
                 routes_path(&self.authored.values)?
             ))
             .and_then(Value::as_str)
+    }
+}
+
+/// The backend label that the runtime image of a managed service `kind` sets,
+/// which also names the image among a release's pins.
+pub(crate) fn runtime_backend(kind: &str) -> Option<&'static str> {
+    match kind {
+        "vllm" => Some("vllm"),
+        "ollama" => Some("ollama"),
+        "llamaCpp" => Some("llama-cpp"),
+        "nim" => Some("nim"),
+        _ => None,
     }
 }
 

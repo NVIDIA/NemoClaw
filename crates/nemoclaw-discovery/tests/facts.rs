@@ -349,3 +349,57 @@ async fn no_advertised_gpu_and_failed_target_are_unknown_not_zero_capacity() {
     assert!(missing.architecture.is_none());
     assert!(missing.memory_bytes.is_none());
 }
+
+/// A managed service's runtime images are those whose backend label names its
+/// backend and that the engine records by digest, newest first.
+#[tokio::test]
+async fn runtime_images_serve_the_backend_and_have_a_digest_newest_first() {
+    use nemoclaw_discovery::observe_runtime_images;
+    let image = |created: i64, digest: &str, backend: &str| {
+        json!({"Id": "sha256:id", "ParentId": "", "RepoTags": ["nc-prototype-vllm:rust-v1"],
+               "RepoDigests": [digest], "Created": created, "Size": 1, "SharedSize": -1,
+               "Containers": -1, "Labels": {"org.nemoclaw.backend": backend}})
+    };
+    let older = format!("old@sha256:{}", "1".repeat(64));
+    let newer = format!("new@sha256:{}", "2".repeat(64));
+    let images = json!([
+        image(1, &older, "vllm"),
+        image(2, &newer, "vllm"),
+        image(3, &format!("ollama@sha256:{}", "3".repeat(64)), "ollama"),
+        // Docker's classic image store records a local build without a digest.
+        image(4, "<none>@<none>", "vllm"),
+    ]);
+    let fixture = transport::Fixture::start(move |request| {
+        assert!(request.path.starts_with("/images/json"), "{}", request.path);
+        Some((200, serde_json::to_vec(&images).unwrap()))
+    })
+    .await;
+    let observed = observe_runtime_images(&Direct, &fixture.endpoint, "vllm").await;
+    assert_eq!(
+        observed.status,
+        ObservationStatus::Available,
+        "{:?}",
+        observed.reason
+    );
+    assert_eq!(observed.references, [newer, older]);
+}
+
+/// Matching images that the engine records without a digest can't be pinned,
+/// and the observation says how to get one.
+#[tokio::test]
+async fn runtime_images_without_a_digest_explain_how_to_record_one() {
+    let images = json!([{
+        "Id": "sha256:local", "ParentId": "", "RepoTags": ["nc-prototype-vllm:rust-v1"],
+        "RepoDigests": [], "Created": 1, "Size": 1, "SharedSize": -1, "Containers": -1,
+        "Labels": {"org.nemoclaw.backend": "vllm"}
+    }]);
+    let fixture =
+        transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&images).unwrap()))).await;
+    let observed =
+        nemoclaw_discovery::observe_runtime_images(&Direct, &fixture.endpoint, "vllm").await;
+    assert_eq!(observed.status, ObservationStatus::Available);
+    assert!(observed.references.is_empty());
+    let reason = observed.reason.unwrap_or_default();
+    assert!(reason.contains("repository digest"), "{reason}");
+    assert!(reason.contains("containerd"), "{reason}");
+}

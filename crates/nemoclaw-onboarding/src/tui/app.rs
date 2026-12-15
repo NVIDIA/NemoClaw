@@ -14,6 +14,13 @@ use std::{
     path::PathBuf,
 };
 
+/// An image the journey chose because discovery offered only one.
+pub(super) struct AutomaticImage {
+    pub(super) reference: String,
+    /// A managed service's runtime image, rather than a sandbox's agent image.
+    pub(super) runtime: bool,
+}
+
 pub(crate) struct JourneyWizard {
     pub(super) capabilities: Capabilities,
     /// Private, with `observations`, so every change clears `resolution`.
@@ -36,7 +43,7 @@ pub(crate) struct JourneyWizard {
     pub(super) local_engine_candidates: Vec<DiscoveryRequest>,
     pub(super) input: String,
     /// The image selected by discovery, shown on the following question.
-    pub(super) automatic_image: Option<String>,
+    pub(super) automatic_image: Option<AutomaticImage>,
     pub(super) error: Option<String>,
     pub(super) started: bool,
     pub(super) accepted: bool,
@@ -176,7 +183,21 @@ impl JourneyWizard {
                         .values()
                         .find_map(|sandbox| sandbox.pointer("/image/ref").and_then(Value::as_str))
                 })
-                .map(str::to_owned);
+                .map(|reference| AutomaticImage {
+                    reference: reference.to_owned(),
+                    runtime: false,
+                });
+        }
+        let before = self.state.clone();
+        if let Some(reference) = self
+            .state
+            .answer_single_runtime_images(&self.capabilities, &self.observations)
+        {
+            self.history.push(before);
+            self.automatic_image = Some(AutomaticImage {
+                reference,
+                runtime: true,
+            });
         }
         self.invalidate();
     }

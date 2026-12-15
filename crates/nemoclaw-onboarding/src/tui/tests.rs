@@ -7,7 +7,7 @@ use super::{
     logo::BrandImage,
     terminal::{
         accept_review, agent_images_probe, ask_target, credential_probe, discover_before_input,
-        image_probe, local_engine_probe, model_catalog_probe,
+        image_probe, local_engine_probe, model_catalog_probe, runtime_images_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -23,7 +23,7 @@ use nemoclaw_sdk::{
     discovery::{
         AgentImagesObservation, AgentImagesRequest, CredentialRequest, DiscoveryObservation,
         DiscoveryQuery, DiscoveryRequest, EngineObservation, FabricObservation, GatewayObservation,
-        ObservationStatus,
+        ObservationStatus, RuntimeImagesObservation,
     },
     hardware_discovery::HardwareObservation,
     inference_discovery::{CredentialObservation, EndpointObservation},
@@ -3601,4 +3601,140 @@ fn the_review_footer_fits_the_narrowest_terminal() {
         }
         wizard.toggle_configuration();
     }
+}
+
+const SERVICE_IMAGE_QUESTION: &str = "/spec/services/super/image";
+const VLLM_IMAGE: &str =
+    "nc-prototype-vllm@sha256:7777777777777777777777777777777777777777777777777777777777777777";
+const OLDER_VLLM_IMAGE: &str =
+    "nc-prototype-vllm@sha256:8888888888888888888888888888888888888888888888888888888888888888";
+const RELEASE_VLLM_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// The DGX Spark OpenClaw example, a managed vLLM service named `super`, on a
+/// machine whose one Docker engine answered, at the service's image question.
+/// The example's placeholder agent image is replaced on the way.
+fn at_the_service_image_question(capabilities: Capabilities) -> JourneyWizard {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml");
+    let state = load_journey(Source::Template(&path), &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    for _ in 0..60 {
+        let question = wizard.question().unwrap().expect("a question");
+        if question.id() == SERVICE_IMAGE_QUESTION {
+            return wizard;
+        }
+        if question.id() == IMAGE_QUESTION {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+            continue;
+        }
+        wizard.advance();
+        assert!(
+            wizard.error.is_none(),
+            "{}: {:?}",
+            question.id(),
+            wizard.error
+        );
+    }
+    panic!("the journey did not reach the service image question");
+}
+
+/// The engine's runtime images for the backend asked about.
+fn runtime_images(references: &[&str]) -> DiscoveryObservation {
+    DiscoveryObservation::RuntimeImages(RuntimeImagesObservation {
+        status: ObservationStatus::Available,
+        reason: None,
+        references: references
+            .iter()
+            .map(|reference| (*reference).into())
+            .collect(),
+    })
+}
+
+/// The bundled capabilities with a `v0.1.0-rc.5` release whose pins name
+/// `image` as its vLLM runtime.
+fn with_release_vllm_image(image: &str) -> Capabilities {
+    let pins = serde_json::json!({
+        "release": "v0.1.0-rc.5",
+        "components": {
+            "fabric": {
+                "version": nemoclaw_sdk::fabric_catalog::FabricCatalog::bundled_ref().fabric_revision
+            },
+            "vllm": {"image": image, "version": "v0.1.0-rc.5"},
+        },
+        "agentImages": [],
+    });
+    Capabilities::available()
+        .with_release_pins(pins.to_string().as_bytes(), "v0.1.0-rc.5")
+        .unwrap()
+}
+
+#[test]
+fn the_only_vllm_image_on_the_engine_answers_the_service_image_question() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).expect("the service image question reads the engine");
+    assert_eq!(
+        query,
+        DiscoveryQuery::RuntimeImages(nemoclaw_sdk::discovery::RuntimeImagesRequest {
+            engine: "unix:///var/run/docker.sock".into(),
+            backend: "vllm".into(),
+        })
+    );
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert_ne!(
+        wizard
+            .question()
+            .unwrap()
+            .map(|question| question.id().to_owned()),
+        Some(SERVICE_IMAGE_QUESTION.to_owned()),
+        "the sole image should answer the question"
+    );
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(VLLM_IMAGE))
+    );
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(
+        text.contains("only image discovered for this service's runtime"),
+        "{text}"
+    );
+    assert!(text.contains(VLLM_IMAGE), "{text}");
+}
+
+#[test]
+fn several_vllm_images_stay_a_choice_that_suggests_the_newest() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE, OLDER_VLLM_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(VLLM_IMAGE),
+            serde_json::json!(OLDER_VLLM_IMAGE)
+        ]
+    );
+    assert_eq!(question.suggestion(), Some(&serde_json::json!(VLLM_IMAGE)));
+}
+
+#[test]
+fn the_release_vllm_image_answers_when_the_engine_has_none() {
+    let mut wizard = at_the_service_image_question(with_release_vllm_image(RELEASE_VLLM_IMAGE));
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[]));
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(RELEASE_VLLM_IMAGE))
+    );
+}
+
+#[test]
+fn an_engine_without_vllm_images_links_the_runtime_build_instructions() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    let note = question.note().unwrap_or_default();
+    assert!(note.contains("building-a-runtime-image"), "{note}");
 }

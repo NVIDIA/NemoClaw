@@ -52,6 +52,11 @@ When no usable local image fits the harness, release and release candidate CLIs 
 The suggestions match the selected adapter in the release metadata. Onboarding selects a sole match or lists multiple matches as choices.
 If the pins are unavailable or name another release or Fabric revision, onboarding offers local images and manual entry.
 A suggested release image has not been pulled or validated on your engine. Apply can pull the digest and check it.
+
+For a managed vLLM, Ollama, llama.cpp, or NIM service on a managed Docker gateway, onboarding also lists the engine's [runtime images](../build-deploy/build.md#building-a-runtime-image) for that service, newest first, by their `org.nemoclaw.backend` label and repository digest.
+When the engine holds none, a release or release candidate CLI suggests the release's runtime image from `version-pins.json`.
+Onboarding selects a sole image and names it on the next question; press **Left Arrow** there to choose another.
+A service with SSH placement runs on another host, so onboarding doesn't list images for it.
 Refer to [provider discovery](../reference/provider.md#engine-and-fabric-discovery) for the read contracts.
 
 ## Reviewing and Saving the YAML

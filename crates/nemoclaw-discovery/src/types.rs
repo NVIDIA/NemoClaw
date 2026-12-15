@@ -5,6 +5,7 @@
 use crate::{
     hardware::HardwareObservation,
     inference::{CredentialObservation, EndpointObservation, EndpointRequest},
+    runtime_images::{RuntimeImagesObservation, RuntimeImagesRequest},
 };
 pub use nemoclaw_backend::ObservationStatus;
 use nemoclaw_fabric::capabilities::{FabricRequirements, Support};
@@ -39,6 +40,9 @@ pub enum DiscoveryQuery {
     /// The images on an engine that install an adapter, which onboarding
     /// offers for a sandbox image; a plan never lists them.
     AgentImages(AgentImagesRequest),
+    /// The runtime images on an engine for a managed service's backend, which
+    /// onboarding offers for the service's image; a plan never lists them.
+    RuntimeImages(RuntimeImagesRequest),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +94,7 @@ pub enum DiscoveryObservation {
     Gateway(GatewayObservation),
     Credential(CredentialObservation),
     AgentImages(AgentImagesObservation),
+    RuntimeImages(RuntimeImagesObservation),
 }
 
 impl DiscoveryObservation {
@@ -102,6 +107,7 @@ impl DiscoveryObservation {
             Self::Gateway(value) => value.status,
             Self::Credential(value) => value.status,
             Self::AgentImages(value) => value.status,
+            Self::RuntimeImages(value) => value.status,
         }
     }
 }
@@ -147,6 +153,7 @@ query_kinds! {
     Gateway(GatewayRequest) => GatewayObservation,
     Credential(CredentialRequest) => CredentialObservation,
     AgentImages(AgentImagesRequest) => AgentImagesObservation,
+    RuntimeImages(RuntimeImagesRequest) => RuntimeImagesObservation,
 }
 
 /// Any kind of read, answered by any kind of observation.
