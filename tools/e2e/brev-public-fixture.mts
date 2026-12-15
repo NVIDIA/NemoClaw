@@ -43,10 +43,12 @@ function readJson<T>(source: string): T {
 class ControlCommandError extends Error {
   readonly rateLimited: boolean;
   readonly exitCode: number | undefined;
-  constructor(message: string, rateLimited: boolean, exitCode?: number) {
+  readonly timedOut: boolean;
+  constructor(message: string, rateLimited: boolean, exitCode?: number, timedOut = false) {
     super(message);
     this.rateLimited = rateLimited;
     this.exitCode = exitCode;
+    this.timedOut = timedOut;
   }
 }
 async function command(bin: string, args: string[], timeout = 60_000, retry = 0): Promise<string> {
@@ -97,6 +99,7 @@ async function command(bin: string, args: string[], timeout = 60_000, retry = 0)
       `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(exitCode) ? exitCode : "unknown"}, timeout=${timedOut}, rateLimited=${rateLimited})`,
       rateLimited,
       exitCode,
+      timedOut,
     );
   }
 }
@@ -390,19 +393,49 @@ try {
   fs.rmSync(startupFile, { force: true });
 }
 const deadline = operationDeadline;
+// Bounded evidence for a readiness timeout. Record only counts, elapsed seconds
+// and allowlisted categories. Never record Brev or SSH output, names, IDs or endpoints.
+const readinessStartedAt = Date.now();
+const elapsedSeconds = (): number => Math.round((Date.now() - readinessStartedAt) / 1000);
+const evidence = {
+  polls: 0,
+  vmSeenAt: undefined as number | undefined,
+  shell: "none",
+  readyAt: undefined as number | undefined,
+  endpointsOpenedAt: undefined as number | undefined,
+  sshEndpointAt: undefined as number | undefined,
+  probes: 0,
+  lastProbe: "none",
+};
+const observedShell = (status: unknown): string =>
+  typeof status === "string" && /^[A-Z][A-Z_ ]{0,23}$/u.test(status) ? status : "other";
+const probeOutcome = (error: unknown): string => {
+  if (!(error instanceof ControlCommandError)) return "error";
+  if (error.timedOut) return "timeout";
+  return Number.isInteger(error.exitCode) && error.exitCode! >= 0 && error.exitCode! <= 255
+    ? `exit-${error.exitCode}`
+    : "error";
+};
+const at = (seconds: number | undefined): string =>
+  seconds === undefined ? "never" : `${seconds}s`;
 let ready = false;
 let endpoints: Array<{ origin: string; port: number }> | undefined;
 let sshEndpoint: RegExpMatchArray | undefined;
 const knownHostsFile = path.join(directory, "known_hosts");
 while (Date.now() < deadline) {
+  evidence.polls += 1;
   const current = await workspace();
   if (current) {
+    evidence.vmSeenAt ??= elapsedSeconds();
+    evidence.shell = observedShell(current.shell_status);
+    if (current.shell_status === "READY") evidence.readyAt ??= elapsedSeconds();
     owner.id ??= current.id;
     if (owner.id !== current.id) throw new Error("public fixture identity changed");
     write(ownerFile, owner);
     // Port registration needs the owned VM identity, not its SSH listener.
     // Overlap it with boot so cold-start time cannot consume its setup window.
     endpoints ??= await openEndpoints();
+    evidence.endpointsOpenedAt ??= elapsedSeconds();
     if (!sshEndpoint && current.shell_status === "READY") {
       const exposed = readJson<Array<{ destination_port: number; endpoint: string }>>(
         await command(brev, ["ports", "ls", owner.id, "--json"]),
@@ -414,12 +447,15 @@ while (Date.now() < deadline) {
         if (!parsed || Number(parsed[2]) < 1 || Number(parsed[2]) > 65535)
           throw new Error("invalid SSH endpoint");
         sshEndpoint = parsed;
+        evidence.sshEndpointAt ??= elapsedSeconds();
         fs.writeFileSync(knownHostsFile, `[${parsed[1]}]:${parsed[2]} ${hostKey}\n`, {
           mode: 0o600,
         });
       }
     }
     if (current.shell_status === "READY" && sshEndpoint) {
+      evidence.probes += 1;
+      evidence.lastProbe = "accepted-command";
       try {
         // The generated host key becomes active only when startup has checked
         // all restrictions and reloaded sshd. ForceCommand must reject `true`.
@@ -451,6 +487,7 @@ while (Date.now() < deadline) {
           10_000,
         );
       } catch (error) {
+        evidence.lastProbe = probeOutcome(error);
         if (error instanceof ControlCommandError && error.exitCode === 1) {
           ready = true;
           break;
@@ -461,7 +498,13 @@ while (Date.now() < deadline) {
   await delay(randomInt(15_000, 20_001));
 }
 if (!ready || !endpoints || !sshEndpoint)
-  throw new Error("restricted public fixture host did not become ready");
+  throw new Error(
+    "restricted public fixture host did not become ready " +
+      `(polls=${evidence.polls}, vm_seen=${at(evidence.vmSeenAt)}, shell=${evidence.shell}, ` +
+      `shell_ready=${at(evidence.readyAt)}, endpoints_opened=${at(evidence.endpointsOpenedAt)}, ` +
+      `ssh_endpoint=${at(evidence.sshEndpointAt)}, probes=${evidence.probes}, ` +
+      `last_probe=${evidence.lastProbe})`,
+  );
 async function openEndpoints(): Promise<Array<{ origin: string; port: number }>> {
   const result: Array<{ origin: string; port: number }> = [];
   for (const port of ports) {

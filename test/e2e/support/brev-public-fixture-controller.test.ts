@@ -80,6 +80,7 @@ if (args[0] === 'ls') {
   if (process.env.INVENTORY_GAP_READ === String(visibilityReads)) { console.log(JSON.stringify({workspaces:[]})); return; }
   const visible = rows.filter(item => item.name !== process.env.DELAY_CURRENT_NAME || visibilityReads >= Number(process.env.DELAY_CURRENT_READS));
     if (process.env.PROVISIONING_PORT_READ && visibilityReads < 3) visible.forEach(item => item.shell_status = 'PROVISIONING');
+    if (process.env.REPORTED_SHELL_STATUS) visible.forEach(item => item.shell_status = process.env.REPORTED_SHELL_STATUS);
   console.log(process.env.MALFORMED_INVENTORY ? 'PRIVATE_RESPONSE_CREDENTIAL' : JSON.stringify({workspaces: process.env.NULL_EMPTY_INVENTORY && visible.length === 0 ? null : visible}));
 }
 else if (args[0] === 'create') {
@@ -114,7 +115,7 @@ else process.exit(99);
     `#!/usr/bin/env node
 const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(['ssh', ...process.argv.slice(2)]) + '\\n');
-process.exit(process.env.ALLOW_SSH_COMMAND ? 0 : 1);
+process.exit(process.env.SSH_PROBE_EXIT ? Number(process.env.SSH_PROBE_EXIT) : process.env.ALLOW_SSH_COMMAND ? 0 : 1);
 `,
     { mode: 0o755 },
   );
@@ -286,6 +287,47 @@ it("refuses a host that accepts commands instead of enforcing the forwarding-onl
   expect(fs.existsSync(path.join(f.state, "startup.sh"))).toBe(false);
   expect(f.run("cleanup").status).toBe(0);
 });
+
+it.each([
+  ["a host that accepts the probe command", { ALLOW_SSH_COMMAND: "1" }, "accepted-command"],
+  ["an unreachable SSH endpoint", { SSH_PROBE_EXIT: "255" }, "exit-255"],
+])(
+  "classifies a readiness timeout for %s without exposing output (#15276)",
+  (_label, env, probe) => {
+    const f = fixture();
+    const result = f.run("prepare", env);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /restricted public fixture host did not become ready \(polls=\d+, vm_seen=\d+s, shell=READY, shell_ready=\d+s, endpoints_opened=\d+s, ssh_endpoint=\d+s, probes=[1-9]\d*, last_probe=/u,
+    );
+    expect(result.stderr).toContain(`last_probe=${probe})`);
+    const forbidden = ["HOST_ONLY_API_SECRET", f.name, "ownedvm", "brev.nvidia.com", "FakeHostKey"];
+    expect(result.stdout + result.stderr).not.toMatch(
+      new RegExp(
+        forbidden.map((value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|"),
+        "u",
+      ),
+    );
+    expect(f.run("cleanup").status).toBe(0);
+  },
+);
+
+it.each([
+  ["PROVISIONING", "PROVISIONING"],
+  ["a status outside the allowlist", "sk-private-token-123"],
+])(
+  "reports a VM that never reaches READY as %s without echoing its status (#15276)",
+  (_label, status) => {
+    const f = fixture();
+    const result = f.run("prepare", { REPORTED_SHELL_STATUS: status });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /did not become ready \(polls=\d+, vm_seen=\d+s, shell=(PROVISIONING|other), shell_ready=never, endpoints_opened=\d+s, ssh_endpoint=never, probes=0, last_probe=none\)/u,
+    );
+    expect(result.stdout + result.stderr).not.toContain("sk-private-token-123");
+    expect(f.run("cleanup").status).toBe(0);
+  },
+);
 
 it.each(["before", "after"])(
   "reconciles a port rate rejection %s acceptance before repeating a write",
