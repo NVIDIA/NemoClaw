@@ -3,18 +3,26 @@
 
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
+import { describeRebuildPolicyConflicts } from "./index";
 import { materializeOpenClawPricingPins } from "./preset-parsing";
 
 const preset = `preset:\n  name: openclaw-pricing\nnetwork_policies:\n  openclaw-pricing:\n    endpoints:\n      - host: openrouter.ai\n        port: 443\n        protocol: rest\n        rules:\n          - allow: { method: GET, path: /api/v1/models }\n`;
 
-function live(...routes: Array<{ key: string; pins?: string[] }>): string {
+function live(...routes: Array<{ key: string; pins?: string[]; tls?: unknown }>): string {
   return YAML.stringify({
     version: 1,
     network_policies: Object.fromEntries(
-      routes.map(({ key, pins }) => [
+      routes.map(({ key, pins, tls }) => [
         key,
         {
-          endpoints: [{ host: "openrouter.ai", port: 443, ...(pins ? { allowed_ips: pins } : {}) }],
+          endpoints: [
+            {
+              host: "openrouter.ai",
+              port: 443,
+              ...(pins ? { allowed_ips: pins } : {}),
+              ...(tls !== undefined ? { tls } : {}),
+            },
+          ],
         },
       ]),
     ),
@@ -35,6 +43,21 @@ describe("OpenClaw pricing with overlapping OpenRouter providers", () => {
     expect(endpoint.allowed_ips).toEqual([...pins].sort());
     expect(endpoint.rules).toEqual([{ allow: { method: "GET", path: "/api/v1/models" } }]);
     expect(content).not.toContain("api_key");
+  });
+
+  it("propagates matching explicit TLS settings so rebuild policy checks stay conflict-free", () => {
+    const pins = ["34.117.59.81", "104.18.8.134"];
+    const current = live(
+      { key: "_provider_nemoclaw_custom_openrouter_v1", pins, tls: "terminate" },
+      { key: "native_hosted_inference", pins, tls: "terminate" },
+    );
+    const content = materializeOpenClawPricingPins(current, preset);
+    const pricingEntries = YAML.parse(content).network_policies;
+    expect(pricingEntries["openclaw-pricing"].endpoints[0].allowed_ips).toEqual([...pins].sort());
+    expect(pricingEntries["openclaw-pricing"].endpoints[0].tls).toBe("terminate");
+    const merged = YAML.parse(current);
+    merged.network_policies["openclaw-pricing"] = pricingEntries["openclaw-pricing"];
+    expect(describeRebuildPolicyConflicts("alpha", YAML.stringify(merged), "openclaw")).toBeNull();
   });
 
   it("leaves the built-in preset unchanged when there is no OpenRouter overlap", () => {
@@ -83,5 +106,24 @@ describe("OpenClaw pricing with overlapping OpenRouter providers", () => {
         preset,
       ),
     ).toThrow("conflicting IP pins");
+    expect(() =>
+      materializeOpenClawPricingPins(
+        live(
+          {
+            key: "_provider_nemoclaw_custom_openrouter_v1",
+            pins: ["34.117.59.81"],
+            tls: "terminate",
+          },
+          { key: "native_hosted_inference", pins: ["34.117.59.81"] },
+        ),
+        preset,
+      ),
+    ).toThrow("conflicting TLS settings");
+    expect(() =>
+      materializeOpenClawPricingPins(
+        live({ key: "native_hosted_inference", pins: ["34.117.59.81"], tls: "" }),
+        preset,
+      ),
+    ).toThrow("invalid TLS setting");
   });
 });
