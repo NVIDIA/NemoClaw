@@ -260,6 +260,10 @@ jobs:
               # checks the CUDA device during apply, then inference exercises it.
               [[ $(uname -r) == *[Mm]icrosoft*WSL2* ]]
               test -c /dev/dxg
+              # Record non-unique device facts before the model's family gate.
+              # Device ID is a PCI model ID, not a device UUID or serial number.
+              smi=$(command -v nvidia-smi || printf '%s' /usr/lib/wsl/lib/nvidia-smi)
+              "$smi" --query-gpu=name,compute_cap,pci.device_id,driver_version --format=csv,noheader
               gpu='' ;;
             *) exit 1 ;;
           esac
