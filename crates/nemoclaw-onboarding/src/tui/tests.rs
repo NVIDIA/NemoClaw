@@ -1922,6 +1922,50 @@ fn a_short_terminal_keeps_the_image_enter_would_save_on_screen() {
     );
 }
 
+/// Images whose tag lists fill the picker still differ on the active row: it
+/// starts with the start of the digest, so long tags can't push the only
+/// identifying part below the screen. (#15320)
+#[test]
+fn long_tags_leave_the_active_image_digest_on_screen() {
+    let tags: Vec<String> = (1..=40)
+        .map(|n| format!("registry.example.com/team/nemoclaw-hermes-agent:release-{n}"))
+        .collect();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available", "reason": null,
+                "references": [HERMES_IMAGE, OLDER_HERMES_IMAGE],
+                "details": {
+                    HERMES_IMAGE: {"tags": tags},
+                    OLDER_HERMES_IMAGE: {"tags": tags},
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    for (image, digest) in [
+        (HERMES_IMAGE, "sha256:111111111111"),
+        (OLDER_HERMES_IMAGE, "sha256:222222222222"),
+    ] {
+        let question = wizard.question().unwrap().unwrap();
+        assert_eq!(
+            question.choices()[wizard.choice_index(&question)],
+            serde_json::json!(image)
+        );
+        let screen = screen(&wizard, 80, 24);
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains('●') && line.contains(digest)),
+            "the active row must name {digest}:\n{screen}"
+        );
+        wizard.press(key(KeyCode::Down));
+    }
+}
+
 #[test]
 fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() {
     let wizard = reviewing_wizard_with("nvidia.fabric.hermes");

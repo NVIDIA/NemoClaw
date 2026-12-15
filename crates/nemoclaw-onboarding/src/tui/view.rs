@@ -290,7 +290,12 @@ impl JourneyWizard {
                                 .map(|details| details.tags.join(", "))
                                 .filter(|tags| !tags.is_empty())
                                 .unwrap_or_else(|| "tags not advertised".into());
-                            format!("{tags} · {label}")
+                            // The digest leads, so a row whose tags fill the
+                            // screen still shows which image it is.
+                            match value.as_str().and_then(short_digest) {
+                                Some(digest) => format!("{digest} · {tags} · {label}"),
+                                None => format!("{tags} · {label}"),
+                            }
                         }
                         None => label,
                     }
@@ -581,6 +586,13 @@ fn welcome() -> Vec<Line<'static>> {
         Line::from(""),
         muted("Press Enter to begin."),
     ]
+}
+
+/// The algorithm and first 12 hex digits of `reference`'s digest, as Docker
+/// abbreviates image IDs, or `None` when it names no digest.
+fn short_digest(reference: &str) -> Option<String> {
+    let (_, hex) = reference.rsplit_once("@sha256:")?;
+    Some(format!("sha256:{}", hex.get(..12)?))
 }
 
 fn choice_line(value: &str, active: bool) -> Line<'static> {
