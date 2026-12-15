@@ -19,7 +19,6 @@ jobs:
     timeout-minutes: 5
     concurrency:
       group: pr-limit-${{ github.repository }}-${{ github.event.pull_request.user.login }}
-      queue: max
       cancel-in-progress: false
     steps:
       - name: Check open PR count for author

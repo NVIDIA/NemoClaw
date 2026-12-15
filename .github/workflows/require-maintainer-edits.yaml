@@ -3,11 +3,10 @@
 
 name: Governance / Require Maintainer Edits for Fork PRs
 
-# pull_request_target runs in the base repo context. This workflow is safe for
-# fork PRs because it never checks out or executes pull request code; it only
-# reads event metadata from the pull_request payload.
+# Only reads event metadata from the pull_request payload, so pull_request is
+# sufficient without privileged pull_request_target access.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions:

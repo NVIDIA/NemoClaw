@@ -18,7 +18,6 @@ jobs:
     if: ${{ github.repository == 'NVIDIA/NemoClaw' && ((github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'v0' && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw')) }}
     concurrency:
       group: candidate-upgrade-admission-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
-      queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
