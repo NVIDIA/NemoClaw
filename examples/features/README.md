@@ -12,6 +12,7 @@ Build the selected harness images, copy the YAML, replace deployment identity an
 |---|---|---|
 | [multiple-sandboxes.yaml](multiple-sandboxes.yaml) | Different harnesses share inference | OpenClaw, Deep Agents, and Pi images; five independent sandboxes. This does not arrange agent-to-agent communication. |
 | [multiple-models.yaml](multiple-models.yaml) | Several model choices at one provider | An endpoint serving both models; the researcher has smart and fast routes, and the writer has only fast. |
+| [model-switch-pi.yaml](model-switch-pi.yaml) | Automatic frontier-to-cheap Model Switch on Pi | An OpenAI-compatible endpoint serving both models and `OPENAI_API_KEY`; Pi hands routine steps from `smart` to `fast` under a cheap judge. |
 | [multiple-providers.yaml](multiple-providers.yaml) | Local and hosted inference | Two compatible endpoints and `HOSTED_API_KEY`; the researcher can select hosted or local inference. |
 | [inline-inference.yaml](inline-inference.yaml) | Define a provider at its consuming route | One endpoint; one agent uses the inline provider without a shared definition. |
 | [openclaw.yaml](../agents/openclaw.yaml) | Select the Responses API and output-token limit | A compatible Responses endpoint and model; the agent receives the declared limit. |
