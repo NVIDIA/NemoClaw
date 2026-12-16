@@ -90,7 +90,7 @@ The bundle pins these providers:
 None of them exposes ephemeral resources or provider functions.
 
 The NemoClaw providers' addresses are under `nvidia.github.io/nemoclaw`.
-The registry behind that address isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)): the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
+The registry behind that address isn't published: the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
 
 ### OpenShell Resources and Data Sources
 
@@ -111,8 +111,9 @@ For mutual TLS, it also takes the `tls_certificate_env` and `tls_key_env` variab
 Its `ref` carries those names, never their values.
 For a managed Kubernetes or OpenShift gateway, it takes `kubernetes`, the gateway's specification as JSON, instead of `endpoint` and the credential and TLS variables.
 The specification's `settings` hold the gateway's `target`, as in [the Kubernetes HCL example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.tf).
-Each provider that reaches such a gateway opens its own port forward on a free loopback port and keeps it open while OpenTofu runs.
-The forward uses the kubeconfig the specification names, or the service account of the pod it runs in when the specification names none, and the development credentials in the SDK's state directory.
+With `kubeconfig`, each provider opens a port forward on a free loopback port and keeps it open while OpenTofu runs.
+Without `kubeconfig`, the provider uses the pod's service account for Kubernetes API calls and connects to `https://<release>.<namespace>.svc:8080` without `pods/portforward`.
+The [pod](../build-deploy/kubernetes.md#running-nemoclaw-in-a-pod) needs DNS and network access to the gateway Service on port 8080.
 A literal object of the same shape, with `type = "openshell_gateway"`, also works where no data source is read, such as an SDK teardown graph.
 Objects keep their gateway connection in state, so refresh and removal reach the same gateway without provider configuration.
 Credential and TLS references update in place.
@@ -307,7 +308,7 @@ A literal IP grants only that address.
 A DNS name receives no private-network grant.
 `binaries` must list the absolute paths of the callers allowed to use the credential.
 
-The provider resolves the host variable during apply and sends its value to OpenShell's credential store.
+During apply, the provider resolves the [credential reference](#credential-digests) and sends the value to OpenShell's credential store.
 OpenTofu state and the exported `ref` contain the variable name and a [digest](#credential-digests) of the value, never the value itself.
 OpenShell projects a credential placeholder into `NEMOCLAW_API_BOOKING_KEY` for `name = "booking"`.
 The agent does not receive the stored credential value.
@@ -319,7 +320,7 @@ The registration is named `booking` and its profile `nemoclaw-api-booking`.
 Changing `credential_env` updates the stored credential in place on the next apply, retaining the registration and attached sandbox.
 A new value behind the same host variable updates the registration in place, as [credential digests](#credential-digests) describes.
 Credential propagation to an already-running client has not been qualified.
-Plan reads the host variable only to check it against the digest, and only when its environment holds the variable.
+Plan reads the credential only to check it against the digest.
 A missing profile is recreated in place.
 A missing registration replaces the reconstructible pair without replacing its sandbox.
 Foreign ownership or an incomplete observation stops planning.
@@ -336,8 +337,10 @@ OpenShell can't report a registered value, so the provider records the digest wh
 The schema marks it sensitive, so plans hide it.
 It is empty for a registration without a credential or with a `credential_source`.
 
-When a plan's environment holds the variable `credential_env` names and its value doesn't match the digest, the plan updates the registration in place and leaves `credential_digest` unknown, and apply registers the value and records its digest.
-A plan whose environment doesn't hold the variable keeps the digest and plans no change.
+For `credential_env = "NAME"`, the provider uses a nonempty `NAME` first, then the file that `NAME_FILE` names, following the [CLI's resolution rules](cli.md#credential-resolution).
+If the resolved value doesn't match the digest, plan proposes an in-place update and leaves `credential_digest` unknown.
+Apply records the digest of the value it sent, so if the file changes during registration, the next plan detects the new value.
+If plan can't read the credential, it keeps the recorded digest and proposes no change for that value.
 A changed `credential_env` also leaves the digest unknown.
 
 The provider never replaces a sandbox for a new credential.
@@ -1110,7 +1113,7 @@ The Docker and Helm providers have fixed release versions and checksum-pinned na
 
 ## Direct OpenTofu Usage
 
-The providers are not published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+The providers are not published.
 Refer to [compatibility](compatibility.md) for the supported examples, import, adoption, state backends, and what each release guarantees.
 [Using the Providers From Your Own OpenTofu Project](../build-deploy/opentofu-project.md) covers installation, state, pipelines, credentials, and what the CLI and SDK add.
 

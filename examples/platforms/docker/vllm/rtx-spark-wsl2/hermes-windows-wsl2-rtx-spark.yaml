@@ -35,7 +35,7 @@ spec:
         reasoningParser: qwen3
         enforceEager: true
         port: 19107
-        contextTokens: 32768
+        contextTokens: 65536
         maxSequences: 1
         batchTokens: 1024
         speculativeTokens: 0

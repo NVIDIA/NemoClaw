@@ -165,14 +165,16 @@ pub(crate) async fn fulfill<R: AsyncBufRead + Unpin>(
     let mut secrets = fulfill_references(
         required,
         non_interactive,
-        |name| std::env::var(name).ok(),
+        |name| nemoclaw_sdk::EnvironmentSecrets.resolve(name).ok(),
         prompt_mode,
         lines,
         &mut stderr,
         cancel,
     )
     .await?;
-    secrets.add_available(document.credential_names(), |name| std::env::var(name).ok());
+    secrets.add_available(document.credential_names(), |name| {
+        nemoclaw_sdk::EnvironmentSecrets.resolve(name).ok()
+    });
     Ok(Arc::new(secrets))
 }
 

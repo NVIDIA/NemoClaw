@@ -18,6 +18,8 @@ pub const GIB: u64 = 1 << 30;
 #[derive(Clone, Debug, Default)]
 pub struct Capacity {
     pub firmware: firmware::FirmwareIdentity,
+    /// True only when the execution host reports the WSL2 kernel identity.
+    pub wsl2: bool,
     pub architecture: String,
     pub gpu: String,
     pub driver_major: u32,
@@ -25,6 +27,9 @@ pub struct Capacity {
     pub compute_capability: u32,
     /// Framebuffer counters; None means the device reports them as unsupported.
     pub gpu_memory: Option<GpuMemory>,
+    /// CUDA total for the single visible GPU, observed inside the serving image.
+    /// On WSL this includes shared memory that NVML framebuffer counters exclude.
+    pub cuda_total: Option<u64>,
     pub total: u64,
     pub available: u64,
     pub free: u64,
@@ -34,7 +39,7 @@ pub struct Capacity {
     pub gpus: Vec<Gpu>,
 }
 impl Capacity {
-    /// Keep the observed name; only Spark firmware can qualify a GB10 placeholder.
+    /// Preserve reported names; placeholders require independent platform and GPU identity.
     pub fn matches_gpu_name(&self, gpu: &Gpu, required: &str) -> bool {
         gpu.name == required
             || (required == "NVIDIA GB10"
@@ -45,6 +50,15 @@ impl Capacity {
                     .strip_prefix("NVIDIA JMJWOA-Generic-")
                     .is_some_and(|suffix| !suffix.is_empty())
                 // This identifies GB10; higher capability alone does not establish its identity.
+                && gpu.compute_capability == 121)
+            || (required == "NVIDIA RTX Spark N1X"
+                && self.architecture == "arm64"
+                && self.wsl2
+                && self.gpus.len() == 1
+                && gpu.name == "NVIDIA JMJWOA-Generic-GPU"
+                // N1X development identity documented in NVIDIA/NemoClaw#10076.
+                // The generic name and compute capability alone also occur on other hardware.
+                && gpu.pci_device_id == Some(0x2e2a_10de)
                 && gpu.compute_capability == 121)
     }
     /// Managed inference serves a model on one GPU, so it refuses a host or
@@ -83,6 +97,8 @@ impl Capacity {
 /// One GPU as `nvidia-smi` reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gpu {
+    /// Combined PCI device (upper 16 bits) and vendor identity; None is unobservable.
+    pub pci_device_id: Option<u32>,
     /// `nvidia-smi`'s index, which can change when the host restarts.
     pub index: u32,
     pub uuid: String,
@@ -92,6 +108,15 @@ pub struct Gpu {
     pub compute_capability: u32,
     /// Framebuffer counters; None means the device reports them as unsupported.
     pub memory: Option<GpuMemory>,
+}
+
+/// Classify the bounded kernel release read from the execution host.
+pub fn is_wsl2_kernel(release: &str) -> bool {
+    let release = release.strip_suffix('\n').unwrap_or(release);
+    release.len() <= 256
+        && release.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && !release.chars().any(|c| c.is_whitespace() || c.is_control())
+        && release.ends_with("-microsoft-standard-WSL2")
 }
 
 /// GPU framebuffer memory counters in bytes, independent of compute capability.

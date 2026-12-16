@@ -36,7 +36,7 @@ A final release is published only when its `version-pins.json` matches its tag's
 ## Configuration
 
 `v1alpha1` can change between releases without migration.
-Release notes list breaking changes after releases are published ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+Release notes list breaking changes after releases are published.
 Within a release, configuration from `export` re-applies to the same deployment.
 
 ## Deployment State
@@ -51,9 +51,9 @@ They do not upgrade it.
 ## Rust SDK API
 
 `nemoclaw-sdk` follows Semantic Versioning for 0.x versions: a minor release, such as 0.1 to 0.2, can break the API.
-The crate is not published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+The crate is not published.
 Generate its API reference locally as [the SDK guide](sdk.md#package-distribution-and-api-reference) describes.
-A hosted reference follows the documentation site ([#12644](https://github.com/NVIDIA/NemoClaw/issues/12644)).
+No hosted reference is published.
 
 ## Derived Agent Images
 
@@ -73,20 +73,21 @@ Hand-written HCL runs under OpenTofu.
 CI also runs the providers' contract tests and the integration scenarios for the two examples under Terraform 1.12.2 as an advisory check, so Terraform is not yet a supported engine ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
 The bundle doesn't include Terraform, and the CLI and SDK always run the bundled OpenTofu.
 Terraform's test runner reports the refused deletion of retained storage as a failed run, which OpenTofu reports as a success, so the runner accepts that refusal and no other teardown error.
-Both engines resolve the providers' `nvidia.github.io/nemoclaw` addresses, so once the registry is published ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)) the same addresses serve either one.
+Both engines resolve the providers' `nvidia.github.io/nemoclaw` addresses, so once the registry is published, the same addresses serve either one.
 
 ## Written OpenTofu Projects
 
-`nemoclaw compile` writes a configuration out once as an OpenTofu project in HCL, rendered from the graph that the release's SDK compiles for `apply`.
+`nemoclaw export FILE --format hcl` writes a configuration out once as an OpenTofu project in HCL, rendered from the graph that the release's SDK compiles for `apply`.
 The project pins the providers of the bundle that wrote it, and later releases do not change it.
-To take up a later release, update the project by hand, or compile the configuration into a new directory and compare.
+To take up a later release, update the project by hand, or write the configuration out into a new directory and compare.
+`nemoclaw export --format hcl` writes the same project for an existing deployment, with the deployment's ownership generations, and copies the deployment's OpenTofu state into it, leaving the state directory as it was.
 
 A written project is hand-written HCL from then on.
 It gives up what the CLI and SDK do around OpenTofu, as [Choosing a Path](../build-deploy/opentofu-project.md#choosing-a-path) lists, such as the pending-creation guard, the plan checks, recovery, and `export`.
 It keeps `prevent_destroy` on the workspace and retained storage.
 Its README tears the deployment down as `nemoclaw destroy` does: remove the workspace's `prevent_destroy`, then run the `tofu destroy` command that excludes the retained storage.
 
-The command refuses a managed Kubernetes or OpenShift gateway, whose configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies.
+Both forms refuse a managed Kubernetes or OpenShift gateway, whose configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies.
 
 ## Import, Adoption, and State Backends
 
