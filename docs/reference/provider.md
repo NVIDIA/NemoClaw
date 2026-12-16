@@ -90,7 +90,7 @@ The bundle pins these providers:
 None of them exposes ephemeral resources or provider functions.
 
 The NemoClaw providers' addresses are under `nvidia.github.io/nemoclaw`.
-The registry behind that address isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)): the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
+The registry behind that address isn't published: the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
 
 ### OpenShell Resources and Data Sources
 
@@ -370,6 +370,9 @@ It provides these gateway installation types:
 `openshell_podman_gateway` also requires the gateway `endpoint`, an HTTP origin with an unprivileged loopback port.
 `openshell_gateway_storage` requires `endpoint` for Podman and rejects it for Docker, whose gateway data does not depend on the listen port.
 It returns the volume's `data_path`.
+The Podman gateway's computed `storage_migration` is empty when sandbox storage is exposed at the engine host path.
+For a gateway with the older container-only storage path, planning reports a reason and replaces the gateway container.
+Apply the original configuration with its retained state directory to recover; replacement keeps the storage volume, bridge, signing identity, and credential encryption key.
 The storage volume, bridge network, and initialization labels derive from `name`, `owner`, and the other settings, so changing any of them requires new storage.
 Planning new storage, or a new Podman gateway, fails when another network on the engine overlaps `network_cidr`.
 The deployment's own network, found by name and owner, does not count.
@@ -1107,7 +1110,7 @@ The Docker and Helm providers have fixed release versions and checksum-pinned na
 
 ## Direct OpenTofu Usage
 
-The providers are not published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+The providers are not published.
 Refer to [compatibility](compatibility.md) for the supported examples, import, adoption, state backends, and what each release guarantees.
 [Using the Providers From Your Own OpenTofu Project](../build-deploy/opentofu-project.md) covers installation, state, pipelines, credentials, and what the CLI and SDK add.
 

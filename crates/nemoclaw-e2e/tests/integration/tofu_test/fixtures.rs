@@ -298,11 +298,69 @@ fn container_inspect(container: &Value) -> Value {
             "StartedAt": container.get("started_at").cloned().unwrap_or(json!("2026-01-01T00:00:00Z"))}})
 }
 
+/// The files of the gateway's TLS listener: the CA that signed its
+/// certificate for 127.0.0.1, and a client certificate and key it accepts.
+pub struct GatewayTls {
+    pub ca: PathBuf,
+    pub certificate: PathBuf,
+    pub key: PathBuf,
+    _directory: tempfile::TempDir,
+}
+
+impl GatewayTls {
+    /// A new CA, and the listener's TLS configuration, which accepts a client
+    /// certificate from that CA but doesn't require one, as OpenShell's own
+    /// listener does when it authenticates bearer tokens.
+    fn create() -> (Self, tonic::transport::ServerTlsConfig) {
+        use rcgen::{
+            BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+            KeyUsagePurpose,
+        };
+        use tonic::transport::{Certificate, Identity, ServerTlsConfig};
+        let authority_key = KeyPair::generate().unwrap();
+        let mut authority = CertificateParams::new(Vec::<String>::new()).unwrap();
+        authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        authority.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let ca = authority.self_signed(&authority_key).unwrap().pem();
+        let issuer = Issuer::new(authority, authority_key);
+        let leaf = |usage| {
+            let key = KeyPair::generate().unwrap();
+            let mut params = CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+            params.extended_key_usages = vec![usage];
+            let certificate = params.signed_by(&key, &issuer).unwrap().pem();
+            (certificate, key.serialize_pem())
+        };
+        let (server, server_key) = leaf(ExtendedKeyUsagePurpose::ServerAuth);
+        let (client, client_key) = leaf(ExtendedKeyUsagePurpose::ClientAuth);
+        let directory = tempfile::tempdir().unwrap();
+        let write = |name: &str, pem: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, pem).unwrap();
+            path
+        };
+        let files = Self {
+            ca: write("ca.crt", &ca),
+            certificate: write("tls.crt", &client),
+            key: write("tls.key", &client_key),
+            _directory: directory,
+        };
+        let config = ServerTlsConfig::new()
+            .identity(Identity::from_pem(server, server_key))
+            .client_ca_root(Certificate::from_pem(ca))
+            .client_auth_optional(true);
+        (files, config)
+    }
+}
+
 /// The running fixtures of one case; they stop when this drops, also on panic.
 pub struct Fixtures {
     pub shared: Arc<Shared>,
     pub control: String,
+    /// The gateway's TLS listener, which serves the same state.
+    tls_gateway: String,
+    pub gateway_tls: GatewayTls,
     _servers: (
+        openshell::Fixture,
         openshell::Fixture,
         http_fixture::Fixture,
         http_fixture::Fixture,
@@ -328,6 +386,8 @@ impl Fixtures {
     /// image reads use it there, because a managed gateway needs a local engine.
     pub async fn start() -> Self {
         let gateway = openshell::Fixture::start().await;
+        let (gateway_tls, tls) = GatewayTls::create();
+        let tls_gateway = openshell::Fixture::serve(gateway.state.clone(), Some(tls)).await;
         let mut shared = Shared {
             gateway: gateway.state.clone(),
             gateway_endpoint: gateway.endpoint.clone(),
@@ -408,27 +468,33 @@ impl Fixtures {
                 .await;
         Self {
             control: control.endpoint.clone(),
+            tls_gateway: tls_gateway.endpoint.clone(),
+            gateway_tls,
             shared,
-            _servers: (gateway, engine, upstream, control),
+            _servers: (gateway, tls_gateway, engine, upstream, control),
             socket,
         }
     }
 
     /// Point the gateway, any engine it names, and inference providers with an
     /// endpoint at the fixtures, keeping inference paths. An external gateway
-    /// loses its credential and TLS: the fixture serves plaintext gRPC.
+    /// that names `tls` is served by the TLS listener; one without it names a
+    /// publicly trusted CA, which no fixture can present, so the plaintext
+    /// listener serves it.
     pub fn redirect(&self, document: &mut Document) {
         let shared = &self.shared;
         // Managed Kubernetes plans keep their HTTPS tunnel target. Their
         // gateway read waits for installation; plan-only scenarios mock Helm
         // and do not connect to a cluster or the gateway.
         if document.spec.gateway.as_kubernetes().is_none() {
-            nemoclaw_e2e::point_gateway_at(document, &shared.gateway_endpoint);
+            let endpoint = match document.spec.gateway.tls() {
+                Some(_) => &self.tls_gateway,
+                None => &shared.gateway_endpoint,
+            };
+            nemoclaw_e2e::point_gateway_at(document, endpoint);
         }
         let (engine, endpoint) = match &mut document.spec.gateway {
             Gateway::External(gateway) => {
-                gateway.credential = None;
-                gateway.tls = None;
                 let engine = match &mut gateway.target {
                     ExternalTarget::Docker(engine) | ExternalTarget::Podman(engine) => {
                         Some(&mut engine.engine)
@@ -503,10 +569,34 @@ impl Fixtures {
         }
     }
 
-    /// Clear every fixture for the next scenario, which supplies these credentials.
-    pub fn reset(&self, credentials: BTreeMap<String, String>) {
+    /// The files that the variables an external gateway's `tls` names hold:
+    /// the TLS listener's CA, and its client certificate and key.
+    pub fn gateway_files(&self, document: &Document) -> Vec<(String, PathBuf)> {
+        let Some(tls) = document.spec.gateway.tls() else {
+            return Vec::new();
+        };
+        let files = &self.gateway_tls;
+        [
+            Some((&tls.ca, &files.ca)),
+            tls.certificate
+                .as_ref()
+                .map(|file| (file, &files.certificate)),
+            tls.key.as_ref().map(|file| (file, &files.key)),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(file, path)| (file.env.clone(), path.clone()))
+        .collect()
+    }
+
+    /// Clear every fixture for the next scenario, which supplies these
+    /// credentials. With `bearer`, the gateway refuses every call without that
+    /// `authorization` header.
+    pub fn reset(&self, credentials: BTreeMap<String, String>, bearer: Option<String>) {
         let shared = &self.shared;
-        *shared.gateway.lock().unwrap() = openshell::State::default();
+        let mut gateway = openshell::State::default();
+        gateway.expected_bearer = bearer;
+        *shared.gateway.lock().unwrap() = gateway;
         *shared.engine.lock().unwrap() = docker_engine::Engine::default();
         shared.engine_requests.lock().unwrap().clear();
         shared.images.lock().unwrap().clear();

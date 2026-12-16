@@ -163,7 +163,7 @@ struct Accounting {
 /// Add up the budgets on each selected GPU. A dedicated-memory budget applies to
 /// each GPU the services select, so every selected GPU must hold the sum of
 /// the services' budgets on it; unified memory budgets host memory, with the
-/// largest host reserve once.
+/// largest host reserve once. RTX/WSL budgets the GPU-only carveout separately.
 fn account(services: &[(CapacityService, bool)], capacity: &Capacity) -> Result<Accounting, Error> {
     use nemoclaw_runtime::{ollama::hardware_capacity as ollama, vllm::hardware_capacity as vllm};
     let mut reserve = 0_u64;
@@ -194,7 +194,11 @@ fn account(services: &[(CapacityService, bool)], capacity: &Capacity) -> Result<
             CapacityService::Vllm(service) => {
                 vllm::check_memory(service, capacity, *starting)?;
                 (
-                    service.memory_architecture()?,
+                    if vllm::uses_gpu_carveout(service, capacity) {
+                        nemoclaw_runtime::vllm::MemoryArchitecture::Dedicated
+                    } else {
+                        service.memory_architecture()?
+                    },
                     service.memory.host_reserve_gib,
                 )
             }

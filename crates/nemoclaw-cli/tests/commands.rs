@@ -4,7 +4,7 @@
 use std::fs;
 
 #[test]
-fn compile_refuses_a_docker_desktop_option_for_other_gateway_targets_without_writing() {
+fn exporting_a_file_refuses_a_docker_desktop_option_for_other_gateway_targets_without_writing() {
     use nemoclaw_sdk::config::{Document, Gateway, ManagedTarget};
 
     let managed = Document::parse(
@@ -26,14 +26,18 @@ fn compile_refuses_a_docker_desktop_option_for_other_gateway_targets_without_wri
         let output = directory.path().join(name);
         fs::write(&input, serde_json::to_vec(&document).unwrap()).unwrap();
         let result = crate::nemoclaw()
-            .arg("compile")
+            .arg("export")
             .arg(&input)
-            .arg("--docker-desktop")
-            .arg("--output")
+            .args(["--format", "hcl", "--docker-desktop", "--output"])
             .arg(&output)
             .output()
             .unwrap();
-        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         assert!(
             String::from_utf8_lossy(&result.stderr)
                 .contains("--docker-desktop requires a managed Docker gateway")
@@ -258,6 +262,55 @@ fn unsupported_ownership_annotations_leave_an_applied_deployment_unchanged() {
     }
 }
 
+/// A bundle whose hashes verify and whose files can't execute, so a command
+/// reaches the deployment's state and can't start OpenTofu.
+fn guard_bundle(directory: &std::path::Path) {
+    use nemoclaw_sdk::bundle::{Manifest, hash_file, required_files};
+    let mut manifest = Manifest {
+        version: "0.1.0".into(),
+        rust: "fixture".into(),
+        opentofu: nemoclaw_sdk::compile::OPENTOFU_VERSION.into(),
+        files: Default::default(),
+    };
+    for name in required_files(&manifest.version).unwrap() {
+        let path = directory.join(&name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"non-executable fixture").unwrap();
+        manifest.files.insert(name, hash_file(&path).unwrap());
+    }
+    fs::write(
+        directory.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+}
+
+/// Without a deployment in the state directory, exporting it as HCL fails
+/// with exit status 1, says what to do first, and writes no project.
+#[test]
+fn exporting_hcl_without_a_deployment_refuses_and_writes_no_project() {
+    let directory = tempfile::tempdir().unwrap();
+    let bundle = directory.path().join("bundle");
+    guard_bundle(&bundle);
+    let project = directory.path().join("project");
+    let output = crate::nemoclaw()
+        .args(["export", "--format", "hcl", "--progress", "off", "--output"])
+        .arg(&project)
+        .arg("--bundle")
+        .arg(&bundle)
+        .arg("--state-dir")
+        .arg(directory.path().join("state"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("apply a configuration before exporting it"),
+        "{stderr}"
+    );
+    assert!(!project.exists(), "wrote a project");
+}
+
 #[test]
 fn bundle_flag_selects_an_explicit_bundle() {
     let directory = tempfile::tempdir().unwrap();
@@ -353,7 +406,7 @@ fn failed_progress_is_visible_without_verbose_and_stays_on_stderr() {
 
 fn write_credential_document(directory: &std::path::Path) -> std::path::PathBuf {
     let path = directory.join("credential-input.yaml");
-    let yaml = include_str!("../../../examples/agents/openclaw.yaml").replace(
+    let yaml = crate::openclaw_example().replace(
         "      endpoint: https://inference.example.com/v1",
         "      endpoint: https://inference.example.com/v1\n      credential: {env: STORY_CREDENTIAL_KEY}",
     );
@@ -496,6 +549,49 @@ fn stdin_configuration_requires_environment_credentials_without_prompting() {
     );
     assert!(stderr.contains("STORY_CREDENTIAL_KEY"), "{stderr}");
     assert!(!stderr.contains("Credential for"), "{stderr}");
+}
+
+/// Apply refuses the starter file's placeholder image before it asks for a
+/// credential, so nobody types a secret into a run that can't succeed.
+#[test]
+fn apply_refuses_the_placeholder_image_before_asking_for_credentials() {
+    use std::{io::Write, process::Stdio};
+
+    let directory = tempfile::tempdir().unwrap();
+    let document = directory.path().join("starter.yaml");
+    fs::write(
+        &document,
+        fs::read_to_string(write_credential_document(directory.path()))
+            .unwrap()
+            .replace(
+                &format!("@sha256:{}", "1".repeat(64)),
+                &format!("@sha256:{}", "0".repeat(64)),
+            ),
+    )
+    .unwrap();
+    let state = directory.path().join("state-must-not-exist");
+    let mut child = crate::nemoclaw()
+        .arg("apply")
+        .arg(&document)
+        .arg("--bundle")
+        .arg(directory.path().join("missing-bundle"))
+        .arg("--state-dir")
+        .arg(&state)
+        .env_remove("STORY_CREDENTIAL_KEY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"unused\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains("Credential for"), "{stderr}");
+    assert!(stderr.contains("placeholder digest"), "{stderr}");
+    assert!(stderr.contains("No runtime resources changed."), "{stderr}");
+    assert!(!state.exists());
 }
 
 /// Plan reads no inference credential, so it neither requires nor asks for

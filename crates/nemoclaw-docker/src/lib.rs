@@ -9,6 +9,8 @@ mod endpoint;
 mod engine;
 #[cfg(all(test, feature = "client"))]
 mod fixture;
+#[cfg(all(windows, feature = "client"))]
+mod native_pipe;
 #[cfg(feature = "client")]
 mod ssh;
 mod storage;

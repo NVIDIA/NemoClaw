@@ -51,6 +51,7 @@ fn explicit_spark_profile_preserves_its_hardware_and_memory_requirements() {
         ..Default::default()
     };
     capacity.set_gpus(vec![Gpu {
+        pci_device_id: None,
         index: 0,
         uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
         name: "NVIDIA GB10".into(),
