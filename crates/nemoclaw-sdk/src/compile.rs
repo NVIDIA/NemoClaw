@@ -635,8 +635,7 @@ pub(crate) fn gateway_connection(
     generations: &Generations,
 ) -> Result<Value, ConfigError> {
     let gateway = &document.spec.gateway;
-    // A managed cluster gateway without `expose` has no endpoint: providers
-    // reach it through its specification's port forward.
+    // Without `expose`, a managed cluster gateway has no published endpoint.
     let mut provider = json!({});
     if let Some(endpoint) = gateway.endpoint() {
         provider["endpoint"] = json!(endpoint);
