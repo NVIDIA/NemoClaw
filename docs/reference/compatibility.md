@@ -77,16 +77,17 @@ Both engines resolve the providers' `nvidia.github.io/nemoclaw` addresses, so on
 
 ## Written OpenTofu Projects
 
-`nemoclaw compile` writes a configuration out once as an OpenTofu project in HCL, rendered from the graph that the release's SDK compiles for `apply`.
+`nemoclaw export FILE --format hcl` writes a configuration out once as an OpenTofu project in HCL, rendered from the graph that the release's SDK compiles for `apply`.
 The project pins the providers of the bundle that wrote it, and later releases do not change it.
-To take up a later release, update the project by hand, or compile the configuration into a new directory and compare.
+To take up a later release, update the project by hand, or write the configuration out into a new directory and compare.
+`nemoclaw export --format hcl` writes the same project for an existing deployment, with the deployment's ownership generations, and copies the deployment's OpenTofu state into it, leaving the state directory as it was.
 
 A written project is hand-written HCL from then on.
 It gives up what the CLI and SDK do around OpenTofu, as [Choosing a Path](../build-deploy/opentofu-project.md#choosing-a-path) lists, such as the pending-creation guard, the plan checks, recovery, and `export`.
 It keeps `prevent_destroy` on the workspace and retained storage.
 Its README tears the deployment down as `nemoclaw destroy` does: remove the workspace's `prevent_destroy`, then run the `tofu destroy` command that excludes the retained storage.
 
-The command refuses a managed Kubernetes or OpenShift gateway, whose configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies.
+Both forms refuse a managed Kubernetes or OpenShift gateway, whose configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies.
 
 ## Import, Adoption, and State Backends
 
