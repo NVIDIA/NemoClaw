@@ -231,7 +231,8 @@ For each enabled agent interface, apply text also prints the commands that forwa
 It never prints a token.
 Destroy distinguishes removed resources from retained storage.
 The retained list describes tracked resources, not every surviving host file or external service.
-For a managed Docker or Podman gateway, the list names the engine, volume, network, and container that `gateway storage` keeps, and the subnet the network reserves.
+For a managed Docker or Podman gateway, `gateway storage` lists the configured engine and subnet and the expected volume, network, and initializer container names.
+The network reserves the subnet only while it exists.
 Refer to [agent runtimes during apply](../build-deploy/usage.md#agent-runtimes-during-apply) and [retention](../build-deploy/state.md#deletion-and-retention).
 
 Progress goes to stderr independently of the result format.
