@@ -26,6 +26,7 @@ import type { ArtifactSink } from "./artifacts.ts";
 import type { HostCliClient } from "./clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "./clients/sandbox.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
+import { expectedExportImageRef } from "./config-export-image-evidence.ts";
 import { redactString } from "./redaction.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "./paths.ts";
 import {
@@ -67,7 +68,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly gatewayPortMatches: boolean;
   readonly identityDriftPreventedPublication: boolean;
   readonly identityDriftReported: boolean;
-  readonly managedImageIsPlaceholder: boolean;
+  readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
   readonly dashboardRuntimeMatches: boolean;
   readonly inferenceEndpointMatches: boolean;
@@ -152,7 +153,7 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.gatewayPortMatches &&
     evidence.identityDriftPreventedPublication &&
     evidence.identityDriftReported &&
-    evidence.managedImageIsPlaceholder &&
+    evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
     evidence.dashboardRuntimeMatches &&
     evidence.inferenceEndpointMatches &&
@@ -162,13 +163,16 @@ export function passesHermesConfigExportLiveEvidence(
   );
 }
 
-function expectedHermesConsumerEvidence(input: HermesConfigExportLiveInput): V1ParseSummary {
+function expectedHermesConsumerEvidence(
+  input: HermesConfigExportLiveInput,
+  imageRef = V1_IMAGE_REF_PLACEHOLDER,
+): V1ParseSummary {
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
     sandboxes: {
       [input.sandboxName]: {
         harnessKind: "nvidia.fabric.hermes",
-        imageRef: V1_IMAGE_REF_PLACEHOLDER,
+        imageRef,
         integrationRefs: [],
       },
     },
@@ -190,7 +194,10 @@ function validateHermesConsumers(
   nemoclawRaw: string,
   nemohermesRaw: string,
 ): HermesV1ParseSummary {
-  const expected = expectedHermesConsumerEvidence(input);
+  const expected = expectedHermesConsumerEvidence(
+    input,
+    expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
+  );
   const actual: HermesV1ParseSummary["actual"] = {};
   const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
   for (const [alias, raw] of [
@@ -432,7 +439,7 @@ export async function verifyHermesConfigExportLive(
       gatewayPortMatches: false,
       identityDriftPreventedPublication: false,
       identityDriftReported: false,
-      managedImageIsPlaceholder: false,
+      agentImageMatches: false,
       interfacesOmitted: false,
       dashboardRuntimeMatches: false,
       inferenceEndpointMatches: false,
@@ -528,7 +535,8 @@ export async function verifyHermesConfigExportLive(
     identityDriftReported:
       nemoclawDriftDiagnostics.includes("drifted") &&
       nemohermesDriftDiagnostics.includes("drifted"),
-    managedImageIsPlaceholder: sandbox.image.ref === V1_IMAGE_REF_PLACEHOLDER,
+    agentImageMatches:
+      sandbox.image.ref === consumer.expected.sandboxes[input.sandboxName]?.imageRef,
     interfacesOmitted: !("settings" in sandbox.harness),
     dashboardRuntimeMatches: await dashboardRuntimeMatches(input),
     inferenceEndpointMatches: hostedProvider?.endpoint === entry.endpointUrl,

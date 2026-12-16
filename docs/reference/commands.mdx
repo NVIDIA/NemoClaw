@@ -308,11 +308,19 @@ $$nemoclaw config export my-assistant --output -
 | ------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                         |
 | `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter. |
+| `--v1-release <tag>`           | Select the Agent Configs release that supplies the published agent image.                          |
 | `--force`                      | Replace an existing regular file. The command refuses symbolic links and other file types.         |
 | `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.     |
 
 Exports never contain credential values. They include credential environment-variable references only when the target configuration requires one. File output uses mode `0600`. Without `--force`, an existing destination is preserved and the command fails. With `--force`, publication checks that the existing destination is a regular file before ordinary atomic replacement.
 With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, and `specDigest`.
+
+The exporter looks up the image digest for the sandbox's Fabric adapter in the latest supported stable Agent Configs release, `v0.1.0`.
+To choose the release explicitly, use `--v1-release v0.1.0`.
+When the lookup succeeds, `image.ref` holds the published image reference and the export report records the release tag.
+Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
+If automatic lookup fails, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
+If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
 
 Each export starts with a comment block, the export report, whose first line is `# nemoclaw-export-report: 1`.
 The number changes only when the report format changes incompatibly.

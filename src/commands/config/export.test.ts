@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   createLiveExportSnapshotReader: vi.fn(),
   observeStableExportSource: vi.fn(),
   buildExportConfig: vi.fn(),
+  lookupV1ImagePin: vi.fn(),
   renderCanonicalNemoClawConfig: vi.fn(),
   publishExportFile: vi.fn(),
   exportOmissions: vi.fn(),
@@ -21,6 +22,10 @@ vi.mock("../../lib/config/canonical", () => ({
 }));
 vi.mock("../../lib/domain/config/export-document", () => ({
   buildExportConfig: mocks.buildExportConfig,
+  exportFabricAdapter: () => "nvidia.fabric.hermes",
+}));
+vi.mock("../../lib/adapters/config/v1-release-pins", () => ({
+  lookupV1ImagePin: mocks.lookupV1ImagePin,
 }));
 vi.mock("../../lib/config/v1alpha1-export", () => ({
   isV1Alpha1ExportName: (value: unknown) =>
@@ -61,6 +66,7 @@ const caStates = [
 
 describe("config export command", () => {
   beforeEach(() => {
+    mocks.lookupV1ImagePin.mockReset().mockResolvedValue({ kind: "asset-unavailable" });
     mocks.createLiveExportSnapshotReader.mockReset().mockReturnValue(mocks.snapshotReader);
     mocks.observeStableExportSource.mockReset().mockResolvedValue({
       ok: true,
@@ -120,6 +126,15 @@ describe("config export command", () => {
       expect(mocks.publishExportFile).not.toHaveBeenCalled();
     },
   );
+
+  it("reports an explicit release lookup failure before rendering YAML", async () => {
+    await expect(
+      ConfigExportCommand.run(["alpha", "--output", "-", "--v1-release", "v0.1.0"], process.cwd()),
+    ).rejects.toThrow(/v0\.1\.0.*nvidia\.fabric\.hermes.*Could not read version-pins\.json/u);
+    expect(mocks.lookupV1ImagePin).toHaveBeenCalledWith("v0.1.0", "nvidia.fabric.hermes");
+    expect(mocks.buildExportConfig).not.toHaveBeenCalled();
+    expect(mocks.publishExportFile).not.toHaveBeenCalled();
+  });
 
   it("prints one warning per omitted field on stderr and keeps YAML on stdout (#14580)", async () => {
     const notice = vi.spyOn(console, "error").mockImplementation(() => {});
