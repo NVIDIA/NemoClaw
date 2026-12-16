@@ -1250,6 +1250,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Dispatch v0 PR review advisor
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

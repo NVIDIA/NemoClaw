@@ -402,7 +402,10 @@ export function validatePrAdvisorDispatchWorkflow(
   if (!isDeepStrictEqual(permissionMap(job.permissions), { actions: "write" })) {
     errors.push("v0 advisor dispatch must hold only actions: write");
   }
-  if ((job as Record<string, unknown>)["continue-on-error"] !== true) {
+  if (
+    (job as Record<string, unknown>)["continue-on-error"] !== true ||
+    (job.steps?.[0] as Record<string, unknown> | undefined)?.["continue-on-error"] !== true
+  ) {
     errors.push("v0 advisor dispatch must remain advisory with continue-on-error: true");
   }
   for (const fragment of [
