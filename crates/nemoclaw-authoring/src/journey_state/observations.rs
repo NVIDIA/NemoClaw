@@ -262,8 +262,9 @@ impl JourneyState {
     /// Offer each managed service image question the runtime images on the
     /// gateway's engine for the service's backend, newest first, or the
     /// release's runtime image when the engine has none; with neither, link
-    /// the build instructions. The suggestion is the first offered image
-    /// unless it is already one of them.
+    /// the build instructions. An explicit non-placeholder suggestion stays
+    /// selectable as the default; otherwise the suggestion is the first offered
+    /// image.
     fn offer_runtime_images(
         &self,
         capabilities: &Capabilities,
@@ -308,6 +309,15 @@ impl JourneyState {
                 ));
                 continue;
             }
+            if let Some(explicit) = question.suggestion.as_ref().filter(|image| {
+                image
+                    .as_str()
+                    .is_some_and(|reference| !nemoclaw_sdk::config::is_placeholder_image(reference))
+                    && schema_accepts(&question.schema, image) == Some(true)
+            }) && !references.contains(explicit)
+            {
+                references.insert(0, explicit.clone());
+            }
             if !question
                 .suggestion
                 .as_ref()
@@ -315,6 +325,7 @@ impl JourneyState {
             {
                 question.suggestion = references.first().cloned();
             }
+            question.kind = JourneyQuestionKind::Image;
             question.choices = references;
         }
     }

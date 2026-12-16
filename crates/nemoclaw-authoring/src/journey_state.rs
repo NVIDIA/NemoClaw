@@ -50,6 +50,7 @@ pub enum JourneyQuestionReason {
 pub enum JourneyQuestionKind {
     Field,
     InferenceModel,
+    Image,
     StructuralForm,
 }
 
@@ -166,9 +167,13 @@ impl JourneyQuestion {
     pub fn kind(&self) -> JourneyQuestionKind {
         self.kind
     }
-    /// Suggested model choices do not restrict an otherwise schema-valid answer.
+    /// Suggested model or image choices do not restrict an otherwise
+    /// schema-valid answer.
     pub fn allows_custom_answer(&self) -> bool {
-        self.kind == JourneyQuestionKind::InferenceModel
+        matches!(
+            self.kind,
+            JourneyQuestionKind::InferenceModel | JourneyQuestionKind::Image
+        )
     }
     pub fn suggestion(&self) -> Option<&Value> {
         self.suggestion.as_ref()
@@ -359,7 +364,9 @@ impl JourneyState {
         let values = &self.authored.values;
         let service = values.pointer(&format!("/spec/services/{name}"))?;
         // A placed service runs on its own host, which onboarding doesn't read.
-        if service.get("placement").is_some()
+        if service
+            .get("placement")
+            .is_some_and(|placement| !placement.is_null())
             || values
                 .pointer("/spec/gateway/management")
                 .and_then(Value::as_str)

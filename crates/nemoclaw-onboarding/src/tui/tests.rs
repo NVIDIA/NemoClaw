@@ -3614,8 +3614,22 @@ const RELEASE_VLLM_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:bbbbbbb
 /// machine whose one Docker engine answered, at the service's image question.
 /// The example's placeholder agent image is replaced on the way.
 fn at_the_service_image_question(capabilities: Capabilities) -> JourneyWizard {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml");
+    at_the_service_image_question_with(capabilities, |_| {})
+}
+
+/// The DGX Spark OpenClaw example after `edit`, at the service's image question.
+fn at_the_service_image_question_with(
+    capabilities: Capabilities,
+    edit: impl FnOnce(&mut Value),
+) -> JourneyWizard {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml"
+    ))
+    .unwrap();
+    edit(&mut values);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, values.to_string()).unwrap();
     let state = load_journey(Source::Template(&path), &capabilities).unwrap();
     let mut wizard = on_one_docker_engine(capabilities, state);
     for _ in 0..60 {
@@ -3737,4 +3751,61 @@ fn an_engine_without_vllm_images_links_the_runtime_build_instructions() {
     assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
     let note = question.note().unwrap_or_default();
     assert!(note.contains("building-a-runtime-image"), "{note}");
+}
+
+#[test]
+fn an_explicit_template_service_image_stays_the_default_and_enter_keeps_it() {
+    let mut wizard = at_the_service_image_question_with(Capabilities::available(), |values| {
+        values["spec"]["services"]["super"]["image"] = serde_json::json!(OLDER_VLLM_IMAGE);
+    });
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(OLDER_VLLM_IMAGE),
+            serde_json::json!(VLLM_IMAGE)
+        ]
+    );
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+}
+
+#[test]
+fn going_back_from_an_automatically_selected_runtime_image_allows_typing_another() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(VLLM_IMAGE))
+    );
+    wizard.press(key(KeyCode::Left));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert!(question.allows_custom_answer());
+    let shown = flat(&screen(&wizard, 140, 40));
+    assert!(shown.contains("Type another image"), "{shown}");
+    wizard.press(key(KeyCode::Down));
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.custom_answer);
+    for ch in OLDER_VLLM_IMAGE.chars() {
+        wizard.press(key(KeyCode::Char(ch)));
+    }
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
 }

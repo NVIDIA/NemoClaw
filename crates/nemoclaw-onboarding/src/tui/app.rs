@@ -4,7 +4,8 @@
 use super::labels::display_value;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nemoclaw_authoring::{
-    Capabilities, Diagnostics, JourneyQuestion, JourneyResolution, JourneyState,
+    Capabilities, Diagnostics, JourneyQuestion, JourneyQuestionKind, JourneyResolution,
+    JourneyState,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
 use nemoclaw_sdk::{config::Document, discovery::DiscoveryRequest};
@@ -377,7 +378,11 @@ impl JourneyWizard {
         if !question.choices().is_empty() {
             if question.allows_custom_answer() && self.custom_answer {
                 return if self.input.trim().is_empty() {
-                    Err("Enter a model identifier.".into())
+                    let message = match question.kind() {
+                        JourneyQuestionKind::Image => "Enter an image reference.",
+                        _ => "Enter a model identifier.",
+                    };
+                    Err(message.into())
                 } else {
                     Ok(Some(Value::String(self.input.clone())))
                 };
