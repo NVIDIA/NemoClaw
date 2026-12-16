@@ -286,14 +286,14 @@ Run deployment commands from the deployment directory. The default state path is
 
 ### Next Steps
 
-If you came from [Deploying Your First OpenClaw Agent](first-deployment.md#preparing-the-tools-and-services), return there after checking the installed CLI path and version, then create the tutorial's private working directory.
+If you came from [Deploying Your First Agent](first-deployment.md#preparing-the-tools-and-services), return there after checking the installed CLI path and version, then create the tutorial's private working directory.
 You do not need to follow another platform's installation procedure or build the CLI from source.
 
 The CLI sends NVIDIA a usage record after `apply` or `destroy` finishes or `onboard` saves a configuration.
 To disable records, set `NEMOCLAW_DISABLE_TELEMETRY=1` before running those commands.
 Refer to [Usage Telemetry](../security/security.md#usage-telemetry).
 
-- [Deploy OpenClaw and verify a reply](first-deployment.md) with local Docker and NVIDIA Endpoints. On Windows hosts, start with [WSL2 setup](prerequisites.md#preparing-windows-with-wsl2).
+- [Deploy OpenClaw or Hermes and verify a reply](first-deployment.md) with onboarding and local Docker. On Windows hosts, start with [WSL2 setup](prerequisites.md#preparing-windows-with-wsl2).
 - [Use an existing gateway and model endpoint](first-deployment.md#using-an-existing-gateway-and-inference-endpoint) if you already have those services.
 - [Author YAML with onboarding](onboard.md) if you want to configure your own deployment without applying it yet.
 

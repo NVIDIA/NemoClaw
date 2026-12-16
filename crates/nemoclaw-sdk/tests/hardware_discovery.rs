@@ -23,6 +23,8 @@ impl HostObserver for FixedHost {
         Ok(HostObservation {
             engine_id: self.daemon.into(),
             capacity: Capacity {
+                wsl2: false,
+                cuda_total: None,
                 firmware: Default::default(),
                 architecture: "arm64".into(),
                 gpu: "NVIDIA GB300".into(),
@@ -38,6 +40,7 @@ impl HostObserver for FixedHost {
                 disk_free: 1 << 40,
                 foreign_gpu_processes: 0,
                 gpus: vec![Gpu {
+                    pci_device_id: None,
                     index: 0,
                     uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
                     name: "NVIDIA GB300".into(),
@@ -163,6 +166,8 @@ impl HostObserver for CpuOnlyHost {
         Ok(HostObservation {
             engine_id: "selected-daemon".into(),
             capacity: Capacity {
+                wsl2: false,
+                cuda_total: None,
                 architecture: "arm64".into(),
                 total: 8 << 30,
                 available: 4 << 30,

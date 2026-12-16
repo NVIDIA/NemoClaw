@@ -69,7 +69,7 @@ The [43-second lifecycle recording](docs/assets/terminal-lifecycle-verbose.mp4) 
 ## Start Here
 
 - [Understand NemoClaw](https://docs.nvidia.com/nemoclaw/v1/overview).
-- [Get started with NemoClaw Agent Configs](https://docs.nvidia.com/nemoclaw/v1/get-started).
+- [Deploy OpenClaw or Hermes and verify a first reply](docs/get-started/first-deployment.md).
 - [Author deployment YAML with onboarding](https://docs.nvidia.com/nemoclaw/v1/onboard).
 - [Browse shipped examples](examples/README.md) for focused agent configurations, deployment features, and platform setups.
 - [Explore community recipes](#community-recipes) for use cases that combine agent configurations with skills, services, and other tools.

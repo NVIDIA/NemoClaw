@@ -291,7 +291,7 @@ Hermes's browser chat opens its own pseudo-terminal, so it needs `/dev/pts`, as 
 Hermes's `terminal` interface attaches Hermes's terminal UI to the backend that serves browser chat, which the agent's runtime starts.
 Fabric marks this interface experimental: its `terminal` setting, the attachment files, and the attach helper might change between Fabric releases without compatibility.
 See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes-tui.mdx).
-Fabric tracks what it takes for the interface to stop being experimental in [NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656).
+Fabric defined what it takes for the interface to stop being experimental in [NVIDIA/NeMo-Fabric#760](https://github.com/NVIDIA/NeMo-Fabric/pull/760), after the Fabric this release pins.
 Give it the dashboard's port, so that both use one backend process:
 
 ```yaml
@@ -327,7 +327,7 @@ It doesn't continue the conversations of `fabric-agent-ctl invoke` or browser ch
 Press Ctrl+D to quit.
 Quitting leaves the runtime and the backend running.
 Stopping the runtime stops the backend and removes the attachment files, so open the terminal UI again after the runtime restarts.
-What an open terminal UI does when its runtime stops isn't settled yet ([NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656)).
+The pinned Fabric doesn't define what an open terminal UI does when its runtime stops; Fabric documented it later, in [NVIDIA/NeMo-Fabric#760](https://github.com/NVIDIA/NeMo-Fabric/pull/760).
 
 ### Hermes's Browser Chat
 

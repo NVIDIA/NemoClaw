@@ -14,7 +14,7 @@ Onboarding requires a terminal on standard input and standard error.
 It does not load OpenTofu or need a deployment state directory.
 
 If you plan to use a managed Docker or Podman gateway, start the engine so onboarding can check it.
-To deploy a release bundle with local Docker and NVIDIA Endpoints, follow [Deploying Your First OpenClaw Agent](first-deployment.md).
+To deploy OpenClaw or Hermes from a release bundle with local Docker, follow [Deploying Your First Agent](first-deployment.md).
 To build from a checkout, follow [Onboarding From Source](from-source.md) on Apple silicon or WSL2.
 
 1. Choose an unused output path in an existing directory.
