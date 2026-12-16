@@ -45,7 +45,16 @@ impl Engine {
         }
         let configured = |api: Result<bollard::Docker, bollard::errors::Error>| {
             api.map(|api| Self::new(api, endpoint))
-                .map_err(|_| Error::State("cannot configure Docker engine client"))
+                .map_err(|error| match error {
+                    bollard::errors::Error::SocketNotFoundError(_) => {
+                        ObservationError::EngineUnavailable {
+                            endpoint: endpoint.into(),
+                            cause: None,
+                        }
+                        .into()
+                    }
+                    _ => Error::State("cannot configure Docker engine client"),
+                })
         };
         #[cfg(unix)]
         if endpoint.starts_with("unix://") {

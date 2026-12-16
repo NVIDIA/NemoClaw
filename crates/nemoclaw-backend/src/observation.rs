@@ -68,9 +68,16 @@ pub enum ObservationError {
     /// The kubeconfig has no context with the configured name. Holds only
     /// that name, never the kubeconfig's contents.
     MissingContext(Box<str>),
-    /// No connection to the engine at this validated endpoint, which holds no
+    /// No client for the engine at this validated endpoint, which holds no
     /// password, query, or options.
-    EngineUnavailable(Box<str>),
+    EngineUnavailable {
+        endpoint: Box<str>,
+        /// Why, or `None` when the client can't find a local socket, which
+        /// doesn't tell a wrong path or missing access from a stopped engine.
+        cause: Option<&'static str>,
+    },
+    /// An invalid setting, whose error never quotes the value.
+    Configuration(nemoclaw_runtime::config::ConfigError),
     /// A fixed, non-secret diagnostic from an owning backend.
     Backend(&'static str),
     Rejected {
@@ -155,11 +162,16 @@ impl fmt::Display for ObservationError {
             }
             // A Unix socket path may hold line breaks; escape them so the
             // endpoint can't pass for guidance on a line of its own.
-            Self::EngineUnavailable(endpoint) => write!(
-                f,
-                "cannot connect to engine {}; start its Docker or Podman daemon, such as Docker Desktop, and retry",
-                endpoint.escape_debug()
-            ),
+            Self::EngineUnavailable { endpoint, cause } => {
+                write!(f, "Cannot connect to engine {}", endpoint.escape_debug())?;
+                match cause {
+                    Some(cause) => write!(f, ": {cause}"),
+                    None => f.write_str(
+                        ". Check the socket path and your access. If Docker or Podman is stopped, start it and retry.",
+                    ),
+                }
+            }
+            Self::Configuration(error) => error.fmt(f),
         }
     }
 }
@@ -242,11 +254,12 @@ mod tests {
 
     #[test]
     fn an_unavailable_engine_keeps_line_breaks_in_its_endpoint_out_of_the_diagnostic() {
-        let message =
-            ObservationError::EngineUnavailable("unix:///run/a\nstart nothing\r.sock".into())
-                .to_string();
+        let message = ObservationError::EngineUnavailable {
+            endpoint: "unix:///run/a\nstart nothing\r.sock".into(),
+            cause: None,
+        }
+        .to_string();
         assert!(!message.contains(['\n', '\r']), "{message}");
         assert!(message.contains("unix:///run/a"), "{message}");
-        assert!(message.contains("Docker Desktop"), "{message}");
     }
 }
