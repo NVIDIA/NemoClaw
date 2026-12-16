@@ -156,6 +156,8 @@ export type GetOpenShellProviderRefreshStatusRequest = GetOpenShellProviderReque
     credentialKey: string;
   }>;
 
+export type RotateOpenShellProviderRefreshRequest = GetOpenShellProviderRefreshStatusRequest;
+
 export type OpenShellProviderRefreshStatus = Readonly<{
   status: string | null;
 }>;
@@ -204,4 +206,9 @@ export interface OpenShellProviderAdapter {
   getProviderRefreshStatus(
     request: GetOpenShellProviderRefreshStatusRequest,
   ): Promise<OpenShellProviderResult<OpenShellProviderRefreshStatus>>;
+
+  /** Optional: only the messaging applier needs it. */
+  rotateProviderRefresh?(
+    request: RotateOpenShellProviderRefreshRequest,
+  ): Promise<OpenShellProviderMutationResult>;
 }

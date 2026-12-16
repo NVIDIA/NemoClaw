@@ -28,6 +28,7 @@ import {
   type ListOpenShellProviderAttachmentsRequest,
   type OpenShellProviderAdapter,
   type OpenShellProviderError,
+  type RotateOpenShellProviderRefreshRequest,
   type OpenShellProviderMutationResult,
   type OpenShellProviderProfileOperation,
   type OpenShellProviderRequest,
@@ -1106,22 +1107,29 @@ export function createCliOpenShellProviderAdapter(
     return error ? failure(error) : mutationSuccess();
   };
 
-  const getProviderRefreshStatus: OpenShellProviderAdapter["getProviderRefreshStatus"] = async (
+  const runRefreshCommand = (
+    subcommand: "status" | "rotate",
     request: GetOpenShellProviderRefreshStatusRequest,
-  ) => {
+    suppressOutput: boolean,
+  ):
+    | { ok: true; result: CapturedProviderCommandResult }
+    | { ok: false; error: OpenShellProviderError } => {
     const targetError = namedGatewayEndpointOverrideError(request.target, environment);
-    if (targetError) return failure(targetError);
+    if (targetError) return { ok: false, error: targetError };
     if (
       !isValidCliOpenShellProviderIdentifier(request.providerName) ||
       !isValidOpenShellProviderCredentialName(request.credentialKey)
     ) {
-      return failure({ kind: "validation", message: "Provider refresh status input is invalid." });
+      return {
+        ok: false,
+        error: { kind: "validation", message: `Provider refresh ${subcommand} input is invalid.` },
+      };
     }
     const result = invoke(
       [
         "provider",
         "refresh",
-        "status",
+        subcommand,
         request.providerName,
         "--credential-key",
         request.credentialKey,
@@ -1129,12 +1137,26 @@ export function createCliOpenShellProviderAdapter(
       request,
       undefined,
       2,
-      true,
+      suppressOutput,
     );
     const error = commandError(result);
-    return error
-      ? failure(error)
-      : success({ status: parseRefreshStatus(commandOutput(result), request.credentialKey) });
+    return error ? { ok: false, error } : { ok: true, result };
+  };
+
+  const getProviderRefreshStatus: OpenShellProviderAdapter["getProviderRefreshStatus"] = async (
+    request: GetOpenShellProviderRefreshStatusRequest,
+  ) => {
+    const run = runRefreshCommand("status", request, true);
+    return run.ok
+      ? success({ status: parseRefreshStatus(commandOutput(run.result), request.credentialKey) })
+      : failure(run.error);
+  };
+
+  const rotateProviderRefresh: OpenShellProviderAdapter["rotateProviderRefresh"] = async (
+    request: RotateOpenShellProviderRefreshRequest,
+  ) => {
+    const run = runRefreshCommand("rotate", request, false);
+    return run.ok ? mutationSuccess() : failure(run.error);
   };
 
   return {
@@ -1152,5 +1174,6 @@ export function createCliOpenShellProviderAdapter(
     listProviderAttachments,
     configureProviderRefresh,
     getProviderRefreshStatus,
+    rotateProviderRefresh,
   };
 }

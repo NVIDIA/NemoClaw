@@ -923,6 +923,12 @@ async function configureRefreshes(
       } catch (error) {
         throw withMutationEvidence(error, [refresh.providerName], []);
       }
+      // An updated provider keeps its old schedule; ask for a mint now. Best effort.
+      await providerAdapter.rotateProviderRefresh?.({
+        target,
+        providerName: refresh.providerName,
+        credentialKey: refresh.credentialKey,
+      });
     }
     options.log?.(`Waiting for the gateway to mint ${refresh.credentialKey}.`);
     const deadline = now() + REFRESH_DEADLINE_MS;
