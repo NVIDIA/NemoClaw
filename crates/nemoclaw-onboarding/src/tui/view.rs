@@ -7,7 +7,9 @@ use super::{
     logo::BrandImage,
     summary::{self, Facts},
 };
-use nemoclaw_authoring::{CompatibilityStatus, DiscoveryAssessment, JourneyQuestion};
+use nemoclaw_authoring::{
+    CompatibilityStatus, DiscoveryAssessment, JourneyQuestion, JourneyQuestionKind,
+};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -318,7 +320,11 @@ impl JourneyWizard {
                 })
                 .collect::<Vec<_>>();
             if question.allows_custom_answer() {
-                choices.push("Type another model".into());
+                let label = match question.kind() {
+                    JourneyQuestionKind::Image => "Type another image",
+                    _ => "Type another model",
+                };
+                choices.push(label.into());
             }
             if question.omittable() {
                 choices.push("Omit".into());

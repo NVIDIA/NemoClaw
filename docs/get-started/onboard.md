@@ -84,8 +84,9 @@ If the pins are unavailable or name another release or Fabric revision, onboardi
 A suggested release image has not been pulled or validated on your engine. Apply can pull the digest and check it.
 
 For a managed vLLM, Ollama, llama.cpp, or NIM service on a managed Docker gateway, onboarding also lists the engine's [runtime images](../build-deploy/build.md#building-a-runtime-image) for that service, newest first, by their `org.nemoclaw.backend` label and repository digest.
-When the engine holds none, a release or release candidate CLI suggests the release's runtime image from `version-pins.json`.
-Onboarding selects a sole image and names it on the next question; press **Left Arrow** there to choose another.
+An image is listed only if it also carries the labels the service requires, such as the bearer authentication labels for a service with `authentication`. When the engine holds images it cannot list, the question says why.
+When the engine holds none, a release or release candidate CLI offers the release's runtime image from `version-pins.json`.
+If the template already names a non-placeholder image digest, onboarding keeps it as the default choice; otherwise it selects a sole image, unless the engine holds images it cannot list, and names it on the next question, where pressing **Left Arrow** returns to the image menu and **Type another image** lets you enter a custom digest.
 A service with SSH placement runs on another host, so onboarding doesn't list images for it.
 Refer to [provider discovery](../reference/provider.md#engine-and-fabric-discovery) for the read contracts.
 

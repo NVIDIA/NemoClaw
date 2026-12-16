@@ -143,7 +143,13 @@ pub async fn observe(
                     observe_agent_images(engines, &request.engine, &request.adapter_id).await,
                 ),
                 DiscoveryQuery::RuntimeImages(request) => DiscoveryObservation::RuntimeImages(
-                    observe_runtime_images(engines, &request.engine, &request.backend).await,
+                    observe_runtime_images(
+                        engines,
+                        &request.engine,
+                        &request.backend,
+                        &request.labels,
+                    )
+                    .await,
                 ),
             };
             ((*query).clone(), observation)

@@ -50,6 +50,7 @@ pub enum JourneyQuestionReason {
 pub enum JourneyQuestionKind {
     Field,
     InferenceModel,
+    Image,
     StructuralForm,
 }
 
@@ -166,9 +167,13 @@ impl JourneyQuestion {
     pub fn kind(&self) -> JourneyQuestionKind {
         self.kind
     }
-    /// Suggested model choices do not restrict an otherwise schema-valid answer.
+    /// Suggested model or image choices do not restrict an otherwise
+    /// schema-valid answer.
     pub fn allows_custom_answer(&self) -> bool {
-        self.kind == JourneyQuestionKind::InferenceModel
+        matches!(
+            self.kind,
+            JourneyQuestionKind::InferenceModel | JourneyQuestionKind::Image
+        )
     }
     pub fn suggestion(&self) -> Option<&Value> {
         self.suggestion.as_ref()
@@ -370,9 +375,16 @@ impl JourneyState {
         let backend = runtime_backend(service.get("kind")?.as_str()?)?;
         let (target, engine) = gateway_engine(values)?;
         let engine = values.pointer(&engine)?.as_str()?;
+        let authenticated = service
+            .get("authentication")
+            .is_some_and(|authentication| !authentication.is_null());
         (target == "docker" && !engine.is_empty()).then(|| RuntimeImagesRequest {
             engine: engine.to_owned(),
             backend: backend.to_owned(),
+            labels: nemoclaw_sdk::services::installers::runtime_image_labels(
+                backend,
+                authenticated,
+            ),
         })
     }
 

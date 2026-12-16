@@ -262,8 +262,9 @@ impl JourneyState {
     /// Offer each managed service image question the runtime images on the
     /// gateway's engine for the service's backend, newest first, or the
     /// release's runtime image when the engine has none; with neither, link
-    /// the build instructions. The suggestion is the first offered image
-    /// unless it is already one of them.
+    /// the build instructions. An explicit non-placeholder suggestion stays
+    /// selectable as the default; otherwise the suggestion is the first offered
+    /// image.
     fn offer_runtime_images(
         &self,
         capabilities: &Capabilities,
@@ -287,15 +288,14 @@ impl JourneyState {
                 .cloned()
                 .map(Value::String)
                 .collect();
-            if references.is_empty()
-                && let Some(published) = capabilities.release_runtime_images.get(&request.backend)
-            {
-                references.push(Value::String(published.clone()));
-                question.note = Some(format!(
-                    "No {} image was found on this engine. The release image is a suggestion; apply pulls it.",
-                    request.backend
-                ));
-            }
+            let used_release_fallback = references.is_empty()
+                && capabilities
+                    .release_runtime_images
+                    .get(&request.backend)
+                    .is_some_and(|published| {
+                        references.push(Value::String(published.clone()));
+                        true
+                    });
             if references.is_empty() {
                 question.note = Some(observed.reason.as_ref().map_or_else(
                     || {
@@ -308,6 +308,30 @@ impl JourneyState {
                 ));
                 continue;
             }
+            let mut retained_explicit = false;
+            if let Some(explicit) = question.suggestion.as_ref().filter(|image| {
+                image
+                    .as_str()
+                    .is_some_and(|reference| !nemoclaw_sdk::config::is_placeholder_image(reference))
+                    && schema_accepts(&question.schema, image) == Some(true)
+            }) && !references.contains(explicit)
+            {
+                references.insert(0, explicit.clone());
+                retained_explicit = true;
+            }
+            if used_release_fallback {
+                // Say why the engine's own images aren't offered, when the
+                // read found some it couldn't use.
+                let found = observed.reason.clone().unwrap_or_else(|| {
+                    format!("No {} image was found on this engine.", request.backend)
+                });
+                let offered = if retained_explicit {
+                    "The release image is also offered; apply pulls it."
+                } else {
+                    "The release image is a suggestion; apply pulls it."
+                };
+                question.note = Some(format!("{found} {offered}"));
+            }
             if !question
                 .suggestion
                 .as_ref()
@@ -315,14 +339,16 @@ impl JourneyState {
             {
                 question.suggestion = references.first().cloned();
             }
+            question.kind = JourneyQuestionKind::Image;
             question.choices = references;
         }
     }
 
     /// Answer each managed service image question with the sole runtime image
     /// offered for it, unless the document names another image that isn't the
-    /// template's placeholder, and return the image it chose last. The read
-    /// depends on the target and the engine, so it waits until neither is open.
+    /// template's placeholder or the read found images it couldn't offer, and
+    /// return the image it chose last. The read depends on the target and the
+    /// engine, so it waits until neither is open.
     pub fn answer_single_runtime_images(
         &mut self,
         capabilities: &Capabilities,
@@ -339,10 +365,14 @@ impl JourneyState {
         }
         let mut answered = None;
         for question in resolution.questions() {
+            // When the read found images it couldn't offer, the question's
+            // note says why, so the user sees it.
             if !self
                 .runtime_images_request(question.id())
                 .and_then(|request| observations.get(&request))
-                .is_some_and(|observed| observed.status == ObservationStatus::Available)
+                .is_some_and(|observed| {
+                    observed.status == ObservationStatus::Available && observed.reason.is_none()
+                })
             {
                 continue;
             }

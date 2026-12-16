@@ -9,6 +9,7 @@ use nemoclaw_discovery::{
 };
 use nemoclaw_openshell::ComputeDriver;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 #[tokio::test]
 async fn discovery_reads_only_engine_info_and_preserves_target_hardware() {
@@ -374,7 +375,13 @@ async fn runtime_images_serve_the_backend_and_have_a_digest_newest_first() {
         Some((200, serde_json::to_vec(&images).unwrap()))
     })
     .await;
-    let observed = observe_runtime_images(&Direct, &fixture.endpoint, "vllm").await;
+    let observed = observe_runtime_images(
+        &Direct,
+        &fixture.endpoint,
+        "vllm",
+        &BTreeMap::from([("org.nemoclaw.backend".into(), "vllm".into())]),
+    )
+    .await;
     assert_eq!(
         observed.status,
         ObservationStatus::Available,
@@ -395,11 +402,67 @@ async fn runtime_images_without_a_digest_explain_how_to_record_one() {
     }]);
     let fixture =
         transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&images).unwrap()))).await;
-    let observed =
-        nemoclaw_discovery::observe_runtime_images(&Direct, &fixture.endpoint, "vllm").await;
+    let observed = nemoclaw_discovery::observe_runtime_images(
+        &Direct,
+        &fixture.endpoint,
+        "vllm",
+        &BTreeMap::new(),
+    )
+    .await;
     assert_eq!(observed.status, ObservationStatus::Available);
     assert!(observed.references.is_empty());
     let reason = observed.reason.unwrap_or_default();
     assert!(reason.contains("repository digest"), "{reason}");
     assert!(reason.contains("containerd"), "{reason}");
+}
+
+/// A service that requires more labels than the backend's is offered only the
+/// images that carry them all, and the observation names the missing labels
+/// when none does.
+#[tokio::test]
+async fn runtime_images_without_the_service_labels_are_not_offered() {
+    let image = |digest: &str, labels: serde_json::Value| {
+        json!({"Id": "sha256:id", "ParentId": "", "RepoTags": ["nc-prototype-vllm:rust-v1"],
+               "RepoDigests": [digest], "Created": 1, "Size": 1, "SharedSize": -1,
+               "Containers": -1, "Labels": labels})
+    };
+    let required = BTreeMap::from([
+        ("org.nemoclaw.backend".to_owned(), "vllm".to_owned()),
+        (
+            "org.nemoclaw.inference.authentication".to_owned(),
+            "bearer-v1".to_owned(),
+        ),
+        (
+            "org.nemoclaw.inference.routes".to_owned(),
+            "openai-v2".to_owned(),
+        ),
+    ]);
+    let bare = format!("bare@sha256:{}", "1".repeat(64));
+    let labelled = format!("labelled@sha256:{}", "2".repeat(64));
+    let both = json!([
+        image(&bare, json!({"org.nemoclaw.backend": "vllm"})),
+        image(&labelled, json!(required)),
+    ]);
+    let fixture =
+        transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&both).unwrap()))).await;
+    let observed =
+        nemoclaw_discovery::observe_runtime_images(&Direct, &fixture.endpoint, "vllm", &required)
+            .await;
+    assert_eq!(observed.references, [labelled]);
+    assert!(observed.reason.is_none(), "{:?}", observed.reason);
+
+    let only_bare = json!([image(&bare, json!({"org.nemoclaw.backend": "vllm"}))]);
+    let fixture =
+        transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&only_bare).unwrap())))
+            .await;
+    let observed =
+        nemoclaw_discovery::observe_runtime_images(&Direct, &fixture.endpoint, "vllm", &required)
+            .await;
+    assert_eq!(observed.status, ObservationStatus::Available);
+    assert!(observed.references.is_empty());
+    let reason = observed.reason.unwrap_or_default();
+    assert!(
+        reason.contains("org.nemoclaw.inference.authentication=bearer-v1"),
+        "{reason}"
+    );
 }
