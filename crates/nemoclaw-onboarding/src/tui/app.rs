@@ -127,6 +127,11 @@ impl JourneyWizard {
             self.automatic_image = None;
             self.changed();
         }
+        self.selected = 0;
+        self.selection_changed = false;
+        self.custom_answer = false;
+        self.input.clear();
+        self.error = None;
         self.started = true;
     }
 

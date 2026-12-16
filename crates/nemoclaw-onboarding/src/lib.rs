@@ -142,10 +142,11 @@ pub(crate) fn express_journey(
     let mut supplied = template.clone();
     supplied["metadata"]["uid"] = serde_json::json!(new_deployment_uid()?);
     let partial = PartialDocument::from_yaml(&serde_json::to_vec(&supplied)?)?;
-    JourneyDefinition::new("express", partial)
+    let state = JourneyDefinition::new("express", partial)
         .omit([JourneyScope::ActiveAdapterSettings])
-        .start(capabilities)
-        .map_err(Into::into)
+        .start(capabilities)?;
+    state.resolve(capabilities)?;
+    Ok(state)
 }
 
 fn read_template(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {

@@ -8,7 +8,7 @@ use super::{
     terminal::{
         accept_review, agent_images_probe, ask_target, check_express, credential_probe,
         discover_before_input, express_pending, image_probe, local_engine_probe,
-        model_catalog_probe, runtime_images_probe,
+        model_catalog_probe, prepare_before_input, runtime_images_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -3959,4 +3959,243 @@ fn express_on_a_docker_engine_that_refused_the_user_names_the_refusal() {
         "{text}"
     );
     assert!(text.contains("docker group"), "{text}");
+}
+
+#[tokio::test]
+async fn required_express_discovers_images_before_accepting_input() {
+    let candidate = DiscoveryRequest {
+        engine: DOCKER_ENGINE.into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let read_for = |agents: &'static [&'static str], runtimes: &'static [&'static str]| {
+        async move |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
+            let mut observed = DiscoveryObservations::new();
+            for query in queries {
+                let observation = match &query {
+                    DiscoveryQuery::Engine(_) => DiscoveryObservation::Engine(engine_observation(
+                        ObservationStatus::Available,
+                    )),
+                    DiscoveryQuery::AgentImages(_) => agent_images(agents),
+                    DiscoveryQuery::RuntimeImages(_) => runtime_images(runtimes),
+                    DiscoveryQuery::Fabric(_) => DiscoveryObservation::Fabric(FabricObservation {
+                        status: ObservationStatus::Available,
+                        ..FabricObservation::unknown("fixture")
+                    }),
+                    _ => continue,
+                };
+                observed.record(query, observation);
+            }
+            Ok(observed)
+        }
+    };
+
+    // One matching image of each kind reaches review without a keypress.
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    let mut queued = std::collections::VecDeque::new();
+    let continued = prepare_before_input(
+        &mut wizard,
+        crate::ExpressMode::Require,
+        read_for(&[OPENCLAW_IMAGE], &[VLLM_IMAGE]),
+        async |_| Ok(dgx_spark()),
+        &CancellationToken::new(),
+        &mut queued,
+        || Ok(None),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(continued);
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+
+    // Multiple agent images show their choices immediately without a keypress.
+    const OLDER_OPENCLAW_IMAGE: &str =
+        "nc-fabric@sha256:9999999999999999999999999999999999999999999999999999999999999999";
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard =
+        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+    let mut queued = std::collections::VecDeque::new();
+    let continued = prepare_before_input(
+        &mut wizard,
+        crate::ExpressMode::Require,
+        read_for(&[OPENCLAW_IMAGE, OLDER_OPENCLAW_IMAGE], &[VLLM_IMAGE]),
+        async |_| Ok(dgx_spark()),
+        &CancellationToken::new(),
+        &mut queued,
+        || Ok(None),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(continued);
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(OPENCLAW_IMAGE),
+            serde_json::json!(OLDER_OPENCLAW_IMAGE),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn keys_typed_before_express_changes_the_welcome_screen_are_dropped() {
+    use crossterm::event::Event;
+
+    let candidate = DiscoveryRequest {
+        engine: DOCKER_ENGINE.into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard =
+        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+    let mut queued =
+        std::collections::VecDeque::from([Event::Key(key(KeyCode::Enter)), Event::Resize(120, 40)]);
+    let mut pending =
+        std::collections::VecDeque::from([Event::Key(key(KeyCode::Enter)), Event::Resize(140, 45)]);
+    let continued = prepare_before_input(
+        &mut wizard,
+        crate::ExpressMode::Offer,
+        async |queries, _| {
+            let mut observed = DiscoveryObservations::new();
+            for query in queries {
+                observed.record(
+                    query,
+                    DiscoveryObservation::Engine(engine_observation(ObservationStatus::Available)),
+                );
+            }
+            Ok(observed)
+        },
+        async |_| Ok(dgx_spark()),
+        &CancellationToken::new(),
+        &mut queued,
+        || Ok(pending.pop_front()),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(continued);
+    assert!(!wizard.started);
+    assert!(
+        queued.iter().all(|event| !matches!(event, Event::Key(_))),
+        "stale keys survived Express changing the welcome screen: {queued:?}"
+    );
+    assert!(
+        queued.contains(&Event::Resize(120, 40)) && queued.contains(&Event::Resize(140, 45)),
+        "resize events should be preserved: {queued:?}"
+    );
+}
+
+#[test]
+fn welcome_screen_navigation_does_not_carry_into_express_or_guided_questions() {
+    const OLDER_OPENCLAW_IMAGE: &str =
+        "nc-fabric@sha256:9999999999999999999999999999999999999999999999999999999999999999";
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.press(key(KeyCode::Down));
+    wizard.press(key(KeyCode::Char('x')));
+    wizard.press(key(KeyCode::Enter));
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[OPENCLAW_IMAGE, OLDER_OPENCLAW_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(wizard.choice_index(&question), 0);
+    assert!(!wizard.selection_changed);
+    assert!(wizard.input.is_empty());
+}
+
+#[tokio::test]
+async fn escape_and_ctrl_c_cancel_the_express_host_read() {
+    use crossterm::event::Event;
+
+    let run_with_key = async |event: KeyEvent| {
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.started = false;
+        let mut queued = std::collections::VecDeque::new();
+        let mut sent = false;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            prepare_before_input(
+                &mut wizard,
+                crate::ExpressMode::Offer,
+                async |_, _| Ok(DiscoveryObservations::new()),
+                async |cancel| {
+                    cancel.cancelled().await;
+                    Err(Error::Cancelled)
+                },
+                &CancellationToken::new(),
+                &mut queued,
+                move || {
+                    if sent {
+                        Ok(None)
+                    } else {
+                        sent = true;
+                        Ok(Some(Event::Key(event)))
+                    }
+                },
+                |_| Ok(()),
+            ),
+        )
+        .await
+        .expect("host read did not respond to cancellation key")
+    };
+
+    assert!(!run_with_key(key(KeyCode::Esc)).await.unwrap());
+    let err = run_with_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
+        .await
+        .unwrap_err();
+    assert!(
+        err.downcast_ref::<Error>()
+            .is_some_and(|error| matches!(error, Error::Cancelled)),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_failed_express_journey_makes_express_unavailable_in_offer_mode_and_errors_in_require_mode() {
+    use nemoclaw_sdk::fabric_catalog::FabricCatalog;
+
+    let mut catalog = FabricCatalog::bundled();
+    let openclaw = catalog
+        .adapters
+        .iter()
+        .find(|adapter| adapter.descriptor["adapter_id"] == "nvidia.fabric.openclaw")
+        .unwrap()
+        .clone();
+    let mut conflicting = openclaw.clone();
+    conflicting.descriptor["settings_schema"] =
+        serde_json::json!({"type": "object", "properties": {"conflict": {"type": "boolean"}}});
+    catalog.adapters.push(conflicting);
+    let capabilities = Capabilities::from_catalog(&catalog);
+
+    // Build a valid default state from normal capabilities, then test check_express
+    // against the conflicting capabilities that break express_journey.
+    let normal = Capabilities::available();
+    let state = load_journey(Source::Defaults, &normal).unwrap();
+
+    let mut offer_wizard = on_one_docker_engine(capabilities.clone(), state.clone());
+    offer_wizard.started = false;
+    check_express(&mut offer_wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&offer_wizard, 160, 40));
+    assert!(
+        text.contains("Express isn't available on this DGX Spark:"),
+        "{text}"
+    );
+
+    let mut require_wizard = on_one_docker_engine(capabilities, state);
+    require_wizard.started = false;
+    assert!(
+        check_express(
+            &mut require_wizard,
+            crate::ExpressMode::Require,
+            dgx_spark()
+        )
+        .is_err()
+    );
 }
