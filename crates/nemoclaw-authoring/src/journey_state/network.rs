@@ -8,14 +8,13 @@ impl JourneyState {
     pub(super) fn put_network_presets(&mut self, selected: Value) -> Result<(), Diagnostics> {
         let sandbox = sandbox_path(&self.authored.values)
             .ok_or_else(|| diagnostic(NETWORK_PRESETS, "Select one sandbox first."))?;
-        let path = format!("{sandbox}/network/grants");
+        let network = format!("{sandbox}/network");
+        let path = format!("{network}/grants");
         // Always rebuild from the supplied baseline, so deselection cannot remove
         // supplied grants and repeated selections do not accumulate rules.
-        let mut grants = self
-            .definition
-            .base
-            .supplied()
-            .pointer(&path)
+        let supplied = self.definition.base.supplied();
+        let baseline = supplied.pointer(&path);
+        let mut grants = baseline
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
@@ -37,8 +36,22 @@ impl JourneyState {
                 serde_json::to_value(&preset.grant).expect("grant serializes"),
             );
         }
-        self.authored
-            .put_sdk_field(&path, (!grants.is_empty()).then_some(Value::Object(grants)))?;
+        let grants = if selected.is_empty() {
+            baseline.cloned()
+        } else {
+            Some(Value::Object(grants))
+        };
+        self.authored.put_sdk_field(&path, grants)?;
+        if supplied.pointer(&network).is_none()
+            && self
+                .authored
+                .values
+                .pointer(&network)
+                .and_then(Value::as_object)
+                .is_some_and(|fields| fields.is_empty())
+        {
+            self.authored.put_sdk_field(&network, None)?;
+        }
         self.decisions.network_presets = selected;
         Ok(())
     }
@@ -281,5 +294,50 @@ mod tests {
                 network.validate().unwrap();
             }
         }
+    }
+
+    #[test]
+    fn deselection_restores_absent_and_empty_network_settings() {
+        for network in [None, Some(json!({})), Some(json!({"grants":{}}))] {
+            let (capabilities, mut state) = journey(|values| {
+                if let Some(network) = network {
+                    values["spec"]["sandboxes"]["assistant"]["network"] = network;
+                }
+            });
+            let original = state.values().clone();
+            for selection in [json!(["github"]), json!([])] {
+                state
+                    .answer(&capabilities, NETWORK_PRESETS, Some(selection))
+                    .unwrap();
+            }
+            assert_eq!(state.values(), &original);
+        }
+    }
+
+    #[test]
+    fn referenced_grant_disables_its_preset() {
+        for name in ["github", "github-tools"] {
+            let (capabilities, state) = journey(|values| {
+                values["spec"]["sandboxes"]["assistant"]["network"] = json!({"grantRefs":[name]});
+            });
+            let resolution = state.resolve(&capabilities).unwrap();
+            let question = resolution.question(NETWORK_PRESETS).unwrap();
+            assert!(!question.choice_enabled(&json!("github")));
+            assert!(question.choice_enabled(&json!("npm")));
+        }
+    }
+
+    #[test]
+    fn other_harnesses_skip_network_presets() {
+        let (capabilities, state) = journey(|values| {
+            values["spec"]["sandboxes"]["assistant"]["harness"]["kind"] = json!("example.agent");
+        });
+        assert!(
+            state
+                .resolve(&capabilities)
+                .unwrap()
+                .question(NETWORK_PRESETS)
+                .is_none()
+        );
     }
 }

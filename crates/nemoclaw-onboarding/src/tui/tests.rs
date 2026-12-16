@@ -3604,8 +3604,7 @@ fn the_review_footer_fits_the_narrowest_terminal() {
     }
 }
 
-#[test]
-fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
+fn at_network_checklist() -> JourneyWizard {
     let capabilities = Capabilities::available();
     let state = load_defaults(&capabilities);
     let mut wizard = JourneyWizard::new(capabilities, state);
@@ -3622,6 +3621,12 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
         assert!(wizard.error.is_none(), "{:?}", wizard.error);
     }
     assert_eq!(wizard.question().unwrap().unwrap().id(), "network:presets");
+    wizard
+}
+
+#[test]
+fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
+    let mut wizard = at_network_checklist();
     wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
     wizard.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
@@ -3656,4 +3661,41 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
         "deselection removes the tool grant"
     );
     assert!(grants.get("npm").is_some(), "other selections survive");
+}
+
+#[test]
+fn network_checklist_requires_enter_before_delegating_pending_marks() {
+    let mut wizard = at_network_checklist();
+    assert!(wizard.can_delegate());
+    wizard.press(key(KeyCode::Char(' ')));
+    assert!(!wizard.can_delegate(), "first toggle needs confirmation");
+    wizard.advance();
+    assert!(wizard.can_delegate());
+    wizard.back();
+    assert!(!wizard.can_delegate(), "restored marks need confirmation");
+}
+
+#[test]
+fn network_checklist_footer_fits_the_narrowest_terminal() {
+    let text = flat(&screen(&at_network_checklist(), 72, 24));
+    for key in ["Space toggle", "Enter continue", "Esc exit"] {
+        assert!(text.contains(key), "{key:?} in {text}");
+    }
+}
+
+#[test]
+fn network_checklist_marks_survive_automatic_image_selection() {
+    let checklist = at_network_checklist().question().unwrap().unwrap();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    // The default journey asks for the image first. Restore pending marks
+    // from history to exercise discovery independently of question order.
+    let marks = vec![Value::from("github")];
+    wizard
+        .history
+        .push((wizard.state().clone(), Some(marks.clone())));
+    wizard.back();
+    wizard.remember(DiscoveryObservations::new().with(query, agent_images(&[HERMES_IMAGE])));
+    assert_eq!(wizard.automatic_image.as_deref(), Some(HERMES_IMAGE));
+    assert_eq!(wizard.checked(&checklist), marks);
 }

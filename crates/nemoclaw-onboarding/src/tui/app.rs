@@ -167,7 +167,7 @@ impl JourneyWizard {
         {
             // The chosen image is a default the user didn't confirm: going
             // back from the next question asks for it.
-            self.history.push((before, self.checked.take()));
+            self.history.push((before, None));
             self.automatic_image = self
                 .state
                 .values()
@@ -280,6 +280,13 @@ impl JourneyWizard {
         self.input.clear();
         self.error = None;
         Ok(())
+    }
+
+    pub(super) fn can_delegate(&self) -> bool {
+        self.input.is_empty()
+            && !self.selection_changed
+            && !self.custom_answer
+            && self.checked.is_none()
     }
 
     pub(super) fn delegate(&mut self) {

@@ -139,7 +139,7 @@ impl JourneyWizard {
                 if question.kind()
                     == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection =>
             {
-                "↑/↓  move · Space  toggle"
+                "↑/↓  Space  toggle"
             }
             Ok(Some(question)) if !question.choices().is_empty() && !self.custom_answer => {
                 "↑/↓  choose"
