@@ -65,7 +65,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && tar -xzf /sources/fabric.tar.gz -C /src/fabric --strip-components=1
 # Retain Cargo's exact locked source closure beside the original Fabric archive.
 # The relative vendor configuration also makes the native wheel use those files.
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+# Cargo locks its package cache outside these mounts, so steps that run at the
+# same time get separate caches instead of unpacking the same crates together.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     cd /src/fabric \
     && mkdir -p .cargo \
     && cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml \
@@ -74,7 +76,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 # Archive extraction gives every Fabric revision the same paths and timestamps,
 # so a shared Cargo target cache can link a newer binding against an older core.
 # Share downloads only; compiled artifacts stay in this source-specific layer.
-RUN --mount=type=cache,target=/root/.cache/uv --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/root/.cache/uv --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
     cd /src/fabric \
     && CARGO_NET_OFFLINE=true uv build --python /usr/local/bin/python3 --wheel --out-dir /wheels --config-setting build-args=--locked /src/fabric/sdk/python/nemo-fabric-runtime \
     && uv build --python /usr/local/bin/python3 --wheel --out-dir /wheels /src/fabric/sdk/python/nemo-fabric-evidence \
@@ -126,7 +128,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && rm -rf /var/lib/apt/lists/*
 COPY --from=sources /python-tiktoken-source.tar.gz /sources/
 COPY image/fabric/tiktoken-Cargo.lock /tmp/tiktoken-Cargo.lock
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/root/.cache/uv \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/root/.cache/uv \
     mkdir -p /src/tiktoken/.cargo /out \
     && tar -xzf /sources/python-tiktoken-source.tar.gz -C /src/tiktoken --strip-components=1 \
     && cd /src/tiktoken \
@@ -213,7 +215,7 @@ COPY --from=sources /codex-source.tar.gz /sources/
 COPY --from=upstream-notices /notices/ /out/upstream-notices/
 # Retain every locked Cargo source, including notices embedded in source headers.
 # Cargo 1.100 prepares the sources only; the shipped Codex binaries are unchanged.
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     mkdir -p /src/codex \
     && tar -xzf /sources/codex-source.tar.gz -C /src/codex --strip-components=1 \
     && cd /src/codex/codex-rs \
@@ -346,16 +348,14 @@ COPY --from=switchyard-assets /opt/nemo-relay /opt/nemo-relay
 # packages it shares with Fabric, as Fabric installs into Hermes's environment.
 # Hermes needs the anthropic extra's SDK to call a model through an anthropic
 # provider, and can't install it later because lazy installs are disabled.
-# From the messaging extra, only aiohttp, which Hermes's API server needs, is
-# installed; the messaging platform clients are pruned.
 # Hermes's lock overrides some dependencies' requirements, such as
 # browser-harness's Pillow pin, so the exported closure is installed without
 # re-resolving it, and Hermes's own pm.pip_check accepts exactly the dependency
 # check failures those overrides cause, as Hermes's installer does.
 # Hermes resolves bundled assets relative to its source checkout.
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv --mount=type=cache,target=/root/.cache/uv \
-    uv export --project /opt/hermes --frozen --no-dev --extra anthropic --extra mcp --extra messaging \
-        --prune discord-py --prune python-telegram-bot --prune slack-bolt --prune slack-sdk --prune qrcode --prune brotlicffi \
+    uv export --project /opt/hermes --frozen --no-dev --extra anthropic --extra mcp --extra messaging --extra teams \
+        --prune qrcode --prune brotlicffi \
         --no-emit-project --format requirements-txt --output-file /opt/nemoclaw/source/hermes-requirements.txt \
     && uv pip install --python /opt/fabric/bin/python --require-hashes --no-deps -r /opt/nemoclaw/source/hermes-requirements.txt \
     && grep -qx 'version = "0.0.0"' /opt/hermes/pyproject.toml \
@@ -374,8 +374,9 @@ RUN --mount=type=cache,target=/root/.cache/nemoclaw-crates \
 ENV HERMES_DISABLE_LAZY_INSTALLS=1
 # Hermes's dashboard and browser chat use these prebuilt assets and this Node.js
 # instead of building or installing their own, which the read-only, offline
-# sandbox would refuse.
-ENV HERMES_WEB_DIST=/opt/hermes/hermes_cli/web_dist HERMES_NODE=/usr/local/bin/node
+# sandbox would refuse. HERMES_TUI_TRUECOLOR keeps 24-bit color when the
+# sandbox supervisor starts the headless runtime with TERM=dumb.
+ENV HERMES_WEB_DIST=/opt/hermes/hermes_cli/web_dist HERMES_NODE=/usr/local/bin/node HERMES_TUI_TRUECOLOR=1
 # Browser chat runs Hermes's terminal UI in a pseudo-terminal, so this image's
 # default policy lets the agent open one; catalog.py adds read_write to it.
 RUN printf '%s\n' '{"nvidia.fabric.hermes": {"files": ["/opt/hermes", "/opt/nemo-relay/plugins/switchyard"], "binaries": [], "read_write": ["/dev/pts", "/dev/ptmx"]}}' > /opt/nemoclaw/adapters.json

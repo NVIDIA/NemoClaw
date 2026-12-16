@@ -34,7 +34,7 @@ Use the [runner guide](../platforms/kubernetes/in-cluster/README.md) with these 
 
 ## Inference Routing
 
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
+- [openclaw.yaml](../agents/openclaw.yaml)
 - [inline-inference.yaml](../features/inline-inference.yaml)
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
@@ -55,6 +55,14 @@ Use the [runner guide](../platforms/kubernetes/in-cluster/README.md) with these 
 - [shared-model.yaml](../platforms/docker/vllm/dgx-spark/shared-model.yaml)
 - [shared-model.yaml](../platforms/docker/vllm/dgx-station/shared-model.yaml)
 
+## Production Gateway
+
+- [platforms/kubernetes/external-gateway/README.md](../platforms/kubernetes/external-gateway/README.md)
+- [external-gateway/pod-disruption-budget.yaml](../platforms/kubernetes/external-gateway/pod-disruption-budget.yaml)
+- [external-gateway/pod-monitor.yaml](../platforms/kubernetes/external-gateway/pod-monitor.yaml)
+- [external-gateway/values-openshift.yaml](../platforms/kubernetes/external-gateway/values-openshift.yaml)
+- [external-gateway/values.yaml](../platforms/kubernetes/external-gateway/values.yaml)
+
 ## Storage and Placement
 
 - [hosted-nvidia.yaml](../platforms/kubernetes/hosted-inference/hosted-nvidia.yaml)
@@ -63,6 +71,7 @@ Use the [runner guide](../platforms/kubernetes/in-cluster/README.md) with these 
 ## Tools and Applications
 
 - [application-container.yaml](../features/application-container.yaml)
+- [web-search-openclaw.yaml](../features/web-search-openclaw.yaml)
 - [web-search.yaml](../features/web-search.yaml)
 
 ## Travel Configurations

@@ -166,7 +166,8 @@ Before the first plan, follow these steps:
 After the first plan, adding or removing `expose`, switching between a Service and a Route, or changing `expose.endpoint` needs a new deployment, and plan refuses it with `state is bound to a different gateway exposure` or `state is bound to a different gateway endpoint`.
 
 Other clients dial the endpoint through the router, so to add the gateway to the OpenShell CLI, follow [Reaching the Gateway From the OpenShell CLI](kubernetes.md#reaching-the-gateway-from-the-openshell-cli) without its port forward, at `expose.endpoint`.
-As with a NodePort Service, NemoClaw's own plan, apply, and destroy still reach the gateway through port forwards, so they still need `pods/portforward` ([#14422](https://github.com/NVIDIA/NemoClaw/issues/14422)).
+With `kubeconfig`, NemoClaw's plan, apply, and destroy use port forwards and need `pods/portforward` ([#14422](https://github.com/NVIDIA/NemoClaw/issues/14422)).
+Without `kubeconfig`, they connect directly to the gateway's Service, even when a Route publishes the gateway.
 The notes on service URLs and on retained certificate Secrets in [Publishing the Gateway Outside the Cluster](kubernetes.md#publishing-the-gateway-outside-the-cluster) apply to a Route too.
 
 ## Deploying With an External Gateway on OpenShift
@@ -177,6 +178,7 @@ The gateway must report OpenShell's `kubernetes` compute driver, because OpenShi
 
 The gateway's operator installs the OpenShell chart with `securityContext.runAsUser` and `podSecurityContext.fsGroup` set to `null`, as the TLS installs in OpenShell's [OpenShift guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/openshift.mdx) do, so that `restricted-v2` admits the gateway.
 That guide leaves the shared supervisor's IDs unchanged, so with `supervisor_topology = "gateway"`, the operator also sets the supervisor values that [Running Under restricted-v2](#running-under-restricted-v2) lists to `null`.
+The [reference external gateway](../../examples/platforms/kubernetes/external-gateway/README.md)'s `values-openshift.yaml` sets the gateway's two values to `null` and publishes it through a pass-through Route, but has not run on OpenShift.
 That guide publishes the gateway through a pass-through Route, on OpenShift 4.19 or later, or through the Gateway API with a BackendTLSPolicy, on OpenShift 4.22 or later, and the choice decides the deployment's TLS settings:
 
 | Gateway Published Through | `tls.ca` | `tls.certificate` and `tls.key` |

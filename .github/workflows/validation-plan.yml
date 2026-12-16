@@ -252,7 +252,7 @@ jobs:
             hcl)
               case "$TARGET" in
                 rtx-pro-6000) amd64=true gpu=true ;;
-                dgx-station | dgx-spark)
+                dgx-station | dgx-spark | rtx-spark)
                   arm64=true
                   arm64_targets=$(jq -cn --arg target "$TARGET" '[$target]') ;;
                 *) echo "::error::Unknown HCL target: $TARGET"; exit 1 ;;

@@ -1265,7 +1265,7 @@ fn removed_disposable_compute_accepts_confirmed_absence() {
 
 /// A bundle whose hashes are valid, so a request reaches the state guard.
 /// Its files cannot execute, so a regression cannot start a deployment.
-fn guard_bundle() -> tempfile::TempDir {
+pub(super) fn guard_bundle() -> tempfile::TempDir {
     let bundle_directory = tempfile::tempdir().unwrap();
     let mut manifest = crate::bundle::Manifest {
         version: "0.1.0".into(),
@@ -1608,7 +1608,7 @@ fn replacement_cleanup_reports_opentofu_objects_within_deployment_scope() {
             .len(),
         1
     );
-    assert!(export::settled(&bindings).is_err());
+    assert!(export::bindings_match(&[], &bindings).is_err());
     let mut refreshed = old.clone();
     refreshed["deposed"] = json!("refreshed-key");
     refreshed["change"]["before"]["id"] = json!("refreshed-old-object");
@@ -1681,6 +1681,11 @@ pub(super) fn example_documents() -> Vec<(String, Document)> {
     fn walk(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for entry in fs::read_dir(directory).unwrap() {
             let path = entry.unwrap().path();
+            // The reference external gateway holds Helm values and Kubernetes manifests,
+            // not NemoClaw documents; the chart contract test renders them.
+            if path.ends_with("platforms/kubernetes/external-gateway") {
+                continue;
+            }
             if path.is_dir() {
                 if path.ends_with("platforms/kubernetes/in-cluster/manifests") {
                     continue;

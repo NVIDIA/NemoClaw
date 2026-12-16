@@ -360,7 +360,9 @@ fn node_address(container: &str) -> Result<std::net::Ipv4Addr> {
 /// namespace (which also names the stub model's and the issuer's), optional
 /// kubeconfig context, agent image, and harness. For the host CLI, a case whose
 /// NodePort Service publishes the gateway names the node's address; another
-/// names no endpoint, since each command forwards its own free port.
+/// names no endpoint, since each command forwards its own free port. A case
+/// with an external gateway names no context: NemoClaw reaches that gateway
+/// only through its endpoint.
 fn kind_case(
     template: &str,
     uid: &str,
@@ -607,6 +609,25 @@ mod tests {
         assert!(bound.contains("        audience: u-1\n"));
         assert!(bound.contains("        ref: nc-registry-1:5000/agent@sha256:1\n"));
         assert!(!bound.contains("nc-hcl-kind") && !bound.contains("@sha256:0000"));
+
+        let template = include_str!("../../../nemoclaw-e2e/cases/kind-kubernetes-external.yaml");
+        let bound = kind_case(
+            template,
+            "u-1",
+            node,
+            "nc-n",
+            "kind-c",
+            "nc-registry-1:5000/agent@sha256:1",
+            "h",
+        )
+        .unwrap();
+        // An external gateway's document names no context; its endpoint
+        // names the node, and the stub's namespace names the deployment's.
+        assert!(bound.contains("    endpoint: https://172.18.0.9:30081\n"));
+        assert!(bound.contains("http://model.nc-n-model.svc.cluster.local:8000/v1"));
+        assert!(bound.contains("  uid: u-1\n"));
+        assert!(bound.contains("        ref: nc-registry-1:5000/agent@sha256:1\n"));
+        assert!(!bound.contains("kind-c") && !bound.contains("nc-hcl-kind"));
     }
 
     #[test]

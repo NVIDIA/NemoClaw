@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# The OpenShift changes to values.yaml, which Helm applies after it: a
+# pass-through Route publishes the gateway instead of the Gateway API, and
+# restricted-v2 assigns the gateway's user and group IDs. Replace each REPLACE
+# value.
+
+# restricted-v2 assigns both from the namespace's ranges.
+securityContext:
+  runAsUser: null
+podSecurityContext:
+  fsGroup: null
+
+certManager:
+  serverDnsNames:
+    # REPLACE: the Route's host, such as one under the cluster's apps domain.
+    - gateway.apps.example.com
+
+grpcRoute:
+  enabled: false
+  backendTLSPolicy:
+    enabled: false
+
+# The router passes TLS through by the host name the client sends, and the
+# gateway presents the certificate from serverIssuerRef for it.
+openshiftRoute:
+  enabled: true
+  # REPLACE: the same host.
+  host: gateway.apps.example.com

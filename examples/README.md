@@ -103,5 +103,5 @@ Moving a file or passing configuration checks does not qualify another model, ha
 
 ## Existing Deployments
 
-The organization preserves filenames and configuration values, including variants with similar settings.
+The [variant audit](variant-audit.md) records retained distinctions and replacements for redundant source examples.
 Existing deployments must keep their own identity, configuration, and state when using these examples for reference.

@@ -45,6 +45,8 @@ pub enum Runner {
     DgxStation,
     /// The qualified ARM64 GB10 runner, separate from the Station runner.
     DgxSpark,
+    /// The ARM64 Windows/WSL2 runner, qualified by manual HCL dispatch.
+    RtxSpark,
     /// An OpenShift cluster, such as OpenShift Local, where the case runs by
     /// hand: no CI job has one.
     #[serde(rename = "openshift")]
@@ -61,17 +63,19 @@ impl Runner {
             Runner::Gpu => "gpu",
             Runner::DgxStation => "dgx-station",
             Runner::DgxSpark => "dgx-spark",
+            Runner::RtxSpark => "rtx-spark",
             Runner::OpenShift => "openshift",
         }
     }
 
-    pub const ALL: [Runner; 7] = [
+    pub const ALL: [Runner; 8] = [
         Runner::LiveDocker,
         Runner::LiveKind,
         Runner::Hosted,
         Runner::Gpu,
         Runner::DgxStation,
         Runner::DgxSpark,
+        Runner::RtxSpark,
         Runner::OpenShift,
     ];
 
@@ -80,6 +84,7 @@ impl Runner {
         match platform {
             "STATION" => Some(Runner::DgxStation),
             "SPARK" => Some(Runner::DgxSpark),
+            "RTXSPARKWSL2" => Some(Runner::RtxSpark),
             _ => None,
         }
     }

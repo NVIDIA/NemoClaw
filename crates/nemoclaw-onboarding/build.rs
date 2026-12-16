@@ -10,6 +10,11 @@ use std::{
 fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
+        // The reference external gateway holds Helm values and Kubernetes manifests,
+        // not NemoClaw documents; the chart contract test renders them.
+        if path.ends_with("platforms/kubernetes/external-gateway") {
+            continue;
+        }
         if path.is_dir() {
             if path.ends_with("platforms/kubernetes/in-cluster/manifests") {
                 continue;

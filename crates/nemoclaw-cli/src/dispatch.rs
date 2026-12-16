@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    args::{Cli, Command},
+    args::{Cli, Command, ExportFormat},
     credentials,
     deployment::create as deployment,
     io::document,
@@ -16,8 +16,15 @@ use tokio::io::{AsyncBufReadExt, AsyncRead};
 
 pub(crate) enum CommandResult {
     Export(Box<Document>),
-    /// The directory `compile` wrote, and the files it wrote there.
+    /// The directory an HCL export of a file wrote, and the files it wrote
+    /// there.
     Compiled {
+        output: std::path::PathBuf,
+        files: Vec<String>,
+    },
+    /// The project directory an HCL export of the deployment wrote, with the
+    /// deployment's state copied there, and the files it wrote.
+    HandedOver {
         output: std::path::PathBuf,
         files: Vec<String>,
     },
@@ -98,9 +105,10 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             })
         };
     }
-    if let Command::Compile {
-        file,
-        output,
+    if let Command::Export {
+        file: Some(file),
+        format: ExportFormat::Hcl,
+        output: Some(output),
         docker_desktop,
     } = &command
     {
@@ -149,6 +157,11 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         } => {
             let document = document(&file, &mut stdin, cancel).await?;
             *read = Some(document.clone());
+            // Apply refuses a placeholder image anyway, so refuse it before
+            // asking for a secret the run can't use.
+            if let Some(placeholders) = document.placeholder_images() {
+                return Err(nemoclaw_sdk::Error::Configuration(placeholders).into());
+            }
             let mut lines = tokio::io::BufReader::new(stdin).lines();
             deployment = credentials::attach(
                 deployment,
@@ -167,6 +180,25 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             destroy: false,
             ..
         } => return Err("configuration input is required".into()),
+        Command::Export { file: Some(_), .. } => {
+            unreachable!("an HCL export of a file returns before deployment setup")
+        }
+        Command::Export {
+            format: ExportFormat::Hcl,
+            output: Some(output),
+            ..
+        } => {
+            let project = deployment.hand_over(&output, cancel).await?;
+            return Ok(CommandResult::HandedOver {
+                output,
+                files: project.files.into_keys().collect(),
+            });
+        }
+        Command::Export {
+            format: ExportFormat::Hcl,
+            output: None,
+            ..
+        } => return Err("--format hcl requires --output".into()),
         Command::Export { .. } => {
             return Ok(CommandResult::Export(Box::new(
                 deployment.export(cancel).await?,
@@ -177,7 +209,6 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             deployment.destroy(cancel).await?
         }
         Command::Onboard { .. } => unreachable!("onboarding returns before deployment setup"),
-        Command::Compile { .. } => unreachable!("compile returns before deployment setup"),
         Command::OpenShell { .. } => unreachable!("OpenShell runs before deployment dispatch"),
     };
     Ok(CommandResult::Operation(Box::new(result)))

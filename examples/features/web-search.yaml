@@ -5,7 +5,9 @@
 # Two agents share one inference provider and one Brave search definition.
 # OpenShell holds the search key and allows each agent's harness to reach the
 # search API; the agent's own tools make the requests. Set your own deployment
-# UID, endpoints, and model; see docs/agents-inference/agents.md#web-search.
+# UID, endpoints, and model, and set BRAVE_API_KEY on the host that runs apply.
+# docs/agents-inference/agents.md#web-search shows the Tavily variant and how
+# to verify a search.
 
 apiVersion: nemoclaw.nvidia.com/v1alpha1
 kind: NemoClawConfig
@@ -28,6 +30,9 @@ spec:
       provider: brave
       credential:
         env: BRAVE_API_KEY
+      # Hermes's Brave plugin reads the key from this variable; without it,
+      # Hermes doesn't select Brave.
+      sandboxEnv: BRAVE_SEARCH_API_KEY
   sandboxes:
     researcher:
       image:

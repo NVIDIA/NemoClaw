@@ -7,7 +7,7 @@
 
 #![cfg(unix)]
 
-use crate::scripted_tofu::{Scripted, placeholder_generations, plan_json};
+use crate::scripted_tofu::{Scripted, placeholder_generations, plan_json, state_json};
 use nemoclaw_sdk::{
     CancellationToken, InterfaceAccess, Outcome, Progress, SignIn, compile, config::Document,
 };
@@ -242,9 +242,27 @@ async fn apply_reports_current_runtime_access_after_binding_changes() {
             .clone()
     };
     let declared = compile::targets(&document, &scripted.generations()).unwrap();
+    let with_runtimes = |runtimes: &[(&str, &str)]| {
+        let mut state: Value = serde_json::from_str(&state_json(&declared)).unwrap();
+        for resource in state["values"]["root_module"]["resources"]
+            .as_array_mut()
+            .unwrap()
+        {
+            for (sandbox, runtime) in runtimes {
+                if resource["address"] == format!("fabric_agent.{sandbox}") {
+                    resource["values"]["runtime_id"] = json!(runtime);
+                }
+            }
+        }
+        state.to_string()
+    };
+    scripted.set(
+        "root.state",
+        with_runtimes(&[("assistant", "openclaw-old"), ("reviewer", "hermes-old")]),
+    );
     scripted.set("root.apply.plan", plan_json(&declared, "no-op"));
     let updating = Arc::clone(&scripted);
-    let replacement = agents_state(&[("assistant", "openclaw-new"), ("reviewer", "hermes-new")]);
+    let replacement = with_runtimes(&[("assistant", "openclaw-new"), ("reviewer", "hermes-new")]);
     let replacing = deployment.with_progress(Arc::new(move |event| {
         if event == Progress::Applying {
             updating.set("root.state", &replacement);

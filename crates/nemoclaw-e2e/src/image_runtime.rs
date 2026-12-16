@@ -109,6 +109,16 @@ pub fn metadata_bundle(directory: &std::path::Path) -> (String, std::path::PathB
 pub async fn engine(document: &mut Document) -> transport::Fixture {
     use nemoclaw_sdk::fabric_catalog::IMAGE_CATALOG_LABEL;
     let label = serde_json::to_string(&catalog()).unwrap();
+    // The engine stands in for one that holds a built image for each sandbox,
+    // so an example's placeholder digest, which apply refuses, becomes that
+    // image's digest.
+    let placeholder = format!("@sha256:{}", "0".repeat(64));
+    for sandbox in document.spec.sandboxes.values_mut() {
+        sandbox.image.ref_ = sandbox
+            .image
+            .ref_
+            .replace(&placeholder, &format!("@sha256:{}", "1".repeat(64)));
+    }
     // Report each image as Docker does: a digest reference without its tag,
     // and the tag separately, so OpenTofu's Docker provider finds it.
     let mut references = Vec::new();

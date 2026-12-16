@@ -64,7 +64,7 @@ fn substituted(original: &proto::Sandbox, field: &str) -> proto::Sandbox {
 async fn sandbox_teardown_requires_owned_identity_but_not_its_previous_configuration() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let binding = create_sandbox(&client, "local").await;
+    let binding = create_sandbox(&client, "fabric-openclaw").await;
     let key = key(&binding);
     let original = fixture.state.lock().unwrap().sandboxes[&key].clone();
     for field in ["id", "owner", "generation"] {
@@ -112,7 +112,7 @@ async fn sandbox_teardown_requires_owned_identity_but_not_its_previous_configura
 async fn ready_sandbox_teardown_needs_owned_identity_but_not_active_policy_status() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let binding = create_sandbox(&client, "local").await;
+    let binding = create_sandbox(&client, "fabric-openclaw").await;
     let key = key(&binding);
     let original = fixture.state.lock().unwrap().sandboxes[&key].clone();
     fixture.state.lock().unwrap().fail_read = Some(("policy", tonic::Code::Unavailable));
@@ -223,7 +223,7 @@ async fn gateway_validation_rejections_preserve_details_for_credential_free_muta
 #[tokio::test]
 async fn a_service_name_profile_and_a_sandbox_without_grants_pass_endpoint_ambiguity_checks() {
     const HOST: &str = "qwen.models.svc.cluster.local";
-    for name in ["local", "hermes-auth"] {
+    for name in ["fabric-openclaw", "hermes-auth"] {
         let fixture = Fixture::start().await;
         let client = client(&fixture, Arc::new(Keys));
         let mut rows = fixture_rows(name);
@@ -382,7 +382,7 @@ async fn creates_carry_request_ids_unless_the_gateway_cannot_admit_them() {
         let fixture = Fixture::start().await;
         fixture.state.lock().unwrap().refuse_request_ids = refused;
         let client = client(&fixture, Arc::new(EnvironmentSecrets));
-        create_sandbox(&client, "local").await;
+        create_sandbox(&client, "fabric-openclaw").await;
         let state = fixture.state.lock().unwrap();
         let ids = &state.request_ids;
         let methods: std::collections::BTreeSet<_> = ids.iter().map(|(rpc, _)| *rpc).collect();
@@ -436,7 +436,7 @@ async fn a_create_the_gateway_never_confirms_is_bound_by_the_next_apply() {
     .unwrap();
     gateway.retry_window = std::time::Duration::from_secs(1);
     let client = OpenShell::with_gateway(Arc::new(gateway));
-    let rows = fixture_rows("local");
+    let rows = fixture_rows("fabric-openclaw");
     let (_, workspace) = &rows[0];
     fixture.state.lock().unwrap().lose_create_replies = true;
     let unconfirmed = client.ensure("workspace", workspace).await;
@@ -461,6 +461,70 @@ async fn a_create_the_gateway_never_confirms_is_bound_by_the_next_apply() {
         bound.into_parts().0.unwrap()["id"],
         created.metadata.as_ref().unwrap().id
     );
+}
+
+/// Create the workspace and profile, leaving the credential registration to the test.
+async fn pending_registration(client: &OpenShell) -> Row {
+    let mut rows = fixture_rows("hermes-auth");
+    let index = rows
+        .iter()
+        .position(|(kind, _)| *kind == "provider")
+        .unwrap();
+    create(client, &rows[..index]).await;
+    let (_, mut registration) = rows.swap_remove(index);
+    registration.insert(credential::REGISTER.into(), "true".into());
+    registration
+}
+
+#[tokio::test]
+async fn registration_digest_matches_the_value_sent_on_create_retry_and_update() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // A mounted credential rotates after the first read and disappears after the second.
+    struct RotatingKeys(AtomicUsize);
+    impl Secrets for RotatingKeys {
+        fn resolve(&self, _: &str) -> Result<String, ObservationError> {
+            match self.0.fetch_add(1, Ordering::Relaxed) {
+                0 => Ok("initial".into()),
+                1 => Ok("rotated".into()),
+                _ => Err(ObservationError::Authentication),
+            }
+        }
+    }
+
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(RotatingKeys(0.into())));
+    let mut registration = pending_registration(&client).await;
+    fixture.state.lock().unwrap().lose_create = true;
+    for expected in ["initial", "rotated"] {
+        let result = client.ensure("provider", &registration).await;
+        assert!(result.error().is_none(), "{:?}", result.error());
+        let bound = result.state().unwrap();
+        let state = fixture.state.lock().unwrap();
+        let stored = &state.providers[&key(bound)].credentials;
+        assert!(stored.values().map(String::as_str).eq([expected]));
+        assert!(credential::verifies(
+            &bound[credential::CREDENTIAL_DIGEST],
+            expected
+        ));
+        registration.insert("id".into(), bound["id"].clone());
+    }
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.replays, 1);
+    assert_eq!(state.conditional_updates, 1);
+}
+
+#[tokio::test]
+async fn failed_registration_readback_keeps_the_identity_without_a_new_digest() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(Keys));
+    let registration = pending_registration(&client).await;
+    fixture.state.lock().unwrap().fail_after_create = Some(("provider", tonic::Code::Unavailable));
+    let result = client.ensure("provider", &registration).await;
+    assert_eq!(result.error(), Some(ObservationError::Transport));
+    let retained = result.state().unwrap();
+    assert!(!retained["id"].is_empty());
+    assert!(!retained.contains_key(credential::CREDENTIAL_DIGEST));
 }
 
 #[tokio::test]
@@ -567,7 +631,7 @@ async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates(
 async fn a_rejected_exposure_keeps_the_endpoints_the_update_would_remove() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let created = create_sandbox(&client, "local").await;
+    let created = create_sandbox(&client, "fabric-openclaw").await;
     let with = |services: &str| {
         let mut row = created.clone();
         row.insert(services::FIELD.into(), services.into());
@@ -606,7 +670,7 @@ async fn a_rejected_exposure_keeps_the_endpoints_the_update_would_remove() {
 async fn an_exited_sandbox_is_observed_with_its_exit() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let sandbox = create_sandbox(&client, "local").await;
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
     let observed = client
         .read("sandbox", &sandbox, false)
         .await
@@ -655,7 +719,7 @@ async fn an_exited_sandbox_is_observed_with_its_exit() {
 async fn sandbox_launch_policy_and_provider_identity_survive_read_failures() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let targets = fixture_rows("local");
+    let targets = fixture_rows("fabric-openclaw");
     let rows = create(&client, &targets).await;
     let effects = fixture.state.lock().unwrap().effects;
     for ((kind, _), row) in targets.iter().zip(&rows) {
@@ -724,7 +788,7 @@ async fn sandbox_launch_policy_and_provider_identity_survive_read_failures() {
 async fn sandbox_exec_uses_the_bound_workspace_and_rejects_substituted_identity() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let binding = create_sandbox(&client, "local").await;
+    let binding = create_sandbox(&client, "fabric-openclaw").await;
     assert_ne!(binding["workspace"], "default");
     let command = vec!["fixture".into()];
     let mut incomplete = binding.clone();
@@ -767,7 +831,7 @@ async fn sandbox_exec_uses_the_bound_workspace_and_rejects_substituted_identity(
 async fn sandbox_exec_deadline_bounds_a_stream_that_never_finishes() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let sandbox = create_sandbox(&client, "local").await;
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
     fixture.state.lock().unwrap().exec_stalled = true;
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -807,7 +871,7 @@ async fn failed_readback_retains_each_created_identity_until_explicit_recovery()
     for failed_kind in ["workspace", "provider_profile", "provider", "sandbox"] {
         let fixture = Fixture::start().await;
         let client = client(&fixture, Arc::new(EnvironmentSecrets));
-        for (kind, row) in fixture_rows("local") {
+        for (kind, row) in fixture_rows("fabric-openclaw") {
             if kind != failed_kind {
                 assert!(client.ensure(kind, &row).await.error().is_none());
                 continue;
@@ -1926,10 +1990,14 @@ impl crate::transport::OpenShellGateway for PhaseUnavailable {
     ) -> Result<Option<Row>, ObservationError> {
         self.inner.observe(kind, workspace, name, removing).await
     }
-    async fn create(&self, kind: &str, want: &Row) -> Result<String, ObservationError> {
+    async fn create(&self, kind: &str, want: &Row) -> Result<transport::Created, ObservationError> {
         self.inner.create(kind, want).await
     }
-    async fn update_provider(&self, want: &Row, live: &Row) -> Result<(), ObservationError> {
+    async fn update_provider(
+        &self,
+        want: &Row,
+        live: &Row,
+    ) -> Result<Option<String>, ObservationError> {
         self.inner.update_provider(want, live).await
     }
     async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError> {

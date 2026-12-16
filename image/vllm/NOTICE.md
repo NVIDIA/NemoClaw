@@ -4,7 +4,7 @@
 # vLLM Runtime
 
 This artifact adds the NemoClaw runtime supervisor to the immutable multi-platform upstream vLLM image named in its Dockerfile, built for the Linux ARM64 or AMD64 host that builds it.
-The overlay updates Ubuntu's apt, OpenSSL, and GnuPG packages to the security versions pinned in the Dockerfile.
+The overlay updates Ubuntu's apt, OpenSSL, GnuPG, glibc, and D-Bus packages to the security versions pinned in the Dockerfile.
 It does not apply model-specific patches or embed model weights.
 The selected model is downloaded into retained storage when the deployment is applied.
 

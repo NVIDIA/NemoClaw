@@ -21,21 +21,22 @@ Refer to OpenShell's [runtime limitations](https://github.com/ai-openshell/opens
 ## Inference, Web Search, and API Keys You Supply
 
 These keys are named by a credential reference: `credential.env` in YAML, or `credential_env` in HCL.
+For a reference to `NAME`, a nonempty `NAME` takes precedence over the [file that `NAME_FILE` names](../reference/cli.md#credential-resolution).
 When the provider registers a key, it records an Argon2id digest of the key in OpenTofu state as the registration's `credential_digest`, never the key itself.
-A plan that can read the variable checks its value against that digest.
+A provider plan that can read the key checks it against that digest.
 Rotate one of these keys as follows:
 
 1. Create the new key with the upstream service, keeping the old one valid.
-2. Put the new key in the same environment variable, or in a new one that the credential reference names.
+2. Update the variable or mounted file that supplies the key, or change the reference to a new variable.
 3. Apply.
    The changes it reports show the registration updated in place, with the reason `credential changed`, and each sandbox that attaches the registration replaced together with its agent, with the reason `attached credential changed:` and the registration's address.
    Sandboxes that don't attach the registration keep running.
 4. Revoke the old key upstream.
 
-`nemoclaw plan` doesn't read inference or integration credentials, so it shows no change for a new value; only apply reads them.
+`nemoclaw plan` checks whether inference and integration credentials are available, but doesn't pass them to the provider, so only `nemoclaw apply` detects a new value.
 An apply that finds the same value changes nothing.
 
-In hand-written HCL, a `tofu plan` whose environment holds the new value shows the registration's in-place update.
+In hand-written HCL, a `tofu plan` that can read the new value shows the registration's in-place update.
 The provider doesn't replace sandboxes.
 To replace a sandbox, and its agent, when the key changes, list the registration's `credential_digest` in the sandbox's `lifecycle.replace_triggered_by`, as NemoClaw's own deployments do, or run `tofu apply -replace=openshell_sandbox.NAME`.
 
@@ -68,7 +69,7 @@ Rotate each gateway connection credential as follows:
 | Credential | How to Rotate |
 |---|---|
 | External gateway bearer token or mTLS files | The gateway operator issues new ones. Update the referenced environment values or files. NemoClaw reads them on every run. |
-| OIDC token for a managed Kubernetes gateway | Refresh it with the issuer's tooling into the variable `token.env` names. NemoClaw reads it on every run. OpenShell accepts a token until 60 seconds after its `exp` and refuses it after that as an authentication error, so a revoked token keeps working until then. |
+| OIDC token for a managed Kubernetes gateway | Refresh the variable that `token.env` names or the [token file](../build-deploy/kubernetes.md#authenticating-through-an-existing-oidc-issuer). NemoClaw reads it on every run. OpenShell accepts a token until 60 seconds after its `exp` and refuses it after that as an authentication error, so a revoked token keeps working until then. |
 | Development credentials for a managed Kubernetes gateway | Their certificates are valid for 365 days and are not rotated in place. Create a new deployment before they expire, or use the [OIDC profile](../build-deploy/kubernetes.md#authenticating-through-an-existing-oidc-issuer). |
 
 ## Platform Credentials

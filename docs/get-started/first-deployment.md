@@ -146,6 +146,7 @@ A zero exit status does not mean the preview is complete.
    Proceed only if every remaining deferral is expected to resolve during apply.
    For example, an initial plan can be incomplete if apply must start a fresh gateway, prompt for a missing inference key, or pull an image absent from the engine.
    Stop for unexplained deferrals or prerequisites that apply cannot resolve.
+   For example, a deferral that reports the starter file's placeholder digest means `spec.sandboxes.assistant.image.ref` still needs the release reference you copied in [Using Local Docker and NVIDIA Endpoints](#using-local-docker-and-nvidia-endpoints); apply refuses that digest before it changes anything.
    Generate a new preview after any YAML edit.
 
 ### Applying the Reviewed Configuration
@@ -275,6 +276,28 @@ After destroy succeeds, decide whether to keep the remaining resources and local
 ## Using an Existing Gateway and Inference Endpoint
 
 Use this configuration in place of local Docker and NVIDIA Endpoints. You need permission to create a workspace and sandbox on the existing gateway.
+If you don't have a gateway, [start one with Docker Compose](#starting-a-gateway-with-docker-compose) first.
+
+### Starting a Gateway With Docker Compose
+
+Without an existing gateway, you can run one on the Linux host that runs the sandbox with OpenShell's [Docker Compose setup](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/container-deployment.mdx#docker-compose) at the pinned revision.
+Don't use that page's Quick Start, which doesn't work with the pinned supervisor image.
+
+1. Use the Compose files from the [pinned revision](https://github.com/ai-openshell/openshell/tree/2b9b535669d7348d109ca3193a8114eb30d53435/deploy/docker), not from `main`.
+2. Replace the files' `latest` images with the `gateway`, `supervisor`, and `sandboxRuntime` digests from the release's [`version-pins.json`](../reference/compatibility.md#using-one-release-together).
+3. After `docker compose up -d`, check the gateway with the bundle's OpenShell client.
+
+   ```sh
+   OPENSHELL_GATEWAY_ENDPOINT=http://127.0.0.1:8080 "$(dirname "$(command -v nemoclaw)")/../libexec/openshell" status
+   ```
+
+   Expect `Status: Connected` and the `components.gateway.version` from the same file.
+   The gateway can take several seconds to accept connections.
+   Don't check the published health port: the Compose configuration binds the health server inside the container, so the host can't reach it.
+4. Use `http://127.0.0.1:8080` as the gateway endpoint in the following sections.
+
+You own this gateway: NemoClaw's destroy leaves it running.
+To remove it, destroy every deployment that uses it, then run `docker compose down` and delete the data directory that the Compose file mounts.
 
 ### Checking Service Compatibility
 
