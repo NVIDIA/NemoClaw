@@ -288,15 +288,14 @@ impl JourneyState {
                 .cloned()
                 .map(Value::String)
                 .collect();
-            if references.is_empty()
-                && let Some(published) = capabilities.release_runtime_images.get(&request.backend)
-            {
-                references.push(Value::String(published.clone()));
-                question.note = Some(format!(
-                    "No {} image was found on this engine. The release image is a suggestion; apply pulls it.",
-                    request.backend
-                ));
-            }
+            let used_release_fallback = references.is_empty()
+                && capabilities
+                    .release_runtime_images
+                    .get(&request.backend)
+                    .is_some_and(|published| {
+                        references.push(Value::String(published.clone()));
+                        true
+                    });
             if references.is_empty() {
                 question.note = Some(observed.reason.as_ref().map_or_else(
                     || {
@@ -309,6 +308,7 @@ impl JourneyState {
                 ));
                 continue;
             }
+            let mut retained_explicit = false;
             if let Some(explicit) = question.suggestion.as_ref().filter(|image| {
                 image
                     .as_str()
@@ -317,6 +317,20 @@ impl JourneyState {
             }) && !references.contains(explicit)
             {
                 references.insert(0, explicit.clone());
+                retained_explicit = true;
+            }
+            if used_release_fallback {
+                question.note = Some(if retained_explicit {
+                    format!(
+                        "No {} image was found on this engine. The release image is also offered; apply pulls it.",
+                        request.backend
+                    )
+                } else {
+                    format!(
+                        "No {} image was found on this engine. The release image is a suggestion; apply pulls it.",
+                        request.backend
+                    )
+                });
             }
             if !question
                 .suggestion

@@ -346,7 +346,8 @@ impl JourneyWizard {
                     .min(self.review_scroll_limit.get());
             }
             Ok(Some(question)) if !question.choices().is_empty() => {
-                // The choices, then "Type another model" or "Omit" where offered.
+                // The choices, then a custom entry ("Type another ...") or
+                // "Omit" where offered.
                 let last = (question.choices().len()
                     + usize::from(question.allows_custom_answer())
                     + usize::from(question.omittable()))
@@ -359,8 +360,8 @@ impl JourneyWizard {
     }
 
     /// The suggestion a text question shows while its answer is empty, and
-    /// accepts on Enter. The text a model menu opens for another identifier
-    /// has none: Enter there needs a typed identifier.
+    /// accepts on Enter. The text a choice menu opens for a custom answer has
+    /// none: Enter there needs a typed value.
     pub(super) fn placeholder(&self, question: &JourneyQuestion) -> Option<String> {
         if !question.choices().is_empty() {
             return None;

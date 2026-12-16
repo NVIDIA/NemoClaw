@@ -3809,3 +3809,34 @@ fn going_back_from_an_automatically_selected_runtime_image_allows_typing_another
         Some(&serde_json::json!(OLDER_VLLM_IMAGE))
     );
 }
+
+#[test]
+fn an_explicit_template_service_image_stays_the_default_over_release_fallback() {
+    let mut wizard =
+        at_the_service_image_question_with(with_release_vllm_image(RELEASE_VLLM_IMAGE), |values| {
+            values["spec"]["services"]["super"]["image"] = serde_json::json!(OLDER_VLLM_IMAGE);
+        });
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(OLDER_VLLM_IMAGE),
+            serde_json::json!(RELEASE_VLLM_IMAGE)
+        ]
+    );
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+    let note = question.note().unwrap_or_default();
+    assert!(note.contains("also offered"), "{note}");
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+}

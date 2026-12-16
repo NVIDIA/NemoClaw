@@ -364,9 +364,7 @@ impl JourneyState {
         let values = &self.authored.values;
         let service = values.pointer(&format!("/spec/services/{name}"))?;
         // A placed service runs on its own host, which onboarding doesn't read.
-        if service
-            .get("placement")
-            .is_some_and(|placement| !placement.is_null())
+        if service.get("placement").is_some()
             || values
                 .pointer("/spec/gateway/management")
                 .and_then(Value::as_str)
