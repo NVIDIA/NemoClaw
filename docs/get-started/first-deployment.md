@@ -83,11 +83,12 @@ Onboarding asks questions and saves YAML. It does not plan, apply, or pull image
 
    A local server's URL must be reachable from the sandbox, so a loopback address such as `localhost` does not work.
    Prefer HTTPS when the endpoint takes a key. Refer to [preparing an external endpoint](../agents-inference/inference.md#preparing-an-external-endpoint).
-6. Accept the suggested image if it matches the full **Reference** for your harness, `openclaw` or `hermes`, in the **Images** table of the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0), including its `@sha256:` digest.
+6. Choose the image whose full reference matches the **Reference** for your harness, `openclaw` or `hermes`, in the **Images** table of the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0), including its `@sha256:` digest.
+   When the engine already has images for the harness, onboarding lists them first, so the release reference might not be the first choice.
    When the engine has no usable image for the harness, onboarding suggests the release-pinned image, which apply pulls.
-   If the suggestion differs, or onboarding reports that release image suggestions are unavailable, enter that reference instead.
+   If no choice matches, or onboarding reports that release image suggestions are unavailable, enter the release reference instead.
 7. Choose a model that the endpoint serves. For Hermes, choose one with a context window of at least 64,000 tokens.
-8. Select the Docker engine you checked.
+8. If onboarding asks for the Docker engine, select the one you checked. When only one Docker engine answers on this machine, onboarding selects it without asking.
 9. On the review screen, confirm the harness, image, engine, provider, and model. Press **Tab** to inspect the YAML, then **Enter** to save.
 
 The YAML names the credential variable, not its value.
