@@ -106,7 +106,8 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
             "{names:?}"
         );
     }
-    // `a0` sorts between `a` and `a/b`, so it must not hide the conflict.
+    // `a0` sorts after `a/b`: the later name at or after `a/` must not hide
+    // the conflict.
     let error = with_names(&["a", "a/b", "a0"]).validate().unwrap_err();
     assert_eq!(error.to_string(), "model file conflicts with a directory");
     for names in [
