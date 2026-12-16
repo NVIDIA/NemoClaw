@@ -19,7 +19,7 @@ nemoclaw-backend = { path = "../nemoclaw-backend" }
 nemoclaw-docker = { path = "../nemoclaw-docker", optional = true }
 nemoclaw-openshell = { path = "../nemoclaw-openshell" }
 nemoclaw-tofu = { path = "../nemoclaw-tofu" }
-nemo-fabric-core = { git = "https://github.com/NVIDIA/NeMo-Fabric", rev = "c4083cbb15b36f4a7b83ebee739daaa841092c29" }
+nemo-fabric-core = { git = "https://github.com/NVIDIA/NeMo-Fabric", rev = "40c44222ee4ed6dd5925acf94d8421f4e0017fb8" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
