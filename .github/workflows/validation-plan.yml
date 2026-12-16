@@ -42,7 +42,7 @@ on:
       lifecycle:
         value: ${{ jobs.plan.outputs.lifecycle }}
       installer:
-        description: Whether darwin_arm64 and windows_amd64 test their installers.
+        description: Whether darwin_arm64 and windows_amd64 test their installers, and linux_amd64 and darwin_arm64 the curl installer.
         value: ${{ jobs.plan.outputs.installer }}
       images:
         value: ${{ jobs.plan.outputs.images }}
