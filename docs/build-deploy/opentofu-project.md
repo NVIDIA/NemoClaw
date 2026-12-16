@@ -192,9 +192,10 @@ The command keeps the checksums already in `.terraform.lock.hcl`.
 
 ## Passing Credentials
 
-Set each secret in the environment of the process that runs OpenTofu, and name the variable in `credential_env`.
+For an inference or API key, set `credential_env` to the variable name, such as `BOOKINGS_API_KEY`.
+Set that variable in OpenTofu's environment, or set `BOOKINGS_API_KEY_FILE` to the path of a mounted file and leave `BOOKINGS_API_KEY` unset or empty.
 The provider reads the value during apply and sends it to OpenShell's credential store.
-OpenTofu state and the resource's `ref` hold only the variable's name.
+OpenTofu state holds the variable name and a [digest of the registered value](../reference/provider.md#credential-digests), never the value itself.
 The travel team passes its booking service's key this way, in [`modules/agents/integrations.tf`](../../examples/features/travel-team/hcl/modules/agents/integrations.tf):
 
 ```hcl
@@ -209,8 +210,7 @@ resource "openshell_api" "bookings" {
 }
 ```
 
-`var.bookings.credential_env` defaults to `BOOKINGS_API_KEY`, so the job sets that variable before `tofu apply`.
-In a pipeline, map it from your secret store into the job's environment.
+`var.bookings.credential_env` defaults to `BOOKINGS_API_KEY` for either source.
 The gateway connection takes names the same way: `data.openshell_gateway` takes `credential_env` for the gateway's bearer credential, `tls_ca_env` for the variable naming its CA file, and `tls_certificate_env` and `tls_key_env` for mutual TLS.
 For a managed Kubernetes or OpenShift gateway, `openshell_kubernetes_storage`, `openshell_kubernetes_auth`, and `openshell_kubernetes_gateway` take `kubeconfig_env`, the variable whose value is the kubeconfig file's path, and `environment`, the variables the kubeconfig's exec credential plugin needs.
 Without `kubeconfig_env`, the provider uses the service account of the pod that runs OpenTofu, as [Managed Kubernetes Gateway](../reference/provider.md#managed-kubernetes-gateway) describes.
@@ -221,7 +221,7 @@ For a server NemoClaw does not run, such as the travel team's hosted model in [`
 A readiness read's `ref` for a server NemoClaw runs names no variable.
 When that server requires its generated key, as vLLM with `authentication` and every Ollama proxy do, the ref's `credential_source` names where the key lives, as [Runtime Capacity and Readiness](../reference/provider.md#runtime-capacity-and-readiness) describes.
 
-A plan whose environment holds a new value behind the same variable updates `openshell_inference` or `openshell_api` in place and plans its `credential_digest` unknown.
+When the variable or file supplies a new value, plan proposes an in-place update to `openshell_inference` or `openshell_api` and leaves `credential_digest` unknown.
 To replace a sandbox, and its agent, when that happens, list the digest in the sandbox's `lifecycle`:
 
 ```hcl

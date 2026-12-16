@@ -63,7 +63,10 @@ impl ConnectedOpenShellGateway {
         nemoclaw_openshell::capabilities(&self.client).await
     }
 
-    async fn provider(&self, want: &Row) -> Result<proto::Provider, ObservationError> {
+    async fn provider(
+        &self,
+        want: &Row,
+    ) -> Result<(proto::Provider, Option<String>), ObservationError> {
         let api = value(want, "provider_type") == "api";
         let (kind, endpoint_key, secret_key) = match value(want, "provider_type") {
             "api"
@@ -164,7 +167,7 @@ impl ConnectedOpenShellGateway {
         };
         let mut labels = labels(want);
         labels.insert(CREDENTIAL.into(), value(want, "credential_env").into());
-        Ok(proto::Provider {
+        let provider = proto::Provider {
             metadata: Some(proto::ObjectMeta {
                 name: value(want, "name").into(),
                 labels,
@@ -192,7 +195,21 @@ impl ConnectedOpenShellGateway {
                 None => [(secret_key.into(), credential)].into(),
             },
             ..Default::default()
-        })
+        };
+        // A mounted file can rotate during the RPC. Hash the one value going
+        // on the wire, so a retry or readback never needs to resolve it again.
+        let digest = if value(want, credential::REGISTER) == "true" {
+            let mut values = provider.credentials.values();
+            match (values.next(), values.next()) {
+                (Some(submitted), None) if credential::from_variable(want) => {
+                    Some(credential::digest(submitted)?)
+                }
+                _ => return Err(ObservationError::BindingMismatch),
+            }
+        } else {
+            None
+        };
+        Ok((provider, digest))
     }
 
     pub(crate) async fn create_workspace(&self, want: &Row) -> Result<String, ObservationError> {
@@ -216,12 +233,16 @@ impl ConnectedOpenShellGateway {
         Ok(row["id"].clone())
     }
 
-    pub(crate) async fn create_provider(&self, want: &Row) -> Result<String, ObservationError> {
+    pub(crate) async fn create_provider(
+        &self,
+        want: &Row,
+    ) -> Result<transport::Created, ObservationError> {
         let name = value(want, "name");
         let workspace = value(want, "workspace");
+        let (provider, credential_digest) = self.provider(want).await?;
         let response = crate::creation::create(
             proto::CreateProviderRequest {
-                provider: Some(self.provider(want).await?),
+                provider: Some(provider),
                 workspace_scope: Some(proto::workspace_selector(workspace)),
                 ..Default::default()
             },
@@ -235,7 +256,10 @@ impl ConnectedOpenShellGateway {
         .await?;
         let row = base(response.provider.and_then(|p| p.metadata), name, false)?;
         verify_identity(want, &row)?;
-        Ok(row["id"].clone())
+        Ok(transport::Created {
+            id: row["id"].clone(),
+            credential_digest,
+        })
     }
 
     pub(crate) async fn create_sandbox(&self, want: &Row) -> Result<String, ObservationError> {
@@ -336,7 +360,7 @@ impl ConnectedOpenShellGateway {
         &self,
         want: &Row,
         live: &Row,
-    ) -> Result<(), ObservationError> {
+    ) -> Result<Option<String>, ObservationError> {
         let name = value(want, "name");
         let workspace = value(want, "workspace");
         if value(live, "credential_source") != value(want, "credential_source")
@@ -369,7 +393,7 @@ impl ConnectedOpenShellGateway {
             if meta.resource_version == 0 {
                 return Err(ObservationError::Incomplete);
             }
-            let mut provider = self.provider(want).await?;
+            let (mut provider, credential_digest) = self.provider(want).await?;
             let mut metadata = provider
                 .metadata
                 .take()
@@ -386,8 +410,9 @@ impl ConnectedOpenShellGateway {
                 }))
                 .await
                 .map_err(|error| remote_error(&error))?;
+            return Ok(credential_digest);
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Update the bound sandbox's configuration without a policy. A gateway
