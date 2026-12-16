@@ -343,13 +343,31 @@ fn expected_express_profile(case: &str) -> Option<&'static str> {
 }
 
 /// Author the deployment with `nemoclaw onboard --express` in a 40-by-120
-/// pseudo-terminal, confirm any multi-image choice and the review, validate
-/// the saved file, and copy it to `destination` so the host model cache and
-/// HCL scenario deploy what Express wrote.
+/// pseudo-terminal, selecting the candidate images bound in `destination`
+/// when multiple images exist on a persistent runner, confirm the review,
+/// validate the saved file, and copy it to `destination` so the host model
+/// cache and HCL scenario deploy what Express wrote.
 #[cfg(unix)]
 fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Path) {
     use nix::pty::{Winsize, openpty};
     use std::{io::Read as _, sync::Mutex, time::Instant};
+
+    // When Live / HCL bound candidate images into `destination`, require
+    // Express to select those exact digests so a persistent runner never
+    // tests a stale image from another run.
+    let expected_image = |pointer: &str| -> Option<String> {
+        let text = fs::read_to_string(destination).ok()?;
+        let value: Value = serde_saphyr::from_str(&text).ok()?;
+        let image = value.pointer(pointer)?.as_str()?;
+        (!image.is_empty() && !nemoclaw_sdk::config::is_placeholder_image(image))
+            .then(|| image.to_owned())
+    };
+    let expected_agent = expected_image("/spec/sandboxes/assistant/image/ref");
+    let expected_runtime = expected_image("/spec/services/super/image");
+    let short_digest = |reference: &str| -> Option<String> {
+        let (_, hex) = reference.rsplit_once("@sha256:")?;
+        Some(format!("sha256:{}", hex.get(..12)?))
+    };
 
     let output_path = work.join("express.yaml");
     let _ = fs::remove_file(&output_path);
@@ -376,20 +394,24 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
     drop(command);
     drop(pty.slave);
 
-    let screen = Arc::new(Mutex::new(Vec::new()));
+    let screen = Arc::new(Mutex::new((Vec::new(), Instant::now())));
     let reader = {
         let screen = Arc::clone(&screen);
         let mut master = fs::File::from(pty.master.try_clone().unwrap());
         std::thread::spawn(move || {
             let mut buffer = [0; 8192];
             while let Ok(read @ 1..) = master.read(&mut buffer) {
-                screen.lock().unwrap().extend_from_slice(&buffer[..read]);
+                let mut guard = screen.lock().unwrap();
+                guard.0.extend_from_slice(&buffer[..read]);
+                guard.1 = Instant::now();
             }
         })
     };
     let mut master = fs::File::from(pty.master);
     let deadline = Instant::now() + Duration::from_secs(120);
     let (mut answered_1, mut answered_2, mut last_review_enter) = (false, false, None::<Instant>);
+    let (mut steps_1, mut steps_2) = (0usize, 0usize);
+    let mut last_step_at = None::<Instant>;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);
@@ -399,36 +421,67 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let _ = child.wait();
             break None;
         }
-        let shown = visible(&screen.lock().unwrap());
-        let choice_ready = |marker: &str| {
-            shown
-                .rfind(marker)
-                .is_some_and(|at| shown[at..].contains('●'))
+        let (shown, quiet) = {
+            let guard = screen.lock().unwrap();
+            (visible(&guard.0), guard.1.elapsed())
         };
-        let enter = if shown.contains("Press Enter to save.")
+        // Wait for each frame to settle so discovery finishes before a key
+        // is sent.
+        if quiet < Duration::from_millis(300) {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        let active_choice = |marker: &str| -> Option<&str> {
+            let slice = &shown[shown.rfind(marker)?..];
+            slice.rsplit('\n').find(|line| line.contains('●'))
+        };
+        let wants_down = |line: &str, expected: Option<&str>, steps: usize| -> bool {
+            steps < 64
+                && expected
+                    .and_then(short_digest)
+                    .is_some_and(|digest| !line.contains(&digest))
+        };
+        // Match the fixed footer ("Enter  save") rather than the scrollable
+        // body so long review reasons cannot clip it off a 40-row terminal.
+        if shown.contains("Review your deployment")
+            && shown.contains("Enter  save")
             && last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3))
         {
             last_review_enter = Some(Instant::now());
-            true
-        } else if !answered_2 && choice_ready("⟦ 2 ⟧") {
-            answered_2 = true;
-            true
-        } else if !answered_1 && choice_ready("⟦ 1 ⟧") {
-            answered_1 = true;
-            true
-        } else {
-            false
-        };
-        if enter {
-            std::thread::sleep(Duration::from_millis(200));
             let _ = master.write_all(b"\r");
+        } else if !answered_2
+            && let Some(line) = active_choice("⟦ 2 ⟧")
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(250))
+        {
+            if wants_down(line, expected_runtime.as_deref(), steps_2) {
+                steps_2 += 1;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\x1b[B");
+            } else {
+                answered_2 = true;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\r");
+            }
+        } else if !answered_1
+            && let Some(line) = active_choice("⟦ 1 ⟧")
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(250))
+        {
+            if wants_down(line, expected_agent.as_deref(), steps_1) {
+                steps_1 += 1;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\x1b[B");
+            } else {
+                answered_1 = true;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\r");
+            }
         } else {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
     drop(master);
     let _ = reader.join();
-    let transcript = visible(&screen.lock().unwrap());
+    let transcript = visible(&screen.lock().unwrap().0);
     fs::write(work.join("onboard-express.txt"), &transcript).unwrap();
     assert!(
         status.is_some_and(|status| status.success()),
@@ -455,9 +508,9 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         nemoclaw_build::ci::model_cache::supports(&value),
         "Express document is not eligible for the host model cache:\n{yaml}"
     );
-    for pointer in [
-        "/spec/sandboxes/assistant/image/ref",
-        "/spec/services/super/image",
+    for (pointer, expected) in [
+        ("/spec/sandboxes/assistant/image/ref", expected_agent),
+        ("/spec/services/super/image", expected_runtime),
     ] {
         let image = value
             .pointer(pointer)
@@ -467,6 +520,12 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             !image.is_empty() && !nemoclaw_sdk::config::is_placeholder_image(image),
             "Express left {pointer} unbound: {image}"
         );
+        if let Some(expected) = expected {
+            assert_eq!(
+                image, expected,
+                "Express did not select this run's candidate image for {pointer}"
+            );
+        }
     }
     if destination != output_path {
         fs::copy(&output_path, destination).unwrap();

@@ -4046,49 +4046,109 @@ async fn required_express_discovers_images_before_accepting_input() {
 async fn keys_typed_before_express_changes_the_welcome_screen_are_dropped() {
     use crossterm::event::Event;
 
-    let candidate = DiscoveryRequest {
-        engine: DOCKER_ENGINE.into(),
-        compute_driver: ComputeDriver::Docker,
-    };
-    let capabilities = Capabilities::available();
-    let state = load_journey(Source::Defaults, &capabilities).unwrap();
-    let mut wizard =
-        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
-    let mut queued =
-        std::collections::VecDeque::from([Event::Key(key(KeyCode::Enter)), Event::Resize(120, 40)]);
-    let mut pending =
-        std::collections::VecDeque::from([Event::Key(key(KeyCode::Enter)), Event::Resize(140, 45)]);
-    let continued = prepare_before_input(
-        &mut wizard,
-        crate::ExpressMode::Offer,
-        async |queries, _| {
-            let mut observed = DiscoveryObservations::new();
-            for query in queries {
-                observed.record(
-                    query,
-                    DiscoveryObservation::Engine(engine_observation(ObservationStatus::Available)),
-                );
-            }
-            Ok(observed)
-        },
-        async |_| Ok(dgx_spark()),
-        &CancellationToken::new(),
-        &mut queued,
-        || Ok(pending.pop_front()),
-        |_| Ok(()),
-    )
-    .await
-    .unwrap();
-    assert!(continued);
-    assert!(!wizard.started);
-    assert!(
-        queued.iter().all(|event| !matches!(event, Event::Key(_))),
-        "stale keys survived Express changing the welcome screen: {queued:?}"
-    );
-    assert!(
-        queued.contains(&Event::Resize(120, 40)) && queued.contains(&Event::Resize(140, 45)),
-        "resize events should be preserved: {queued:?}"
-    );
+    for mode in [crate::ExpressMode::Offer, crate::ExpressMode::Require] {
+        let candidate = DiscoveryRequest {
+            engine: DOCKER_ENGINE.into(),
+            compute_driver: ComputeDriver::Docker,
+        };
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard =
+            JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+        let mut queued = std::collections::VecDeque::from([
+            Event::Key(key(KeyCode::Enter)),
+            Event::Resize(120, 40),
+        ]);
+        let mut pending = std::collections::VecDeque::from([
+            Event::Key(key(KeyCode::Enter)),
+            Event::Resize(140, 45),
+        ]);
+        let continued = prepare_before_input(
+            &mut wizard,
+            mode,
+            async |queries, _| {
+                let mut observed = DiscoveryObservations::new();
+                for query in queries {
+                    let observation = match &query {
+                        DiscoveryQuery::Engine(_) => DiscoveryObservation::Engine(
+                            engine_observation(ObservationStatus::Available),
+                        ),
+                        DiscoveryQuery::AgentImages(_) => agent_images(&[OPENCLAW_IMAGE]),
+                        DiscoveryQuery::RuntimeImages(_) => runtime_images(&[VLLM_IMAGE]),
+                        DiscoveryQuery::Fabric(_) => {
+                            DiscoveryObservation::Fabric(FabricObservation {
+                                status: ObservationStatus::Available,
+                                ..FabricObservation::unknown("fixture")
+                            })
+                        }
+                        _ => continue,
+                    };
+                    observed.record(query, observation);
+                }
+                Ok(observed)
+            },
+            async |_| Ok(dgx_spark()),
+            &CancellationToken::new(),
+            &mut queued,
+            || Ok(pending.pop_front()),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
+        assert!(continued, "{mode:?}");
+        assert_eq!(wizard.started, mode == crate::ExpressMode::Require);
+        assert!(
+            queued.iter().all(|event| !matches!(event, Event::Key(_))),
+            "{mode:?}: stale keys survived Express changing the screen: {queued:?}"
+        );
+        assert!(
+            queued.contains(&Event::Resize(120, 40)) && queued.contains(&Event::Resize(140, 45)),
+            "{mode:?}: resize events should be preserved: {queued:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancellation_keys_in_the_post_express_drain_are_not_swallowed() {
+    use crossterm::event::Event;
+
+    for (event, expect_cancelled) in [
+        (key(KeyCode::Esc), false),
+        (
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            true,
+        ),
+    ] {
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.started = false;
+        let mut queued = std::collections::VecDeque::new();
+        let mut pending = std::collections::VecDeque::from([Event::Key(event)]);
+        let result = prepare_before_input(
+            &mut wizard,
+            crate::ExpressMode::Offer,
+            async |_, _| Ok(DiscoveryObservations::new()),
+            // Resolve immediately so wait_for_discovery does not poll before
+            // the post-check_express drain runs.
+            async |_| Ok(dgx_spark()),
+            &CancellationToken::new(),
+            &mut queued,
+            || Ok(pending.pop_front()),
+            |_| Ok(()),
+        )
+        .await;
+        if expect_cancelled {
+            let err = result.unwrap_err();
+            assert!(
+                err.downcast_ref::<Error>()
+                    .is_some_and(|error| matches!(error, Error::Cancelled)),
+                "{err}"
+            );
+        } else {
+            assert!(!result.unwrap(), "Esc was swallowed by the stale-key drain");
+        }
+    }
 }
 
 #[test]

@@ -208,9 +208,10 @@ pub fn runtimes(root: &Path) -> Result<BTreeMap<String, BTreeSet<&'static str>>>
 /// What a case document needs from the job that runs it. A Kubernetes
 /// gateway needs the kind cluster. An OpenShift gateway needs OpenShift,
 /// which kind can't stand in for: the gateway gets its fsGroup only from
-/// OpenShift. Otherwise a managed model runtime image needs the GPU runner,
-/// and reading the NVIDIA API key needs a hosted job. Every other case runs
-/// in the Docker live suite.
+/// OpenShift. Otherwise a managed service naming a `dgx-station` or
+/// `dgx-spark` hardware profile needs that DGX runner, any other managed
+/// model runtime image needs the GPU runner, and reading the NVIDIA API key
+/// needs a hosted job. Every other case runs in the Docker live suite.
 pub fn needs(document: &str) -> Result<Needs> {
     let parsed: Value =
         serde_saphyr::from_str(document).map_err(|error| format!("invalid document: {error}"))?;

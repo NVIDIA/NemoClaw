@@ -524,11 +524,22 @@ pub(super) async fn prepare_before_input(
         if check_express(wizard, express, host)? {
             // Keys typed while the welcome screen offered only "Press Enter
             // to begin" must not accept the Express offer or submit Express's
-            // first question unseen.
+            // first question unseen, but Esc and Ctrl+C still cancel.
             queued_events.retain(|event| !matches!(event, Event::Key(_)));
             while let Some(event) = poll()? {
-                if !matches!(event, Event::Key(_)) {
-                    queued_events.push_back(event);
+                match event {
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        if key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)
+                        {
+                            return Err(Error::Cancelled.into());
+                        }
+                        if key.code == KeyCode::Esc {
+                            return Ok(false);
+                        }
+                    }
+                    Event::Key(_) => {}
+                    other => queued_events.push_back(other),
                 }
             }
         }
