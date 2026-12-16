@@ -114,7 +114,7 @@ async fn case() {
     // NEMOCLAW_HCL_TEST_DIRECTORY names a scenario outside it, such as a
     // manual case's, with NEMOCLAW_HCL_SCENARIO when its name differs.
     let registered = nemoclaw_build::hcl_cases::files(Path::new("../.."), &case).unwrap();
-    let config =
+    let mut config =
         var("NEMOCLAW_HCL_DOCUMENT").unwrap_or_else(|_| format!("../../{}", registered[0]));
     let (directory, scenario) = match var("NEMOCLAW_HCL_TEST_DIRECTORY") {
         Ok(directory) => (
@@ -148,6 +148,18 @@ async fn case() {
                 "another deployment is still running"
             );
         }
+    }
+    #[cfg(unix)]
+    if let Some(profile) = expected_express_profile(&case) {
+        let destination = if persistent {
+            PathBuf::from(&config)
+        } else {
+            work.join("express.yaml")
+        };
+        author_express(&bundle, &work, profile, &destination);
+        config = destination.to_string_lossy().into_owned();
+    }
+    if persistent {
         let mut document: Value =
             serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
         let ids = docker(&["network", "ls", "--quiet"]);
@@ -317,6 +329,148 @@ async fn case() {
         "tofu test could not clean up its run blocks' state; see errored_test.tfstate in {}",
         root.display()
     );
+}
+
+/// The hardware profile expected from `nemoclaw onboard --express` for an
+/// Express live case, or `None` for cases that deploy their checked-in file.
+#[cfg(unix)]
+fn expected_express_profile(case: &str) -> Option<&'static str> {
+    match case {
+        "dgx-spark-express" => Some("dgx-spark"),
+        "dgx-station-express" => Some("dgx-station"),
+        _ => None,
+    }
+}
+
+/// Author the deployment with `nemoclaw onboard --express` in a 40-by-120
+/// pseudo-terminal, confirm any multi-image choice and the review, validate
+/// the saved file, and copy it to `destination` so the host model cache and
+/// HCL scenario deploy what Express wrote.
+#[cfg(unix)]
+fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Path) {
+    use nix::pty::{Winsize, openpty};
+    use std::{io::Read as _, sync::Mutex, time::Instant};
+
+    let output_path = work.join("express.yaml");
+    let _ = fs::remove_file(&output_path);
+    let size = Winsize {
+        ws_row: 40,
+        ws_col: 120,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let pty = openpty(Some(&size), None).unwrap();
+    let cli = bundle
+        .root()
+        .join("bin")
+        .join(nemoclaw_sdk::bundle::executable("nemoclaw"));
+    let mut command = Command::new(&cli);
+    command
+        .args(["onboard", "--express", "--output"])
+        .arg(&output_path)
+        .env("TERM", "xterm-256color")
+        .stdin(pty.slave.try_clone().unwrap())
+        .stdout(pty.slave.try_clone().unwrap())
+        .stderr(pty.slave.try_clone().unwrap());
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    drop(pty.slave);
+
+    let screen = Arc::new(Mutex::new(Vec::new()));
+    let reader = {
+        let screen = Arc::clone(&screen);
+        let mut master = fs::File::from(pty.master.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let mut buffer = [0; 8192];
+            while let Ok(read @ 1..) = master.read(&mut buffer) {
+                screen.lock().unwrap().extend_from_slice(&buffer[..read]);
+            }
+        })
+    };
+    let mut master = fs::File::from(pty.master);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let (mut answered_1, mut answered_2, mut last_review_enter) = (false, false, None::<Instant>);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        let shown = visible(&screen.lock().unwrap());
+        let choice_ready = |marker: &str| {
+            shown
+                .rfind(marker)
+                .is_some_and(|at| shown[at..].contains('●'))
+        };
+        let enter = if shown.contains("Press Enter to save.")
+            && last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3))
+        {
+            last_review_enter = Some(Instant::now());
+            true
+        } else if !answered_2 && choice_ready("⟦ 2 ⟧") {
+            answered_2 = true;
+            true
+        } else if !answered_1 && choice_ready("⟦ 1 ⟧") {
+            answered_1 = true;
+            true
+        } else {
+            false
+        };
+        if enter {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = master.write_all(b"\r");
+        } else {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    drop(master);
+    let _ = reader.join();
+    let transcript = visible(&screen.lock().unwrap());
+    fs::write(work.join("onboard-express.txt"), &transcript).unwrap();
+    assert!(
+        status.is_some_and(|status| status.success()),
+        "nemoclaw onboard --express failed ({status:?}):\n{transcript}"
+    );
+    let yaml = fs::read_to_string(&output_path).expect("nemoclaw onboard --express wrote no file");
+    Document::parse(yaml.as_bytes()).expect("Express wrote an invalid document");
+    let value: Value = serde_saphyr::from_str(&yaml).unwrap();
+    assert_eq!(
+        value
+            .pointer("/spec/services/super/hardware/profile")
+            .and_then(Value::as_str),
+        Some(profile),
+        "Express selected the wrong hardware profile:\n{yaml}"
+    );
+    assert_eq!(
+        value
+            .pointer("/spec/gateway/target/docker/engine")
+            .and_then(Value::as_str),
+        Some("unix:///var/run/docker.sock"),
+        "Express did not target the local Docker socket:\n{yaml}"
+    );
+    assert!(
+        nemoclaw_build::ci::model_cache::supports(&value),
+        "Express document is not eligible for the host model cache:\n{yaml}"
+    );
+    for pointer in [
+        "/spec/sandboxes/assistant/image/ref",
+        "/spec/services/super/image",
+    ] {
+        let image = value
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            !image.is_empty() && !nemoclaw_sdk::config::is_placeholder_image(image),
+            "Express left {pointer} unbound: {image}"
+        );
+    }
+    if destination != output_path {
+        fs::copy(&output_path, destination).unwrap();
+    }
 }
 
 /// For a case that a row of `examples/scenarios.md` names, writes the QA

@@ -221,10 +221,20 @@ pub fn needs(document: &str) -> Result<Needs> {
         .flat_map(|providers| providers.values())
         .any(|provider| provider["credential"]["env"] == NVIDIA_KEY);
     let target = &spec["gateway"]["target"];
+    let profiles: Vec<&str> = spec["services"]
+        .as_object()
+        .into_iter()
+        .flat_map(|services| services.values())
+        .filter_map(|service| service.pointer("/hardware/profile").and_then(Value::as_str))
+        .collect();
     let runner = if target.get("kubernetes").is_some() {
         Runner::LiveKind
     } else if target.get("openshift").is_some() {
         Runner::OpenShift
+    } else if profiles.contains(&"dgx-station") {
+        Runner::DgxStation
+    } else if profiles.contains(&"dgx-spark") {
+        Runner::DgxSpark
     } else if !crate::images::runtime_targets(document)?.is_empty() {
         Runner::Gpu
     } else if nvidia_key {

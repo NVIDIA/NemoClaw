@@ -37,6 +37,21 @@ fn a_managed_runtime_image_runs_on_the_gpu_runner_with_any_key_it_reads() {
 }
 
 #[test]
+fn a_dgx_hardware_profile_runs_on_its_dgx_runner() {
+    let spark =
+        "  services:\n    super:\n      kind: vllm\n      hardware:\n        profile: dgx-spark\n";
+    let station = "  services:\n    super:\n      kind: vllm\n      hardware:\n        profile: dgx-station\n";
+    assert_eq!(
+        needs(&document("docker", spark)).unwrap().runner,
+        Runner::DgxSpark
+    );
+    assert_eq!(
+        needs(&document("docker", station)).unwrap().runner,
+        Runner::DgxStation
+    );
+}
+
+#[test]
 fn reading_the_nvidia_key_runs_on_hosted_inference() {
     let needed = needs(&document("docker", NVIDIA_KEY)).unwrap();
     assert_eq!(needed.runner, Runner::Hosted);
