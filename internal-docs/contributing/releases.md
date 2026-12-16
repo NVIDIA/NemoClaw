@@ -147,7 +147,7 @@ When CI / Bundle selects the installer checks, `E2E installer` builds the packag
 ### Curl Installer
 
 Staging also attaches `nemoclaw-install.sh`, the [curl installer](../../tools/release/curl-installer/README.md), after `stamp.sh` writes in the tag and each Linux and macOS archive's SHA-256.
-The copy attached to a release installs that release by default and accepts only those archives, and `releases/latest/download/nemoclaw-install.sh` installs the latest release.
+The copy attached to a release installs that release by default and accepts only those archives for it; a release chosen with `--version` is checked against that release's `SHA256SUMS`, and `releases/latest/download/nemoclaw-install.sh` installs the latest release.
 `SHA256SUMS` lists it, and a final release attests it with the archives.
 CI / Bundle's Curl installer jobs test the script on Linux AMD64 and macOS, and install that run's bundle with it.
 

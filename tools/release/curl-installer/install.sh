@@ -74,10 +74,15 @@ cleanup() {
   [ -z "$staging_dir" ] || rm -rf "$staging_dir"
 }
 trap cleanup EXIT
+# Exiting from a trap runs the EXIT trap, so a closed terminal or an interrupt
+# leaves no download or partly unpacked release behind.
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 parse_options() {
+  [ -n "${HOME:-}" ] || fail "HOME isn't set, so the installer can't choose where to install." \
+    "Set HOME, or choose a directory with --install-dir."
   tag=${NEMOCLAW_VERSION:-$release_tag}
   prefix=${NEMOCLAW_INSTALL_DIR:-$HOME/.local/opt/nemoclaw}
   modify_path=true
@@ -116,6 +121,9 @@ parse_options() {
     *"
 "*) fail "--install-dir can't contain a line break." ;;
   esac
+  while [ "$prefix" != / ] && [ "${prefix%/}" != "$prefix" ]; do
+    prefix=${prefix%/}
+  done
 }
 
 # The release archives are linux_amd64, linux_arm64, and darwin_arm64; the
@@ -177,6 +185,10 @@ require_tools() {
     refuse "neither sha256sum nor shasum is installed, so the download can't be checked."
   fi
   # Plain http only reaches this host, which tests serve stand-in releases from.
+  # curl reads what precedes an @ as credentials for the host after it.
+  case $release_url in
+    *@*) fail "NEMOCLAW_RELEASE_URL must be an https URL, or an http URL on this host, without credentials (@)." ;;
+  esac
   case $release_url in
     https://*) protocols="=https" ;;
     http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) protocols="=http" ;;
@@ -276,7 +288,7 @@ install_release() {
   staging_dir=$(mktemp -d "$prefix/.$tag.XXXXXX")
   # mktemp makes the directory private; give it the mode mkdir would.
   chmod "$(umask -S)" "$staging_dir"
-  tar -xzf "$download_dir/$asset" -C "$staging_dir" || fail "couldn't unpack $asset."
+  tar -xzf "$download_dir/$asset" --no-same-owner -C "$staging_dir" || fail "couldn't unpack $asset."
   is_bundle_of "$staging_dir/dist/$platform" \
     || fail "$asset doesn't hold a $platform bundle whose CLI reports version $version." "Nothing was installed."
   mv "$staging_dir" "$prefix/$tag" || fail "couldn't move the release into $prefix/$tag."
@@ -298,7 +310,7 @@ select_current() {
   fi
   ln -sfn "$target" "$current"
   if [ -n "$previous" ] && [ "$previous" != "$target" ]; then
-    say "The previous release stays at $prefix/$previous for the deployments it created."
+    say "The previous release stays at $prefix/$previous. For the deployments it created, run its CLI: $(quote "$prefix/$previous/bin/nemoclaw")"
   fi
 }
 
@@ -318,7 +330,8 @@ fish_quote() {
 # Terminal starts, reads only the first of these that exists, so adding a new
 # ~/.bash_profile would hide the others.
 profile_file() {
-  case ${SHELL##*/} in
+  shell=${SHELL:-}
+  case ${shell##*/} in
     zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
     bash)
       if [ "$os" = Darwin ]; then
@@ -396,7 +409,7 @@ start_onboarding() {
   download_dir=
   staging_dir=
   say ""
-  say "Starting onboarding. It saves deployment.yaml in $(pwd) and changes nothing else."
+  say "Starting onboarding. It saves deployment.yaml in $(pwd); it doesn't plan or apply a deployment."
   trap : INT
   status=0
   "$cli" onboard <&2 || status=$?

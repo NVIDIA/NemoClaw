@@ -17,11 +17,12 @@ It refuses other hosts before downloading anything.
 1. It downloads the archive and checks its checksum.
    It doesn't verify attestations; the [manual procedures](../../../docs/get-started/install.md#choosing-your-operating-system) do.
 2. It unpacks the archive into `~/.local/opt/nemoclaw/TAG`, the directory the manual procedure uses, through a temporary directory beside it, and checks that the CLI reports the release's version.
+   An interrupt, termination, or closed terminal removes the download and the temporary directory.
    An existing release directory is reused when it holds that release's bundle; otherwise the script stops without changing it.
 3. It points the `current` link at the release's `dist/PLATFORM` directory.
    The CLI finds its bundle from its own path, and macOS reports a program run through a symbolic link by the link's path, so the link names the bundle directory, never the executable.
-   Earlier releases stay installed for the deployments they created.
-4. Unless the installed CLI already comes first on `PATH`, it adds a line that puts `current/bin` first to the shell's startup file, once, with the path quoted for that shell.
+   Earlier releases stay installed for the deployments they created, and the script prints the earlier release's CLI path.
+4. Unless the installed CLI already comes first on `PATH`, it adds a line that puts `current/bin` first to the startup file of the shell that `SHELL` names, or `~/.profile` without one, once, with the path quoted for that shell.
    For bash on macOS, that's the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` that exists, since login shells read only that one.
    When another `nemoclaw` that isn't an Agent Configs bundle comes first on `PATH`, such as NemoClaw Classic's, it leaves `PATH` unchanged and prints both paths.
 5. With a terminal on standard error, it runs `nemoclaw onboard` with that terminal as standard input, since standard input is the script under `curl | sh`.

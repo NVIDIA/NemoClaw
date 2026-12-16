@@ -326,15 +326,26 @@ impl Fixture {
     }
 
     fn install_with(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut command = self.piped(args);
+        command.envs(env.iter().copied());
+        self.finish(command)
+    }
+
+    /// The installer as `curl ... | sh -s -- ARGS` runs it, without a terminal.
+    fn piped(&self, args: &[&str]) -> Command {
         // The usual umask, whatever the test runner's is.
         let mut command = self.command("sh");
         command
             .args(["-c", "umask 022 && exec sh -s -- \"$@\"", "sh"])
             .args(args)
-            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        command
+    }
+
+    /// Feed `command` the script on standard input and wait for it.
+    fn finish(&self, mut command: Command) -> Output {
         let mut child = command.spawn().unwrap();
         child
             .stdin
@@ -970,16 +981,169 @@ fn a_release_url_override_needs_https_except_on_this_host() {
     fixture.latest("v0.1.0");
 
     let refused = fixture.install_with(&[], &[("NEMOCLAW_RELEASE_URL", "http://example.invalid")]);
+    // curl reads what precedes @ as credentials for example.invalid.
+    let disguised = fixture.install_with(
+        &[],
+        &[(
+            "NEMOCLAW_RELEASE_URL",
+            "http://127.0.0.1:80@example.invalid",
+        )],
+    );
     let local = fixture.install(&["--no-modify-path"]);
 
-    assert_failure(&refused);
-    assert!(text(&refused).contains("https"), "{}", text(&refused));
+    for refused in [refused, disguised] {
+        assert_failure(&refused);
+        assert!(text(&refused).contains("https"), "{}", text(&refused));
+    }
     assert_success(&local);
     assert!(
         text(&local).contains(&fixture.server.url()),
         "the output names the release source that replaced GitHub:\n{}",
         text(&local)
     );
+    assert!(
+        !fixture.profile().exists(),
+        "--no-modify-path leaves startup files alone"
+    );
+}
+
+#[test]
+fn an_unset_shell_still_gets_path_in_a_startup_file() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    let mut command = fixture.piped(&[]);
+    command.env_remove("SHELL");
+
+    let output = fixture.finish(command);
+
+    // dash keeps SHELL unset; bash as sh sets it to the user's login shell.
+    assert_success(&output);
+    let added = text(&output)
+        .lines()
+        .find_map(|line| {
+            line.split_once(" to the start of PATH in ")
+                .map(|(_, file)| file.to_owned())
+        })
+        .unwrap_or_else(|| panic!("the output names the startup file:\n{}", text(&output)));
+    let shell = fixture
+        .command("sh")
+        .env("PATH", "/usr/bin:/bin")
+        .arg("-c")
+        .arg(format!(". '{added}'; nemoclaw --version"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&shell.stdout).trim(),
+        "nemoclaw 0.1.0",
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn zsh_gets_path_in_its_startup_file() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    let zdotdir = fixture.root.join("zsh");
+
+    let output = fixture.install_with(
+        &[],
+        &[
+            ("SHELL", "/bin/zsh"),
+            ("ZDOTDIR", zdotdir.to_str().unwrap()),
+        ],
+    );
+
+    assert_success(&output);
+    // The line is POSIX, so sh reads it as zsh would, where zsh isn't installed.
+    let shell = fixture
+        .command("sh")
+        .env("PATH", "/usr/bin:/bin")
+        .arg("-c")
+        .arg(format!(
+            ". '{}/.zshrc'; nemoclaw --version",
+            zdotdir.display()
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&shell.stdout).trim(),
+        "nemoclaw 0.1.0",
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn reinstalling_into_a_directory_given_with_a_trailing_slash_names_no_other_cli() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    let prefix = format!("{}/", fixture.prefix().display());
+    let current = fixture.prefix().join("current/bin");
+    let path = format!("{}:{}", current.display(), fixture.path());
+    assert_success(&fixture.install(&["--install-dir", &prefix]));
+
+    let output = fixture.install_with(&["--install-dir", &prefix], &[("PATH", &path)]);
+
+    assert_success(&output);
+    assert!(
+        !text(&output).contains("comes first on PATH"),
+        "the installed CLI is this release:\n{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_hangup_interrupt_or_termination_while_unpacking_leaves_nothing_behind() {
+    for signal in ["HUP", "INT", "TERM"] {
+        let fixture = Fixture::new();
+        fixture.release("v0.1.0");
+        fixture.latest("v0.1.0");
+        let unpacking = fixture.home.join("unpacking");
+        // tar starts unpacking, then waits for the signal.
+        fixture.tool("tar", "#!/bin/sh\n: > \"$HOME/unpacking\"\nexec sleep 30\n");
+        let mut command = fixture.piped(&[]);
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(fixture.script.as_bytes())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !unpacking.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(unpacking.exists(), "{signal}: the installer reached tar");
+
+        let killed = Command::new("kill")
+            .arg(format!("-{signal}"))
+            .arg(format!("-{}", child.id()))
+            .status()
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+
+        assert!(killed.success());
+        assert_failure(&output);
+        let prefix: Vec<_> = fs::read_dir(fixture.prefix())
+            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+            .unwrap_or_default();
+        assert!(prefix.is_empty(), "{signal}: the prefix holds {prefix:?}");
+        let downloads: Vec<_> = fs::read_dir(&fixture.root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("nemoclaw-install."))
+            .collect();
+        assert!(
+            downloads.is_empty(),
+            "{signal}: downloads remain: {downloads:?}"
+        );
+    }
 }
 
 #[test]

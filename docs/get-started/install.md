@@ -35,12 +35,13 @@ Releases after v0.1.0 attach the installer as `nemoclaw-install.sh`; until one i
 
 The installer puts the release in `~/.local/opt/nemoclaw/TAG`, links `~/.local/opt/nemoclaw/current` to its bundle, and adds `~/.local/opt/nemoclaw/current/bin` to `PATH` in your shell's startup file.
 Open a new shell to run `nemoclaw`.
-If another `nemoclaw` that isn't a v1 bundle, such as NemoClaw Classic's, comes first on `PATH`, the installer leaves `PATH` unchanged and prints the full path of the new CLI.
+If another `nemoclaw` that isn't an Agent Configs bundle, such as NemoClaw Classic's, comes first on `PATH`, the installer leaves `PATH` unchanged and prints the full path of the new CLI.
 To list the options, such as `--no-onboard` and `--no-modify-path`, add `-s -- --help` after `sh`.
 
 To upgrade, run the command again after a newer release is published.
-The installer keeps each release in its own directory and moves `current` to the new one, so existing deployments keep the bundle that created them.
-To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux), then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.
+The installer keeps each release in its own directory and moves `current`, and with it `nemoclaw` on `PATH`, to the new one.
+To manage a deployment that an earlier release created, run that release's CLI by its path, such as `~/.local/opt/nemoclaw/v0.1.1/dist/linux_amd64/bin/nemoclaw`; the installer prints it when it moves `current`.
+To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux) for each release directory you no longer need, then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.
 
 To choose a platform or verify attestations, use one of the procedures below instead.
 

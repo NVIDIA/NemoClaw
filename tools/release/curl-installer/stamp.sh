@@ -26,9 +26,15 @@ for platform in linux_amd64 linux_arm64 darwin_arm64; do
 done
 sed "${expressions[@]}" "$source" > "$installer"
 
-grep -qx "release_tag=$tag" "$installer"
+grep -qx "release_tag=$tag" "$installer" || {
+  echo "::error::$source has no empty release_tag= line to stamp."
+  exit 1
+}
 for platform in linux_amd64 linux_arm64 darwin_arm64; do
-  grep -qE "^release_sha256_$platform=[0-9a-f]{64}\$" "$installer"
+  grep -qE "^release_sha256_$platform=[0-9a-f]{64}\$" "$installer" || {
+    echo "::error::$source has no empty release_sha256_$platform= line to stamp."
+    exit 1
+  }
 done
 if command -v sha256sum > /dev/null; then
   hash=(sha256sum)
