@@ -82,24 +82,45 @@ const REVIEWED_GRAPH: Record<string, JsonObject> = {
   },
 };
 
-/** Project only the reviewed 0.1.10 SDK graph into the trusted controller. */
+/** Project the reviewed compatibility-wrapper graph for one exact runtime release. */
 export function projectReviewedOpenShell0110Graph(
   candidate: Record<string, JsonObject>,
   trusted: Record<string, JsonObject>,
   manifest: JsonObject,
   root: JsonObject,
   dependencies: JsonObject,
+  releaseVersion = "0.1.10",
 ): void {
+  if (!["0.1.10", "0.1.11", "0.1.12"].includes(releaseVersion)) {
+    throw new Error("Protected OpenShell SDK graph has no reviewed runtime release");
+  }
+  const reviewedGraph = structuredClone(REVIEWED_GRAPH);
+  if (releaseVersion === "0.1.11") {
+    Object.assign(reviewedGraph["node_modules/@ai-openshell/sdk"]!, {
+      version: "0.1.11",
+      resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.11.tgz",
+      integrity:
+        "sha512-ebESICKASi4u7DK+Llxm2DwbWPGTk7UmH1a9kjKYZKpaRfu2rtj8aYzzmCHrA4L+UpxeeVrx/gjiqXj25tjIQQ==",
+    });
+  }
+  if (releaseVersion === "0.1.12") {
+    Object.assign(reviewedGraph["node_modules/@ai-openshell/sdk"]!, {
+      version: "0.1.12",
+      resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.12.tgz",
+      integrity:
+        "sha512-WQSq/D+umNt6SXFNmia5WC/OkUml101XO7E7pui6sRHT7ekU2oXQseLBeIweFlhym84zjW39IdtTmudYzFyzWg==",
+    });
+  }
   const locations = reviewedNpmDependencyLocations(candidate, "@nvidia/openshell-sdk");
   if (
-    !isDeepStrictEqual([...locations].sort(), Object.keys(REVIEWED_GRAPH).sort()) ||
-    Object.entries(REVIEWED_GRAPH).some(
+    !isDeepStrictEqual([...locations].sort(), Object.keys(reviewedGraph).sort()) ||
+    Object.entries(reviewedGraph).some(
       ([location, entry]) => !isDeepStrictEqual(candidate[location], entry),
     )
   ) {
-    throw new Error("Protected OpenShell 0.1.10 SDK graph is not base-trusted");
+    throw new Error(`Protected OpenShell ${releaseVersion} SDK graph is not base-trusted`);
   }
-  for (const [location, entry] of Object.entries(REVIEWED_GRAPH)) {
+  for (const [location, entry] of Object.entries(reviewedGraph)) {
     const name = location.slice("node_modules/".length);
     dependencies[name] = entry.version;
     (root.optionalDependencies as JsonObject)[name] = entry.version;
@@ -111,7 +132,7 @@ export function projectReviewedOpenShell0110Graph(
       !Array.isArray(record.bundleDependencies) ||
       record.bundleDependencies.some((name) => typeof name !== "string")
     ) {
-      throw new Error("Protected OpenShell 0.1.10 requires trusted bundle declarations");
+      throw new Error(`Protected OpenShell ${releaseVersion} requires trusted bundle declarations`);
     }
     record.bundleDependencies = [...new Set(["@ai-openshell/sdk", ...record.bundleDependencies])];
   }

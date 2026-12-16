@@ -813,6 +813,7 @@
     {
       "live": "test/e2e/live/mcp-bridge.test.ts",
       "liveSources": [
+        "test/e2e/fixtures/brev-public-tunnel.ts",
         "test/e2e/fixtures/owned-sandbox-cleanup.ts",
         "test/e2e/fixtures/routed-private-relay.ts",
         "test/e2e/live/dns-rebinding-hosts-fixture.ts",
@@ -855,6 +856,7 @@
         "test/e2e/support/mcp-bridge-hermes-http.test.ts",
         "test/e2e/support/mcp-bridge-onboard-env.test.ts",
         "test/e2e/support/mcp-bridge-reliability.test.ts",
+        "test/e2e/support/brev-public-tunnel.test.ts",
         "test/e2e/support/retry-policy.test.ts",
         "test/e2e/support/mcp-bridge-sandbox.test.ts",
         "test/e2e/support/mcp-bridge-tool-discovery.test.ts",
@@ -870,7 +872,8 @@
         "test/e2e/support/managed-image-activation-diagnostics.test.ts",
         "test/e2e/support/openclaw-stopped-recovery.test.ts",
         "test/security/admin-approval-helper.test.ts",
-        "test/e2e/support/openclaw-owner-diagnostic.test.ts"
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
+        "test/e2e/support/mcp-bridge-deepagents-policy.test.ts"
       ]
     },
     {

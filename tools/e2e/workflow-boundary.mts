@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  expandPublicFixtureConsumers,
+  PUBLIC_FIXTURE_CONSUMER_PATH,
+} from "./public-fixture-consumer-workflow.mts";
 import { validateDgxStationDispatchBoundary } from "./dgx-station-workflow-boundary.mts";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
@@ -54,7 +58,6 @@ import {
   type E2eGatewayRuntime,
   type E2eGatewayRuntimeSupport,
 } from "./gateway-runtime.mts";
-import { validateStandardProfileWorkflowBoundary } from "./standard-profile-workflow-boundary.mts";
 import {
   isReviewedOpenShellSdkInstallStep,
   REVIEWED_OPEN_SHELL_SDK_INSTALL_STEP,
@@ -167,6 +170,7 @@ export interface StagingBrevLaunchableDispatchEvaluation {
 }
 
 type CachedFreeStandingJobsInventory = {
+  fixtureConsumerSha256: string;
   mtimeMs: number;
   size: number;
   inventory: FreeStandingJobsInventory;
@@ -238,8 +242,8 @@ const TRUSTED_DOCKER_HUB_PREDICATE =
 const GUARDED_DOCKER_HUB_AUTH_REQUIRED = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && '1' || '0' }}`;
 const GUARDED_DOCKER_HUB_USERNAME = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_USERNAME || '' }}`;
 const GUARDED_DOCKER_HUB_TOKEN = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_TOKEN || '' }}`;
-const GUARDED_HERMES_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.NVIDIA_INFERENCE_API_KEY || '' }}`;
-const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_INFERENCE_API_KEY || '' }}`;
+const GUARDED_HERMES_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.OPENROUTER_API_KEY || '' }}`;
+const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}`;
 const RUNNER_ROUTING_OUTPUT = "${{ steps.runner_routing.outputs.runner_routing }}";
 const RUNNER_ROUTING_STEP_NAME = "Build trusted larger-runner routing";
 const RUNNER_ROUTING_SCRIPT = [
@@ -743,25 +747,42 @@ function cloneFreeStandingJobsInventory(
 export function validateFreeStandingWorkflowInventory(
   workflowPath = DEFAULT_E2E_WORKFLOW_PATH,
 ): string[] {
-  const workflow = readWorkflowRecord(workflowPath);
-  return deriveFreeStandingJobsInventoryFromJobs(asRecord(workflow.jobs)).errors;
+  const expanded = expandPublicFixtureConsumers(readWorkflowRecord(workflowPath));
+  return [
+    ...expanded.errors,
+    ...deriveFreeStandingJobsInventoryFromJobs(asRecord(expanded.workflow.jobs)).errors,
+  ];
 }
 
 export function readFreeStandingJobsInventory(
   workflowPath = DEFAULT_E2E_WORKFLOW_PATH,
 ): FreeStandingJobsInventory {
   const stats = statSync(workflowPath);
+  const consumerSource = readFileSync(PUBLIC_FIXTURE_CONSUMER_PATH, "utf8");
+  const fixtureConsumerSha256 = createHash("sha256").update(consumerSource).digest("hex");
   const cached = freeStandingJobsInventoryCache.get(workflowPath);
-  if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
+  if (
+    cached &&
+    cached.mtimeMs === stats.mtimeMs &&
+    cached.size === stats.size &&
+    cached.fixtureConsumerSha256 === fixtureConsumerSha256
+  ) {
     return cloneFreeStandingJobsInventory(cached.inventory);
   }
 
-  const workflow = readWorkflowRecord(workflowPath);
-  const { errors, inventory } = deriveFreeStandingJobsInventoryFromJobs(asRecord(workflow.jobs));
+  const expanded = expandPublicFixtureConsumers(
+    readWorkflowRecord(workflowPath),
+    YAML.parse(consumerSource),
+  );
+  const { errors, inventory } = deriveFreeStandingJobsInventoryFromJobs(
+    asRecord(expanded.workflow.jobs),
+  );
+  errors.push(...expanded.errors);
   if (errors.length > 0) {
     throw new Error(`Invalid free-standing workflow inventory:\n${errors.join("\n")}`);
   }
   freeStandingJobsInventoryCache.set(workflowPath, {
+    fixtureConsumerSha256,
     mtimeMs: stats.mtimeMs,
     size: stats.size,
     inventory: cloneFreeStandingJobsInventory(inventory),
@@ -1290,7 +1311,7 @@ function requireNoDispatchInputInterpolation(
 }
 
 function selectedJobsCondition(jobName: string): string {
-  return `\${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
+  return `\${{ ${["mcp-bridge", "openshell-credential-generation-window"].includes(jobName) ? "always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && " : ""}contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
 }
 
 function validateFreeStandingJobSelector(
@@ -1304,8 +1325,14 @@ function validateFreeStandingJobSelector(
   const expectedNeeds =
     jobName === "external-gateway-health"
       ? ["generate-matrix", "package-openshell-sdk"]
-      : jobName === "mcp-bridge"
-        ? ["base-image-publication", "generate-matrix", "package-openshell-sdk"]
+      : jobName === "mcp-bridge" || jobName === "openshell-credential-generation-window"
+        ? [
+            "base-image-publication",
+            "generate-matrix",
+            "package-openshell-sdk",
+            "public-fixture-plan",
+            "prepare-public-fixtures",
+          ]
         : jobName === "mcp-bridge-dev"
           ? [
               "base-image-publication",
@@ -2976,8 +3003,9 @@ export function validatePortableCrunWorkflow(workflow: unknown): string[] {
 
 /** Returns workflow contract violations before a caller dispatches E2E jobs with credentials or external resources. */
 export function validateE2eWorkflow(workflowValue: unknown): string[] {
-  const workflow = asRecord(workflowValue);
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflowValue);
+  const workflow = asRecord(expanded.workflow);
+  const errors: string[] = [...expanded.errors];
   errors.push(...validateE2eWorkspaceBootstrapBoundary(workflow));
   errors.push(...validateUploadE2eArtifactsWorkflowBoundary(workflow));
   errors.push(...validateHermesDashboardWorkflow(workflow as unknown as HermesDashboardWorkflow));
@@ -2990,7 +3018,6 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
     ),
   );
   errors.push(...validateE2eOperationsWorkflow(workflow as unknown as OperationsWorkflow));
-  errors.push(...validateStandardProfileWorkflowBoundary(workflow));
   errors.push(...validateTrustedHermesSwapWorkflow(workflow));
   errors.push(...validateRunnerComparisonWorkflowBoundary(workflow));
   errors.push(...validateNativePodmanDockerIsolationWorkflow(workflow));

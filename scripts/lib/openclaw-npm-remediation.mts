@@ -2235,7 +2235,7 @@ function packReplacement(
         request.npmExecutable ?? "npm",
         args,
         undefined,
-        env,
+        request.env ?? env,
         "fetch replacement",
         16 * 1024 * 1024,
       ),

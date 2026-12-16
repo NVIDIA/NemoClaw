@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { buildDockerSubprocessEnv } from "./subprocess-env.js";
+import { buildDockerSubprocessEnv, buildSubprocessEnvFrom } from "./subprocess-env.js";
 
 const source = {
   PATH: "/usr/bin",
@@ -36,6 +36,19 @@ describe("buildDockerSubprocessEnv", () => {
     ).toEqual({
       PATH: "/usr/bin",
       DOCKER_HOST: "unix:///selected.sock",
+    });
+  });
+
+  it("forwards WSL_INTEROP in buildSubprocessEnvFrom", () => {
+    expect(
+      buildSubprocessEnvFrom({
+        PATH: "/usr/bin",
+        WSL_INTEROP: "/run/WSL/1234_interop",
+        NVIDIA_INFERENCE_API_KEY: "must-not-leak",
+      }),
+    ).toEqual({
+      PATH: "/usr/bin",
+      WSL_INTEROP: "/run/WSL/1234_interop",
     });
   });
 });

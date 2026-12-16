@@ -1,0 +1,288 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: E2E / Managed Public Fixtures
+
+on:
+  workflow_call:
+    inputs:
+      operation:
+        required: true
+        type: string
+      lanes:
+        required: true
+        type: string
+      instance-attempt:
+        default: ""
+        type: string
+      artifact-id:
+        default: ""
+        type: string
+    outputs:
+      instance_attempt:
+        value: ${{ jobs.control.outputs.instance_attempt }}
+      artifact_id:
+        value: ${{ jobs.control.outputs.artifact_id }}
+      session_mcp_openclaw:
+        value: ${{ jobs.control.outputs.session_mcp_openclaw }}
+      session_mcp_hermes:
+        value: ${{ jobs.control.outputs.session_mcp_hermes }}
+      session_mcp_deepagents:
+        value: ${{ jobs.control.outputs.session_mcp_deepagents }}
+      session_credential:
+        value: ${{ jobs.control.outputs.session_credential }}
+      session_anthropic:
+        value: ${{ jobs.control.outputs.session_anthropic }}
+    secrets:
+      PUBLIC_FIXTURE_KEY_MCP_OPENCLAW:
+        required: false
+      PUBLIC_FIXTURE_KEY_MCP_HERMES:
+        required: false
+      PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS:
+        required: false
+      PUBLIC_FIXTURE_KEY_CREDENTIAL:
+        required: false
+      PUBLIC_FIXTURE_KEY_ANTHROPIC:
+        required: false
+      BREV_API_KEY:
+        required: true
+      BREV_ORG_ID:
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  control:
+    if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      instance_attempt: ${{ inputs.instance-attempt || github.run_attempt }}
+      artifact_id: ${{ steps.state.outputs.artifact-id }}
+      session_mcp_openclaw: ${{ steps.seal.outputs.session_mcp_openclaw }}
+      session_mcp_hermes: ${{ steps.seal.outputs.session_mcp_hermes }}
+      session_mcp_deepagents: ${{ steps.seal.outputs.session_mcp_deepagents }}
+      session_credential: ${{ steps.seal.outputs.session_credential }}
+      session_anthropic: ${{ steps.seal.outputs.session_anthropic }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 99aead9075e0b359240404f34a8d2b39e2b6de13
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/brev-public-fixtures
+            tools/e2e/brev-public-fixture.mts
+            tools/e2e/brev-public-fixture-handoff.mts
+            tools/e2e/brev-public-fixture-ownership.mts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Validate fixture operation and lanes
+        id: validate
+        env:
+          OPERATION: ${{ inputs.operation }}
+          LANES: ${{ inputs.lanes }}
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          INSTANCE_ATTEMPT: ${{ inputs.instance-attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$OPERATION" == prepare || "$OPERATION" == cleanup ]]
+          if [[ "$OPERATION" == cleanup ]]; then [[ ( -z "$ARTIFACT_ID" || "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ) && ( -z "$INSTANCE_ATTEMPT" || "$INSTANCE_ATTEMPT" =~ ^[1-9][0-9]*$ ) ]]; fi
+          jq -e 'type == "array" and length > 0 and length <= 5 and length == (unique | length) and all(.[]; . == "mcp-openclaw" or . == "mcp-hermes" or . == "mcp-deepagents" or . == "credential" or . == "anthropic")' <<< "$LANES" >/dev/null
+
+      - name: Validate lane-specific handoff secrets
+        if: ${{ inputs.operation == 'prepare' }}
+        env:
+          LANES: ${{ inputs.lanes }}
+          PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
+          PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
+          PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
+          PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
+          PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
+        run: |
+          node --input-type=module <<'NODE'
+          const keys = JSON.parse(process.env.LANES).map(lane => process.env[`PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll('-', '_')}`]);
+          if (keys.some(key => !/^[a-f0-9]{64}$/.test(key ?? '')) || new Set(keys).size !== keys.length) throw new Error('Configure a distinct 256-bit PUBLIC_FIXTURE_KEY secret for every selected lane');
+          NODE
+
+      - name: Restore immutable preparation state
+        id: restore
+        continue-on-error: true
+        if: ${{ inputs.operation == 'cleanup' && inputs.artifact-id != '' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures
+
+      - name: Resolve trusted fixture ownership
+        id: ownership
+        if: ${{ always() && steps.validate.outcome == 'success' && (success() || inputs.operation == 'cleanup') }}
+        env:
+          LANES: ${{ inputs.lanes }}
+          OPERATION: ${{ inputs.operation }}
+          HAS_STATE: ${{ steps.restore.outcome == 'success' }}
+          INSTANCE_ATTEMPT: ${{ inputs.instance-attempt || github.run_attempt }}
+          PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
+          PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
+          PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
+          PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
+          PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import {publicFixtureName} from './tools/e2e/brev-public-fixture-ownership.mts';
+          for (const lane of JSON.parse(process.env.LANES)) {
+            const directory = `${process.env.RUNNER_TEMP}/nemoclaw-public-fixtures/${lane}`;
+            fs.mkdirSync(directory, {recursive: true, mode: 0o700});
+            const key = process.env[`PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll('-', '_')}`];
+            let name;
+            try {
+              name = publicFixtureName(process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT, lane, key);
+            } catch {
+              fs.rmSync(`${directory}/cleanup.json`, {force: true});
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lane.replaceAll('-', '_')}_resolved=false\n`);
+              if (process.env.OPERATION !== 'cleanup') throw new Error('Fixture ownership resolution failed');
+              continue;
+            }
+            let owner;
+            if (process.env.HAS_STATE === 'true') {
+              try {
+                const value = JSON.parse(fs.readFileSync(`${directory}/ownership.json`, 'utf8'));
+                if (value.name === name && typeof value.requested === 'boolean' && (value.id === undefined || (typeof value.id === 'string' && /^[a-zA-Z0-9_-]+$/u.test(value.id)))) owner = value;
+              } catch {
+                // An incomplete lane record must not block authenticated recovery.
+              }
+            }
+            if (!owner) fs.writeFileSync(`${directory}/ownership.json`, JSON.stringify({name, requested: process.env.OPERATION === 'cleanup'}), {mode: 0o600});
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lane.replaceAll('-', '_')}_name=${name}\n${lane.replaceAll('-', '_')}_resolved=true\n`);
+          }
+          NODE
+
+      - name: Reconcile mcp-openclaw public fixtures
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.mcp_openclaw_resolved == 'true' && contains(fromJSON(inputs.lanes), 'mcp-openclaw') }}
+        uses: ./.github/actions/brev-public-fixtures
+        with:
+          operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
+          instance-name: ${{ steps.ownership.outputs.mcp_openclaw_name }}
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures/mcp-openclaw
+          recovery-key: ${{ inputs.operation == 'cleanup' && secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW || '' }}
+          capacity: "3"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Reconcile mcp-hermes public fixtures
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.mcp_hermes_resolved == 'true' && contains(fromJSON(inputs.lanes), 'mcp-hermes') }}
+        uses: ./.github/actions/brev-public-fixtures
+        with:
+          operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
+          instance-name: ${{ steps.ownership.outputs.mcp_hermes_name }}
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures/mcp-hermes
+          recovery-key: ${{ inputs.operation == 'cleanup' && secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES || '' }}
+          capacity: "1"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Reconcile mcp-deepagents public fixtures
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.mcp_deepagents_resolved == 'true' && contains(fromJSON(inputs.lanes), 'mcp-deepagents') }}
+        uses: ./.github/actions/brev-public-fixtures
+        with:
+          operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
+          instance-name: ${{ steps.ownership.outputs.mcp_deepagents_name }}
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures/mcp-deepagents
+          recovery-key: ${{ inputs.operation == 'cleanup' && secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS || '' }}
+          capacity: "1"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Reconcile credential public fixtures
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.credential_resolved == 'true' && contains(fromJSON(inputs.lanes), 'credential') }}
+        uses: ./.github/actions/brev-public-fixtures
+        with:
+          operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
+          instance-name: ${{ steps.ownership.outputs.credential_name }}
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures/credential
+          recovery-key: ${{ inputs.operation == 'cleanup' && secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL || '' }}
+          capacity: "1"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Reconcile anthropic public fixtures
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.anthropic_resolved == 'true' && contains(fromJSON(inputs.lanes), 'anthropic') }}
+        uses: ./.github/actions/brev-public-fixtures
+        with:
+          operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
+          instance-name: ${{ steps.ownership.outputs.anthropic_name }}
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures/anthropic
+          recovery-key: ${{ inputs.operation == 'cleanup' && secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC || '' }}
+          capacity: "2"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Seal forwarding identities for their individual consumers
+        id: seal
+        if: ${{ always() && inputs.operation == 'prepare' }}
+        env:
+          LANES: ${{ inputs.lanes }}
+          INSTANCE_ATTEMPT: ${{ inputs.instance-attempt || github.run_attempt }}
+          PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
+          PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
+          PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
+          PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
+          PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {execFileSync} from 'node:child_process';
+          import fs from 'node:fs';
+          import {publicFixtureSessionKey} from './tools/e2e/brev-public-fixture-ownership.mts';
+          for (const lane of JSON.parse(process.env.LANES)) {
+            const directory = `${process.env.RUNNER_TEMP}/nemoclaw-public-fixtures/${lane}`;
+            if (!fs.existsSync(`${directory}/ownership.json`)) continue;
+            const key = process.env[`PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll('-', '_')}`];
+            execFileSync(process.execPath, ['tools/e2e/brev-public-fixture-handoff.mts', 'seal', directory, lane, process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT], {env: {...process.env, FIXTURE_HANDOFF_KEY: publicFixtureSessionKey(process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT, lane, key)}, stdio: 'inherit'});
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `session_${lane.replaceAll('-', '_')}=${publicFixtureSessionKey(process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT, lane, key)}\n`);
+          }
+          NODE
+
+      - name: Preserve immutable preparation state
+        id: state
+        if: ${{ always() && inputs.operation == 'prepare' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: public-fixture-state-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/nemoclaw-public-fixtures/*/ownership.json
+            ${{ runner.temp }}/nemoclaw-public-fixtures/*/config.json
+            ${{ runner.temp }}/nemoclaw-public-fixtures/*/forwarding-key.sealed.json
+            ${{ runner.temp }}/nemoclaw-public-fixtures/*/known_hosts
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Verify every selected fixture absence receipt
+        if: ${{ always() && inputs.operation == 'cleanup' }}
+        env:
+          LANES: ${{ inputs.lanes }}
+          INSTANCE_ATTEMPT: ${{ inputs.instance-attempt || github.run_attempt }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          for (const lane of JSON.parse(process.env.LANES)) {
+            const directory = `${process.env.RUNNER_TEMP}/nemoclaw-public-fixtures/${lane}`;
+            const owner = JSON.parse(fs.readFileSync(`${directory}/ownership.json`));
+            const receipt = JSON.parse(fs.readFileSync(`${directory}/cleanup.json`));
+            const prefix = `nc-e2e-public-${process.env.GITHUB_RUN_ID}-${process.env.INSTANCE_ATTEMPT}-${lane}`;
+            if ((owner.name !== prefix && (typeof owner.name !== 'string' || owner.name.length !== prefix.length + 17 || !owner.name.startsWith(prefix + '-') || !/^[a-f0-9]{16}$/u.test(owner.name.slice(prefix.length + 1)))) || receipt.name !== owner.name || receipt.absent !== true || (owner.id && receipt.id !== owner.id)) throw new Error(`Missing verified absence for ${lane}`);
+          }
+          NODE
+
+      - name: Retain fixture absence receipts
+        if: ${{ always() && inputs.operation == 'cleanup' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: public-fixture-cleanup-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures/*/cleanup.json
+          if-no-files-found: error

@@ -20,6 +20,7 @@ import {
   baseAptSecurityFunctions,
 } from "../../helpers/base-apt-security-functions";
 import { dockerRunCommandBetween, runLoggedDockerShell } from "../../helpers/dockerfile-run-shell";
+import { stagePipSecurityFixture } from "../../helpers/pip-security-fixture";
 import {
   stageFixedParser,
   useRealPatchedParser,
@@ -252,9 +253,11 @@ function sandboxSecurityCommand(
       ? ""
       : dockerRunCommandBetween(dockerfile, image.additionalStartMarker, image.endMarker),
   ];
-  const command = commands
-    .filter(Boolean)
-    .join("\n")
+  const command = stagePipSecurityFixture(
+    image.name,
+    commands.filter(Boolean).join("\n"),
+    nativeSecurityDebs,
+  )
     .replaceAll("/var/lib/apt/lists", lists)
     .replaceAll("/tmp/nemoclaw-debian-security", debianSecurityDebs)
     .replaceAll("/tmp/nemoclaw-native-security", nativeSecurityDebs)
@@ -459,6 +462,17 @@ describe("sandbox base security packages", () => {
         );
         expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
         expect(calls).toContain("dpkg-install");
+        const firstInstall = calls.split("\n").find((line) => line.startsWith("apt-get install "));
+        expect(
+          firstInstall?.split(" ").filter((arg) => /\/python3-pip(?:-whl)?\.deb$/.test(arg)),
+        ).toEqual(
+          image.name === "Hermes"
+            ? [
+                path.join(prepared.nativeSecurityDebs, "python3-pip.deb"),
+                path.join(prepared.nativeSecurityDebs, "python3-pip-whl.deb"),
+              ]
+            : [],
+        );
         expect(calls).toContain(
           `download https://snapshot-cloudflare.debian.org/archive/debian/20260811T082421Z/pool/main/e/expat/libexpat1_2.8.3-1_${architecture}.deb`,
         );

@@ -7,7 +7,7 @@
 const { spawn } = require("child_process");
 const { detectContainerRuntimeFromDockerInfo } = require("../../adapters/docker/runtime");
 const { isWsl } = require("../../platform");
-const { run, runCapture } = require("../../runner");
+const { run, runCapture, windowsInteropWorkingDirectory } = require("../../runner");
 const {
   getWindowsHostOllamaDockerHostValidationArgs,
   getWindowsHostOllamaDockerReachabilityArgs,
@@ -74,6 +74,7 @@ function parseWindowsProcessId(value: string): number | null {
 function terminateWindowsProcessTree(pid: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const taskkill = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+      cwd: windowsInteropWorkingDirectory("taskkill.exe"),
       stdio: "ignore",
     });
     taskkill.once("error", (error: NodeJS.ErrnoException) => {
@@ -111,9 +112,14 @@ function buildWindowsOllamaInstallerCommand(): string {
 }
 
 function startWindowsOllamaInstaller(): WindowsOllamaInstallerProcess {
-  const child = spawn("powershell.exe", ["-Command", buildWindowsOllamaInstallerCommand()], {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-Command", buildWindowsOllamaInstallerCommand()],
+    {
+      cwd: windowsInteropWorkingDirectory("powershell.exe"),
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   let windowsPid: number | null = null;
   let stdoutPrefix = Buffer.alloc(0);
   let awaitingPidLine = true;
@@ -352,11 +358,19 @@ function killWindowsOllamaProcesses(): void {
   );
 }
 
+let lastWindowsOllamaRouteProtection: {
+  loopbackOnly: boolean;
+  reachable: boolean;
+  hostValidationEnabled: boolean;
+  protected: boolean;
+} | null = null;
+
 function awaitWindowsOllamaReady(
   opts: { prepareDockerEnvironment?: () => unknown; delay?: (seconds: number) => void } = {},
 ): boolean {
   console.log("  Waiting for Ollama to respond on host.docker.internal...");
   const delay = opts.delay ?? sleep;
+  lastWindowsOllamaRouteProtection = null;
   for (let attempt = 0; attempt < 15; attempt++) {
     delay(2);
     const protection = probeWindowsHostOllamaRouteProtection(runCapture, {
@@ -364,7 +378,9 @@ function awaitWindowsOllamaReady(
       wslDetection: { isWsl: isWsl() },
       prepareDockerEnvironment: opts.prepareDockerEnvironment,
     });
+    lastWindowsOllamaRouteProtection = protection;
     if (protection.protected) {
+      lastWindowsOllamaRouteProtection = null;
       setResolvedOllamaHost(OLLAMA_HOST_DOCKER_INTERNAL);
       return true;
     }
@@ -730,6 +746,13 @@ function printWindowsOllamaTimeoutDiagnostics(): void {
   console.error(
     "  Timed out waiting for loopback-only Ollama with Host validation on the Windows host.",
   );
+  if (lastWindowsOllamaRouteProtection) {
+    console.error(
+      `  Last observed Windows Ollama route check: loopbackOnly=${lastWindowsOllamaRouteProtection.loopbackOnly}, ` +
+        `reachable=${lastWindowsOllamaRouteProtection.reachable}, ` +
+        `hostValidationEnabled=${lastWindowsOllamaRouteProtection.hostValidationEnabled}.`,
+    );
+  }
   console.error("  Diagnose Windows-side Ollama state with:");
   console.error('    powershell.exe -Command "Get-Process ollama* -ErrorAction SilentlyContinue"');
   console.error(

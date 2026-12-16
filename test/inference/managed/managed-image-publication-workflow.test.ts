@@ -77,6 +77,7 @@ describe("complete managed-image publication workflow", () => {
     ...["bootstrap", "embedded", "file", "npm", "worker"].map(
       (caller) => `test/helpers/managed-${caller}-archive-proof.mts`,
     ),
+    "test/helpers/managed-npm-command-proof.mts",
     "test/helpers/openclaw-real-worker-directory.ts",
     "test/support/openclaw-backup-archive-proof.mts",
   ])("qualifies managed images when only %s changes", (file) => {
