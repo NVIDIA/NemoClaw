@@ -45,6 +45,10 @@ pub(crate) struct JourneyWizard {
     pub(super) input: String,
     /// The image selected by discovery, shown on the following question.
     pub(super) automatic_image: Option<AutomaticImage>,
+    /// The user went back and hasn't answered since. A read that lands
+    /// meanwhile doesn't answer an image question, so it can't replace the
+    /// question going back reached.
+    returned: bool,
     pub(super) error: Option<String>,
     pub(super) started: bool,
     pub(super) accepted: bool,
@@ -75,6 +79,7 @@ impl JourneyWizard {
             local_engine_candidates: Vec::new(),
             input: String::new(),
             automatic_image: None,
+            returned: false,
             error: None,
             started: false,
             accepted: false,
@@ -166,6 +171,15 @@ impl JourneyWizard {
         // An image chosen for the user that the review's read rejects is asked
         // for again, with why.
         self.state.withdraw_rejected_images(&self.observations);
+        if !self.returned {
+            self.answer_single_images();
+        }
+        self.invalidate();
+    }
+
+    /// Answer an agent or runtime image question that has one image to offer,
+    /// and name the image on the following question.
+    fn answer_single_images(&mut self) {
         let before = self.state.clone();
         if self
             .state
@@ -200,7 +214,6 @@ impl JourneyWizard {
                 runtime: true,
             });
         }
-        self.invalidate();
     }
 
     fn invalidate(&mut self) {
@@ -262,6 +275,7 @@ impl JourneyWizard {
         answered?;
         self.automatic_image = None;
         self.history.push(previous);
+        self.returned = false;
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
@@ -279,6 +293,7 @@ impl JourneyWizard {
             Ok(delegated) => {
                 self.history.push(self.state.clone());
                 self.state = delegated;
+                self.returned = false;
                 self.changed();
                 self.error = None;
             }
@@ -301,7 +316,8 @@ impl JourneyWizard {
         if let Some(previous) = self.history.pop() {
             self.state = previous;
             // Answering the image again would skip the question going back
-            // just reached.
+            // just reached, now or when a read lands before the next answer.
+            self.returned = true;
             self.invalidate();
             self.selected = 0;
             self.selection_changed = false;

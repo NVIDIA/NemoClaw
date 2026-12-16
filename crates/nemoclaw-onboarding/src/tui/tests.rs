@@ -2280,6 +2280,20 @@ fn going_back_from_the_question_after_a_chosen_image_asks_for_the_image() {
     );
 }
 
+/// A read that lands after going back to the image question doesn't answer it
+/// again under the user.
+#[test]
+fn a_late_read_does_not_answer_the_image_question_going_back_reached() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query.clone(), agent_images(&[HERMES_IMAGE]));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    wizard.back();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    assert!(wizard.automatic_image.is_none());
+}
+
 /// A rejected entry at the reopened image question keeps the question open,
 /// rather than bringing back the image the user went back to replace.
 #[test]
@@ -3840,6 +3854,33 @@ fn going_back_from_an_automatically_selected_runtime_image_allows_typing_another
     assert_eq!(
         wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
         Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+}
+
+/// A read that lands after going back to the service image question doesn't
+/// answer it again under the user.
+#[test]
+fn a_late_read_does_not_answer_the_service_image_question_going_back_reached() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query.clone(), runtime_images(&[VLLM_IMAGE]));
+    assert_ne!(
+        wizard.question().unwrap().unwrap().id(),
+        SERVICE_IMAGE_QUESTION
+    );
+    wizard.press(key(KeyCode::Left));
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        SERVICE_IMAGE_QUESTION
+    );
+    assert!(wizard.automatic_image.is_none());
+    // Answering moves on as before.
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(VLLM_IMAGE))
     );
 }
 
