@@ -3960,8 +3960,8 @@ const { setupNim } = require(${onboardPath});
       installed: true,
       installedPath,
       loopbackOnly: true,
+      loopbackObservation: { status: "loopback", pids: [] },
     });
-
     const install = vi.fn(async () => ({
       ok: false as const,
       path: "",
@@ -4010,8 +4010,8 @@ const { setupNim } = require(${onboardPath});
       installed: true,
       installedPath,
       loopbackOnly: true,
+      loopbackObservation: { status: "loopback", pids: [] },
     });
-
     const install = vi.fn(async () => ({
       ok: false as const,
       path: "",

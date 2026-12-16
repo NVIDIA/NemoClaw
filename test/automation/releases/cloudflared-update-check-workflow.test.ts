@@ -48,6 +48,7 @@ function runFixtureCheck(
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-update-"));
   const workflowPath = path.join(tempDir, "e2e.yaml");
   const profileWorkflowPath = path.join(tempDir, "e2e-standard-profile.yaml");
+  const consumerWorkflowPath = path.join(tempDir, "e2e-public-fixture-consumer.yaml");
   const releasePath = path.join(tempDir, "release.json");
   const assetPath = path.join(tempDir, "cloudflared-linux-amd64.deb");
   const curlPath = path.join(tempDir, "curl");
@@ -59,7 +60,8 @@ function runFixtureCheck(
   const downloadBase = "https://downloads.example.invalid/cloudflared";
   const assetUrl = `${downloadBase}/${options.latestVersion}/cloudflared-linux-amd64.deb`;
 
-  writePinFixture(workflowPath, options.pinnedVersion, pinnedSha, 3);
+  writePinFixture(workflowPath, options.pinnedVersion, pinnedSha, 1);
+  writePinFixture(consumerWorkflowPath, options.pinnedVersion, pinnedSha, 2);
   writePinFixture(profileWorkflowPath, options.pinnedVersion, pinnedSha, 1);
   fs.writeFileSync(assetPath, asset);
   fs.writeFileSync(
@@ -104,6 +106,7 @@ esac
       CLOUDFLARED_DOWNLOAD_BASE_URL: downloadBase,
       CLOUDFLARED_E2E_WORKFLOW: workflowPath,
       CLOUDFLARED_PROFILE_WORKFLOW: profileWorkflowPath,
+      CLOUDFLARED_CONSUMER_WORKFLOW: consumerWorkflowPath,
       CLOUDFLARED_RELEASE_API_URL: apiUrl,
       FAKE_API_URL: apiUrl,
       FAKE_ASSET: assetPath,

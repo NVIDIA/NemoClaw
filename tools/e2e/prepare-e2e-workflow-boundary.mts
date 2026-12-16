@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -189,7 +190,9 @@ function validateCandidateSdkPreparation(jobName: string, job: WorkflowRecord): 
 }
 
 export function validatePrepareE2eInvocations(workflow: WorkflowRecord): string[] {
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
+  const errors: string[] = [...expanded.errors];
   const jobs = record(workflow.jobs);
   if (
     record(jobs["package-openshell-sdk"]).if !==
