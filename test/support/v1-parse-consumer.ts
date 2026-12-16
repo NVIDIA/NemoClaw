@@ -27,12 +27,32 @@ const PASSTHROUGH_ENV = [
   "TMPDIR",
 ] as const;
 
+/**
+ * v1's `.cargo/config.toml` points `PROTOC` at a repository-relative `.tools` path that an
+ * extracted revision doesn't have, and an explicit `PROTOC` takes precedence over it. Name the
+ * `protoc` on `PATH`, the same binary a revision without that setting runs.
+ */
+function protocOnPath(): string | undefined {
+  for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!directory) continue;
+    const candidate = path.join(directory, "protoc");
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Keep searching PATH.
+    }
+  }
+  return undefined;
+}
+
 function consumerEnvironment(values: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   for (const key of PASSTHROUGH_ENV) {
     if (process.env[key] !== undefined) environment[key] = process.env[key];
   }
-  return { ...environment, ...values };
+  const protoc = protocOnPath();
+  return { ...environment, ...(protoc ? { PROTOC: protoc } : {}), ...values };
 }
 
 export interface V1ParseEvidence {
@@ -170,7 +190,8 @@ export function createV1ParseConsumer() {
 export interface V1ParseSummary {
   revision: typeof V1ALPHA1_CHECKED_REVISION;
   sandboxes: Record<string, { harnessKind: string; imageRef: string; integrationRefs: string[] }>;
-  integrations: Record<string, { provider: string; credentialReference: string }>;
+  /** Each integration's API endpoints, which name the search provider, and its key reference. */
+  integrations: Record<string, { endpoints: string[]; credentialReference: string }>;
 }
 
 /** Reduce a parsed document to the facts a parse-only check asserts. */
@@ -191,7 +212,10 @@ export function summarizeV1Parse(evidence: V1ParseEvidence): V1ParseSummary {
     integrations: Object.fromEntries(
       Object.entries<Record<string, any>>(spec.integrations ?? {}).map(([name, integration]) => [
         name,
-        { provider: integration.provider, credentialReference: integration.credential?.env },
+        {
+          endpoints: integration.endpoints ?? [],
+          credentialReference: integration.credential?.env,
+        },
       ]),
     ),
   };

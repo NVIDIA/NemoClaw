@@ -6,9 +6,11 @@ import type { NemoClawConfigDocumentName, NemoClawConfigDocumentUid } from "../.
 import type {
   V1Alpha1Export,
   V1Alpha1ExportAgent,
+  V1Alpha1ExportIntegration,
   V1Alpha1ExportSandbox,
   V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
+import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
 
 /**
@@ -157,12 +159,74 @@ const FABRIC_HARNESS_KIND: Readonly<
   "langchain-deepagents-code": "nvidia.fabric.langchain.deepagents",
 };
 
+/**
+ * OpenShell's REST `read-write` access preset (`AccessPreset::methods` in openshell-policy-schema).
+ * v0's Brave profile grants it on every path of its endpoint.
+ */
+const READ_WRITE_METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"] as const;
+
+/**
+ * The v1 search API for each v0 web-search provider profile in
+ * `nemoclaw-blueprint/provider-profiles`, with the profile's endpoint, key placement, and allowed
+ * requests. v1 sends an `api` key with every method on every path when `rules` is omitted, so
+ * Brave's read-write grant is written as rules. `sandboxEnv` is the variable that OpenClaw's
+ * plugin, or Hermes's Tavily client, reads.
+ */
+export const SEARCH_API_DEFINITIONS = {
+  brave: {
+    kind: "api",
+    endpoints: ["https://api.search.brave.com"],
+    sandboxEnv: "BRAVE_API_KEY",
+    authStyle: "header",
+    headerName: "X-Subscription-Token",
+    rules: READ_WRITE_METHODS.map((method) => ({ allow: { method, path: "/**" } })),
+  },
+  tavily: {
+    kind: "api",
+    endpoints: ["https://api.tavily.com"],
+    sandboxEnv: "TAVILY_API_KEY",
+    rules: [
+      { allow: { method: "POST", path: "/search" } },
+      { allow: { method: "POST", path: "/extract" } },
+    ],
+  },
+} as const satisfies Record<WebSearchProvider, Omit<V1Alpha1ExportIntegration, "credential">>;
+
+/**
+ * v0 OpenClaw images bundle the Brave and Tavily plugins; v1's OpenClaw image doesn't. The export
+ * loads the selected plugin from this volume, which the operator prepares before apply.
+ */
+export const OPENCLAW_SEARCH_PLUGIN_VOLUME = "openclaw-search-plugins";
+export const OPENCLAW_SEARCH_PLUGIN_MOUNT = "/sandbox/plugins";
+
+function exportsOpenClawSearch(source: VerifiedExportSource): boolean {
+  return source.agent === "openclaw" && source.webSearch !== undefined;
+}
+
+/** OpenClaw activates search only through the plugin it loads; Hermes needs no setting. */
+function searchPluginSettings(
+  source: VerifiedExportSource,
+): V1Alpha1ExportSandbox["harness"]["settings"] {
+  if (source.agent !== "openclaw" || source.webSearch === undefined) return undefined;
+  const provider = source.webSearch.provider;
+  return {
+    plugins: {
+      external: {
+        paths: [`${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}`],
+        entries: { [provider]: { enabled: true } },
+      },
+    },
+  };
+}
+
 function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
+  const settings = searchPluginSettings(source);
   return {
     kind: FABRIC_HARNESS_KIND[source.agent],
     ...(source.execution?.timeoutSeconds === undefined
       ? {}
       : { runtime: { timeout_seconds: source.execution.timeoutSeconds } }),
+    ...(settings === undefined ? {} : { settings }),
   };
 }
 
@@ -224,6 +288,22 @@ function exportSandbox(source: VerifiedExportSource, providerName: string): V1Al
   return {
     network: { policy: { explicit: exportedExplicitPolicy(source.policy) } },
     image: { ref: V1_IMAGE_REF_PLACEHOLDER },
+    ...(exportsOpenClawSearch(source)
+      ? {
+          driverConfig: {
+            docker: {
+              mounts: [
+                {
+                  type: "volume",
+                  source: OPENCLAW_SEARCH_PLUGIN_VOLUME,
+                  target: OPENCLAW_SEARCH_PLUGIN_MOUNT,
+                  read_only: true,
+                },
+              ],
+            },
+          },
+        }
+      : {}),
     harness: exportHarness(source),
     agent: exportAgent(source, providerName),
   };
@@ -233,13 +313,12 @@ function exportIntegrations(
   source: VerifiedExportSource,
 ): V1Alpha1Export["spec"]["integrations"] | undefined {
   if (source.webSearch === undefined) return undefined;
-  return {
-    [`${source.webSearch.provider}-search`]: {
-      kind: "webSearch",
-      provider: source.webSearch.provider,
-      credential: source.webSearch.credential,
-    },
-  } as V1Alpha1Export["spec"]["integrations"];
+  const { provider, credential } = source.webSearch;
+  const integration: V1Alpha1ExportIntegration = {
+    ...SEARCH_API_DEFINITIONS[provider],
+    credential,
+  };
+  return { [`${provider}-search`]: integration } as V1Alpha1Export["spec"]["integrations"];
 }
 
 export interface ExportConfigBuildIdentity {
@@ -264,6 +343,9 @@ export function buildExportConfig(
       gateway: {
         management: "managed",
         target: { docker: { port: source.gateway.port } },
+        ...(exportsOpenClawSearch(source)
+          ? { config: { "openshell.drivers.docker": { allow_driver_config: true } } }
+          : {}),
       },
       ...(services ? { services } : {}),
       inferenceProviders: { [providerName]: inferenceProvider(source) },

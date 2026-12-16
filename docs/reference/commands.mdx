@@ -385,8 +385,12 @@ Other local inference and Podman exports remain deferred.
 Deep Agents export requires hosted OpenAI Completions inference and explicitly disabled automatic approval, observability, and web search.
 It emits the `nvidia.fabric.langchain.deepagents` harness, the placeholder `image.ref`, and one `agent`.
 The command rejects other Deep Agents settings instead of omitting them.
-When a managed OpenClaw sandbox uses Brave Search, the export includes its `webSearch` integration and the `BRAVE_API_KEY` environment-variable reference, never the key.
-Managed OpenClaw and Hermes sources can also export Tavily with a `tavily-search` integration, the `TAVILY_API_KEY` reference, and a grant for the primary agent.
+When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-search` integration of `kind: api` for `https://api.search.brave.com` with the `BRAVE_API_KEY` environment-variable reference, never the key.
+Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.
+Only the primary agent references the integration.
+Its `rules` keep the requests that the source's provider profile allowed: Brave's read-write methods on every path, or Tavily's `POST /search` and `POST /extract`.
+An OpenClaw export also loads the provider's search plugin from the `openclaw-search-plugins` volume, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
+The v1 OpenClaw image doesn't include the plugin, so the export report asks you to prepare that volume before apply and notes that v1 can't pin OpenClaw's search provider.
 Export verifies the source's provider and profile binding, including the Hermes-specific `tavily-hermes-v1` profile.
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
