@@ -21,16 +21,18 @@ It refuses other hosts before downloading anything.
 3. It points the `current` link at the release's `dist/PLATFORM` directory.
    The CLI finds its bundle from its own path, and macOS reports a program run through a symbolic link by the link's path, so the link names the bundle directory, never the executable.
    Earlier releases stay installed for the deployments they created.
-4. It adds `current/bin` to `PATH` in the shell's startup file, once.
+4. Unless the installed CLI already comes first on `PATH`, it adds a line that puts `current/bin` first to the shell's startup file, once, with the path quoted for that shell.
+   For bash on macOS, that's the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` that exists, since login shells read only that one.
    When another `nemoclaw` that isn't an Agent Configs bundle comes first on `PATH`, such as NemoClaw Classic's, it leaves `PATH` unchanged and prints both paths.
-5. With a terminal on standard error and `/dev/tty`, it runs `nemoclaw onboard` with `/dev/tty` as standard input, since standard input is the script under `curl | sh`.
+5. With a terminal on standard error, it runs `nemoclaw onboard` with that terminal as standard input, since standard input is the script under `curl | sh`.
+   It doesn't use `/dev/tty`: on macOS, the CLI can't wait for input on it and fails with `Failed to initialize input reader`.
    Onboarding saves `deployment.yaml` in the current directory. Without a terminal, the script prints the command instead.
 
 The script doesn't install Docker or other prerequisites, and doesn't plan or apply a deployment.
 
 ## Testing
 
-[`tests.rs`](tests.rs) runs the script as `curl | sh` runs it, against stand-in releases served over local HTTP through `NEMOCLAW_RELEASE_URL`, with stand-ins for `uname`, `getconf`, and `sysctl` where a test needs another host, and stamps copies with `stamp.sh` as staging does.
+[`tests.rs`](tests.rs) runs the script as `curl | sh` runs it, against stand-in releases served over local HTTP through `NEMOCLAW_RELEASE_URL`, which accepts plain `http` only on this host, with stand-ins for `uname`, `getconf`, and `sysctl` where a test needs another host, and stamps copies with `stamp.sh` as staging does.
 Compile and run it from the repository root:
 
 ```sh
@@ -38,6 +40,6 @@ rustc --edition=2021 -D warnings --test tools/release/curl-installer/tests.rs -o
 target/curl-installer-tests
 ```
 
-Its ignored test installs a real bundle and compiles a document with the CLI that a new shell finds.
+Its ignored tests install a real bundle: one compiles a document with the CLI that a new shell finds, and one presses Enter in the onboarding that the installer starts, in a terminal that `script` provides, and expects the next question.
 Set `NEMOCLAW_TEST_BUNDLE` to an extracted bundle's `dist/PLATFORM` directory for the host's platform and pass `--include-ignored`.
 CI / Bundle's Curl installer jobs run every test on Linux AMD64 and macOS with that run's bundle.

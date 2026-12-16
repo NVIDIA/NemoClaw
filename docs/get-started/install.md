@@ -15,28 +15,30 @@ OpenShell 0.1.12 does not provide a native Windows CLI.
 
 ## Installing With One Command
 
-On Linux AMD64 or ARM64 with glibc 2.35 or later, including Ubuntu under WSL2, or on Apple silicon macOS, one command installs the release for your user and then starts [onboarding](onboard.md).
+On Linux AMD64 or ARM64 with glibc 2.35 or later, including Ubuntu under WSL2, or on Apple silicon macOS, one command installs the latest release for your user and then starts [onboarding](onboard.md).
 It requires `curl`.
+Releases after v0.1.0 attach the installer as `nemoclaw-install.sh`; until one is published, use one of the [procedures below](#choosing-your-operating-system).
 
 1. Change to the directory where onboarding should save `deployment.yaml`.
 2. Run the installer.
 
    ```sh
-   curl -fsSL https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/nemoclaw-install.sh | sh
+   curl -fsSL https://github.com/NVIDIA/NemoClaw/releases/latest/download/nemoclaw-install.sh | sh
    ```
 
    The installer refuses other hosts before downloading anything.
    It checks the archive against the SHA-256 checksum that the release wrote into the installer.
+   To install another release, add `-s -- --version TAG` after `sh`; the installer then checks that release's archive against its `SHA256SUMS`.
    It doesn't verify attestations; to verify them, use one of the manual procedures below.
 3. Follow onboarding, which saves `deployment.yaml` and prints the commands to plan and apply it.
    Without a terminal, the installer prints the onboarding command instead of starting it.
 
-The installer puts the release in `~/.local/opt/nemoclaw/v0.1.0`, links `~/.local/opt/nemoclaw/current` to its bundle, and adds `~/.local/opt/nemoclaw/current/bin` to `PATH` in your shell's startup file.
+The installer puts the release in `~/.local/opt/nemoclaw/TAG`, links `~/.local/opt/nemoclaw/current` to its bundle, and adds `~/.local/opt/nemoclaw/current/bin` to `PATH` in your shell's startup file.
 Open a new shell to run `nemoclaw`.
 If another `nemoclaw` that isn't a v1 bundle, such as NemoClaw Classic's, comes first on `PATH`, the installer leaves `PATH` unchanged and prints the full path of the new CLI.
 To list the options, such as `--no-onboard` and `--no-modify-path`, add `-s -- --help` after `sh`.
 
-To upgrade, run the command from a newer release.
+To upgrade, run the command again after a newer release is published.
 The installer keeps each release in its own directory and moves `current` to the new one, so existing deployments keep the bundle that created them.
 To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux), then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.
 

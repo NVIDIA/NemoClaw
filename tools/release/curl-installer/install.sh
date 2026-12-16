@@ -112,6 +112,10 @@ parse_options() {
     /*) ;;
     *) prefix=$(pwd)/$prefix ;;
   esac
+  case $prefix in
+    *"
+"*) fail "--install-dir can't contain a line break." ;;
+  esac
 }
 
 # The release archives are linux_amd64, linux_arm64, and darwin_arm64; the
@@ -172,11 +176,14 @@ require_tools() {
   else
     refuse "neither sha256sum nor shasum is installed, so the download can't be checked."
   fi
+  # Plain http only reaches this host, which tests serve stand-in releases from.
   case $release_url in
     https://*) protocols="=https" ;;
-    http://*) protocols="=http,https" ;;
-    *) fail "NEMOCLAW_RELEASE_URL must be an http or https URL." ;;
+    http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) protocols="=http" ;;
+    *) fail "NEMOCLAW_RELEASE_URL must be an https URL, or an http URL on this host." ;;
   esac
+  [ -z "${NEMOCLAW_RELEASE_URL:-}" ] \
+    || say "Downloading releases from $release_url (NEMOCLAW_RELEASE_URL) instead of GitHub"
 }
 
 fetch() {
@@ -295,11 +302,32 @@ select_current() {
   fi
 }
 
+# A path quoted for POSIX shells when it needs it, and for fish, as the
+# startup line and the commands the installer prints use it.
+quote() {
+  case $1 in
+    "" | *[!A-Za-z0-9_./:@%+=,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+fish_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/[\\\\']/\\\\&/g")"
+}
+
+# The startup file an interactive shell reads. A bash login shell, as macOS
+# Terminal starts, reads only the first of these that exists, so adding a new
+# ~/.bash_profile would hide the others.
 profile_file() {
   case ${SHELL##*/} in
     zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
     bash)
       if [ "$os" = Darwin ]; then
+        for file in .bash_profile .bash_login .profile; do
+          if [ -e "$HOME/$file" ]; then
+            printf '%s\n' "$HOME/$file"
+            return
+          fi
+        done
         printf '%s\n' "$HOME/.bash_profile"
       else
         printf '%s\n' "$HOME/.bashrc"
@@ -310,57 +338,57 @@ profile_file() {
   esac
 }
 
-# Another nemoclaw first on PATH that isn't an Agent Configs bundle is most
-# likely NemoClaw Classic, which also installs a command named nemoclaw. Leave
-# PATH alone then, so Classic keeps working.
+# Put current/bin first on PATH for new shells, unless this release already
+# comes first. Another nemoclaw that isn't an Agent Configs bundle is most
+# likely NemoClaw Classic, which also installs a command named nemoclaw; PATH
+# stays unchanged then, so Classic keeps working.
 update_path() {
   bin=$current/bin
   cli=$bin/nemoclaw
   run=nemoclaw
+  path_command="export PATH=$(quote "$bin"):\"\$PATH\""
   other=$(command -v nemoclaw 2>/dev/null || true)
+  [ "$other" != "$cli" ] || return 0
+  run=$(quote "$cli")
   case $other in
-    "$cli" | "") other= ;;
     /*) ;;
     *) other= ;;
   esac
   if [ -n "$other" ] && [ ! -f "${other%/bin/nemoclaw}/manifest.json" ]; then
     say "Another nemoclaw comes first on PATH: $other"
     say "  It isn't a NemoClaw Agent Configs bundle, so it may be NemoClaw Classic. PATH is unchanged so it keeps working."
-    say "  Run this release as $cli, or put $bin first on PATH."
-    run=$cli
+    say "  Run this release as $run, or put $bin first on PATH."
     return
   fi
-  [ -z "$other" ] || say "New shells run this release instead of $other, which stays installed."
-  case :$PATH: in
-    *":$bin:"*) return ;;
-  esac
-  run=$cli
+  [ -z "$other" ] || say "Another NemoClaw Agent Configs CLI comes first on PATH in this shell: $other. It stays installed."
   if [ "$modify_path" = false ]; then
-    say "PATH is unchanged (--no-modify-path). Add $bin to PATH to run nemoclaw."
+    say "PATH is unchanged (--no-modify-path). To run this release as nemoclaw, run: $path_command"
     return
   fi
   profile=$(profile_file)
   case $profile in
-    *.fish) line="fish_add_path --global --prepend '$bin'" ;;
-    *) line="export PATH=\"$bin:\$PATH\"" ;;
+    *.fish) line="fish_add_path --global --move --prepend $(fish_quote "$bin")" ;;
+    *) line=$path_command ;;
   esac
   if ! grep -qsF "$line" "$profile"; then
     mkdir -p "$(dirname "$profile")"
     printf '\n# Added by the NemoClaw Agent Configs installer\n%s\n' "$line" >>"$profile" \
       || fail "couldn't update $profile." "Add $bin to PATH yourself, or rerun with --no-modify-path."
-    say "Added $bin to PATH in $profile"
+    say "Added $bin to the start of PATH in $profile"
   fi
-  say "Open a new shell to run nemoclaw, or run: export PATH=\"$bin:\$PATH\""
+  say "Open a new shell to run this release as nemoclaw, or run: $path_command"
 }
 
-# Onboarding reads the terminal, not standard input, which is this script
-# under `curl | sh`.
+# Onboarding reads keys from standard input, which is this script under
+# `curl | sh`, so it reads the terminal on standard error instead. Not
+# /dev/tty: on macOS, the CLI's terminal library can't wait for input on a
+# descriptor for /dev/tty and fails with "Failed to initialize input reader".
 start_onboarding() {
   if [ "$onboard" = false ]; then
     say "Next, create deployment YAML with: $run onboard"
     return 0
   fi
-  if ! [ -t 2 ] || ! { : </dev/tty; } 2>/dev/null; then
+  if ! [ -t 2 ]; then
     say "Onboarding needs an interactive terminal. Next, run: $run onboard"
     return 0
   fi
@@ -371,7 +399,7 @@ start_onboarding() {
   say "Starting onboarding. It saves deployment.yaml in $(pwd) and changes nothing else."
   trap : INT
   status=0
-  "$cli" onboard </dev/tty || status=$?
+  "$cli" onboard <&2 || status=$?
   trap 'exit 130' INT
   if [ "$status" -ne 0 ]; then
     printf 'Onboarding exited with status %s. NemoClaw %s stays installed; rerun onboarding with: %s onboard\n' \

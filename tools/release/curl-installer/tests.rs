@@ -21,7 +21,7 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -31,6 +31,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
+    time::{Duration, Instant},
 };
 
 const SCRIPT: &str = include_str!("install.sh");
@@ -347,16 +348,85 @@ impl Fixture {
     /// Run the installer piped from `cat`, as `curl` pipes it, inside a
     /// terminal that `script` provides.
     fn install_in_terminal(&self, args: &[&str]) -> Output {
+        self.terminal(args).stdin(Stdio::null()).output().unwrap()
+    }
+
+    /// `script`, running the installer piped from `cat`, as `curl` pipes it,
+    /// in a terminal that `script` provides.
+    fn terminal(&self, args: &[&str]) -> Command {
         let script = self.root.join("install.sh");
         fs::write(&script, &self.script).unwrap();
-        let line = format!("cat '{}' | sh -s -- {}", script.display(), args.join(" "));
+        // `script` gives the terminal no size when its own input isn't one.
+        let line = format!(
+            "stty rows 40 cols 120; cat '{}' | sh -s -- {}",
+            script.display(),
+            args.join(" ")
+        );
         let mut command = self.command("script");
         if cfg!(target_os = "macos") {
             command.args(["-q", "/dev/null", "sh", "-c", &line]);
         } else {
             command.args(["-q", "-e", "-c", &line, "/dev/null"]);
         }
-        command.stdin(Stdio::null()).output().unwrap()
+        command
+    }
+
+    /// Run the installer in a terminal, type `keys` once its output shows
+    /// `ready`, and report whether the output then shows `expected`. Esc
+    /// closes whatever is still running.
+    fn type_in_terminal(&self, ready: &str, keys: &[u8], expected: &str) -> (bool, String) {
+        let mut child = self
+            .terminal(&[])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let screen = Arc::new(Mutex::new(Vec::new()));
+        let (mut stdout, shared) = (child.stdout.take().unwrap(), screen.clone());
+        thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(read) = stdout.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+                shared.lock().unwrap().extend_from_slice(&buffer[..read]);
+            }
+        });
+        let shows = |text: &str| String::from_utf8_lossy(&screen.lock().unwrap()).contains(text);
+        // Answer each cursor position query as a terminal would, until the
+        // output shows `text` or the installer exits.
+        let mut answered = 0;
+        let mut wait_for = |text: &str, input: &mut dyn Write| {
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while !shows(text) && Instant::now() < deadline && child.try_wait().unwrap().is_none() {
+                let queries = String::from_utf8_lossy(&screen.lock().unwrap())
+                    .matches("\x1b[6n")
+                    .count();
+                for _ in answered..queries {
+                    let _ = input.write_all(b"\x1b[1;1R");
+                }
+                answered = queries;
+                thread::sleep(Duration::from_millis(50));
+            }
+            shows(text)
+        };
+        let mut seen = false;
+        if wait_for(ready, &mut input) {
+            thread::sleep(Duration::from_millis(500));
+            input.write_all(keys).unwrap();
+            seen = wait_for(expected, &mut input);
+        }
+        drop(wait_for);
+        for _ in 0..3 {
+            let _ = input.write_all(b"\x1b");
+            thread::sleep(Duration::from_millis(500));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let output = String::from_utf8_lossy(&screen.lock().unwrap()).into_owned();
+        (seen, output)
     }
 
     fn prefix(&self) -> PathBuf {
@@ -805,6 +875,114 @@ fn another_agent_configs_bundle_on_path_stays_installed_and_new_shells_run_this_
 }
 
 #[test]
+fn an_earlier_bundle_ahead_of_current_on_path_doesnt_keep_new_shells_from_this_release() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.1");
+    fixture.latest("v0.1.1");
+    let earlier = fixture.root.join("earlier");
+    write_executable(&earlier.join("bin/nemoclaw"), &stand_in_cli("0.1.0"));
+    fs::write(earlier.join("manifest.json"), "{}\n").unwrap();
+    let current = fixture.prefix().join("current/bin");
+    let path = format!(
+        "{}:{}:/usr/bin:/bin",
+        earlier.join("bin").display(),
+        current.display()
+    );
+
+    let output = fixture.install_with(
+        &[],
+        &[("PATH", &format!("{}:{path}", fixture.tools.display()))],
+    );
+
+    assert_success(&output);
+    let shell = fixture.new_shell(&path, "nemoclaw --version");
+    assert_eq!(
+        String::from_utf8_lossy(&shell.stdout).trim(),
+        "nemoclaw 0.1.1",
+        "a new shell runs this release:\n{}",
+        text(&output)
+    );
+    let next = format!("{} onboard", current.join("nemoclaw").display());
+    assert!(
+        text(&output).contains(&next),
+        "the next step names this release's CLI, not the earlier one:\n{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn an_install_directory_with_shell_metacharacters_works_from_a_new_shell() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    let prefix = fixture.root.join("dollar$install quote'd \"`x`\" \\");
+
+    let output = fixture.install(&["--install-dir", prefix.to_str().unwrap()]);
+
+    assert_success(&output);
+    let shell = fixture.new_shell("/usr/bin:/bin", "command -v nemoclaw; nemoclaw --version");
+    assert_eq!(
+        String::from_utf8_lossy(&shell.stdout).trim(),
+        format!(
+            "{}\nnemoclaw 0.1.0",
+            prefix.join("current/bin/nemoclaw").display()
+        ),
+        "{}",
+        text(&shell)
+    );
+}
+
+#[test]
+fn bash_on_macos_adds_to_the_startup_file_that_login_shells_read() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    fixture.host("Darwin", "arm64");
+    let profile = fixture.home.join(".profile");
+    fs::write(&profile, "export KEPT=yes\n").unwrap();
+
+    let output = fixture.install(&[]);
+
+    assert_success(&output);
+    assert!(
+        !fixture.home.join(".bash_profile").exists(),
+        "a new ~/.bash_profile would hide ~/.profile from login shells:\n{}",
+        text(&output)
+    );
+    let shell = fixture
+        .command("bash")
+        .env("PATH", "/usr/bin:/bin")
+        .args(["--login", "-c", "echo $KEPT; nemoclaw --version"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&shell.stdout).trim(),
+        "yes\nnemoclaw 0.1.0",
+        "{}",
+        text(&shell)
+    );
+}
+
+#[test]
+fn a_release_url_override_needs_https_except_on_this_host() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+
+    let refused = fixture.install_with(&[], &[("NEMOCLAW_RELEASE_URL", "http://example.invalid")]);
+    let local = fixture.install(&["--no-modify-path"]);
+
+    assert_failure(&refused);
+    assert!(text(&refused).contains("https"), "{}", text(&refused));
+    assert_success(&local);
+    assert!(
+        text(&local).contains(&fixture.server.url()),
+        "the output names the release source that replaced GitHub:\n{}",
+        text(&local)
+    );
+}
+
+#[test]
 fn unsupported_hosts_are_refused_before_anything_is_downloaded() {
     let cases: [(&str, &str, &str, &str); 5] = [
         ("an Intel Mac", "Darwin", "x86_64", "darwin_amd64"),
@@ -878,14 +1056,12 @@ fn a_classic_release_is_refused_before_anything_is_downloaded() {
     assert!(text(&output).contains("Classic"), "{}", text(&output));
 }
 
-#[test]
-#[ignore = "needs NEMOCLAW_TEST_BUNDLE, a real bundle's dist/PLATFORM directory"]
-fn an_installed_bundle_finds_its_own_files_from_a_new_shell() {
+/// Publish the bundle that `NEMOCLAW_TEST_BUNDLE` names as the latest release.
+fn publish_test_bundle(fixture: &Fixture) {
     let bundle = PathBuf::from(std::env::var("NEMOCLAW_TEST_BUNDLE").unwrap());
     let platform = bundle.file_name().unwrap().to_str().unwrap().to_owned();
     let reported = version_of(&bundle.join("bin/nemoclaw"));
     let tag = format!("v{}", reported.trim_start_matches("nemoclaw "));
-    let fixture = Fixture::new();
     let asset = format!("nemoclaw-{tag}-{platform}.tar.gz");
     let archive = fixture.root.join(&asset);
     pack(bundle.parent().unwrap().parent().unwrap(), &archive);
@@ -895,6 +1071,25 @@ fn an_installed_bundle_finds_its_own_files_from_a_new_shell() {
         format!("{}  {asset}\n", sha256(&archive)).as_bytes(),
     );
     fixture.latest(&tag);
+}
+
+#[test]
+#[ignore = "needs NEMOCLAW_TEST_BUNDLE, a real bundle's dist/PLATFORM directory"]
+fn onboarding_started_by_the_installer_reads_keys_from_the_terminal() {
+    let fixture = Fixture::new();
+    publish_test_bundle(&fixture);
+
+    // Enter on the welcome screen opens the harness question, which offers Hermes.
+    let (seen, output) = fixture.type_in_terminal("Press Enter to begin", b"\r", "Hermes");
+
+    assert!(seen, "onboarding moved past its welcome screen:\n{output}");
+}
+
+#[test]
+#[ignore = "needs NEMOCLAW_TEST_BUNDLE, a real bundle's dist/PLATFORM directory"]
+fn an_installed_bundle_finds_its_own_files_from_a_new_shell() {
+    let fixture = Fixture::new();
+    publish_test_bundle(&fixture);
     let document = std::env::current_dir()
         .unwrap()
         .join("crates/nemoclaw-e2e/cases/docker-dummy.yaml");
