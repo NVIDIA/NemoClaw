@@ -12,6 +12,7 @@ The CLI runs on your client. The sandbox engine and model endpoint can run elsew
 | If you want to… | Start here |
 |---|---|
 | Deploy OpenClaw from a release | [Install the release CLI](install.md) on Linux or Apple silicon macOS, then [deploy with local Docker and NVIDIA Endpoints](first-deployment.md). |
+| Deploy Hermes from a release | [Install the release CLI](install.md), then [deploy Hermes with onboarding](first-hermes-deployment.md) and a hosted or local model endpoint. |
 | Deploy from a Windows host | [Prepare WSL2](#preparing-windows-with-wsl2) and use the Linux bundle for the release tutorial. The native Windows CLI does not provide the first-reply path. |
 | Build the bundle and agent image yourself | [Build and deploy Hermes from source](from-source.md) on Apple silicon macOS or in WSL2. |
 | Reuse an OpenShell gateway and model endpoint | [Install the release CLI](install.md), check [which OpenShell client you need](#using-the-bundled-openshell-cli), then [configure the external gateway example](first-deployment.md#using-an-existing-gateway-and-inference-endpoint). |

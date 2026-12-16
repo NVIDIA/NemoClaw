@@ -9,6 +9,7 @@ You finish when OpenClaw returns a greeting, then remove the resources created b
 The procedure starts containers and sends a request that can incur inference charges.
 
 If you already run a gateway and model endpoint, [use those services](#using-an-existing-gateway-and-inference-endpoint).
+To deploy Hermes from the release instead, follow [Deploying Your First Hermes Agent](first-hermes-deployment.md).
 To build the CLI and agent image yourself, [deploy Hermes from a checkout](from-source.md) on Apple silicon or WSL2.
 For context before deploying, read the [Agent Configs overview](../about/overview.md) or [repository README](../../README.md).
 
