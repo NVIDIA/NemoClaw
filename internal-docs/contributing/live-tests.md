@@ -305,12 +305,12 @@ once.
 RTX Spark is the separate ARM64 Windows/WSL target. Its Qwen3.6
 [example](../../examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
 uses the `qwen` service and keeps the original acquisition path rather than the `super`/Nemotron cache helper. When cache reuse is extended to RTX Spark, install the trusted helper
-inside its owned Linux guest with its Docker daemon. Automated rollout depends
-on authenticated Windows/WSL preparation and an RTX Spark E2E lane, neither of
-which this workflow enables. Track these prerequisites in
-[#14554](https://github.com/NVIDIA/NemoClaw/issues/14554) and
-[#13936](https://github.com/NVIDIA/NemoClaw/issues/13936). Qualify cache reuse and cleanup through WSL
-stop/start and Windows reboot before claiming RTX Spark readiness.
+inside its owned Linux guest with its Docker daemon. Windows/WSL host preparation
+and the RTX E2E lane are established separately from cache reuse. Track the
+remaining cache qualification in
+[#13936](https://github.com/NVIDIA/NemoClaw/issues/13936). Qualify cache reuse and
+cleanup through WSL stop/start and Windows reboot before claiming cache
+readiness. A passing uncached application run does not establish those outcomes.
 
 The case records cache availability and publication or release outcomes in
 `reports/model-cache.json`. Invalid entries fall back to acquisition before
@@ -372,7 +372,7 @@ destroy and independent Docker cleanup succeed, or through the verified
 pre-deployment recovery path above. Set `document` and `executable`
 to its original bound configuration and E2E executable. DGX retains them at
 `$run/case.yaml` and `$run/e2e`. RTX Spark recovery must run inside the same owned
-WSL guest once that lane is available:
+WSL guest:
 
 ```bash
 NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
