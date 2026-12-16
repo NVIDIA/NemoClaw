@@ -41,14 +41,9 @@
           "slug": "install"
         },
         {
-          "title": "Deploying Your First OpenClaw Agent",
+          "title": "Deploying Your First Agent",
           "source": "docs/get-started/first-deployment.md",
           "slug": "get-started"
-        },
-        {
-          "title": "Deploying Your First Hermes Agent",
-          "source": "docs/get-started/first-hermes-deployment.md",
-          "slug": "first-hermes"
         },
         {
           "title": "Onboarding From Source on macOS or WSL2",

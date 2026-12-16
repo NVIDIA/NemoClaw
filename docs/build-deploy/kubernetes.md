@@ -9,7 +9,7 @@ On OpenShift, follow this page and apply the differences in [Deploying to OpenSh
 
 ## Choosing a Gateway
 
-You preview a deployment document with `nemoclaw plan` and create it with `nemoclaw apply`, which records what it created in a state directory, as [Deploying Your First OpenClaw Agent](../get-started/first-deployment.md) shows.
+You preview a deployment document with `nemoclaw plan` and create it with `nemoclaw apply`, which records what it created in a state directory, as [Deploying Your First Agent](../get-started/first-deployment.md) shows.
 The document's `spec.gateway.management` selects one of two cases:
 
 | Aspect | Managed Gateway | External Gateway |
