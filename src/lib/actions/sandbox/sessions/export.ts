@@ -60,7 +60,7 @@ import * as registry from "../../../state/registry";
 import { ensureLiveSandboxOrExit, getKnownSandboxTargetGatewayName } from "../gateway-state";
 import { resolveHostPathFromCwd } from "../host-path";
 import { isWarmupSessionId } from "../warmup-session";
-import { assertDownloadedFile } from "./download-verify";
+import { assertDownloadedFile, publishDownloadArtifact } from "./download-verify";
 import {
   DEFAULT_AGENT_ID,
   parseAgentIdFromSessionKey,
@@ -314,11 +314,8 @@ async function exportSandboxSessionsUnlocked(
       });
       // Session JSONL captures user prompts and tool I/O, which routinely
       // contain pasted secrets. The staged tarball lands with the caller's
-      // umask, so restrict it to owner-only before it is published — the
-      // rename preserves the mode (the in-sandbox staging copy is already
-      // 0600).
-      hardenPermissions(hostStagingPath);
-      fs.renameSync(hostStagingPath, hostDest);
+      // umask; publish a private owner-only copy without modifying the download.
+      publishDownloadArtifact(hostStagingPath, hostDest, "file", 0o600);
     } finally {
       // Best-effort cleanup of the in-sandbox staging tarball. Runs even when
       // tar/download fail so a partial export cannot leave a bundle of session
@@ -373,9 +370,8 @@ async function exportSandboxSessionsUnlocked(
           sandboxName: opts.sandboxName,
         });
         // Session JSONL can contain pasted secrets — restrict each file to
-        // owner-only before it is published (the rename preserves the mode).
-        hardenPermissions(stagingPath);
-        fs.renameSync(stagingPath, path.join(hostDest, file));
+        // owner-only in the private published copy.
+        publishDownloadArtifact(stagingPath, path.join(hostDest, file), "file", 0o600);
       }
     } finally {
       removeHostStagingDir(hostStagingDir);
@@ -500,9 +496,7 @@ async function exportHermesSessions(
       remoteLabel: stagingRemote,
       sandboxName: opts.sandboxName,
     });
-
-    fs.chmodSync(hostStagingPath, 0o600);
-    fs.renameSync(hostStagingPath, hostDest);
+    publishDownloadArtifact(hostStagingPath, hostDest, "file", 0o600);
   } finally {
     // Best-effort cleanup of the in-sandbox staging JSONL. The host throw (if
     // any) is already in flight, so a console.warn here cannot mask it — the
@@ -593,19 +587,6 @@ function buildHermesShellInvocation(stagingRemote: string): string {
 function resolveHermesHostDestination(out: string | undefined, sandboxName: string): string {
   if (out && out.trim()) return out.trim();
   return `./sessions-${sandboxName}.jsonl`;
-}
-
-// Restrict a freshly written host artefact to owner-only (0600). Best-effort:
-// session JSONL can contain pasted secrets, but a chmod failure (e.g. an exotic
-// host filesystem) should warn rather than abort an otherwise-successful export.
-function hardenPermissions(target: string): void {
-  try {
-    fs.chmodSync(target, 0o600);
-  } catch {
-    console.error(
-      `  Warning: could not restrict permissions on ${target}; treat it as sensitive — it may contain session secrets.`,
-    );
-  }
 }
 
 // Best-effort removal of the in-sandbox staging artefact left by an export.

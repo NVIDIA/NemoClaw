@@ -1316,4 +1316,54 @@ describe("disabled web search before_tool_call hook (#13594)", () => {
       ),
     ).toMatchObject({ block: true, blockReason: expect.stringContaining("Memory write blocked") });
   });
+
+  it.each([
+    "Investigate incident 1234 on cluster X.",
+    "Show information about incident 1234.",
+    "Get information about incident 1234.",
+  ])(
+    "allows unrelated plugin and shell tools on operational prompt %j while still blocking search tools and memory secrets (#15202)",
+    (prompt) => {
+      const api = createMockApi();
+      api.config = { tools: { web: { search: { enabled: false } } } };
+      register(api);
+
+      const admission = vi
+        .mocked(api.on)
+        .mock.calls.find(([name]) => name === "before_agent_run")?.[1];
+      const handler = vi
+        .mocked(api.on)
+        .mock.calls.find(([name]) => name === "before_tool_call")?.[1];
+      expect(admission).toBeDefined();
+      expect(handler).toBeDefined();
+
+      const ctx = { runId: "incident-run", sessionKey: "agent:main:test", sessionId: "s1" };
+      expect(admission!({ prompt, runId: ctx.runId }, ctx)).toBeUndefined();
+      expect(handler!({ toolName: "my_plugin_tool", params: { id: "1234" } }, ctx)).toBeUndefined();
+      expect(
+        handler!({ toolName: "exec", params: { command: "mycli --help" } }, ctx),
+      ).toBeUndefined();
+      expect(
+        handler!(
+          {
+            toolName: "write",
+            params: {
+              file_path: "/sandbox/.openclaw/memory/notes.md",
+              content: "nvapi-abcdefghijklmnopqrstuvwxyz",
+            },
+          },
+          ctx,
+        ),
+      ).toMatchObject({
+        block: true,
+        blockReason: expect.stringContaining("Memory write blocked"),
+      });
+      expect(
+        handler!({ toolName: "web_search", params: { query: "incident 1234" } }, ctx),
+      ).toMatchObject({
+        block: true,
+        blockReason: expect.stringContaining("Web search is unavailable"),
+      });
+    },
+  );
 });

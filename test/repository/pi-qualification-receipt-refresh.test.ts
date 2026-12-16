@@ -136,6 +136,15 @@ describe("Pi qualification receipt refresh", () => {
     });
   }
 
+  it("uses v0 for local receipt comparison when no base branch is supplied", () => {
+    vi.stubEnv("GITHUB_BASE_REF", undefined);
+    const git = vi.fn(() => ({ status: 128, stdout: "" }));
+    expect(() => checkPiQualificationReceiptRefresh({ git, rootDir, receipts: RECEIPTS })).toThrow(
+      "comparison base against origin/v0",
+    );
+    expect(git).toHaveBeenCalledExactlyOnceWith(["merge-base", "HEAD", "origin/v0"]);
+  });
+
   it.each([
     ["copied source", "protected/app/config.json"],
     ["mounted source", "protected/specs.ts"],

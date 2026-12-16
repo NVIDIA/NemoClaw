@@ -88,12 +88,17 @@ export function withMockedDocker<T>(
 ): T {
   const dockerRunModule = requireSource("../adapters/docker/run.js") as DockerRunModule;
   const originalDockerCapture = dockerRunModule.dockerCapture;
-  const dockerCaptureMock = vi.fn((args: readonly string[]) =>
+  const originalDockerRun = dockerRunModule.dockerRun;
+  const dockerCaptureMock = vi.fn((args: readonly string[], _options?: unknown) =>
     args.includes("/opt/hermes/.venv/bin/python")
       ? "nemoclaw-hermes-mcp-runtime-ok"
       : "nemoclaw-security-inventory-ok",
   );
   dockerRunModule.dockerCapture = dockerCaptureMock as DockerRunModule["dockerCapture"];
+  dockerRunModule.dockerRun = ((...args) => ({
+    status: 0,
+    stdout: dockerCaptureMock(...args),
+  })) as DockerRunModule["dockerRun"];
 
   const dockerImageModule = requireSource("../adapters/docker/image.js") as DockerImageModule;
   const dockerInfoModule = requireSource("../adapters/docker/info.js") as DockerInfoModule;
@@ -170,6 +175,7 @@ export function withMockedDocker<T>(
     });
   } finally {
     dockerRunModule.dockerCapture = originalDockerCapture;
+    dockerRunModule.dockerRun = originalDockerRun;
     dockerImageModule.dockerBuild = originalDockerBuild;
     dockerImageModule.dockerRmi = originalDockerRmi;
     dockerImageModule.dockerTag = originalDockerTag;

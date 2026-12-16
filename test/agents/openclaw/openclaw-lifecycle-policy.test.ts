@@ -6,7 +6,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import auditConfig from "../../../ci/reviewed-npm-audit.json";
 import policy from "../../../ci/reviewed-npm-lifecycle-allowlist.json";
+import { verifyReviewedNpmLock } from "../../../scripts/lib/reviewed-npm-archive.mts";
 import { reviewedOpenClawPluginIntegrityByPackageSpec } from "../../../src/lib/messaging/applier/build/messaging-build-applier.mts";
 import { shellCommandSegmentBetween } from "../../helpers/dockerfile-run-shell.ts";
 
@@ -132,6 +134,74 @@ console.log(JSON.stringify({
 `;
 
 describe("reviewed npm lifecycle policy", () => {
+  it.each([
+    ["install", "2026.9.5"],
+    ["install", "2026.9.7"],
+    ["materialize", "2026.9.5"],
+    ["materialize", "2026.9.7"],
+  ])("uses the committed migration digest during %s for OpenClaw %s", (mode, version) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-migration-digests-"));
+    const bin = path.join(root, "bin");
+    const trace = path.join(root, "commands.jsonl");
+    fs.mkdirSync(bin);
+    const shim = `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+fs.appendFileSync(process.env.TRACE_FILE, JSON.stringify({
+  command: path.basename(process.argv[1]), args: process.argv.slice(2),
+}) + "\\n");
+`;
+    fs.writeFileSync(path.join(bin, "node"), shim, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "npm"), shim, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "chown"), shim, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "chmod"), shim, { mode: 0o755 });
+    try {
+      const result = spawnSync(
+        "sh",
+        [path.join(REPO_ROOT, "scripts/lib/install-openclaw-migration-runtimes.sh"), mode],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          env: { HOME: root, PATH: `${bin}:/usr/bin:/bin`, TRACE_FILE: trace },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const commands: { command: string; args: string[] }[] = fs
+        .readFileSync(trace, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const verifications = commands.filter(
+        ({ command, args }) =>
+          command === "node" && args[0] === "/scripts/lib/reviewed-npm-archive.mts",
+      );
+      expect(verifications).toHaveLength(2);
+      const installedLock = `/usr/local/lib/nemoclaw/openclaw-migrations/${version}/package-lock.json`;
+      const args = verifications.find(({ args }) => args.includes(installedLock))!.args;
+      expect(args[1]).toBe(mode === "install" ? "--verify-lock" : "--verify-installed-lock");
+      const graph = auditConfig.lockedGraphs.find(
+        ({ id }) => id === `openclaw-migration-${version}-runtime`,
+      )!;
+      // The production verifier rejects a stale digest emitted by either installer branch.
+      verifyReviewedNpmLock(
+        {
+          label: graph.label,
+          packageSpec: graph.packageSpec,
+          expectedIntegrity: graph.integrity,
+          expectedLockSha256: args[args.indexOf("--lock-sha256") + 1]!,
+          lockfilePath: path.join(REPO_ROOT, graph.directory, "package-lock.json"),
+          registryOrigin: auditConfig.registryOrigin,
+          tarballUrl: graph.tarballUrl,
+        },
+        (argv, request) =>
+          argv[2] === "dist.integrity" ? request.expectedIntegrity : request.tarballUrl,
+      );
+      expect(args[args.indexOf("--lockfile") + 1]).toBe(installedLock);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("installs a native CLI launcher owned by the reviewed OpenClaw package", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-launcher-layout-"));
     try {

@@ -480,7 +480,7 @@ function validatedExpectedSource(
     !REPOSITORY.test(repository) ||
     !REPOSITORY.test(candidateRepository) ||
     !WORKFLOW.test(workflow) ||
-    source.baseRef !== "main" ||
+    (source.baseRef !== "main" && source.baseRef !== "v0") ||
     typeof source.headSha !== "string" ||
     !SOURCE_REVISION.test(source.headSha) ||
     typeof source.baseSha !== "string" ||
@@ -505,7 +505,7 @@ function validatedExpectedSource(
     pullRequestNumber: positiveInteger(source.pullRequestNumber, "Expected pull request number"),
     candidateRepository,
     headSha: source.headSha,
-    baseRef: "main",
+    baseRef: source.baseRef,
     baseSha: source.baseSha,
     runId: positiveInteger(source.runId, "Expected protected run id"),
     attempt: positiveInteger(source.attempt, "Expected protected run attempt"),

@@ -3960,6 +3960,36 @@ if (process.argv[3] === "incompatible-names") {
   process.stdout.write(JSON.stringify(incompatible));
   process.exit(0);
 }
+if (process.argv[3] === "legacy-nvidia-names") {
+  // Keep in sync with prepareRebuildTargetConfig() in
+  // src/lib/actions/sandbox/rebuild-target-config.ts and
+  // normalizeNativeNvidiaProviderAttachment() in
+  // src/lib/inference/native-nvidia/contract.ts.
+  const hasValidNativeNvidiaAttachment = (value) =>
+    isObjectRecord(value) &&
+    value.schemaVersion === 1 &&
+    value.profileId === "nemoclaw-nvidia-inference-v1" &&
+    value.providerName === "nemoclaw-nvidia-prod-v1" &&
+    typeof value.providerId === "string" &&
+    value.providerId.trim().length > 0;
+  const isOpenClawAgent = (entry) =>
+    entry.agent === undefined ||
+    entry.agent === null ||
+    (typeof entry.agent === "string" &&
+      (entry.agent.trim() === "" || entry.agent.trim() === "openclaw"));
+  const legacyNvidia = sandboxes
+    .filter(
+      ([, entry]) =>
+        isOpenClawAgent(entry) &&
+        typeof entry.provider === "string" &&
+        entry.provider.trim() === "nvidia-prod" &&
+        !hasValidNativeNvidiaAttachment(entry.nativeNvidiaProviderAttachment),
+    )
+    .map(([name]) => name)
+    .sort();
+  process.stdout.write(JSON.stringify(legacyNvidia));
+  process.exit(0);
+}
 if (process.argv[3] !== "ambiguous-names") process.exit(1);
 
 const ambiguous = sandboxes
@@ -4384,6 +4414,75 @@ EOF
 
 EOF
   error "OpenShell 0.0.116 upgrade blocked by incompatible existing sandbox names."
+}
+
+legacy_nvidia_sandbox_names_json() {
+  local reg_file="$1"
+  local scope="legacy"
+  if [ "$(resolve_nemoclaw_gateway_port)" -ne 8080 ] \
+    && [ "$reg_file" = "$(nemoclaw_state_dir)/sandboxes.json" ]; then
+    scope="selected"
+  fi
+  inspect_sandbox_registry_for_upgrade "$reg_file" legacy-nvidia-names "$scope"
+}
+
+require_compatible_legacy_nvidia_sandboxes() {
+  local reg_file="$1" legacy_json="" legacy_count="0"
+  if ! legacy_json="$(legacy_nvidia_sandbox_names_json "$reg_file")"; then
+    error "Could not validate existing sandbox provider compatibility before upgrading. Existing gateway and sandboxes were left unchanged."
+  fi
+  legacy_count="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).length))' "$legacy_json")"
+  if [ "$legacy_count" -eq 0 ] 2>/dev/null; then
+    return 0
+  fi
+
+  cat <<EOF
+
+  ${legacy_count} existing OpenClaw sandbox(es) use a legacy NVIDIA Endpoints
+  (nvidia-prod) configuration that cannot be upgraded or rebuilt in place:
+EOF
+  while IFS= read -r sandbox_name; do
+    [[ -n "$sandbox_name" ]] && printf "    %s\n" "$sandbox_name"
+  done < <(node -e '
+    const preview = (value) => {
+      const raw = String(value);
+      const prefix = raw.slice(0, 80);
+      let escaped = "\"";
+      for (let index = 0; index < prefix.length; index += 1) {
+        const codeUnit = prefix.charCodeAt(index);
+        if (codeUnit === 0x22) escaped += "\\\"";
+        else if (codeUnit === 0x5c) escaped += "\\\\";
+        else if (codeUnit >= 0x20 && codeUnit <= 0x7e) escaped += prefix[index];
+        else escaped += "\\u" + codeUnit.toString(16).padStart(4, "0");
+      }
+      return escaped + (raw.length > 80 ? "...\"" : "\"");
+    };
+    for (const name of JSON.parse(process.argv[1])) console.log(preview(name));
+  ' "$legacy_json")
+  cat <<EOF
+
+  The installer stopped before preparing the current CLI, starting a new
+  backup, retiring the gateway, installing OpenShell, or recreating a sandbox,
+  so your current OpenShell runtime and sandboxes remain intact.
+
+  To move to the current version:
+    1. While your current runtime is still active, download and verify the
+       workspace files you want to keep using:
+       https://github.com/NVIDIA/NemoClaw/blob/v0/docs/manage-sandboxes/transfer-state-manually.mdx
+    2. After verifying your saved files, destroy each listed legacy sandbox
+       (for example: \`${_CLI_BIN} <sandbox> destroy --cleanup-gateway\`, or omit
+       \`--cleanup-gateway\` if other compatible sandboxes remain on the gateway).
+    3. Rerun the installer, onboard a new sandbox with
+       \`${_CLI_BIN} onboard --name <new-sandbox-name>\` selecting NVIDIA Endpoints,
+       verify inference, and upload the reviewed workspace files.
+
+  If you already upgraded OpenShell or retired the gateway manually and
+  \`${_CLI_BIN} <sandbox> download\` cannot read the old sandbox, check
+  ~/.nemoclaw/rebuild-backups/<sandbox>/ for a pre-upgrade native-home.tar
+  backup before removing the legacy sandbox.
+
+EOF
+  error "Upgrade blocked by incompatible legacy NVIDIA Endpoints sandbox configuration."
 }
 
 normalize_legacy_managed_confirmation_json() {
@@ -5052,6 +5151,7 @@ preinstall_backup_and_retire_legacy_gateway() {
   _PREEXISTING_SANDBOX_COUNT="$sandbox_count"
   [ "$sandbox_count" -gt 0 ] 2>/dev/null || return 0
   require_openshell_compatible_sandbox_names "$reg_file"
+  require_compatible_legacy_nvidia_sandboxes "$reg_file"
   if truthy_env "${NEMOCLAW_OPENSHELL_UPGRADE_PREPARED:-}"; then
     if [[ "${NEMOCLAW_SINGLE_SESSION:-}" == "1" ]]; then
       error "Aborting — NEMOCLAW_SINGLE_SESSION is set. Destroy existing sessions with '${_CLI_BIN} <name> destroy' before reinstalling."

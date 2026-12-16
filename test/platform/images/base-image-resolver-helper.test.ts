@@ -336,7 +336,7 @@ if [[ "$1" == run ]]; then
   done
   if [[ "$entrypoint" == /usr/bin/ldd ]]; then printf "ldd (GLIBC 2.39) 2.39\\n"; exit 0; fi
   if [[ "$entrypoint" == /bin/sh ]]; then
-    [[ "\${@: -1}" == *'"libssl3t64=3.5.7-1~deb13u3"'* ]]
+    [[ "\${@: -1}" == *'"libssl3t64=3.5.10-1~deb13u1"'* ]]
     if [[ "$image" == "$REMOTE_DIGEST" ]]; then exit 1; fi
     exit "$LOCAL_STATUS"
   fi

@@ -118,8 +118,9 @@ Normal Git hooks validate committed changes. If hooks are missing, stale, or wer
 before pushing. The installed pre-push hook runs publication validation; a separate
 `npm run validate:pr` is not a substitute. Changed validators must run inside the actual hook's
 verified isolation boundary, with Git transport authentication outside it.
-Publication validation compares committed changes with the refreshed `origin/main` and requires a
-clean worktree. It checks formatting without applying fixes. Complete formatting and generated-file
+Publication validation compares committed changes with refreshed `origin/v0` by default and requires a
+clean worktree. A nonempty `GITHUB_BASE_REF` selects `origin/<base>` instead; refresh that same branch
+before validation. It checks formatting without applying fixes. Complete formatting and generated-file
 updates before the final commit.
 When adding or renaming a hook, classify its read-only behavior in
 `scripts/checks/read-only-config.mts`; publication validation rejects unclassified hooks.

@@ -253,3 +253,60 @@ describe("release qualification", () => {
     expect(result.stderr).toContain("Release qualification did not pass: live");
   });
 });
+
+describe("managed public fixture qualification", () => {
+  const fixtures = {
+    ...successfulNeeds,
+    "public-fixture-plan": { result: "success", outputs: { lanes: '["credential"]' } },
+    "prepare-public-fixtures": { result: "success" },
+    "cleanup-public-fixtures": { result: "success" },
+  };
+  it.each(["failure", "cancelled", "skipped", undefined])(
+    "rejects cleanup result %s even when the product passed",
+    (result) => {
+      expect(
+        failedReleaseQualificationJobs({ ...fixtures, "cleanup-public-fixtures": { result } }, [
+          "live",
+        ]),
+      ).toEqual(["cleanup-public-fixtures"]);
+    },
+  );
+  it("rejects skipped control when fixture creation was selected", () => {
+    expect(
+      failedReleaseQualificationJobs(
+        {
+          ...fixtures,
+          "prepare-public-fixtures": { result: "skipped" },
+          "cleanup-public-fixtures": { result: "skipped" },
+        },
+        ["live"],
+      ),
+    ).toEqual(["prepare-public-fixtures", "cleanup-public-fixtures"]);
+  });
+  it("accepts skipped control only when the trusted plan selects no fixtures", () => {
+    expect(
+      failedReleaseQualificationJobs(
+        {
+          ...fixtures,
+          "public-fixture-plan": { result: "success", outputs: { lanes: "[]" } },
+          "prepare-public-fixtures": { result: "skipped" },
+          "cleanup-public-fixtures": { result: "skipped" },
+        },
+        ["live"],
+      ),
+    ).toEqual([]);
+  });
+  it("includes verified cleanup in the qualification receipt", ({ onTestFinished }) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "e2e-fixture-result-"));
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    const outputPath = path.join(directory, "result.json");
+    assertReleaseQualification(JSON.stringify(fixtures), '["live"]', {
+      outputPath,
+      runId: "123",
+      attempt: "1",
+    });
+    const receipt = JSON.parse(readFileSync(outputPath, "utf8"));
+    expect(receipt.status).toBe("pass");
+    expect(receipt.results).toContainEqual({ job: "cleanup-public-fixtures", result: "success" });
+  });
+});

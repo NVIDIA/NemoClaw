@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { getCommits, getDiffStat } from "../advisors/git.mts";
-import { buildRiskPlan, isPrE2ePlanningJob, type RiskPlan } from "../advisors/risk-plan.mts";
+import { buildRiskPlan, type RiskPlan } from "../advisors/risk-plan.mts";
 import { focusedE2eJobsForChangedFiles } from "../e2e/workflow-boundary.mts";
 import type { GitHubReviewContext } from "./github-context.mts";
 import {
@@ -56,9 +56,7 @@ export async function collectDeterministicContext(
   const riskPlan = buildRiskPlan({
     headSha: options.headSha,
     changedFiles: options.changedFiles,
-    focusedE2eJobs: focusedE2eJobsForChangedFiles(options.changedFiles).filter((selection) =>
-      isPrE2ePlanningJob(selection.id),
-    ),
+    focusedE2eJobs: focusedE2eJobsForChangedFiles(options.changedFiles),
   });
   const riskyAreas = [
     ...detectRiskyAreas(options.changedFiles),

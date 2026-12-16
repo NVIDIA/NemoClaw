@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   jsonObject,
+  replaceBundledPackage,
   reconcileBundledPackageBackup,
   restoreMissingBundledPackage,
   prepareBundledPackageReplacement,
@@ -65,6 +66,56 @@ describe("bundled npm package utilities", () => {
     expect(() => rejectUnsafePackageTree(root, "replacement package")).toThrow(
       "replacement package contains an unsafe member: unsafe-link",
     );
+  });
+});
+
+describe.skipIf(process.platform === "win32")("bundled npm package publication permissions", () => {
+  it.each([0o755, 0o750, 0o700])("preserves original directory mode %i", (mode) => {
+    const npmRoot = temporaryDirectory();
+    const live = path.join(npmRoot, "node_modules", "undici");
+    const replacementRoot = path.join(temporaryDirectory(), "replacement");
+    fs.mkdirSync(live, { recursive: true });
+    fs.chmodSync(live, mode);
+    fs.writeFileSync(path.join(live, "original"), "original");
+    fs.mkdirSync(replacementRoot, { mode: 0o700 });
+    fs.writeFileSync(path.join(replacementRoot, "package.json"), '{"name":"undici"}');
+    const original = fs.statSync(live);
+    const verify = () => {
+      const published = fs.statSync(live);
+      expect(published.mode & 0o777).toBe(mode);
+      expect([published.uid, published.gid]).toEqual([original.uid, original.gid]);
+      expect(readJsonObject(path.join(live, "package.json"), "installed package")).toEqual({
+        name: "undici",
+      });
+      return "verified";
+    };
+    expect(replaceBundledPackage({ npmRoot, packageName: "undici", replacementRoot, verify })).toBe(
+      "verified",
+    );
+    expect(fs.readdirSync(path.dirname(live))).toEqual(["undici"]);
+  });
+
+  it("restores original permissions and bytes when replacement verification fails", () => {
+    const npmRoot = temporaryDirectory();
+    const live = path.join(npmRoot, "node_modules", "ip-address");
+    const replacementRoot = temporaryDirectory();
+    fs.mkdirSync(live, { recursive: true });
+    fs.chmodSync(live, 0o750);
+    fs.writeFileSync(path.join(live, "original"), "original");
+    fs.writeFileSync(path.join(replacementRoot, "replacement"), "replacement");
+    expect(() =>
+      replaceBundledPackage({
+        npmRoot,
+        packageName: "ip-address",
+        replacementRoot,
+        verify: () => {
+          throw new Error("verification failed");
+        },
+      }),
+    ).toThrow("verification failed");
+    expect(fs.statSync(live).mode & 0o777).toBe(0o750);
+    expect(fs.readFileSync(path.join(live, "original"), "utf8")).toBe("original");
+    expect(fs.readdirSync(path.dirname(live))).toEqual(["ip-address"]);
   });
 });
 

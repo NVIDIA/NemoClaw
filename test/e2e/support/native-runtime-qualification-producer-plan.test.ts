@@ -39,6 +39,15 @@ function input(): NativeRuntimeQualificationProducerPlanInput {
 }
 
 describe("native runtime qualification producer plan", () => {
+  it("preserves the migrated v0 base in every planned case", () => {
+    const value = input();
+    const plan = buildNativeRuntimeQualificationProducerPlan({
+      ...value,
+      source: { ...value.source, baseRef: "v0" },
+    });
+    expect(plan.include.every((row) => row.source.baseRef === "v0")).toBe(true);
+  });
+
   it("routes every canonical case and preserves source and case identities", () => {
     const plan = buildNativeRuntimeQualificationProducerPlan(input());
 
@@ -111,6 +120,7 @@ describe("native runtime qualification producer plan", () => {
   });
 
   it.each([
+    ["untrusted base branch", { source: { ...input().source, baseRef: "v1" } }],
     ["fork candidate", { source: { ...input().source, candidateRepository: "fork/NemoClaw" } }],
     ["candidate commit", { source: { ...input().source, candidateSha: "A".repeat(40) } }],
     ["unbound workflow", { source: { ...input().source, workflowSha: "e".repeat(40) } }],

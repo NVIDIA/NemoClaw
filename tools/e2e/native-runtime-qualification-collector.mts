@@ -113,11 +113,11 @@ function expectedString(value: unknown, expected: string, label: string): void {
 }
 
 function validateCollectorBoundary(input: NativeRuntimeQualificationCollectorInput): void {
-  const expectedWorkflowRef = `${input.repository}/${NATIVE_RUNTIME_QUALIFICATION_COLLECTOR_WORKFLOW}@refs/heads/main`;
+  const expectedWorkflowRef = `${input.repository}/${NATIVE_RUNTIME_QUALIFICATION_COLLECTOR_WORKFLOW}@${input.ref}`;
   if (
     input.repository !== "NVIDIA/NemoClaw" ||
     input.eventName !== "workflow_dispatch" ||
-    input.ref !== "refs/heads/main" ||
+    (input.ref !== "refs/heads/main" && input.ref !== "refs/heads/v0") ||
     input.collectorWorkflowRef !== expectedWorkflowRef ||
     input.collectorWorkflowSha !== input.expectedBaseSha ||
     input.evidenceWorkflow === NATIVE_RUNTIME_QUALIFICATION_COLLECTOR_WORKFLOW ||
@@ -167,7 +167,7 @@ function validatePullRequest(
     pull.state !== "open" ||
     head.sha !== input.expectedHeadSha ||
     base.sha !== input.expectedBaseSha ||
-    base.ref !== "main" ||
+    `refs/heads/${base.ref}` !== input.ref ||
     baseRepository.full_name !== input.repository ||
     typeof headRepository.full_name !== "string"
   ) {
@@ -192,12 +192,16 @@ async function loadPullRequest(
   );
 }
 
-async function assertMainRevision(
+async function assertBaseRevision(
   api: GitHubQualificationReader,
   input: NativeRuntimeQualificationCollectorInput,
 ): Promise<void> {
-  const commit = record(await api.getJson(`repos/${input.repository}/commits/main`), "main commit");
-  expectedString(commit.sha, input.expectedBaseSha, "current main SHA");
+  const branch = input.ref.slice("refs/heads/".length);
+  const commit = record(
+    await api.getJson(`repos/${input.repository}/commits/${branch}`),
+    "base commit",
+  );
+  expectedString(commit.sha, input.expectedBaseSha, `current ${branch} SHA`);
 }
 
 function workflowFile(workflowPath: string): string {
@@ -216,7 +220,13 @@ async function loadWorkflow(
     ),
     "protected workflow",
   );
-  if (workflow.path !== input.evidenceWorkflow || workflow.state !== "active") {
+  // A workflow absent from the new default branch can still have authenticated
+  // successful v0 runs. Disabled workflows remain ineligible.
+  if (
+    workflow.path !== input.evidenceWorkflow ||
+    (workflow.state !== "active" &&
+      !(input.ref === "refs/heads/v0" && workflow.state === "deleted"))
+  ) {
     fail("protected workflow path is mismatched or inactive");
   }
   return { id: positiveInteger(workflow.id, "protected workflow id") };
@@ -236,7 +246,7 @@ function validateRun(
     run.status !== "completed" ||
     run.conclusion !== "success" ||
     run.head_sha !== input.expectedBaseSha ||
-    run.head_branch !== "main" ||
+    `refs/heads/${run.head_branch}` !== input.ref ||
     run.path !== input.evidenceWorkflow ||
     repository.full_name !== input.repository
   ) {
@@ -400,7 +410,7 @@ export async function collectNativeRuntimeQualificationEvidence(
   validateCollectorBoundary(input);
   await assertActorPermission(api, input);
   const pull = await loadPullRequest(api, input);
-  await assertMainRevision(api, input);
+  await assertBaseRevision(api, input);
   const workflow = await loadWorkflow(api, input);
   const run = await loadRun(api, input, workflow);
   const job = await loadExpectedJob(api, input, run);
@@ -412,7 +422,7 @@ export async function collectNativeRuntimeQualificationEvidence(
     pullRequestNumber: input.pullRequestNumber,
     candidateRepository: pull.candidateRepository,
     headSha: pull.headSha,
-    baseRef: "main",
+    baseRef: input.ref === "refs/heads/v0" ? "v0" : "main",
     baseSha: pull.baseSha,
     runId: run.id,
     attempt: run.attempt,
@@ -434,7 +444,7 @@ export async function collectNativeRuntimeQualificationEvidence(
     loadRun(api, input, workflow),
     api.getJson(`repos/${input.repository}/actions/artifacts/${artifact.id}`),
   ]);
-  await assertMainRevision(api, input);
+  await assertBaseRevision(api, input);
   if (
     confirmedPull.candidateRepository !== pull.candidateRepository ||
     confirmedPull.headSha !== pull.headSha ||

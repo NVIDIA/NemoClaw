@@ -265,6 +265,18 @@ describe("journaled rebuild recovery", () => {
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
   });
 
+  it("preserves the rebuild journal and registry when runtime ownership evidence is missing (#14323)", async () => {
+    const h = await setupJournaledRebuild();
+    h.clearRuntime();
+    const before = h.snapshot();
+
+    expect(() => h.run()).toThrow("runtime-ownership evidence is missing or inconsistent");
+    expect(() => h.run()).toThrow("rebuild-backups/alpha");
+    expect(h.snapshot()).toEqual(before);
+    expect(h.capture).not.toHaveBeenCalled();
+    expect(h.containers).not.toHaveBeenCalled();
+  });
+
   it("retains the deleted source row and rebuild journal while clearing an absent replacement (#7475)", async () => {
     const h = await setupJournaledRebuild();
     const journal = h.session.loadSession()?.checkpoint?.sandboxRecreate;
@@ -769,7 +781,9 @@ describe.skipIf(process.platform !== "linux")("identity-free retained recovery",
     h.registry.updateSandbox("alpha", { openshellDriver: "docker" });
     h.clearRuntime();
     const before = h.snapshot();
-    expect(h.run).toThrow(/owning Docker runtime/u);
+    expect(h.run).toThrow(/runtime-ownership evidence is missing or inconsistent/u);
+    expect(h.run).toThrow(/rebuild-backups\/alpha/u);
+    expect(h.run).toThrow(/do not delete them or recreate runtime markers/u);
     expect(h.snapshot()).toEqual(before);
     expect(h.capture).not.toHaveBeenCalled();
   });

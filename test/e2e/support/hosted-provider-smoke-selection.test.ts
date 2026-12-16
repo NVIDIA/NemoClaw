@@ -169,6 +169,18 @@ describe("OpenRouter workflow credential boundary", () => {
       allowed: true,
     },
     {
+      name: "v0 dispatch",
+      ref: "refs/heads/v0",
+      workflowRef: "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0",
+      allowed: true,
+    },
+    {
+      name: "mismatched v0 ref with main workflow",
+      ref: "refs/heads/v0",
+      workflowRef: "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main",
+      allowed: false,
+    },
+    {
       name: "branch dispatch",
       ref: "refs/heads/feature",
       workflowRef: "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/feature",

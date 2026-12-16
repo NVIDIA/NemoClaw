@@ -57,7 +57,7 @@ function runPatcher(file: string) {
 }
 
 function runCrossUidParentRepair(
-  name: "sessions" | "gateway" | "runtime",
+  name: "sessions" | "gateway" | "runtime" | "tmp",
   kind: "symlink" | "file",
 ) {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-shared-parent-"));
@@ -214,7 +214,7 @@ describe("Hermes Discord recovery permissions", () => {
     expect(startScript).toContain("os.fchmod(gateway_fd, desired_mode)");
     const repairStart = startScript.indexOf("repair_hermes_startup_layout() {");
     const sharedStateRepair = startScript.indexOf(
-      "for state_dir in sessions gateway runtime; do",
+      "for state_dir in sessions gateway runtime tmp; do",
       repairStart,
     );
     const configRootRepair = startScript.indexOf("ensure_hermes_config_root_mode", repairStart);
@@ -231,6 +231,8 @@ describe("Hermes Discord recovery permissions", () => {
     ["gateway", "file", "is not a directory"],
     ["runtime", "symlink", "is a symlink"],
     ["runtime", "file", "is not a directory"],
+    ["tmp", "symlink", "is a symlink"],
+    ["tmp", "file", "is not a directory"],
   ] as const)("refuses an unsafe %s %s parent", (name, kind, message) => {
     const result = runCrossUidParentRepair(name, kind);
 

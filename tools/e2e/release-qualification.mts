@@ -6,15 +6,28 @@ import { writeFileSync } from "node:fs";
 
 type WorkflowNeed = {
   result?: unknown;
+  outputs?: { lanes?: unknown };
 };
 
 const CONTROLLER_JOBS = ["base-image-publication", "generate-matrix"] as const;
 const JOB_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
-function requiredResultJobs(selectedJobs: readonly string[]): string[] {
+function requiredResultJobs(
+  selectedJobs: readonly string[],
+  needs: Record<string, WorkflowNeed>,
+): string[] {
+  const fixtureJobs = Object.hasOwn(needs, "public-fixture-plan")
+    ? [
+        "public-fixture-plan",
+        ...(needs["public-fixture-plan"]?.outputs?.lanes === "[]"
+          ? []
+          : ["prepare-public-fixtures", "cleanup-public-fixtures"]),
+      ]
+    : [];
   return [
     ...new Set([
       ...CONTROLLER_JOBS,
+      ...fixtureJobs,
       ...selectedJobs,
       ...(selectedJobs.includes("llama-cpp-dgx-spark-qualification")
         ? ["llama-cpp-dgx-spark-plan"]
@@ -43,7 +56,7 @@ export function failedReleaseQualificationJobs(
   releaseRequiredJobs: readonly string[],
   managedImageRequired = true,
 ): string[] {
-  return requiredResultJobs(releaseRequiredJobs).filter(
+  return requiredResultJobs(releaseRequiredJobs, needs).filter(
     (job) =>
       needs[job]?.result !== "success" &&
       !(
@@ -85,7 +98,7 @@ export function assertReleaseQualification(
     ) {
       throw new Error("PR evidence requires a nonempty bounded selection");
     }
-    const results = requiredResultJobs(releaseRequiredJobs).map((job) => ({
+    const results = requiredResultJobs(releaseRequiredJobs, needs).map((job) => ({
       job,
       result: needs[job]?.result ?? null,
     }));

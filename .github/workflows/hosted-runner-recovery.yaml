@@ -23,13 +23,13 @@ jobs:
       github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.status == 'completed' &&
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'v0') &&
       github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.path == '.github/workflows/platform-vitest-main.yaml'
       }}
     concurrency:
-      group: hosted-runner-recovery-${{ github.event.workflow_run.workflow_id }}
+      group: hosted-runner-recovery-${{ github.event.workflow_run.workflow_id }}-${{ github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -65,5 +65,5 @@ jobs:
         shell: bash
         run: >-
           printf '%s\n'
-          'Hosted-runner recovery evaluated the fail-closed latest-eligible main-run policy.'
+          'Hosted-runner recovery evaluated the fail-closed latest-eligible source-branch-run policy.'
           >> "$GITHUB_STEP_SUMMARY"

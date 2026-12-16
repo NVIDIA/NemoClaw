@@ -268,4 +268,25 @@ describe("rebuild filesystem restore", () => {
       expect.stringContaining("error=native state archive failed validation"),
     );
   });
+
+  it("enters and returns the OpenClaw backup-quiesce window even when no backup archive exists", async () => {
+    const restore = vi.spyOn(snapshotRestore, "restoreRecreatedSandboxStateWithManagedAuthority");
+
+    const result = await runRebuildRestorePhase({
+      sandboxName: "alpha",
+      targetAgentType: "openclaw",
+      backupManifest: null,
+      log: vi.fn(),
+    });
+
+    expect(restore).not.toHaveBeenCalled();
+    expect(restoreWindow.beginUnregisteredOpenClawBackupQuiesce).toHaveBeenCalledExactlyOnceWith(
+      "alpha",
+      undefined,
+    );
+    expect(result).toEqual({
+      restoreSucceeded: true,
+      openClawDoctorWindow: { sandboxName: "alpha", kind: "backup" },
+    });
+  });
 });

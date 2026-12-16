@@ -36,10 +36,13 @@ Create a local Markdown draft. Do not create or update a GitHub Discussion; the 
 
 ## Step 1: Verify the Release Range
 
-Identify the current release tag and previous release tag. If the user gives only the current version, derive the previous semver tag from remote tags.
+Identify the current release tag and use the previous release recorded in its signed release brief.
+If that record is unavailable, select the highest earlier annotated semver tag whose peeled commit
+is an ancestor of the released commit in `origin/main` history.
+Ignore tags on unrelated histories.
 
 ```bash
-git ls-remote https://github.com/NVIDIA/NemoClaw.git \
+git ls-remote git@github.com:NVIDIA/NemoClaw.git \
   refs/heads/main \
   refs/tags/<previous-version> 'refs/tags/<previous-version>^{}' \
   refs/tags/<current-version> 'refs/tags/<current-version>^{}'

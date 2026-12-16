@@ -108,7 +108,7 @@ function parseArgs(argv: string[]): Options {
 
 function printHelp(): void {
   console.log(
-    "Usage: tsx scripts/release-plan.mts --version vX.Y.Z [--output PATH] [--candidate FULL_SHA --exception REASON]\n\nCaptures origin/main by default. A historical candidate requires an explicit exception reason.",
+    "Usage: tsx scripts/release-plan.mts --version vX.Y.Z [--output PATH] [--candidate FULL_SHA --exception REASON]\n\nCaptures origin/v0 by default. A historical candidate requires an explicit exception reason.",
   );
 }
 
@@ -181,11 +181,24 @@ function main(): void {
     throw new Error("Unexpected origin fetch or push URL");
   }
 
-  run("git", ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
+  run("git", ["fetch", "--no-tags", "origin", "+refs/heads/v0:refs/remotes/origin/v0"]);
 
-  const semverTags = readRemoteSemverTags();
+  // Release history is on v0 since the v1 cutover; the plan keeps its originMainCommit field name.
+  const originMainCommit = run("git", ["rev-parse", "origin/v0"]).trim();
+  const remoteTags = readRemoteSemverTags();
+  if (remoteTags.some(({ name }) => name === options.version)) {
+    throw new Error(`Remote tag already exists: ${options.version}`);
+  }
+  const remoteMain = run("git", ["ls-remote", "--heads", "origin", "refs/heads/v0"]).trim();
+  if (remoteMain !== `${originMainCommit}\trefs/heads/v0`) {
+    throw new Error("Remote v0 changed while reading release tags; retry with a fresh snapshot");
+  }
+  const mainCommits = new Set(run("git", ["rev-list", originMainCommit]).trim().split("\n"));
+  const semverTags = remoteTags.filter(({ object, commit }) =>
+    mainCommits.has(commit ?? object ?? ""),
+  );
   if (semverTags.length === 0) {
-    throw new Error("No remote semver tags found");
+    throw new Error("No remote semver tags found in origin/v0 history");
   }
 
   const previousTag = semverTags[0].name;
@@ -194,15 +207,11 @@ function main(): void {
   if (!previousTagObject || !previousTagCommit) {
     throw new Error(`Latest remote release tag must be annotated: ${previousTag}`);
   }
-  if (semverTags.some(({ name }) => name === options.version)) {
-    throw new Error(`Remote tag already exists: ${options.version}`);
-  }
   if (compareSemverDescending(options.version, previousTag) >= 0) {
     throw new Error(`Release tag ${options.version} must be newer than ${previousTag}`);
   }
 
-  const originMainCommit = run("git", ["rev-parse", "origin/main"]).trim();
-  const originMainHeadline = run("git", ["log", "--oneline", "-1", "origin/main"]).trim();
+  const originMainHeadline = run("git", ["log", "--oneline", "-1", originMainCommit]).trim();
   const candidateCommit = options.candidate
     ? run("git", ["rev-parse", "--verify", `${options.candidate}^{commit}`]).trim()
     : originMainCommit;
@@ -210,7 +219,7 @@ function main(): void {
     throw new Error(`Candidate does not resolve to the exact commit ${options.candidate}`);
   }
   if (options.candidate && candidateCommit === originMainCommit) {
-    throw new Error("--candidate identifies current origin/main; omit --candidate and --exception");
+    throw new Error("--candidate identifies current origin/v0; omit --candidate and --exception");
   }
   try {
     run("git", ["merge-base", "--is-ancestor", previousTagCommit, candidateCommit]);
@@ -222,7 +231,7 @@ function main(): void {
   try {
     run("git", ["merge-base", "--is-ancestor", candidateCommit, originMainCommit]);
   } catch {
-    throw new Error(`Candidate commit is not reachable from origin/main: ${candidateCommit}`);
+    throw new Error(`Candidate commit is not reachable from origin/v0: ${candidateCommit}`);
   }
   const candidateHeadline = run("git", ["log", "--oneline", "-1", candidateCommit]).trim();
   const candidateSelection = options.candidate ? "historical" : "current-main";

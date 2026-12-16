@@ -219,18 +219,24 @@ else
   fail "Unexpected origin fetch or push URL"
 fi
 
-git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+git fetch --no-tags origin "+refs/heads/v0:refs/remotes/origin/v0"
+refreshed_origin_main="$(git rev-parse origin/v0)" \
+  || fail "Could not resolve refreshed origin/v0"
 
 if [[ "$canonical_release_origin" == true ]]; then
   [[ "$SCRIPT_DIR" == "$repo_root/scripts" ]] \
     || fail "Release cutter must run from the canonical repository scripts directory"
-  git diff --quiet origin/main -- scripts/release-cut-tag.sh scripts/release/remote.mts \
-    || fail "Release cutter files differ from refreshed origin/main"
+  git diff --quiet origin/v0 -- scripts/release-cut-tag.sh scripts/release/remote.mts \
+    || fail "Release cutter files differ from refreshed origin/v0"
 fi
 
 if ! remote_semver_refs="$(git ls-remote --tags origin "refs/tags/v*")"; then
   fail "Could not read remote semver tags"
 fi
+remote_main="$(git ls-remote --heads origin refs/heads/v0)" \
+  || fail "Could not recheck remote v0"
+[[ "$remote_main" == "$refreshed_origin_main"$'\trefs/heads/v0' ]] \
+  || fail "Remote v0 changed while reading release tags; retry with a fresh snapshot"
 if ! highest_remote_semver="$(
   node -e '
       const requested = process.argv[1];
@@ -252,14 +258,20 @@ if ! highest_remote_semver="$(
           process.stderr.write("Remote tag already exists: " + requested + "\n");
           process.exit(2);
         }
-        const sorted = [...tags].sort((left, right) => {
-          for (let index = 0; index < 3; index += 1) {
-            if (left[1].parts[index] !== right[1].parts[index]) {
-              return left[1].parts[index] > right[1].parts[index] ? -1 : 1;
+        const { execFileSync } = require("node:child_process");
+        const mainCommits = new Set(execFileSync("git", ["rev-list", process.argv[2]], {
+          encoding: "utf8",
+        }).trim().split("\n"));
+        const sorted = [...tags]
+          .filter(([, entry]) => mainCommits.has(entry.commit ?? entry.object))
+          .sort((left, right) => {
+            for (let index = 0; index < 3; index += 1) {
+              if (left[1].parts[index] !== right[1].parts[index]) {
+                return left[1].parts[index] > right[1].parts[index] ? -1 : 1;
+              }
             }
-          }
-          return 0;
-        });
+            return 0;
+          });
         if (sorted.length === 0) process.exit(3);
         const [name, entry] = sorted[0];
         if (!entry.object || !entry.commit) {
@@ -285,7 +297,7 @@ if ! highest_remote_semver="$(
         }
         process.stdout.write(name + "\t" + entry.object + "\t" + entry.commit + "\n");
       });
-    ' "$tag" <<<"$remote_semver_refs"
+    ' "$tag" "$refreshed_origin_main" <<<"$remote_semver_refs"
 )"; then
   fail "Could not read the highest remote semver tag"
 fi
@@ -300,14 +312,12 @@ IFS=$'\t' read -r current_previous_tag previous_object previous_commit <<<"$high
   || fail "Remote $previous_tag changed from $planned_previous_commit to $previous_commit; stop for protected-tag remediation"
 
 git cat-file -e "${target}^{commit}" || fail "Candidate commit does not exist: $target"
-refreshed_origin_main="$(git rev-parse origin/main)" \
-  || fail "Could not resolve refreshed origin/main"
 if [[ "$candidate_selection" == "historical" ]]; then
   [[ "$target" != "$refreshed_origin_main" ]] \
-    || fail "Historical candidate now identifies origin/main; generate a current-main plan without an exception"
+    || fail "Historical candidate now identifies origin/v0; generate a current-main plan without an exception"
 fi
-git merge-base --is-ancestor "$target" origin/main \
-  || fail "Candidate commit is not reachable from origin/main: $target"
+git merge-base --is-ancestor "$target" "$refreshed_origin_main" \
+  || fail "Candidate commit is not reachable from origin/v0: $target"
 git cat-file -e "${previous_commit}^{commit}" \
   || fail "Previous release commit does not exist locally: $previous_commit"
 git merge-base --is-ancestor "$previous_commit" "$target" \

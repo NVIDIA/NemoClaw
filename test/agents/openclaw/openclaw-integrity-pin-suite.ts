@@ -63,10 +63,10 @@ const NEMOCLAW_NPM_CACHE_SEED_MANIFEST = path.join(
 const PINNED_OPENCLAW_LOCK_SHA256 = createHash("sha256")
   .update(fs.readFileSync(OPENCLAW_RUNTIME_LOCKFILE))
   .digest("hex");
-const PINNED_NEMOCLAW_TAR_VERSION = "7.5.21";
+const PINNED_NEMOCLAW_TAR_VERSION = "8.1.0";
 const PINNED_NEMOCLAW_TAR_INTEGRITY =
-  "sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA==";
-const PINNED_NEMOCLAW_TAR_TARBALL = "https://registry.npmjs.org/tar/-/tar-7.5.21.tgz";
+  "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==";
+const PINNED_NEMOCLAW_TAR_TARBALL = "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz";
 
 const PINNED_CODEX_ACP_VERSION = "0.11.1";
 const PINNED_CODEX_ACP_TARBALL =
@@ -149,7 +149,7 @@ function openClawBaseProvenance(
     version === PINNED_OPENCLAW_VERSION ? PINNED_OPENCLAW_LOCK_SHA256 : "none-legacy-fixture";
   const recipe =
     version === PINNED_OPENCLAW_VERSION
-      ? "locked-ci+reviewed-lifecycle-v2"
+      ? "locked-ci+reviewed-lifecycle-v3"
       : version === LEGACY_REBUILD_OPENCLAW_VERSION
         ? "ignore-scripts+reviewed-lifecycle+transitive-remediation-v1"
         : "ignore-scripts+reviewed-lifecycle-v1";
@@ -404,6 +404,8 @@ function runInstallBlock(
     `fail_openclaw_verify_installed_lock=${failOpenClawVerifyInstalledLock ? "1" : "0"}`,
     `fail_openclaw_remediation=${failOpenClawRemediation ? "1" : "0"}`,
     "node() {",
+    '  if [ "${1:-}" = "/scripts/lib/patch-openclaw-archive-ingress.mts" ]; then printf "node %s\\n" "$*" >> "$call_log"; [ "$#" -eq 3 ] || return 48; return 0; fi',
+    '  if [ "${1:-}" = "/scripts/lib/patch-npm-archive-ingress.mts" ]; then printf "node %s\\n" "$*" >> "$call_log"; [ "$#" -eq 2 ] || return 47; return 0; fi',
     `  if [ "\${1:-}" = "/scripts/lib/remediate-openclaw-runtime-dependencies.mts" ]; then printf "node %s\\n" "$*" >> "$call_log"; [ "$#" -eq 3 ] && [ "\${2:-}" = "--prefix" ] && [ "\${3:-}" = ${JSON.stringify(openclawRuntime)} ] || return 46; [ "$fail_openclaw_remediation" = "0" ] || return 45; return 0; fi`,
     '  if printf "%s\\n" "$*" | grep -q -- "--verify-installed-lock"; then printf "node %s\\n" "$*" >> "$call_log"; [ "$fail_openclaw_verify_installed_lock" = "0" ] || return 44; return 0; fi',
     `  if [ "\${1:-}" = ${JSON.stringify(path.join(openclawRuntime, "node_modules", "openclaw", "scripts", "postinstall-bundled-plugins.mjs"))} ] || [ "\${1:-}" = ${JSON.stringify(path.join(openclawGlobal, "scripts", "postinstall-bundled-plugins.mjs"))} ]; then printf "node %s\\n" "$*" >> "$call_log"; return 0; fi`,
@@ -1114,10 +1116,19 @@ export function registerOpenClawIntegrityPinTests(group: OpenClawIntegrityPinTes
           },
         ],
         [
+          "older archive integrity recipe",
+          {
+            baseProvenance: openClawBaseProvenance().replace(
+              "recipe=locked-ci+reviewed-lifecycle-v3",
+              "recipe=locked-ci+reviewed-lifecycle-v2",
+            ),
+          },
+        ],
+        [
           "wrong lifecycle recipe",
           {
             baseProvenance: openClawBaseProvenance().replace(
-              "recipe=locked-ci+reviewed-lifecycle-v2",
+              "recipe=locked-ci+reviewed-lifecycle-v3",
               "recipe=ignore-scripts-only-v1",
             ),
           },

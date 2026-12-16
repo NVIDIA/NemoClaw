@@ -4,6 +4,8 @@
 import { CLI_DISPLAY_NAME, CLI_NAME } from "../../cli/branding";
 import { D, R } from "../../cli/terminal-style";
 import { deferSandboxLifecycleExit } from "../../core/process-exit";
+import { retainedRebuildRecoveryRemediation } from "../../domain/maintenance/orphan-detection";
+import { classifyRetainedRebuildRecovery } from "./rebuild-recreate-journal";
 import { gatewayStartGuidance } from "../../gateway-start-guidance";
 import { isTerminalSandboxPhase } from "../../state/gateway";
 import { getSandboxDockerRuntime } from "./docker-health";
@@ -136,9 +138,14 @@ function printMissingLiveSandboxStatusGuidance({
     );
   }
   console.log("  No local registry entry was removed by this status check.");
+  const recovery = classifyRetainedRebuildRecovery(sandboxName);
+  const recoveryLine = retainedRebuildRecoveryRemediation(CLI_NAME, sandboxName, recovery);
+  if (recoveryLine) console.log(`  ${recoveryLine}`);
   console.log(
     `  Retry \`${CLI_NAME} ${sandboxName} status\` after the gateway finishes reconnecting.`,
   );
+  // Destroy advice would abandon retained rebuild recovery state.
+  if (recoveryLine) return;
   console.log(
     `  If the sandbox was intentionally deleted, run \`${CLI_NAME} ${sandboxName} destroy --yes\` to remove the stale local entry, then \`${CLI_NAME} onboard\` to create a replacement.`,
   );

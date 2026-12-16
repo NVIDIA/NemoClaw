@@ -191,20 +191,20 @@ describe("scorecard coordinator assembly", () => {
             conclusion: "success",
             created_at: "invalid",
             labels: ["self-hosted", "ubuntu-latest", "Linux"],
-            name: "jetson-nvmap-gpu",
+            name: "manual-hardware-job",
             started_at: "2026-07-24T00:00:10Z",
             status: "completed",
           },
         ],
-        rawExplicitOnly: "jetson-nvmap-gpu",
-        rawJobs: "jetson-nvmap-gpu",
+        rawExplicitOnly: "manual-hardware-job",
+        rawJobs: "manual-hardware-job",
       }),
     );
 
     expect(summaryMarkdown).toContain("### Runner wait vs execution");
     expect(summaryMarkdown).toContain("| mcp-bridge | larger | failure | 30.0s | 60.0s |");
     expect(summaryMarkdown).toContain("| cloud-onboard | standard | success | 5.0s | 20.0s |");
-    expect(summaryMarkdown).toContain("| jetson-nvmap-gpu | unknown | success | n/a | 10.0s |");
+    expect(summaryMarkdown).toContain("| manual-hardware-job | unknown | success | n/a | 10.0s |");
     expect(summaryMarkdown).not.toContain("private-larger-runner-label");
   });
 

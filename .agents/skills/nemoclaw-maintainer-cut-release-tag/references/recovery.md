@@ -13,7 +13,7 @@
   image work with authorization. Do not replace it with the general E2E proceed decision.
 - General E2E is old, incomplete, failed, or from another SHA: show it and offer focused, full, or
   proceed. Record the decision and reason in the brief.
-- Candidate is no longer on `origin/main`, the previous release changed, or the version is no longer
+- Candidate is no longer on `origin/v0`, the previous release changed, or the version is no longer
   available: stop and generate a new plan.
 - Signing or access fails: report the error and follow the shared hard-stop guidance. Do not
   improvise tag commands.

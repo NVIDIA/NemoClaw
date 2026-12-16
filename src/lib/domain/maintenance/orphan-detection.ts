@@ -57,6 +57,69 @@ export function orphanedRegistrySummary(names: readonly string[]): string {
   return `${names.length} ${ORPHANED_SANDBOX_MARKER}: ${names.join(", ")}.`;
 }
 
-export function orphanedRegistryRemediation(cliName: string): string {
-  return `Their gateway registration or Docker image may have been removed (for example by \`${cliName} uninstall\`), so they cannot be recovered automatically — run \`${cliName} <name> destroy\` to clear a stranded record, then \`${cliName} onboard\` to rebuild it.`;
+/** Guidance for a sandbox whose interrupted rebuild kept a bound backup (#14323). */
+export function interruptedRebuildRemediation(cliName: string, sandboxName: string): string {
+  return `An earlier rebuild or upgrade deleted '${sandboxName}' but could not recreate it; its backup was kept. Run \`${cliName} ${sandboxName} rebuild --yes\` to recreate it from that backup.`;
+}
+
+/**
+ * What an interrupted rebuild left for a missing sandbox (#14323). `unverified`
+ * means recovery state exists but could not be checked, which is not proof
+ * that nothing was kept.
+ */
+export type RetainedRebuildRecovery =
+  | { readonly kind: "resumable" }
+  | { readonly kind: "none" }
+  | { readonly kind: "unverified"; readonly detail: string };
+
+/** Guidance for retained recovery state that could not be verified (#14323). */
+export function unverifiedRebuildRecoveryRemediation(
+  cliName: string,
+  sandboxName: string,
+  detail: string,
+): string {
+  return `An earlier rebuild or upgrade of '${sandboxName}' kept recovery state that could not be verified: ${detail} Do not run \`${cliName} ${sandboxName} destroy\` until it is resolved.`;
+}
+
+/** Remediation line for one sandbox's retained recovery, or null when none was kept. */
+export function retainedRebuildRecoveryRemediation(
+  cliName: string,
+  sandboxName: string,
+  recovery: RetainedRebuildRecovery,
+): string | null {
+  if (recovery.kind === "resumable") return interruptedRebuildRemediation(cliName, sandboxName);
+  if (recovery.kind === "unverified") {
+    return unverifiedRebuildRecoveryRemediation(cliName, sandboxName, recovery.detail);
+  }
+  return null;
+}
+
+/**
+ * Remediation lines for missing registered sandboxes (#14323): recovery advice
+ * for each one with retained rebuild state, and destroy/onboard advice scoped
+ * to the rest whenever some have such state.
+ */
+export function orphanedRegistryRemediationLines(
+  cliName: string,
+  names: readonly string[],
+  classify: (name: string) => RetainedRebuildRecovery,
+): string[] {
+  const lines: string[] = [];
+  const others: string[] = [];
+  for (const name of names) {
+    const line = retainedRebuildRecoveryRemediation(cliName, name, classify(name));
+    if (line) lines.push(line);
+    else others.push(name);
+  }
+  if (others.length > 0) {
+    const scope = others.length < names.length ? others : undefined;
+    lines.push(orphanedRegistryRemediation(cliName, scope));
+  }
+  return lines;
+}
+
+/** Destroy/onboard guidance; pass `names` when only some listed orphans need it. */
+export function orphanedRegistryRemediation(cliName: string, names?: readonly string[]): string {
+  const subject = names ? `For ${names.join(", ")}: their` : "Their";
+  return `${subject} gateway registration or Docker image may have been removed (for example by \`${cliName} uninstall\`), so they cannot be recovered automatically — run \`${cliName} <name> destroy\` to clear a stranded record, then \`${cliName} onboard\` to rebuild it.`;
 }

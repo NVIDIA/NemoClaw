@@ -225,7 +225,10 @@
         },
         "endpoint": { "type": "string" },
         "model": { "type": "string" },
-        "credential_env": { "type": "string" },
+        "credential_env": {
+          "type": "string",
+          "enum": ["NVIDIA_INFERENCE_API_KEY", "NIM_API_KEY", "OPENAI_API_KEY"]
+        },
         "credential_default": { "type": "string" },
         "timeout_secs": { "type": "integer", "minimum": 1 },
         "dynamic_endpoint": { "type": "boolean" }

@@ -50,6 +50,19 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: environment() }).trim();
 }
 
+// Since the v1 cutover, release history lives on v0 and main holds only the installer scripts.
+function pushInstallerOnlyMain(work: string): void {
+  git(work, "checkout", "--quiet", "--orphan", "installer-main");
+  git(work, "rm", "-r", "--quiet", "--cached", ".");
+  fs.writeFileSync(path.join(work, "install.sh"), "#!/usr/bin/env bash\n");
+  git(work, "add", "install.sh");
+  git(work, "commit", "-m", "initialize installer-only main");
+  git(work, "push", "origin", "installer-main:main");
+  git(work, "checkout", "--quiet", "--force", "v0");
+  git(work, "branch", "-D", "installer-main");
+  fs.rmSync(path.join(work, "install.sh"), { force: true });
+}
+
 export function createFixture(): HistoricalReleaseFixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-historical-release-"));
   temporaryRoots.push(root);
@@ -71,9 +84,10 @@ export function createFixture(): HistoricalReleaseFixture {
   fs.writeFileSync(path.join(work, "file.txt"), "initial\n");
   git(work, "add", "file.txt");
   git(work, "commit", "-m", "initial");
-  git(work, "branch", "-M", "main");
+  git(work, "branch", "-M", "v0");
   git(work, "remote", "add", "origin", remote);
-  git(work, "push", "-u", "origin", "main");
+  git(work, "push", "-u", "origin", "v0");
+  pushInstallerOnlyMain(work);
   return { firstCommit: git(work, "rev-parse", "HEAD"), remote, root, work };
 }
 
@@ -85,7 +99,7 @@ export function commit(fixture: HistoricalReleaseFixture, message: string): stri
   fs.appendFileSync(path.join(fixture.work, "file.txt"), `${message}\n`);
   git(fixture.work, "add", "file.txt");
   git(fixture.work, "commit", "-m", message);
-  git(fixture.work, "push", "origin", "main");
+  git(fixture.work, "push", "origin", "v0");
   return git(fixture.work, "rev-parse", "HEAD");
 }
 

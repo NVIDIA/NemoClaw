@@ -248,7 +248,7 @@ Runtime state, such as logs, memory, platform sessions, and the SQLite state dat
 
 Hermes state lives in the sandbox's persistent state volume, not in the container image alone.
 Normal restarts preserve that state.
-Rebuilds and upgrades transfer the complete OpenShell-provided native home, including `SOUL.md`, user-created named profiles, the SQLite database behind `.hermes/state.db`, and the default kanban board in `.hermes/kanban.db`.
+Rebuilds and upgrades transfer the OpenShell-provided native home, including `SOUL.md`, user-created named profiles, the SQLite database behind `.hermes/state.db`, the default kanban board in `.hermes/kanban.db`, and `workspace/.cache`, while excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../state-and-backups/create-and-restore-snapshots) (including Hermes' top-level `.cache` directory).
 Named boards, attachments, worker logs, and scratch workspaces under `.hermes/kanban/` are included because they are under the native home. External directory or worktree targets are included only when they are also under the OpenShell-provided native home/workspace.
 Rebuild restore treats `.hermes/profiles/` as native agent-owned state and preserves user-created named profiles.
 Startup consumes an older reserved `.hermes/profiles/dashboard-home/` as a one-time migration source, moves safe contents into the shared native home, and removes the retired profile.

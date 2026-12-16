@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { isDeepStrictEqual } from "node:util";
 import { selectorsForCanonicalE2eId } from "./selector-aliases.mts";
 
@@ -19,7 +20,7 @@ export const TRUSTED_HERMES_SWAP_STEP_NAME = "Provision trusted Hermes E2E swap"
 export const TRUSTED_HERMES_SWAP_STEP_ID = "trusted_hermes_swap";
 
 const TRUSTED_HERMES_SWAP_IF =
-  "github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))";
+  "github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')))";
 const TRUSTED_HERMES_E2E_SELECTION = `(${selectorsForCanonicalE2eId("hermes-e2e")
   .flatMap((selector) => [
     `contains(format(',{0},', inputs.jobs), ',${selector},')`,
@@ -66,7 +67,7 @@ export const TRUSTED_HERMES_SWAP_SCRIPT = [
   'if [[ "${EVENT_NAME}" != "push" && "${EVENT_NAME}" != "workflow_dispatch" ]]; then',
   '  fail "workflow event must be push or workflow_dispatch"',
   "fi",
-  'if [[ "${EVENT_NAME}" == "push" && "${REF}" != "refs/heads/main" ]]; then',
+  'if [[ "${EVENT_NAME}" == "push" && "${REF}" != "refs/heads/main" && "${REF}" != "refs/heads/v0" ]]; then',
   '  fail "push workflow must run from NVIDIA/NemoClaw main"',
   "fi",
   'if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${REF}" != refs/heads/* ]]; then',
@@ -230,7 +231,13 @@ const JOB_CONDITIONS = {
 
 const JOB_NEEDS = {
   "hermes-e2e": ["base-image-publication", "generate-matrix", "package-openshell-sdk"],
-  "mcp-bridge": ["base-image-publication", "generate-matrix", "package-openshell-sdk"],
+  "mcp-bridge": [
+    "base-image-publication",
+    "generate-matrix",
+    "package-openshell-sdk",
+    "public-fixture-plan",
+    "prepare-public-fixtures",
+  ],
 } as const;
 
 function asRecord(value: unknown): WorkflowRecord {
@@ -244,8 +251,9 @@ function asSteps(value: unknown): WorkflowStep[] {
 }
 
 export function validateTrustedHermesSwapWorkflow(workflowValue: unknown): string[] {
-  const errors: string[] = [];
-  const jobs = asRecord(asRecord(workflowValue).jobs);
+  const expanded = expandPublicFixtureConsumers(workflowValue);
+  const errors: string[] = [...expanded.errors];
+  const jobs = asRecord(asRecord(expanded.workflow).jobs);
 
   for (const [jobName, jobValue] of Object.entries(jobs)) {
     const job = asRecord(jobValue);

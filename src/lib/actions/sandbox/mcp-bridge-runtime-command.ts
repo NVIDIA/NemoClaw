@@ -103,7 +103,7 @@ export function mcpAdapterHttpProbeSource(
         "    def redirect_request(self, *args):",
         "        return None",
         "opener = urllib.request.build_opener(NoRedirect)",
-        "req = urllib.request.Request(url, data=body.encode('utf-8'), method='POST', headers={'content-type': 'application/json', 'accept': 'application/json, text/event-stream', 'authorization': authorization})",
+        "req = urllib.request.Request(url, data=body.encode('utf-8'), method='POST', headers={'content-type': 'application/json', 'accept': 'application/json, text/event-stream', 'authorization': authorization, 'user-agent': 'NemoClaw-MCP-credential-probe/1.0'})",
         "try:",
         "    with opener.open(req, timeout=timeout) as resp:",
         "        sys.stdout.write('\\n%s%s\\n' % (http_marker, resp.status))",

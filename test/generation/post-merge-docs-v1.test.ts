@@ -1,0 +1,343 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { allowedDocumentationPath } from "../../tools/post-merge-docs/contract.mts";
+import { publishDocumentation, pullBody } from "../../tools/post-merge-docs/publish.mts";
+import { executePostMergeDocs } from "../../tools/post-merge-docs/run.mts";
+import {
+  TARGETS,
+  v1AllowedDocumentationPath,
+  v1ReleaseTarget,
+} from "../../tools/post-merge-docs/target.mts";
+import {
+  FakeGitHub,
+  type Fixture,
+  emptyFixture,
+  expectDraftNotice,
+  fixture,
+  git,
+  repository,
+  requestCount,
+  runnerFixture,
+  runnerTools,
+  signOff,
+  temporary,
+  writeCount,
+  removeTemporaryDirectories,
+} from "../helpers/post-merge-docs-fixtures.ts";
+
+beforeEach(() => {
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  removeTemporaryDirectories();
+});
+
+describe("v1 post-merge documentation target", () => {
+  const v1RangeStartTag = "v0.1.0-rc.8";
+  const v1TargetReleaseTag = "v0.1.0";
+  function v1Runner(phase: "author" | "review") {
+    const input = runnerFixture(phase, v1RangeStartTag);
+    const headSha = input.env.GITHUB_SHA;
+    input.env.POST_MERGE_DOCS_TARGET = "v1";
+    input.env.POST_MERGE_DOCS_HEAD_SHA = headSha;
+    input.env.POST_MERGE_DOCS_SOURCE_CHECKOUT = input.env.TRUSTED_CHECKOUT;
+    // A workflow_run event sets GITHUB_SHA to the default branch, so the runner must not use it for v1.
+    input.env.GITHUB_SHA = "f".repeat(40);
+    input.env.TRUSTED_CHECKOUT = process.cwd();
+    return { headSha, input };
+  }
+
+  it.each([
+    ["v0.1.0-rc.8", "v0.1.0"],
+    ["v0.1.0-rc.12", "v0.1.0"],
+    ["v0.1.0", "v0.1.1"],
+    ["v0.2.3", "v0.2.4"],
+  ])("targets the release after %s as %s", (tag, target) => {
+    expect(v1ReleaseTarget(tag)).toBe(target);
+  });
+  it.each(["v0.0.150", "v1.0.0", "v0.1.0-rc1", "v0.1.0-msi-validation.1", "v0.01.0", "v0.1.0+b"])(
+    "rejects %s as a v1 range start",
+    (tag) => {
+      expect(() => v1ReleaseTarget(tag)).toThrow("cannot produce a release target");
+    },
+  );
+  it.each([
+    ["docs/get-started/install.md", true],
+    ["fern/pages.json", true],
+    ["docs/reference/configuration.md", false],
+    ["fern/docs.yml", false],
+    ["fern/product.yml", false],
+    ["internal-docs/contributing/documentation.md", false],
+    ["docs/../crates/lib.rs", false],
+  ])("allows v1 writer changes to %s: %s", (file, allowed) => {
+    expect(v1AllowedDocumentationPath(file)).toBe(allowed);
+  });
+  it.each([
+    "docs/../crates/lib.rs",
+    "docs/.git/config",
+    "docs/a//b.md",
+    "docs/node_modules/x.md",
+    "docs/space name.md",
+    "docs/guide/",
+  ])("rejects the unsafe path %s for both writers", (file) => {
+    expect([allowedDocumentationPath(file), v1AllowedDocumentationPath(file)]).toEqual([
+      false,
+      false,
+    ]);
+  });
+  it("keeps v0 and v1 managed branches apart", () => {
+    const v0Branch = `${TARGETS.v0.headPrefix}${"a".repeat(12)}`;
+    const v1Branch = `${TARGETS.v1.headPrefix}${"a".repeat(12)}`;
+    expect(TARGETS.v0.headPattern.test(v0Branch)).toBe(true);
+    expect(TARGETS.v0.headPattern.test(v1Branch)).toBe(false);
+    expect(TARGETS.v1.headPattern.test(v1Branch)).toBe(true);
+    expect(TARGETS.v1.headPattern.test(v0Branch)).toBe(false);
+  });
+
+  it("authors from the v1 commit and v1 writing rules", () => {
+    const { headSha, input } = v1Runner("author");
+    const { state, tools } = runnerTools(input);
+    executePostMergeDocs(input.env, tools);
+    expect(fs.readFileSync(path.join(input.root, "artifact/docs.patch"), "utf8")).toContain(
+      "+authored",
+    );
+    expect(git(path.join(input.root, "work/repo"), ["rev-parse", "HEAD"])).toBe(headSha);
+    const task = fs.readFileSync(path.join(input.root, "config/task.txt"), "utf8");
+    expect(task).toContain("internal-docs/contributing/documentation.md");
+    expect(task).toContain("Update only files under docs/ or fern/pages.json.");
+    expect(task).not.toContain("docs/AGENTS.md");
+    expect(state.createArgs[state.createArgs.indexOf("--policy") + 1]).toBe(
+      path.join(process.cwd(), "tools/pr-merge-conflict-fixer/policy.yaml"),
+    );
+    expect(state.deleted).toBe(true);
+  });
+  it("rejects a v1 candidate that edits the generated configuration reference", () => {
+    const { input } = v1Runner("author");
+    const source = input.env.POST_MERGE_DOCS_SOURCE_CHECKOUT!;
+    fs.mkdirSync(path.join(source, "docs/reference"));
+    fs.writeFileSync(path.join(source, "docs/reference/configuration.md"), "generated\n");
+    git(source, ["add", "."]);
+    git(source, ["commit", "-m", "docs: generate reference"]);
+    input.env.POST_MERGE_DOCS_HEAD_SHA = git(source, ["rev-parse", "HEAD"]);
+    const { state, tools } = runnerTools(input);
+    state.author = (repository) =>
+      fs.writeFileSync(path.join(repository, "docs/reference/configuration.md"), "edited\n");
+    expect(() => executePostMergeDocs(input.env, tools)).toThrow(
+      "unsupported path: docs/reference/configuration.md",
+    );
+    expect(state.deleted).toBe(true);
+  });
+  it("records the v1 release target for the approved candidate", () => {
+    const { headSha, input } = v1Runner("review");
+    executePostMergeDocs(input.env, runnerTools(input).tools);
+    expect(
+      JSON.parse(fs.readFileSync(path.join(input.root, "artifact/review.json"), "utf8")),
+    ).toMatchObject({
+      mainSha: headSha,
+      rangeStartTag: v1RangeStartTag,
+      targetReleaseTag: v1TargetReleaseTag,
+    });
+  });
+
+  it("creates a verified draft PR into v1", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    await publishDocumentation({
+      artifactDirectory: v1Artifact(value),
+      expectedMainSha: value.mainSha,
+      expectedRepository: repository,
+      request: api.request,
+      sourceRepository: value.source,
+      target: TARGETS.v1,
+    });
+    expect(api.commitBodies[0]).toMatchObject({
+      message: `docs: catch up after v1\n\n${signOff}`,
+      parents: [value.mainSha],
+      tree: value.finalTree,
+    });
+    expect(api.branchRef?.ref).toBe(
+      `refs/heads/automation/post-merge-docs-v1-${value.mainSha.slice(0, 12)}`,
+    );
+    const pull = api.openPulls[0]!;
+    expect(pull.base.ref).toBe("v1");
+    expect(pull.title).toBe("docs(v1): prepare v0.1.0 documentation");
+    expect(pull.body).toContain("through the reviewed `v1` commit");
+    expect(pull.body).toContain(
+      "https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#v1-post-merge-documentation-catch-up",
+    );
+    expect(requestCount(api, "POST", "/pulls")).toBe(1);
+    expectDraftNotice(api);
+  });
+  function publishV1(value: Fixture, api: FakeGitHub, approved = v1Artifact(value)) {
+    return publishDocumentation({
+      artifactDirectory: approved,
+      expectedMainSha: value.mainSha,
+      expectedRepository: repository,
+      request: api.request,
+      sourceRepository: value.source,
+      target: TARGETS.v1,
+    });
+  }
+  function v1Artifact(value: Fixture, rangeStart = v1RangeStartTag, previousSha = ""): string {
+    const directory = temporary("docs-v1-artifact");
+    fs.writeFileSync(path.join(directory, "docs.patch"), value.patch);
+    fs.writeFileSync(
+      path.join(directory, "review.json"),
+      JSON.stringify({
+        mainSha: value.mainSha,
+        outcome: "approved",
+        patchSha256: createHash("sha256").update(value.patch).digest("hex"),
+        previousSha,
+        rangeStartTag: rangeStart,
+        repository,
+        targetReleaseTag: v1ReleaseTarget(rangeStart),
+        version: 3,
+      }),
+    );
+    return directory;
+  }
+  // An open v1 draft whose untouched workflow metadata records the rc.7 range.
+  function v1DraftFromEarlierCandidate(value: Fixture) {
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.activeBody = pullBody(repository, "v0.1.0-rc.7", "v0.1.0", TARGETS.v1);
+    api.activeTitle = TARGETS.v1.pullTitle("v0.1.0");
+    api.installActive();
+    return api;
+  }
+  it("publishes after a later v1 push that contains the reviewed commit", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.liveSha = "f".repeat(40);
+    api.compareStatus = "ahead";
+    await expect(publishV1(value, api)).resolves.toBeUndefined();
+    expect(api.openPulls[0]?.base.ref).toBe("v1");
+    expectDraftNotice(api);
+  });
+  it("refreshes untouched draft metadata after a new release candidate tag", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).resolves.toBeUndefined();
+    expect(api.branchRef?.object.sha).toBe(api.commitSha);
+    expect(api.openPulls[0]?.body).toBe(
+      pullBody(repository, v1RangeStartTag, v1TargetReleaseTag, TARGETS.v1),
+    );
+    expect(requestCount(api, "PATCH")).toBe(1);
+    expectDraftNotice(api);
+  });
+  it("records the reviewed v1 commit when a range refresh adds no documentation", async () => {
+    const value = emptyFixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    await publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha));
+    expect(api.commitBodies[0]).toMatchObject({ parents: [api.existingSha, value.mainSha] });
+    expect(api.openPulls[0]?.body).toContain("after `v0.1.0-rc.8`");
+    expect(requestCount(api, "PATCH")).toBe(1);
+  });
+  it("leaves the metadata unchanged when a person marks the draft ready during publication", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    api.afterWrite = () => {
+      api.openPulls[0]!.draft = false;
+    };
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).rejects.toThrow("managed documentation PR changed during publication");
+    expect(api.openPulls[0]?.body).toContain("after `v0.1.0-rc.7`");
+    expect(requestCount(api, "PATCH")).toBe(0);
+  });
+  it("stops without writes when a person edited the v1 draft metadata", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    api.openPulls[0]!.body += "\nMaintainer note.";
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).rejects.toThrow("title or body no longer matches");
+    expect(writeCount(api) + requestCount(api, "PATCH")).toBe(0);
+  });
+  it("leaves the metadata unchanged when a person moves the draft branch during publication", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    api.afterWrite = () => {
+      api.branchRef = { object: { sha: "9".repeat(40) } };
+    };
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).rejects.toThrow("managed documentation PR changed during publication");
+    expect(requestCount(api, "PATCH")).toBe(0);
+  });
+  it("does not reopen a draft that a maintainer closed without deleting its branch", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.installOrphan();
+    api.closedPulls = [{ number: 7 }];
+    await expect(publishV1(value, api)).rejects.toThrow("belongs to a closed PR");
+    expect(writeCount(api)).toBe(0);
+  });
+  it("records a newer reviewed v1 commit when the documentation tree is unchanged", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.activeBody = pullBody(repository, v1RangeStartTag, v1TargetReleaseTag, TARGETS.v1);
+    api.activeTitle = TARGETS.v1.pullTitle(v1TargetReleaseTag);
+    api.installActive(value.finalTree);
+    await publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha));
+    expect(api.commitBodies[0]).toMatchObject({
+      parents: [api.existingSha, value.mainSha],
+      tree: value.finalTree,
+    });
+    expect(api.branchRef?.object.sha).toBe(api.commitSha);
+    expect(requestCount(api, "PATCH")).toBe(0);
+  });
+  it("stops without writes when the draft already covers a newer v1 commit", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    api.coverageStatus = "behind";
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).rejects.toThrow(`already covers v1 commit ${api.initialParent}`);
+    expect(writeCount(api) + requestCount(api, "PATCH")).toBe(0);
+  });
+  it("stops when v1 no longer contains the reviewed commit", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.liveSha = "f".repeat(40);
+    await expect(
+      publishDocumentation({
+        artifactDirectory: v1Artifact(value),
+        expectedMainSha: value.mainSha,
+        expectedRepository: repository,
+        request: api.request,
+        sourceRepository: value.source,
+        target: TARGETS.v1,
+      }),
+    ).rejects.toThrow("v1 changed after documentation review");
+    expect(writeCount(api)).toBe(0);
+  });
+  it("rejects a v1 approval that uses the v0 release rule", async () => {
+    const value = fixture();
+    const approved = v1Artifact(value);
+    const reviewPath = path.join(approved, "review.json");
+    const review = JSON.parse(fs.readFileSync(reviewPath, "utf8"));
+    fs.writeFileSync(reviewPath, JSON.stringify({ ...review, targetReleaseTag: "v0.1.1" }));
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    await expect(
+      publishDocumentation({
+        artifactDirectory: approved,
+        expectedMainSha: value.mainSha,
+        expectedRepository: repository,
+        request: api.request,
+        sourceRepository: value.source,
+        target: TARGETS.v1,
+      }),
+    ).rejects.toThrow("release target for this v1 commit");
+  });
+});

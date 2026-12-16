@@ -24,8 +24,8 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/e2e/support/hermes-workflow-boundary.test.ts",
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
-  "test/e2e/support/jetson-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
+  "test/e2e/support/brev-public-fixture-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
   "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
@@ -74,7 +74,7 @@ const OPAQUE_INPUTS = [
   "nemoclaw/src/shared/openshell-policy-boundary.cts",
   "nemoclaw/tsconfig.shared.json",
   "scripts/setup-jetson.sh",
-  "tools/e2e/contracts/v1/jetson-dispatch.json",
+  "tools/e2e/contracts/v3/dgx-station-dispatch.json",
   ".github/workflows/base-image.yaml",
   ".github/workflows/base-image-platform.yaml",
   "test/e2e/live/managed-image-activation-e2e-helpers.ts",
@@ -95,6 +95,7 @@ const OPAQUE_INPUTS = [
   ".github/workflows/post-merge-docs.yaml",
   "tools/post-merge-docs/review-policy.yaml",
   "tools/post-merge-docs/artifact.mts",
+  "test/helpers/post-merge-docs-fixtures.ts",
   ".github/workflows/pr-review-advisor.yaml",
   "tools/pr-review-advisor/openshell-policy.yaml",
   ".github/workflows/hosted-runner-recovery.yaml",
@@ -117,6 +118,32 @@ function triggeredBy(relativePath: string): string[] {
 }
 
 describe("Vitest opaque-input watch triggers", () => {
+  it.each([
+    ".github/workflows/public-fixture-key-canary.yaml",
+    ".github/workflows/e2e-public-fixture-canary.yaml",
+    "tools/e2e/public-fixture-key-canary.py",
+  ])("selects synthetic key-handoff contracts for %s", (input) => {
+    expect(triggeredBy(input)).toEqual([
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+      "test/e2e/support/brev-public-fixture-handoff.test.ts",
+      "test/e2e/support/public-fixture-key-canary.test.ts",
+    ]);
+  });
+
+  it("selects copied-PR branch-identity regressions when its workflow changes", () => {
+    expect(triggeredBy(".github/workflows/pr-self-hosted.yaml")).toContain(
+      "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+    );
+  });
+  it.each([
+    ".github/workflows/candidate-upgrade-admission.yaml",
+    ".github/workflows/candidate-review-signal.yaml",
+  ])("selects admission status regressions when %s changes", (input) => {
+    expect(triggeredBy(input)).toContain(
+      "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+    );
+  });
+
   it("selects the security review procedure test when its skill changes", () => {
     expect(triggeredBy(".agents/skills/nemoclaw-maintainer-security-code-review/SKILL.md")).toEqual(
       ["test/security/security-review-paths.test.ts"],
@@ -139,23 +166,33 @@ describe("Vitest opaque-input watch triggers", () => {
   });
 
   it.each(["test/helpers/onboard-fixture-contract.json", "test/helpers/onboard-script-mocks.cjs"])(
-    "maps %s to every sandbox identity consumer (#10463)",
+    "maps %s to opaque onboarding fixture consumers (#10463)",
     (fixturePath) => {
       expect(triggeredBy(fixturePath)).toEqual([
+        "test/agents/hermes/hermes-config-transaction-wiring.test.ts",
+        "test/credentials/rebuild-credential-hydration.test.ts",
+        "test/credentials/rebuild-credential-preflight.test.ts",
         "test/helpers/onboard-created-sandbox-fixture.test.ts",
         "test/onboarding/onboard-custom-dockerfile.test.ts",
         "test/onboarding/onboard-extra-provider-reconciliation.test.ts",
+        "test/onboarding/onboard-failed-backup-route.test.ts",
         "test/onboarding/onboard-fresh-create-identity.test.ts",
+        "test/onboarding/onboard-fsm-live-slices.test.ts",
+        "test/onboarding/onboard-inference-smoke.test.ts",
         "test/onboarding/onboard-installer-restore-intent.test.ts",
         "test/onboarding/onboard-messaging.test.ts",
+        "test/onboarding/onboard-pi-native-lifecycle.test.ts",
         "test/onboarding/onboard-prepared-build-context.test.ts",
+        "test/onboarding/onboard-prepared-gateway-handoff.test.ts",
         "test/onboarding/onboard-reservation-recreate.test.ts",
         "test/onboarding/onboard-sandbox-build.test.ts",
         "test/onboarding/onboard-sandbox-recreation.test.ts",
         "test/onboarding/onboard-script-mocks-contract.test.ts",
         "test/onboarding/onboard-terminal-dashboard.test.ts",
         "test/onboarding/onboard.test.ts",
+        "test/runtime/gateway/gateway-state-reconcile-2276.test.ts",
         "test/security/shellquote-sandbox.test.ts",
+        "test/security/strict-tool-call-probe.test.ts",
         "test/repository/source-require-loader.test.ts",
       ]);
     },
@@ -314,11 +351,12 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/e2e/support/hosted-inference.test.ts",
     ]);
     expect(triggeredBy("scripts/setup-jetson.sh")).toEqual(["test/install/setup-jetson.test.ts"]);
+    expect(triggeredBy("tools/e2e/contracts/v3/dgx-station-dispatch.json")).toEqual([
+      "test/e2e/support/dispatch-client.test.ts",
+      "test/e2e/support/dgx-station-dispatch.test.ts",
+    ]);
     expect(triggeredBy("scripts/backup-workspace.sh")).toEqual([
       "test/scripts/backup-workspace.test.ts",
-    ]);
-    expect(triggeredBy("tools/e2e/contracts/v1/jetson-dispatch.json")).toEqual([
-      "test/e2e/support/jetson-dispatch-client.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/base-image.yaml")).toEqual([
       "test/inference/managed/managed-base-image-contract.test.ts",
@@ -332,6 +370,7 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/e2e/support/managed-podman-docker-guard.test.ts",
       "test/inference/managed/managed-image-mcp-bridge-publication.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
     ]);
     expect(triggeredBy("test/e2e/live/managed-image-activation-e2e-helpers.ts")).toEqual([
@@ -365,6 +404,10 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/inference/managed/managed-image-publication-workflow.test.ts",
       "test/agents/deepagents/dcode-base-image-workflow.test.ts",
     ]);
+    expect(triggeredBy("scripts/checks/inspect-published-manifest-raw.sh")).toEqual([
+      "test/platform/images/inspect-published-manifest-raw.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
+    ]);
     expect(triggeredBy("scripts/checks/pull-public-exact-digest.sh")).toEqual([
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",
@@ -380,9 +423,21 @@ describe("Vitest opaque-input watch triggers", () => {
     expect(triggeredBy(".github/workflows/e2e.yaml")).toEqual([
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
+    ]);
+    expect(triggeredBy("tools/e2e/public-fixture-consumer-workflow.mts")).toEqual([
+      ...E2E_WORKFLOW_CONTRACTS,
+      "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
+    ]);
+    expect(triggeredBy(".github/workflows/e2e-public-fixture-consumer.yaml")).toEqual([
+      ...E2E_WORKFLOW_CONTRACTS,
+      "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/e2e-standard-profile.yaml")).toEqual([
       "test/e2e/support/standard-profile-workflow-boundary.test.ts",
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
       "test/e2e/support/openshell-sdk-install.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/portable-profile-e2e.yaml")).toEqual([
@@ -405,12 +460,15 @@ describe("Vitest opaque-input watch triggers", () => {
     ]);
     expect(triggeredBy(".github/workflows/post-merge-docs.yaml")).toEqual([
       "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
     ]);
     expect(triggeredBy("tools/post-merge-docs/review-policy.yaml")).toEqual([
       "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
     ]);
     expect(triggeredBy("tools/post-merge-docs/artifact.mts")).toEqual([
       "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/pr-review-advisor.yaml")).toEqual([
       "test/e2e/support/pr-review-advisor-workflow-boundary.test.ts",

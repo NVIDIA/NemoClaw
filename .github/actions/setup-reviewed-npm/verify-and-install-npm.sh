@@ -101,6 +101,12 @@ if [ "$archive_version" != "$version" ]; then
   exit 1
 fi
 
+# Guarded Linux callers need this validator before global npm changes.
+runner_platform="$(node -p 'process.platform')"
+if [ "$runner_platform" = "linux" ]; then
+  /usr/bin/python3 -I "$script_dir/../../../scripts/lib/validate-managed-archive.py" "$archive" package
+fi
+
 npm install --global "$archive" \
   --userconfig /dev/null \
   --ignore-scripts --no-audit --no-fund --offline
@@ -109,4 +115,9 @@ installed_version="$(npm --version)"
 if [ "$installed_version" != "$version" ]; then
   echo "ERROR: installed npm@$installed_version does not match reviewed npm@$version." >&2
   exit 1
+fi
+
+if [ "$runner_platform" = "linux" ]; then
+  node "$script_dir/../../../scripts/patch-bundled-npm-tar.mts" \
+    --npm-root "$(npm root --global)/npm" --managed
 fi

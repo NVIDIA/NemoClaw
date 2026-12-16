@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import YAML from "yaml";
 
 const mocks = vi.hoisted(() => ({
   abortOpenClawPostRestoreDoctor: vi.fn(),
@@ -36,6 +37,8 @@ vi.mock("./runtime/openclaw-lifecycle", () => ({
   retireOpenClawPostRestoreDoctorForDelete: mocks.retireOpenClawPostRestoreDoctorForDelete,
 }));
 
+import { loadPresetForAgent, resolveAgentBaselinePolicy } from "../../policy";
+import { parseNetworkPolicies } from "../../policy/preset-parsing";
 import {
   type RebuildBackupPhaseInput,
   releaseRebuildSourceOpenClawWindow,
@@ -44,6 +47,19 @@ import {
 } from "./rebuild-backup-phase";
 
 const temporaryDirectories: string[] = [];
+
+/** An older release's policy: npm appended beside the inspected baseline npm route. */
+function conflictingPolicy(): string {
+  const document = YAML.parse(resolveAgentBaselinePolicy("openclaw")!.content) as Record<
+    string,
+    unknown
+  >;
+  document.network_policies = {
+    ...(document.network_policies as Record<string, unknown>),
+    ...parseNetworkPolicies(loadPresetForAgent("npm", { agent: "openclaw" }))!,
+  };
+  return YAML.stringify(document);
+}
 
 beforeEach(() => {
   mocks.abortOpenClawPostRestoreDoctor.mockReset().mockResolvedValue({ ok: true });
@@ -346,5 +362,15 @@ describe("rebuild policy handoff", () => {
       gatewayPort: 8080,
       backupManifest: preparedRecoveryManifest,
     });
+  });
+
+  it("stops before deletion when the captured policy conflicts under current OpenShell (#14323)", async () => {
+    mocks.captureRecordedSandboxBasePolicy.mockReturnValue(conflictingPolicy());
+    const backup = vi.fn(async () => null);
+
+    await expect(runRebuildBackupPhase(input(), backup)).rejects.toThrow(
+      /was not upgraded.*Remove the presets npm.*No sandbox resources were removed/u,
+    );
+    expect(backup).not.toHaveBeenCalled();
   });
 });

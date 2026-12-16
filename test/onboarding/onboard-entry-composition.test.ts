@@ -909,14 +909,14 @@ describe("onboarding entry composition boundary", () => {
         return { status: 128, stdout: "", error: "spawn git ENOENT" };
       }, ""),
     ).toThrow(
-      "could not run git to resolve the composition merge base against origin/main (spawn git ENOENT)",
+      "could not run git to resolve the composition merge base against origin/v0 (spawn git ENOENT)",
     );
-    expect(calls).toEqual([["merge-base", "HEAD", "origin/main"]]);
+    expect(calls).toEqual([["merge-base", "HEAD", "origin/v0"]]);
   });
 
   it("fails closed when the composition merge-base history is unavailable", () => {
     expect(() => resolveCompositionMergeBase(() => ({ status: 128, stdout: "" }), "")).toThrow(
-      "could not resolve the composition merge base against origin/main; fetch the base ref with sufficient history",
+      "could not resolve the composition merge base against origin/v0; fetch the base ref with sufficient history",
     );
   });
 
@@ -966,7 +966,7 @@ describe("onboarding entry composition boundary", () => {
       `could not run git to read ${relativePath} from composition merge base ${revision} (spawnSync git ETIMEDOUT)`,
     );
     expect(calls).toEqual([
-      ["merge-base", "HEAD", "origin/main"],
+      ["merge-base", "HEAD", "origin/v0"],
       ["show", "base-revision:ci/onboard-entry-composition-budget.json"],
     ]);
   });

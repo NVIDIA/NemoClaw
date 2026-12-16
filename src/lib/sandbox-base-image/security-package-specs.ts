@@ -8,8 +8,8 @@ const PINNED_HERMES_BASE_PYTHON_HTMLPARSER_FIX_PACKAGE =
 
 export const SANDBOX_BASE_SECURITY_PACKAGE_INVENTORY = [
   "zlib1g=1:1.3.dfsg+really1.3.1-1+b1+nemoclaw1",
-  "libc6=2.41-12+deb13u5",
-  "libc-bin=2.41-12+deb13u5",
+  "libc6=2.41-12+deb13u6",
+  "libc-bin=2.41-12+deb13u6",
   "bsdutils=1:2.41.5-0+deb13u1",
   "login=1:4.16.0-2+really2.41.5-0+deb13u1",
   "mount=2.41.5-0+deb13u1",
@@ -29,7 +29,7 @@ export const SANDBOX_BASE_SECURITY_PACKAGE_INVENTORY = [
   "vim-common=2:9.2.0858-1",
   "vim-tiny=2:9.2.0858-1",
   "libssh2-1t64=1.11.1-1+deb13u2+nemoclaw2",
-  "libssl3t64=3.5.7-1~deb13u3",
+  "libssl3t64=3.5.10-1~deb13u1",
   CURRENT_PYTHON_HTMLPARSER_FIX_PACKAGE,
   "perl-base=5.44.0-1nemoclaw1",
   "perl=5.44.0-1nemoclaw1",

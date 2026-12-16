@@ -10,12 +10,12 @@ import { dgxStationDispatchRequestFromEnvironment } from "../../../tools/e2e/dgx
 import {
   createGitHubOidcTokenProvider,
   dispatcherBaseUrl,
-  pollJetsonDispatch,
+  pollDispatch,
   dispatcherRequest,
   runDispatchClient,
   printableDispatchError,
-  submitJetsonDispatch,
-} from "../../../tools/e2e/jetson-dispatch-client.mts";
+  submitDispatch,
+} from "../../../tools/e2e/dispatch-client.mts";
 import {
   DGX_STATION_DISPATCH_AUDIENCE,
   dispatchJobId,
@@ -23,10 +23,7 @@ import {
   parseDispatchArtifact,
   parseDispatchStatus,
   parseDispatchStatusResponse,
-  parseJetsonDispatchArtifact,
-  parseJetsonDispatchRequest,
-  parseJetsonDispatchStatus,
-} from "../../../tools/e2e/jetson-dispatch-contract.mts";
+} from "../../../tools/e2e/dispatch-contract.mts";
 
 const vectorBytes = fs.readFileSync(
   path.join(process.cwd(), "tools/e2e/contracts/v3/dgx-station-dispatch.json"),
@@ -64,12 +61,6 @@ describe("Station dispatch contract and controller", () => {
     },
   );
 
-  it("keeps Station evidence outside the Jetson-only parsers", () => {
-    expect(() => parseJetsonDispatchRequest(vectors.request)).toThrow();
-    expect(() => parseJetsonDispatchStatus(vectors.completedStatus)).toThrow();
-    expect(() => parseJetsonDispatchArtifact(vectors.artifact, queued.jobId)).toThrow();
-  });
-
   it("binds candidate and managed-image revisions independently into the job identity", () => {
     expect(dispatchJobId(request)).toBe(queued.jobId);
     expect(dispatchJobId({ ...request, candidateSha: "c".repeat(40) })).not.toBe(queued.jobId);
@@ -78,22 +69,16 @@ describe("Station dispatch contract and controller", () => {
     );
   });
 
-  it("constructs Station requests without reading the Jetson candidate settings", () => {
+  it("constructs Station requests from Station candidate settings", () => {
     expect(
       dgxStationDispatchRequestFromEnvironment({
         DGX_STATION_DISPATCH_CANDIDATE_SHA: request.candidateSha,
         DGX_STATION_DISPATCH_MANAGED_IMAGE_REVISION: request.managedImageRevision,
-        JETSON_DISPATCH_CANDIDATE_SHA: "c".repeat(40),
-        JETSON_DISPATCH_MANAGED_IMAGE_REVISION: "d".repeat(40),
         GITHUB_RUN_ID: request.workflowRunId,
         GITHUB_RUN_ATTEMPT: String(request.workflowRunAttempt),
       }),
     ).toEqual(request);
-    expect(() =>
-      dgxStationDispatchRequestFromEnvironment({
-        JETSON_DISPATCH_CANDIDATE_SHA: request.candidateSha,
-      }),
-    ).toThrow();
+    expect(() => dgxStationDispatchRequestFromEnvironment({})).toThrow();
     expect(() => dispatcherBaseUrl(undefined, "DGX_STATION_DISPATCH_URL")).toThrow(
       "DGX_STATION_DISPATCH_URL is required",
     );
@@ -130,7 +115,7 @@ describe("Station dispatch contract and controller", () => {
       })
       .mockResolvedValueOnce({ job: queued });
     await expect(
-      submitJetsonDispatch({
+      submitDispatch({
         baseUrl: new URL("https://example.test"),
         dispatchRequest: request,
         receiptFile,
@@ -144,7 +129,7 @@ describe("Station dispatch contract and controller", () => {
     const receiptFile = path.join(artifactDirectory(), "station.json");
     const transport = vi.fn(async () => ({ job: queued }));
     await expect(
-      pollJetsonDispatch({
+      pollDispatch({
         baseUrl: new URL("https://example.test"),
         initialStatus: queued,
         deadlineMs: 1,

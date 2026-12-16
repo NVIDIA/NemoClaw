@@ -10,7 +10,6 @@ import { githubApi } from "../advisors/github.mts";
 
 const TRUSTED_REPOSITORY = "NVIDIA/NemoClaw";
 const WORKFLOW_PATH = ".github/workflows/e2e.yaml";
-const DISPLAY_TITLE = "E2E main";
 const SHA_PATTERN = /^[a-f0-9]{40}$/u;
 const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u;
 // Broad failed-job reruns are not retry evidence: they can replay deterministic
@@ -35,8 +34,8 @@ type SourceRun = {
   conclusion: string;
   event: "push";
   path: typeof WORKFLOW_PATH;
-  displayTitle: typeof DISPLAY_TITLE;
-  headBranch: "main";
+  displayTitle: string;
+  headBranch: "main" | "v0";
   headSha: string;
   repository: typeof TRUSTED_REPOSITORY;
   headRepository: typeof TRUSTED_REPOSITORY;
@@ -88,8 +87,8 @@ function validateSourceRun(value: unknown): SourceRun {
     typeof run.conclusion !== "string" ||
     run.event !== "push" ||
     run.path !== WORKFLOW_PATH ||
-    run.display_title !== DISPLAY_TITLE ||
-    run.head_branch !== "main" ||
+    (run.head_branch !== "main" && run.head_branch !== "v0") ||
+    run.display_title !== `E2E ${run.head_branch}` ||
     typeof run.head_sha !== "string" ||
     !SHA_PATTERN.test(run.head_sha) ||
     repository.full_name !== TRUSTED_REPOSITORY ||
@@ -111,8 +110,8 @@ function validateSourceRun(value: unknown): SourceRun {
     conclusion: run.conclusion,
     event: "push",
     path: WORKFLOW_PATH,
-    displayTitle: DISPLAY_TITLE,
-    headBranch: "main",
+    displayTitle: run.display_title as string,
+    headBranch: run.head_branch,
     headSha: run.head_sha,
     repository: TRUSTED_REPOSITORY,
     headRepository: TRUSTED_REPOSITORY,
@@ -131,8 +130,8 @@ function validateLatestRun(value: unknown, source: SourceRun): boolean {
         run.workflow_id === source.workflowId &&
         run.event === "push" &&
         run.path === WORKFLOW_PATH &&
-        run.display_title === DISPLAY_TITLE &&
-        run.head_branch === "main" &&
+        run.display_title === source.displayTitle &&
+        run.head_branch === source.headBranch &&
         record(run.repository).full_name === TRUSTED_REPOSITORY &&
         record(run.head_repository).full_name === TRUSTED_REPOSITORY,
     );
@@ -260,7 +259,7 @@ export async function evaluateMainRunRetry(options: {
       }));
   const runPath = `repos/${options.repository}/actions/runs/${options.sourceRunId}`;
   const source = validateSourceRun(await request(runPath));
-  const latestPath = `repos/${options.repository}/actions/workflows/${source.workflowId}/runs?branch=main&event=push&per_page=20`;
+  const latestPath = `repos/${options.repository}/actions/workflows/${source.workflowId}/runs?branch=${source.headBranch}&event=push&per_page=20`;
   const isLatest = validateLatestRun(await request(latestPath), source);
   const attempts: AttemptEvidence[] = [];
   if (source.conclusion === "success" || source.conclusion === "failure") {
@@ -275,7 +274,7 @@ export async function evaluateMainRunRetry(options: {
   }
   const decision = isLatest
     ? decideMainRunRetry(source)
-    : { action: "ignored" as const, reason: "a newer E2E main push exists" };
+    : { action: "ignored" as const, reason: `a newer E2E ${source.headBranch} push exists` };
   return {
     schemaVersion: 1,
     sourceRunId: source.id,

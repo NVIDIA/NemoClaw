@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { dockerCapture } from "../adapters/docker";
+import { captureBaseImageProbe } from "./probe";
 
 import {
   OPENCLAW_SANDBOX_BASE_SECURITY_PACKAGE_INVENTORY,
@@ -24,7 +24,9 @@ function sandboxBaseImageHasPackageInventory(
   imageRef: string,
   packageInventory: readonly string[],
 ): boolean {
-  const output = dockerCapture(
+  const output = captureBaseImageProbe(
+    "security-inventory",
+    imageRef,
     [
       "run",
       "--rm",
@@ -41,7 +43,7 @@ function sandboxBaseImageHasPackageInventory(
       "-c",
       securityInventoryProbe(packageInventory),
     ],
-    { ignoreError: true, timeout: 20_000 },
+    SECURITY_INVENTORY_PROBE_OK,
   );
   return output.trim() === SECURITY_INVENTORY_PROBE_OK;
 }

@@ -1974,45 +1974,93 @@ print_dashboard_urls() {
 }
 
 start_persistent_gateway_log_mirror() {
-  local log_dir="/sandbox/.openclaw/logs"
-  local log_file="${log_dir}/gateway-persistent.log"
+  # Pin all directory components and the append descriptor before changing metadata.
+  # The reader runs without root privileges, including when /tmp/gateway.log rotates.
+  local ready_dir mirror_ready=0 attempt
+  ready_dir="$(mktemp -d /tmp/nemoclaw-log-mirror.XXXXXX)" || return 1
+  python3 -I - "$ready_dir/ready" <<'PYLOGMIRROR' &
+import os
+import pwd
+import stat
+import sys
 
-  if [ -L "$log_dir" ]; then
-    echo "[SECURITY] refusing symlinked persistent log directory: $log_dir" >&2
-    return 1
-  fi
-
-  if [ "$(id -u)" -eq 0 ]; then
-    install -d -o root -g root -m 755 "$log_dir" 2>/dev/null || return 1
-  else
-    mkdir -p "$log_dir" 2>/dev/null || return 1
-    chmod 755 "$log_dir" 2>/dev/null || true
-  fi
-
-  if [ -L "$log_file" ] || { [ -e "$log_file" ] && [ ! -f "$log_file" ]; }; then
-    echo "[SECURITY] refusing unsafe persistent log path: $log_file" >&2
-    return 1
-  fi
-
-  if [ "$(id -u)" -eq 0 ]; then
-    if [ ! -e "$log_file" ]; then
-      install -o root -g root -m 644 /dev/null "$log_file" 2>/dev/null || return 1
-    else
-      chown root:root "$log_file" 2>/dev/null || return 1
-      chmod 644 "$log_file" 2>/dev/null || return 1
-    fi
-  else
-    touch "$log_file" 2>/dev/null || return 1
-    chmod 644 "$log_file" 2>/dev/null || true
-  fi
-
-  if [ -L "$log_file" ] || [ ! -f "$log_file" ]; then
-    echo "[SECURITY] refusing unsafe persistent log path after create: $log_file" >&2
-    return 1
-  fi
-
-  { tail -n +1 -F /tmp/gateway.log 2>/dev/null >>"$log_file"; } &
+ready = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+traversal_flags = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+parent = os.open('/', traversal_flags)
+try:
+    for name in ('sandbox', '.openclaw', 'logs'):
+        if name == 'logs':
+            try:
+                os.mkdir(name, 0o755, dir_fd=parent)
+            except FileExistsError:
+                pass
+        try:
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW if name == 'logs' else traversal_flags
+            child = os.open(name, flags, dir_fd=parent)
+        except OSError:
+            sys.exit('refusing unsafe persistent log directory')
+        os.close(parent)
+        parent = child
+    if os.geteuid() == 0:
+        os.fchown(parent, 0, 0)
+        os.fchmod(parent, 0o755)
+    try:
+        pinned = os.open('gateway-persistent.log', getattr(os, 'O_PATH', os.O_RDWR | os.O_APPEND) |
+                         os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    except FileNotFoundError:
+        pinned = os.open('gateway-persistent.log', os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL |
+                         os.O_NOFOLLOW, 0o644, dir_fd=parent)
+    try:
+        info = os.fstat(pinned)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError('persistent log must be a single-link regular file')
+        # /proc resolves this pinned inode, never the sandbox-controlled name.
+        # O_PATH lets root normalize a retained private log without DAC override.
+        if hasattr(os, 'O_PATH'):
+            pinned_path = '/proc/self/fd/' + str(pinned)
+            if os.geteuid() == 0:
+                os.chown(pinned_path, 0, 0)
+            os.chmod(pinned_path, 0o644)
+            fd = os.open(pinned_path, os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)
+        else:
+            if os.geteuid() == 0:
+                os.fchown(pinned, 0, 0)
+            os.fchmod(pinned, 0o644)
+            fd = os.dup(pinned)
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino, opened.st_nlink) != (info.st_dev, info.st_ino, 1):
+            os.close(fd)
+            raise ValueError('persistent log identity changed')
+    finally:
+        os.close(pinned)
+    os.dup2(fd, 1)
+    os.close(fd)
+finally:
+    os.close(parent)
+if os.geteuid() == 0:
+    account = pwd.getpwnam('sandbox')
+    os.setgroups([])
+    os.setgid(account.pw_gid)
+    os.setuid(account.pw_uid)
+os.write(ready, b'ready\n')
+os.close(ready)
+os.execv('/usr/bin/tail', ['tail', '-n', '+1', '-F', '/tmp/gateway.log'])
+PYLOGMIRROR
   GATEWAY_LOG_PERSIST_PID=$!
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    if [ -s "$ready_dir/ready" ]; then
+      mirror_ready=1
+      break
+    fi
+    if ! kill -0 "$GATEWAY_LOG_PERSIST_PID" 2>/dev/null; then break; fi
+    sleep 0.02
+  done
+  rm -rf "$ready_dir"
+  if [ "$mirror_ready" -ne 1 ]; then
+    kill "$GATEWAY_LOG_PERSIST_PID" 2>/dev/null || true
+    wait "$GATEWAY_LOG_PERSIST_PID" 2>/dev/null || true
+    return 1
+  fi
   if ! capture_openclaw_pid_start_identity \
     "$GATEWAY_LOG_PERSIST_PID" GATEWAY_LOG_PERSIST_PID_START_IDENTITY; then
     echo "[gateway] could not capture persistent-log process identity" >&2
@@ -3822,24 +3870,6 @@ GATEWAYTOKENENVEOF
 # Only migrate if (a) we are running as root (the agent cannot call
 # this path), (b) the data directory is NOT agent-writable (root-owned),
 # and (c) a migration-complete sentinel does not already exist.
-path_has_immutable_bit() {
-  local target="$1"
-  command -v lsattr >/dev/null 2>&1 || return 1
-  [ -e "$target" ] || [ -L "$target" ] || return 1
-  lsattr -d "$target" 2>/dev/null | awk '{print $1}' | grep -q 'i'
-}
-
-ensure_mutable_for_migration() {
-  local target="$1" label="$2"
-  if ! path_has_immutable_bit "$target"; then
-    return 0
-  fi
-  if command -v chattr >/dev/null 2>&1 && chattr -i "$target" 2>/dev/null; then
-    return 0
-  fi
-  echo "[SECURITY] ${label}: ${target} cannot be made writable; rebuild or recreate the sandbox" >&2
-  return 1
-}
 
 chown_tree_no_symlink_follow() {
   local owner="$1" target="$2"
@@ -3847,149 +3877,9 @@ chown_tree_no_symlink_follow() {
   find -P "$target" \( -type d -o -type f \) -exec chown "$owner" {} + 2>/dev/null || true
 }
 
-legacy_symlinks_exist() {
-  local config_dir="$1" data_dir="$2"
-  local data_real entry raw_target resolved_target
-  data_real="$(readlink -f "$data_dir" 2>/dev/null || echo "$data_dir")"
-  for entry in "$config_dir"/.[!.]* "$config_dir"/..?* "$config_dir"/*; do
-    [ -L "$entry" ] || continue
-    raw_target="$(readlink "$entry" 2>/dev/null || true)"
-    resolved_target="$(readlink -f "$entry" 2>/dev/null || true)"
-    case "$raw_target" in
-      "$data_real"/* | "$data_dir"/*) return 0 ;;
-    esac
-    case "$resolved_target" in
-      "$data_real"/* | "$data_dir"/*) return 0 ;;
-    esac
-  done
-  return 1
-}
-
-assert_no_legacy_layout() {
-  local config_dir="$1" data_dir="$2" label="$3"
-  local data_real entry raw_target resolved_target
-  if [ -e "$data_dir" ] || [ -L "$data_dir" ]; then
-    echo "[SECURITY] ${label}: legacy data dir still exists after migration: ${data_dir}" >&2
-    return 1
-  fi
-  data_real="$(readlink -f "$data_dir" 2>/dev/null || echo "$data_dir")"
-  for entry in "$config_dir"/.[!.]* "$config_dir"/..?* "$config_dir"/*; do
-    [ -L "$entry" ] || continue
-    raw_target="$(readlink "$entry" 2>/dev/null || true)"
-    resolved_target="$(readlink -f "$entry" 2>/dev/null || true)"
-    case "$raw_target" in
-      "$data_real"/* | "$data_dir"/*)
-        echo "[SECURITY] ${label}: legacy symlink remains after migration: ${entry} -> ${raw_target}" >&2
-        return 1
-        ;;
-    esac
-    case "$resolved_target" in
-      "$data_real"/* | "$data_dir"/*)
-        echo "[SECURITY] ${label}: legacy symlink remains after migration: ${entry} -> ${resolved_target}" >&2
-        return 1
-        ;;
-    esac
-  done
-}
-
 migrate_legacy_layout() {
-  local config_dir="$1" data_dir="$2" label="$3"
-  if [ -L "$config_dir" ]; then
-    echo "[SECURITY] ${label}: refusing migration because ${config_dir} is a symlink" >&2
-    return 1
-  fi
-  if [ -L "$data_dir" ]; then
-    echo "[SECURITY] ${label}: refusing migration because ${data_dir} is a symlink" >&2
-    return 1
-  fi
-
-  local sentinel="${config_dir}/.migration-complete"
-
-  # Guard 1: Already migrated — the sentinel proves a prior trusted run.
-  if [ -e "$sentinel" ] || [ -L "$sentinel" ]; then
-    local sentinel_uid sentinel_mode
-    sentinel_uid="$(stat -c '%u' "$sentinel" 2>/dev/null || stat -f '%u' "$sentinel" 2>/dev/null || echo "unknown")"
-    sentinel_mode="$(stat -c '%a' "$sentinel" 2>/dev/null || stat -f '%Lp' "$sentinel" 2>/dev/null || echo "unknown")"
-    if [ -f "$sentinel" ] && [ ! -L "$sentinel" ] && [ "$sentinel_uid" = "0" ] && [ "$sentinel_mode" != "unknown" ] && (((8#$sentinel_mode & 0222) == 0)); then
-      if [ ! -d "$data_dir" ] && ! legacy_symlinks_exist "$config_dir" "$data_dir"; then
-        echo "[migration] ${label}: already migrated (trusted sentinel exists), skipping" >&2
-        return 0
-      fi
-      echo "[migration] ${label}: trusted sentinel exists but legacy artifacts remain; repairing" >&2
-      ensure_mutable_for_migration "$sentinel" "$label" || return 1
-      rm -f "$sentinel" || return 1
-    else
-      echo "[SECURITY] ${label}: ignoring untrusted migration sentinel ${sentinel}" >&2
-      ensure_mutable_for_migration "$sentinel" "$label" || return 1
-      rm -f "$sentinel" || return 1
-    fi
-  fi
-
-  if [ ! -d "$data_dir" ]; then
-    assert_no_legacy_layout "$config_dir" "$data_dir" "$label"
-    return $?
-  fi
-
-  # Guard 2: Only root may run migration. The sandbox user cannot reach
-  # this code path (entrypoint runs as root or the non-root branch never
-  # calls migrate), but be explicit.
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "[SECURITY] ${label}: migration skipped — requires root" >&2
-    return 0
-  fi
-
-  # Guard 3: Reject agent-planted data directories. A legitimate legacy
-  # data dir was created by the image build (root-owned). If the data dir
-  # is owned by sandbox, the agent may have planted it to trigger migration.
-  local data_owner
-  data_owner="$(stat -c '%U' "$data_dir" 2>/dev/null || stat -f '%Su' "$data_dir" 2>/dev/null || echo "unknown")"
-  if [ "$data_owner" = "sandbox" ] && ! legacy_symlinks_exist "$config_dir" "$data_dir"; then
-    echo "[SECURITY] ${label}: sandbox-owned ${data_dir} has no legacy symlink bridge — refusing migration (possible agent-planted trigger)" >&2
-    return 1
-  fi
-
-  ensure_mutable_for_migration "$config_dir" "$label" || return 1
-  ensure_mutable_for_migration "$data_dir" "$label" || return 1
-
-  echo "[migration] Detected legacy ${label} layout (${data_dir} exists), migrating..." >&2
-  for entry in "$data_dir"/.[!.]* "$data_dir"/..?* "$data_dir"/*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    if [ -L "$entry" ]; then
-      echo "[SECURITY] ${label}: refusing migration because ${entry} is a symlink" >&2
-      return 1
-    fi
-    local name
-    name="$(basename "$entry")"
-    local target="${config_dir}/${name}"
-    if [ -L "$target" ]; then
-      ensure_mutable_for_migration "$target" "$label" || return 1
-      rm -f "$target"
-      cp -a "$entry" "$target"
-    elif [ -d "$target" ] && [ -d "$entry" ]; then
-      ensure_mutable_for_migration "$target" "$label" || return 1
-      cp -a "$entry"/. "$target"/
-    elif [ ! -e "$target" ]; then
-      cp -a "$entry" "$target"
-    fi
-  done
-
-  # Only chown state subdirectories, not the config files.
-  for entry in "$config_dir"/.[!.]* "$config_dir"/..?* "$config_dir"/*; do
-    [ -L "$entry" ] && continue
-    [ -d "$entry" ] || continue
-    chown_tree_no_symlink_follow sandbox:sandbox "$entry"
-  done
-
-  rm -rf "$data_dir"
-  assert_no_legacy_layout "$config_dir" "$data_dir" "$label" || return 1
-
-  # Write the migration sentinel (root-owned, read-only) so we never
-  # re-run migration on this sandbox.
-  printf 'migrated=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$sentinel"
-  chown root:root "$sentinel" 2>/dev/null || true
-  chmod 444 "$sentinel" 2>/dev/null || true
-
-  echo "[migration] Completed ${label} layout migration (${data_dir} removed)" >&2
+  # Keep both entrypoints on the same descriptor-based migration implementation.
+  python3 -I "$(dirname "$_SANDBOX_INIT")/migrate-legacy-layout.py" "$1" "$2"
 }
 
 # Seed default OpenClaw workspace template files when the workspace is
@@ -5700,7 +5590,7 @@ launch_openclaw_gateway
 # `docker logs` capture pick it up. Each line is prefixed with [gateway-log:]
 # so it can be filtered out post-hoc when not investigating.
 # Ref: NVIDIA/NemoClaw#2484 (TC-SBX-02 hang investigation)
-{ tail -n +1 -F /tmp/gateway.log 2>/dev/null | sed -u 's/^/[gateway-log:] /' >&2; } &
+{ "${STEP_DOWN_PREFIX_SANDBOX[@]}" tail -n +1 -F /tmp/gateway.log 2>/dev/null | sed -u 's/^/[gateway-log:] /' >&2; } &
 GATEWAY_LOG_TAIL_PID=$!
 capture_openclaw_pid_start_identity \
   "$GATEWAY_LOG_TAIL_PID" GATEWAY_LOG_TAIL_PID_START_IDENTITY || exit 1
