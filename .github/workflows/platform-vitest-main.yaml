@@ -236,7 +236,10 @@ jobs:
         if: ${{ steps.macos_docker.outputs.docker_ok == 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          NVIDIA_INFERENCE_API_KEY: ${{ secrets.NVIDIA_INFERENCE_API_KEY }}
+          NVIDIA_INFERENCE_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1"
+          NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
+          NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
           NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1"
           NEMOCLAW_NON_INTERACTIVE: "1"
           NEMOCLAW_RECREATE_SANDBOX: "1"
@@ -466,7 +469,10 @@ jobs:
         shell: powershell
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          NVIDIA_INFERENCE_API_KEY: ${{ secrets.NVIDIA_INFERENCE_API_KEY }}
+          NVIDIA_INFERENCE_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1"
+          NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
+          NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
           NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1"
           NEMOCLAW_NON_INTERACTIVE: "1"
           NEMOCLAW_RECREATE_SANDBOX: "1"
@@ -477,6 +483,9 @@ jobs:
           $dashboardArtifacts = ConvertTo-BashLiteral -Value "$env:WSL_CHECKOUT_DIR/e2e-artifacts/wsl-dashboard-bind"
           $exports = @(
             'export NVIDIA_INFERENCE_API_KEY=' + (ConvertTo-BashLiteral -Value ([string]$env:NVIDIA_INFERENCE_API_KEY))
+            'export NEMOCLAW_ENDPOINT_URL=' + (ConvertTo-BashLiteral -Value $env:NEMOCLAW_ENDPOINT_URL)
+            'export NEMOCLAW_MODEL=' + (ConvertTo-BashLiteral -Value $env:NEMOCLAW_MODEL)
+            'export NEMOCLAW_COMPAT_MODEL=' + (ConvertTo-BashLiteral -Value $env:NEMOCLAW_COMPAT_MODEL)
             'export GITHUB_TOKEN=' + (ConvertTo-BashLiteral -Value ([string]$env:GITHUB_TOKEN))
             'export NEMOCLAW_NON_INTERACTIVE=' + (ConvertTo-BashLiteral -Value $env:NEMOCLAW_NON_INTERACTIVE)
             'export NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE=' + (ConvertTo-BashLiteral -Value $env:NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE)

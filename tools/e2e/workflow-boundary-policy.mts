@@ -33,7 +33,7 @@ export const E2E_ACTION_PROVENANCE = {
   },
   reviewedSdkInstall: {
     reference:
-      "NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149",
+      "NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6",
     contentSha256: "51f7032ff93a525d985345124ce84e031700073760eaffa869e3d7e0df329f13",
   },
   uploadArtifacts: {

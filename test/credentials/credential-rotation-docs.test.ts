@@ -75,7 +75,7 @@ describe("credential rotation documentation", () => {
     expect(guide).toContain("WECHAT_BOT_TOKEN");
     expect(guide).toContain("MSTEAMS_APP_PASSWORD");
     expect(guide).toContain("Telegram, Discord, Slack, WeChat, or Microsoft Teams");
-    expect(guide).toContain("transfers the complete native home/workspace");
+    expect(guide).toContain("transfers the native home/workspace");
     expect(guide).toContain(
       "The transfer preserves durable content beneath the resolved native home/workspace root",
     );

@@ -6,6 +6,21 @@ name: E2E / Run Standard Target
 on:
   workflow_call:
     inputs:
+      public_fixture_attempt:
+        required: false
+        type: string
+        default: ""
+      public_fixture_required:
+        default: false
+        type: boolean
+      public_fixture_ready:
+        default: false
+        type: boolean
+
+      public_fixture_artifact_id:
+        required: false
+        type: string
+        default: ""
       candidate_repository:
         required: true
         type: string
@@ -118,6 +133,8 @@ on:
         required: true
         type: boolean
     secrets:
+      PUBLIC_FIXTURE_SESSION_KEY:
+        required: false
       DOCKERHUB_USERNAME:
         required: false
       DOCKERHUB_TOKEN:
@@ -416,6 +433,42 @@ jobs:
         if: ${{ inputs.catalogue_id == 'security-posture-hermes' }}
         uses: NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62
 
+      - name: Require managed public fixture preparation for this row
+        if: ${{ inputs.public_fixture_required }}
+        env:
+          FIXTURE_PREPARED: ${{ inputs.public_fixture_ready }}
+          FIXTURE_ARTIFACT_ID: ${{ inputs.public_fixture_artifact_id }}
+        run: |
+          [[ "$FIXTURE_PREPARED" == true && -n "$FIXTURE_ARTIFACT_ID" ]] || { echo "Managed fixture preparation failed for this row" >&2; exit 1; }
+
+      - name: Reject stale public fixture preparation on partial reruns
+        if: ${{ inputs.public_fixture_artifact_id != '' && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}
+        env:
+          FIXTURE_ATTEMPT: ${{ inputs.public_fixture_attempt }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]] || { echo "Fixture unsealing requires a fresh GitHub-hosted runner" >&2; exit 1; }
+          if [[ "$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from provision-public-fixtures." >&2
+            exit 1
+          fi
+
+      - name: Download managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ inputs.public_fixture_artifact_id != '' && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ inputs.public_fixture_artifact_id }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures
+
+      - name: Unseal only this lane's forwarding identity
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@99aead9075e0b359240404f34a8d2b39e2b6de13
+        with:
+          key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_SESSION_KEY || '' }}
+          lane: anthropic
+          instance-attempt: ${{ inputs.public_fixture_attempt }}
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.candidate_repository }}
@@ -449,7 +502,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         if: ${{ inputs.restore_cli }}
@@ -549,6 +602,16 @@ jobs:
           runtime_directory="/run/user/$uid"
           [[ -d "$runtime_directory" && ! -L "$runtime_directory" ]]
           [[ "$(/usr/bin/stat -c '%u:%a' "$runtime_directory")" == "${uid}:700" ]]
+
+      - name: Configure managed public HTTPS fixtures
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        env:
+          FIXTURE_DIRECTORY: ${{ runner.temp }}/nemoclaw-public-fixtures/anthropic
+        run: |
+          set -euo pipefail
+          chmod 600 "$FIXTURE_DIRECTORY/identity" "$FIXTURE_DIRECTORY/known_hosts"
+          jq --arg directory "$FIXTURE_DIRECTORY" '.identityFile = ($directory + "/identity") | .knownHostsFile = ($directory + "/known_hosts")' "$FIXTURE_DIRECTORY/config.json" > "$FIXTURE_DIRECTORY/relocated.json"
+          printf 'NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG=%s/relocated.json\n' "$FIXTURE_DIRECTORY" >> "$GITHUB_ENV"
 
       - name: Run catalogue E2E target
         env:

@@ -12,7 +12,7 @@ skill:
   priority: 30
 ---
 Use manual transfer when you need to inspect or move specific state files.
-OpenShell preserves the native home/workspace during routine lifecycle operations, and NemoClaw transfers the complete tree during rebuild. Use manual transfer for an independent backup or a targeted cross-sandbox move.
+OpenShell preserves the native home/workspace during routine lifecycle operations, and NemoClaw transfers that tree during rebuild apart from the replacement-owned and generation-local exclusions documented in [Persist Sandbox State](create-and-restore-snapshots) (including Hermes' top-level `.cache` directory, while `workspace/.cache` remains transferred). Use manual transfer for an independent backup or a targeted cross-sandbox move.
 
 <AgentOnly variant="openclaw,hermes">
 

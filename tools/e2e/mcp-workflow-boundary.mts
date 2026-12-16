@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  expandPublicFixtureConsumers,
+  readPinnedFixtureWorkflow,
+} from "./public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
+import {
+  validateBrevPublicFixtureJob,
+  validateBrevPublicFixtureWorkflow,
+} from "./brev-public-fixture-workflow-boundary.mts";
 
 import YAML from "yaml";
 import {
@@ -88,7 +96,7 @@ const CREDENTIAL_WINDOW_FILE = `test/e2e/live/${CREDENTIAL_WINDOW_ID}.test.ts`;
 const CREDENTIAL_WINDOW_ARTIFACT_DIR = `e2e-artifacts/live/openshell-credential-generation-window/${MATRIX_RUNTIME_PROVIDER_EXPRESSION}`;
 const CREDENTIAL_WINDOW_RUN_STEP = "Run OpenShell credential generation-window live test";
 const CREDENTIAL_WINDOW_JOB_CONDITION =
-  "${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}";
+  "${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}";
 const REVIEWED_SUPERVISOR_IMAGE = "${{ needs.generate-matrix.outputs.openshell_supervisor_image }}";
 const REVIEWED_RUNTIME_PROVENANCE =
   "${{ needs.generate-matrix.outputs.openshell_runtime_provenance }}";
@@ -216,7 +224,13 @@ function validateJobIdentity(
     JSON.stringify(
       jobName === "mcp-bridge-dev"
         ? ["base-image-publication", "generate-matrix", DEV_ARTIFACT_JOB, REVIEWED_SDK_ARTIFACT_JOB]
-        : ["base-image-publication", "generate-matrix", REVIEWED_SDK_ARTIFACT_JOB],
+        : [
+            "base-image-publication",
+            "generate-matrix",
+            REVIEWED_SDK_ARTIFACT_JOB,
+            "public-fixture-plan",
+            "prepare-public-fixtures",
+          ],
     ),
     `${jobName} must depend on its reviewed artifact producers`,
   );
@@ -275,7 +289,7 @@ function validateJobIdentity(
     requireEqual(
       errors,
       job.if,
-      "${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}",
+      "${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}",
       "mcp-bridge must use the trusted execution plan",
     );
   } else {
@@ -936,7 +950,13 @@ function validateCredentialWindowJob(
   requireEqual(
     errors,
     JSON.stringify(jobNeeds(job)),
-    JSON.stringify(["base-image-publication", "generate-matrix", REVIEWED_SDK_ARTIFACT_JOB]),
+    JSON.stringify([
+      "base-image-publication",
+      "generate-matrix",
+      REVIEWED_SDK_ARTIFACT_JOB,
+      "public-fixture-plan",
+      "prepare-public-fixtures",
+    ]),
     `${CREDENTIAL_WINDOW_JOB} must depend on publication, matrix generation, and SDK packaging`,
   );
   requireEqual(
@@ -1137,7 +1157,9 @@ export function validateMcpOpenShellWorkflowBoundary(
 ): string[] {
   const errors: string[] = [];
   const workflowText = fs.readFileSync(workflowPath, "utf8");
-  const workflow = asRecord(YAML.parse(workflowText));
+  const expanded = expandPublicFixtureConsumers(YAML.parse(workflowText));
+  errors.push(...expanded.errors);
+  const workflow = asRecord(expanded.workflow);
   const jobs = asRecord(workflow.jobs);
   const canonicalDockerAuth = namedStep(asRecord(jobs.live), "Authenticate to Docker Hub");
   const inputs = asRecord(asRecord(asRecord(workflow.on).workflow_dispatch).inputs);
@@ -1198,5 +1220,20 @@ export function validateMcpOpenShellWorkflowBoundary(
     }
   }
 
+  errors.push(...validateBrevPublicFixtureJob(jobs["mcp-bridge"], "mcp"));
+  errors.push(...validateBrevPublicFixtureJob(jobs[CREDENTIAL_WINDOW_JOB], "credential"));
+  try {
+    errors.push(
+      ...validateBrevPublicFixtureWorkflow(
+        workflow,
+        readPinnedFixtureWorkflow(
+          asRecord(jobs["prepare-public-fixtures"]).uses,
+          "e2e-public-fixtures.yaml",
+        ),
+      ),
+    );
+  } catch (error) {
+    errors.push((error as Error).message);
+  }
   return errors;
 }

@@ -134,18 +134,20 @@ assert provider["models"] == [configured_model_id]
 assert provider["api_key_env"] == "COMPATIBLE_API_KEY"
 assert provider["base_url"] == sys.argv[1]
 assert provider["enabled"] is True
-assert provider["params"] == {
-    "use_responses_api": False,
-    configured_model_id: {"extra_body": EXPECTED_EXTRA_BODY},
-}
+# Mirror managedDcodeRequiresNonemptyContent() in src/lib/inference/managed-dcode/identity.ts
+# and patch-managed-deepagents-code.py: integrate.api.nvidia.com omits force_nonempty_content.
+REQUIRES_NONEMPTY_CONTENT = sys.argv[1].rstrip("/") != "https://integrate.api.nvidia.com/v1"
+expected_params = {"use_responses_api": False}
+expected_kwargs = {"use_responses_api": False}
+if REQUIRES_NONEMPTY_CONTENT:
+    expected_params[configured_model_id] = {"extra_body": EXPECTED_EXTRA_BODY}
+    expected_kwargs["extra_body"] = EXPECTED_EXTRA_BODY
+assert provider["params"] == expected_params
 
 model_kwargs = ModelConfig.load(CONFIG_PATH).get_kwargs(
     "openai", model_name=configured_model_id
 )
-assert model_kwargs == {
-    "use_responses_api": False,
-    "extra_body": EXPECTED_EXTRA_BODY,
-}
+assert model_kwargs == expected_kwargs
 
 # Managed resolver contract (#7441). The assertions above cover the sandbox
 # configuration and upstream's config reader; the managed launcher builds its
@@ -189,6 +191,11 @@ MANAGED_ULTRA_EXTRA_BODY = {
     **OPENAI_CONTRACT.get("extra_body", {}),
     **EXPECTED_EXTRA_BODY,
 }
+MANAGED_ULTRA_CONTRACT = (
+    {**OPENAI_CONTRACT, "extra_body": MANAGED_ULTRA_EXTRA_BODY}
+    if REQUIRES_NONEMPTY_CONTENT
+    else dict(OPENAI_CONTRACT)
+)
 OPENROUTER_CONTRACT = {
     "api_key": COMPATIBLE_REFERENCE,
     "base_url": MANAGED_BASE_URL,
@@ -206,10 +213,10 @@ real_socket = socket.socket
 socket.socket = blocked_socket
 try:
     for model_id in MANAGED_MODEL_IDS:
-        assert _get_provider_kwargs("openai", model_name=model_id) == {
-            **OPENAI_CONTRACT,
-            "extra_body": MANAGED_ULTRA_EXTRA_BODY,
-        }, model_id
+        assert (
+            _get_provider_kwargs("openai", model_name=model_id)
+            == MANAGED_ULTRA_CONTRACT
+        ), model_id
         # The reviewed argument belongs to the OpenAI adapter alone; the managed
         # OpenRouter adapter keeps the unshaped contract for the same model.
         assert (
@@ -237,11 +244,14 @@ try:
     # Mutation of one result cannot change a later result.
     tampered = _get_provider_kwargs("openai", model_name=MANAGED_MODEL_IDS[0])
     tampered["api_key"] = "tampered"
-    tampered["extra_body"]["chat_template_kwargs"]["force_nonempty_content"] = False
-    assert _get_provider_kwargs("openai", model_name=MANAGED_MODEL_IDS[0]) == {
-        **OPENAI_CONTRACT,
-        "extra_body": MANAGED_ULTRA_EXTRA_BODY,
-    }
+    if REQUIRES_NONEMPTY_CONTENT:
+        tampered["extra_body"]["chat_template_kwargs"]["force_nonempty_content"] = False
+    elif "extra_body" in tampered:
+        tampered["extra_body"]["reasoning_effort"] = "tampered"
+    assert (
+        _get_provider_kwargs("openai", model_name=MANAGED_MODEL_IDS[0])
+        == MANAGED_ULTRA_CONTRACT
+    )
 finally:
     socket.socket = real_socket
 
@@ -276,7 +286,9 @@ def make_model(model_id):
         base_url=provider["base_url"],
         **model_kwargs,
     )
-    assert model.extra_body == EXPECTED_EXTRA_BODY
+    assert model.extra_body == (
+        EXPECTED_EXTRA_BODY if REQUIRES_NONEMPTY_CONTENT else None
+    )
     return model
 
 

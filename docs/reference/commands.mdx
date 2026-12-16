@@ -329,7 +329,7 @@ The report has one line for each setting the export left out, replaced with a pl
   `after=omitted` means the export drops the field to get the same v1 behavior.
 
 The last line starts with `# gateway`.
-It records that the export reuses the source gateway port in `spec.gateway.endpoint`.
+It records that the export reuses the source gateway port in `spec.gateway.target.docker.port`.
 If the source deployment is still running, start the v1 gateway on a different, free port.
 
 The report never contains credential values or credential environment-variable names.
@@ -2205,7 +2205,7 @@ Expected output:
 ```
 
 If a non-Portable sandbox runs an older Hermes version than this NemoClaw release expects, `status` and `connect` add an `Update` line that points to `nemohermes <name> rebuild`.
-The rebuild reuses the existing sandbox name and transfers the complete native home while OpenShell keeps credential stores under its lifecycle.
+The rebuild reuses the existing sandbox name and transfers the native home (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` directory while keeping `workspace/.cache`) while OpenShell keeps credential stores under its lifecycle.
 
 Portable Hermes does not support `rebuild`.
 Replace an older Portable Hermes image through a fresh Portable onboarding run:
@@ -2273,6 +2273,11 @@ Separate gateway identities and unverified layouts retain `2770/0660` for shared
 If `openclaw doctor --fix` removes required group access, `doctor` reports a `Config permissions` warning.
 Pass `--fix` to restore the permissions selected by the existing guard without rebuilding.
 Restarting the sandbox repairs the same drift when the config tree passes its safety checks.
+
+For a registered OpenClaw sandbox using a managed Muse/vLLM profile (`vllm.dgx-spark-gb10.single.muse-glimmer-30b-nvfp4-w4a4` or `vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4`) with recorded `direct` tool disclosure, `doctor` reports an `Inference` warning labeled `Muse tool disclosure`.
+The warning notes that direct disclosure can leave too little response budget on that 32K profile and suggests running `$$nemoclaw <name> rebuild --tool-disclosure progressive`, which recreates the sandbox.
+After rebuilding, test a fresh OpenClaw chat and confirm that it generates a reply; clearing the warning alone does not establish a working reply, and the underlying generation failure remains unresolved.
+`doctor --fix` does not apply that rebuild automatically, and the warning does not make `doctor` exit nonzero.
 
 ```bash
 $$nemoclaw my-assistant doctor [--json | --fix]
@@ -3613,7 +3618,7 @@ $$nemoclaw my-assistant upload ./agent-skills/ /sandbox/.deepagents/agent/skills
 
 ### `$$nemoclaw <name> rebuild`
 
-Upgrade a sandbox to the current agent version while preserving its complete native home/workspace. The command captures that complete tree and the current OpenShell policy in private temporary handoffs, destroys the old sandbox, recreates it with the current image, and restores the complete tree.
+Upgrade a sandbox to the current agent version while preserving its native home/workspace. The command captures that tree (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` directory while keeping `workspace/.cache`) and the current OpenShell policy in private temporary handoffs, destroys the old sandbox, recreates it with the current image, and restores the captured tree.
 
 <AgentOnly variant="hermes">
 
@@ -3657,9 +3662,12 @@ A sandbox onboarded with an explicit GPU opt-out (stored as `sandboxGpuMode: "0"
 If replacement onboarding returns nonzero, rebuild stops before post-create state restoration and retains recovery state.
 
 <AgentOnly variant="hermes">
-  Rebuild transfers the complete Hermes native home/workspace, including configuration and unknown
-  agent-written paths. NemoClaw then reapplies host-owned gateway, managed inference-route,
-  credential, and policy settings from recorded host state. Refer to [Rebuild While Preserving
+  Rebuild transfers the Hermes native home/workspace, including configuration and unknown
+  agent-written paths, while excluding the replacement-owned and generation-local paths listed in
+  [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots)
+  (including Hermes' top-level `.cache` directory; `workspace/.cache` remains transferred).
+  NemoClaw then reapplies host-owned gateway, managed inference-route, credential, and policy
+  settings from recorded host state. Refer to [Rebuild While Preserving
   State](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state)
   for capture, verification, and failure handling.
 </AgentOnly>
@@ -3814,7 +3822,7 @@ The retry is complete when the command exits zero and reports that the sandbox w
 
 ### `$$nemoclaw backup-all`
 
-Back up each registered sandbox's OpenShell native home/workspace to `~/.nemoclaw/rebuild-backups/`, excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches, while keeping similarly named `workspace/` paths). A registered docker-driver sandbox whose container is stopped is started for the duration of the backup and returned to its stopped state afterward. If the container cannot be returned to the stopped state, the command fails and reports that the container was left running. Sandboxes that are not running and cannot be started this way are skipped with remediation guidance.
+Back up each registered sandbox's OpenShell native home/workspace to `~/.nemoclaw/rebuild-backups/`, excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches and Hermes' top-level `.cache` directory, while keeping similarly named `workspace/` paths). A registered docker-driver sandbox whose container is stopped is started for the duration of the backup and returned to its stopped state afterward. If the container cannot be returned to the stopped state, the command fails and reports that the container was left running. Sandboxes that are not running and cannot be started this way are skipped with remediation guidance.
 
 For a stopped sandbox, `backup-all` first asks OpenShell to start it in a separate bounded operation.
 After OpenShell accepts the start, one lifecycle transaction waits for SSH readiness, captures state, and returns the sandbox to `Stopped`.
@@ -3914,6 +3922,8 @@ $$nemoclaw tunnel start
 ```
 
 By default, NemoClaw starts a Cloudflare quick tunnel and prints the generated `*.trycloudflare.com` URL when `cloudflared` reports it. Set `CLOUDFLARE_TUNNEL_TOKEN` to start a Cloudflare named tunnel instead. The named tunnel hostname and `localhost:<dashboard-port>` route must already be configured in the Cloudflare dashboard. NemoClaw passes the token to `cloudflared` through the `TUNNEL_TOKEN` environment variable, so the token does not appear in the `cloudflared` command-line arguments.
+
+For a quick tunnel, `$$nemoclaw tunnel start` waits up to 15 seconds for `cloudflared` to publish a usable `*.trycloudflare.com` URL. If the owned `cloudflared` process exits before publishing a URL or no usable URL appears within 15 seconds, the command stops the owned process when still running without a URL and returns an error with a bounded diagnostic. After confirmed exit or stop cleanup, NemoClaw removes the PID and dashboard-port records while retaining `cloudflared.log` so you can inspect the failure and retry `$$nemoclaw tunnel start`. If the verified tunnel publishes a usable URL after the 15-second deadline, NemoClaw leaves the running tunnel and its records intact and returns an error; run `$$nemoclaw tunnel status` to inspect the active URL or `$$nemoclaw tunnel stop` to stop it. If process identity or shutdown cannot be confirmed, NemoClaw retains the PID and dashboard-port records; independently verify and stop the recorded `cloudflared` process with the host process manager before retrying.
 
 For a named tunnel, NemoClaw verifies that the reported ingress route targets the selected dashboard port before treating startup as successful. If it cannot confirm that route, it stops the newly started tunnel and returns an error. If shutdown cannot be confirmed, it retains the process and dashboard-port records so cleanup can be retried safely.
 
