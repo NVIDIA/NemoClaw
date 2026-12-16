@@ -6,8 +6,8 @@
 Teams that keep OpenTofu configuration in their own repositories and apply it from their own pipelines can use NemoClaw's providers directly, without the CLI or SDK.
 Your repository holds the HCL, and OpenTofu keeps the state in any backend it supports.
 This guide covers installing the providers, keeping state, running from a pipeline, passing credentials, replacing a sandbox with its agent, and tearing the configuration down.
-To start from a YAML configuration with a Docker, Podman, or external gateway, [`nemoclaw compile`](../reference/cli.md#writing-a-configuration-out-as-hcl) writes it out once as such a project.
-For a managed gateway on Docker Desktop, use `nemoclaw compile FILE --output DIR --docker-desktop` so managed model services publish on loopback and sandboxes reach them through `host.openshell.internal`.
+To start from a YAML configuration with a Docker, Podman, or external gateway, [`nemoclaw export FILE --format hcl`](../reference/cli.md#writing-a-configuration-out-as-hcl) writes it out once as such a project.
+For a managed gateway on Docker Desktop, use `nemoclaw export FILE --format hcl --output DIR --docker-desktop` so managed model services publish on loopback and sandboxes reach them through `host.openshell.internal`.
 Compilation does not detect the engine; without this option, those services use the bridge address that Docker Desktop cannot publish.
 
 The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and the [travel-team HCL variants](../../examples/features/travel-team/README.md), six agents with their own sandboxes, models, and grants.
@@ -39,7 +39,7 @@ Choose the [CLI](../reference/cli.md) or [SDK](../reference/sdk.md) when one YAM
 ## Installing the Providers From a Bundle
 
 The NemoClaw providers ship in the CLI bundle, not in a provider registry.
-Their addresses, such as `nvidia.github.io/nemoclaw/openshell`, name a registry that isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)), so OpenTofu installs them from the bundle's `providers` directory using a filesystem mirror, and the CLI configuration in step 3 keeps OpenTofu from contacting `nvidia.github.io`.
+Their addresses, such as `nvidia.github.io/nemoclaw/openshell`, name a registry that isn't published, so OpenTofu installs them from the bundle's `providers` directory using a filesystem mirror, and the CLI configuration in step 3 keeps OpenTofu from contacting `nvidia.github.io`.
 Use the providers, agent images, and runtime images of one release, as [compatibility](../reference/compatibility.md#using-one-release-together) describes.
 
 Before you start, you need:
@@ -133,7 +133,7 @@ Neither lock stops another client of the same gateway from changing its objects.
 Keep this state separate from every CLI or SDK deployment.
 Do not point the project at a NemoClaw state directory, and do not edit an SDK-generated graph.
 `tofu import` is not supported, and the providers do not adopt objects they did not create.
-An existing CLI deployment cannot be handed over to your project yet ([#14721](https://github.com/NVIDIA/NemoClaw/issues/14721)).
+To move an existing deployment with a Docker, Podman, or external gateway to its own project, [`nemoclaw export --format hcl`](../reference/cli.md#handing-a-deployment-over-to-hcl) writes the project and copies the deployment's state into it; stop using the old state directory afterwards.
 
 On a shared gateway, each project, and each OpenTofu workspace such as staging or production, needs its own OpenShell workspace name.
 The travel team takes the name from `var.workspace`, and the travel example names its OpenShell workspace `travel`.

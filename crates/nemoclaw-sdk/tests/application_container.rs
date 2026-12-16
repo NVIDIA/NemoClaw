@@ -180,7 +180,12 @@ mod export {
         service["files"] = json!({"/etc/application/settings.yaml": "listen: 18790\n"});
         service["container"] = json!({"cpuLimitMillis": 2000, "memoryLimitGiB": 2});
         service["data"] = json!({"mountPath": "/var/lib/application"});
-        parse(&value).unwrap()
+        // Apply refuses the example's placeholder digest before anything else.
+        let text = value.to_string().replace(
+            &format!("@sha256:{}", "0".repeat(64)),
+            &format!("@sha256:{}", "1".repeat(64)),
+        );
+        Document::parse(text.as_bytes()).unwrap()
     }
 
     /// The managed resources the deployment declares. Compiled targets omit

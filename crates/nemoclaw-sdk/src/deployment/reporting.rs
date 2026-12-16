@@ -230,15 +230,25 @@ impl DiscoveryReport {
     }
     /// Unresolved prerequisites that prevent a complete resource plan.
     pub fn deferred(&self) -> Vec<String> {
-        self.unresolved(false)
+        self.unresolved(false, &BTreeSet::new())
+    }
+    /// Like [`Self::deferred`], without the reads named in `skipped` or the
+    /// reads that wait for their pulls. A caller skips the reads of images
+    /// whose prerequisite the configuration already reports.
+    pub(super) fn deferred_except(&self, skipped: &BTreeSet<String>) -> Vec<String> {
+        self.unresolved(false, skipped)
     }
     /// Supplemental catalog or apply-time readiness facts, not planning gates.
     pub fn unverified(&self) -> Vec<String> {
-        self.unresolved(true)
+        self.unresolved(true, &BTreeSet::new())
     }
-    fn unresolved(&self, advisory: bool) -> Vec<String> {
+    fn unresolved(&self, advisory: bool, skipped: &BTreeSet<String>) -> Vec<String> {
         self.observations
             .iter()
+            .filter(|(name, _)| {
+                !skipped.contains(name.as_str())
+                    && !acquired_by(name).is_some_and(|read| skipped.contains(read))
+            })
             .filter_map(|(name, observation)| {
                 use crate::discovery::ObservationStatus::Available;
                 use {DiscoveryObservation as Discovery, ReportedObservation as Reported};

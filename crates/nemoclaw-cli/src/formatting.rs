@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    args::{Cli, Command, OutputFormat},
+    args::{Cli, Command, ExportFormat, OutputFormat},
     dispatch::CommandResult,
     style::{Palette, Tone},
 };
@@ -40,7 +40,13 @@ impl RenderContext {
             Command::Plan { file, .. } => ("Plan", file.clone()),
             Command::Apply { file, .. } => ("Apply", Some(file.clone())),
             Command::Destroy { .. } => ("Destroy", None),
-            Command::Compile { file, .. } => ("Compile", Some(file.clone())),
+            Command::Export {
+                file: Some(file), ..
+            } => ("Export", Some(file.clone())),
+            Command::Export {
+                format: ExportFormat::Hcl,
+                ..
+            } => ("Handover", None),
             Command::Export { .. } => ("Export", None),
             Command::Onboard { file, .. } => ("Onboard", file.clone()),
             Command::OpenShell { .. } => ("OpenShell", None),
@@ -165,6 +171,7 @@ pub(crate) fn render(
     match result {
         CommandResult::Export(document) => Ok(document.yaml()?),
         CommandResult::Compiled { output, files } => Ok(compiled(&output, &files)),
+        CommandResult::HandedOver { output, files } => Ok(handed_over(&output, &files, context)),
         CommandResult::Authored { path, missing_credentials } => Ok(path
             .map(|path| {
                 let mut text = authored(&path, context);
@@ -196,11 +203,22 @@ pub(crate) fn render(
     }
 }
 
-/// What `compile` wrote, and where to start.
+/// What an HCL export of a file wrote, and where to start.
 fn compiled(output: &std::path::Path, files: &[String]) -> String {
     let directory = terminal_text(&output.display().to_string());
     format!(
         "Wrote an OpenTofu project to {directory}: {}.\nThe CLI won't read it again. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n",
+        files.join(", ")
+    )
+}
+
+/// What an HCL export of the deployment wrote and copied, and what to do with
+/// the state directory.
+fn handed_over(output: &std::path::Path, files: &[String], context: &RenderContext) -> String {
+    let directory = terminal_text(&output.display().to_string());
+    let state = terminal_text(&context.state_dir.display().to_string());
+    format!(
+        "Exported the deployment as an OpenTofu project in {directory}: wrote {}, and copied its OpenTofu state.\nDon't run apply or destroy against {state} any more; delete it once OpenTofu plans no changes in {directory}. {directory}/README.md covers providers, credentials, and teardown.\n",
         files.join(", ")
     )
 }

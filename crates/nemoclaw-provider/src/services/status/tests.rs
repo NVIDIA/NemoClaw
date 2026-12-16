@@ -192,3 +192,62 @@ async fn runtime_status_rejects_invalid_start_time_before_contacting_engine() {
         ));
     }
 }
+
+#[tokio::test]
+async fn an_incomplete_snapshot_is_refetched_once_before_deciding_readiness() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for (kind, incomplete) in [
+        (
+            "inference_service",
+            "inference runtime status is incomplete",
+        ),
+        ("ollama_service", "Ollama runtime status is incomplete"),
+    ] {
+        let mut ready = status("ready");
+        if kind == "ollama_service" {
+            ready.as_object_mut().unwrap().remove("pid");
+            ready.as_object_mut().unwrap().remove("detail");
+        }
+        let mut stale = ready.clone();
+        stale["updated"] = json!("2026-09-13T23:59:59Z");
+        for (second, expected) in [
+            (serde_json::to_vec(&ready).unwrap(), Some("ready")),
+            (serde_json::to_vec(&stale).unwrap(), Some("initializing")),
+            (b"{\"phase\":".to_vec(), None),
+        ] {
+            let reads = Arc::new(AtomicUsize::new(0));
+            let requests = reads.clone();
+            let fixture = Fixture::engine(move |request| {
+                assert_eq!(request.method, "GET", "status recovery is read-only");
+                let bytes = if requests.fetch_add(1, Ordering::SeqCst) == 0 {
+                    b"{\"phase\":".to_vec()
+                } else {
+                    second.clone()
+                };
+                Some((
+                    200,
+                    crate::docker::archive(&[("status.json", &bytes, 0o600)]).unwrap(),
+                ))
+            })
+            .await;
+            let engine = Engine::connect(&fixture.endpoint).unwrap();
+            let result = runtime_phase(&engine, &observed(kind)).await;
+            match expected {
+                Some(phase) => assert_eq!(
+                    result.unwrap(),
+                    phase,
+                    "a complete snapshot must still satisfy freshness"
+                ),
+                None => assert!(
+                    matches!(result, Err(Error::State(message)) if message==incomplete),
+                    "repeated malformed data must still fail closed"
+                ),
+            }
+            assert_eq!(
+                reads.load(Ordering::SeqCst),
+                2,
+                "an incomplete snapshot permits only one additional read"
+            );
+        }
+    }
+}

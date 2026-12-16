@@ -172,6 +172,8 @@ mod observability;
 mod ollama_proxy;
 #[path = "plan_credentials.rs"]
 mod plan_credentials;
+#[path = "plan_placeholder_image.rs"]
+mod plan_placeholder_image;
 #[path = "provider_references.rs"]
 mod provider_references;
 #[path = "reference_combinations.rs"]

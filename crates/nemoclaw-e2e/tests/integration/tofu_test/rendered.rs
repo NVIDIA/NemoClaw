@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! Each project `nemoclaw compile` writes configures what the SDK's compiled
+//! Each project `nemoclaw export --format hcl` writes configures what the SDK's compiled
 //! graph configures. OpenTofu reads both: the HCL project, and the graph with
 //! the project's variables and locals in the JSON syntax. A plan that targets
 //! nothing records each configuration without reading data sources or
@@ -271,9 +271,9 @@ fn the_cli_writes_a_project_once_and_refuses_managed_clusters() {
     let directory = tempfile::tempdir().unwrap();
     let compile = |document: &Path, output: &Path| {
         std::process::Command::new(&cli)
-            .args(["--progress", "off", "compile"])
+            .args(["--progress", "off", "export"])
             .arg(document)
-            .arg("--output")
+            .args(["--format", "hcl", "--output"])
             .arg(output)
             .env(
                 "NVIDIA_INFERENCE_API_KEY",
