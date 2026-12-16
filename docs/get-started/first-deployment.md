@@ -4,7 +4,7 @@
 # Deploying Your First Agent
 
 Deploy one OpenClaw or Hermes agent with the v0.1.0 CLI, the release's agent image, a local Docker engine, and a hosted or local model endpoint.
-Onboarding writes the deployment YAML, so you do not edit it by hand or build anything from source.
+Onboarding writes the deployment YAML, so you build nothing from source and edit the YAML only in the cases this page names.
 You finish when the agent returns a greeting, then remove the resources the tutorial created.
 The procedure starts containers and sends a request that can incur inference charges.
 
@@ -84,12 +84,15 @@ Onboarding asks questions and saves YAML. It does not plan, apply, or pull image
    A local server's URL must be reachable from the sandbox, so a loopback address such as `localhost` does not work.
    Prefer HTTPS when the endpoint takes a key. Refer to [preparing an external endpoint](../agents-inference/inference.md#preparing-an-external-endpoint).
 6. Choose the image whose full reference matches the **Reference** for your harness, `openclaw` or `hermes`, in the **Images** table of the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0), including its `@sha256:` digest.
-   When the engine already has images for the harness, onboarding lists them first, so the release reference might not be the first choice.
    When the engine has no usable image for the harness, onboarding suggests the release-pinned image, which apply pulls.
-   If no choice matches, or onboarding reports that release image suggestions are unavailable, enter the release reference instead.
+   When the engine already has usable images for the harness, onboarding lists only those, and the release image appears only if the engine already has it.
+   If no listed image matches, choose any listed image as a placeholder and replace it in step 10.
+   If onboarding lists no images, enter the release reference.
 7. Choose a model that the endpoint serves. For Hermes, choose one with a context window of at least 64,000 tokens.
 8. If onboarding asks for the Docker engine, select the one you checked. When only one Docker engine answers on this machine, onboarding selects it without asking.
 9. On the review screen, confirm the harness, image, engine, provider, and model. Press **Tab** to inspect the YAML, then **Enter** to save.
+10. If you chose a placeholder image in step 6, open `deployment.yaml` and replace the value of `spec.sandboxes.assistant.image.ref` with the release reference.
+    Keep the full `@sha256:` digest.
 
 The YAML names the credential variable, not its value.
 Supply the key through a protected environment facility, or enter it at the hidden prompt during interactive apply.
