@@ -53,7 +53,7 @@ Without it, onboarding cannot verify the image on the selected engine.
 Release and release candidate CLIs read the agent images of their release from its `version-pins.json` on GitHub.
 When the release lists one image for the selected harness, onboarding selects it. A template's own image for the harness it names is suggested instead, so you can keep it.
 Onboarding asks for the image when the CLI is not a release build, when the pins are unavailable or name another release or Fabric revision, or when the release lists several images for the harness.
-The question offers the engine's images that install the harness and accepts a typed digest.
+The question offers the engine's images that install the harness. When the engine has none, it accepts a typed digest.
 A release image has not been pulled or validated on your engine. Apply can pull the digest and check it.
 Refer to [provider discovery](../reference/provider.md#engine-and-fabric-discovery) for the read contracts.
 
