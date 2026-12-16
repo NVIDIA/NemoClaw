@@ -195,6 +195,22 @@ async fn case() {
         }
         None
     };
+    // A case the host model cache supports also starts from the engine caches
+    // that earlier successful cases kept on this engine.
+    let local_docker = || {
+        let mut docker = Command::new("docker");
+        docker.args(["--host", "unix:///var/run/docker.sock"]);
+        docker
+    };
+    let engine_cache = model_cache.as_ref().and_then(|_| {
+        let workspace = Document::parse(fs::File::open(&config).unwrap())
+            .unwrap()
+            .workspace();
+        nemoclaw_build::ci::engine_cache::EngineCache::of(&document, &workspace)
+    });
+    let restored = engine_cache
+        .as_ref()
+        .is_some_and(|cache| cache.restore(local_docker));
     // The dummy case's middleware and effect recorder listen on the ports its
     // document names until the case ends, including after a failed run block.
     let _middleware = if case == "docker-dummy" {
@@ -306,6 +322,14 @@ async fn case() {
         if succeeded {
             finished.expect("host model cache cleanup failed; preserve this run for recovery");
         }
+    }
+    if let Some(cache) = &engine_cache {
+        let published = succeeded && cache.publish(local_docker);
+        fs::write(
+            reports.join("engine-cache.json"),
+            json!({"restored": restored, "published": published}).to_string(),
+        )
+        .unwrap();
     }
     assert!(tested.unwrap().success(), "tofu test failed");
     // tofu test exits successfully even when it cannot destroy the state its

@@ -42,7 +42,7 @@ on:
       lifecycle:
         value: ${{ jobs.plan.outputs.lifecycle }}
       installer:
-        description: Whether darwin_arm64 and windows_amd64 test their installers.
+        description: Whether darwin_arm64 and windows_amd64 test their installers, and linux_amd64 and darwin_arm64 the curl installer.
         value: ${{ jobs.plan.outputs.installer }}
       images:
         value: ${{ jobs.plan.outputs.images }}
@@ -245,14 +245,14 @@ jobs:
             hardware)
               gpu=$(jq '.runners.gpu | length > 0' "$RUNNER_TEMP/hcl-cases.json")
               amd64=$gpu
-              arm64_targets=$(jq -c '.runners as $r | ["dgx-station", "dgx-spark"] | map(select(($r[.] // []) | length > 0))' "$RUNNER_TEMP/hcl-cases.json")
+              arm64_targets=$(jq -c '.runners as $r | ["dgx-station", "dgx-spark", "rtx-spark"] | map(select(($r[.] // []) | length > 0))' "$RUNNER_TEMP/hcl-cases.json")
               arm64=$(jq 'length > 0' <<< "$arm64_targets")
               echo "recommendations=$(jq -c '{commit,cases,runners,scenarios}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT" ;;
             brev) amd64=true ;;
             hcl)
               case "$TARGET" in
                 rtx-pro-6000) amd64=true gpu=true ;;
-                dgx-station | dgx-spark)
+                dgx-station | dgx-spark | rtx-spark)
                   arm64=true
                   arm64_targets=$(jq -cn --arg target "$TARGET" '[$target]') ;;
                 *) echo "::error::Unknown HCL target: $TARGET"; exit 1 ;;

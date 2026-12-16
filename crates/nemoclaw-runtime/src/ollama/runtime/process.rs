@@ -136,7 +136,7 @@ mod tests {
         vllm::{DedicatedHardware, HardwareProfile, ServiceHardware},
     };
 
-    const H100: &str = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 71680, 580.65.06";
+    const H100: &str = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 71680, 580.65.06, N/A";
 
     /// A dedicated-memory service with the default 16 GiB budget.
     fn service() -> ManagedOllama {
@@ -195,8 +195,8 @@ mod tests {
 
     #[test]
     fn a_reserve_below_llama_cpps_own_margin_leaves_its_default() {
-        let barely = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 17407, 580.65.06";
-        let unified = "0, GPU-a0a0a0a0-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.95.05";
+        let barely = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 17407, 580.65.06, N/A";
+        let unified = "0, GPU-a0a0a0a0-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.95.05, N/A";
         let mut spark = service();
         spark.hardware = Some(ServiceHardware::Profile {
             profile: HardwareProfile::DgxSpark,
@@ -227,7 +227,7 @@ mod tests {
         nvidia::apply_observations(
             &mut capacity,
             &format!(
-                "{H100}\n1, GPU-c2c2c2c2-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 30720, 580.65.06"
+                "{H100}\n1, GPU-c2c2c2c2-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 30720, 580.65.06, N/A"
             ),
             "",
         )

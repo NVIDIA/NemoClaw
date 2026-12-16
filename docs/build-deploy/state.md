@@ -315,3 +315,4 @@ To [evaluate NemoClaw Agent Configs alongside NemoClaw v0](../get-started/migrat
 The platform owns transfer of mounted native data.
 A copied volume doesn't move deployment ownership or establish compatibility with another harness version.
 Moving deployment state to another host is unqualified, and native conversation continuity depends on Fabric and the selected harness.
+To manage the deployment from your own OpenTofu project instead of the CLI, [write it out as a project](../reference/cli.md#handing-a-deployment-over-to-hcl), and stop using the old state directory.
