@@ -37,9 +37,10 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
 
 3. Select a harness. The menu offers OpenClaw, Hermes, and any other harness named in your template. A menu entry does not establish qualification.
    A release or release candidate CLI selects the harness's image from its release, so onboarding does not ask for an image.
-   To change the image, choose another harness, or name the image in your template.
+   To change the image, choose another harness, or name the image for that harness in your template.
 4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
+   Ctrl+D confirms the image only when the image is already on the engine, and a release image usually is not pulled yet.
    **Esc** exits without saving.
 
 ## Target Checks
@@ -53,7 +54,7 @@ Without it, onboarding cannot verify the image on the selected engine.
 Release and release candidate CLIs read the agent images of their release from its `version-pins.json` on GitHub.
 When the release lists one image for the selected harness, onboarding selects it. A template's own image for the harness it names is suggested instead, so you can keep it.
 Onboarding asks for the image when the CLI is not a release build, when the pins are unavailable or name another release or Fabric revision, or when the release lists several images for the harness.
-The question offers the engine's images that install the harness. When the engine has none, it accepts a typed digest.
+The question offers the template's own image for the harness and the engine's images that install the harness. When it has no images to offer, it accepts a typed digest.
 A release image has not been pulled or validated on your engine. Apply can pull the digest and check it.
 Refer to [provider discovery](../reference/provider.md#engine-and-fabric-discovery) for the read contracts.
 

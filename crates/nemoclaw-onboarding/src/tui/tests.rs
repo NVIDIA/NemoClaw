@@ -1827,6 +1827,54 @@ fn a_template_image_is_kept_for_its_harness_and_replaced_by_the_release_image_ot
     assert_eq!(image_of(&placeholder), Some(RELEASE_OPENCLAW_IMAGE));
 }
 
+/// A template's own image for its harness stays the suggestion and a choice
+/// at the image question, even when the engine doesn't hold it. (#15366)
+#[test]
+fn a_template_image_the_engine_lacks_stays_the_suggestion_beside_local_images() {
+    const LOCAL_OPENCLAW_IMAGE: &str =
+        "nc-fabric@sha256:5555555555555555555555555555555555555555555555555555555555555555";
+    let wizard = release_template_with(with_image(Some(OPENCLAW_IMAGE)), "nvidia.fabric.openclaw");
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[LOCAL_OPENCLAW_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
+    );
+    assert_eq!(
+        question.choices(),
+        &[
+            serde_json::json!(OPENCLAW_IMAGE),
+            serde_json::json!(LOCAL_OPENCLAW_IMAGE)
+        ]
+    );
+    wizard.advance();
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(image_of(&wizard), Some(OPENCLAW_IMAGE));
+}
+
+/// An engine image chosen because it is the only one there is a default the
+/// user didn't confirm, so going back asks for it even when the release also
+/// lists it. (#15366)
+#[test]
+fn a_local_image_the_release_also_lists_is_asked_for_again_on_back() {
+    const SECOND: &str = "ghcr.io/nvidia/nemoclaw/v1/alternate@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = with_local_images(
+        with_release_images(&[RELEASE_IMAGE, SECOND]),
+        "nvidia.fabric.hermes",
+        &[RELEASE_IMAGE],
+    );
+    assert_eq!(image_of(&wizard), Some(RELEASE_IMAGE));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(text.contains("Automatically selected image"), "{text}");
+    assert!(text.contains("back to change"), "{text}");
+    wizard.back();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+}
+
 #[test]
 fn a_release_image_the_review_rejects_is_asked_for_again_without_offering_it() {
     let capabilities = on_a_release_cli();
@@ -2445,17 +2493,29 @@ fn with_image(image: Option<&str>) -> impl FnOnce(&mut Value) {
 
 #[test]
 fn a_template_image_is_asked_about_unless_it_is_the_one_local_image() {
-    // The template's own image is a placeholder digest.
+    // The template's own image is a placeholder digest, which names no image,
+    // so the engine's image is suggested.
     let placeholder = template_at_the_image_question(|_| {}, &[OPENCLAW_IMAGE]);
+    let question = placeholder.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
+    );
+    // The template names another image, which stays the suggestion beside the
+    // engine's image. (#15366)
     let other = template_at_the_image_question(with_image(Some(HERMES_IMAGE)), &[OPENCLAW_IMAGE]);
-    for wizard in [placeholder, other] {
-        let question = wizard.question().unwrap().unwrap();
-        assert_eq!(question.id(), IMAGE_QUESTION);
-        assert_eq!(
-            question.suggestion(),
-            Some(&serde_json::json!(OPENCLAW_IMAGE))
-        );
-    }
+    let question = other.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(HERMES_IMAGE))
+    );
+    assert!(
+        question
+            .choices()
+            .contains(&serde_json::json!(OPENCLAW_IMAGE))
+    );
     let same = template_at_the_image_question(with_image(Some(OPENCLAW_IMAGE)), &[OPENCLAW_IMAGE]);
     let next = same
         .question()

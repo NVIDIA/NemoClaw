@@ -7,7 +7,9 @@ use super::{
     logo::BrandImage,
     summary::{self, Facts},
 };
-use nemoclaw_authoring::{CompatibilityStatus, DiscoveryAssessment, JourneyQuestion};
+use nemoclaw_authoring::{
+    AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
+};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -183,16 +185,21 @@ impl JourneyWizard {
             ),
         ]);
         let mut lines = vec![Line::from(title)];
-        if let Some(image) = &self.automatic_image {
+        if let Some((image, source)) = &self.automatic_image {
             // The release's image comes with the harness; a local image is a
             // default that going back asks about.
-            let notes = match self.capabilities.image_release(image) {
-                Some(release) => [
+            let notes = match source {
+                AgentImageSource::Release => [
                     format!("Image for this harness: {}", terminal_text(image)),
-                    format!("Published by {release}; apply pulls and verifies it."),
+                    format!(
+                        "Published by {}; apply pulls and verifies it.",
+                        self.capabilities
+                            .image_release(image)
+                            .unwrap_or("this CLI's release")
+                    ),
                     "Choose another harness to change it.".to_owned(),
                 ],
-                None => [
+                AgentImageSource::Local => [
                     format!("Automatically selected image: {}", terminal_text(image)),
                     "It is the only image discovered for this harness.".to_owned(),
                     "Press ← back to change it.".to_owned(),
