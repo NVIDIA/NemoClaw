@@ -1101,14 +1101,14 @@ fn an_installed_bundle_finds_its_own_files_from_a_new_shell() {
     let shell = fixture.new_shell(
         "/usr/bin:/bin",
         &format!(
-            "nemoclaw compile '{}' --output '{}'",
+            "nemoclaw export --format hcl '{}' --output '{}'",
             document.display(),
             project.display()
         ),
     );
     assert!(
         shell.status.success(),
-        "the installed CLI compiles a document with its bundle:\n{}",
+        "the installed CLI writes a document out as HCL with its bundle:\n{}",
         text(&shell)
     );
     assert!(project.read_dir().unwrap().next().is_some());

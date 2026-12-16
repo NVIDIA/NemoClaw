@@ -40,6 +40,6 @@ rustc --edition=2021 -D warnings --test tools/release/curl-installer/tests.rs -o
 target/curl-installer-tests
 ```
 
-Its ignored tests install a real bundle: one compiles a document with the CLI that a new shell finds, and one presses Enter in the onboarding that the installer starts, in a terminal that `script` provides, and expects the next question.
+Its ignored tests install a real bundle: one writes a document out as an OpenTofu project with the CLI that a new shell finds, and one presses Enter in the onboarding that the installer starts, in a terminal that `script` provides, and expects the next question.
 Set `NEMOCLAW_TEST_BUNDLE` to an extracted bundle's `dist/PLATFORM` directory for the host's platform and pass `--include-ignored`.
 CI / Bundle's Curl installer jobs run every test on Linux AMD64 and macOS with that run's bundle.
