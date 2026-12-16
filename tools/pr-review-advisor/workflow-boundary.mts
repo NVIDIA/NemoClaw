@@ -406,9 +406,11 @@ export function validatePrAdvisorDispatchWorkflow(
     errors.push("v0 advisor dispatch must remain advisory with continue-on-error: true");
   }
   for (const fragment of [
+    "!cancelled()",
+    "needs.checks.result == 'success'",
     "github.repository == 'NVIDIA/NemoClaw'",
     "github.event_name == 'pull_request'",
-    "github.base_ref == 'v0'",
+    "github.event.pull_request.base.ref == 'v0'",
     "github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw'",
   ]) {
     if (!String(job.if ?? "").includes(fragment)) {

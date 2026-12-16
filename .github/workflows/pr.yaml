@@ -1234,9 +1234,11 @@ jobs:
     needs: [checks]
     if: >-
       ${{
+      !cancelled() &&
+      needs.checks.result == 'success' &&
       github.repository == 'NVIDIA/NemoClaw' &&
       github.event_name == 'pull_request' &&
-      github.base_ref == 'v0' &&
+      github.event.pull_request.base.ref == 'v0' &&
       github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw' &&
       (github.event.action != 'edited' || github.event.changes.base != null)
       }}

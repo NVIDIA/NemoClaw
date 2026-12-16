@@ -418,8 +418,14 @@ it.each([
   ],
   [
     "v0 base branch restriction",
-    "github.base_ref == 'v0'",
-    "github.base_ref == 'main'",
+    "github.event.pull_request.base.ref == 'v0'",
+    "github.event.pull_request.base.ref == 'main'",
+    "v0 advisor dispatch must restrict execution with",
+  ],
+  [
+    "green checks result gate",
+    "needs.checks.result == 'success'",
+    "true",
     "v0 advisor dispatch must restrict execution with",
   ],
   [
