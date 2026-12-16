@@ -3691,6 +3691,15 @@ fn the_only_vllm_image_on_the_engine_answers_the_service_image_question() {
         DiscoveryQuery::RuntimeImages(nemoclaw_sdk::discovery::RuntimeImagesRequest {
             engine: "unix:///var/run/docker.sock".into(),
             backend: "vllm".into(),
+            // The example's service uses bearer authentication.
+            labels: [
+                ("org.nemoclaw.backend", "vllm"),
+                ("org.nemoclaw.inference.authentication", "bearer-v1"),
+                ("org.nemoclaw.inference.routes", "openai-v2"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect(),
         })
     );
     wizard.record(query, runtime_images(&[VLLM_IMAGE]));
@@ -3740,6 +3749,30 @@ fn the_release_vllm_image_answers_when_the_engine_has_none() {
         wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
         Some(&serde_json::json!(RELEASE_VLLM_IMAGE))
     );
+}
+
+/// When the engine holds vLLM images it can't offer, the release image is
+/// offered beside the read's reason instead of being chosen without asking.
+#[test]
+fn engine_images_the_read_could_not_offer_keep_its_reason_beside_the_release_image() {
+    let mut wizard = at_the_service_image_question(with_release_vllm_image(RELEASE_VLLM_IMAGE));
+    let query = runtime_images_probe(&wizard).unwrap();
+    let reason = "Images for vllm were found, but none has a repository digest. On Docker Desktop, enable the containerd image store and rebuild the image.";
+    wizard.record(
+        query,
+        DiscoveryObservation::RuntimeImages(RuntimeImagesObservation {
+            status: ObservationStatus::Available,
+            reason: Some(reason.into()),
+            references: Vec::new(),
+        }),
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(question.choices(), [serde_json::json!(RELEASE_VLLM_IMAGE)]);
+    let note = question.note().unwrap_or_default();
+    assert!(note.contains("containerd image store"), "{note}");
+    assert!(note.contains("release image"), "{note}");
+    assert!(!note.contains("No vllm image was found"), "{note}");
 }
 
 #[test]

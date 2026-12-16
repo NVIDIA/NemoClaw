@@ -375,9 +375,16 @@ impl JourneyState {
         let backend = runtime_backend(service.get("kind")?.as_str()?)?;
         let (target, engine) = gateway_engine(values)?;
         let engine = values.pointer(&engine)?.as_str()?;
+        let authenticated = service
+            .get("authentication")
+            .is_some_and(|authentication| !authentication.is_null());
         (target == "docker" && !engine.is_empty()).then(|| RuntimeImagesRequest {
             engine: engine.to_owned(),
             backend: backend.to_owned(),
+            labels: nemoclaw_sdk::services::installers::runtime_image_labels(
+                backend,
+                authenticated,
+            ),
         })
     }
 

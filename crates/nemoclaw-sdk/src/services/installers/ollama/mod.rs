@@ -178,7 +178,7 @@ fn specification(
             network_cidr: placed.network_cidr.clone(),
             create_network: placed.explicit,
             architecture: service.architecture()?.into(),
-            image_labels: BTreeMap::from([("org.nemoclaw.backend".into(), "ollama".into())]),
+            image_labels: super::runtime_image_labels("ollama", false),
 
             bind_address: placed.bind_address,
             port: service.serving.port as u16,
