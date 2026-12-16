@@ -761,6 +761,7 @@ if [ "$1" = plan ]; then
     i=$((i+1))
   done
   printf '{"type":"diagnostic","diagnostic":{"summary":"Provider rejected configuration","detail":"token=secret-sentinel; Fabric%s message is in %s/fabric-assistant.start.json; resources retained"}}\n' "'s" "$NEMOCLAW_INTERNAL_DIAGNOSTICS"
+  echo '{"type":"diagnostic","diagnostic":{"summary":"Gateway rejected policy","detail":"policy mismatch"}}'
   exit 1
 fi
 exit 0
@@ -813,6 +814,9 @@ exit 0
             .unwrap();
         assert!(entries.next().is_none());
         assert!(body.contains("Provider rejected configuration"), "{body}");
+        assert!(body.contains("Gateway rejected policy"), "{body}");
+        assert!(body.contains("resources retained"), "{body}");
+        assert!(!body.contains("fabric-assistant.start.json"), "{body}");
         assert!(!body.contains("sentinel"), "{body}");
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["recentSteps"].as_array().unwrap().len(), 32);

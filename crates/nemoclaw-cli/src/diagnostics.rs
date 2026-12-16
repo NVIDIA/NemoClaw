@@ -121,13 +121,20 @@ impl Capture {
         } else if error.is::<crate::credentials::FulfillmentError>() {
             "credential unavailable".to_owned()
         } else {
-            ObservationError::sanitized_detail(
-                message
-                    .split("Fabric's message is in ")
-                    .next()
-                    .unwrap_or_default(),
-            )
-            .into_string()
+            // OpenTofu joins diagnostics with newlines. A truncated report path
+            // must not hide the next diagnostic or expose part of the path.
+            let detail = message
+                .lines()
+                .map(|line| {
+                    let Some((before, path)) = line.split_once("Fabric's message is in ") else {
+                        return line.to_owned();
+                    };
+                    let after = path.rsplit_once(".start.json").map_or("", |(_, rest)| rest);
+                    format!("{}{after}", before.trim_end_matches("; "))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            ObservationError::sanitized_detail(&detail).into_string()
         };
         let Ok(steps) = self.steps.lock() else { return };
         let record = json!({
