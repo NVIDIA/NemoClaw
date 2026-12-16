@@ -101,7 +101,7 @@ A separate agent request verifies that the running agent can return a reply.
    OpenShell routes the harness's model requests through the sandbox's attached inference provider.
    Check the reply to verify the agent and model together.
 
-The [first deployment guide](../get-started/first-deployment.md) walks through these stages with OpenClaw.
+The [first deployment guide](../get-started/first-deployment.md) walks through these stages with OpenClaw or Hermes.
 Refer to [Troubleshooting](../observability/troubleshooting.md#inference-and-agent-readiness) for the evidence each stage provides.
 
 ## Deployment Topologies
@@ -110,7 +110,7 @@ Choose a gateway that matches where you want to run the agent sandboxes.
 
 | Environment | Gateway and Inference |
 |---|---|
-| [Local Docker](../get-started/first-deployment.md#using-local-docker-and-nvidia-endpoints) | NemoClaw manages the gateway. Use a hosted endpoint or a supported Docker model service. |
+| [Local Docker](../get-started/first-deployment.md#writing-the-deployment-with-onboarding) | NemoClaw manages the gateway. Use a hosted endpoint or a supported Docker model service. |
 | [Rootless Podman on Linux](../build-deploy/usage.md#using-a-managed-podman-gateway) | NemoClaw manages the gateway through the local Podman API service. Provide an inference endpoint that the sandboxes can reach, or a managed vLLM or Ollama service on a Docker host through [SSH placement](../agents-inference/remote-service.md). |
 | [Kubernetes](../build-deploy/kubernetes.md) or [OpenShift](../build-deploy/openshift.md) | NemoClaw can install the gateway or use one that a gateway operator runs. Provide an inference endpoint that the sandboxes can reach from the cluster. |
 | [Existing OpenShell gateway and inference endpoint](../get-started/first-deployment.md#using-an-existing-gateway-and-inference-endpoint) | Supply the gateway connection and a reachable model endpoint. The respective operators manage their lifecycles. |
