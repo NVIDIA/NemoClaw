@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Update the Bun archive, license and locked relink inputs in versions.json with BUN_IMAGE.
 ARG BUN_IMAGE=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+ARG GO_IMAGE=golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
 ARG NODE_IMAGE=node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 ARG PYTHON_IMAGE=python:3.14.11-slim-trixie@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0
 ARG RUST_IMAGE=rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67
@@ -280,10 +281,33 @@ FROM generic AS mini-swe-agent
 COPY --from=sources --chmod=u=rwX,go=rX /tokenizers-source.tar.gz /opt/nemoclaw/source/tokenizers/
 COPY --from=sources --chmod=0644 /colored-source.crate /option-ext-source.crate /opt/nemoclaw/source/hf-xet/
 
+# Debian's gh embeds an older Go toolchain. The upstream 2.107.0 binaries
+# still include GO-2026-7051, so build the release with the fixed x/net.
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS gh-build
+ARG SOURCE_DATE_EPOCH=1789516800
+WORKDIR /src/gh
+COPY --from=sources /gh.tar.gz /tmp/gh.tar.gz
+RUN --mount=type=cache,target=/go/pkg/mod \
+    tar -xzf /tmp/gh.tar.gz --strip-components=1 \
+    && go mod edit -require=golang.org/x/net@v0.64.0 \
+    && go mod download golang.org/x/net \
+    && go mod vendor \
+    && mkdir /out \
+    && cp /usr/local/go/LICENSE /out/go-LICENSE \
+    && tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+        -I 'gzip -n' -cf /out/gh-source.tar.gz .
+ARG TARGETARCH
+RUN --network=none --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -mod=vendor -trimpath \
+        -ldflags="-s -w -X github.com/cli/cli/v2/internal/build.Version=2.107.0" \
+        -o /gh ./cmd/gh
+
 FROM runtime-base AS interactive
 COPY --from=node /node/ /
+COPY --from=gh-build --chmod=0755 /gh /usr/bin/gh
+COPY --from=gh-build --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/gh/
 # Pi uses rg and fdfind for search and can't download them in an isolated sandbox.
-RUN apt-get update && apt-get install -y --no-install-recommends curl fd-find gh git ripgrep \
+RUN apt-get update && apt-get install -y --no-install-recommends curl fd-find git ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
 FROM base AS openclaw-sources
