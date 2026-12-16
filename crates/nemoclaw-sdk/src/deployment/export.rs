@@ -2,11 +2,41 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-pub(super) fn settled(bindings: &BTreeMap<String, StateBinding>) -> Result<(), Error> {
+/// Refuse `bindings` unless they bind exactly the resources in `targets`,
+/// settled, with the typed settings the targets declare.
+pub(super) fn bindings_match(
+    targets: &[Target],
+    bindings: &BTreeMap<String, StateBinding>,
+) -> Result<(), Error> {
     if bindings.values().any(|binding| !binding.deposed.is_empty()) {
         return Err(Error::Conflict(
             "replacement cleanup is unfinished; apply again before exporting",
         ));
+    }
+    let targets: Vec<_> = targets
+        .iter()
+        .filter(|target| !target.address.starts_with("data."))
+        .collect();
+    if bindings.len() != targets.len() {
+        return Err(Error::Conflict(
+            "export requires all declared resource bindings",
+        ));
+    }
+    for target in &targets {
+        let binding = bindings.get(&target.address).ok_or(Error::Conflict(
+            "export requires established resource identity",
+        ))?;
+        if !plan::disposable(&target.address)
+            && (target.values.contains_key("spec")
+                // Gateways, their storage, and Kubernetes resources are typed.
+                || target.values.contains_key("compute_driver")
+                || crate::services::resource_behavior(&target.kind).retained_storage)
+            && binding.differs(&target.values)
+        {
+            return Err(Error::Conflict(
+                "resource state differs from intent; nothing exported",
+            ));
+        }
     }
     Ok(())
 }
@@ -51,32 +81,11 @@ impl Deployment {
             .await?;
         let schema_environment = crate::state::schema_environment(&stage.directory);
         let bindings = stage.bindings(&bundle.tofu(), cancel).await?;
-        settled(&bindings)?;
+        bindings_match(&targets, &bindings)?;
         let targets: Vec<_> = targets
             .iter()
             .filter(|target| !target.address.starts_with("data."))
             .collect();
-        if bindings.len() != targets.len() {
-            return Err(Error::Conflict(
-                "export requires all declared resource bindings",
-            ));
-        }
-        for target in &targets {
-            let binding = bindings.get(&target.address).ok_or(Error::Conflict(
-                "export requires established resource identity",
-            ))?;
-            if !plan::disposable(&target.address)
-                && (target.values.contains_key("spec")
-                    // Gateways, their storage, and Kubernetes resources are typed.
-                    || target.values.contains_key("compute_driver")
-                    || crate::services::resource_behavior(&target.kind).retained_storage)
-                && binding.differs(&target.values)
-            {
-                return Err(Error::Conflict(
-                    "resource state differs from intent; no YAML exported",
-                ));
-            }
-        }
         let environment = self.provider_environment(&record.document, &stage.directory, true)?;
         crate::process::run(
             &stage.directory,

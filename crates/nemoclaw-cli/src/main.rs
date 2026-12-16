@@ -64,6 +64,9 @@ fn main() -> ExitCode {
 
 async fn run() -> ExitCode {
     let cli = Cli::parse();
+    if let Err(error) = cli.check() {
+        error.exit();
+    }
     if let args::Command::OpenShell { args } = &cli.command {
         return openshell::run(&cli, args);
     }
@@ -85,8 +88,14 @@ async fn run() -> ExitCode {
         }
     };
     let signals = tokio::spawn(interruption);
+    // An HCL export's output is the project's directory, which it writes
+    // itself; only YAML goes to the output file.
     let output_path = match &cli.command {
-        args::Command::Export { output } => output.clone(),
+        args::Command::Export {
+            format: args::ExportFormat::Yaml,
+            output,
+            ..
+        } => output.clone(),
         _ => None,
     };
     let mut reporter = progress::Reporter::new(cli.progress, cli.verbose, context.header());

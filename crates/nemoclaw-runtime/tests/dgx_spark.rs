@@ -18,7 +18,7 @@ fn capacity() -> Capacity {
     };
     nvidia::apply_observations(
         &mut capacity,
-        "0, GPU-spark, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 580.142",
+        "0, GPU-spark, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 580.142, N/A",
         "",
     )
     .unwrap();
