@@ -173,7 +173,7 @@ Afterward, run `nemoclaw destroy --state-dir /absolute/path/to/new-run/deploymen
 
 ### DGX Station and Spark on Colossus
 
-CI / Bundle also runs on `copy-pr-bot`'s pushes to `pull-request/<number>`, as its `hardware` suite. Like main, it uses the bot's trusted-author admission rather than a maintainer/admin-only actor gate. Its plan verifies that the PR is open, non-draft, targets `v1`, and still has the copied head SHA, then uses `changes cases --base` to select affected GPU, Station, and qualified Spark cases. It builds only the Linux platforms those cases need, Linux AMD64 for the GPU cases and Linux ARM64 for Station and Spark, without their unit, contract, integration, and live suites, and calls Live / HCL with their artifacts. The Station and Spark cases are the rows of [`examples/scenarios.md`](../../examples/scenarios.md) that are on and whose platform is `STATION` or `SPARK`: the registry names each by its deployment ID in lowercase, such as `station-hermes`, deploys the row's example, and runs it on its platform's runner. A row's example selects only its case; the page and the scenario that the rows share select all of them, and shared changes select them through the existing dependency rules. Paused rows stay excluded, and selected Station and Spark jobs share one ARM64 build. A PR based on v1 before this suite was introduced must pick up the workflow change before its copied branch can trigger it.
+CI / Bundle also runs on `copy-pr-bot`'s pushes to `pull-request/<number>`, as its `hardware` suite. Like main, it uses the bot's trusted-author admission rather than a maintainer/admin-only actor gate. Its plan verifies that the PR is open, non-draft, targets `v1`, and still has the copied head SHA, then uses `changes cases --base` to select affected GPU, Station, Spark, and qualified RTX Spark cases. It builds only the Linux platforms those cases need, Linux AMD64 for the GPU cases and Linux ARM64 for Station and Spark, without their unit, contract, integration, and live suites, and calls Live / HCL with their artifacts. The Station, Spark, and RTX Spark cases are the rows of [`examples/scenarios.md`](../../examples/scenarios.md) that are on and whose platform is `STATION`, `SPARK`, or `RTXSPARKWSL2`: the registry names each by its deployment ID in lowercase, such as `station-hermes`, deploys the row's example, and runs it on its platform's runner. A row's example selects only its case; the page and the scenario that the rows share select all of them, and shared changes select them through the existing dependency rules. Paused rows stay excluded, and selected ARM64 hardware jobs share one build. A PR based on v1 before this suite was introduced must pick up the workflow change before its copied branch can trigger it.
 
 These runs report no `Test /` checks and are not merge requirements. When `copy-pr-bot` pushes a newer head to a `pull-request/<number>` branch, CI / Bundle cancels that branch's earlier run, including a hardware job that waits for a runner or runs on one. A draft conversion, a close, or a merge starts no run, so hardware jobs also recheck PR eligibility after queueing and before deployment. Runs for other pull requests, `v1` pushes, and manual runs are not cancelled. GitLab/Colorunner continues to own leases and replacement; CI does not provision hosts.
 
@@ -204,7 +204,7 @@ gh workflow run rust.yml --repo NVIDIA/NemoClaw --ref "pull-request/<number>" \
 
 For Spark Hermes alone, use `-f hcl-jobs=spark-hermes`. For both harnesses,
 use `-f hcl-jobs=spark-openclaw,spark-hermes`. Both cases use the catalog's
-Spark examples and the shared inference and cleanup scenario; dispatch remains manual.
+Spark examples and the shared inference and cleanup scenario; manual dispatch remains available.
 
 RTX Spark uses that same persistent-runner path in the ARM64 WSL2 guest, with
 `hcl-target=rtx-spark` and the shared `colossus-rtx-spark` label. Select
@@ -217,10 +217,10 @@ gh workflow run rust.yml --repo NVIDIA/NemoClaw --ref "pull-request/<number>" \
 ```
 
 Use `--ref v1` after the change is merged. The PR branch must have the same
-trusted admission and current-head checks described above. RTX application
-dispatch stays manual during qualification; the automatic hardware target list
-still excludes RTX. Enabling a catalog row makes it selectable and does not
-establish live inference qualification. Both cases retain their pinned Qwen3.6
+trusted admission and current-head checks described above. Both qualified RTX
+cases join automatic changed-file selection alongside Station and Spark;
+manual dispatch remains available. Paused catalog rows stay excluded. Enabling
+a catalog row makes it selectable and does not establish live inference qualification. Both cases retain their pinned Qwen3.6
 35B-A3B NVFP4 examples and use the existing model lifecycle scenario and owned
 resource cleanup. They do not require the Nemotron model-cache helper.
 

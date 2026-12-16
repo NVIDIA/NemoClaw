@@ -116,15 +116,14 @@ jobs:
           persistent=false
           case "$TARGET" in
             rtx-pro-6000) runner=linux-amd64-gpu-rtxpro6000-latest-1 platform=linux_amd64 ;;
-            dgx-station | dgx-spark)
+            dgx-station | dgx-spark | rtx-spark)
               [[ $GITHUB_EVENT_NAME == workflow_dispatch || ($GITHUB_EVENT_NAME == push && $GITHUB_ACTOR == 'copy-pr-bot[bot]' && $GITHUB_REF_NAME == pull-request/*) ]] || exit 1
               platform=linux_arm64 persistent=true
-              if [[ $TARGET == dgx-spark ]]; then runner=colossus-gb10
-              else runner=colossus-gb300; fi ;;
-            rtx-spark)
-              # Keep RTX application qualification manual until its cases pass.
-              [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
-              runner=colossus-rtx-spark platform=linux_arm64 persistent=true ;;
+              case "$TARGET" in
+                dgx-station) runner=colossus-gb300 ;;
+                dgx-spark) runner=colossus-gb10 ;;
+                rtx-spark) runner=colossus-rtx-spark ;;
+              esac ;;
             *) echo "Unknown target: $TARGET" >&2; exit 1 ;;
           esac
           printf 'runner=%s\nplatform=%s\npersistent=%s\n' "$runner" "$platform" "$persistent" >> "$GITHUB_OUTPUT"
