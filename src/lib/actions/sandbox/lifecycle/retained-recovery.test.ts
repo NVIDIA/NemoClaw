@@ -208,10 +208,11 @@ async function setupDestroy(port = 19260) {
   };
 }
 
-async function setupJournaledRebuild() {
+async function setupJournaledRebuild(openshellDriver?: string) {
   const h = await setup(19260, undefined, true, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
   h.registry.updateSandbox("alpha", {
     agent: "openclaw",
+    ...(openshellDriver ? { openshellDriver } : {}),
     pendingRouteReservation: undefined,
     lifecycleGeneration: "old-generation",
     lifecycleLiveIdentityFingerprint: "b".repeat(64),
@@ -268,6 +269,35 @@ describe("journaled rebuild recovery", () => {
   it("preserves the rebuild journal and registry when runtime ownership evidence is missing (#14323)", async () => {
     const h = await setupJournaledRebuild();
     h.clearRuntime();
+    const before = h.snapshot();
+
+    expect(() => h.run()).toThrow("runtime-ownership evidence is missing or inconsistent");
+    expect(() => h.run()).toThrow("rebuild-backups/alpha");
+    expect(h.snapshot()).toEqual(before);
+    expect(h.capture).not.toHaveBeenCalled();
+    expect(h.containers).not.toHaveBeenCalled();
+  });
+
+  it("explains the Podman recovery refusal during journaled rebuild when ownership is Podman", async () => {
+    const h = await setupJournaledRebuild("podman");
+    h.clearRuntime();
+    vi.stubEnv("NEMOCLAW_GATEWAY_RUNTIME", undefined);
+    const before = h.snapshot();
+
+    expect(() => h.run()).toThrow(
+      "Cannot resume rebuild for retained sandbox 'alpha': retained recovery is unavailable for Podman gateways. " +
+        "No sandbox resources were removed. The retained recovery record remains unresolved. " +
+        "To start another sandbox, run 'NEMOCLAW_GATEWAY_RUNTIME=podman nemoclaw onboard --name <new-sandbox-name>'.",
+    );
+    expect(h.snapshot()).toEqual(before);
+    expect(h.capture).not.toHaveBeenCalled();
+    expect(h.containers).not.toHaveBeenCalled();
+  });
+
+  it("keeps Docker runtime-ownership guidance during journaled rebuild when a Docker sandbox lacks a marker even if Podman is configured", async () => {
+    const h = await setupJournaledRebuild("docker");
+    h.clearRuntime();
+    vi.stubEnv("NEMOCLAW_GATEWAY_RUNTIME", "podman");
     const before = h.snapshot();
 
     expect(() => h.run()).toThrow("runtime-ownership evidence is missing or inconsistent");
@@ -827,6 +857,28 @@ describe.skipIf(process.platform !== "linux")("identity-free retained recovery",
       expectPodmanRecoveryRefusal(h, force);
     },
   );
+
+  it("explains the Podman recovery refusal when a Podman-registered reservation lacks a marker", async () => {
+    const h = await setup();
+    h.registry.updateSandbox("alpha", { openshellDriver: "podman" });
+    h.clearRuntime();
+    vi.stubEnv("NEMOCLAW_GATEWAY_RUNTIME", undefined);
+    expectPodmanRecoveryRefusal(h, false);
+  });
+
+  it("keeps Docker runtime-ownership guidance when a Docker-registered reservation lacks a marker even if Podman is configured", async () => {
+    const h = await setup();
+    h.registry.updateSandbox("alpha", { openshellDriver: "docker" });
+    h.clearRuntime();
+    vi.stubEnv("NEMOCLAW_GATEWAY_RUNTIME", "podman");
+    const before = h.snapshot();
+
+    expect(h.run).toThrow(/runtime-ownership evidence is missing or inconsistent/u);
+    expect(h.run).toThrow(/rebuild-backups\/alpha/u);
+    expect(h.snapshot()).toEqual(before);
+    expect(h.capture).not.toHaveBeenCalled();
+    expect(h.containers).not.toHaveBeenCalled();
+  });
 
   it("preserves records when more than one failed create uses the same name (#12260)", async () => {
     const h = await setup();

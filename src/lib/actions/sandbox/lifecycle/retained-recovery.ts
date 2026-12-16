@@ -14,6 +14,7 @@ import {
 import { MANAGED_IMAGE_AGENTS } from "../../../onboard/managed-image/agents";
 import { managedStartupStateRootOwnership } from "../../../onboard/managed-startup/state-roots";
 import { NEMOCLAW_GATEWAY_RUNTIME_ENV } from "../../../onboard/runtime-provider/configured-runtime";
+import { normalizeRuntimeProviderIdentity } from "../../../onboard/runtime-provider/registry";
 import type { registryEntryGatewayPort } from "../../../state/gateway-registry";
 import type * as OnboardSession from "../../../state/onboard-session";
 import { resolveNemoclawStateGatewayPort } from "../../../state/paths";
@@ -71,11 +72,16 @@ function requireOwnedRuntime(
     },
   );
   if (runtimeProviderId !== "docker") {
-    // Runtime configuration can explain a refusal when ownership is unverified.
+    const registeredProviderId = entry?.openshellDriver?.trim()
+      ? normalizeRuntimeProviderIdentity(entry.openshellDriver)
+      : null;
+    // Persisted driver metadata or runtime configuration can explain a refusal when ownership is unverified.
     if (
       runtimeProviderId === "podman" ||
       (runtimeProviderId === null &&
-        process.env[NEMOCLAW_GATEWAY_RUNTIME_ENV]?.trim().toLowerCase() === "podman")
+        (registeredProviderId === "podman" ||
+          (registeredProviderId === null &&
+            process.env[NEMOCLAW_GATEWAY_RUNTIME_ENV]?.trim().toLowerCase() === "podman")))
     ) {
       refuseRecovery(
         record.sandboxName,
