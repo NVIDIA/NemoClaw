@@ -72,7 +72,6 @@ Onboarding asks questions and saves YAML. It does not plan, apply, or pull image
 
 2. Select **OpenClaw** or **Hermes** as the harness.
    Onboarding selects the image that the CLI's release publishes for that harness and names it on the next screen.
-   To change the image, go back and choose the other harness.
 3. Enter a name for the deployment.
 4. Select **Docker** as the gateway target. Onboarding creates a managed gateway on it.
 5. Choose the inference provider for your endpoint.
