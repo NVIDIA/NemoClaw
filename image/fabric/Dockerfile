@@ -407,11 +407,9 @@ RUN mkdir -p /opt/pi/adapters/typescript \
     # adapter package, which packing drops; keep it beside the packed adapter.
     && cp -a /opt/fabric-source/adapters/typescript/pi/node_modules /opt/pi/adapters/typescript/pi/
 
-FROM interactive AS pi
+FROM runtime-base AS pi
 COPY --from=sources --chmod=u=rwX,go=rX /pi-LICENSE /opt/nemoclaw/source/pi/
-RUN apt-get update && apt-get install -y --no-install-recommends fd-find \
-    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=node /node/ /
 COPY --from=pi-build /opt/pi /opt/fabric-source
 # Fabric discovery skips symlinked directories, so link only the descriptor.
 # Its runner script resolves beside the real file under /opt/fabric-source.
