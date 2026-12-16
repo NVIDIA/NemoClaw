@@ -51,7 +51,7 @@ The profile's endpoint must be the address that plan prints as the **OpenShell g
 Its stored authentication must grant access to the deployment workspace.
 The endpoint override takes precedence over the profile, which is why this example clears it.
 NemoClaw's YAML credential and TLS environment references don't configure the OpenShell CLI's stored profile or credentials.
-To create a profile for an authenticated gateway, including its issuer or mTLS client certificates, follow [OpenShell's authentication guide](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/authentication.mdx).
+To create a profile for an authenticated gateway, including its issuer or mTLS client certificates, follow [OpenShell's authentication guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/authentication.mdx).
 
 For an existing plaintext loopback gateway instead, follow these steps:
 
@@ -95,7 +95,7 @@ JSON results expose the same values as `connection.gatewayEndpoint` and `connect
 A managed Kubernetes or OpenShift gateway without `expose` has no address: the text reports it as `not published` and prints no `nemoclaw osh` commands, and JSON omits `gatewayEndpoint`.
 These selectors describe the configured target, including when a plan is incomplete.
 They don't establish access or create an authenticated OpenShell CLI profile.
-The gateway selectors follow the [pinned OpenShell CLI parser and resolver](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-cli/src/main.rs).
+The gateway selectors follow the [pinned OpenShell CLI parser and resolver](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/crates/openshell-cli/src/main.rs).
 The forward or sandbox command below verifies access to the selected workspace.
 Setting an environment variable alone doesn't.
 On an authentication or missing-sandbox error, check the endpoint, workspace, sandbox name, and operator-provided credentials before changing deployment state.
@@ -292,7 +292,7 @@ Hermes's browser chat opens its own pseudo-terminal, so it needs `/dev/pts`, as 
 Hermes's `terminal` interface attaches Hermes's terminal UI to the backend that serves browser chat, which the agent's runtime starts.
 Fabric marks this interface experimental: its `terminal` setting, the attachment files, and the attach helper might change between Fabric releases without compatibility.
 See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/hermes/hermes-tui.mdx).
-Fabric tracks what it takes for the interface to stop being experimental in [NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656).
+Fabric defined what it takes for the interface to stop being experimental in [NVIDIA/NeMo-Fabric#760](https://github.com/NVIDIA/NeMo-Fabric/pull/760), after the Fabric this release pins.
 Give it the dashboard's port, so that both use one backend process:
 
 ```yaml
@@ -328,7 +328,7 @@ It doesn't continue the conversations of `fabric-agent-ctl invoke` or browser ch
 Press Ctrl+D to quit.
 Quitting leaves the runtime and the backend running.
 Stopping the runtime stops the backend and removes the attachment files, so open the terminal UI again after the runtime restarts.
-What an open terminal UI does when its runtime stops isn't settled yet ([NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656)).
+The pinned Fabric doesn't define what an open terminal UI does when its runtime stops; Fabric documented it later, in [NVIDIA/NeMo-Fabric#760](https://github.com/NVIDIA/NeMo-Fabric/pull/760).
 
 ### Pi's Terminal UI
 
@@ -406,7 +406,7 @@ sandboxes:
 Each entry maps to an OpenShell service exposure: its key is the service name, and it takes `targetPort` and an optional `authorizationMode` (`STRIP` or `BEARER_PASSTHROUGH`).
 OpenShell applies `STRIP` when the mode is omitted, and the empty key `""` is the unnamed endpoint.
 OpenShell checks the names when it creates the sandbox or exposes a service.
-See its [service exposure rules](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/sandboxes/overview.mdx#expose-long-running-services).
+See its [service exposure rules](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/sandboxes/overview.mdx#expose-long-running-services).
 A sandbox takes at most 32 exposures.
 Adding, changing, or removing an exposure updates the running sandbox's endpoints in place, as `openshell service expose` and `openshell service delete` do, so the sandbox keeps its files and conversations.
 Apply also restores a declared endpoint that was changed or deleted on the gateway, and leaves endpoints under other names alone.

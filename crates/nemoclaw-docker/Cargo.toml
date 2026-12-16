@@ -16,7 +16,9 @@ default = ["client"]
 client = [
     "dep:bollard",
     "dep:futures-util",
+    "dep:http-body-util",
     "dep:hyper",
+    "dep:hyper-named-pipe",
     "dep:hyper-util",
     "dep:reqwest",
     "dep:tar",
@@ -27,11 +29,11 @@ client = [
 nemoclaw-backend = { path = "../nemoclaw-backend" }
 bollard = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+http-body-util = { version = "0.1", optional = true }
 # The SSH transport speaks HTTP over ssh's standard input and output.
 hyper = { version = "1", features = ["client", "http1"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 reqwest = { workspace = true, optional = true }
-getrandom.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -39,6 +41,9 @@ sha2.workspace = true
 tar = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["process", "io-util", "time"], optional = true }
 url.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+hyper-named-pipe = { version = "0.1.1", optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

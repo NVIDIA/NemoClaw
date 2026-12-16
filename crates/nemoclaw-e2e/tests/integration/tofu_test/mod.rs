@@ -11,7 +11,7 @@
 //! bundle's NVIDIA provider versions pinned. It then runs each test file with
 //! fixtures reset and checks what teardown leaves, which no run block sees.
 //!
-//! A scenario whose documents `nemoclaw compile` writes also runs against the
+//! A scenario whose documents `nemoclaw export --format hcl` writes also runs against the
 //! HCL projects rendered from its graphs, in a second work copy; each run is
 //! dealt to a shard on its own. `rendered` checks that each project
 //! configures what its graph configures.
@@ -57,14 +57,21 @@ struct Scenario {
     /// Whether a document it applies has a managed gateway on the fixture
     /// engine, which test files name by the fixed Unix socket's Docker alias.
     engine_socket: bool,
+    /// The `authorization` header the gateway requires, when a document it
+    /// applies names an external gateway's credential.
+    bearer: Option<String>,
 }
 
 /// What a prepared module needs from the scenarios that apply it.
 struct Prepared {
     credentials: Vec<String>,
     image_metadata: Vec<String>,
+    /// The external gateway's TLS variables, with the fixture files they name.
+    gateway_files: Vec<(String, PathBuf)>,
+    /// The variable holding the external gateway's token.
+    gateway_credential: Option<String>,
     engine_socket: bool,
-    /// A document `nemoclaw compile` writes, with the graph the scenario
+    /// A document `nemoclaw export --format hcl` writes, with the graph the scenario
     /// applies and the providers it required before test adaptation.
     rendered: Option<(Document, Value, Value)>,
 }
@@ -209,7 +216,7 @@ fn a_scenario_with_a_long_gateway_delay_runs_in_a_shard_of_its_own() {
 }
 
 /// Whether every module a test file applies is a document that
-/// `nemoclaw compile` writes, so the scenario also runs against its HCL.
+/// `nemoclaw export --format hcl` writes, so the scenario also runs against its HCL.
 fn renders(text: &str) -> bool {
     let modules = references(text);
     !modules.is_empty()
@@ -349,6 +356,8 @@ fn prepare(
             return Prepared {
                 credentials: Vec::new(),
                 image_metadata,
+                gateway_files: Vec::new(),
+                gateway_credential: None,
                 engine_socket: false,
                 rendered: None,
             };
@@ -364,10 +373,23 @@ fn prepare(
             sandbox.image.ref_ = fixture_image.to_owned();
         }
     }
+    // An external gateway's TLS variables name the fixture's files; its
+    // token stays a fixture credential, which must not leak.
+    let gateway_files = fixtures.gateway_files(&document);
+    let gateway_credential = document
+        .spec
+        .gateway
+        .credential()
+        .map(|credential| credential.env.clone());
     let credentials = document
         .credential_names()
         .into_iter()
-        .filter(|credential| !image_metadata.iter().any(|variable| variable == credential))
+        .filter(|credential| {
+            !image_metadata.iter().any(|variable| variable == credential)
+                && !gateway_files
+                    .iter()
+                    .any(|(variable, _)| variable == credential)
+        })
         .map(str::to_owned)
         .collect();
     let engine_socket = document
@@ -400,6 +422,8 @@ fn prepare(
     Prepared {
         credentials,
         image_metadata,
+        gateway_files,
+        gateway_credential,
         engine_socket,
         rendered,
     }
@@ -454,6 +478,7 @@ async fn run_shard(shard: usize) {
                 environment: BTreeMap::new(),
                 credentials: BTreeMap::new(),
                 engine_socket: false,
+                bearer: None,
             };
             for module in references(&text) {
                 let prepared = prepared
@@ -469,6 +494,24 @@ async fn run_shard(shard: usize) {
                     scenario
                         .environment
                         .insert(variable.clone(), metadata.display().to_string());
+                }
+                for (variable, path) in &prepared.gateway_files {
+                    scenario
+                        .environment
+                        .insert(variable.clone(), path.display().to_string());
+                }
+                // The fixture gateway holds one expected token per scenario.
+                if let Some(variable) = &prepared.gateway_credential {
+                    let bearer = format!("Bearer {}", fixture_credential(variable));
+                    assert!(
+                        scenario
+                            .bearer
+                            .as_ref()
+                            .is_none_or(|other| *other == bearer),
+                        "{}: its documents name different gateway credentials",
+                        scenario.name
+                    );
+                    scenario.bearer = Some(bearer);
                 }
             }
             // An authored example reads the credentials its test file names.
@@ -530,6 +573,9 @@ async fn run_shard(shard: usize) {
     copy(&work, &hcl_work);
     render_projects(&bundle, &prepared, &hcl_work).await;
     for root in [&work, &hcl_work] {
+        if std::env::var_os("NEMOCLAW_TEST_TERRAFORM").is_some() {
+            allow_terraform(root, manifest["OpenTofu"].as_str().unwrap());
+        }
         let (initialized, output) =
             tofu(&bundle, root, &base, ["init", "-input=false", "-no-color"]).await;
         assert!(initialized, "tofu init failed:\n{output}");
@@ -562,7 +608,15 @@ async fn run_shard(shard: usize) {
             record(&name, "skipped on this platform");
             continue;
         }
-        fixtures.reset(scenario.credentials.clone());
+        // Under Terraform, only the scenarios that apply the hand-written
+        // examples run; the others stay with OpenTofu.
+        if std::env::var_os("NEMOCLAW_TEST_TERRAFORM").is_some()
+            && !TERRAFORM_SCENARIOS.contains(&scenario.name.as_str())
+        {
+            record(&name, "not run under Terraform");
+            continue;
+        }
+        fixtures.reset(scenario.credentials.clone(), scenario.bearer.clone());
         let mut environment = base.clone();
         environment.extend(scenario.environment.clone());
         // OpenTofu matches the filter against its own platform path, which
@@ -574,8 +628,9 @@ async fn run_shard(shard: usize) {
                 .display()
         );
         let started = std::time::Instant::now();
-        let (_, output) = tofu(&bundle, root, &environment, ["test", "-no-color", &filter]).await;
-        let problem = check(&output, &scenario.credentials, &diagnostics)
+        let (succeeded, output) =
+            tofu(&bundle, root, &environment, ["test", "-no-color", &filter]).await;
+        let problem = check(succeeded, &output, &scenario.credentials, &diagnostics)
             .or_else(|| fixtures.teardown_problem());
         let result = format!(
             "{} in {:.1} s",
@@ -617,7 +672,7 @@ async fn run_shard(shard: usize) {
 }
 
 /// Replace each rendered document's graph in `root` with its HCL project, as
-/// `nemoclaw compile` renders it from the graph the scenario applies.
+/// `nemoclaw export --format hcl` renders it from the graph the scenario applies.
 async fn render_projects(bundle: &Bundle, prepared: &BTreeMap<String, Prepared>, root: &Path) {
     let rendered: Vec<(&String, &(Document, Value, Value))> = prepared
         .iter()
@@ -688,14 +743,15 @@ fn add_platform_environment(environment: &mut BTreeMap<String, String>) {
     }
 }
 
-/// Run the bundle's OpenTofu in `directory` with only `environment`.
+/// Run the test engine, the bundle's OpenTofu unless `NEMOCLAW_TEST_TERRAFORM`
+/// names Terraform, in `directory` with only `environment`.
 async fn tofu<const N: usize>(
     bundle: &Bundle,
     directory: &Path,
     environment: &BTreeMap<String, String>,
     args: [&str; N],
 ) -> (bool, String) {
-    let mut command = tokio::process::Command::new(bundle.tofu());
+    let mut command = tokio::process::Command::new(bundle.test_engine());
     command
         .args(args)
         .current_dir(directory)
@@ -714,30 +770,72 @@ async fn tofu<const N: usize>(
     (result.status.success(), output)
 }
 
+/// The scenarios that also run under Terraform: the hand-written examples.
+const TERRAFORM_SCENARIOS: [&str; 2] = ["travel", "travel-team"];
+
+/// The only reasons a teardown may refuse: storage and credentials that
+/// NemoClaw retains until an explicit destroy.
+const RETAINED_REFUSALS: [&str; 2] = [
+    "persistent storage deletion is forbidden",
+    "proxy deletion requires explicit destroy",
+];
+
+/// Whether every error in `output` is a `Destroy incomplete` that gives one of
+/// the retained-storage refusals as its reason, and there is at least one.
+fn only_retained_refusals(output: &str) -> bool {
+    let lines: Vec<&str> = output.lines().map(str::trim).collect();
+    let mut refusals = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if !line.starts_with("Error: ") {
+            continue;
+        }
+        let reason = lines[index + 1..].iter().find(|line| !line.is_empty());
+        if *line != "Error: Destroy incomplete"
+            || !reason.is_some_and(|reason| RETAINED_REFUSALS.contains(reason))
+        {
+            return false;
+        }
+        refusals += 1;
+    }
+    refusals > 0
+}
+
 /// What failed in a scenario's `tofu test` output: a run, teardown outside
 /// storage NemoClaw retains, or a fixture credential in output or diagnostics.
+/// `succeeded` is the engine's exit status.
 fn check(
+    succeeded: bool,
     output: &str,
     credentials: &BTreeMap<String, String>,
     diagnostics: &Path,
 ) -> Option<String> {
-    // Every run passed, and there was at least one.
-    let passed = output
-        .split("Success! ")
-        .nth(1)
-        .and_then(|summary| summary.split(" passed, 0 failed.").next())
-        .and_then(|count| count.parse::<usize>().ok())
-        .is_some_and(|count| count > 0);
-    if !passed {
+    let passed = |summary: &str| {
+        output
+            .split(summary)
+            .nth(1)
+            .and_then(|summary| summary.split(" passed, 0 failed.").next())
+            .and_then(|count| count.parse::<usize>().ok())
+            .is_some_and(|count| count > 0)
+    };
+    if passed("Success! ") {
+        // OpenTofu reports success even when teardown leaves retained storage,
+        // so its exit status isn't read; teardown may only fail on that storage.
+        if !output
+            .lines()
+            .filter(|line| line.starts_with("Error: "))
+            .all(|line| line == "Error: Destroy incomplete")
+        {
+            return Some("teardown failed outside retained storage".into());
+        }
+    } else if passed("Failure! ") && !succeeded {
+        // Terraform reports every run as passed but the engine as failed when
+        // teardown leaves retained storage; that refusal is the only failure
+        // allowed, and it needs positive evidence in the output.
+        if !only_retained_refusals(output) {
+            return Some("teardown failed outside retained storage".into());
+        }
+    } else {
         return Some("a run failed".into());
-    }
-    // OpenTofu's teardown may only fail on storage that NemoClaw retains.
-    if !output
-        .lines()
-        .filter(|line| line.starts_with("Error: "))
-        .all(|line| line == "Error: Destroy incomplete")
-    {
-        return Some("teardown failed outside retained storage".into());
     }
     let files = walk(diagnostics);
     credentials
@@ -777,6 +875,56 @@ fn for_tofu_test(graph: &mut Value) {
         json!({"source": "nvidia.github.io/nemoclaw/fixture", "version": "= 1.0.0"});
 }
 
+/// Replace the exact OpenTofu pin, `= PIN`, that the harness and compiled
+/// graphs require with a Terraform minimum, in each `.tf` and `.tf.json` file
+/// under `root`, because the two engines number their releases separately. An
+/// authored constraint, such as the examples' `~> 1.12`, is left as written,
+/// so an example that needs a newer Terraform fails.
+fn allow_terraform(root: &Path, pin: &str) {
+    const MINIMUM: &str = ">= 1.12";
+    let pinned = format!("= {pin}");
+    for path in walk(root) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !(name.ends_with(".tf") || name.ends_with(".tf.json")) {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        if !text.contains(&pinned) {
+            continue;
+        }
+        let rewritten = if name.ends_with(".tf.json") {
+            let mut graph: Value = serde_json::from_str(&text).unwrap();
+            if let Some(version) = graph.pointer_mut("/terraform/required_version")
+                && version.as_str() == Some(pinned.as_str())
+            {
+                *version = json!(MINIMUM);
+            }
+            graph.to_string()
+        } else {
+            let mut rewritten = text
+                .lines()
+                .map(|line| {
+                    let value = line
+                        .trim_start()
+                        .strip_prefix("required_version")
+                        .and_then(|rest| rest.trim_start().strip_prefix('='))
+                        .map(|rest| rest.trim().trim_matches('"'));
+                    if value == Some(pinned.as_str()) {
+                        let indent = &line[..line.len() - line.trim_start().len()];
+                        format!("{indent}required_version = \"{MINIMUM}\"")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            rewritten.push('\n');
+            rewritten
+        };
+        fs::write(&path, rewritten).unwrap();
+    }
+}
+
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).into_iter().flatten().flatten() {
@@ -801,4 +949,64 @@ fn walk(directory: &Path) -> Vec<PathBuf> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod terraform_checks {
+    use super::*;
+
+    const REFUSAL: &str = "Error: Destroy incomplete\n\npersistent storage deletion is forbidden\n";
+
+    fn verdict(succeeded: bool, output: &str) -> Option<String> {
+        check(
+            succeeded,
+            output,
+            &BTreeMap::new(),
+            Path::new("/nonexistent"),
+        )
+    }
+
+    #[test]
+    fn terraform_failure_is_accepted_only_for_the_retained_storage_refusal() {
+        let failed = "Failure! 4 passed, 0 failed.\n";
+        assert_eq!(verdict(false, &format!("{failed}{REFUSAL}")), None);
+        assert!(verdict(false, failed).is_some(), "a bare failure");
+        let other = "Error: Destroy incomplete\n\nobservation authentication failed\n";
+        assert!(verdict(false, &format!("{failed}{REFUSAL}{other}")).is_some());
+        assert!(verdict(false, "Failure! 3 passed, 1 failed.\n").is_some());
+    }
+
+    #[test]
+    fn opentofu_success_keeps_its_checks() {
+        assert_eq!(verdict(true, "Success! 4 passed, 0 failed.\n"), None);
+        assert!(verdict(true, "Failure! 4 passed, 0 failed.\n").is_some());
+        assert_eq!(
+            verdict(false, &format!("Success! 4 passed, 0 failed.\n{REFUSAL}")),
+            None
+        );
+        assert!(verdict(true, "Success! 4 passed, 0 failed.\nError: other\n").is_some());
+    }
+
+    #[test]
+    fn only_the_opentofu_pin_becomes_a_terraform_minimum() {
+        let directory = tempfile::tempdir().unwrap();
+        let harness = directory.path().join("harness.tf");
+        let example = directory.path().join("example.tf");
+        let graph = directory.path().join("graph.tf.json");
+        fs::write(
+            &harness,
+            "terraform {\n  required_version = \"= 1.13.10\"\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            &example,
+            "terraform {\n  required_version = \"~> 1.13\"\n}\n",
+        )
+        .unwrap();
+        fs::write(&graph, r#"{"terraform":{"required_version":"= 1.13.10"}}"#).unwrap();
+        allow_terraform(directory.path(), "1.13.10");
+        assert!(fs::read_to_string(harness).unwrap().contains("\">= 1.12\""));
+        assert!(fs::read_to_string(example).unwrap().contains("\"~> 1.13\""));
+        assert!(fs::read_to_string(graph).unwrap().contains(">= 1.12"));
+    }
 }

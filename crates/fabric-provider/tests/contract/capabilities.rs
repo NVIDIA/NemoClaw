@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! Image capabilities in `hcl/capabilities/tests`, read from a fake Docker engine.
+//! Image capabilities and the harness an agent launches, in
+//! `hcl/capabilities/tests`, read from a fake Docker engine.
 
 use super::*;
 use nemoclaw_fabric::catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};

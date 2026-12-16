@@ -71,10 +71,10 @@ mod engine_endpoint;
 mod error;
 #[path = "explicit_hardware.rs"]
 mod explicit_hardware;
-#[path = "fabric_capabilities.rs"]
-mod fabric_capabilities;
 #[path = "fabric_compatibility.rs"]
 mod fabric_compatibility;
+#[path = "gateway_only.rs"]
+mod gateway_only;
 #[path = "gpu_inventory.rs"]
 mod gpu_inventory;
 #[path = "hardware_discovery.rs"]
@@ -93,6 +93,8 @@ mod inference_references;
 mod inference_settings;
 #[path = "inline_recipe.rs"]
 mod inline_recipe;
+#[path = "intent_backup.rs"]
+mod intent_backup;
 #[path = "interface_access.rs"]
 mod interface_access;
 #[path = "interfaces.rs"]
@@ -170,6 +172,8 @@ mod observability;
 mod ollama_proxy;
 #[path = "plan_credentials.rs"]
 mod plan_credentials;
+#[path = "plan_placeholder_image.rs"]
+mod plan_placeholder_image;
 #[path = "provider_references.rs"]
 mod provider_references;
 #[path = "reference_combinations.rs"]
@@ -198,6 +202,8 @@ mod service_urls;
 mod spark_examples;
 #[path = "ssh_live.rs"]
 mod ssh_live;
+#[path = "succeeded_state_bindings.rs"]
+mod succeeded_state_bindings;
 #[path = "telemetry.rs"]
 mod telemetry;
 #[path = "web_search.rs"]

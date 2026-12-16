@@ -20,6 +20,7 @@ variable "api_sandbox_env" { default = null }
 variable "api_credential_env" { default = "NEMOCLAW_TEST_BOOKING_KEY" }
 variable "auth_style" { default = null }
 variable "header_name" { default = null }
+variable "path_template" { default = null }
 provider "openshell" {
   destroy = var.destroying
 }
@@ -71,6 +72,7 @@ resource "openshell_api" "booking" {
   credential_env = var.api_credential_env
   auth_style     = var.auth_style
   header_name    = var.header_name
+  path_template  = var.path_template
   binaries       = ["/usr/bin/curl"]
 }
 resource "openshell_sandbox" "buyer" {

@@ -28,7 +28,7 @@ On Windows, the first-reply tutorials run in WSL2, not in the native Windows CLI
 |---|---|
 | Check client, runtime, and model-host requirements | [Checking Prerequisites](get-started/prerequisites.md) |
 | Install, upgrade, or uninstall the CLI using a platform installer or archive | [Installing the CLI](get-started/install.md) |
-| Deploy OpenClaw from the release with local Docker and NVIDIA Endpoints, or with existing services | [Deploying Your First OpenClaw Agent](get-started/first-deployment.md) |
+| Deploy OpenClaw or Hermes from the release with onboarding and local Docker, or with existing services | [Deploying Your First Agent](get-started/first-deployment.md) |
 | Build from source and deploy Hermes with a managed Docker gateway on an Apple silicon Mac or in WSL2 | [Onboarding From Source on macOS or WSL2](get-started/from-source.md) |
 | Write YAML for a separate deployment | [Authoring Deployment YAML With Onboarding](get-started/onboard.md) |
 | Evaluate NemoClaw v0 settings without changing the original deployment | [Evaluating NemoClaw Agent Configs Alongside NemoClaw v0](get-started/migration.md) |
@@ -45,6 +45,7 @@ Choose the guide for the artifact or deployment operation you need to perform.
 | Run the providers from your own OpenTofu project and pipelines | [Your Own OpenTofu Project](build-deploy/opentofu-project.md) |
 | Deploy on Kubernetes with a managed or an external gateway | [Kubernetes Deployment](build-deploy/kubernetes.md) |
 | Deploy on OpenShift | [OpenShift Deployment](build-deploy/openshift.md) |
+| Run several teams' agents on one Kubernetes or OpenShift cluster | [Tenancy](build-deploy/tenancy.md) |
 | Share or inline definitions | [Definitions and References](build-deploy/configuration-references.md) |
 | Retain data and clean up safely | [Deployment State](build-deploy/state.md) |
 | Run an application-owned container on managed Docker | [Container Service](build-deploy/container-services.md) |
@@ -100,7 +101,10 @@ Use these sources to find help, development status, currently documented limits,
 | Reader goal | Guide |
 |---|---|
 | Find version-matched documentation and reporting channels | [Project Resources](resources/resources.md) |
-| See how NemoClaw v0 builds documentation for coding agents | [Engineer Documentation for AI Agents (NemoClaw v0 Example)](https://github.com/NVIDIA/NemoClaw/blob/9e197055938fde927ed5d57ba5e00f200d74b626/docs/resources/engineer-agentic-documentation.mdx) |
+| Give a coding agent the documentation or install the user-guide skill | [Using NemoClaw Docs With Coding Agents](resources/agent-skills.md) |
+| Choose where to contribute a solution | [Sharing Community Solutions](resources/community-contributions.md) |
+| See how this documentation is engineered for people and coding agents | [Engineering Documentation for AI Agents](resources/engineer-agentic-documentation.md) |
+| Read the license and source notices | [License and Source Notices](resources/license.md) |
 | Find unimplemented or unqualified paths | [Current Limits](resources/limits.md) |
 | Find what Agent Configs leaves to other components by design | [Out of Scope](resources/out-of-scope.md) |
 

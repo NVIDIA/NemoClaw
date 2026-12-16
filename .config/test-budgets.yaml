@@ -79,10 +79,11 @@ live-docker:
 # an arm64 workstation the case went from 103-126 s to 92-94 s, and from
 # 158.4 s to 128.6 s with 60 busy processes on its 20 cores. On November 24,
 # the development case took 147.4 s on linux_amd64 during v0.1.0-rc.10 (failed
-# at 140 s) but passed on retry at 111.6 s and 77.6 s; raised from 140 s.
+# at 140 s) but passed on retry at 111.6 s and 77.6 s. The development case
+# now leaves the redeployed workload for cluster teardown.
 live-kind:
   wall_seconds: 240
-  test_seconds: 160
+  test_seconds: 140
 
 # Each provider's contract tests, measured on linux_amd64 and linux_arm64 in
 # two runs after providers and the fake OpenShell gateway set TCP_NODELAY.

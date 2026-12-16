@@ -12,21 +12,83 @@
 # artifact ID (<platform>), and all four IDs separated by commas (ids).
 set -euo pipefail
 
-found=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow rust.yml --commit "$GITHUB_SHA" \
-  --branch "$GITHUB_REF_NAME" --json databaseId,event,url \
-  --jq '[.[] | select(.event == "push")][0] // empty | "\(.databaseId) \(.url)"')
+errors=$(mktemp)
+trap 'rm -f "$errors"' EXIT
+
+# Read WHAT from GitHub with `gh ARGUMENTS...`, leaving its output in $answer.
+# GitHub can fail a request with a server error or a rate limit, or drop the
+# connection, while CI runs normally, so those failures are retried for up to
+# 15 minutes. A rate limit waits at least a minute, as GitHub asks. No failure
+# to read from GitHub is reported as a CI failure.
+read_github() {
+  local what=$1 detail code kind now deadline='' delay=10
+  shift
+  until answer=$(gh "$@" 2> "$errors"); do
+    detail=$(tr '\n' ' ' < "$errors" | cut -c 1-300 | sed 's/ *$//')
+    code=$(printf '%s\n' "$detail" | sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p')
+    case $code in
+      5??) kind=temporary ;;
+      429) kind=limited ;;
+      403) if grep -qi 'rate limit' <<< "$detail"; then kind=limited; else kind=denied; fi ;;
+      401 | 404) kind=denied ;;
+      # Without an HTTP status, only a failed connection is temporary.
+      '') if grep -Eq '[A-Z][a-z]+ "https?://|error connecting to' <<< "$detail"; then
+            kind=temporary
+          else
+            kind=other
+          fi ;;
+      *) kind=other ;;
+    esac
+    case $kind in
+      denied)
+        echo "::error::GitHub denied reading $what, which doesn't mean CI failed: $detail. Check that this job's token can read Actions in $GITHUB_REPOSITORY, then rerun this workflow."
+        exit 1 ;;
+      other)
+        echo "::error::Couldn't read $what from GitHub, which doesn't mean CI failed: $detail"
+        exit 1 ;;
+      limited) [ "$delay" -ge 60 ] || delay=60 ;;
+    esac
+    now=$(date +%s)
+    deadline=${deadline:-$((now + 900))}
+    if [ "$now" -ge "$deadline" ]; then
+      echo "::error::Couldn't read $what from GitHub for 15 minutes, which doesn't mean CI failed. The last attempt failed with: $detail. Rerun this workflow once GitHub answers."
+      exit 1
+    fi
+    [ "$delay" -le $((deadline - now)) ] || delay=$((deadline - now))
+    echo "Couldn't read $what from GitHub: $detail. Retrying in $delay seconds."
+    sleep "$delay"
+    delay=$((delay * 2 > 120 ? 120 : delay * 2))
+  done
+}
+
+read_github "the CI / Bundle runs for $GITHUB_REF_NAME" run list --repo "$GITHUB_REPOSITORY" \
+  --workflow rust.yml --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME" --json databaseId,event,url \
+  --jq '[.[] | select(.event == "push")][0] // empty | "\(.databaseId) \(.url)"'
+found=$answer
 if [ -z "$found" ]; then
   echo "::error::CI / Bundle hasn't run for the push of $GITHUB_REF_NAME, so no checked bundles that report the tag exist to stage."
   exit 1
 fi
 read -r run source <<< "$found"
 retry="Rerun all of its jobs with 'gh run rerun $run --repo $GITHUB_REPOSITORY', whose new attempt's bundles also report the tag, and rerun this workflow once it passes."
-if ! gh run watch "$run" --repo "$GITHUB_REPOSITORY" --exit-status --interval 60 > /dev/null; then
-  echo "::error::$source failed, so no checked bundles exist to stage. Rerun its failed jobs, and rerun this workflow once it passes."
+# The job's timeout bounds how long this waits for CI to finish.
+while :; do
+  read_github "the status of $source" api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+    --jq '"\(.status) \(.conclusion)"'
+  read -r status conclusion <<< "$answer"
+  if [ "$status" = completed ]; then
+    break
+  fi
+  sleep 60
+done
+if [ "$conclusion" != success ]; then
+  echo "::error::$source failed with conclusion $conclusion, so no checked bundles exist to stage. Rerun its failed jobs, and rerun this workflow once it passes."
   exit 1
 fi
-artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
-  --jq '.artifacts[] | select(.expired | not) | "\(.name) \(.id)"')
+read_github "the artifacts of $source" api --paginate \
+  "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
+  --jq '.artifacts[] | select(.expired | not) | "\(.name) \(.id)"'
+artifacts=$answer
 ids=
 missing=
 for platform in linux_arm64 linux_amd64 darwin_arm64 windows_amd64; do

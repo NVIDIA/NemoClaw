@@ -38,5 +38,3 @@ mod partial_documents;
 mod target_assessment;
 #[path = "target_prerequisites.rs"]
 mod target_prerequisites;
-#[path = "unsupported_onboarding_journeys.rs"]
-mod unsupported_onboarding_journeys;

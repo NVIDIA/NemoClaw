@@ -167,9 +167,13 @@ async fn gateway_change_between_plan_and_apply_preserves_resources_and_allows_te
     assert!(fixture.state.lock().unwrap().sandboxes.is_empty());
 }
 
+/// A create whose reply is lost is sent again with its request ID, and the
+/// gateway answers with the object the first attempt created. The apply
+/// records it, so no pending creation holds its configuration: it can change,
+/// and teardown removes everything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE"]
-async fn interrupted_create_preserves_pending_targets_allows_unrelated_intent_and_recovers() {
+async fn a_lost_create_reply_leaves_no_pending_creation_and_its_resource_can_change() {
     let bundle = PathBuf::from(std::env::var_os("NEMOCLAW_TEST_BUNDLE").unwrap());
     let directory = tempfile::tempdir().unwrap();
     let fixture = Fixture::start().await;
@@ -182,12 +186,9 @@ async fn interrupted_create_preserves_pending_targets_allows_unrelated_intent_an
     let deployment = Deployment::new(directory.path(), &bundle);
     let cancel = CancellationToken::new();
     fixture.state.lock().unwrap().lose_create = true;
-    assert!(deployment.apply(&document, &cancel).await.is_err());
-    let effects = fixture.state.lock().unwrap().effects;
-    assert!(deployment.plan_destroy(&cancel).await.is_err());
-    assert_eq!(fixture.state.lock().unwrap().effects, effects);
-    assert_apply_unfinished(&deployment, &cancel).await;
-    // The lost reply was the inference registration's: its target cannot change.
+    deployment.apply(&document, &cancel).await.unwrap();
+    assert_eq!(fixture.state.lock().unwrap().replays, 1);
+    // The lost reply was the inference registration's: its target can change.
     let mut changed = document.clone();
     changed
         .spec
@@ -195,17 +196,7 @@ async fn interrupted_create_preserves_pending_targets_allows_unrelated_intent_an
         .get_mut("local")
         .unwrap()
         .endpoint = "http://172.20.0.1:11437/v1".into();
-    let error = deployment.apply(&changed, &cancel).await.unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("unfinished creation requires its original resource configuration"),
-        "{error}"
-    );
-    // A change that leaves every pending target as it was is accepted, and
-    // the apply finishes the interrupted creation.
-    document.metadata.name = "revised-unrelated-description".into();
-    deployment.apply(&document, &cancel).await.unwrap();
+    deployment.apply(&changed, &cancel).await.unwrap();
     assert_eq!(
         deployment.destroy(&cancel).await.unwrap().outcome,
         Outcome::Destroyed

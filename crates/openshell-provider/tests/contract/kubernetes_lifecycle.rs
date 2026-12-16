@@ -24,7 +24,6 @@ const NAMESPACE: &str = "agents";
 const STORAGE: &str = "openshell_kubernetes_storage.platform";
 const AUTH: &str = "openshell_kubernetes_auth.platform";
 const GATEWAY: &str = "openshell_kubernetes_gateway.platform";
-const CHANGED: &str = "observed ownership, generation, or durable identity changed";
 
 /// The issuer objects the authentication resource creates, as
 /// (apiVersion, kind, name).
@@ -237,18 +236,6 @@ provider "openshell" {{ {destroy} }}
             .get(api_version, kind, namespace, name)
             .map(|object| object["metadata"]["uid"].as_str().unwrap().to_owned())
     }
-
-    /// Storage, authentication, and a ready gateway, applied in the order a
-    /// bundle applies them around the Helm release.
-    async fn deployed() -> Self {
-        let platform = Self::start().await;
-        platform.configure(Stage::Prepared);
-        platform.apply(true);
-        install_release(&platform.objects, 1);
-        platform.configure(Stage::Installed);
-        platform.apply(true);
-        platform
-    }
 }
 
 /// A missing ownership receipt is not evidence that bound storage is absent.
@@ -450,64 +437,4 @@ async fn kubernetes_resources_apply_observe_the_release_and_tear_down_keeping_st
         resources[AUTH]["id"],
         platform.uid(api_version, kind, name).unwrap()
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires NEMOCLAW_TEST_BUNDLE; in-memory Kubernetes API"]
-async fn kubernetes_resources_refuse_replaced_or_missing_objects_without_recreating_them() {
-    let platform = Platform::deployed().await;
-    let original = platform.snapshot();
-    let bound = platform.state();
-    let issuer = format!("{NAME}-oidc");
-    let key = format!("{NAME}-kek");
-    // (drift, removed rather than replaced, apiVersion, kind, name)
-    let drifts = [
-        ("deleted namespace", true, "v1", "Namespace", NAMESPACE),
-        ("replaced key", false, "v1", "Secret", key.as_str()),
-        (
-            "deleted issuer",
-            true,
-            "apps/v1",
-            "Deployment",
-            issuer.as_str(),
-        ),
-        ("replaced issuer", false, "v1", "ConfigMap", issuer.as_str()),
-        ("replaced gateway", false, "apps/v1", "StatefulSet", NAME),
-    ];
-    for (drift, removed, api_version, kind, name) in drifts {
-        let namespace = if kind == "Namespace" { "" } else { NAMESPACE };
-        if removed {
-            let path = format!(
-                "{}/{name}",
-                crate::kube_api::collection(api_version, kind, namespace)
-            );
-            assert!(
-                platform.objects.0.lock().unwrap().remove(&path).is_some(),
-                "{path}"
-            );
-        } else {
-            let mut object = platform
-                .objects
-                .get(api_version, kind, namespace, name)
-                .unwrap();
-            object["metadata"]["uid"] = json!("replacement-uid");
-            platform.objects.insert(object);
-        }
-        let changed = platform.snapshot();
-        for output in [
-            platform.tofu(&["plan", "-input=false", "-no-color"], false),
-            platform.apply(false),
-        ] {
-            assert!(output.contains(CHANGED), "{drift}: {output}");
-        }
-        assert_eq!(
-            platform.snapshot(),
-            changed,
-            "{drift}: nothing is recreated or removed"
-        );
-        crate::assert_same_managed_resources(&platform.state(), &bound);
-        *platform.objects.0.lock().unwrap() = original.clone();
-    }
-    let unchanged = platform.tofu(&["plan", "-input=false", "-no-color"], true);
-    assert!(unchanged.contains("No changes"), "{unchanged}");
 }

@@ -17,6 +17,9 @@ fn native_inference_attaches_provider_without_a_managed_route() {
         r.address
             .starts_with("openshell_inference.inference_local-")
     }));
+    // An OpenAI provider registers the completions API.
+    let registration = resources.iter().find(|r| r.kind == "inference").unwrap();
+    assert_eq!(registration.values["api"], "openai-completions");
     let sandbox = &resources.iter().find(|r| r.kind == "agent").unwrap().values;
     let settings: serde_json::Value = nemoclaw_fabric::agent::compose(sandbox).unwrap();
     assert_eq!(settings["models"]["default"]["model"], "qwen3.5:0.8b");

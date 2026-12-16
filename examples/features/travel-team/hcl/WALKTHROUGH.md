@@ -3,7 +3,7 @@
 
 # Travel Team Walkthrough
 
-This walks through the travel team's HCL file by file, in the order OpenTofu wires it together.
+This walks through the travel team's HCL module by module, in the order OpenTofu wires it together.
 Each excerpt is followed by what it does and why.
 [README.md](README.md) covers running and using the team.
 
@@ -26,6 +26,7 @@ Each provider owns one part of the team:
 - **Fabric** runs an agent in each sandbox.
 
 Pin the NVIDIA providers to your bundle's version before running `tofu init`.
+Each module names the providers it uses without a version, so the root's pins apply, and uses the root's provider configuration.
 
 ```hcl
 provider "openshell" {
@@ -36,7 +37,39 @@ provider "openshell" {
 The NVIDIA providers delete the objects they own only when `destroy` is `true`, so a plain `tofu destroy` fails.
 To tear the team down, run `tofu destroy -var destroy=true`.
 
-## `models.tf`: Models
+## `main.tf`: Layers
+
+```hcl
+module "inference" {
+  source    = "./modules/inference"
+  gateway   = module.gateway.gateway
+  workspace = module.gateway.workspace
+  callers   = module.agents.callers
+```
+
+The root calls a module for each layer, and passes each one the root's variables it needs and the other layers' outputs.
+Each module declares the type of every input, so the root can't pass a value of the wrong shape.
+The gateway module returns the gateway's and the workspace's refs, which the other modules' OpenShell and Fabric objects take.
+
+The inference and agents modules feed each other.
+The agents module returns `callers`, the agents that call each model and their harnesses' executables, and the inference module registers each model for those executables.
+The inference module returns `models`, and each sandbox attaches its model's registration.
+OpenTofu resolves each module input and output on its own, so the exchange works as long as no value depends on itself: `callers` comes from the roles and their harnesses, never from `models`.
+
+## `modules/gateway`: Gateway and Workspace
+
+```hcl
+data "openshell_gateway" "current" {
+  endpoint                 = var.endpoint
+  required_compute_drivers = ["docker"]
+}
+```
+
+This checks that the gateway is reachable and runs the Docker driver, which the skills volume's `driver_config` targets.
+The module reads an existing gateway rather than installing one, and creates the team's workspace on it.
+It returns the read's `ref` as `gateway` and the workspace's `ref` as `workspace`.
+
+## `modules/inference`: Models
 
 ```hcl
 data "ollama_runtime" "local" {
@@ -52,7 +85,7 @@ This read contacts no machine.
 For the hardware profile, a memory budget, and a model pinned by digest, it returns how to run Ollama, as `launch` (entrypoint, command, environment, data path, and port) and `requirements` (shared memory, GPUs, and ulimits).
 
 ```hcl
-max_sequences = min(length(local.researchers), 2)
+max_sequences = min(length(var.callers.local.agents), 2)
 ```
 
 The researchers share the model and work at the same time, so the server serves two of them at once, the most NemoClaw's Ollama runtime allows.
@@ -96,34 +129,30 @@ The read reports its values only during apply when the server changes, and a reg
 The registration waits for the read through `depends_on` instead.
 `local.frontier_server` describes the hosted model the same way: NemoClaw doesn't run it, so nothing checks it, and `credential_env` names the variable that holds its key.
 
-## `registrations.tf`: Workspace and Credentials
-
-```hcl
-data "openshell_gateway" "current" {
-  endpoint                 = var.gateway_endpoint
-  required_compute_drivers = ["docker"]
-}
-```
-
-This checks that the gateway is reachable and runs the Docker driver, which the skills volume's `driver_config` targets.
-Every OpenShell and Fabric object takes its `ref`, as `local.gateway`.
-
 ```hcl
 resource "openshell_inference" "local" {
-  gateway   = local.gateway
-  workspace = openshell_workspace.team.ref
+  gateway   = var.gateway
+  workspace = var.workspace
   name      = "local"
   server    = local.local_server
   api       = "openai-completions"
-  binaries  = local.model_binaries.local
+  binaries  = var.callers.local.binaries
   # Registered once the model is ready.
   depends_on = [data.ollama_readiness.local]
 }
 ```
 
 This registers the local model once it's ready, so the sandboxes that attach it, and their agents, wait for it too.
-`binaries` limits the registration to the executables of the harnesses that use the local model.
+`binaries` limits the registration to the executables of the agents that call the local model, from `callers`.
 `openshell_inference.frontier` registers the hosted model the same way. During apply, NemoClaw's OpenTofu provider reads the key from the environment variable named in `credential_env` and sends it to OpenShell. The key stays out of OpenTofu state.
+
+For each model, the `models` output returns the registration's `ref`, the model's name, its endpoint as sandboxes reach it, and `key_env`, the registration's `sandbox_env`: the variable sandboxes see the model's key in, empty for the local model, which takes no key.
+
+## `modules/agents`: Agents
+
+The agents module holds what each role needs besides its model: its tools' credentials, its network grants, its sandbox, and its agent.
+
+### `integrations.tf`: Web Search and Booking Credentials
 
 ```hcl
 sandbox_env = var.search.provider == "brave" ? "BRAVE_SEARCH_API_KEY" : "TAVILY_API_KEY"
@@ -151,7 +180,7 @@ mcp {
 
 OpenShell enforces these rules on the credentialed endpoint. The buyer's sandbox policy adds no separate grant for that destination.
 
-## `policies.tf`: Network Grants
+### `policies.tf`: Network Grants
 
 ```hcl
 for host in lookup(var.research_sources, role, []) : "${role}-${replace(host, ".", "-")}" => host
@@ -159,7 +188,7 @@ for host in lookup(var.research_sources, role, []) : "${role}-${replace(host, ".
 
 `local.grants` names the research sources for each role. Each researcher gets `GET` access to its own sources over HTTPS. The scheduler and buyer use their attached providers.
 
-## `agents.tf`: Sandboxes and Agents
+### `main.tf`: Sandboxes and Agents
 
 ```hcl
 roles = merge(
@@ -173,13 +202,14 @@ roles = merge(
 
 This table describes the team.
 Grants, registrations, sandboxes, and agents are all derived from it, so adding a researcher means adding one entry to `local.researchers`.
-Every role runs Hermes.
+Every role runs Hermes, and `model` names one of the inference module's `models`.
 
 ```hcl
 binaries = { for role, harness in data.fabric_harness.agent : role => jsondecode(harness.launch_json).binaries }
 ```
 
 Each role's executables come from its harness, so grants and registrations follow when an image changes.
+The `callers` output collects them by model for the inference module's registrations.
 
 ```hcl
 instructions = {
@@ -189,14 +219,16 @@ instructions = {
 Instructions are Markdown templates with the JSON Schemas of each hand-off embedded, so a researcher's reply schema is also the scheduler's input schema.
 
 ```hcl
-provider    = "custom"
-model       = var.local_model.name
+provider = "custom"
+model    = model.name
+base_url = model.endpoint
 ```
 
 Hermes's `custom` profile is for OpenAI-compatible servers.
 It sends the `reasoning_effort` that turns a model's reasoning off, which Fabric's Hermes adapter asks for by default; Ollama and NVIDIA's API both honor it.
 With reasoning on, Nemotron spends its output budget reasoning and misses Fabric's invocation deadline.
-The hosted model uses the same profile, and its `api_key_env` is `openshell_inference.frontier.sandbox_env`, the variable sandboxes see its key in.
+Both models use this profile.
+The hosted model's `api_key_env` is its `key_env`, the variable sandboxes see its key in; the local model takes no key, so its agents get `NEMOCLAW_ANONYMOUS_API_KEY`, which the harness's launch sets.
 
 ```hcl
 tools = settings.search ? ["web"] : role == "scheduler" ? ["delegation"] : ["bookings"]
@@ -219,7 +251,7 @@ This holds each agent's configuration, so the sandbox can be replaced when it ch
 
 ```hcl
 providers = concat(
-  [each.value.model == "local" ? openshell_inference.local.ref : openshell_inference.frontier.ref],
+  [var.models[each.value.model].registration],
   each.value.search ? [openshell_api.research.ref] : [],
   each.key == "buyer" ? [openshell_api.bookings.ref] : [],
 )
@@ -254,14 +286,14 @@ The `skills` block applies only to researchers with a skills volume. The buyer's
 
 In the [Docker booking authentication test](README.md#booking-authentication), the service received the expected bearer key on both the quote and booking requests.
 
-## `outputs.tf`: Invoking Agents
+### `outputs.tf`: Invoking Agents
 
 ```hcl
 output "agents" {
   description = "What invoking each agent needs: its workspace, sandbox, agent name, and Fabric runtime ID."
   value = {
     for role, agent in fabric_agent.agent : role => {
-      workspace  = openshell_workspace.team.name
+      workspace  = var.workspace.name
       sandbox    = openshell_sandbox.agent[role].name
       agent      = agent.name
       runtime_id = agent.runtime_id
@@ -270,4 +302,5 @@ output "agents" {
 }
 ```
 
-This is everything `openshell sandbox exec … fabric-agent-ctl invoke` needs to call an agent; [README.md](README.md#use-it) shows the commands.
+The agents module returns this, and the root's `agents` output passes it on.
+It's everything `openshell sandbox exec … fabric-agent-ctl invoke` needs to call an agent; [README.md](README.md#use-it) shows the commands.

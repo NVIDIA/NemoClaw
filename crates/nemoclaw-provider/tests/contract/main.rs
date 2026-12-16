@@ -20,13 +20,6 @@ mod http_fixture;
 #[path = "../../../test-support/kube_api.rs"]
 mod kube_api;
 use http_fixture as transport;
-/// Fabric catalog fixtures shared with the end-to-end tests.
-#[path = "../../../nemoclaw-e2e/src/image_runtime.rs"]
-#[expect(
-    dead_code,
-    reason = "the contract tests use only some of the end-to-end catalog fixtures"
-)]
-mod image_runtime;
 
 mod failures;
 mod fakes;
@@ -91,6 +84,44 @@ async fn retained_storage_keeps_its_identity() {
             ("NEMOCLAW_FIXTURE_CONTROL", &control.endpoint),
         ],
     );
+}
+
+/// `hcl/ollama/tests`: Ollama's readiness and capacity pass for a ready server
+/// on an engine with room for it, through an isolated SSH simulator.
+#[test]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; isolated SSH fixture"]
+fn ollama_reads_pass_for_a_ready_server_with_room() {
+    use serde_json::json;
+    // The GPU memory the simulated engine reports.
+    const TOTAL_GIB: u64 = 192;
+    let root = workspace();
+    root.copy(std::path::Path::new(HCL).join("ollama"));
+    let remote = root.path();
+    // Beside the providers, where Windows finds it before the relay on PATH.
+    nemoclaw_test_fixtures::ssh::install_simulator(remote, remote);
+    for (file, value) in [
+        (
+            "engine.json",
+            json!({"effects": 0, "container": {"Id": "owned",
+                "Name": "/nc-0123456789abcdef-ollama-qwen",
+                "State": {"Running": true, "StartedAt": "2026-09-15T00:00:00Z"}}}),
+        ),
+        (
+            "fixture.json",
+            json!({"files": {"/data/status.json": {"phase": "ready",
+                "updated": "2026-09-15T00:00:01Z", "pid": 42, "detail": ""}}}),
+        ),
+        ("control.json", json!({"total_capacity_gib": TOTAL_GIB})),
+    ] {
+        std::fs::write(remote.join(file), value.to_string()).unwrap();
+    }
+    let path = nemoclaw_test_fixtures::path_with(remote);
+    let total = TOTAL_GIB.to_string();
+    root.test_all(&[
+        ("NEMOCLAW_TEST_REMOTE", remote.as_os_str()),
+        ("PATH", path.as_os_str()),
+        ("TF_VAR_total_gib", std::ffi::OsStr::new(&total)),
+    ]);
 }
 
 /// A workspace with this package's providers under test (vllm, ollama, and
@@ -174,16 +205,16 @@ fn every_type_has_a_contract_test() {
     let sources = tofu::contract_sources(CONTRACT);
     let missing: Vec<_> = types
         .iter()
-        .filter(|name| {
-            let kind = name.strip_prefix("nemoclaw_").unwrap_or(name);
-            !sources.contains(name.as_str())
-                && !sources.contains(&format!("\"{kind}\""))
-                && !ELSEWHERE.iter().any(|(elsewhere, _)| *elsewhere == kind)
+        .filter(|kind| {
+            !tofu::declares(&sources, kind)
+                && !ELSEWHERE
+                    .iter()
+                    .any(|(elsewhere, _)| *elsewhere == kind.as_str())
         })
         .collect();
     for (kind, _) in ELSEWHERE {
         assert!(
-            !sources.contains(&format!("nemoclaw_{kind}\"")),
+            !tofu::declares(&sources, kind),
             "{kind} has a contract test; remove it from ELSEWHERE"
         );
     }

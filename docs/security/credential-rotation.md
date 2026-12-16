@@ -16,7 +16,7 @@ An agent restarts only when its sandbox is replaced, for example when its config
 When apply registers a new inference, web search, or API key, it replaces each sandbox that attaches that registration, so the sandbox's agent starts with the new key.
 Replacing a sandbox deletes its files and conversations, except those on mounted volumes.
 Keep the old upstream key valid until every sandbox that uses it has been replaced, then revoke it.
-Refer to OpenShell's [runtime limitations](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/providers/profiles.mdx#runtime-limitations).
+Refer to OpenShell's [runtime limitations](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/providers/profiles.mdx#runtime-limitations).
 
 ## Inference, Web Search, and API Keys You Supply
 
@@ -38,9 +38,6 @@ An apply that finds the same value changes nothing.
 In hand-written HCL, a `tofu plan` whose environment holds the new value shows the registration's in-place update.
 The provider doesn't replace sandboxes.
 To replace a sandbox, and its agent, when the key changes, list the registration's `credential_digest` in the sandbox's `lifecycle.replace_triggered_by`, as NemoClaw's own deployments do, or run `tofu apply -replace=openshell_sandbox.NAME`.
-A registration that an earlier provider release created has no `credential_digest`.
-The first plan or apply that can read its variable records the digest of the value the variable then holds, without updating the registration or replacing sandboxes.
-If that value differs from the registered one, rotate it once through a new variable.
 
 ## Generated Keys and Managed Gateway Keys
 

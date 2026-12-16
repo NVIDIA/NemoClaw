@@ -47,7 +47,7 @@ jobs:
           docker buildx bake --builder brev openclaw \
             --set 'openclaw.output=type=oci,dest=candidate-image/image.tar' \
             --metadata-file candidate-image/metadata.json
-          python3 tools/ci/brev_image.py record candidate-image "$GITHUB_SHA"
+          bash tools/ci/brev-image.sh record candidate-image "$GITHUB_SHA"
       - name: Upload candidate image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

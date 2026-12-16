@@ -62,6 +62,20 @@ impl JourneyState {
                 "The answer does not satisfy its field schema.",
             ));
         }
+        // A template's placeholder digest satisfies the schema but names no
+        // image, and apply refuses it.
+        if id.starts_with("/spec/sandboxes/")
+            && id.ends_with("/image/ref")
+            && value
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_some_and(nemoclaw_sdk::config::is_placeholder_image)
+        {
+            return Err(diagnostic(
+                "journey",
+                "This is the template's all-zero placeholder digest, which names no image. Enter the image's reference from the Images table of the release notes, or the digest of an image you built.",
+            ));
+        }
         if matches!(
             question.target,
             QuestionTarget::SdkField {

@@ -35,7 +35,7 @@ regex.workspace = true
 async-trait.workspace = true
 tokio-util.workspace = true
 reqwest.workspace = true
-futures-util.workspace = true
+httpdate = "1"
 tempfile.workspace = true
 getrandom.workspace = true
 
@@ -63,3 +63,4 @@ execution = [
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 serde-saphyr.workspace = true
+futures-util.workspace = true

@@ -87,17 +87,15 @@ run "verify" {
   # agent with the address, model, and the sandbox's name for the key.
   assert {
     condition = (
-      openshell_inference.inference_qwen-b075dac4a454574dfe89ff08.server.endpoint == "http://172.30.131.1:${data.vllm_runtime.inference_service_inference_qwen.launch.port}/v1"
-      && keys(module.observed.registrations) == [openshell_inference.inference_qwen-b075dac4a454574dfe89ff08.registration]
-      && values(module.observed.registrations)[0].config["OPENAI_BASE_URL"] == openshell_inference.inference_qwen-b075dac4a454574dfe89ff08.server.endpoint
+      length(module.observed.registrations) == 1
+      && values(module.observed.registrations)[0].config["OPENAI_BASE_URL"] == "http://172.30.131.1:${data.vllm_runtime.inference_service_inference_qwen.launch.port}/v1"
       && values(module.observed.registrations)[0].credentials == {
-        (openshell_inference.inference_qwen-b075dac4a454574dfe89ff08.sandbox_env) = "file:${module.fixtures.services.qwen.name}:/credentials/inference-key"
+        (module.observed.agents.assistant.start.configuration.models.primary.api_key_env) = "file:${module.fixtures.services.qwen.name}:/credentials/inference-key"
       }
-      && module.observed.agents.assistant.providers == [openshell_inference.inference_qwen-b075dac4a454574dfe89ff08.registration]
+      && module.observed.agents.assistant.providers == keys(module.observed.registrations)
       && module.observed.agents.assistant.policy_endpoints == ["172.30.131.1:${data.vllm_runtime.inference_service_inference_qwen.launch.port}/v1/**"]
       && module.observed.agents.assistant.start.configuration == jsondecode(terraform_data.agent_assistant.input)
-      && module.observed.agents.assistant.start.configuration.models.primary.base_url == openshell_inference.inference_qwen-b075dac4a454574dfe89ff08.server.endpoint
-      && module.observed.agents.assistant.start.configuration.models.primary.api_key_env == openshell_inference.inference_qwen-b075dac4a454574dfe89ff08.sandbox_env
+      && module.observed.agents.assistant.start.configuration.models.primary.base_url == values(module.observed.registrations)[0].config["OPENAI_BASE_URL"]
       && module.observed.agents.assistant.start.configuration.models.primary.model == "Qwen/Qwen3-4B"
     )
     error_message = "The vLLM binding, its key, the sandbox's access, or the agent's configuration differs from the service."

@@ -1398,13 +1398,17 @@ fn a_nooa_journey_offers_the_workflow_targets_its_image_registers() {
     .unwrap();
     let resolved = state.resolve(&capabilities).unwrap();
     let question = resolved.question("workflow:/target_id").unwrap();
-    assert_eq!(
-        question.choices(),
-        [
-            json!("nvidia.nooa.arc-solver"),
-            json!("nvidia.nooa.coding-agent")
-        ]
+    let registered: Vec<serde_json::Value> = FabricCatalog::bundled()
+        .targets
+        .iter()
+        .filter(|target| target["descriptor"]["adapter_id"] == "nvidia.fabric.nooa")
+        .map(|target| target["descriptor"]["id"].clone())
+        .collect();
+    assert!(
+        !registered.is_empty(),
+        "the catalog registers no NOOA target"
     );
+    assert_eq!(question.choices(), registered.as_slice());
 }
 
 #[test]
@@ -2175,9 +2179,13 @@ fn delegation_facts(capabilities: &Capabilities) -> DelegationFacts {
         discovery::ObservationStatus,
         inference_discovery::{AuthenticationStatus, CredentialObservation, EndpointObservation},
     };
-    let base =
-        PartialDocument::from_yaml(include_bytes!("../../../examples/onboarding/openclaw.yaml"))
-            .unwrap();
+    // Delegation refuses the starter file's placeholder digest, so the
+    // template names a stand-in image instead.
+    let template = include_str!("../../../examples/onboarding/openclaw.yaml").replace(
+        &format!("@sha256:{}", "0".repeat(64)),
+        &format!("@sha256:{}", "1".repeat(64)),
+    );
+    let base = PartialDocument::from_yaml(template.as_bytes()).unwrap();
     let mut state = JourneyDefinition::new("delegate", base)
         .ask([
             "/spec/sandboxes/assistant/harness/kind",
@@ -4357,10 +4365,20 @@ fn adapter_setting_questions_carry_fabric_descriptions() {
     let described = resolution
         .question("adapter:nvidia.fabric.hermes:/terminal_timeout")
         .expect("described setting");
-    assert_eq!(
-        described.description(),
-        Some("Maximum number of seconds for a Hermes terminal operation.")
+    let catalog = FabricCatalog::bundled();
+    let hermes = catalog
+        .adapters
+        .iter()
+        .find(|adapter| adapter.adapter_id() == "nvidia.fabric.hermes")
+        .expect("the catalog has the Hermes adapter");
+    let description =
+        hermes.descriptor["settings_schema"]["properties"]["terminal_timeout"]["description"]
+            .as_str();
+    assert!(
+        description.is_some(),
+        "Fabric describes no terminal_timeout"
     );
+    assert_eq!(described.description(), description);
     // Fabric does not describe Pi's `extensions`; no generic text stands in for it.
     values["spec"]["sandboxes"]["assistant"]["harness"] = json!({"kind": "nvidia.fabric.pi"});
     let base = PartialDocument::from_yaml(values.to_string().as_bytes()).unwrap();
@@ -4447,7 +4465,7 @@ fn minimally_supplied_inline_envelope_materializes_through_one_resolver() {
         ),
         (
             "/spec/sandboxes/assistant/image/ref",
-            json!(format!("nc-fabric@sha256:{}", "0".repeat(64))),
+            json!(format!("nc-fabric@sha256:{}", "1".repeat(64))),
         ),
         ("/spec/sandboxes/assistant/agent/name", json!("primary")),
         (

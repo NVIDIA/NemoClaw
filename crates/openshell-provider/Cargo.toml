@@ -35,24 +35,22 @@ async-trait.workspace = true
 getrandom.workspace = true
 openshell-core.workspace = true
 prost-types.workspace = true
-openshell-policy.workspace = true
 openshell-sdk.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tf-provider.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
 tonic.workspace = true
 
 [dev-dependencies]
 nemoclaw-sdk = { path = "../nemoclaw-sdk" }
 nemoclaw-test-fixtures = { path = "../nemoclaw-test-fixtures" }
+openshell-policy.workspace = true
 # Certificates for a fake gateway that requires mutual TLS.
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 tar.workspace = true
 tempfile.workspace = true
 url.workspace = true
-serde_json.workspace = true
 prost.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

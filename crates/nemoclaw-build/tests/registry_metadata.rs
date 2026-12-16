@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A metadata bundle read from a registry instead of a local archive.
 
-use nemoclaw_build::images::registry_metadata;
+use nemoclaw_build::images::{registry_metadata, unpushed_registry_metadata};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,7 +18,7 @@ fn digest(bytes: &[u8]) -> String {
 
 /// A registry for `agent` that challenges anonymous requests for a bearer token,
 /// serving `blobs` by digest. Returns its address and the requests it saw.
-fn registry(blobs: BTreeMap<String, String>) -> (String, Arc<Mutex<Vec<String>>>) {
+pub(super) fn registry(blobs: BTreeMap<String, String>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -136,6 +136,34 @@ async fn a_registry_bundle_holds_every_linux_platform_as_exact_bytes() {
         !seen.iter().any(|path| path.contains(&"a".repeat(64))),
         "attestations are skipped"
     );
+}
+
+#[tokio::test]
+async fn an_index_not_yet_pushed_bundles_what_staging_reads_once_it_is() {
+    let (root, mut blobs) = image(&["arm64", "amd64"]);
+    let (pushed, _) = registry(blobs.clone());
+    let staged = registry_metadata(&format!("{pushed}/org/agent@{root}"), None)
+        .await
+        .unwrap();
+    let index = blobs.remove(&root).unwrap();
+    let (address, seen) = registry(blobs);
+    let reference = format!("{address}/org/agent@{root}");
+    let bundle = unpushed_registry_metadata(&reference, index.as_bytes(), None)
+        .await
+        .unwrap();
+    assert_eq!(bundle, staged);
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path| path.ends_with(&root)),
+        "the index isn't read from the registry"
+    );
+    let error = unpushed_registry_metadata(&reference, format!("{index}\n").as_bytes(), None)
+        .await
+        .unwrap_err();
+    assert!(error.contains("does not match its digest"), "{error}");
 }
 
 #[tokio::test]

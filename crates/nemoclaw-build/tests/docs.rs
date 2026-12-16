@@ -294,7 +294,7 @@ fn renders_the_pinned_shared_guide_without_a_v1_source_copy() {
     git(&["commit", "--quiet", "-m", "Shared guide"]);
     let pin = git(&["rev-parse", "HEAD"]);
     fs::write(
-        root.join("fern/main-source.json"),
+        root.join("fern/v0-source.json"),
         serde_json::json!({"revision": pin.trim()}).to_string(),
     )
     .unwrap();
@@ -303,7 +303,7 @@ fn renders_the_pinned_shared_guide_without_a_v1_source_copy() {
         root.join("fern/pages.json"),
         serde_json::json!({"sections": [{"title":"Resources", "pages":[{
             "title":"Shared", "slug":"resources/shared", "source":"docs/shared.mdx",
-            "from-main":true
+            "from-v0":true
         }]}]})
         .to_string(),
     )

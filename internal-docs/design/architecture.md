@@ -31,6 +31,9 @@ OpenTofu executes the graph with its default parallelism.
 The provider implements resource operations against SDK desired-state and observation contracts.
 Pure policy compilation stays in SDK configuration; OpenShell transport and mutation code belong to the provider.
 
+Provider crates (`nemoclaw-provider`, `openshell-provider`, and `fabric-provider`), `nemoclaw-discovery`, and the crates below them (`nemoclaw-backend`, `nemoclaw-tofu`, `nemoclaw-docker`, `nemoclaw-openshell`, `nemoclaw-fabric`, and `nemoclaw-runtime`) must not depend on `nemoclaw-sdk`; their `dev-dependencies` may.
+The SDK and providers meet at the lower crates and resource schemas instead of linking the SDK into provider binaries, and [`provider_dependencies.rs`](../../crates/nemoclaw-build/tests/provider_dependencies.rs) rejects new normal dependency paths to `nemoclaw-sdk` while existing paths are removed.
+
 The [provider reference](../../docs/reference/provider.md) owns resource-specific contracts and protocol details.
 Implementation starts at [Deployment](../../crates/nemoclaw-sdk/src/deployment/mod.rs), [graph compilation](../../crates/nemoclaw-sdk/src/compile.rs), and [backend contracts](../../crates/nemoclaw-backend/src/contract.rs).
 
@@ -83,7 +86,7 @@ The connected implementation retains the SDK's raw API only for operations or fi
 The Rust SDK uses gRPC; adopting it does not remove the gateway RPC boundary.
 NemoClaw supplies the channel to preserve mutual TLS, lazy connection, and timeout settings that the pinned SDK configuration cannot express.
 
-At the pinned OpenShell revision `152c59d3178039e3fbb4a5595f9fff7216a6be92`, the SDK has these integration limits:
+At the pinned OpenShell revision `2b9b535669d7348d109ca3193a8114eb30d53435`, the SDK has these integration limits:
 
 | Requirement | SDK limit | Consequence |
 |---|---|---|
@@ -97,7 +100,7 @@ At the pinned OpenShell revision `152c59d3178039e3fbb4a5595f9fff7216a6be92`, the
 | Bounded exec against a verified identity | High-level exec addresses the sandbox by name, buffers output without a size cap, and does not reject every malformed event sequence | Verify identity before workspace-scoped exec; retain the local deadline, output limits, and event validation |
 | Secret-safe diagnostics | SDK bearer construction does not mark metadata sensitive; SDK errors can retain upstream diagnostic text | Preserve sensitive metadata and NemoClaw's redacted error mapping |
 
-These limits are verified against the pinned [SDK manifest](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/Cargo.toml), [configuration](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/config.rs), [client](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/client.rs), [types](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/types.rs), and [authentication interceptor](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/auth.rs).
+These limits are verified against the pinned [SDK manifest](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/crates/openshell-sdk/Cargo.toml), [configuration](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/crates/openshell-sdk/src/config.rs), [client](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/crates/openshell-sdk/src/client.rs), [types](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/crates/openshell-sdk/src/types.rs), and [authentication interceptor](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/crates/openshell-sdk/src/auth.rs).
 The supported raw escape hatch provides an SDK integration point but still exposes protobuf compatibility risk.
 NemoClaw constructs the client without a token refresher; neither the selected high-level operations nor raw calls automatically retry mutations.
 A [telemetry test](../../crates/nemoclaw-sdk/tests/telemetry.rs) proves telemetry remains disabled even when the process environment requests it.
@@ -232,7 +235,8 @@ A mutation can return an established binding together with an error; the caller 
 Automatic rollback could destroy useful data or repeat an operation whose response was lost.
 
 Before an apply, the SDK records the OpenShell and Fabric targets it may create or replace; OpenTofu saves every other resource's ID.
-A lost creation response can leave an object outside OpenTofu state, so retries must retain those targets' original configuration until reconciliation succeeds.
+Each OpenShell create carries a request ID, with which OpenShell runs the create at most once, so the provider sends a create whose response is lost again and records the object the first attempt created.
+A create that OpenShell never confirms, because the gateway does not answer within the provider's retry window or OpenTofu stops during the create, and a Fabric start whose response is lost can still leave an object outside OpenTofu state, so retries must retain those targets' original configuration until reconciliation succeeds.
 Unrelated settings can change, and retries preserve earlier pending targets.
 When an apply fails, the SDK forgets the targets it added that OpenTofu never started, because a failure stops OpenTofu before the resources that depend on it.
 

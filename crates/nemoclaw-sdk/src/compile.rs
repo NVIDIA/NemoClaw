@@ -88,6 +88,9 @@ fn api_target(
     if let Some(header) = &api.header_name {
         values.insert("header_name".into(), header.clone());
     }
+    if let Some(template) = &api.path_template {
+        values.insert("path_template".into(), template.clone());
+    }
     if let Some(name) = &api.sandbox_env {
         values.insert("sandbox_env".into(), name.clone());
     }

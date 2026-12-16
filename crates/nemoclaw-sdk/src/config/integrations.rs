@@ -19,7 +19,7 @@ pub enum Integration {
 /// A key-authenticated HTTP API. OpenShell injects the key into requests to each endpoint's host, port and path subtree from the harness's executables.
 pub struct Api {
     #[schemars(length(min = 1))]
-    /// The API's HTTPS URLs. One key reaches each URL's host, port and path subtree.
+    /// The API's HTTPS URLs, and wss URLs for its WebSocket endpoints. One key reaches each URL's host, port and path subtree, and OpenShell replaces the key in a WebSocket client's text messages.
     pub endpoints: Vec<String>,
     /// Host environment reference holding the API key.
     pub credential: SecretRef,
@@ -29,12 +29,16 @@ pub struct Api {
     pub sandbox_env: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "ApiAuthStyle")]
-    /// How the key is sent: bearer, the default, as a bearer token, or header, as the raw value of headerName.
+    /// How the key is sent: bearer, the default, as a bearer token; header, as the raw value of headerName; path, in place of {credential} in pathTemplate, which must match the request path exactly; or pathSubtree, the same with any path beneath the template.
     pub auth_style: Option<ApiAuthStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "String")]
     /// The header that carries the key. Defaults to Authorization for bearer; required for header.
     pub header_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
+    /// The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree.
+    pub path_template: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -43,6 +47,8 @@ pub struct Api {
 pub enum ApiAuthStyle {
     Bearer,
     Header,
+    Path,
+    PathSubtree,
 }
 
 impl ApiAuthStyle {
@@ -50,6 +56,8 @@ impl ApiAuthStyle {
         match self {
             Self::Bearer => "bearer",
             Self::Header => "header",
+            Self::Path => "path",
+            Self::PathSubtree => "path_subtree",
         }
     }
 }
@@ -328,6 +336,7 @@ impl RuntimeWebSearch {
             ),
             auth_style: Some(auth_style),
             header_name: header_name.map(Into::into),
+            path_template: None,
         };
         (api, self.provider.rest_policy().to_string())
     }

@@ -5,44 +5,65 @@
 //!
 //! The provider's data sources and onboarding read the target through the same
 //! functions: a plan through OpenTofu, because apply reads again and resources
-//! consume the results, and onboarding directly, with [`observe`].
+//! consume the results, and onboarding directly, with `observe`.
+#[cfg(feature = "client")]
 mod engine;
+#[cfg(feature = "client")]
 mod facts;
+#[cfg(feature = "client")]
 pub mod gateway;
+pub mod hardware;
+pub mod inference;
+#[cfg(feature = "client")]
+mod inference_catalog;
+#[cfg(feature = "client")]
 mod local;
+mod types;
 
+#[cfg(feature = "client")]
 pub use engine::{
     Direct, Engine, Engines, GATEWAY_PORT_TAKEN, check_gateway_port, gateway_engine_info,
     is_missing, optional, remote,
 };
+#[cfg(feature = "client")]
 pub use facts::{
     DirectEngineProbe, docker_desktop, observe_engine, observe_engine_facts,
     observe_gateway_prerequisites, observe_hardware, observe_host,
 };
+pub use hardware::{EngineFeatures, GpuObservation, HardwareObservation, engine_features};
+#[cfg(feature = "client")]
+pub use inference::observe_endpoint;
+pub use inference::{
+    AuthenticationStatus, CredentialObservation, EndpointObservation, EndpointRequest,
+    observe_credential,
+};
+#[cfg(feature = "client")]
 pub use local::local_engine_candidates;
+#[cfg(feature = "client")]
 pub use nemoclaw_docker::ssh_command;
+#[cfg(feature = "client")]
 pub use nemoclaw_fabric::{judge_image, observe_agent_images, observe_fabric};
-pub use nemoclaw_sdk::inference_discovery::observe_endpoint;
-
-use futures_util::future::join_all;
-use nemoclaw_sdk::{
-    CancellationToken, Error, Secrets,
-    discovery::{
-        DiscoveryObservation, DiscoveryObservations, DiscoveryQuery, DiscoveryRequest,
-        FabricRequest, GatewayRequest, distinct,
-    },
-    inference_discovery::observe_credential,
+pub use types::{
+    AgentImagesObservation, AgentImagesRequest, CredentialRequest, DiscoveryObservation,
+    DiscoveryObservations, DiscoveryQuery, DiscoveryRequest, EngineObservation, EngineProbe,
+    FabricObservation, FabricRequest, GATEWAY_PREREQUISITES, GatewayCapabilities,
+    GatewayObservation, GatewayPrerequisitesObservation, GatewayRequest, HardwareRequest,
+    ObservationStatus, Query, RuntimeImageObservation, distinct,
 };
 
 /// Answer each distinct query, reading independent facts concurrently. A read
 /// that fails is an unknown observation, never absence, so the only error is
 /// cancellation. An image read on a platform takes it from its engine's answer.
+#[cfg(feature = "client")]
 pub async fn observe(
     queries: &[DiscoveryQuery],
     engines: &dyn Engines,
-    secrets: &dyn Secrets,
-    cancel: &CancellationToken,
-) -> Result<DiscoveryObservations, Error> {
+    secrets: &dyn nemoclaw_backend::Secrets,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<DiscoveryObservations, nemoclaw_backend::Error> {
+    use futures_util::future::join_all;
+    use nemoclaw_backend::Error;
+
     let distinct = distinct(queries);
     let work = async {
         let platforms: Vec<DiscoveryRequest> = distinct
@@ -87,7 +108,9 @@ pub async fn observe(
                 }) => {
                     // A cluster image is read from its metadata bundle, not an engine.
                     let mut observed = match metadata_env {
-                        Some(name) => nemoclaw_sdk::image_metadata::observe(secrets, name, image),
+                        Some(name) => {
+                            nemoclaw_fabric::image_metadata::observe(secrets, name, image)
+                        }
                         None => observe_fabric(engines, engine, image).await,
                     };
                     let platform = platform(requested);
@@ -104,10 +127,10 @@ pub async fn observe(
                     DiscoveryObservation::Inference(observe_endpoint(request, secrets).await)
                 }
                 DiscoveryQuery::Gateway(GatewayRequest {
-                    gateway,
+                    connection,
                     compute_drivers,
                 }) => DiscoveryObservation::Gateway(
-                    gateway::observe_gateway(gateway, compute_drivers, secrets).await,
+                    gateway::observe_gateway(connection, compute_drivers, secrets).await,
                 ),
                 DiscoveryQuery::Credential(request) => DiscoveryObservation::Credential(
                     observe_credential(secrets, &request.reference),

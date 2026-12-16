@@ -80,7 +80,7 @@ Test cleanup must leave that external service and its storage untouched.
 Treat a service labeled `org.nemoclaw.lifecycle=persistent` or `org.nemoclaw.test-cleanup=preserve` as externally owned: record its endpoint and reuse it after readiness checks; never stop, destroy, or prune its container, network, image, or volumes during test cleanup.
 Resolve its credential volume from the container's `/credentials` mount rather than assuming a volume name.
 Keeping it available requires an operator-owned lifecycle; it does not follow from retaining model weights.
-The current YAML schema requires at least one sandbox, so removing every sandbox from an old YAML is not a supported model-only deployment.
+A YAML with `sandboxes: {}` deploys the gateway and the model service without agents; see [Deploying Only the Gateway and Services](../../../../docs/build-deploy/usage.md#deploying-only-the-gateway-and-services).
 Establish that persistent deployment separately before running this verification skill.
 
 ### Existing Endpoint (Default Here)

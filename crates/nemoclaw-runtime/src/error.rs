@@ -13,6 +13,8 @@ pub enum Error {
     #[error("{0}")]
     Hardware(#[from] crate::hardware::HardwareDiagnostic),
     #[error("{0}")]
+    Metadata(#[from] crate::snapshot::MetadataDiagnostic),
+    #[error("{0}")]
     State(&'static str),
     #[error("{0}")]
     Conflict(&'static str),

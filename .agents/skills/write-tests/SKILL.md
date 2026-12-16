@@ -30,12 +30,13 @@ Search by the resource type, field, error text, and fixture fault, not only by t
 ## 3. Choose the layer
 
 Use the cheapest layer that can observe the behavior.
+Provider logic is tested only in unit and contract tests.
 
 | Layer | Owns | Put it in |
 |---|---|---|
 | Unit | One crate's rules with in-process fakes: parsing, validation, compilation, planning, formatting, provider backends, and the SDK's stage order and saved state over a scripted OpenTofu | The crate's `src` tests or its `integration` binary |
-| Contract | One provider type through pinned OpenTofu against fake gateways, engines, model servers, or Kubernetes APIs: what it plans, applies, refreshes, and tears down, including after failures | `crates/<provider>/tests/contract/` |
-| Integration | The SDK-compiled graph across providers, and the SDK and CLI over a bundle, against local fixtures | `crates/nemoclaw-e2e/tests/integration/` |
+| Contract | One provider type through pinned OpenTofu against fake gateways, engines, model servers, or Kubernetes APIs: what it plans, applies, refreshes, and tears down, including after failures, and the provider's own logic | `crates/<provider>/tests/contract/` |
+| Integration | The SDK-compiled graph across providers, and the SDK and CLI over a bundle, against local fixtures that mock upstream dependencies: most cases, both successful and failing | `crates/nemoclaw-e2e/tests/integration/` |
 | Live E2E | Only what needs a real Docker engine, cluster, image, model, or host | `crates/nemoclaw-e2e/tests/e2e/` |
 
 Keep live E2E tests to successful paths: a deployment comes up, agents answer, and an unchanged reapply changes nothing.
@@ -71,7 +72,7 @@ Assert the few semantic facts that identify a failure, one outcome per assertion
 - Expose facts from fixtures and write the expectation in the test.
 - Don't write change detectors: tests that read source, configuration, workflows, or documentation and assert their structure, strings, or contents, and golden files that copy current output. They fail on harmless edits and pass on real bugs.
   Test a GitHub workflow by running it on pull requests or by dispatch, and a workflow step's script by running it against fake tools.
-  A test may read such files only to apply a rule to every file of a kind that a run cannot reveal, such as the [workflow rules](../../../internal-docs/contributing/testing.md#workflow-rules), or to compare generated files with their generator.
+  A test may read such files only in the cases that [Writing tests](../../../internal-docs/contributing/testing.md#writing-tests) names: a rule over every file of a kind that a run cannot reveal, and a checked-in file compared with its generator.
 
 Show that each new assertion can fail: break the behavior, or point the assertion at a value the resource does hold, observe the failure, and revert.
 

@@ -118,9 +118,14 @@ words!(Hardware {
 words!(InferenceHost {
     Anthropic = "anthropic",
     BuildNvidiaCom = "build.nvidia.com",
+    CustomAnthropic = "custom-anthropic",
+    CustomOpenai = "custom-openai",
+    Gemini = "gemini",
     InferenceNvidiaCom = "inference.nvidia.com",
     Local = "local",
+    Nous = "nous",
     Openai = "openai",
+    Openrouter = "openrouter",
     Other = "other",
 });
 words!(ComputeDriver {
@@ -164,9 +169,9 @@ pub mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    /// The schema registered with the collector in TEST on 2026-11-20.
+    /// The schema to register with the collector for 5.1. 5.0 was registered in TEST on 2026-11-20.
     fn registered() -> Value {
-        serde_json::from_str(include_str!("registered-schema-5.0.json")).unwrap()
+        serde_json::from_str(include_str!("registered-schema-5.1.json")).unwrap()
     }
 
     fn registered_event() -> Value {
@@ -208,7 +213,7 @@ pub mod tests {
     /// Records that between them use every word of every closed list.
     fn every_word() -> Vec<Value> {
         let event = registered_event();
-        (0..8)
+        (0..11)
             .map(|index| {
                 let mut value = serde_json::to_value(sample()).unwrap();
                 for (field, words) in event["properties"].as_object().unwrap() {
@@ -217,7 +222,7 @@ pub mod tests {
                     }
                 }
                 let hosts = event["properties"]["inferenceHosts"]["items"]["enum"].clone();
-                value["inferenceHosts"] = json!([hosts[index % 6]]);
+                value["inferenceHosts"] = json!([hosts[index % 11]]);
                 value
             })
             .collect()

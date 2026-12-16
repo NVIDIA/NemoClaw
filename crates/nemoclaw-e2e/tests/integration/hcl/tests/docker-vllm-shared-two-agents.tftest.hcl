@@ -69,20 +69,13 @@ run "verify" {
       length(module.observed.registrations) == 2
       && module.observed.agents.assistant.providers != module.observed.agents.researcher.providers
       && alltrue([
-        for binding in [openshell_inference.inference_qwen-b075dac4a454574dfe89ff08, openshell_inference.inference_qwen-baed0ef93c97fa7f05788644] :
-        module.observed.registrations[binding.registration].credentials == {
-          (binding.sandbox_env) = "file:${module.fixtures.services.qwen.name}:/credentials/inference-key"
-        }
-      ])
-      && alltrue([
         for sandbox in ["assistant", "researcher"] :
         length(module.observed.agents[sandbox].providers) == 1
         && module.observed.agents[sandbox].policy_endpoints == ["172.30.131.1:${data.vllm_runtime.inference_service_inference_qwen.launch.port}/v1/**"]
         && module.observed.agents[sandbox].start.configuration.models.primary.base_url == "http://172.30.131.1:${data.vllm_runtime.inference_service_inference_qwen.launch.port}/v1"
-        && contains([
-          for binding in [openshell_inference.inference_qwen-b075dac4a454574dfe89ff08, openshell_inference.inference_qwen-baed0ef93c97fa7f05788644] :
-          binding.sandbox_env if[binding.registration] == module.observed.agents[sandbox].providers
-        ], module.observed.agents[sandbox].start.configuration.models.primary.api_key_env)
+        && module.observed.registrations[one(module.observed.agents[sandbox].providers)].credentials == {
+          (module.observed.agents[sandbox].start.configuration.models.primary.api_key_env) = "file:${module.fixtures.services.qwen.name}:/credentials/inference-key"
+        }
       ])
       && module.observed.agents.assistant.start.configuration == jsondecode(terraform_data.agent_assistant.input)
       && module.observed.agents.researcher.start.configuration == jsondecode(terraform_data.agent_researcher.input)

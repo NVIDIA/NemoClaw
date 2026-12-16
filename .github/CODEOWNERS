@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# NVSkills CI dispatch workflow (see NVIDIA/nvskills-ci team-onboarding step 4)
+/.github/workflows/request-nvskills-ci.yml  @NVIDIA/nemoclaw-maintainer

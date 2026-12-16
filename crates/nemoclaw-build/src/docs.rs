@@ -36,14 +36,14 @@ struct Page {
     slug: String,
     #[serde(default)]
     changelog: bool,
-    #[serde(default, rename = "from-main")]
-    from_main: bool,
+    #[serde(default, rename = "from-v0")]
+    from_v0: bool,
 }
 
 /// The Markdown extensions the pages use; the writer must know them to round-trip.
 const PARSER_OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH);
 
-fn parser(text: &str) -> Parser<'_> {
+pub(crate) fn parser(text: &str) -> Parser<'_> {
     Parser::new_ext(text, PARSER_OPTIONS)
 }
 
@@ -133,7 +133,7 @@ fn anchors(text: &str) -> BTreeSet<String> {
     anchors
 }
 
-fn local_path(root: &Path, path: &Path) -> Result<PathBuf> {
+pub(crate) fn local_path(root: &Path, path: &Path) -> Result<PathBuf> {
     let resolved = path
         .canonicalize()
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -337,6 +337,22 @@ impl Renderer<'_> {
     }
 }
 
+/// Point a repository link in `source` at `revision` on GitHub, once its file
+/// and Markdown anchor exist under `root`.
+pub(crate) fn github_link(
+    root: &Path,
+    source: &Path,
+    destination: &str,
+    revision: &str,
+) -> Result<String> {
+    Renderer {
+        root,
+        revision,
+        routes: BTreeMap::new(),
+    }
+    .link(source, destination, false)
+}
+
 /// Preserve the original Fern MDX, including its frontmatter and examples. Relative
 /// inline links in a shared guide still refer to the guide where it was authored.
 fn shared_guide(root: &Path, page: &Page) -> Result<String> {
@@ -351,7 +367,7 @@ fn shared_guide(root: &Path, page: &Page) -> Result<String> {
     {
         return Err(format!("invalid shared MDX source: {}", page.source).into());
     }
-    let (revision, source) = crate::fern::main_guide(root, &page.source)?;
+    let (revision, source) = crate::fern::v0_guide(root, &page.source)?;
     let base = url::Url::parse(&format!(
         "https://github.com/NVIDIA/NemoClaw/blob/{revision}/{}",
         page.source
@@ -379,7 +395,7 @@ fn shared_guide(root: &Path, page: &Page) -> Result<String> {
         let start = range.end - destination.len();
         rendered.push_str(&source[cursor..start]);
         let mut target = base.join(&dest_url)?;
-        // Main's extensionless guide links name MDX files.
+        // v0's extensionless guide links name MDX files.
         if Path::new(target.path()).extension().is_none() {
             target.set_path(&format!("{}.mdx", target.path()));
         }
@@ -454,7 +470,7 @@ pub fn generate(root: &Path, check: bool, revision: Option<&str>) -> Result<()> 
             {
                 return Err(format!("invalid route: {}", page.slug).into());
             }
-            if page.from_main {
+            if page.from_v0 {
                 if !slugs.insert(page.slug.clone()) {
                     return Err(format!("duplicate route: {}", page.slug).into());
                 }

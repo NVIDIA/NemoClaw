@@ -175,10 +175,20 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         // A fake vLLM exits successfully only when its caches are on /data,
         // the retained model volume.
-        crate::executable::write_executable(
-            &bin.join("python3"),
-            "#!/bin/sh\ntest \"$VLLM_CACHE_ROOT\" = /data/vllm-cache || { echo \"VLLM_CACHE_ROOT=$VLLM_CACHE_ROOT\"; exit 1; }\ntest \"$VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR\" = /data/vllm-cache/flashinfer-autotune || { echo \"VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR=$VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR\"; exit 1; }\n",
-        );
+        let checks = [
+            ("VLLM_CACHE_ROOT", "/data/vllm-cache"),
+            (
+                "VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR",
+                "/data/vllm-cache/flashinfer-autotune",
+            ),
+            ("FLASHINFER_WORKSPACE_BASE", "/data/vllm-cache"),
+            ("TRITON_CACHE_DIR", "/data/vllm-cache/triton"),
+        ]
+        .map(|(name, path)| {
+            format!("test \"${name}\" = {path} || {{ echo \"{name}=${name}\"; exit 1; }}\n")
+        })
+        .concat();
+        crate::executable::write_executable(&bin.join("python3"), format!("#!/bin/sh\n{checks}"));
         let mut environment = super::super::recipe::serving_environment();
         environment.insert("PATH".into(), bin.into_os_string());
         let prepared = PreparedModel {

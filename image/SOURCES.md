@@ -1,7 +1,11 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Retained Rust Sources
+# Container source materials
+
+The [OpenCode Bun guide](fabric/BUN-SOURCES.md) describes the runtime relink materials. The [v0.1.0-rc.8 base-image inventory](RC8-BASE-SOURCES.md) identifies inherited packages and outstanding source locations.
+
+## Rust components
 
 These images carry the following Rust sources and dependency notices.
 The archives include Cargo's source-replacement configuration, so Cargo does not need a registry or Git checkout after extraction.

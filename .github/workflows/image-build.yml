@@ -219,7 +219,7 @@ jobs:
       - name: Install the pinned SBOM generator
         id: syft
         if: inputs.run && inputs.push && steps.packages.outputs.ready == 'true'
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.1
       - name: Push the checked images for this commit
@@ -341,16 +341,6 @@ jobs:
         with:
           ref: ${{ inputs.controller }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: inputs.controller != github.event.pull_request.base.sha
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: reviewed-policy
-          sparse-checkout: .github/security
-          persist-credentials: false
-      - name: Use the base exception policy during controller rollout
-        if: inputs.controller != github.event.pull_request.base.sha
-        run: cp reviewed-policy/.github/security/v1-vulnerability-exceptions.json .github/security/v1-vulnerability-exceptions.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pr-sboms-*
@@ -358,12 +348,47 @@ jobs:
       - uses: ./.github/actions/prepare-grype
         with:
           token: ${{ github.token }}
+      - name: Build the assessment controller
+        run: cargo build --locked -q -p nemoclaw-build --no-default-features --target-dir "$RUNNER_TEMP/controller-build"
+      - name: Download latest stable release baseline SBOMs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGENTS: ${{ needs.selection.outputs.agents }}
+          RUNTIMES: ${{ needs.selection.outputs.runtimes }}
+        run: |
+          gh api --paginate 'repos/NVIDIA/NemoClaw/releases?per_page=100' \
+            --jq '.[] | {id,tag_name,draft,prerelease,published_at}' | jq -s . > "$RUNNER_TEMP/releases.json"
+          "$RUNNER_TEMP/controller-build/debug/nemoclaw-build" release-monitor-plan \
+            --releases "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/supported.json"
+          tag=$(jq -r '.include[0].tag // empty' "$RUNNER_TEMP/supported.json")
+          if [[ -z "$tag" ]]; then
+            echo "No published stable v0.1 release; PR assessment runs strictly."
+            exit 0
+          fi
+          echo "Using published release $tag as PR assessment baseline."
+          baseline="$RUNNER_TEMP/baseline-sboms"
+          mkdir -p "$baseline"
+          gh release download "$tag" --repo NVIDIA/NemoClaw --dir "$baseline" \
+            --pattern inventory.json --pattern sboms.json
+          jq -r --argjson agents "$AGENTS" --argjson runtimes "$RUNTIMES" \
+            --slurpfile inv "$baseline/inventory.json" '
+            ($agents + $runtimes) as $wanted |
+            [$inv[0][] | select(.name as $n | $wanted | index($n) != null) | .repository] as $repos |
+            .[] | select(.reference as $ref | any($repos[]; . as $repo | $ref | startswith($repo + "@"))) | .asset
+          ' "$baseline/sboms.json" > "$RUNNER_TEMP/baseline-assets.txt"
+          patterns=()
+          while IFS= read -r asset; do
+            [[ -n "$asset" ]] && patterns+=(--pattern "$asset")
+          done < "$RUNNER_TEMP/baseline-assets.txt"
+          if (( ${#patterns[@]} > 0 )); then
+            gh release download "$tag" --repo NVIDIA/NemoClaw --dir "$baseline" "${patterns[@]}"
+          fi
+          echo "BASELINE_SBOMS_DIR=$baseline" >> "$GITHUB_ENV"
       - name: Assess every planned image on both platforms
         env:
           AGENTS: ${{ needs.selection.outputs.agents }}
           RUNTIMES: ${{ needs.selection.outputs.runtimes }}
         run: |
-          cargo build --locked -q -p nemoclaw-build --no-default-features --target-dir "$RUNNER_TEMP/controller-build"
           bash .github/scripts/assess-pr-images.sh "$RUNNER_TEMP/grype-tool/grype" "$RUNNER_TEMP/grype-db" "$RUNNER_TEMP/controller-build/debug/nemoclaw-build"
   required:
     permissions:

@@ -25,6 +25,10 @@ pub(crate) fn serving_environment() -> std::collections::BTreeMap<String, std::f
             "VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR",
             "/data/vllm-cache/flashinfer-autotune",
         ),
+        // FlashInfer's and Triton's compiled kernels also default to $HOME,
+        // which a replaced container loses.
+        ("FLASHINFER_WORKSPACE_BASE", "/data/vllm-cache"),
+        ("TRITON_CACHE_DIR", "/data/vllm-cache/triton"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.into()))
@@ -49,7 +53,11 @@ pub(crate) async fn prepare(
         }
         None => {
             report("downloading", "resolving selected immutable model", 0)?;
-            tokio::select! { ()=cancel.cancelled()=>return Err(Error::Cancelled), m=hf::resolve_manifest(service)=>m? }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(Error::Cancelled),
+                manifest = hf::resolve_manifest(service) => manifest?,
+            }
         }
     };
     let verified = snapshot::ModelManifest::read(&model)?

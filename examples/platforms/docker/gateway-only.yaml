@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../../schemas/nemoclaw-v1alpha1.schema.json
+
+# A managed Docker gateway without sandboxes. Applications create their own
+# sandboxes through OpenShell's API, and this deployment leaves them alone.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: gateway-only
+  uid: 5b12ffad-8a0c-42a1-97c8-3640a07c736f
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  sandboxes: {}

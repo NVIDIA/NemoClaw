@@ -104,3 +104,40 @@ impl DataSource for ProxyRuntimeDataSource {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(bind_address: &str, upstream: &str) -> ProxyRuntimeState {
+        ProxyRuntimeState {
+            bind_address: Value::Value(bind_address.into()),
+            upstream: Value::Value(upstream.into()),
+            model: Value::Value("qwen3:0.6b".into()),
+            digest: Value::Value("a".repeat(64)),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn validation_handles_shared_upstream_ports_by_address() {
+        for (bind_address, upstream, expected_valid) in [
+            ("172.20.0.1:11434", "http://127.0.0.1:11434/v1", false),
+            ("127.0.0.1:11434", "http://127.0.0.1:11434/v1", false),
+            ("127.0.0.2:11434", "http://127.0.0.1:11434/v1", true),
+            ("127.0.0.2:11434", "http://[::1]:11434/v1", true),
+            ("[::1]:11434", "http://[::1]:11434/v1", false),
+            ("172.20.0.1:11435", "http://127.0.0.1:11434/v1", true),
+        ] {
+            let mut diagnostics = Diagnostics::default();
+            let valid = ProxyRuntimeDataSource
+                .validate(&mut diagnostics, state(bind_address, upstream))
+                .await
+                .is_some();
+            assert_eq!(
+                valid, expected_valid,
+                "bind {bind_address} with upstream {upstream}"
+            );
+        }
+    }
+}

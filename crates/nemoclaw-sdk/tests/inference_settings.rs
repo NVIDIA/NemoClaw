@@ -6,8 +6,7 @@ use nemoclaw_sdk::{
 };
 use serde_json::{Value, json};
 fn input(harness: &str) -> Value {
-    let mut v: Value =
-        serde_saphyr::from_str(include_str!("../../../examples/agents/local.yaml")).unwrap();
+    let mut v: Value = serde_saphyr::from_str(include_str!("fixtures/config/local.yaml")).unwrap();
     v["spec"]["sandboxes"]["assistant"]["harness"]["kind"] = json!(harness);
     v
 }

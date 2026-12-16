@@ -30,11 +30,14 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Error> {
         .map_err(|_| Error::State("cannot sync state directory"))?;
     Ok(())
 }
-pub fn save_json(path: &Path, value: &impl Serialize) -> Result<(), Error> {
+pub fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>, Error> {
     let mut bytes =
         serde_json::to_vec_pretty(value).map_err(|_| Error::State("cannot serialize state"))?;
     bytes.push(b'\n');
-    atomic_write(path, &bytes)
+    Ok(bytes)
+}
+pub fn save_json(path: &Path, value: &impl Serialize) -> Result<(), Error> {
+    atomic_write(path, &json_bytes(value)?)
 }
 
 pub fn hash_file(path: &Path) -> Result<String, Error> {

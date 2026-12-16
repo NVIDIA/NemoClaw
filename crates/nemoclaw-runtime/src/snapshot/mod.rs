@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 mod hub;
 mod manifest;
+pub use hub::MetadataDiagnostic;
 pub use manifest::{MANIFEST_FILE, ModelFile, ModelManifest};
 #[cfg(test)]
 mod tests;

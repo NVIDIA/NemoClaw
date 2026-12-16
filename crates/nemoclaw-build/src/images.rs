@@ -255,6 +255,27 @@ pub async fn registry_metadata(
     reference: &str,
     credentials: Option<(String, String)>,
 ) -> Result<Vec<u8>> {
+    metadata_from_registry(reference, None, credentials).await
+}
+
+/// [`registry_metadata`] of an index the registry doesn't hold yet, such as
+/// the one `docker buildx imagetools create --dry-run` prints: `root` is its
+/// exact bytes, which must match `reference`'s digest, and the registry holds
+/// each platform it lists. The bundle is the one `registry_metadata` returns
+/// once the index is pushed.
+pub async fn unpushed_registry_metadata(
+    reference: &str,
+    root: &[u8],
+    credentials: Option<(String, String)>,
+) -> Result<Vec<u8>> {
+    metadata_from_registry(reference, Some(root), credentials).await
+}
+
+async fn metadata_from_registry(
+    reference: &str,
+    unpushed: Option<&[u8]>,
+    credentials: Option<(String, String)>,
+) -> Result<Vec<u8>> {
     let (name, root) = reference
         .rsplit_once('@')
         .ok_or("a registry reference must pin a digest")?;
@@ -295,7 +316,16 @@ pub async fn registry_metadata(
             .ok_or("image manifest has no config")?
             .to_owned())
     };
-    let root_raw = registry.fetch("manifests", root).await?;
+    let root_raw = match unpushed {
+        Some(raw) => {
+            use sha2::{Digest, Sha256};
+            if format!("sha256:{}", crate::hex(&Sha256::digest(raw))) != root {
+                return Err("the image index does not match its digest".into());
+            }
+            raw.to_vec()
+        }
+        None => registry.fetch("manifests", root).await?,
+    };
     let index: Value =
         serde_json::from_slice(&root_raw).map_err(|_| "invalid image index".to_owned())?;
     let manifests: Vec<(String, Vec<u8>)> = match index["manifests"].as_array() {

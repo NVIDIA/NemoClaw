@@ -752,6 +752,7 @@ async fn authentication_refuses_replaced_storage_and_issuer_before_changes() {
         ("v1", "Namespace", "", "agents".to_owned()),
         ("v1", "Secret", "agents", format!("{NAME}-kek")),
         ("apps/v1", "Deployment", "agents", format!("{NAME}-oidc")),
+        ("v1", "ConfigMap", "agents", format!("{NAME}-oidc")),
     ] {
         let objects = cluster();
         let directory = tempfile::tempdir().unwrap();

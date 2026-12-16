@@ -184,13 +184,14 @@ async fn imported_profile_revisions_survive_repeated_reads_and_gateway_restart()
         .unwrap();
     // This RPC is sandbox-only. Read this test sandbox's issued token from its
     // owned gateway, keep it in memory, and never log it or mint a replacement.
-    let volume = engine.volume(&spec.volume()).await.unwrap().unwrap();
     let token = engine
         .read_file(
             &spec.name,
             &format!(
                 "{}/state/openshell/docker-sandbox-tokens/{}/{}/sandbox.jwt",
-                volume.mountpoint, spec.name, sandbox.id
+                nemoclaw_sdk::managed::GATEWAY_DATA_PATH,
+                spec.name,
+                sandbox.id
             ),
             16 * 1024,
         )

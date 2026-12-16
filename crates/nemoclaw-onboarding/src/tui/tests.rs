@@ -425,8 +425,9 @@ fn default_path_reaches_a_valid_document_through_the_new_wizard() {
 }
 
 /// The agent image the tests type, since no default image exists to suggest.
+/// It isn't the all-zero placeholder digest, which onboarding refuses.
 const AGENT_IMAGE: &str =
-    "nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+    "nc-fabric@sha256:6666666666666666666666666666666666666666666666666666666666666666";
 
 /// The default journey with the agent image answered, since the journey has no
 /// default image to suggest.
@@ -1118,10 +1119,18 @@ fn example_reaches_review(relative: &str) {
     let mut wizard = JourneyWizard::new(capabilities, state);
     let mut missing_text = std::collections::BTreeSet::new();
     for _ in 0..100 {
-        if let Ok(Some(question)) = wizard.question()
-            && let Some(missing) = super::labels::missing_text(&question)
-        {
-            missing_text.insert(format!("{} has no {missing}", question.id()));
+        if let Ok(Some(question)) = wizard.question() {
+            if let Some(missing) = super::labels::missing_text(&question) {
+                missing_text.insert(format!("{} has no {missing}", question.id()));
+            }
+            // A user replaces the example's placeholder digest, which
+            // onboarding refuses.
+            if wizard
+                .placeholder(&question)
+                .is_some_and(|suggested| nemoclaw_sdk::config::is_placeholder_image(&suggested))
+            {
+                type_text(&mut wizard, AGENT_IMAGE);
+            }
         }
         wizard.advance();
         if wizard.accepted || wizard.error.is_some() {
@@ -1826,6 +1835,175 @@ fn image_choices_show_engine_metadata_without_changing_the_saved_digest() {
     );
 }
 
+/// The row marking the active choice names the image Enter would save, at
+/// every position in a list of long references too tall for a short terminal,
+/// and again after the terminal is resized. (#15320)
+#[test]
+fn a_short_terminal_keeps_the_image_enter_would_save_on_screen() {
+    let references: Vec<String> = (1..=6)
+        .map(|n| {
+            format!(
+                "registry.example.com/a-long-organization-name/nemoclaw-hermes-agent@sha256:{}",
+                n.to_string().repeat(64)
+            )
+        })
+        .collect();
+    let details: serde_json::Map<String, Value> = references
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| {
+            (
+                reference.clone(),
+                serde_json::json!({"tags": [format!("image-{}", index + 1)]}),
+            )
+        })
+        .collect();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available", "reason": null,
+                "references": references, "details": details,
+            }))
+            .unwrap(),
+        ),
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(question.choices().len(), references.len());
+    let active = |wizard: &JourneyWizard, width, height| {
+        let question = wizard.question().unwrap().unwrap();
+        let saved = question.choices()[wizard.choice_index(&question)]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let tag = format!(
+            "image-{} ·",
+            references.iter().position(|r| *r == saved).unwrap() + 1
+        );
+        let screen = screen(wizard, width, height);
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains('●') && line.contains(&tag)),
+            "at {width}×{height} the active row must name {saved}:\n{screen}"
+        );
+    };
+    for _ in 0..references.len() {
+        wizard.press(key(KeyCode::Up));
+    }
+    for _ in 0..references.len() {
+        for (width, height) in [(80, 24), (72, 24), (140, 40)] {
+            active(&wizard, width, height);
+        }
+        wizard.press(key(KeyCode::Down));
+    }
+    for _ in 0..references.len() {
+        wizard.press(key(KeyCode::Up));
+        active(&wizard, 80, 24);
+    }
+    // The last image is drawn only after scrolling; Enter must save it.
+    for _ in 0..references.len() {
+        wizard.press(key(KeyCode::Down));
+    }
+    active(&wizard, 80, 24);
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer(IMAGE_QUESTION)
+            .and_then(Value::as_str),
+        references.last().map(String::as_str),
+        "Enter must save the image the screen showed as active"
+    );
+}
+
+/// Images whose tag lists fill the picker still differ on the active row: it
+/// starts with the start of the digest, so long tags can't push the only
+/// identifying part below the screen. (#15320)
+#[test]
+fn long_tags_leave_the_active_image_digest_on_screen() {
+    let tags: Vec<String> = (1..=40)
+        .map(|n| format!("registry.example.com/team/nemoclaw-hermes-agent:release-{n}"))
+        .collect();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available", "reason": null,
+                "references": [HERMES_IMAGE, OLDER_HERMES_IMAGE],
+                "details": {
+                    HERMES_IMAGE: {"tags": tags},
+                    OLDER_HERMES_IMAGE: {"tags": tags},
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    for (image, digest) in [
+        (HERMES_IMAGE, "sha256:111111111111"),
+        (OLDER_HERMES_IMAGE, "sha256:222222222222"),
+    ] {
+        let question = wizard.question().unwrap().unwrap();
+        assert_eq!(
+            question.choices()[wizard.choice_index(&question)],
+            serde_json::json!(image)
+        );
+        let screen = screen(&wizard, 80, 24);
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains('●') && line.contains(digest)),
+            "the active row must name {digest}:\n{screen}"
+        );
+        wizard.press(key(KeyCode::Down));
+    }
+}
+
+/// Scrolling to a choice far down a long list keeps the question's title on
+/// screen, so the list never appears without saying what it answers. (#15320)
+#[test]
+fn a_scrolled_choice_list_keeps_the_question_title_on_screen() {
+    let tags: Vec<String> = (1..=40)
+        .map(|n| format!("registry.example.com/team/nemoclaw-hermes-agent:release-{n}"))
+        .collect();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available", "reason": null,
+                "references": [HERMES_IMAGE, OLDER_HERMES_IMAGE],
+                "details": {
+                    HERMES_IMAGE: {"tags": tags},
+                    OLDER_HERMES_IMAGE: {"tags": tags},
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    let title = super::labels::title(&wizard.question().unwrap().unwrap());
+    for _ in 0..2 {
+        for (width, height) in [(80, 24), (72, 24)] {
+            let screen = screen(&wizard, width, height);
+            assert_eq!(
+                screen.matches(title.as_str()).count(),
+                1,
+                "at {width}×{height} the title {title:?} must show once:\n{screen}"
+            );
+            assert!(screen.contains('●'), "{screen}");
+        }
+        wizard.press(key(KeyCode::Down));
+    }
+}
+
 #[test]
 fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() {
     let wizard = reviewing_wizard_with("nvidia.fabric.hermes");
@@ -2187,6 +2365,35 @@ fn a_template_image_is_asked_about_unless_it_is_the_one_local_image() {
         .unwrap()
         .map(|question| question.id().to_owned());
     assert_ne!(next.as_deref(), Some(IMAGE_QUESTION));
+}
+
+/// On an engine without a matching image, the starter template's placeholder
+/// digest is offered at the image question, but neither Enter nor delegating
+/// the remaining answers saves it; a real digest still can be. (#15321)
+#[test]
+fn the_template_placeholder_digest_is_not_saved_as_the_image() {
+    let placeholder = format!("@sha256:{}", "0".repeat(64));
+    let mut wizard = template_at_the_image_question(|_| {}, &[]);
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let error = wizard.error.clone().expect("Enter refuses the placeholder");
+    assert!(error.contains("placeholder"), "{error}");
+    wizard.delegate();
+    assert!(!wizard.reviewing(), "delegating must not accept it either");
+    assert!(
+        !wizard
+            .configuration()
+            .and_then(Result::ok)
+            .is_some_and(|yaml| yaml.contains(&placeholder))
+    );
+    type_text(&mut wizard, OPENCLAW_IMAGE);
+    wizard.advance();
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(IMAGE_QUESTION),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
+    );
 }
 
 #[test]
@@ -3317,6 +3524,27 @@ fn a_referenced_policy_is_not_summarized_as_isolated() {
     let text = flat(&screen(&wizard, 160, 60));
     assert!(
         text.contains("Network Explicit policy from the configuration file"),
+        "{text}"
+    );
+    assert!(!text.contains("Isolated"), "{text}");
+}
+
+#[test]
+fn a_gateway_whose_policy_apf_authors_is_not_summarized_as_isolated() {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/onboarding/openclaw.yaml"
+    ))
+    .unwrap();
+    values["spec"]["gateway"]["policyAuthority"] = serde_json::json!({
+        "apf": {"registration": "managed", "endpoint": "https://host.docker.internal:18202"}
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, serde_json::to_vec(&values).unwrap()).unwrap();
+    let wizard = reviewing_template(&path);
+    let text = flat(&screen(&wizard, 160, 60));
+    assert!(
+        text.contains("Network Policy that APF authors on the gateway"),
         "{text}"
     );
     assert!(!text.contains("Isolated"), "{text}");

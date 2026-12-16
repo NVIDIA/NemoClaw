@@ -40,6 +40,28 @@ impl Bundle {
         &self.root
     }
 
+    /// The engine that runs the native test files: the executable that
+    /// `NEMOCLAW_TEST_TERRAFORM` names, which must be an absolute path, to
+    /// qualify the providers under Terraform, or else the bundle's pinned
+    /// OpenTofu. The CLI and SDK always use [`Self::tofu`].
+    #[must_use]
+    pub fn test_engine(&self) -> PathBuf {
+        self.engine(std::env::var_os("NEMOCLAW_TEST_TERRAFORM"))
+    }
+
+    fn engine(&self, terraform: Option<std::ffi::OsString>) -> PathBuf {
+        let Some(terraform) = terraform else {
+            return self.tofu();
+        };
+        let terraform = PathBuf::from(terraform);
+        assert!(
+            terraform.is_absolute() && terraform.is_file(),
+            "NEMOCLAW_TEST_TERRAFORM is not an absolute path to a file: {}",
+            terraform.display()
+        );
+        terraform
+    }
+
     /// The bundle's pinned OpenTofu.
     #[must_use]
     pub fn tofu(&self) -> PathBuf {
@@ -144,6 +166,22 @@ mod tests {
                 "{contents}"
             );
         }
+    }
+
+    #[test]
+    fn test_engine_is_opentofu_unless_terraform_is_named() {
+        let (root, bundle) = bundle();
+        assert_eq!(bundle.engine(None), bundle.tofu());
+        let terraform = root.path().join("terraform");
+        fs::write(&terraform, "").unwrap();
+        assert_eq!(bundle.engine(Some(terraform.clone().into())), terraform);
+    }
+
+    #[test]
+    #[should_panic(expected = "NEMOCLAW_TEST_TERRAFORM is not an absolute path to a file")]
+    fn test_engine_refuses_a_relative_terraform() {
+        let (_root, bundle) = bundle();
+        bundle.engine(Some("terraform".into()));
     }
 
     #[test]

@@ -13,6 +13,7 @@
 use crate::docker_engine::{self, Engine};
 use nemoclaw_e2e::{http_fixture, openshell::Fixture};
 use nemoclaw_sdk::{CancellationToken, Deployment, Outcome, config::Document};
+use openshell_core::proto as p;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -961,4 +962,98 @@ async fn a_stopped_gateway_container_is_named_with_how_to_start_it() {
     }
     assert_eq!(s.containers(), containers);
     assert_eq!(s.mutations(), mutations);
+}
+
+/// A deployment without sandboxes installs its managed gateway and leaves
+/// alone a sandbox that an application creates in the deployment's workspace
+/// through OpenShell's API. Plan and export don't include it, and OpenShell
+/// refuses to delete the workspace while it holds the sandbox, so destroy
+/// stops before it removes the gateway. Once the application deletes its
+/// sandbox, destroy finishes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; fake Docker engine and OpenShell fixture"]
+async fn a_deployment_without_sandboxes_leaves_the_sandboxes_applications_create() {
+    let mut s = Scenario::new().await;
+    // The example, on this scenario's engine and gateway port.
+    let mut example: Value = serde_saphyr::from_str(include_str!(
+        "../../../../../examples/platforms/docker/gateway-only.yaml"
+    ))
+    .unwrap();
+    example["spec"]["gateway"] = s.document["spec"]["gateway"].clone();
+    s.document = example;
+    s.prefix = s.parsed().workspace();
+    let applied = s.apply().await.unwrap();
+    assert_eq!(applied.outcome, Outcome::Succeeded);
+    let gateway = format!("{}-gateway", s.prefix);
+    assert!(
+        s.containers().contains_key(&gateway),
+        "{:?}",
+        s.containers()
+    );
+
+    let workspace = s.parsed().workspace();
+    let scope = || {
+        Some(p::WorkspaceSelector {
+            selection: Some(p::workspace_selector::Selection::Workspace(
+                workspace.clone(),
+            )),
+        })
+    };
+    let mut application =
+        p::open_shell_client::OpenShellClient::connect(s.gateway.endpoint.clone())
+            .await
+            .unwrap();
+    application
+        .create_sandbox(p::CreateSandboxRequest {
+            workspace_scope: scope(),
+            name: "application".into(),
+            spec: Some(p::SandboxSpec::default()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let created = || {
+        s.gateway
+            .state
+            .lock()
+            .unwrap()
+            .sandboxes
+            .contains_key(&format!("{workspace}/application"))
+    };
+    assert!(created());
+
+    let changes = s.plan().await;
+    assert!(changes.is_empty(), "{changes:?}");
+    assert_eq!(s.deployment.export(&s.cancel).await.unwrap(), s.parsed());
+
+    let error = failure(s.deployment.destroy(&s.cancel).await);
+    assert!(
+        error.contains("OpenShell DeleteWorkspace rejected (FailedPrecondition)"),
+        "{error}"
+    );
+    assert!(created());
+    assert!(
+        s.containers().contains_key(&gateway),
+        "{:?}",
+        s.containers()
+    );
+
+    application
+        .delete_sandbox(p::DeleteSandboxRequest {
+            workspace_scope: scope(),
+            name: "application".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let destroyed = s.deployment.destroy(&s.cancel).await.unwrap();
+    assert_eq!(destroyed.outcome, Outcome::Destroyed);
+    assert!(
+        !s.containers().contains_key(&gateway),
+        "{:?}",
+        s.containers()
+    );
+    assert!(s.gateway.state.lock().unwrap().workspaces.is_empty());
+    s.assert_foreign_untouched();
+    s.assert_no_unexpected_requests();
 }
