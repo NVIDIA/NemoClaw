@@ -32,30 +32,27 @@ pub struct ResourceSource {
     pub name: String,
     pub path: String,
 }
-/// The objects that hold a retained resource on a Docker or Podman engine,
-/// named from the deployment's UID rather than listed from the engine, and
-/// the subnet its network reserves there.
+/// Expected Docker or Podman objects derived from saved configuration.
+/// Manual cleanup can remove them without changing this report.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetainedObjects {
-    /// The engine that holds the objects.
+    /// The configured engine.
     pub engine: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub networks: Vec<String>,
-    /// Containers that destroy keeps; none of them runs.
+    /// Expected initializer container names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub containers: Vec<String>,
-    /// The IPv4 subnet the networks reserve on the engine until they're removed.
+    /// Configured IPv4 subnet. Only an existing network reserves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subnet: Option<String>,
 }
 
 impl OperationResult {
-    /// Name the engine objects behind each retained resource that has any:
-    /// a managed Docker or Podman gateway's storage, which keeps its data
-    /// volume, its network, and the container that initialized the volume.
+    /// Describe the gateway storage expected from the saved deployment.
     pub(super) fn describe_retained_objects(
         &mut self,
         document: &Document,
@@ -73,7 +70,7 @@ impl OperationResult {
             return Ok(());
         };
         let storage = gateway.storage();
-        self.retained_objects.insert(
+        self.expected_retained_objects.insert(
             GATEWAY_STORAGE.into(),
             RetainedObjects {
                 engine: storage.engine().into(),
@@ -594,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_local_gateway_storage_names_its_objects_and_reserved_subnet() {
+    fn retained_local_gateway_storage_names_its_expected_objects_and_configured_subnet() {
         for input in [
             include_str!("../../tests/fixtures/config/spark.yaml"),
             include_str!("../../../../examples/platforms/podman/managed-podman.yaml"),
@@ -611,7 +608,7 @@ mod tests {
             let workspace = format!("nc-{}", &digest[..16]);
             let result = retained_objects(&document, &[GATEWAY_STORAGE]);
             assert_eq!(
-                result.retained_objects,
+                result.expected_retained_objects,
                 BTreeMap::from([(
                     GATEWAY_STORAGE.to_owned(),
                     RetainedObjects {
@@ -628,18 +625,18 @@ mod tests {
             assert!(!gateway.network_cidr().is_empty());
             let json = serde_json::to_value(&result).unwrap();
             assert_eq!(
-                json["retainedObjects"][GATEWAY_STORAGE]["subnet"],
+                json["expectedRetainedObjects"][GATEWAY_STORAGE]["subnet"],
                 gateway.network_cidr()
             );
 
             // Destroy that kept no gateway storage, after an image-only
             // failure, names nothing.
             let result = retained_objects(&document, &[]);
-            assert!(result.retained_objects.is_empty());
+            assert!(result.expected_retained_objects.is_empty());
             assert!(
                 serde_json::to_value(&result)
                     .unwrap()
-                    .get("retainedObjects")
+                    .get("expectedRetainedObjects")
                     .is_none()
             );
         }
@@ -653,7 +650,7 @@ mod tests {
         )
         .unwrap();
         let result = retained_objects(&document, &["openshell_kubernetes_storage.runtime"]);
-        assert!(result.retained_objects.is_empty());
+        assert!(result.expected_retained_objects.is_empty());
     }
 
     #[test]

@@ -129,11 +129,10 @@ pub struct OperationResult {
     pub unverified: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retained: Vec<String>,
-    /// The engine objects that hold a retained resource, by its address in
-    /// `retained`, for the resources whose objects NemoClaw names: a managed
-    /// Docker or Podman gateway's storage.
+    /// Expected Docker or Podman gateway storage by retained address.
+    /// Saved configuration can outlive the objects on the engine.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub retained_objects: BTreeMap<String, RetainedObjects>,
+    pub expected_retained_objects: BTreeMap<String, RetainedObjects>,
     #[serde(default, skip_serializing_if = "DiscoveryReport::is_empty")]
     pub discovery: DiscoveryReport,
     /// URLs the gateway reported for each sandbox's service exposures, by
@@ -174,7 +173,7 @@ impl OperationResult {
             resource_sources: BTreeMap::new(),
             unverified: Vec::new(),
             retained: Vec::new(),
-            retained_objects: BTreeMap::new(),
+            expected_retained_objects: BTreeMap::new(),
             discovery: DiscoveryReport::default(),
             service_urls: BTreeMap::new(),
             agents: BTreeMap::new(),

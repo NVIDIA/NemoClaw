@@ -340,7 +340,7 @@ pub(crate) fn resource_label(address: &str) -> String {
     terminal_text(&label)
 }
 
-/// The engine objects that hold one retained resource, indented under it.
+/// Object names and subnet derived from the saved deployment.
 fn retained_objects(objects: &nemoclaw_sdk::RetainedObjects) -> String {
     let mut lines = vec![format!("engine     {}", objects.engine)];
     lines.extend(
@@ -350,7 +350,7 @@ fn retained_objects(objects: &nemoclaw_sdk::RetainedObjects) -> String {
             .map(|name| format!("volume     {name}")),
     );
     lines.extend(objects.networks.iter().map(|name| match &objects.subnet {
-        Some(subnet) => format!("network    {name}, reserving {subnet}"),
+        Some(subnet) => format!("network    {name}, configured subnet {subnet}"),
         None => format!("network    {name}"),
     }));
     lines.extend(
@@ -361,7 +361,7 @@ fn retained_objects(objects: &nemoclaw_sdk::RetainedObjects) -> String {
     );
     lines
         .iter()
-        .map(|line| format!("    {}\n", terminal_text(line)))
+        .map(|line| format!("      {}\n", terminal_text(line)))
         .collect()
 }
 
@@ -428,7 +428,7 @@ fn operation(result: &OperationResult, context: &RenderContext) -> String {
         );
         if result.changes.is_empty() {
             summary.push_str(if result.outcome == Outcome::Destroyed {
-                "Nothing to remove. Retained data unchanged.\n"
+                "Nothing to remove.\n"
             } else {
                 "No resource changes.\n"
             });
@@ -615,15 +615,14 @@ fn operation(result: &OperationResult, context: &RenderContext) -> String {
             if context.verbose && label != *resource {
                 output.push_str(&format!("    {}\n", terminal_text(resource)));
             }
-            if let Some(objects) = result.retained_objects.get(resource) {
+            if let Some(objects) = result.expected_retained_objects.get(resource) {
+                output.push_str("    Expected objects from saved configuration (unverified)\n");
                 output.push_str(&retained_objects(objects));
             }
         }
-        if !result.retained_objects.is_empty() {
-            // A kept network still reserves its subnet, so a later deployment
-            // can conflict with it; the reader decides whether to remove it.
+        if !result.expected_retained_objects.is_empty() {
             output.push_str(&format!(
-                "\nA retained network reserves its subnet until it's removed. To keep or remove these objects, refer to {}.\n",
+                "\nIf the network still exists, it reserves its subnet. To check which objects remain, refer to {}.\n",
                 terminal_text(&nemoclaw_sdk::documentation_url(
                     "docs/build-deploy/state.md#finding-retained-docker-objects"
                 ))
@@ -1778,7 +1777,7 @@ mod tests {
     }
 
     #[test]
-    fn destroy_names_the_objects_and_subnet_that_retained_gateway_storage_keeps() {
+    fn destroy_names_the_objects_and_subnet_expected_from_saved_configuration() {
         let storage = json!({
             "engine":"unix:///var/run/docker.sock",
             "volumes":["nc-0123456789abcdef-gateway-data"],
@@ -1794,11 +1793,14 @@ mod tests {
                 args,
                 json!({"outcome":outcome,"changes":[],
                     "retained":["openshell_gateway_storage.runtime","docker_volume.inference_storage_inference_qwen"],
-                    "retainedObjects":{"openshell_gateway_storage.runtime":storage}}),
+                    "expectedRetainedObjects":{"openshell_gateway_storage.runtime":storage}}),
             );
             let (_, keep) = text.split_once("Retained resources:").unwrap();
             let (storage, model) = keep.split_once("model cache/qwen").unwrap();
             assert!(storage.contains("gateway storage"), "{text}");
+            assert!(storage.contains("Expected objects"), "{text}");
+            assert!(storage.contains("configured subnet"), "{text}");
+            assert!(!storage.contains("reserving"), "{text}");
             for object in [
                 "unix:///var/run/docker.sock",
                 "nc-0123456789abcdef-gateway-data",
@@ -1844,7 +1846,7 @@ mod tests {
             json!({"outcome":"destroyed","changes":[],"retained":["openshell_workspace.deployment"]}),
         );
         assert!(text.contains("Destroy complete"));
-        assert!(text.contains("Nothing to remove. Retained data unchanged."));
+        assert!(text.contains("Nothing to remove."));
     }
 
     #[test]

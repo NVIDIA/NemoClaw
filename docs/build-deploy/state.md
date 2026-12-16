@@ -289,7 +289,9 @@ Their names start with the deployment's workspace, `WS` below: `nc-` followed by
 | `proxy credentials/NAME` | Volume `WS-ollama-proxy-NAME-auth` |
 
 On Podman, the same objects exist with the same names and label, in the Podman engine the deployment selects.
-`plan --destroy` and `destroy` list the `gateway storage` objects by name under it, with the engine and the subnet the network reserves; a later deployment on the same engine can't use that subnet until you remove the network.
+`plan --destroy` and `destroy` show the expected object names and configured subnet under `gateway storage`.
+These values come from saved configuration and can still appear after manual cleanup.
+Use the [Docker inventory commands](usage.md#removing-retained-resources) to check which objects remain. The network reserves its subnet only while it exists.
 
 ### Finding Retained Kubernetes Objects
 
