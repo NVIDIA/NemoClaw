@@ -347,10 +347,12 @@ async function effectivePolicy(gateway: ObservedExportGateway, row: Sandbox, sig
 async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
   let stage: ExportSnapshotReadStage = "registry";
   try {
-    const entry = loadRegistry().sandboxes[sandboxName] ?? null;
-    if (!entry) {
+    const stored = loadRegistry().sandboxes[sandboxName] ?? null;
+    if (!stored) {
       return { kind: "not-found", sandboxName };
     }
+    // Onboarding records the default OpenClaw agent as null, and older rows omit it.
+    const entry = { ...stored, agent: stored.agent ?? "openclaw" };
     stage = "gateway-binding";
     const gateway = gatewayFor(entry);
     stage = "sandbox-inventory";
