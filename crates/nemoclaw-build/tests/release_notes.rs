@@ -72,6 +72,101 @@ fn rendered(root: &Path, tag: &str) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn release_check_binds_the_final_version_to_the_scanned_candidate() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = checkout(SECTION);
+    let sha = "a".repeat(40);
+    let rc = "v0.1.0-rc.2";
+    for (name, script) in [
+        (
+            "git",
+            r#"#!/bin/sh
+case "$1" in
+  ls-remote) cat refs ;;
+  merge-base) test ! -f off-branch ;;
+  archive) tar cf - .github docs ;;
+  *) exit 2 ;;
+esac
+"#,
+        ),
+        (
+            "gh",
+            r#"#!/bin/sh
+case "$*" in
+  *workflows/release.yml*) echo 123 ;;
+  *"run view 731 "*) cat run ;;
+  *) exit 2 ;;
+esac
+"#,
+        ),
+    ] {
+        let file = root.path().join(name);
+        fs::write(&file, script).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let check = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
+            .current_dir(root.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
+            .args(["release-check", rc, &sha])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let refs = root.path().join("refs");
+    let base = format!("{sha}\trefs/heads/v1\n{sha}\trefs/tags/v0.1.0-rc.1\n");
+    fs::write(&refs, &base).unwrap();
+    let plan = check(&[]);
+    assert!(plan.status.success(), "{plan:?}");
+    fs::write(root.path().join("off-branch"), "").unwrap();
+    assert!(!check(&[]).status.success());
+    fs::remove_file(root.path().join("off-branch")).unwrap();
+    fs::remove_file(root.path().join(ENTRY)).unwrap();
+    assert!(!check(&[]).status.success());
+    assert!(check(&["--early"]).status.success());
+    fs::write(root.path().join(ENTRY), "## v0.1.0\n").unwrap();
+    let candidate = |commit: &str| {
+        format!(
+            "{base}{}\trefs/tags/{rc}\n{commit}\trefs/tags/{rc}^{{}}\n",
+            "b".repeat(40)
+        )
+    };
+    let staged = candidate(&sha);
+    fs::write(&refs, &staged).unwrap();
+    assert!(!check(&[]).status.success());
+    let flags = ["--final", "731"];
+    let passed = serde_json::json!({
+        "event": "workflow_dispatch", "headBranch": "v1", "workflowDatabaseId": 123,
+        "conclusion": "success",
+        "jobs": [{"name": format!("Check candidate security / {rc}"), "conclusion": "success"}]
+    });
+    for (field, bad) in [
+        ("/event", "schedule"),
+        ("/headBranch", "topic"),
+        ("/workflowDatabaseId", "other"),
+        ("/conclusion", "failure"),
+        ("/jobs/0/name", "Check candidate security / v0.1.0-rc.1"),
+        ("/jobs/0/conclusion", "skipped"),
+    ] {
+        let mut run = passed.clone();
+        *run.pointer_mut(field).unwrap() = bad.into();
+        fs::write(root.path().join("run"), run.to_string()).unwrap();
+        assert!(!check(&flags).status.success(), "{field}");
+    }
+    fs::write(root.path().join("run"), passed.to_string()).unwrap();
+    let out = check(&flags);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!check(&["--early", "--final", "731"]).status.success());
+    fs::write(&refs, candidate(&"c".repeat(40))).unwrap();
+    assert!(!check(&flags).status.success());
+    for extra in ["v0.1.0-rc.10", "v0.1.0"] {
+        fs::write(&refs, format!("{staged}{sha}\trefs/tags/{extra}\n")).unwrap();
+        assert!(!check(&flags).status.success());
+    }
+}
+
 #[test]
 fn the_support_section_links_each_guide_at_the_release_tag() {
     let root = checkout(SECTION);
