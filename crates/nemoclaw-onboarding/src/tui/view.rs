@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    app::JourneyWizard,
+    app::{AutomaticImageKind, JourneyWizard},
     labels::{self, terminal_text},
     logo::BrandImage,
     summary::{self, Facts},
 };
 use nemoclaw_authoring::{
     AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
+    JourneyQuestionKind,
 };
 use ratatui::{
     Frame,
@@ -191,23 +192,47 @@ impl JourneyWizard {
             ),
         ]);
         let mut lines = vec![Line::from(title)];
-        if let Some((image, source)) = &self.automatic_image {
-            // The release's image comes with the harness; a local image is a
-            // default that going back asks about.
-            let notes = match source {
-                AgentImageSource::Release => [
-                    format!("Image for this harness: {}", terminal_text(image)),
+        if let Some(image) = &self.automatic_image {
+            // The release's image comes with the harness; a local or runtime
+            // image is a default that going back asks about.
+            let notes = match image.kind {
+                AutomaticImageKind::Agent(AgentImageSource::Release) => [
+                    format!(
+                        "Image for this harness: {}",
+                        terminal_text(&image.reference)
+                    ),
                     format!(
                         "Published by {}; apply pulls and verifies it.",
                         self.capabilities
-                            .image_release(image)
+                            .image_release(&image.reference)
                             .unwrap_or("this CLI's release")
                     ),
                     "Choose another harness to change it.".to_owned(),
                 ],
-                AgentImageSource::Local => [
-                    format!("Automatically selected image: {}", terminal_text(image)),
+                AutomaticImageKind::Agent(AgentImageSource::Local) => [
+                    format!(
+                        "Automatically selected image: {}",
+                        terminal_text(&image.reference)
+                    ),
                     "It is the only image discovered for this harness.".to_owned(),
+                    "Press ← back to change it.".to_owned(),
+                ],
+                AutomaticImageKind::Runtime => [
+                    format!(
+                        "Automatically selected image: {}",
+                        terminal_text(&image.reference)
+                    ),
+                    self.capabilities
+                        .image_release(&image.reference)
+                        .map_or_else(
+                            || {
+                                "It is the only image discovered for this service's runtime."
+                                    .to_owned()
+                            },
+                            |release| {
+                                format!("Suggested by {release}; apply pulls and verifies it.")
+                            },
+                        ),
                     "Press ← back to change it.".to_owned(),
                 ],
             };
@@ -338,7 +363,11 @@ impl JourneyWizard {
                 })
                 .collect::<Vec<_>>();
             if question.allows_custom_answer() {
-                choices.push("Type another model".into());
+                let label = match question.kind() {
+                    JourneyQuestionKind::Image => "Type another image",
+                    _ => "Type another model",
+                };
+                choices.push(label.into());
             }
             if question.omittable() {
                 choices.push("Omit".into());

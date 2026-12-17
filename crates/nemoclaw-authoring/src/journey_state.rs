@@ -11,6 +11,7 @@ use nemoclaw_sdk::config::{
 };
 use nemoclaw_sdk::discovery::{
     AgentImagesRequest, DiscoveryObservations, DiscoveryRequest, ObservationStatus,
+    RuntimeImagesRequest,
 };
 use nemoclaw_sdk::inference_discovery::AuthenticationStatus;
 use nemoclaw_sdk::json_schema::schema_accepts;
@@ -49,6 +50,7 @@ pub enum JourneyQuestionReason {
 pub enum JourneyQuestionKind {
     Field,
     InferenceModel,
+    Image,
     StructuralForm,
     MultipleSelection,
 }
@@ -183,9 +185,13 @@ impl JourneyQuestion {
     pub fn kind(&self) -> JourneyQuestionKind {
         self.kind
     }
-    /// Suggested model choices do not restrict an otherwise schema-valid answer.
+    /// Suggested model or image choices do not restrict an otherwise
+    /// schema-valid answer.
     pub fn allows_custom_answer(&self) -> bool {
-        self.kind == JourneyQuestionKind::InferenceModel
+        matches!(
+            self.kind,
+            JourneyQuestionKind::InferenceModel | JourneyQuestionKind::Image
+        )
     }
     pub fn suggestion(&self) -> Option<&Value> {
         self.suggestion.as_ref()
@@ -363,6 +369,43 @@ impl JourneyState {
         })
     }
 
+    /// For the question with ID `question`, when it asks for the image of a
+    /// managed service that runs on a managed Docker gateway's engine, the
+    /// read of that engine's runtime images for the service's backend.
+    pub fn runtime_images_request(&self, question: &str) -> Option<RuntimeImagesRequest> {
+        let name = question
+            .strip_prefix("/spec/services/")?
+            .strip_suffix("/image")?;
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
+        let values = &self.authored.values;
+        let service = values.pointer(&format!("/spec/services/{name}"))?;
+        // A placed service runs on its own host, which onboarding doesn't read.
+        if service.get("placement").is_some()
+            || values
+                .pointer("/spec/gateway/management")
+                .and_then(Value::as_str)
+                != Some("managed")
+        {
+            return None;
+        }
+        let backend = runtime_backend(service.get("kind")?.as_str()?)?;
+        let (target, engine) = gateway_engine(values)?;
+        let engine = values.pointer(&engine)?.as_str()?;
+        let authenticated = service
+            .get("authentication")
+            .is_some_and(|authentication| !authentication.is_null());
+        (target == "docker" && !engine.is_empty()).then(|| RuntimeImagesRequest {
+            engine: engine.to_owned(),
+            backend: backend.to_owned(),
+            labels: nemoclaw_sdk::services::installers::runtime_image_labels(
+                backend,
+                authenticated,
+            ),
+        })
+    }
+
     pub fn values(&self) -> &Value {
         &self.authored.values
     }
@@ -433,6 +476,18 @@ impl JourneyState {
                 routes_path(&self.authored.values)?
             ))
             .and_then(Value::as_str)
+    }
+}
+
+/// The backend label that the runtime image of a managed service `kind` sets,
+/// which also names the image among a release's pins.
+pub(crate) fn runtime_backend(kind: &str) -> Option<&'static str> {
+    match kind {
+        "vllm" => Some("vllm"),
+        "ollama" => Some("ollama"),
+        "llamaCpp" => Some("llama-cpp"),
+        "nim" => Some("nim"),
+        _ => None,
     }
 }
 

@@ -8,7 +8,7 @@ pub use nemoclaw_discovery::{
     DiscoveryObservations, DiscoveryQuery, DiscoveryRequest, EngineObservation, FabricObservation,
     FabricRequest, GATEWAY_PREREQUISITES, GatewayCapabilities, GatewayObservation,
     GatewayPrerequisitesObservation, GatewayRequest, HardwareRequest, ObservationStatus, Query,
-    RuntimeImageObservation, distinct,
+    RuntimeImageObservation, RuntimeImagesObservation, RuntimeImagesRequest, distinct,
 };
 
 /// The reads a plan makes of the target for `document`, in the order it names

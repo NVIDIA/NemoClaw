@@ -279,10 +279,20 @@ pub(super) fn agent_images_probe(wizard: &JourneyWizard) -> Option<DiscoveryQuer
     (!wizard.observations().contains(&query)).then_some(query)
 }
 
+/// The runtime images that would answer the current service image question,
+/// once they have not been read.
+pub(super) fn runtime_images_probe(wizard: &JourneyWizard) -> Option<DiscoveryQuery> {
+    let question = wizard.question().ok()??;
+    let query =
+        DiscoveryQuery::RuntimeImages(wizard.state().runtime_images_request(question.id())?);
+    (!wizard.observations().contains(&query)).then_some(query)
+}
+
 /// Every read the journey needs from the target now and has not made.
 fn target_probe(wizard: &JourneyWizard) -> Vec<DiscoveryQuery> {
     let mut queries = local_engine_probe(wizard);
     queries.extend(agent_images_probe(wizard));
+    queries.extend(runtime_images_probe(wizard));
     queries.extend(model_catalog_probe(wizard));
     queries.extend(credential_probe(wizard));
     queries.extend(image_probe(wizard));

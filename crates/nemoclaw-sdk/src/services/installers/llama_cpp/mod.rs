@@ -55,14 +55,7 @@ fn specification(
     generations: &Generations,
 ) -> Result<Spec, Error> {
     let runtime_service = service.runtime.clone();
-    let mut image_labels =
-        std::collections::BTreeMap::from([("org.nemoclaw.backend".into(), "llama-cpp".into())]);
-    if service.authentication.is_some() {
-        image_labels.insert(
-            "org.nemoclaw.inference.authentication".into(),
-            "bearer-v1".into(),
-        );
-    }
+    let image_labels = super::runtime_image_labels("llama-cpp", service.authentication.is_some());
     inference::specification(
         document,
         name,

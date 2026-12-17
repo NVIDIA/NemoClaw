@@ -4,7 +4,8 @@
 use super::labels::display_value;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nemoclaw_authoring::{
-    AgentImageSource, Capabilities, Diagnostics, JourneyQuestion, JourneyResolution, JourneyState,
+    AgentImageSource, Capabilities, Diagnostics, JourneyQuestion, JourneyQuestionKind,
+    JourneyResolution, JourneyState,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
 use nemoclaw_sdk::{config::Document, discovery::DiscoveryRequest};
@@ -14,6 +15,19 @@ use std::{
     path::PathBuf,
 };
 
+/// Where an automatically selected image came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AutomaticImageKind {
+    Agent(AgentImageSource),
+    Runtime,
+}
+
+/// An image the journey chose automatically, shown on the following question.
+pub(super) struct AutomaticImage {
+    pub(super) reference: String,
+    pub(super) kind: AutomaticImageKind,
+}
+
 pub(crate) struct JourneyWizard {
     pub(super) capabilities: Capabilities,
     /// Private, with `observations`, so every change clears `resolution`.
@@ -22,7 +36,7 @@ pub(crate) struct JourneyWizard {
     pub(super) selected: usize,
     pub(super) selection_changed: bool,
     pub(super) custom_answer: bool,
-    checked: Option<Vec<Value>>,
+    pub(super) checked: Option<Vec<Value>>,
     observations: DiscoveryObservations,
     /// The last resolution of `state` with `observations`. Resolving
     /// validates and parses the whole document, and the view, the next
@@ -38,7 +52,11 @@ pub(crate) struct JourneyWizard {
     pub(super) input: String,
     /// The image the journey selected and where it came from, shown on the
     /// following question.
-    pub(super) automatic_image: Option<(String, AgentImageSource)>,
+    pub(super) automatic_image: Option<AutomaticImage>,
+    /// The user went back and hasn't answered since. A read that lands
+    /// meanwhile doesn't answer an image question, so it can't replace the
+    /// question going back reached.
+    returned: bool,
     pub(super) error: Option<String>,
     pub(super) started: bool,
     pub(super) accepted: bool,
@@ -70,6 +88,7 @@ impl JourneyWizard {
             local_engine_candidates: Vec::new(),
             input: String::new(),
             automatic_image: None,
+            returned: false,
             error: None,
             started: false,
             accepted: false,
@@ -161,6 +180,15 @@ impl JourneyWizard {
         // An image chosen for the user that the review's read rejects is asked
         // for again, with why.
         self.state.withdraw_rejected_images(&self.observations);
+        if !self.returned {
+            self.answer_single_images();
+        }
+        self.invalidate();
+    }
+
+    /// Answer an agent or runtime image question that has one image to offer,
+    /// and name the image on the following question.
+    fn answer_single_images(&mut self) {
         let before = self.state.clone();
         if let Some(source) = self
             .state
@@ -184,9 +212,22 @@ impl JourneyWizard {
             if source == AgentImageSource::Local {
                 self.history.push((before, None));
             }
-            self.automatic_image = image.map(|image| (image, source));
+            self.automatic_image = image.map(|reference| AutomaticImage {
+                reference,
+                kind: AutomaticImageKind::Agent(source),
+            });
         }
-        self.invalidate();
+        let before = self.state.clone();
+        if let Some(reference) = self
+            .state
+            .answer_single_runtime_images(&self.capabilities, &self.observations)
+        {
+            self.history.push((before, None));
+            self.automatic_image = Some(AutomaticImage {
+                reference,
+                kind: AutomaticImageKind::Runtime,
+            });
+        }
     }
 
     fn invalidate(&mut self) {
@@ -278,6 +319,7 @@ impl JourneyWizard {
         answered?;
         self.automatic_image = None;
         self.history.push((previous, self.checked.take()));
+        self.returned = false;
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
@@ -303,6 +345,7 @@ impl JourneyWizard {
             Ok(delegated) => {
                 self.history.push((self.state.clone(), self.checked.take()));
                 self.state = delegated;
+                self.returned = false;
                 self.changed();
                 self.error = None;
             }
@@ -325,7 +368,8 @@ impl JourneyWizard {
         if let Some((previous, checked)) = self.history.pop() {
             self.state = previous;
             // Answering the image again would skip the question going back
-            // just reached.
+            // just reached, now or when a read lands before the next answer.
+            self.returned = true;
             self.invalidate();
             self.selected = 0;
             self.selection_changed = false;
@@ -371,7 +415,8 @@ impl JourneyWizard {
                     .min(self.review_scroll_limit.get());
             }
             Ok(Some(question)) if !question.choices().is_empty() => {
-                // The choices, then "Type another model" or "Omit" where offered.
+                // The choices, then a custom entry ("Type another ...") or
+                // "Omit" where offered.
                 let last = (question.choices().len()
                     + usize::from(question.allows_custom_answer())
                     + usize::from(question.omittable()))
@@ -384,8 +429,8 @@ impl JourneyWizard {
     }
 
     /// The suggestion a text question shows while its answer is empty, and
-    /// accepts on Enter. The text a model menu opens for another identifier
-    /// has none: Enter there needs a typed identifier.
+    /// accepts on Enter. The text a choice menu opens for a custom answer has
+    /// none: Enter there needs a typed value.
     pub(super) fn placeholder(&self, question: &JourneyQuestion) -> Option<String> {
         if !question.choices().is_empty() {
             return None;
@@ -406,7 +451,11 @@ impl JourneyWizard {
         if !question.choices().is_empty() {
             if question.allows_custom_answer() && self.custom_answer {
                 return if self.input.trim().is_empty() {
-                    Err("Enter a model identifier.".into())
+                    let message = match question.kind() {
+                        JourneyQuestionKind::Image => "Enter an image reference.",
+                        _ => "Enter a model identifier.",
+                    };
+                    Err(message.into())
                 } else {
                     Ok(Some(Value::String(self.input.clone())))
                 };
