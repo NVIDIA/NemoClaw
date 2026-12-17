@@ -4,10 +4,13 @@
 use std::{env, fs, process::ExitCode};
 
 const START: &str = "<!-- agent-session-report:v1 -->";
+const START_V1_1: &str = "<!-- agent-session-report:v1.1 -->";
 const END: &str = "<!-- /agent-session-report -->";
 const OPENING: &str = "<summary>Authoring session — opening</summary>";
 
 /// Check report structure and token-count syntax without auditing source evidence.
+/// A v1 report keeps the v1 rules; a v1.1 report splits Tokens and Session window
+/// into session and task parts joined by an escaped pipe.
 fn validate(body: &str) -> Result<(), &'static str> {
     let body = body.replace("\r\n", "\n");
     let body = body.trim();
@@ -18,10 +21,20 @@ fn validate(body: &str) -> Result<(), &'static str> {
     {
         return Err("wrap the comment in <details> without an open attribute");
     }
-    if body.matches(START).count() != 1 || body.matches(END).count() != 1 {
-        return Err("include exactly one v1 report; see .github/SESSION_REPORT_TEMPLATE.md");
-    }
-    let before_report = body.split_once(START).unwrap().0;
+    let start = [START, START_V1_1]
+        .into_iter()
+        .find(|start| body.contains(start))
+        .filter(|start| {
+            body.matches("<!-- agent-session-report:").count() == 1
+                && body.matches(start).count() == 1
+        });
+    let Some(start) = start.filter(|_| body.matches(END).count() == 1) else {
+        return Err(
+            "include exactly one v1 or v1.1 report; see .github/SESSION_REPORT_TEMPLATE.md",
+        );
+    };
+    let v1_1 = start == START_V1_1;
+    let before_report = body.split_once(start).unwrap().0;
     if body.matches("<summary>").count() != 1
         || body.matches("</summary>").count() != 1
         || !before_report
@@ -32,7 +45,7 @@ fn validate(body: &str) -> Result<(), &'static str> {
         return Err("include one nonempty summary before the report table");
     }
     let report = body
-        .split_once(START)
+        .split_once(start)
         .unwrap()
         .1
         .split_once(END)
@@ -60,9 +73,17 @@ fn validate(body: &str) -> Result<(), &'static str> {
     ];
     let mut seen = std::collections::BTreeSet::new();
     for line in lines {
-        let cells: Vec<_> = line.split('|').map(str::trim).collect();
+        let cells = if v1_1 {
+            split_unescaped(line)
+        } else {
+            line.split('|').map(str::trim).collect()
+        };
         if cells.len() != 6 || !cells[0].is_empty() || !cells[5].is_empty() {
-            return Err("each report row must have four cells; use semicolons inside cells");
+            return Err(if v1_1 {
+                "each report row must have four cells; write a pipe inside a cell as \\|"
+            } else {
+                "each report row must have four cells; use semicolons inside cells"
+            });
         }
         let (field, status, value, evidence) = (cells[1], cells[2], cells[3], cells[4]);
         if !fields.contains(&field) || !seen.insert(field) {
@@ -77,21 +98,39 @@ fn validate(body: &str) -> Result<(), &'static str> {
         if (status == "unavailable") != (value == "-") {
             return Err("use '-' only for unavailable values");
         }
-        if field == "Tokens" && status != "unavailable" {
-            let mut counts = value.split(';');
-            let valid = ["input:", "cached input:", "output:"].iter().all(|label| {
-                counts
-                    .next()
-                    .and_then(|cell| cell.trim().strip_prefix(label))
-                    .is_some_and(|count| {
-                        let count = count.trim();
-                        !count.is_empty() && count.bytes().all(|digit| digit.is_ascii_digit())
-                    })
-            });
-            if !valid || counts.next().is_some() {
-                return Err(
-                    "Tokens must use input: N; cached input: N; output: N with nonnegative integer counts",
-                );
+        if status == "unavailable" {
+            continue;
+        }
+        if field == "Tokens" && !v1_1 && token_counts(value).is_none() {
+            return Err(
+                "Tokens must use input: N; cached input: N; output: N with nonnegative integer counts",
+            );
+        }
+        if field == "Tokens" && v1_1 {
+            let (session, task) = session_and_task(value, status)
+                .ok_or("Tokens must use session: <counts> \\| task: <counts> or task: unknown with partial")?;
+            let session = token_counts(session).ok_or(
+                "Tokens session part must use input: N; cached input: N; output: N with nonnegative integer counts",
+            )?;
+            if let Some(task) = task {
+                let task = token_counts(task).ok_or(
+                    "Tokens task part must use input: N; cached input: N; output: N with nonnegative integer counts",
+                )?;
+                if task
+                    .iter()
+                    .zip(session)
+                    .any(|(task, session)| (task.len(), *task) > (session.len(), session))
+                {
+                    return Err("Tokens task counts must not exceed session counts");
+                }
+            }
+        }
+        if field == "Session window" && v1_1 {
+            let (session, task) = session_and_task(value, status).ok_or(
+                "Session window must use session: <window> \\| task: <window> or task: unknown with partial",
+            )?;
+            if !std::iter::once(session).chain(task).all(is_window) {
+                return Err("each Session window part must be <start> to <end>, <elapsed>");
             }
         }
     }
@@ -99,6 +138,63 @@ fn validate(body: &str) -> Result<(), &'static str> {
         return Err("include all report fields, even when unavailable");
     }
     Ok(())
+}
+
+/// Split a v1.1 row at pipes without a backslash before them.
+fn split_unescaped(line: &str) -> Vec<&str> {
+    let mut cells = Vec::new();
+    let mut from = 0;
+    for (index, _) in line.match_indices('|') {
+        if !line[..index].ends_with('\\') {
+            cells.push(line[from..index].trim());
+            from = index + 1;
+        }
+    }
+    cells.push(line[from..].trim());
+    cells
+}
+
+/// Parse `input: N; cached input: N; output: N` into its digit strings, without leading zeros.
+fn token_counts(value: &str) -> Option<[&str; 3]> {
+    let mut parts = value.split(';');
+    let mut counts = ["", "", ""];
+    for (count, label) in counts
+        .iter_mut()
+        .zip(["input:", "cached input:", "output:"])
+    {
+        let digits = parts.next()?.trim().strip_prefix(label)?.trim();
+        if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+            return None;
+        }
+        let trimmed = digits.trim_start_matches('0');
+        *count = if trimmed.is_empty() { "0" } else { trimmed };
+    }
+    parts.next().is_none().then_some(counts)
+}
+
+/// Split `session: A \| task: B` into A and B; B is None for `task: unknown`, which needs `partial`.
+fn session_and_task<'a>(value: &'a str, status: &str) -> Option<(&'a str, Option<&'a str>)> {
+    let (session, task) = value.split_once(" \\| ")?;
+    let session = session.strip_prefix("session: ")?;
+    let task = task.strip_prefix("task: ")?;
+    if task.contains(" \\| ") {
+        return None;
+    }
+    match task {
+        "unknown" => (status == "partial").then_some((session, None)),
+        _ => Some((session, Some(task))),
+    }
+}
+
+/// Check the shape `<start> to <end>, <elapsed>`; timestamp and elapsed formats are not checked in v1.1.
+fn is_window(part: &str) -> bool {
+    part.split_once(" to ")
+        .and_then(|(start, rest)| Some((start, rest.rsplit_once(", ")?)))
+        .is_some_and(|(start, (end, elapsed))| {
+            [start, end, elapsed]
+                .iter()
+                .all(|text| !text.trim().is_empty())
+        })
 }
 
 fn check(args: &[String]) -> Result<(), &'static str> {
