@@ -353,4 +353,549 @@ mod tests {
         );
         assert!(validate(&body).is_ok());
     }
+
+    // Report v1.1 (#15417): Tokens and Session window give the session and the task.
+    // Rule ids (V-1, S-2, TK-1, SW-1, ...) refer to the report v1.1 format rules.
+
+    const START_V1_1: &str = "<!-- agent-session-report:v1.1 -->";
+    const TOKENS_V1_1: &str = "| Tokens | recorded | session: input: 4812300; cached input: 4690112; output: 61204 \\| task: input: 402118; cached input: 391500; output: 5870 | Usage counters at task start and at cutoff |";
+    const WINDOW_V1_1: &str = "| Session window | recorded | session: 2026-12-10T14:02:11Z to 2026-12-10T18:04:00Z, 4h 1m \\| task: 2026-12-10T17:52:30Z to 2026-12-10T18:04:00Z, 0h 11m | First event, task's first event, and cutoff |";
+
+    /// Replace the row for `field` in `body` with `row`.
+    fn with_row(body: &str, field: &str, row: &str) -> String {
+        let prefix = format!("| {field} |");
+        assert!(body.contains(&prefix), "no {field} row to replace");
+        body.lines()
+            .map(|line| if line.starts_with(&prefix) { row } else { line })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The shared v1 report under the v1.1 marker, with v1.1 Tokens and Session window rows.
+    fn report_v1_1() -> String {
+        let body = report().replace(START, START_V1_1);
+        with_row(
+            &with_row(&body, "Tokens", TOKENS_V1_1),
+            "Session window",
+            WINDOW_V1_1,
+        )
+    }
+
+    /// Check every case and report all wrong verdicts at once, so one run shows each failure.
+    fn expect(cases: &[(bool, String, &str)]) {
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter_map(|(accept, body, why)| match (validate(body), accept) {
+                (Ok(()), false) => Some(format!("accepted, but should reject: {why}")),
+                (Err(error), true) => Some(format!("rejected ({error}), but should accept: {why}")),
+                _ => None,
+            })
+            .collect();
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    /// V-1: the start marker names a known version; the end marker is shared.
+    fn report_versions_are_told_apart_by_the_start_marker() {
+        let v1_1 = report_v1_1();
+        let mut cases = vec![
+            (true, v1_1.clone(), "a v1.1 report"),
+            (true, report(), "a v1 report"),
+            (
+                false,
+                v1_1.replace(START_V1_1, &format!("{START}\n{START_V1_1}")),
+                "both a v1 and a v1.1 start marker",
+            ),
+            (
+                false,
+                v1_1.replace(START_V1_1, &format!("{START_V1_1}\n{START_V1_1}")),
+                "two v1.1 start markers",
+            ),
+        ];
+        for marker in ["v2", "v1.2", "v1.5", "v1.10", "V1.1", "v1.1.0", "v1."] {
+            cases.push((
+                false,
+                v1_1.replace(
+                    START_V1_1,
+                    &format!("<!-- agent-session-report:{marker} -->"),
+                ),
+                "a start marker for a version that does not exist yet",
+            ));
+        }
+        expect(&cases);
+    }
+
+    #[test]
+    /// V-2: v1 reports keep the v1 rules, so the v1.1 forms are not accepted under the v1 marker.
+    fn v1_reports_do_not_accept_the_v1_1_forms() {
+        expect(&[
+            (true, report(), "the v1 report"),
+            (
+                false,
+                with_row(&report(), "Tokens", TOKENS_V1_1),
+                "a v1.1 Tokens value under the v1 marker",
+            ),
+            (
+                false,
+                with_row(&report(), "Session window", WINDOW_V1_1),
+                "a v1.1 Session window value under the v1 marker",
+            ),
+            (
+                false,
+                report().replace(
+                    "| Last cumulative usage at cutoff |",
+                    "| Last usage \\| cutoff |",
+                ),
+                "an escaped pipe under the v1 marker, which v1 splits as a cell",
+            ),
+        ]);
+    }
+
+    #[test]
+    /// V-3: a v1.1 report is not held to rules that later versions add.
+    fn v1_1_reports_are_not_held_to_later_rules() {
+        let v1_1 = report_v1_1();
+        expect(&[
+            (
+                true,
+                v1_1.clone(),
+                "harness without a version, per-tool tool calls, unavailable models and levels",
+            ),
+            (
+                true,
+                with_row(
+                    &v1_1,
+                    "Session window",
+                    "| Session window | recorded | session: 2026-10-27T12:00Z to 2026-10-27T12:10Z, 10 min \\| task: 2026-10-27T12:05Z to 2026-10-27T12:10Z, 5 min | First event through report cutoff |",
+                ),
+                "minute timestamps and free-form elapsed time (their format rules start at v1.4)",
+            ),
+            (
+                false,
+                v1_1.replace(
+                    "| Harness | recorded | Codex | Authoring session header |",
+                    "| Harness | recorded | Codex | Authoring session header |\n| Session key | recorded | 1afc20ca1707 | SHA-256 prefix of the session id |",
+                ),
+                "a Session key row, which is not a v1.1 field",
+            ),
+        ]);
+    }
+
+    #[test]
+    /// V-4: v1.1 keeps every v1 structure rule.
+    fn v1_1_reports_keep_the_v1_structure_rules() {
+        let v1_1 = report_v1_1();
+        expect(&[
+            (true, v1_1.clone(), "the v1.1 report"),
+            (
+                true,
+                v1_1.replace('\n', "\r\n"),
+                "the v1.1 report with Windows line endings",
+            ),
+            (
+                false,
+                v1_1.replace("<details>", "<details open>"),
+                "an expanded report",
+            ),
+            (false, v1_1.replace(OPENING, ""), "a report with no summary"),
+            (
+                false,
+                v1_1.replace("| Field | Status |", "| Name | Status |"),
+                "a changed header",
+            ),
+            (
+                false,
+                v1_1.replace(
+                    "| Compactions | recorded | 0 | Complete session record through cutoff |\n",
+                    "",
+                ),
+                "a missing field",
+            ),
+            (
+                false,
+                v1_1.replace("| Models |", "| Skills |"),
+                "a repeated field",
+            ),
+            (
+                false,
+                v1_1.replace("| Models |", "| Extra |"),
+                "an unknown field",
+            ),
+            (
+                false,
+                v1_1.replace("| Compactions | recorded |", "| Compactions | compliant |"),
+                "an unknown status",
+            ),
+            (
+                false,
+                v1_1.replace("| unavailable | - |", "| unavailable | 0 |"),
+                "a value other than '-' with unavailable",
+            ),
+            (
+                false,
+                v1_1.replace("| Model metadata absent |", "| |"),
+                "empty evidence",
+            ),
+        ]);
+    }
+
+    #[test]
+    /// V-4: one v1.1 opening report per PR, outside the PR description.
+    fn v1_1_opening_report_is_checked_on_the_pr() {
+        let directory = env::temp_dir().join(format!("report-v1-1-cases-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        for (name, body) in [
+            ("description", "Description".to_string()),
+            ("opening", report_v1_1()),
+            (
+                "in-description",
+                format!("Description\n\n{}", report_v1_1()),
+            ),
+        ] {
+            fs::write(directory.join(name), body).unwrap();
+        }
+        let run = |files: &str| {
+            let args = std::iter::once("--pr".to_string())
+                .chain(
+                    files
+                        .split_whitespace()
+                        .map(|name| directory.join(name).to_str().unwrap().to_string()),
+                )
+                .collect::<Vec<_>>();
+            check(&args)
+        };
+        let results = [
+            (
+                "description opening",
+                run("description opening").is_ok(),
+                true,
+            ),
+            (
+                "description opening opening",
+                run("description opening opening").is_ok(),
+                false,
+            ),
+            (
+                "in-description opening",
+                run("in-description opening").is_ok(),
+                false,
+            ),
+        ];
+        fs::remove_dir_all(directory).unwrap();
+        for (files, actual, expected) in results {
+            assert_eq!(actual, expected, "{files}");
+        }
+    }
+
+    #[test]
+    /// S-2: from v1.1 a pipe inside a cell is written `\|`, and only bare pipes split cells.
+    fn v1_1_splits_rows_only_at_unescaped_pipes() {
+        let v1_1 = report_v1_1();
+        let bare = TOKENS_V1_1.replace("\\|", "|");
+        expect(&[
+            (
+                true,
+                v1_1.replace(
+                    "| Model metadata absent |",
+                    "| Model metadata absent \\| checked twice |",
+                ),
+                "an escaped pipe in an evidence cell",
+            ),
+            (
+                false,
+                with_row(&v1_1, "Tokens", &bare),
+                "a bare pipe between the Tokens session and task parts",
+            ),
+            (
+                false,
+                with_row(&v1_1, "Session window", &WINDOW_V1_1.replace("\\|", "|")),
+                "a bare pipe between the Session window session and task parts",
+            ),
+        ]);
+        let error = validate(&with_row(&v1_1, "Tokens", &bare)).unwrap_err();
+        assert!(
+            error.contains("\\|"),
+            "the error for a bare pipe should say to write \\|, got: {error}"
+        );
+    }
+
+    #[test]
+    /// TK-1, TK-3: Tokens gives three counts for the session and for the task, or `task: unknown` when partial.
+    fn v1_1_tokens_values() {
+        let v1_1 = report_v1_1();
+        let row = |status: &str, value: &str| {
+            with_row(
+                &v1_1,
+                "Tokens",
+                &format!(
+                    "| Tokens | {status} | {value} | Usage counters at task start and at cutoff |"
+                ),
+            )
+        };
+        let session = "session: input: 4812300; cached input: 4690112; output: 61204";
+        let task = "task: input: 402118; cached input: 391500; output: 5870";
+        let mut cases = vec![
+            (
+                true,
+                row("recorded", &format!("{session} \\| {task}")),
+                "recorded session and task counts",
+            ),
+            (
+                true,
+                row("partial", &format!("{session} \\| {task}")),
+                "partial session and task counts",
+            ),
+            (
+                true,
+                row(
+                    "recorded",
+                    "session: input: 0; cached input: 0; output: 0 \\| task: input: 0; cached input: 0; output: 0",
+                ),
+                "recorded zeros",
+            ),
+            (
+                true,
+                row("partial", &format!("{session} \\| task: unknown")),
+                "an unknown task with partial",
+            ),
+            (true, row("unavailable", "-"), "unavailable Tokens"),
+            (
+                false,
+                row("recorded", &format!("{session} \\| task: unknown")),
+                "an unknown task with recorded",
+            ),
+            (
+                false,
+                row("partial", &format!("session: unknown \\| {task}")),
+                "an unknown session",
+            ),
+            (
+                false,
+                row(
+                    "recorded",
+                    "input: 4812300; cached input: 4690112; output: 61204",
+                ),
+                "the v1 form under v1.1",
+            ),
+            (false, row("recorded", session), "a session part only"),
+            (false, row("recorded", task), "a task part only"),
+            (
+                false,
+                row("recorded", &format!("{task} \\| {session}")),
+                "task before session",
+            ),
+            (
+                false,
+                row("recorded", &format!("{session} \\| {task} \\| {task}")),
+                "a third part",
+            ),
+            (
+                false,
+                row("recorded", &format!("{session} \\| {session}")),
+                "two session parts",
+            ),
+            (
+                false,
+                row("recorded", &format!("{session}; {task}")),
+                "parts joined by a semicolon",
+            ),
+        ];
+        for (label, bad) in [
+            (
+                "a comma in a count",
+                "input: 4,812,300; cached input: 4690112; output: 61204",
+            ),
+            ("cached input missing", "input: 4812300; output: 61204"),
+            (
+                "labels without colons",
+                "input 4812300; cached input 4690112; output 61204",
+            ),
+            (
+                "a negative count",
+                "input: 4812300; cached input: 4690112; output: -1",
+            ),
+            (
+                "a decimal count",
+                "input: 4812300; cached input: 4690112; output: 1.5",
+            ),
+            (
+                "an empty count",
+                "input: ; cached input: 4690112; output: 61204",
+            ),
+            (
+                "a word for a count",
+                "input: 4812300; cached input: 4690112; output: unknown",
+            ),
+            (
+                "an extra counter",
+                "input: 4812300; cached input: 4690112; output: 61204; total: 9",
+            ),
+            (
+                "counters out of order",
+                "cached input: 4690112; input: 4812300; output: 61204",
+            ),
+            (
+                "a unit after a count",
+                "input: 4812300 tokens; cached input: 4690112; output: 61204",
+            ),
+        ] {
+            cases.push((
+                false,
+                row("recorded", &format!("session: {bad} \\| {task}")),
+                label,
+            ));
+            cases.push((
+                false,
+                row(
+                    "recorded",
+                    &format!("{session} \\| task: {}", bad.replace("4812300", "402118")),
+                ),
+                label,
+            ));
+        }
+        expect(&cases);
+    }
+
+    #[test]
+    /// TK-2: each task count is at most the session count of the same kind.
+    fn v1_1_task_tokens_do_not_exceed_session_tokens() {
+        let v1_1 = report_v1_1();
+        let row = |task: &str| {
+            with_row(
+                &v1_1,
+                "Tokens",
+                &format!(
+                    "| Tokens | recorded | session: input: 100; cached input: 80; output: 20 \\| task: {task} | Usage counters at task start and at cutoff |"
+                ),
+            )
+        };
+        expect(&[
+            (
+                true,
+                row("input: 100; cached input: 80; output: 20"),
+                "task equal to session",
+            ),
+            (
+                true,
+                row("input: 99; cached input: 0; output: 1"),
+                "task below session",
+            ),
+            (
+                false,
+                row("input: 101; cached input: 80; output: 20"),
+                "task input above session input",
+            ),
+            (
+                false,
+                row("input: 100; cached input: 81; output: 20"),
+                "task cached input above session cached input",
+            ),
+            (
+                false,
+                row("input: 100; cached input: 80; output: 70000"),
+                "task output above session output",
+            ),
+        ]);
+    }
+
+    #[test]
+    /// SW-1, SW-5: Session window gives `<start> to <end>, <elapsed>` for the session and the task.
+    fn v1_1_session_window_values() {
+        let v1_1 = report_v1_1();
+        let row = |status: &str, value: &str| {
+            with_row(
+                &v1_1,
+                "Session window",
+                &format!(
+                    "| Session window | {status} | {value} | First event, task's first event, and cutoff |"
+                ),
+            )
+        };
+        let session = "session: 2026-12-10T14:02:11Z to 2026-12-10T18:04:00Z, 4h 1m";
+        let task = "task: 2026-12-10T17:52:30Z to 2026-12-10T18:04:00Z, 0h 11m";
+        expect(&[
+            (
+                true,
+                row("recorded", &format!("{session} \\| {task}")),
+                "recorded session and task windows",
+            ),
+            (
+                true,
+                row("partial", &format!("{session} \\| {task}")),
+                "partial session and task windows",
+            ),
+            (
+                true,
+                row("partial", &format!("{session} \\| task: unknown")),
+                "an unknown task with partial",
+            ),
+            (true, row("unavailable", "-"), "unavailable Session window"),
+            (
+                false,
+                row("recorded", &format!("{session} \\| task: unknown")),
+                "an unknown task with recorded",
+            ),
+            (
+                false,
+                row("partial", &format!("session: unknown \\| {task}")),
+                "an unknown session",
+            ),
+            (
+                false,
+                row(
+                    "recorded",
+                    "2026-12-10T14:02:11Z to 2026-12-10T18:04:00Z, 4h 1m",
+                ),
+                "the v1 form under v1.1",
+            ),
+            (false, row("recorded", session), "a session part only"),
+            (
+                false,
+                row("recorded", &format!("{task} \\| {session}")),
+                "task before session",
+            ),
+            (
+                false,
+                row("recorded", &format!("{session} \\| {task} \\| {task}")),
+                "a third part",
+            ),
+            (
+                false,
+                row("recorded", &format!("{session}; {task}")),
+                "parts joined by a semicolon",
+            ),
+            (
+                false,
+                row(
+                    "recorded",
+                    &format!("session: 2026-12-10T14:02:11Z to 2026-12-10T18:04:00Z \\| {task}"),
+                ),
+                "a session part with no elapsed time",
+            ),
+            (
+                false,
+                row(
+                    "recorded",
+                    &format!("session: 2026-12-10T14:02:11Z, 4h 1m \\| {task}"),
+                ),
+                "a session part with no end",
+            ),
+            (
+                false,
+                row(
+                    "recorded",
+                    &format!("{session} \\| task:  to 2026-12-10T18:04:00Z, 0h 11m"),
+                ),
+                "a task part with an empty start",
+            ),
+            (
+                false,
+                row(
+                    "recorded",
+                    &format!("{session} \\| task: 2026-12-10T17:52:30Z to 2026-12-10T18:04:00Z, "),
+                ),
+                "a task part with an empty elapsed time",
+            ),
+        ]);
+    }
 }
