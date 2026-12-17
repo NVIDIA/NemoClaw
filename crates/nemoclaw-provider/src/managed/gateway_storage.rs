@@ -118,9 +118,7 @@ impl Engine {
         let info = nemoclaw_discovery::gateway_engine_info(self, spec.compute_driver).await?;
         let mut volume = self.volume(&spec.volume()).await?;
         let network = self.network(&spec.network()).await?;
-        let helper = self
-            .managed_container(spec, &format!("{}-initialize", spec.name))
-            .await?;
+        let helper = self.managed_container(spec, &spec.initializer()).await?;
         if let Some(volume) = &volume {
             verify_volume(spec, volume, info.docker_root_dir.as_deref())
                 .map_err(foreign(format!("volume {}", spec.volume())))?;
@@ -131,7 +129,7 @@ impl Engine {
         }
         if let Some(helper) = &helper {
             verify_initializer(spec, helper, volume.is_some().then_some(GATEWAY_DATA_PATH))
-                .map_err(foreign(format!("container {}-initialize", spec.name)))?;
+                .map_err(foreign(format!("container {}", spec.initializer())))?;
         }
         let missing = volume.is_none() || network.is_none() || helper.is_none();
         if missing && !id.is_empty() {
@@ -269,7 +267,7 @@ impl Engine {
         self.write_credential_key(helper, data_path, &key).await
     }
     async fn initialize_gateway(&self, spec: &Spec, data_path: &str) -> Result<(), Error> {
-        let name = format!("{}-initialize", spec.name);
+        let name = spec.initializer();
         let mut helper = self.managed_container(spec, &name).await?;
         if helper.is_none() {
             let created = self

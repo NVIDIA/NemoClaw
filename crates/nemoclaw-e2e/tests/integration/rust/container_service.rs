@@ -1054,6 +1054,19 @@ async fn a_deployment_without_sandboxes_leaves_the_sandboxes_applications_create
         s.containers()
     );
     assert!(s.gateway.state.lock().unwrap().workspaces.is_empty());
+
+    // Manual cleanup can release the subnet after destroy. A repeat preview
+    // can still describe the configuration, but cannot attest to a reservation.
+    let network = format!("{workspace}-network");
+    let removed = s.host.lock().unwrap().engine.networks.remove(&network);
+    assert!(removed.is_some());
+    let preview = s.deployment.plan_destroy(&s.cancel).await.unwrap();
+    let report = serde_json::to_value(preview).unwrap();
+    assert_eq!(
+        report["expectedRetainedObjects"]["openshell_gateway_storage.runtime"]["networks"][0],
+        network
+    );
+    assert!(report.get("retainedObjects").is_none());
     s.assert_foreign_untouched();
     s.assert_no_unexpected_requests();
 }
