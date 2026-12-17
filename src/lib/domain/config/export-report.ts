@@ -46,7 +46,7 @@ export function renderExportReportHeader(
     [
       EXPORT_REPORT_MARKER,
       "# What nemoclaw config export left out, replaced, changed, or flagged for review. These lines are comments; v1 ignores them.",
-      ...(v1Release === undefined ? [] : [`# v1-release tag=${json(v1Release)}`]),
+      ...(v1Release === undefined ? [] : [`# release tag=${json(v1Release)}`]),
       ...omissions.map(entryLine),
       `# gateway endpoint=${json(gatewayEndpoint)} port=${gatewayPort}: the export reuses the V0 gateway port. A v1 gateway started beside a running V0 gateway must use a free port.`,
     ].join("\n") + "\n"

@@ -16,7 +16,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
   static description =
     "Export a secret-free v1alpha1 configuration from the registered sandbox and its current state. The command does not change the sandbox.";
   static usage = [
-    "config export <sandbox> --output <path|-> [--name <name>] [--v1-release <tag>] [--force] [--json]",
+    "config export <sandbox> --output <path|-> [--name <name>] [--version <tag>] [--force] [--json]",
   ];
   static examples = [
     "<%= config.bin %> config export alpha --output nemoclaw.yaml",
@@ -33,7 +33,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       description:
         "Set metadata.name (lowercase, starts with a letter, up to 40 letters, digits, or hyphens)",
     }),
-    "v1-release": Flags.string({
+    version: Flags.string({
       description:
         "Use the published agent image from this Agent Configs release. Defaults to the latest supported stable release.",
     }),
@@ -46,7 +46,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     {
       usage: "nemoclaw config export <sandbox>",
       description: "Export a sandbox to a NemoClaw configuration file",
-      flags: "--output <path|-> [--name <name>] [--v1-release <tag>] [--force] [--json]",
+      flags: "--output <path|-> [--name <name>] [--version <tag>] [--force] [--json]",
       group: "Sandbox Management",
       scope: "global",
       order: 11.5,
@@ -101,7 +101,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
         sandboxName: args.sandboxName,
         documentName,
         target,
-        v1Release: flags["v1-release"],
+        v1Release: flags.version,
       },
       {
         observe: (sandboxName) => observeStableExportSource(sandboxName, snapshotReader),

@@ -51,7 +51,7 @@ describe("Classic export release image pins", () => {
         harness: { kind: pin.adapters[0] },
         image: { ref: pin.reference },
       });
-      expect(raw).toContain(`# v1-release tag="${release}"\n`);
+      expect(raw).toContain(`# release tag="${release}"\n`);
       expect(raw).not.toContain("# placeholder image.ref");
       expect(fetchPins.mock.calls).toEqual([
         [pinsUrl, expect.objectContaining({ credentials: "omit", redirect: "manual" })],
@@ -83,7 +83,7 @@ describe("Classic export release image pins", () => {
       );
       expect(raw).toContain("# placeholder image.ref");
       expect(raw).toContain("version-pins.json");
-      expect(raw).not.toContain("# v1-release");
+      expect(raw).not.toContain("# release");
 
       const refused = await exportSnapshots(
         [snapshot],

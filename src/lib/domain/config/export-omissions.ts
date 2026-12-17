@@ -111,7 +111,7 @@ function fabricImageOmissions(
       field: "image.ref",
       kind: "placeholder",
       message:
-        "Automatic lookup found no v1 image pin for image.ref. Replace the placeholder with the full image reference and digest for your adapter from the v1 release's version-pins.json.",
+        "Automatic lookup found no Agent Configs image pin for image.ref. Replace the placeholder with the full image reference and digest for your adapter from the release's version-pins.json.",
     });
   }
   return found;

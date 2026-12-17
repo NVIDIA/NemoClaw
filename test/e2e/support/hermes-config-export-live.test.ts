@@ -225,7 +225,7 @@ describe("Hermes config export live evidence", () => {
     const pin = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
       adapters.includes("nvidia.fabric.hermes"),
     )!;
-    const raw = `# v1-release tag="${V1_RELEASE_PINS.release}"\n${JSON.stringify(exportedHermesDocument(pin.reference))}`;
+    const raw = `# release tag="${V1_RELEASE_PINS.release}"\n${JSON.stringify(exportedHermesDocument(pin.reference))}`;
     const writeExport = async (_command: string, args: string[]) => {
       fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
       return { exitCode: 0, stderr: "", stdout: "" };

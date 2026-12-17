@@ -72,7 +72,7 @@ export function formatConfigExportFailure(failure: ConfigExportFailure): string 
       "no-suitable-pin": "version-pins.json has no suitable published image pin for this adapter.",
       "unsupported-release": "This exporter does not support the requested release.",
     };
-    return `Config export failed for v1 release ${JSON.stringify(failure.release)} and adapter ${failure.adapter}. ${reasons[failure.category]}`;
+    return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)} and adapter ${failure.adapter}. ${reasons[failure.category]}`;
   }
   const diagnostic =
     failure.target === "stdout"
