@@ -234,7 +234,7 @@ async fn case() {
         None
     };
     let context = json!({
-        "config": fs::canonicalize(config).unwrap(),
+        "config": fs::canonicalize(&config).unwrap(),
         "state_dir": run.join("deployment"),
         "cli": bundle.root().join("bin").join(nemoclaw_sdk::bundle::executable("nemoclaw")),
         "probe_executable": std::env::current_exe().unwrap(),
@@ -330,6 +330,21 @@ async fn case() {
             json!({"restored": restored, "published": published}).to_string(),
         )
         .unwrap();
+    }
+    // The job's cleanup removes a failed case's service containers, so keep
+    // the end of their logs in the run's private state first.
+    if persistent
+        && !succeeded
+        && let Ok(file) = fs::File::open(&config)
+        && let Ok(parsed) = Document::parse(file)
+    {
+        nemoclaw_build::ci::service_logs::retain(
+            local_docker,
+            &document,
+            &parsed.workspace(),
+            &run.join("deployment"),
+        )
+        .await;
     }
     assert!(tested.unwrap().success(), "tofu test failed");
     // tofu test exits successfully even when it cannot destroy the state its
