@@ -45,18 +45,19 @@ const SIDE: (u8, u8, u8) = (38, 92, 34);
 const SHINE: (u8, u8, u8) = (240, 255, 200);
 const HAIRLINE_DIM: (u8, u8, u8) = (34, 66, 36);
 const SPINNER: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
-const EMBLEM_WIDTH: u16 = 20;
+const EMBLEM_WIDTH: u16 = 28;
 const COMPACT_EMBLEM_WIDTH: u16 = 8;
 
 /// How bright the traveling shimmer is at `column` of `row`, from 0 to 1.
-fn shimmer(scene: &Scene, column: u16, row: u16, width: u16) -> f32 {
+fn shimmer(scene: &Scene, column: u16, row: u16, _width: u16) -> f32 {
     let Some(time) = scene.shimmer else {
         return 0.0;
     };
-    let span = f32::from(width) + 60.0;
-    // One sweep every ~3.4 s, slanted so it reads as light on a surface.
-    let position = (time * 28.0).rem_euclid(span) - 30.0;
-    let distance = (f32::from(column) + f32::from(row) * 1.6 - position) / 5.5;
+    let world_col = f32::from(EMBLEM_WIDTH + 2 + column);
+    let world_row = f32::from(1 + row);
+    let span = f32::from(EMBLEM_WIDTH + 2 + WORDMARK_WIDTH) + 60.0;
+    let position = (time * 28.0).rem_euclid(span) - 24.0;
+    let distance = (world_col + world_row * 1.6 - position) / 5.5;
     (-distance * distance).exp()
 }
 
@@ -106,7 +107,7 @@ fn render_full(buffer: &mut Buffer, area: Rect, scene: &Scene, brand: Option<Bra
             Rect::new(area.x, area.y, EMBLEM_WIDTH, area.height.min(FULL_HEIGHT)),
             scene.pose.flash,
         );
-        x += EMBLEM_WIDTH + 3;
+        x += EMBLEM_WIDTH + 2;
     }
     let rest = area.x + area.width;
     for (index, row) in WORDMARK.iter().enumerate() {
