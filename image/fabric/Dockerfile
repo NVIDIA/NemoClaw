@@ -42,6 +42,8 @@ USER root
 # to read /sandbox: OpenShell copies it to a private workspace volume.
 # Node.js, which the JavaScript harnesses copy in, links libstdc++ and libatomic.
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 iproute2 nftables ca-certificates \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        login.defs=1:4.17.5-0+deb13u1 passwd=1:4.17.5-0+deb13u1 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 node && useradd --uid 10001 --gid node --create-home node \
     && python3 -m venv --without-pip /opt/fabric \
