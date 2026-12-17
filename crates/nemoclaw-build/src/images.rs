@@ -718,6 +718,8 @@ temporary=$(/opt/fabric/bin/python -c 'import json; print(json.load(open("/opt/n
 [ -n "$temporary" ] && stat -c '%u %a %F %n' "$temporary" 2>/dev/null
 echo '=== installers'; ls -d /opt/fabric/bin/pip* /opt/fabric/lib/python*/site-packages/pip 2>/dev/null || true
 echo '=== toolchains'; for tool in rustc cargo uv gcc; do command -v "$tool" || true; done
+echo '=== interactive tools'
+for tool in git curl gh rg fdfind; do command -v "$tool" || true; done
 echo '=== control'
 if [ -x /opt/fabric/bin/fabric-agent-ctl ]; then echo executable; else echo missing; fi
 echo '=== hermes interfaces'
@@ -762,6 +764,25 @@ pub fn check_assembly(facts: &str) -> Vec<String> {
             "the image carries a package installer: {}",
             section("installers").join(", ")
         ));
+    }
+    if let Some(harness @ ("openclaw" | "hermes" | "pi" | "opencode")) =
+        provenance["harness"].as_str()
+    {
+        // Network presets grant access by executable path, not by command name.
+        let tools = section("interactive tools");
+        for path in [
+            "/usr/bin/git",
+            "/usr/bin/curl",
+            "/usr/bin/gh",
+            "/usr/bin/rg",
+        ] {
+            if !tools.contains(&path) {
+                problems.push(format!("the {harness} image does not resolve {path}"));
+            }
+        }
+        if harness == "pi" && !tools.contains(&"/usr/bin/fdfind") {
+            problems.push("the Pi image lacks /usr/bin/fdfind for offline file search".into());
+        }
     }
     // Hermes serves its API server with aiohttp, its dashboard from the built web
     // assets HERMES_WEB_DIST names, and its browser chat by running the built TUI
