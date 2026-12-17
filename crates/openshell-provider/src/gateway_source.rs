@@ -149,8 +149,8 @@ impl DataSource for GatewayDataSource {
             version: 0,
             block: Block {
                 attributes: [
-                    // A managed Kubernetes gateway's `kubernetes` specification
-                    // replaces it: providers forward a free port to its pod.
+                    // For a managed cluster gateway, providers derive the
+                    // endpoint from the `kubernetes` specification instead.
                     (
                         "endpoint",
                         AttributeType::String,

@@ -98,7 +98,7 @@ fn apf_serves_every_credential_profile_on_a_governed_gateway() {
         assert!(
             credentials
                 .iter()
-                .any(|row| row.values["name"].starts_with("brave-search-"))
+                .any(|row| row.values["name"].starts_with("search-"))
         );
         assert!(credentials.iter().filter(|row| row.kind == "api").count() >= 2);
         credentials

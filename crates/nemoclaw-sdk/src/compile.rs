@@ -61,14 +61,13 @@ pub struct Target {
 }
 
 /// The `openshell_api` resource that registers `api` under `registration`,
-/// with an optional REST policy as JSON.
+/// with its rules as a REST policy in JSON.
 fn api_target(
     workspace: &str,
     owner: &str,
     generation: &str,
     registration: String,
     api: &crate::config::Api,
-    rest: Option<String>,
 ) -> Target {
     let mut values: Row = [
         ("workspace".into(), workspace.into()),
@@ -94,7 +93,7 @@ fn api_target(
     if let Some(name) = &api.sandbox_env {
         values.insert("sandbox_env".into(), name.clone());
     }
-    if let Some(rest) = rest {
+    if let Some(rest) = api.rest_policy() {
         values.insert(nemoclaw_openshell::api::REST_POLICY.into(), rest);
     }
     Target {
@@ -162,7 +161,6 @@ fn targets_with_plans(
     }
     for sandbox in document.sandboxes() {
         document.sandbox_harness(sandbox)?;
-        let web_search = document.web_search(sandbox)?;
         let image_scope = document.image_scope(sandbox)?;
         let provider_names = document.sandbox_provider_names(sandbox)?;
         let apis = document.apis(sandbox)?;
@@ -266,23 +264,14 @@ fn targets_with_plans(
             values,
         });
         // One API resource per registration: sandboxes sharing it share the
-        // resource. A web search is an API with its provider's host, key and
-        // REST policy.
-        let search = web_search.map(|search| {
-            let (api, rest) = search.api();
-            (search.registration(&image_scope), api, Some(rest))
-        });
-        let apis = apis
-            .into_iter()
-            .map(|api| (api.registration(&image_scope), api.api, None));
-        for (registration, api, rest) in search.into_iter().chain(apis) {
+        // resource.
+        for api in apis {
             let target = api_target(
                 &workspace,
                 &document.metadata.uid,
                 generation(generations, "provider")?,
-                registration,
-                &api,
-                rest,
+                api.registration(&image_scope),
+                &api.api,
             );
             if let Some(previous) = result.iter().find(|t| t.address == target.address) {
                 if previous != &target {
@@ -317,7 +306,7 @@ fn targets_with_plans(
             target
                 .values
                 .insert("policy_authority".into(), "apf".into());
-            // APF's profile sets an API's endpoint rules, a search's included.
+            // APF's profile sets an API's endpoint rules.
             target.values.remove(nemoclaw_openshell::api::REST_POLICY);
         }
         if nemoclaw_openshell::references(&target.kind)
@@ -635,8 +624,7 @@ pub(crate) fn gateway_connection(
     generations: &Generations,
 ) -> Result<Value, ConfigError> {
     let gateway = &document.spec.gateway;
-    // A managed cluster gateway without `expose` has no endpoint: providers
-    // reach it through its specification's port forward.
+    // Without `expose`, a managed cluster gateway has no published endpoint.
     let mut provider = json!({});
     if let Some(endpoint) = gateway.endpoint() {
         provider["endpoint"] = json!(endpoint);
@@ -792,14 +780,6 @@ fn compile_with_plans(
         for provider in document.sandbox_inference_providers(sandbox)? {
             profile_sources
                 .entry(format!("nemoclaw-inference-{}", provider.key))
-                .or_insert_with(|| source.clone());
-        }
-        if let Some(search) = document.web_search(sandbox)? {
-            profile_sources
-                .entry(format!(
-                    "api:{}",
-                    search.registration(&document.image_scope(sandbox)?)
-                ))
                 .or_insert_with(|| source.clone());
         }
         for api in document.apis(sandbox)? {
@@ -988,10 +968,6 @@ fn compile_with_plans(
                 .map(|provider| provider_dependencies[&provider.key].clone())
                 .collect();
             let image_scope = document.image_scope(sandbox)?;
-            if let Some(search) = document.web_search(sandbox)? {
-                dependencies
-                    .push(provider_dependencies[&search.registration(&image_scope)].clone());
-            }
             for api in document.apis(sandbox)? {
                 dependencies.push(provider_dependencies[&api.registration(&image_scope)].clone());
             }
@@ -1082,8 +1058,8 @@ fn compile_with_plans(
 
 #[path = "compile_runtime.rs"]
 mod runtime;
-pub(crate) use runtime::compiled_runtime;
 pub use runtime::{compile_runtime, runtime_targets};
+pub(crate) use runtime::{compiled_runtime, local_gateway};
 
 #[cfg(test)]
 pub(crate) use runtime::runtime_graph;

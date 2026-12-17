@@ -13,10 +13,18 @@ name: Release / Stage
 on:
   push:
     tags: ["v0.1.*"]
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Rescan this private RC before tagging (v0.1.N-rc.M). Never publish.
+        required: true
+        type: string
+  schedule:
+    - cron: "37 7 * * *"
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}${{ inputs.candidate }}
   cancel-in-progress: false
 env:
   CI_PACKAGE: ghcr.io/nvidia/nemoclaw/v1-ci
@@ -24,6 +32,7 @@ env:
 jobs:
   select:
     name: Select checked images
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -44,24 +53,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          source=
-          for commit in $(git rev-list --first-parent --max-count=200 "$GITHUB_SHA"); do
-            # The checked images push the proxy last, so its tags mark a complete push.
-            if docker buildx imagetools inspect "$CI_PACKAGE:ollama-proxy-$commit-arm64" > /dev/null 2>&1 &&
-              docker buildx imagetools inspect "$CI_PACKAGE:ollama-proxy-$commit-amd64" > /dev/null 2>&1; then
-              source=$commit
-              break
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            source=
+            for commit in $(git rev-list --first-parent --max-count=200 "$GITHUB_SHA"); do
+              # The checked images push the proxy last, so its tags mark a complete push.
+              if docker buildx imagetools inspect "$CI_PACKAGE:ollama-proxy-$commit-arm64" > /dev/null 2>&1 &&
+                docker buildx imagetools inspect "$CI_PACKAGE:ollama-proxy-$commit-amd64" > /dev/null 2>&1; then
+                source=$commit
+                break
+              fi
+            done
+            docker logout ghcr.io
+            rebuild=true
+            if [ -n "$source" ]; then
+              decision=$(cargo run --locked --quiet -p nemoclaw-build --no-default-features --target-dir target/ci-runner -- \
+                changes images --base "$source")
+              [ "$decision" = images=false ] && rebuild=false
             fi
-          done
-          docker logout ghcr.io
-          rebuild=true
-          if [ -n "$source" ]; then
-            decision=$(cargo run --locked --quiet -p nemoclaw-build --no-default-features --target-dir target/ci-runner -- \
-              changes images --base "$source")
-            [ "$decision" = images=false ] && rebuild=false
+            [ "$rebuild" = true ] && source=$GITHUB_SHA
+          else
+            source=$GITHUB_SHA
+            rebuild=false
           fi
-          [ "$rebuild" = true ] && source=$GITHUB_SHA
           echo "source=$source" >> "$GITHUB_OUTPUT"
           echo "rebuild=$rebuild" >> "$GITHUB_OUTPUT"
           # Evaluate the Bake configuration here, without publication credentials;
@@ -70,7 +84,9 @@ jobs:
           catalog=$(docker buildx bake --print release-agents | jq -ce --arg candidate "$GITHUB_SHA" --arg source "$source" \
             '{candidate_revision:$candidate,source_revision:$source,agents:(.target | keys)}')
           echo "catalog=$catalog" >> "$GITHUB_OUTPUT"
-          echo "Agent and proxy images from \`$source\`; rebuilt: $rebuild." >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "Agent and proxy images from \`$source\`; rebuilt: $rebuild." >> "$GITHUB_STEP_SUMMARY"
+          fi
   build:
     needs: select
     if: needs.select.outputs.rebuild == 'true'
@@ -83,11 +99,11 @@ jobs:
       plan: success
       run: true
       push: true
-  # Runtime images build reproducibly for each host's platform, so building
-  # them at the tag yields the digests any rebuild of these sources would.
+  # Finals reuse all candidate indexes, including runtimes.
   runtimes:
     name: Runtimes / ${{ matrix.platform }}
     needs: select
+    if: contains(github.ref_name, '-')
     strategy:
       fail-fast: false
       matrix:
@@ -155,6 +171,11 @@ jobs:
           docker logout ghcr.io
   bundles:
     name: Find the CLI bundles CI checked
+    # CI builds independently. Stop waiting for its bundles if the scan fails.
+    needs: rescan
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      (contains(github.ref_name, '-') || needs.rescan.result == 'success')
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -174,18 +195,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/find-cli-bundles.sh
-  # Signing and packaging take most of a release's time, so the version pins the
-  # final release needs are checked before them: by the controller that later
-  # assesses the release, in a fresh checkout, with the images staging will
-  # push. A release candidate checks them under its final tag, so the final
-  # release's command runs before that tag exists. Runtime images, built at the
-  # tag meanwhile, aren't waited for; they only add pins by digest.
+  # An RC exercises the final version-pin command before the final tag exists.
+  # Finals also verify every staged index against the fresh candidate scan.
   preflight:
     name: Check the final version pins before signing
-    needs: [select, build, security-controller]
+    needs: [select, build, security-controller, rescan]
     # Without !cancelled(), a skipped Build would skip this job too.
     if: >-
       !cancelled() && needs.select.result == 'success' && needs.security-controller.result == 'success' &&
+      (contains(github.ref_name, '-') || needs.rescan.result == 'success') &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -217,9 +235,7 @@ jobs:
           names=$(jq -er '.images | join(" ")' "$RUNNER_TEMP/validated-catalog.json")
           echo "agents=$agents" >> "$GITHUB_OUTPUT"
           echo "names=$names" >> "$GITHUB_OUTPUT"
-      # The index buildx would push for each image's two platforms, as staging
-      # joins them, and each agent image's metadata bundle. The CI package holds
-      # every platform an index lists; nothing is pushed.
+      # Candidates preview the platform join. Finals read the same indexes QA used.
       - name: Join each selected image's platforms without pushing
         id: join
         env:
@@ -227,6 +243,8 @@ jobs:
           AGENTS: ${{ steps.images.outputs.agents }}
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ needs.select.outputs.source }}
+          RC: ${{ needs.security-controller.outputs.rc }}
+          SCANNED_INVENTORY: ${{ needs.rescan.outputs.inventory_sha256 }}
         run: |
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           dir="$RUNNER_TEMP/preflight"
@@ -234,13 +252,18 @@ jobs:
           echo '[]' > "$dir/inventory.json"
           checked=
           for image in $NAMES; do
-            case "$image" in vllm|ollama|llama-cpp) continue ;; esac
             index="$dir/$image.index.json"
-            docker buildx imagetools create --dry-run \
-              "$CI_PACKAGE:$image-$SOURCE-arm64" "$CI_PACKAGE:$image-$SOURCE-amd64" > "$dir/printed.json"
-            # buildx prints the bytes it would push, then a newline.
-            printf '%s' "$(cat "$dir/printed.json")" > "$index"
-            digest="sha256:$(sha256sum "$index" | cut -d ' ' -f1)"
+            if [ -n "$RC" ]; then
+              digest=$(docker buildx imagetools inspect "$CI_PACKAGE:$image-$RC" --format '{{.Manifest.Digest}}')
+              docker buildx imagetools inspect "$CI_PACKAGE@$digest" --raw > "$index"
+            else
+              case "$image" in vllm|ollama|llama-cpp) continue ;; esac
+              docker buildx imagetools create --dry-run \
+                "$CI_PACKAGE:$image-$SOURCE-arm64" "$CI_PACKAGE:$image-$SOURCE-amd64" > "$dir/printed.json"
+              # buildx prints the bytes it would push, then a newline.
+              printf '%s' "$(cat "$dir/printed.json")" > "$index"
+              digest="sha256:$(sha256sum "$index" | cut -d ' ' -f1)"
+            fi
             jq --arg name "$image" --arg repository "$RELEASE_NAMESPACE/$image" --arg index_digest "$digest" \
               --slurpfile manifests "$index" \
               '. + [{name: $name, repository: $repository, index_digest: $index_digest, manifests: $manifests[0]}]' \
@@ -257,6 +280,12 @@ jobs:
             checked="$checked $image"
           done
           docker logout ghcr.io
+          if [ -n "$RC" ]; then
+            if [ "$(sha256sum "$dir/inventory.json" | cut -d ' ' -f1)" != "$SCANNED_INVENTORY" ]; then
+              echo "::error::The registry indexes differ from the scanned $RC inventory."
+              exit 1
+            fi
+          fi
           echo "names=${checked# }" >> "$GITHUB_OUTPUT"
       # Final assessment's command, under the final tag.
       - name: Require the final release's version pins
@@ -298,7 +327,7 @@ jobs:
         env:
           CANDIDATE_REVISION: ${{ github.sha }}
           CONTROLLER: ${{ needs.security-controller.outputs.revision }}
-          SOURCE: ${{ needs.select.outputs.source }}
+          SOURCE: ${{ needs.security-controller.outputs.rc || needs.select.outputs.source }}
           TAG: ${{ github.ref_name }}
           CHECKED: ${{ steps.join.outputs.names }}
           IDENTITY: ${{ steps.pins.outputs.identity }}
@@ -953,7 +982,9 @@ jobs:
     needs: [select, build, runtimes, security-controller, preflight, bundles, sign-windows, sign-macos, windows-installer, macos-installer, sign-macos-installer-3s, sign-macos-installer]
     if: >-
       !cancelled() && needs.security-controller.result == 'success' && needs.preflight.result == 'success' &&
-      needs.select.result == 'success' && needs.runtimes.result == 'success' &&
+      needs.select.result == 'success' &&
+      ((contains(github.ref_name, '-') && needs.runtimes.result == 'success') ||
+       (!contains(github.ref_name, '-') && needs.runtimes.result == 'skipped')) &&
       (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       needs.bundles.result == 'success' &&
       (needs.sign-windows.result == 'success' ||
@@ -1073,6 +1104,8 @@ jobs:
           fi
           PATH="$PWD/target/debug:$PATH" bash .github/scripts/pack-cli-bundles.sh \
             "$RUNNER_TEMP/ci-bundles" "$RUNNER_TEMP/signed" "$cli"
+          # The curl installer carries the release's tag and archive checksums.
+          bash tools/release/curl-installer/stamp.sh "$GITHUB_REF_NAME" "$cli"
           bash .github/scripts/record-cli-signing.sh "$RUNNER_TEMP/signed" "$cli" "$RUNNER_TEMP/cli-signing.md"
           # A final release attests these digests.
           {
@@ -1087,6 +1120,7 @@ jobs:
           AGENTS: ${{ steps.images.outputs.agents }}
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ needs.select.outputs.source }}
+          RC: ${{ needs.security-controller.outputs.rc }}
           CLI_SOURCE: ${{ needs.bundles.outputs.source }}
           TAG: ${{ github.ref_name }}
         run: |
@@ -1100,7 +1134,11 @@ jobs:
           echo '[]' > "$inventory"
           cli="$RUNNER_TEMP/cli-bundles"
           {
-            echo "Staged from \`$GITHUB_SHA\`. The agent and proxy images are the ones CI checked at \`$SOURCE\`."
+            if [[ "$TAG" == *-* ]]; then
+              echo "Staged from \`$GITHUB_SHA\`. The agent and proxy images are the ones CI checked at \`$SOURCE\`."
+            else
+              echo "Staged from \`$GITHUB_SHA\` with the images tested in \`$RC\`."
+            fi
             echo
             cat "$RUNNER_TEMP/support.md"
             echo
@@ -1132,13 +1170,19 @@ jobs:
             echo "|---|---|---|"
           } > "$notes"
           for image in $NAMES; do
-            case "$image" in
-              vllm|ollama|llama-cpp) from=$GITHUB_SHA ;;
-              *) from=$SOURCE ;;
-            esac
             staged="$CI_PACKAGE:$image-$TAG"
-            docker buildx imagetools create --tag "$staged" \
-              "$CI_PACKAGE:$image-$from-arm64" "$CI_PACKAGE:$image-$from-amd64"
+            if [[ "$TAG" == *-* ]]; then
+              case "$image" in
+                vllm|ollama|llama-cpp) from=$GITHUB_SHA ;;
+                *) from=$SOURCE ;;
+              esac
+              docker buildx imagetools create --tag "$staged" \
+                "$CI_PACKAGE:$image-$from-arm64" "$CI_PACKAGE:$image-$from-amd64"
+            else
+              [[ "$RC" == "$TAG"-rc.* ]]
+              approved=$(docker buildx imagetools inspect "$CI_PACKAGE:$image-$RC" --format '{{.Manifest.Digest}}')
+              docker buildx imagetools create --prefer-index=false --tag "$staged" "$CI_PACKAGE@$approved"
+            fi
             digest=$(docker buildx imagetools inspect "$staged" --format '{{.Manifest.Digest}}')
             docker buildx imagetools inspect "$CI_PACKAGE@$digest" --raw > "$RUNNER_TEMP/index.json"
             jq --arg name "$image" --arg repository "$RELEASE_NAMESPACE/$image" --arg index_digest "$digest" \
@@ -1279,6 +1323,10 @@ jobs:
     outputs:
       revision: ${{ steps.controller.outputs.revision }}
       policy_sha256: ${{ steps.controller.outputs.policy_sha256 }}
+      tag: ${{ steps.controller.outputs.tag }}
+      candidate_revision: ${{ steps.controller.outputs.candidate_revision }}
+      rc: ${{ steps.controller.outputs.rc }}
+      candidates: ${{ steps.controller.outputs.candidates }}
     steps:
       # Candidate files are data; only the v1 controller runs with reporting
       # and publishing access.
@@ -1292,13 +1340,114 @@ jobs:
         env:
           CANDIDATE_REVISION: ${{ github.sha }}
           TAG: ${{ github.ref_name }}
+          REQUESTED: ${{ inputs.candidate }}
         run: |
-          [[ "$TAG" =~ ^v0\.1\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
-          test "$(git rev-parse "$TAG^{commit}")" = "$CANDIDATE_REVISION"
-          git merge-base --is-ancestor "$CANDIDATE_REVISION" HEAD
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          rc=
+          candidates=()
+          case "$GITHUB_EVENT_NAME" in
+            push)
+              [[ "$TAG" =~ ^v0\.1\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+              test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$CANDIDATE_REVISION"
+              git merge-base --is-ancestor "$CANDIDATE_REVISION" HEAD
+              if [[ "$TAG" != *-* ]]; then
+                # A final tag reuses only a candidate at this exact commit.
+                rc=$(git tag --points-at "$CANDIDATE_REVISION" --sort=-version:refname -l "$TAG-rc.*" |
+                  awk -F '-rc[.]' '$2 ~ /^[1-9][0-9]*$/ && NF == 2 && !found++ {print}')
+                if [ -z "$rc" ]; then
+                  echo "::error::No release candidate for $TAG at $CANDIDATE_REVISION."
+                  exit 1
+                fi
+                candidates+=("$rc")
+              fi ;;
+            workflow_dispatch)
+              test "$GITHUB_REF" = refs/heads/v1
+              [[ "$REQUESTED" =~ ^v0\.1\.[0-9]+-rc\.[1-9][0-9]*$ ]]
+              candidates+=("$REQUESTED") ;;
+            schedule)
+              test "$GITHUB_REF" = refs/heads/v1
+              # Monitor the newest RC of each patch until its final tag exists.
+              git tag -l 'v0.1.*-rc.*' --sort=-version:refname > "$RUNNER_TEMP/tags"
+              while read -r candidate; do
+                [[ "$candidate" =~ ^v0\.1\.[0-9]+-rc\.[1-9][0-9]*$ ]] || continue
+                patch=${candidate%-rc.*}
+                [[ "$patch" != "${previous:-}" ]] || continue
+                previous=$patch
+                git show-ref --verify --quiet "refs/tags/$patch" || candidates+=("$candidate")
+              done < "$RUNNER_TEMP/tags" ;;
+            *) exit 1 ;;
+          esac
+          for candidate in "${candidates[@]}"; do
+            git merge-base --is-ancestor "refs/tags/$candidate^{commit}" HEAD
+          done
           policy=.github/security/grype-ignore.yaml
-          echo "policy_sha256=$(sha256sum "$policy" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          {
+            echo "rc=$rc"
+            echo "candidates=$(jq -cn --args '$ARGS.positional' "${candidates[@]}")"
+            echo "revision=$(git rev-parse HEAD)"
+            echo "tag=$TAG"
+            echo "candidate_revision=$CANDIDATE_REVISION"
+            echo "policy_sha256=$(sha256sum "$policy" | cut -d ' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+  rescan:
+    name: Check candidate security / ${{ matrix.rc }}
+    needs: security-controller
+    if: needs.security-controller.outputs.candidates != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        rc: ${{ fromJSON(needs.security-controller.outputs.candidates) }}
+    # Only final pushes consume this output. They always select one RC.
+    outputs:
+      inventory_sha256: ${{ steps.draft.outputs.inventory }}
+    env:
+      RC: ${{ matrix.rc }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.security-controller.outputs.revision }}
+          persist-credentials: false
+      - name: Read the draft's inventory and SBOM checksums
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RC" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName,assets > "$RUNNER_TEMP/draft.json"
+          jq -er --arg rc "$RC" '
+            def checksum($name):
+              [.assets[] | select(.name == $name and .state == "uploaded") | .digest]
+              | select(length == 1) | .[0] | capture("^sha256:(?<sha>[0-9a-f]{64})$").sha;
+            select(.isDraft and .tagName == $rc)
+            | "inventory=\(checksum("inventory.json"))\nsboms=\(checksum("sboms.json"))"
+          ' "$RUNNER_TEMP/draft.json" >> "$GITHUB_OUTPUT"
+      - name: Scan the candidate with the current advisory database
+        id: gate
+        uses: ./.github/actions/release-assessment
+        with:
+          tag: ${{ matrix.rc }}
+          inventory-sha256: ${{ steps.draft.outputs.inventory }}
+          sboms-sha256: ${{ steps.draft.outputs.sboms }}
+          policy-sha256: ${{ needs.security-controller.outputs.policy_sha256 }}
+          controller-revision: ${{ needs.security-controller.outputs.revision }}
+          token: ${{ github.token }}
+      - name: Keep findings on the private candidate draft
+        if: steps.gate.outputs.report == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view "$RC" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RC" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/security-report"/*
+      - name: Require a passing candidate scan
+        env:
+          RESULT: ${{ steps.gate.outputs.result }}
+        run: |
+          if [ "$RESULT" != 0 ]; then
+            echo "::error::Candidate security check blocked or incomplete. Review the private $RC draft before releasing."
+            exit 1
+          fi
   candidate-security:
     name: Assess the release candidate privately
     needs: [stage, security-controller]
@@ -1346,14 +1495,15 @@ jobs:
           esac
   assess:
     name: Assess the release
-    needs: [stage, security-controller]
+    needs: [stage, security-controller, rescan]
     # Anyone who may push a final tag may release: the release publishes once
     # a release candidate staged its images, they pass the release policy, and
     # their provenance is attested.
     # Without !cancelled(), a skipped Build would skip this job too.
     if: >-
-      !cancelled() && !contains(github.ref_name, '-') &&
-      needs.stage.result == 'success' && needs.security-controller.result == 'success'
+      !cancelled() && !contains(needs.security-controller.outputs.tag, '-') &&
+      needs.security-controller.result == 'success' &&
+      needs.stage.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -1363,49 +1513,42 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.security-controller.outputs.revision }}
+          ref: v1
           fetch-depth: 0
           persist-credentials: false
+      # Signing can span a policy update. Assess the final draft with current v1.
+      - name: Freeze the publication policy
+        id: publication
+        run: |
+          {
+            echo "revision=$(git rev-parse HEAD)"
+            echo "policy=$(sha256sum .github/security/grype-ignore.yaml | cut -d ' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
       - name: Recheck the tag and draft
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          CANDIDATE_REVISION: ${{ github.sha }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
+          CANDIDATE_REVISION: ${{ needs.security-controller.outputs.candidate_revision }}
         run: |
           test "$(git rev-parse "$TAG^{commit}")" = "$CANDIDATE_REVISION"
           git merge-base --is-ancestor "$CANDIDATE_REVISION" HEAD
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-      - name: Require a tested release candidate
+      - name: Require the inventory scanned before signing
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
+          RC: ${{ needs.security-controller.outputs.rc }}
+          SCANNED_INVENTORY: ${{ needs.rescan.outputs.inventory_sha256 }}
           INVENTORY_SHA256: ${{ needs.stage.outputs.inventory_sha256 }}
         run: |
-          # Ship only images a release candidate of this version staged, so the
-          # release is what was tested. Compare platform manifests by image.
-          dir="$RUNNER_TEMP/candidates"
-          mkdir -p "$dir"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern inventory.json --output "$dir/final.json"
-          test "$(sha256sum "$dir/final.json" | cut -d ' ' -f1)" = "$INVENTORY_SHA256"
-          images() { jq -S '[.[] | {name, platforms: ([.manifests.manifests[].digest] | sort)}] | sort_by(.name)' "$1"; }
-          images "$dir/final.json" > "$dir/final.images"
-          gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' > "$dir/tags"
-          while read -r candidate; do
-            case "$candidate" in "$TAG"-*) ;; *) continue ;; esac
-            gh release download "$candidate" --repo "$GITHUB_REPOSITORY" --pattern inventory.json \
-              --output "$dir/candidate.json" --clobber || continue
-            if images "$dir/candidate.json" | cmp -s - "$dir/final.images"; then
-              echo "Release candidate $candidate staged these images." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done < "$dir/tags"
-          echo "::error::No release candidate of $TAG staged these images. Tag one from this commit and test it first."
-          exit 1
+          if [[ "$RC" != "$TAG"-rc.* || -z "$SCANNED_INVENTORY" || "$INVENTORY_SHA256" != "$SCANNED_INVENTORY" ]]; then
+            echo "::error::The final inventory differs from the one scanned for $RC before signing."
+            exit 1
+          fi
       - name: Require the version pins of the tag and its images
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          CANDIDATE_REVISION: ${{ github.sha }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
+          CANDIDATE_REVISION: ${{ needs.security-controller.outputs.candidate_revision }}
           INVENTORY_SHA256: ${{ needs.stage.outputs.inventory_sha256 }}
         run: |
           # The controller, not the tag's build tool, derives the expected pins.
@@ -1430,8 +1573,8 @@ jobs:
       - name: Require the tag's support matrix in the notes
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          CANDIDATE_REVISION: ${{ github.sha }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
+          CANDIDATE_REVISION: ${{ needs.security-controller.outputs.candidate_revision }}
         run: |
           dir="$RUNNER_TEMP/notes"
           mkdir -p "$dir"
@@ -1446,17 +1589,17 @@ jobs:
         id: gate
         uses: ./.github/actions/release-assessment
         with:
-          tag: ${{ github.ref_name }}
+          tag: ${{ needs.security-controller.outputs.tag }}
           inventory-sha256: ${{ needs.stage.outputs.inventory_sha256 }}
           sboms-sha256: ${{ needs.stage.outputs.sboms_sha256 }}
-          policy-sha256: ${{ needs.security-controller.outputs.policy_sha256 }}
-          controller-revision: ${{ needs.security-controller.outputs.revision }}
+          policy-sha256: ${{ steps.publication.outputs.policy }}
+          controller-revision: ${{ steps.publication.outputs.revision }}
           token: ${{ github.token }}
       - name: Report findings to code scanning
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_REVISION: ${{ github.sha }}
-          TAG: ${{ github.ref_name }}
+          CANDIDATE_REVISION: ${{ needs.security-controller.outputs.candidate_revision }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
         run: |
           # GitHub may retain only the first 5,000 results in a run.
           # Refuse truncation while retaining the complete report.
@@ -1486,7 +1629,7 @@ jobs:
       - name: Recheck the staged registry digests
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
         run: |
           inputs="$RUNNER_TEMP/security-inputs"
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -1511,12 +1654,13 @@ jobs:
     name: Promote verified images
     needs: [stage, assess, security-controller]
     if: >-
-      !cancelled() && !contains(github.ref_name, '-') &&
+      !cancelled() && !contains(needs.security-controller.outputs.tag, '-') &&
       needs.assess.result == 'success' && needs.security-controller.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: read
+      # GitHub requires repository push access to list drafts.
+      contents: write
       packages: write
     outputs:
       images: ${{ steps.promote.outputs.images }}
@@ -1535,7 +1679,7 @@ jobs:
       - name: Load the assessed inventory
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
           INVENTORY_SHA256: ${{ needs.stage.outputs.inventory_sha256 }}
         run: |
           if ! [[ "$TAG" =~ ^v0\.1\.[0-9]+$ ]]; then
@@ -1573,7 +1717,7 @@ jobs:
         id: promote
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
         run: |
           if ! [[ "$TAG" =~ ^v0\.1\.[0-9]+$ ]]; then
             echo "::error::Only final stable v0.1.N tags may promote images; refusing $TAG"
@@ -1617,7 +1761,7 @@ jobs:
       checksums: ${{ needs.stage.outputs.cli_checksums }}
   release:
     name: Publish the release
-    needs: [assess, promote, attest]
+    needs: [assess, promote, attest, security-controller]
     if: >-
       !cancelled() && needs.assess.result == 'success' && needs.promote.result == 'success' && needs.attest.result == 'success'
     runs-on: ubuntu-24.04
@@ -1629,7 +1773,7 @@ jobs:
       - name: Verify the CLI archives' attestations
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
         run: |
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           cli="$RUNNER_TEMP/cli"
@@ -1639,7 +1783,7 @@ jobs:
           sha256sum --check --strict SHA256SUMS
           # A release without an installer has no .pkg or .msi file.
           shopt -s nullglob
-          for file in nemoclaw-*.tar.gz nemoclaw-*.pkg nemoclaw-*.msi SHA256SUMS; do
+          for file in nemoclaw-*.tar.gz nemoclaw-*.pkg nemoclaw-*.msi nemoclaw-*.sh SHA256SUMS; do
             if ! gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --format json > /dev/null; then
               echo "::error::$file has no valid build provenance attestation from this repository."
               exit 1
@@ -1649,7 +1793,7 @@ jobs:
       - name: Publish the draft
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.security-controller.outputs.tag }}
         run: |
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           reports=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \

@@ -644,7 +644,11 @@ fn a_reserved_reference_name_states_whether_the_reference_holds_a_secret_or_a_fi
     external["spec"]["inferenceProviders"]["local"]["credential"] =
         json!({"env": "HOSTED_API_KEY"});
     external["spec"]["sandboxes"]["assistant"]["integrations"] = json!({
-        "search": {"kind": "webSearch", "provider": "brave", "credential": {"env": "SEARCH_KEY"}},
+        "search": {
+            "kind": "api",
+            "endpoints": ["https://api.search.brave.com"],
+            "credential": {"env": "SEARCH_KEY"}
+        },
         "bookings": {
             "kind": "api",
             "endpoints": ["https://bookings.example.com/mcp"],

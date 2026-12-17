@@ -77,20 +77,11 @@ fn runtime_targets_with_plans(
         });
         return Ok(targets);
     }
-    let Some(settings) = document.spec.gateway.as_managed() else {
+    let (Some(settings), Some(gateway)) = (
+        document.spec.gateway.as_managed(),
+        local_gateway(document, generations)?,
+    ) else {
         return Ok(service_plans.targets().cloned().collect());
-    };
-    let gateway = Spec {
-        layout: 2,
-        compute_driver: document.spec.gateway.compute_driver(),
-        kind: GATEWAY_KIND.into(),
-        name: format!("{}-gateway", document.workspace()),
-        owner: document.metadata.uid.clone(),
-        generation: generation(generations, GATEWAY_KIND)?.into(),
-        gateway: settings.runtime_settings(),
-        image: crate::config::DEFAULT_GATEWAY_IMAGE.into(),
-        process: None,
-        telemetry: Some(crate::managed::gateway_telemetry_enabled()),
     };
     // The listen port changes Docker compute, not initialized data or credentials.
     let storage = gateway.storage();
@@ -113,6 +104,28 @@ fn runtime_targets_with_plans(
     ];
     result.extend(service_plans.targets().cloned());
     Ok(result)
+}
+/// The managed Docker or Podman gateway's runtime specification; `None` for
+/// an existing gateway or a managed cluster gateway.
+pub(crate) fn local_gateway(
+    document: &Document,
+    generations: &Generations,
+) -> Result<Option<Spec>, Error> {
+    let Some(settings) = document.spec.gateway.as_local_managed() else {
+        return Ok(None);
+    };
+    Ok(Some(Spec {
+        layout: 2,
+        compute_driver: document.spec.gateway.compute_driver(),
+        kind: GATEWAY_KIND.into(),
+        name: format!("{}-gateway", document.workspace()),
+        owner: document.metadata.uid.clone(),
+        generation: generation(generations, GATEWAY_KIND)?.into(),
+        gateway: settings.runtime_settings(),
+        image: crate::config::DEFAULT_GATEWAY_IMAGE.into(),
+        process: None,
+        telemetry: Some(crate::managed::gateway_telemetry_enabled()),
+    }))
 }
 pub(crate) fn runtime_graph(
     document: &Document,

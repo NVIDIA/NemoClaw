@@ -156,11 +156,17 @@ Delete the state directory once `tofu plan` in `DIR` reports no changes.
 
 Plan and apply derive credential requirements from the parsed document.
 Apply requires every credential reference.
-Plan requires only the gateway, cluster, and image metadata references, which it reads.
-It takes inference, web search, and API integration credentials from the environment when they are set, and reports a missing one as deferred work.
-Each command uses a matching nonempty environment variable first and prompts only for unresolved required references.
+Plan requires only the gateway, cluster, and image metadata references.
+It reports missing inference, web search, and API integration credentials as deferred work.
+
+For a reference to `NAME`, the CLI uses the nonempty environment variable `NAME` first.
+If `NAME` is unset or empty, the CLI reads the file whose path `NAME_FILE` holds, such as a mounted Kubernetes Secret.
+The file must contain UTF-8 text, be at most 64 KiB, and have a nonempty value after the CLI removes trailing carriage returns and line feeds.
+An unreadable or invalid file leaves the reference unresolved.
+
+The CLI prompts only for unresolved required references.
 Terminal prompts hide entered values.
-When configuration is read from stdin, the required references must already be satisfied by nonempty environment variables because stdin is occupied by the document stream.
+When configuration comes from stdin, all required references must resolve without prompting.
 The CLI retains collected values only in memory for the current operation and supplies them through the SDK secrets boundary.
 Use `--non-interactive` with plan or apply to fail with the unresolved reference names instead of prompting.
 Credential values are not written to desired state, output, diagnostics, or deployment state by this fulfillment step.
@@ -178,7 +184,7 @@ Each option applies to the commands in its scope:
 | `--progress MODE` | All commands | `auto` (default) selects inline terminal progress or plain redirected output. `plain` disables animation. `off` suppresses progress. |
 | `--output FILE`, `-o FILE` | `export`, `onboard` | Write YAML to a file. Onboarding requires a new file. |
 | `--output FORMAT`, `-o FORMAT` | `plan`, `apply`, `destroy` | Select `text` (default) or `json`, including destroy previews. |
-| `--non-interactive` | `plan`, `apply` | Resolve credential references from nonempty environment variables and fail instead of prompting when a required reference remains unresolved. |
+| `--non-interactive` | `plan`, `apply` | Resolve credentials from `NAME` or the file that `NAME_FILE` names. Fail instead of prompting for unresolved required references. |
 | `--destroy` | `plan` | Preview destroy. Cannot be combined with a YAML input. |
 | `--help`, `-h` | CLI and subcommands | Display help. |
 | `--version`, `-V` | CLI | Display the CLI version. |
@@ -231,6 +237,8 @@ For each enabled agent interface, apply text also prints the commands that forwa
 It never prints a token.
 Destroy distinguishes removed resources from retained storage.
 The retained list describes tracked resources, not every surviving host file or external service.
+For a managed Docker or Podman gateway, `gateway storage` lists the configured engine and subnet and the expected volume, network, and initializer container names.
+The network reserves the subnet only while it exists.
 Refer to [agent runtimes during apply](../build-deploy/usage.md#agent-runtimes-during-apply) and [retention](../build-deploy/state.md#deletion-and-retention).
 
 Progress goes to stderr independently of the result format.
@@ -279,6 +287,7 @@ The CLI preserves the [SDK result fields](../../crates/nemoclaw-sdk/src/deployme
 | `unverified` | Advisories about checks such as apply-time service readiness or an unavailable catalog. Does not change `complete`. Omitted when empty. |
 | `discovery` | Plan query targets, typed observations, credential-reference availability, and resource inventory. Refer to the [SDK report contract](sdk.md#reading-plan-discovery-and-resource-inventory). Omitted when empty. |
 | `retained` | Retained resource addresses reported by the operation, not an inventory of every surviving file or external service. Omitted when empty. |
+| `expectedRetainedObjects` | For managed Docker or Podman gateway storage, maps the `retained` address to the configured `engine` and `subnet` and the expected names in `volumes`, `networks`, and `containers`. Values come from saved configuration and can persist after manual cleanup. [Check the engine](../build-deploy/usage.md#removing-retained-resources) to confirm what remains. Omitted when empty. |
 | `interfaces` | After apply, each enabled agent interface: `sandbox`, `interface`, its loopback `port` for an HTTP interface, the `tokenPath` in the sandbox for an interface with a token, `signIn` (`token_in_url_fragment`, `bearer_token`, `none`, or `adapter_documented`), and, for an interface with a terminal UI, the `terminal` command to run in the sandbox with `TOKEN` in place of the token. Never contains a token. Omitted when empty. Refer to [agent interfaces](../agents-inference/interfaces.md#reaching-an-agent-interface). |
 
 Handled operation errors use the selected format: text on stderr, or one JSON result on stdout with `outcome: failed` or `outcome: interrupted`.
