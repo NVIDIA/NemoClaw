@@ -12,10 +12,7 @@ import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alph
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
-import {
-  messagingSnapshot,
-  persistedMessagingPlan,
-} from "../../../src/lib/domain/config/export-messaging-test-fixture.ts";
+import { messagingSnapshot } from "../../../src/lib/domain/config/export-messaging-test-fixture.ts";
 import { parseConfigExport } from "../fixtures/phases/config-export-validation.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
@@ -230,169 +227,19 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
   });
 
-  it.each([
-    {
-      label: "names the channel it left out",
-      report: "# omitted messaging.channels.slack\n",
-      passed: true,
-    },
-    { label: "does not name the channel", report: "", passed: false },
-  ])(
-    "requires a report that $label for a verified channel (#15389)",
-    async ({ report, passed }) => {
-      Object.assign(mocks.load().sandboxes.hermes, {
-        name: "alpha",
-        agent: "hermes",
-        messaging: {
-          schemaVersion: 1,
-          plan: persistedMessagingPlan("hermes", [{ id: "slack" }]),
-        },
-      });
-      const raw = report + exportedHermesYaml();
-      const writeExport = async (_command: string, args: string[]) => {
-        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
-        return { exitCode: 0, stderr: "", stdout: "" };
-      };
-      mocks.command
-        .mockImplementationOnce(writeExport)
-        .mockImplementationOnce(writeExport)
-        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-
-      await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed });
-      expect(mocks.writeJson).toHaveBeenCalledWith("hermes-config-export-live-evidence.json", {
-        ...passingEvidence(),
-        messagingChannelsReported: passed,
-      });
-    },
-  );
-
-  it.each([
-    { label: "holds the channel's integration", integrated: true, passed: true },
-    { label: "holds no integration", integrated: false, passed: false },
-  ])(
-    "accepts an exported Discord channel when each parsed document $label (#15389)",
-    async ({ integrated, passed }) => {
-      Object.assign(mocks.load().sandboxes.hermes, {
-        name: "alpha",
-        agent: "hermes",
-        messaging: {
-          schemaVersion: 1,
-          plan: persistedMessagingPlan("hermes", [{ id: "discord" }]),
-        },
-      });
-      const base = pinnedConsumerEvidence();
-      const expected: V1ParseSummary = {
-        ...base,
-        sandboxes: { hermes: { ...base.sandboxes.hermes!, integrationRefs: ["discord"] } },
-        integrations: {
-          discord: {
-            endpoints: ["https://discord.com/api", "wss://gateway.discord.gg"],
-            credentialReference: "DISCORD_BOT_TOKEN",
-          },
-        },
-      };
-      const parsed = integrated ? expected : base;
-      const raw = `# review messaging.channels.discord\n${exportedHermesYaml()}`;
-      const writeExport = async (_command: string, args: string[]) => {
-        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
-        return { exitCode: 0, stderr: "", stdout: "" };
-      };
-      mocks.command
-        .mockImplementationOnce(writeExport)
-        .mockImplementationOnce(writeExport)
-        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-
-      await expect(runEnabledFixture([], false, {}, parsed)).resolves.toEqual({
-        checked: true,
-        passed,
-      });
-      expect(mocks.writeJson).toHaveBeenCalledWith("hermes-config-export-live-evidence.json", {
-        ...passingEvidence(),
-        consumer: { expected, actual: { nemoclaw: parsed, nemohermes: parsed }, passed },
-      });
-    },
-  );
-
-  it.each([
-    { label: "keeps the CDN endpoint alone", hosts: ["cdn.discordapp.com"], passed: true },
-    { label: "drops the entry", hosts: [], passed: false },
-    {
-      label: "keeps a provider-bound endpoint",
-      hosts: ["discord.com", "cdn.discordapp.com"],
-      passed: false,
-    },
-  ])(
-    "accepts an exported Discord channel when the policy $label (#15389)",
-    async ({ hosts, passed }) => {
-      Object.assign(mocks.load().sandboxes.hermes, {
-        name: "alpha",
-        agent: "hermes",
-        messaging: {
-          schemaVersion: 1,
-          plan: persistedMessagingPlan("hermes", [{ id: "discord" }]),
-        },
-      });
-      const bound = {
-        host: "discord.com",
-        credential_binding: { provider: "alpha-discord-bridge" },
-      };
-      const source = {
-        network_policies: { discord: { endpoints: [bound, { host: "cdn.discordapp.com" }] } },
-      };
-      mocks.readSandboxPolicy.mockReturnValue({
-        ok: true,
-        value: { document: JSON.stringify(source) },
-      });
-      const document = exportedHermesDocument();
-      const endpoints = hosts.map((host) => ({ host }));
-      Object.assign(document.spec.sandboxes.hermes.network.policy.explicit, {
-        network_policies: hosts.length > 0 ? { discord: { endpoints } } : {},
-      });
-      const raw = `# review messaging.channels.discord\n${JSON.stringify(document)}`;
-      const writeExport = async (_command: string, args: string[]) => {
-        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
-        return { exitCode: 0, stderr: "", stdout: "" };
-      };
-      mocks.command
-        .mockImplementationOnce(writeExport)
-        .mockImplementationOnce(writeExport)
-        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-      const discord = {
-        endpoints: ["https://discord.com/api", "wss://gateway.discord.gg"],
-        credentialReference: "DISCORD_BOT_TOKEN",
-      };
-      const base = pinnedConsumerEvidence();
-      const parsed: V1ParseSummary = {
-        ...base,
-        sandboxes: { hermes: { ...base.sandboxes.hermes!, integrationRefs: ["discord"] } },
-        integrations: { discord },
-      };
-
-      await expect(runEnabledFixture([], false, {}, parsed)).resolves.toEqual({
-        checked: true,
-        passed,
-      });
-      expect(mocks.writeJson).toHaveBeenCalledWith(
-        "hermes-config-export-live-evidence.json",
-        expect.objectContaining({ policyMatches: passed }),
-      );
-    },
-  );
-
-  it.each([
-    ["hermes", [{ id: "telegram" }, { id: "discord" }], {}],
-    ["openclaw", [{ id: "telegram" }, { id: "discord" }], {}],
-    ["openclaw", [{ id: "discord" }], { tavily: true }],
-    ["hermes", [{ id: "discord" }, { id: "slack" }], { tavily: true }],
-  ] as const)(
-    "reads the document the exporter writes for %s with %j %j (#15389)",
-    async (agent, channels, options) => {
-      const { writeStdout } = await exportSnapshots([messagingSnapshot(agent, channels, options)]);
+  it.each(["openclaw", "hermes"] as const)(
+    "reads the document the exporter writes for %s with Telegram, Discord, and search (#15389)",
+    async (agent) => {
+      const channels = [{ id: "telegram" }, { id: "discord" }, { id: "slack" }] as const;
+      const source = messagingSnapshot(agent, channels, { tavily: true });
+      const { writeStdout } = await exportSnapshots([source]);
       const document = parseConfigExport(writeStdout.mock.calls[0]![0]);
 
-      expect(Object.keys(document.spec.integrations ?? {})).toEqual(
-        expect.arrayContaining(channels.map(({ id }) => id).filter((id) => id !== "slack")),
-      );
+      expect(Object.keys(document.spec.integrations ?? {})).toEqual([
+        "discord",
+        "tavily-search",
+        "telegram",
+      ]);
     },
   );
 

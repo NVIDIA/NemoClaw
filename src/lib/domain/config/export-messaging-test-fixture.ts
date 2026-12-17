@@ -12,7 +12,6 @@ import {
   getMessagingPlanFromEntry,
   type SandboxMessagingState,
 } from "../../state/registry-messaging";
-import type { SandboxEntry } from "../../state/registry/types";
 import type { ObservedExportSnapshot } from "./export-evidence";
 import {
   hermesImageRef,
@@ -192,15 +191,10 @@ export function loadedMessagingState(plan: SandboxMessagingState["plan"]): Sandb
 }
 
 export interface MessagingSnapshotOptions {
-  /** Environment of the onboarding process that built the sandbox's startup profile. */
-  readonly profileEnvironment?: ManagedStartupProfileBuilderInput["environment"];
   /** The plan the sandbox was built with, when it differs from the persisted one. */
   readonly builtPlan?: SandboxMessagingState["plan"];
-  readonly registry?: Partial<SandboxEntry>;
   /** Also configure Tavily web search, which attaches its own provider. */
   readonly tavily?: boolean;
-  /** Keep the plan as the registry file holds it, instead of as the loader returns it. */
-  readonly persistedForm?: boolean;
 }
 
 function profileInputFor(
@@ -212,7 +206,7 @@ function profileInputFor(
     ...(agent === "hermes" ? hermesProfileInput() : profileInput()),
     ...(options.tavily ? { webSearch: { fetchEnabled: true, provider: "tavily" } } : {}),
     messagingPlan: options.builtPlan ?? plan,
-    environment: options.profileEnvironment ?? {},
+    environment: {},
   };
 }
 
@@ -238,8 +232,7 @@ export function messagingSnapshot(
       agent,
       imageTag: reference,
       workload: managedWorkload(profileInputFor(agent, plan, options), reference),
-      messaging: options.persistedForm ? { schemaVersion: 1, plan } : loadedMessagingState(plan),
-      ...options.registry,
+      messaging: loadedMessagingState(plan),
     },
     sandbox: {
       ...search.sandbox,

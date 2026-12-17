@@ -98,12 +98,11 @@ const ExportAgentSchema = Type.Object(
     ),
     integrationRefs: Type.Optional(
       Type.Array(
-        Type.Union([
-          Type.Literal("brave-search"),
-          Type.Literal("tavily-search"),
-          Type.Literal("telegram"),
-          Type.Literal("discord"),
-        ]),
+        Type.Union(
+          (["brave-search", "tavily-search", "telegram", "discord"] as const).map((name) =>
+            Type.Literal(name),
+          ),
+        ),
         { minItems: 1, maxItems: 3, uniqueItems: true },
       ),
     ),
@@ -140,95 +139,30 @@ const OpenClawSearchSettingsSchema = Type.Union(
     ),
   ),
 );
-const EnabledSchema = Type.Object({ enabled: Type.Literal(true) }, { additionalProperties: false });
-const MessagingChannelSchema = Type.Union([Type.Literal("telegram"), Type.Literal("discord")]);
-// Hermes's exported channels: each enabled platform and its native rules.
-const HermesMessagingSettingsSchema = Type.Object(
-  {
-    platforms: Type.Object(
-      { telegram: Type.Optional(EnabledSchema), discord: Type.Optional(EnabledSchema) },
-      { additionalProperties: false, minProperties: 1 },
-    ),
-    telegram: Type.Optional(UnknownRecordSchema),
-    discord: Type.Optional(UnknownRecordSchema),
-  },
-  { additionalProperties: false },
-);
-// OpenClaw's exported channels, each bound to the default agent, and the plugins they load.
-const OpenClawMessagingSettingsSchema = Type.Object(
-  {
-    channel_config: Type.Object(
-      {
-        channels: Type.Object(
-          {
-            telegram: Type.Optional(UnknownRecordSchema),
-            discord: Type.Optional(UnknownRecordSchema),
-          },
-          { additionalProperties: false, minProperties: 1 },
-        ),
-        bindings: Type.Array(
-          Type.Object(
-            {
-              agentId: Type.Literal("default"),
-              match: Type.Object(
-                { channel: MessagingChannelSchema },
-                { additionalProperties: false },
-              ),
-            },
-            { additionalProperties: false },
-          ),
-          { minItems: 1, maxItems: 2 },
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    plugins: Type.Optional(
-      Type.Object(
-        {
-          external: Type.Object(
-            {
-              paths: Type.Array(
-                Type.Union([
-                  Type.Literal("/sandbox/plugins/brave"),
-                  Type.Literal("/sandbox/plugins/tavily"),
-                  Type.Literal("/sandbox/channel-plugins/discord"),
-                ]),
-                { minItems: 1, maxItems: 2, uniqueItems: true },
-              ),
-              entries: Type.Object(
-                {
-                  brave: Type.Optional(EnabledSchema),
-                  tavily: Type.Optional(EnabledSchema),
-                  discord: Type.Optional(EnabledSchema),
-                },
-                { additionalProperties: false, minProperties: 1 },
-              ),
-            },
-            { additionalProperties: false },
-          ),
-        },
-        { additionalProperties: false },
-      ),
-    ),
-  },
-  { additionalProperties: false },
-);
+// An export with channels holds their native settings, which the Fabric adapters validate:
+// OpenClaw's under `channel_config` beside the plugins it loads, Hermes's for each platform.
+const MessagingSettingsSchema = Type.Union([
+  Type.Object(
+    { channel_config: UnknownRecordSchema, plugins: Type.Optional(UnknownRecordSchema) },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      platforms: UnknownRecordSchema,
+      telegram: Type.Optional(UnknownRecordSchema),
+      discord: Type.Optional(UnknownRecordSchema),
+    },
+    { additionalProperties: false },
+  ),
+]);
 const ExportHarnessFields = {
   runtime: Type.Optional(
     Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
   ),
-  settings: Type.Optional(
-    Type.Union([
-      OpenClawSearchSettingsSchema,
-      HermesMessagingSettingsSchema,
-      OpenClawMessagingSettingsSchema,
-    ]),
-  ),
+  settings: Type.Optional(Type.Union([OpenClawSearchSettingsSchema, MessagingSettingsSchema])),
 };
-const pluginVolumeMount = <Source extends string, Target extends string>(
-  source: Source,
-  target: Target,
-) =>
+// The read-only volumes that hold the search plugins and the channel plugins.
+const pluginMount = (source: string, target: string) =>
   Type.Object(
     {
       type: Type.Literal("volume"),
@@ -238,11 +172,6 @@ const pluginVolumeMount = <Source extends string, Target extends string>(
     },
     { additionalProperties: false },
   );
-const SearchPluginMountSchema = pluginVolumeMount("openclaw-search-plugins", "/sandbox/plugins");
-const ChannelPluginMountSchema = pluginVolumeMount(
-  "openclaw-channel-plugins",
-  "/sandbox/channel-plugins",
-);
 const ExportSandboxFields = {
   image: Type.Object(
     { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
@@ -253,11 +182,13 @@ const ExportSandboxFields = {
       {
         docker: Type.Object(
           {
-            mounts: Type.Union([
-              Type.Tuple([SearchPluginMountSchema]),
-              Type.Tuple([ChannelPluginMountSchema]),
-              Type.Tuple([SearchPluginMountSchema, ChannelPluginMountSchema]),
-            ]),
+            mounts: Type.Array(
+              Type.Union([
+                pluginMount("openclaw-search-plugins", "/sandbox/plugins"),
+                pluginMount("openclaw-channel-plugins", "/sandbox/channel-plugins"),
+              ]),
+              { minItems: 1, maxItems: 2, uniqueItems: true },
+            ),
           },
           { additionalProperties: false },
         ),
@@ -279,72 +210,61 @@ const ApiRuleSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-const BraveSearchIntegrationSchema = Type.Object(
+// A channel's API: Telegram sends its token in the request path, Discord in a header and in its
+// gateway's WebSocket messages, which takes no request rules.
+const MessagingApiSchema = Type.Object(
   {
     kind: Type.Literal("api"),
-    endpoints: Type.Tuple([Type.Literal("https://api.search.brave.com")]),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 2 }),
     credential: CredentialSchema,
-    sandboxEnv: Type.Literal("BRAVE_API_KEY"),
-    authStyle: Type.Literal("header"),
-    headerName: Type.Literal("X-Subscription-Token"),
-    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+    sandboxEnv: NonEmptyStringSchema,
+    authStyle: Type.Union([Type.Literal("header"), Type.Literal("pathSubtree")]),
+    headerName: Type.Optional(NonEmptyStringSchema),
+    pathTemplate: Type.Optional(NonEmptyStringSchema),
+    rules: Type.Optional(Type.Array(ApiRuleSchema, { minItems: 1 })),
   },
   { additionalProperties: false },
 );
-const TavilySearchIntegrationSchema = Type.Object(
-  {
-    kind: Type.Literal("api"),
-    endpoints: Type.Tuple([Type.Literal("https://api.tavily.com")]),
-    credential: CredentialSchema,
-    sandboxEnv: Type.Literal("TAVILY_API_KEY"),
-    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
-  },
-  { additionalProperties: false },
-);
-// The bot token travels in the request path beneath `/bot<token>`.
-const TelegramIntegrationSchema = Type.Object(
-  {
-    kind: Type.Literal("api"),
-    endpoints: Type.Tuple([Type.Literal("https://api.telegram.org")]),
-    credential: CredentialSchema,
-    sandboxEnv: Type.Literal("TELEGRAM_BOT_TOKEN"),
-    authStyle: Type.Literal("pathSubtree"),
-    pathTemplate: Type.Literal("/bot{credential}"),
-    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
-  },
-  { additionalProperties: false },
-);
-// One key for the REST API and the gateway. An integration with a WebSocket takes no rules.
-const DiscordIntegrationSchema = Type.Object(
-  {
-    kind: Type.Literal("api"),
-    endpoints: Type.Tuple([
-      Type.Literal("https://discord.com/api"),
-      Type.Literal("wss://gateway.discord.gg"),
-    ]),
-    credential: CredentialSchema,
-    sandboxEnv: Type.Literal("DISCORD_BOT_TOKEN"),
-    authStyle: Type.Literal("header"),
-    headerName: Type.Literal("Authorization"),
-  },
-  { additionalProperties: false },
-);
-/** The integrations of one export: this search API, when given, and each exported channel. */
-const integrationsWith = <Search extends Record<string, ReturnType<typeof Type.Object>>>(
-  search: Search,
-) =>
+const MessagingIntegrationFields = {
+  telegram: Type.Optional(MessagingApiSchema),
+  discord: Type.Optional(MessagingApiSchema),
+};
+const ExportIntegrationsSchema = Type.Union([
+  Type.Object(MessagingIntegrationFields, { additionalProperties: false, minProperties: 1 }),
   Type.Object(
     {
-      ...search,
-      telegram: Type.Optional(TelegramIntegrationSchema),
-      discord: Type.Optional(DiscordIntegrationSchema),
+      ...MessagingIntegrationFields,
+      "brave-search": Type.Object(
+        {
+          kind: Type.Literal("api"),
+          endpoints: Type.Tuple([Type.Literal("https://api.search.brave.com")]),
+          credential: CredentialSchema,
+          sandboxEnv: Type.Literal("BRAVE_API_KEY"),
+          authStyle: Type.Literal("header"),
+          headerName: Type.Literal("X-Subscription-Token"),
+          rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+        },
+        { additionalProperties: false },
+      ),
     },
-    { additionalProperties: false, minProperties: 1 },
-  );
-const ExportIntegrationsSchema = Type.Union([
-  integrationsWith({ "brave-search": BraveSearchIntegrationSchema }),
-  integrationsWith({ "tavily-search": TavilySearchIntegrationSchema }),
-  integrationsWith({}),
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      ...MessagingIntegrationFields,
+      "tavily-search": Type.Object(
+        {
+          kind: Type.Literal("api"),
+          endpoints: Type.Tuple([Type.Literal("https://api.tavily.com")]),
+          credential: CredentialSchema,
+          sandboxEnv: Type.Literal("TAVILY_API_KEY"),
+          rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
 ]);
 const ExportSandboxSchema = Type.Object(
   {

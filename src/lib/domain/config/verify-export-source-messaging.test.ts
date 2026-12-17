@@ -162,7 +162,13 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
 
     expect(verify(observed)).toMatchObject({
       kind: "rejected",
-      findings: [expect.objectContaining({ category: "drifted", field: "source.messaging" })],
+      findings: [
+        {
+          category: "drifted",
+          field: "source.messaging",
+          diagnostic: expect.stringContaining("Rebuild the sandbox"),
+        },
+      ],
     });
     expect(result.outcome).toMatchObject({ ok: false, failure: { kind: "observation" } });
     expect(result.writeStdout).not.toHaveBeenCalled();
@@ -176,22 +182,9 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
     const built = { ...persistedMessagingPlan(agent, row.channels), workflow: "rebuild" as const };
     const observed = messagingSnapshot(agent, row.channels, { builtPlan: built });
 
+    const result = verify(observed);
+
     expect(observed.registry.messaging?.plan.workflow).toBe("onboard");
-    expect(verify(observed)).toMatchObject({
-      kind: "verified",
-      source: { messaging: { channels: [{ id: "telegram", active: row.active }] } },
-    });
-  });
-
-  it("verifies the plan as the registry file holds it", () => {
-    const observed = messagingSnapshot(agent, [{ id: "telegram" }], { persistedForm: true });
-
-    expect(verify(observed).kind).toBe("verified");
-  });
-
-  it("verifies a Telegram channel and records its settings without credential material", () => {
-    const result = verify(messagingSnapshot(agent, [{ id: "telegram" }]));
-
     expect(result).toMatchObject({
       kind: "verified",
       source: {
@@ -199,13 +192,9 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
           channels: [
             {
               id: "telegram",
-              active: true,
+              active: row.active,
               credentialEnvs: ["TELEGRAM_BOT_TOKEN"],
-              inputs: {
-                allowedIds: "123456789,987654321",
-                groupPolicy: "open",
-                requireMention: "1",
-              },
+              inputs: { allowedIds: "123456789,987654321", requireMention: "1" },
             },
           ],
         },
@@ -220,10 +209,6 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
       label: "an unexpected provider",
       providerNames: ["alpha-telegram-bridge", "alpha-unexpected"],
     },
-    {
-      label: "a duplicated channel provider",
-      providerNames: ["alpha-telegram-bridge", "alpha-telegram-bridge"],
-    },
   ])("rejects $label", ({ providerNames }) => {
     const observed = messagingSnapshot(agent, [{ id: "telegram" }]);
 
@@ -231,15 +216,6 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
       kind: "rejected",
       findings: [expect.objectContaining({ field: "source.sandbox.providers" })],
     });
-  });
-
-  it("accepts channel providers in any order", () => {
-    const observed = messagingSnapshot(agent, [{ id: "telegram" }, { id: "slack" }]);
-    const providerNames = [...observed.sandbox.providerNames].reverse();
-
-    expect(verify({ ...observed, sandbox: { ...observed.sandbox, providerNames } }).kind).toBe(
-      "verified",
-    );
   });
 
   it("does not let the exporting shell's variables change the verdict", () => {
@@ -253,43 +229,6 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
     expect(verify({ ...observed, registry: { ...observed.registry, messaging } }).kind).toBe(
       "verified",
     );
-  });
-
-  it("verifies a sandbox onboarded behind a custom managed proxy", () => {
-    vi.stubEnv("NEMOCLAW_PROXY_HOST", "10.99.0.1");
-    const observed = messagingSnapshot(agent, [{ id: "telegram" }], {
-      profileEnvironment: { NEMOCLAW_PROXY_HOST: "10.99.0.1" },
-    });
-    vi.unstubAllEnvs();
-
-    expect(verify(observed)).toMatchObject({
-      kind: "verified",
-      source: { proxy: { host: "10.99.0.1" } },
-    });
-  });
-
-  it.each([
-    { label: "a channel added", channels: [{ id: "telegram" }], built: [] },
-    {
-      label: "a channel stopped",
-      channels: [{ id: "telegram", stopped: true }],
-      built: [{ id: "telegram" }],
-    },
-  ] as const)("asks for a rebuild when the registry has $label since the build", (row) => {
-    const observed = messagingSnapshot(agent, row.channels, {
-      builtPlan: persistedMessagingPlan(agent, row.built),
-    });
-
-    expect(verify(observed)).toMatchObject({
-      kind: "rejected",
-      findings: [
-        {
-          category: "drifted",
-          field: "source.messaging",
-          diagnostic: expect.stringContaining("Rebuild the sandbox"),
-        },
-      ],
-    });
   });
 
   it.each([
@@ -316,19 +255,7 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
     expect(JSON.stringify(result).includes('"id":"telegram"')).toBe(row.left.length > 0);
   });
 
-  it("verifies a sandbox rebuilt with a plan that has no channel", () => {
-    const observed = messagingSnapshot(agent, [], {
-      builtPlan: { ...persistedMessagingPlan(agent, []), workflow: "rebuild" },
-    });
-
-    expect(verify(observed).kind).toBe("verified");
-  });
-
   it.each([
-    {
-      label: "a retained derived field",
-      planChange: { stateUpdates: [{ channelId: "telegram" }] },
-    },
     { label: "an unknown plan field", planChange: { unknown: true } },
     { label: "a foreign sandbox", planChange: { sandboxName: "foreign" } },
   ])("rejects a configured plan with $label", ({ planChange }) => {

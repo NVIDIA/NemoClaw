@@ -6,6 +6,7 @@ import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { SEARCH_API_DEFINITIONS, V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
 import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
+import { messagingSnapshot } from "./export-messaging-test-fixture";
 import {
   braveSnapshot,
   dcodeSnapshot,
@@ -41,6 +42,11 @@ const cases = [
   { name: "hermes tavily", source: () => tavilySnapshot("hermes"), example: V1_EXAMPLE.hermes },
   { name: "openclaw proxy", source: proxySnapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
+  ...(["openclaw", "hermes"] as const).map((agent) => ({
+    name: `${agent} Telegram and Discord`,
+    source: () => messagingSnapshot(agent, [{ id: "telegram" }, { id: "discord" }]),
+    example: V1_EXAMPLE[agent],
+  })),
 ];
 
 describe("parsed web-search shape (#14580, #15388)", () => {
