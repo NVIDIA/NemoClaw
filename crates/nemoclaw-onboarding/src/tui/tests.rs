@@ -58,9 +58,8 @@ fn a_short_terminal_and_the_review_show_a_one_line_wordmark() {
     wizard.started = true;
     let question = screen(&wizard, 120, 40);
     assert!(!question.contains("███╗"), "{question}");
-    assert_eq!(
-        question.lines().next().unwrap().trim_matches('"').trim(),
-        "NEMOCLAW",
+    assert!(
+        question.lines().next().unwrap().contains("NEMOCLAW"),
         "{question}"
     );
     let mut review = reviewing_wizard(unverified_engine());
@@ -68,12 +67,7 @@ fn a_short_terminal_and_the_review_show_a_one_line_wordmark() {
     assert!(tall.contains("███╗"), "{tall}");
     review.toggle_configuration();
     let expanded = screen(&review, 120, 80);
-    assert!(!expanded.contains("███╗"), "{expanded}");
-    assert_eq!(
-        expanded.lines().next().unwrap().trim_matches('"').trim(),
-        "NEMOCLAW",
-        "{expanded}"
-    );
+    assert!(expanded.contains("███╗"), "{expanded}");
 }
 
 #[test]
@@ -3527,7 +3521,7 @@ fn an_unverified_target_the_journey_requires_blocks_saving_in_the_error_colour()
 /// The scrollbar's symbols down the review's right edge, top to bottom.
 fn scrollbar_column(wizard: &JourneyWizard, width: u16, height: u16) -> String {
     let buffer = drawn(wizard, width, height);
-    (3..height - 2)
+    (4..height - 2)
         .map(|y| buffer[(width - 3, y)].symbol().to_owned())
         .collect()
 }
@@ -3617,6 +3611,9 @@ fn input_line(wizard: &JourneyWizard) -> String {
         .find(|line| line.contains('▌'))
         .expect("a text question draws a cursor")
         .trim_matches('"')
+        .trim()
+        // The focus bar beside the active question.
+        .trim_start_matches('┃')
         .trim()
         .to_owned()
 }
@@ -4675,8 +4672,8 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
     wizard.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
     let rendered = screen(&wizard, 120, 45);
-    assert!(rendered.contains("[x] GitHub"), "{rendered}");
-    assert!(rendered.contains("[x] npm"), "{rendered}");
+    assert!(rendered.contains("■  GitHub"), "{rendered}");
+    assert!(rendered.contains("■  npm"), "{rendered}");
     wizard.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(wizard.error.is_none(), "{:?}", wizard.error);
     let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
@@ -4690,7 +4687,7 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
     wizard.back();
     let revisited = screen(&wizard, 120, 45);
     assert!(
-        revisited.contains("[x] GitHub"),
+        revisited.contains("■  GitHub"),
         "revisiting must retain selections: {revisited}"
     );
     wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
@@ -4900,4 +4897,359 @@ fn image_choices_group_official_release_and_local_images_with_friendly_names() {
         "distinct official row should hide the SHA column:
 {official_row}"
     );
+}
+
+/// The screen's lines without the quotes `TestBackend` draws around them.
+fn screen_lines(wizard: &JourneyWizard, width: u16, height: u16) -> Vec<String> {
+    screen(wizard, width, height)
+        .lines()
+        .map(|line| line.trim_matches('"').trim_end().to_owned())
+        .collect()
+}
+
+fn ctrl(character: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(character), KeyModifiers::CONTROL)
+}
+
+#[test]
+fn completed_answers_stay_on_a_rail_above_the_active_question() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "demo-agent");
+    wizard.press(key(KeyCode::Enter));
+    let question = wizard.question().unwrap().unwrap();
+    let title = super::labels::title(&question);
+    let lines = screen_lines(&wizard, 120, 44);
+    let row = |needle: &str| {
+        lines
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("no {needle}: {lines:#?}"))
+    };
+    let agent = row("OpenClaw");
+    let name = row("demo-agent");
+    let active = row(&title);
+    assert!(agent < name && name < active, "{lines:#?}");
+    assert!(lines[agent].contains("Agent"), "{}", lines[agent]);
+    assert!(lines[name].contains("Name"), "{}", lines[name]);
+    // Values line up in one column.
+    assert_eq!(
+        lines[agent].find("OpenClaw"),
+        lines[name].find("demo-agent"),
+        "{lines:#?}"
+    );
+
+    wizard.press(key(KeyCode::BackTab));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/metadata/name",
+        "Shift+Tab goes back"
+    );
+    assert!(
+        !screen(&wizard, 120, 44).contains("demo-agent"),
+        "going back takes the answer off the rail"
+    );
+}
+
+#[test]
+fn the_rail_counts_earlier_steps_when_they_do_not_all_fit() {
+    let mut wizard =
+        wizard_at("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model");
+    for index in 0..12 {
+        wizard.rail.push(Some(super::app::RailStep {
+            label: format!("Step {index}"),
+            value: format!("value-{index}"),
+        }));
+    }
+    let short = screen(&wizard, 100, 24);
+    let tall = screen(&wizard, 120, 80);
+    assert!(
+        tall.contains("OpenClaw") && tall.contains("value-11"),
+        "{tall}"
+    );
+    assert!(short.contains("earlier steps"), "{short}");
+    assert!(short.contains("value-11"), "the latest step stays: {short}");
+    // The question and its choices keep their room.
+    let question = wizard.question().unwrap().unwrap();
+    assert!(short.contains(&super::labels::title(&question)), "{short}");
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+}
+
+#[test]
+fn text_answers_edit_at_the_cursor() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "my agent");
+    wizard.press(key(KeyCode::Left));
+    wizard.press(key(KeyCode::Left));
+    type_text(&mut wizard, "X");
+    assert_eq!(wizard.input, "my ageXnt");
+    let shown = screen(&wizard, 100, 40);
+    assert!(shown.contains("my ageXnt"), "{shown}");
+    // Mid-text, the character under the cursor is shown in reverse.
+    let buffer = drawn(&wizard, 100, 40);
+    assert!(
+        buffer.content.iter().any(|cell| cell.symbol() == "n"
+            && cell.modifier.contains(ratatui::style::Modifier::REVERSED)),
+        "no cursor on the text"
+    );
+    wizard.press(key(KeyCode::Home));
+    type_text(&mut wizard, "<");
+    wizard.press(ctrl('e'));
+    type_text(&mut wizard, ">");
+    assert_eq!(wizard.input, "<my ageXnt>");
+    wizard.press(ctrl('a'));
+    wizard.press(key(KeyCode::Delete));
+    wizard.press(key(KeyCode::End));
+    wizard.press(key(KeyCode::Backspace));
+    assert_eq!(wizard.input, "my ageXnt");
+    wizard.press(ctrl('w'));
+    assert_eq!(wizard.input, "my ");
+    wizard.press(key(KeyCode::Left));
+    wizard.press(ctrl('u'));
+    assert_eq!(wizard.input, " ");
+    wizard.press(key(KeyCode::Backspace));
+    wizard.press(key(KeyCode::Delete));
+    assert_eq!(wizard.input, "");
+    // With nothing typed, ← goes back, as the screen says.
+    wizard.press(key(KeyCode::Left));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), "/metadata/name");
+}
+
+#[test]
+fn alt_left_goes_back_while_typing() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "typed");
+    wizard.press(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), "/metadata/name");
+}
+
+#[test]
+fn a_paste_lands_at_the_cursor_as_one_clean_line() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "ab");
+    wizard.press(key(KeyCode::Left));
+    wizard.paste("1\n2\u{1b}[31m\r\n");
+    assert_eq!(wizard.input, "a1 2[31mb");
+    // A menu has no text to paste into.
+    let mut menu = wizard_at("/spec/gateway/target");
+    menu.paste("docker");
+    assert!(menu.input.is_empty());
+}
+
+#[test]
+fn number_keys_answer_a_short_menu() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let question = wizard.question().unwrap().unwrap();
+    let hermes = question
+        .choices()
+        .iter()
+        .position(|choice| super::labels::choice(&question, choice) == "Hermes")
+        .expect("Hermes is offered");
+    let digit = char::from_digit(hermes as u32 + 1, 10).unwrap();
+    assert!(
+        screen(&wizard, 120, 44).contains(&format!("{digit} ○  Hermes")),
+        "the menu shows the number"
+    );
+    wizard.press(key(KeyCode::Char(digit)));
+    assert_ne!(
+        wizard.question().unwrap().unwrap().id(),
+        question.id(),
+        "the number answers"
+    );
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer("/spec/sandboxes/assistant/harness/kind"),
+        Some(&question.choices()[hermes])
+    );
+}
+
+#[test]
+fn j_and_k_move_through_a_menu() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let question = wizard.question().unwrap().unwrap();
+    let start = wizard.choice_index(&question);
+    wizard.press(key(KeyCode::Char('j')));
+    assert_eq!(wizard.choice_index(&question), start + 1);
+    wizard.press(key(KeyCode::Char('k')));
+    assert_eq!(wizard.choice_index(&question), start);
+    assert!(wizard.input.is_empty(), "navigation keys are not typed");
+}
+
+#[test]
+fn slash_filters_a_long_menu_and_esc_closes_the_filter_first() {
+    let references: Vec<String> = (0..12)
+        .map(|index| {
+            format!(
+                "localhost/claw-{index:02}@sha256:{}",
+                format!("{index:x}")
+                    .repeat(64)
+                    .get(..64)
+                    .unwrap()
+                    .to_owned()
+            )
+        })
+        .collect();
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    let details: serde_json::Map<String, Value> = references
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| {
+            (
+                reference.clone(),
+                serde_json::json!({"tags": [format!("localhost/claw-{index:02}:local")]}),
+            )
+        })
+        .collect();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": references,
+                "details": details,
+            }))
+            .unwrap(),
+        ),
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert!(
+        super::app::filterable(&question),
+        "{:?}",
+        question.choices()
+    );
+    assert!(
+        !screen(&wizard, 120, 60).contains("1 ●"),
+        "long menus are not numbered"
+    );
+    wizard.press(key(KeyCode::Char('/')));
+    assert!(wizard.filtering());
+    type_text(&mut wizard, "claw-07");
+    let shown = screen(&wizard, 120, 60);
+    assert!(shown.contains("claw-07:local"), "{shown}");
+    assert!(!shown.contains("claw-06:local"), "{shown}");
+    assert!(shown.contains("1 of 12"), "{shown}");
+    // Esc closes the filter and keeps the choice it found.
+    wizard.press(key(KeyCode::Esc));
+    assert!(!wizard.filtering());
+    assert!(screen(&wizard, 120, 60).contains("claw-06:local"));
+    wizard.press(key(KeyCode::Enter));
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer("/spec/sandboxes/assistant/image/ref"),
+        Some(&Value::String(references[7].clone()))
+    );
+}
+
+#[test]
+fn the_screen_leaves_the_terminal_background_and_honours_no_color() {
+    let wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let mut scene = super::motion::Scene::settled();
+    let draw = |scene: &super::motion::Scene| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 44)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, scene))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let colored = draw(&scene);
+    let backgrounds: Vec<_> = colored
+        .content
+        .iter()
+        .filter(|cell| cell.bg != ratatui::style::Color::Reset)
+        .map(|cell| cell.symbol().to_owned())
+        .collect::<Vec<_>>();
+    // Every cell preserves the terminal's native background.
+    assert!(backgrounds.is_empty(), "{backgrounds:?}");
+    scene.color = false;
+    let plain = draw(&scene);
+    assert!(
+        plain
+            .content
+            .iter()
+            .all(|cell| cell.fg == ratatui::style::Color::Reset
+                && cell.bg == ratatui::style::Color::Reset),
+        "NO_COLOR draws colour"
+    );
+    // Without colour the selection still reads.
+    let text: String = plain.content.iter().map(|cell| cell.symbol()).collect();
+    assert!(text.contains('●') && text.contains('○'), "{text}");
+}
+
+#[test]
+fn a_new_title_resolves_from_braille_noise_into_text() {
+    let wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let title = super::labels::title(&wizard.question().unwrap().unwrap());
+    let draw = |decode: f32| {
+        let mut scene = super::motion::Scene::settled();
+        scene.decode = decode;
+        let mut terminal = Terminal::new(TestBackend::new(120, 44)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, &scene))
+            .unwrap();
+        terminal.backend().to_string()
+    };
+    let start = draw(0.0);
+    assert!(!start.contains(&title), "{start}");
+    let line = start
+        .lines()
+        .find(|line| line.contains("Step 1"))
+        .expect("the title line");
+    assert!(
+        line.chars()
+            .any(|character| ('\u{2801}'..='\u{28ff}').contains(&character)),
+        "{line}"
+    );
+    assert!(draw(1.0).contains(&title));
+}
+
+#[test]
+fn discovery_shows_a_live_status_in_the_header() {
+    let wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let mut scene = super::motion::Scene::settled();
+    scene.status = Some("Scanning local engines…");
+    scene.pose.scanning = true;
+    for height in [30, 50] {
+        let mut terminal = Terminal::new(TestBackend::new(120, height)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, &scene))
+            .unwrap();
+        let shown = terminal.backend().to_string();
+        assert!(shown.contains("Scanning local engines…"), "{shown}");
+    }
+}
+
+#[test]
+fn the_celebration_wave_keeps_the_review_text() {
+    let wizard = reviewing_wizard(unverified_engine());
+    let settled = screen(&wizard, 120, 50);
+    for progress in [0.0, 0.5, 0.99] {
+        let mut scene = super::motion::Scene::settled();
+        scene.wave = Some(progress);
+        let mut terminal = Terminal::new(TestBackend::new(120, 50)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, &scene))
+            .unwrap();
+        assert_eq!(terminal.backend().to_string(), settled);
+    }
+}
+
+#[test]
+fn while_text_is_typed_the_footer_names_shift_tab_for_back() {
+    let mut wizard = wizard_at("/metadata/name");
+    assert!(screen(&wizard, 72, 24).contains("←  back"));
+    type_text(&mut wizard, "demo");
+    let shown = screen(&wizard, 72, 24);
+    assert!(shown.contains("⇧Tab  back     Esc  quit"), "{shown}");
 }

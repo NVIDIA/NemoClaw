@@ -29,6 +29,13 @@ pub(super) struct AutomaticImage {
     pub(super) kind: AutomaticImageKind,
 }
 
+/// One answered step on the rail above the active question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RailStep {
+    pub(super) label: String,
+    pub(super) value: String,
+}
+
 /// What the welcome screen offers this machine.
 pub(super) enum ExpressChoice {
     /// Express for this machine and the journey it starts. The guided journey
@@ -47,6 +54,9 @@ pub(crate) struct JourneyWizard {
     /// Private, with `observations`, so every change clears `resolution`.
     state: JourneyState,
     pub(super) history: Vec<(JourneyState, Option<Vec<Value>>)>,
+    /// What each entry of `history` answered, for the rail of completed
+    /// steps. `None` for steps the rail doesn't name.
+    pub(super) rail: Vec<Option<RailStep>>,
     pub(super) selected: usize,
     pub(super) selection_changed: bool,
     pub(super) custom_answer: bool,
@@ -64,6 +74,10 @@ pub(crate) struct JourneyWizard {
     /// The engines this machine's environment names, read before the first question.
     pub(super) local_engine_candidates: Vec<DiscoveryRequest>,
     pub(super) input: String,
+    /// Where typing goes in `input`, in characters; `None` is the end.
+    pub(super) cursor: Option<usize>,
+    /// The text narrowing a long choice menu, while `/` filtering is open.
+    pub(super) filter: Option<String>,
     /// The image the journey selected and where it came from, shown on the
     /// following question.
     pub(super) automatic_image: Option<AutomaticImage>,
@@ -86,6 +100,11 @@ pub(crate) struct JourneyWizard {
     pub(super) express: Option<ExpressChoice>,
     /// Whether this machine has been read for Express.
     pub(super) express_checked: bool,
+    /// Where the last render drew the header, and whether compact, so it can
+    /// keep animating while the target is read.
+    pub(super) hero: Cell<Option<(ratatui::layout::Rect, bool)>>,
+    /// Where the inline loading shimmer sits while discovery fetches options.
+    pub(super) loading: Cell<Option<ratatui::layout::Rect>>,
 }
 
 impl JourneyWizard {
@@ -94,6 +113,7 @@ impl JourneyWizard {
             capabilities,
             state,
             history: Vec::new(),
+            rail: Vec::new(),
             selected: 0,
             selection_changed: false,
             custom_answer: false,
@@ -105,6 +125,8 @@ impl JourneyWizard {
             configurations: Cell::new(0),
             local_engine_candidates: Vec::new(),
             input: String::new(),
+            cursor: None,
+            filter: None,
             automatic_image: None,
             returned: false,
             error: None,
@@ -116,6 +138,8 @@ impl JourneyWizard {
             show_configuration: false,
             express: None,
             express_checked: false,
+            hero: Cell::new(None),
+            loading: Cell::new(None),
         }
     }
 
@@ -139,6 +163,7 @@ impl JourneyWizard {
         if let Some(ExpressChoice::Offered { state, guided, .. }) = &self.express {
             self.state = if express { state } else { guided }.as_ref().clone();
             self.history.clear();
+            self.rail.clear();
             self.automatic_image = None;
             self.returned = false;
             self.changed();
@@ -147,7 +172,7 @@ impl JourneyWizard {
         self.selection_changed = false;
         self.custom_answer = false;
         self.checked = None;
-        self.input.clear();
+        self.clear_input();
         self.error = None;
         self.started = true;
     }
@@ -264,6 +289,10 @@ impl JourneyWizard {
             // back asks for the harness instead.
             if source == AgentImageSource::Local {
                 self.history.push((before, None));
+                self.rail.push(image.as_deref().map(|reference| RailStep {
+                    label: "Agent image".into(),
+                    value: super::view::friendly_image_name(reference),
+                }));
             }
             self.automatic_image = image.map(|reference| AutomaticImage {
                 reference,
@@ -276,6 +305,10 @@ impl JourneyWizard {
             .answer_single_runtime_images(&self.capabilities, &self.observations)
         {
             self.history.push((before, None));
+            self.rail.push(Some(RailStep {
+                label: "Service image".into(),
+                value: super::view::friendly_image_name(&reference),
+            }));
             self.automatic_image = Some(AutomaticImage {
                 reference,
                 kind: AutomaticImageKind::Runtime,
@@ -363,6 +396,7 @@ impl JourneyWizard {
             .question()?
             .expect("submit requires an active question");
         let previous = self.state.clone();
+        let step = rail_step(&question, answer.as_ref());
         let answered = self.state.answer(&self.capabilities, question.id(), answer);
         if answered.is_err() {
             // A rejected answer leaves the state as it was; choosing the
@@ -372,13 +406,14 @@ impl JourneyWizard {
         answered?;
         self.automatic_image = None;
         self.history.push((previous, self.checked.take()));
+        self.rail.push(Some(step));
         self.returned = false;
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
         self.custom_answer = false;
         self.checked = None;
-        self.input.clear();
+        self.clear_input();
         self.error = None;
         Ok(())
     }
@@ -397,6 +432,10 @@ impl JourneyWizard {
         {
             Ok(delegated) => {
                 self.history.push((self.state.clone(), self.checked.take()));
+                self.rail.push(Some(RailStep {
+                    label: "Everything else".into(),
+                    value: "Defaults".into(),
+                }));
                 self.state = delegated;
                 self.returned = false;
                 self.changed();
@@ -419,6 +458,7 @@ impl JourneyWizard {
     pub(super) fn back(&mut self) {
         self.automatic_image = None;
         if let Some((previous, checked)) = self.history.pop() {
+            self.rail.truncate(self.history.len());
             self.state = previous;
             // Answering the image again would skip the question going back
             // just reached, now or when a read lands before the next answer.
@@ -428,7 +468,7 @@ impl JourneyWizard {
             self.selection_changed = false;
             self.custom_answer = false;
             self.checked = checked;
-            self.input.clear();
+            self.clear_input();
             self.error = None;
         } else {
             self.started = false;
@@ -452,8 +492,14 @@ impl JourneyWizard {
                     .saturating_sub(1);
             }
             Ok(Some(question)) if !question.choices().is_empty() => {
-                self.selected = self.choice_index(&question).saturating_sub(1);
-                self.selection_changed = true;
+                let current = self.choice_index(&question);
+                let previous = self
+                    .visible_entries(&question)
+                    .into_iter()
+                    .rev()
+                    .find(|&index| index < current)
+                    .unwrap_or(current.min(menu_length(&question).saturating_sub(1)));
+                self.select(previous);
             }
             _ => {}
         }
@@ -469,13 +515,14 @@ impl JourneyWizard {
             }
             Ok(Some(question)) if !question.choices().is_empty() => {
                 // The choices, then a custom entry ("Type another ...") or
-                // "Omit" where offered.
-                let last = (question.choices().len()
-                    + usize::from(question.allows_custom_answer())
-                    + usize::from(question.omittable()))
-                .saturating_sub(1);
-                self.selected = (self.choice_index(&question) + 1).min(last);
-                self.selection_changed = true;
+                // "Omit" where offered, skipping what the filter hides.
+                let current = self.choice_index(&question);
+                let next = self
+                    .visible_entries(&question)
+                    .into_iter()
+                    .find(|&index| index > current)
+                    .unwrap_or(current.min(menu_length(&question).saturating_sub(1)));
+                self.select(next);
             }
             _ => {}
         }
@@ -565,7 +612,7 @@ impl JourneyWizard {
             && !self.custom_answer
         {
             self.custom_answer = true;
-            self.input.clear();
+            self.clear_input();
             return;
         }
         let result = self
@@ -581,34 +628,257 @@ impl JourneyWizard {
     /// keys that exit or read the target before passing the rest here.
     pub(super) fn press(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let question = self.question().ok().flatten();
+        let typing = question
+            .as_ref()
+            .is_some_and(|question| question.choices().is_empty() || self.custom_answer);
+        let menu = question.as_ref().filter(|_| !typing);
+        let multiple = question
+            .as_ref()
+            .is_some_and(|question| question.kind() == JourneyQuestionKind::MultipleSelection);
+        if let (Some(filter), Some(question)) = (self.filter.clone(), menu)
+            && let Some(()) = self.press_filter(key, filter, question)
+        {
+            return;
+        }
         match key.code {
             KeyCode::Char('g' | 'G') if !self.started => self.begin(false),
             KeyCode::Char('o') if control => self.omit(),
-            KeyCode::Char('a') if control => self.input.clear(),
+            KeyCode::Char('a') if control => self.cursor = Some(0),
+            KeyCode::Char('e') if control => self.cursor = None,
+            KeyCode::Char('u') if control => {
+                let at = self.byte_at(self.cursor_index());
+                self.input.replace_range(..at, "");
+                self.cursor = Some(0);
+            }
+            KeyCode::Char('w') if control => self.delete_word(),
+            KeyCode::BackTab => self.back(),
+            KeyCode::Left if alt => self.back(),
             KeyCode::Tab if self.reviewing() => self.toggle_configuration(),
             KeyCode::Tab => self.edit_suggestion(),
-            KeyCode::Char(' ')
-                if self.question().ok().flatten().is_some_and(|q| {
-                    q.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
-                }) =>
-            {
-                self.toggle_choice()
-            }
+            KeyCode::Char(' ') if multiple && !typing => self.toggle_choice(),
             KeyCode::Enter => self.advance(),
+            // While typing, ← moves through the text; with nothing typed it
+            // still goes back, as the screen says.
+            KeyCode::Left if typing && !self.input.is_empty() => {
+                self.cursor = Some(self.cursor_index().saturating_sub(1));
+            }
             KeyCode::Left => self.back(),
+            KeyCode::Right if typing => {
+                let next = self.cursor_index() + 1;
+                self.cursor = (next < self.input.chars().count()).then_some(next);
+            }
+            KeyCode::Home if typing => self.cursor = Some(0),
+            KeyCode::End if typing => self.cursor = None,
+            KeyCode::Home => {
+                if let Some(first) =
+                    menu.and_then(|question| self.visible_entries(question).first().copied())
+                {
+                    self.select(first);
+                }
+            }
+            KeyCode::End => {
+                if let Some(last) =
+                    menu.and_then(|question| self.visible_entries(question).last().copied())
+                {
+                    self.select(last);
+                }
+            }
             KeyCode::Up => self.previous(),
             KeyCode::Down => self.next(),
-            KeyCode::Backspace => {
-                self.input.pop();
+            KeyCode::Char('k') if menu.is_some() && !control && !alt => self.previous(),
+            KeyCode::Char('j') if menu.is_some() && !control && !alt => self.next(),
+            KeyCode::Char('/') if menu.is_some_and(filterable) => {
+                self.filter = Some(String::new());
+                self.error = None;
             }
-            KeyCode::Char(character)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                self.input.push(character);
+            KeyCode::Char(digit @ '1'..='9') if menu.is_some() && !control && !alt => {
+                if let Some(question) = menu {
+                    self.hotkey(question, digit);
+                }
+            }
+            KeyCode::Backspace => {
+                let at = self.cursor_index();
+                if at > 0 {
+                    let (start, end) = (self.byte_at(at - 1), self.byte_at(at));
+                    self.input.replace_range(start..end, "");
+                    self.cursor = self.cursor.map(|_| at - 1);
+                }
+            }
+            KeyCode::Delete => {
+                let at = self.cursor_index();
+                if at < self.input.chars().count() {
+                    let (start, end) = (self.byte_at(at), self.byte_at(at + 1));
+                    self.input.replace_range(start..end, "");
+                }
+            }
+            KeyCode::Char(character) if !control && !alt => {
+                self.insert(&character.to_string());
             }
             _ => {}
+        }
+    }
+
+    /// Insert pasted text at the cursor of a text answer. Answers are one
+    /// line, so line breaks become spaces and other controls are dropped.
+    pub(super) fn paste(&mut self, text: &str) {
+        let typing = self
+            .question()
+            .ok()
+            .flatten()
+            .is_some_and(|question| question.choices().is_empty() || self.custom_answer);
+        if !typing {
+            return;
+        }
+        let text = text.trim_end_matches(['\r', '\n']);
+        let clean: String = text
+            .chars()
+            .filter_map(|character| match character {
+                '\r' | '\n' | '\t' => Some(' '),
+                character if character.is_control() => None,
+                character => Some(character),
+            })
+            .collect();
+        self.insert(&clean);
+    }
+
+    /// The cursor's position in `input`, in characters.
+    pub(super) fn cursor_index(&self) -> usize {
+        let length = self.input.chars().count();
+        self.cursor.map_or(length, |cursor| cursor.min(length))
+    }
+
+    fn byte_at(&self, index: usize) -> usize {
+        self.input
+            .char_indices()
+            .nth(index)
+            .map_or(self.input.len(), |(byte, _)| byte)
+    }
+
+    fn insert(&mut self, text: &str) {
+        let at = self.cursor_index();
+        let byte = self.byte_at(at);
+        self.input.insert_str(byte, text);
+        self.cursor = self.cursor.map(|_| at + text.chars().count());
+    }
+
+    /// Delete the word before the cursor, and the spaces after it.
+    fn delete_word(&mut self) {
+        let at = self.cursor_index();
+        let characters: Vec<char> = self.input.chars().collect();
+        let mut start = at;
+        while start > 0 && characters[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        while start > 0 && !characters[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        let (from, to) = (self.byte_at(start), self.byte_at(at));
+        self.input.replace_range(from..to, "");
+        self.cursor = self.cursor.map(|_| start);
+    }
+
+    fn clear_input(&mut self) {
+        self.input.clear();
+        self.cursor = None;
+        self.filter = None;
+    }
+
+    /// Whether `/` is narrowing the current menu.
+    pub(super) fn filtering(&self) -> bool {
+        self.filter.is_some()
+    }
+
+    /// Handle `key` while the filter is open; `None` passes it on.
+    fn press_filter(
+        &mut self,
+        key: KeyEvent,
+        mut filter: String,
+        question: &JourneyQuestion,
+    ) -> Option<()> {
+        let control = key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Esc => self.filter = None,
+            KeyCode::Enter
+                if !self
+                    .visible_entries(question)
+                    .contains(&self.choice_index(question)) =>
+            {
+                self.error = Some("No choice matches the filter.".into());
+            }
+            KeyCode::Backspace if filter.is_empty() => self.filter = None,
+            KeyCode::Backspace => {
+                filter.pop();
+                self.set_filter(question, filter);
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.set_filter(question, String::new());
+            }
+            KeyCode::Char(character) if !control => {
+                filter.push(character);
+                self.set_filter(question, filter);
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn set_filter(&mut self, question: &JourneyQuestion, filter: String) {
+        self.filter = Some(filter);
+        if let Some(&first) = self.visible_entries(question).first() {
+            self.select(first);
+        }
+    }
+
+    fn select(&mut self, index: usize) {
+        self.selected = index;
+        self.selection_changed = true;
+    }
+
+    /// Whether the menu entry at `index` matches the open filter. The custom
+    /// and omit entries after the choices always do.
+    pub(super) fn entry_visible(&self, question: &JourneyQuestion, index: usize) -> bool {
+        let Some(filter) = self.filter.as_deref().filter(|filter| !filter.is_empty()) else {
+            return true;
+        };
+        let Some(value) = question.choices().get(index) else {
+            return true;
+        };
+        let needle = filter.to_lowercase();
+        super::labels::choice(question, value)
+            .to_lowercase()
+            .contains(&needle)
+            || display_value(value).to_lowercase().contains(&needle)
+    }
+
+    /// The menu entries the filter leaves: the choices, then the custom
+    /// entry and "Omit" where offered.
+    pub(super) fn visible_entries(&self, question: &JourneyQuestion) -> Vec<usize> {
+        (0..menu_length(question))
+            .filter(|&index| self.entry_visible(question, index))
+            .collect()
+    }
+
+    /// Choose the entry numbered `digit` on a short menu: a checklist toggles
+    /// it, any other menu answers with it.
+    fn hotkey(&mut self, question: &JourneyQuestion, digit: char) {
+        let length = menu_length(question);
+        let Some(index) = digit.to_digit(10).map(|digit| digit as usize - 1) else {
+            return;
+        };
+        if length > 9 || index >= length {
+            return;
+        }
+        self.select(index);
+        if question.kind() == JourneyQuestionKind::MultipleSelection {
+            if index < question.choices().len() {
+                self.toggle_choice();
+            }
+        } else {
+            self.advance();
         }
     }
 
@@ -619,6 +889,7 @@ impl JourneyWizard {
             && let Some(suggested) = self.placeholder(&question)
         {
             self.input = suggested;
+            self.cursor = None;
         }
     }
 
@@ -666,4 +937,48 @@ impl JourneyWizard {
         *self.configuration.borrow_mut() = Some(built.clone());
         built
     }
+}
+
+/// The entries of `question`'s menu: its choices, then a custom entry and
+/// "Omit" where offered.
+pub(super) fn menu_length(question: &JourneyQuestion) -> usize {
+    question.choices().len()
+        + usize::from(question.allows_custom_answer())
+        + usize::from(question.omittable())
+}
+
+/// Whether `/` narrows `question`'s menu: one too long for number keys.
+pub(super) fn filterable(question: &JourneyQuestion) -> bool {
+    question.kind() != JourneyQuestionKind::MultipleSelection && menu_length(question) > 9
+}
+
+/// Whether a menu is short enough for number keys.
+pub(super) fn numbered(question: &JourneyQuestion) -> bool {
+    menu_length(question) <= 9
+}
+
+/// The rail's record of answering `question` with `answer`. A value the
+/// schema marks as secret is never shown.
+fn rail_step(question: &JourneyQuestion, answer: Option<&Value>) -> RailStep {
+    let label = super::labels::step(question);
+    let secret = question.schema()["writeOnly"] == Value::Bool(true)
+        || question.schema()["format"] == "password";
+    let value = match answer {
+        None => "Default".to_owned(),
+        Some(_) if secret => "••••••".to_owned(),
+        Some(Value::Array(items)) if items.is_empty() => "None".to_owned(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| super::labels::choice(question, item))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Some(value)
+            if question.kind() == JourneyQuestionKind::Image
+                || question.id().ends_with("/image/ref") =>
+        {
+            super::view::friendly_image_name(&display_value(value))
+        }
+        Some(value) => super::labels::choice(question, value),
+    };
+    RailStep { label, value }
 }

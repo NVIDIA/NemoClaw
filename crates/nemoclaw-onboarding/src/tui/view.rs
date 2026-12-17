@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    app::{AutomaticImageKind, ExpressChoice, JourneyWizard},
+    app::{AutomaticImageKind, ExpressChoice, JourneyWizard, RailStep, filterable, numbered},
+    hero,
     labels::{self, terminal_text},
     logo::BrandImage,
+    motion::Scene,
+    prism::{LIME, mix, ramp, rgb},
     summary::{self, Facts},
 };
 use nemoclaw_authoring::{
@@ -20,13 +23,14 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
+    widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
 };
 use serde_json::Value;
 
-/// Terminals shorter than this get the one-line wordmark, so questions and
-/// the review keep their room.
-const FULL_WORDMARK_HEIGHT: u16 = 50;
+/// Terminals shorter than this get the compact header, so questions, the
+/// rail of answers, and the review keep their room.
+const FULL_WORDMARK_HEIGHT: u16 = 42;
+/// The surface tint behind the highlighted choice.
 const NVIDIA_GREEN: Color = Color::Rgb(118, 185, 0);
 const BRIGHT_GREEN: Color = Color::Rgb(163, 230, 53);
 const DIM: Color = Color::Rgb(82, 121, 84);
@@ -34,23 +38,6 @@ pub(super) const MUTED: Color = Color::Rgb(126, 145, 128);
 const WHITE: Color = Color::Rgb(238, 245, 238);
 pub(super) const WARNING: Color = Color::Rgb(255, 170, 70);
 pub(super) const ERROR: Color = Color::Rgb(255, 95, 95);
-const LOGO_GRADIENT: [Color; 6] = [
-    Color::Rgb(180, 246, 72),
-    Color::Rgb(154, 226, 51),
-    Color::Rgb(128, 205, 31),
-    Color::Rgb(105, 183, 24),
-    Color::Rgb(82, 157, 28),
-    Color::Rgb(61, 128, 31),
-];
-const TEXTURE_GRADIENT: [Color; 7] = [
-    Color::Rgb(35, 75, 38),
-    Color::Rgb(49, 105, 39),
-    Color::Rgb(70, 139, 36),
-    Color::Rgb(95, 174, 31),
-    Color::Rgb(118, 185, 0),
-    Color::Rgb(145, 213, 37),
-    Color::Rgb(174, 238, 72),
-];
 
 impl JourneyWizard {
     #[cfg(test)]
@@ -58,12 +45,31 @@ impl JourneyWizard {
         self.render_with_brand(frame, None);
     }
 
+    #[cfg(test)]
     pub(super) fn render_with_brand(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>) {
+        self.render_scene(frame, brand, &Scene::settled());
+    }
+
+    /// Draw the screen for one frame of `scene`. Nothing fills the
+    /// background, so the terminal's own theme and transparency show; without
+    /// colour every cell keeps the terminal's colours.
+    pub(super) fn render_scene(
+        &self,
+        frame: &mut Frame<'_>,
+        brand: Option<BrandImage>,
+        scene: &Scene,
+    ) {
+        self.render_frame(frame, brand, scene);
+        if !scene.color {
+            for cell in frame.buffer_mut().content.iter_mut() {
+                cell.set_fg(Color::Reset).set_bg(Color::Reset);
+            }
+        }
+    }
+
+    fn render_frame(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>, scene: &Scene) {
         let area = frame.area();
-        frame.render_widget(
-            Block::new().style(Style::new().bg(Color::Rgb(5, 10, 7))),
-            area,
-        );
+        self.hero.set(None);
         if area.width < 72 || area.height < 24 {
             frame.render_widget(
                 Paragraph::new(
@@ -83,17 +89,29 @@ impl JourneyWizard {
         );
         let current = self.question();
         let reviewing = self.reviewing();
-        // Keep the wordmark steady on the summary; compact only when the
-        // terminal is short or the full YAML drawer is expanded.
-        let compact = (reviewing && self.show_configuration) || area.height < FULL_WORDMARK_HEIGHT;
+        // Keep the full wordmark steady across questions and review (including
+        // when YAML is expanded, since the review scrolls cleanly).
+        let compact = area.height < FULL_WORDMARK_HEIGHT;
         let rows = Layout::vertical([
-            Constraint::Length(if compact { 2 } else { 8 }),
+            Constraint::Length(if compact {
+                hero::COMPACT_HEIGHT
+            } else {
+                hero::FULL_HEIGHT
+            }),
             Constraint::Length(1),
             Constraint::Min(10),
             Constraint::Length(2),
         ])
         .split(body);
-        self.render_logo(frame, rows[0], brand.filter(|_| body.width >= 80), compact);
+        self.hero.set(Some((rows[0], compact)));
+        self.loading.set(None);
+        hero::render(
+            frame.buffer_mut(),
+            rows[0],
+            scene,
+            brand.filter(|_| body.width >= 80),
+            compact,
+        );
         let asking = self.started && matches!(&current, Ok(Some(_)));
         // The line of the active choice, which must stay on screen, and the
         // question's title line, which stays above it when the list scrolls.
@@ -114,7 +132,8 @@ impl JourneyWizard {
                 )),
             ]
         } else if let Ok(Some(question)) = current.as_ref() {
-            let (lines, active) = self.question_lines(question, rows[2].width);
+            let (lines, active) =
+                self.question_lines(question, rows[2].width.saturating_sub(GUTTER), scene);
             focus = active;
             title = Some(0);
             lines
@@ -138,8 +157,17 @@ impl JourneyWizard {
                 rows[2],
                 Paragraph::new(lines).wrap(Wrap { trim: false }),
             );
+        } else if asking {
+            self.render_asking(frame, rows[2], lines, focus, title, scene);
         } else {
             render_question(frame, rows[2], lines, focus, title);
+        }
+        if let Some(progress) = scene.wave {
+            wave(
+                frame,
+                Rect::new(area.x, area.y, area.width, rows[3].y),
+                progress,
+            );
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
@@ -182,11 +210,13 @@ impl JourneyWizard {
         &self,
         question: &JourneyQuestion,
         width: u16,
+        scene: &Scene,
     ) -> (Vec<Line<'static>>, Option<usize>) {
-        let mut title = vec![Span::styled(
-            terminal_text(&labels::title(question)),
+        let mut title = decode_spans(
+            &terminal_text(&labels::title(question)),
+            scene,
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-        )];
+        );
         // The resolver reveals later questions as answers arrive, so there is
         // no stable total to show.
         title.extend([
@@ -281,6 +311,14 @@ impl JourneyWizard {
         }
         lines.push(Line::from(""));
         let mut focus = None;
+        let loading_options = scene.status.is_some()
+            && (question.id().ends_with("/image/ref")
+                || question.kind() == JourneyQuestionKind::Image
+                || question.kind() == JourneyQuestionKind::InferenceModel);
+        if loading_options {
+            lines.extend(loading_lines(scene, usize::from(width)));
+            return (lines, None);
+        }
         if question.choices().is_empty() || self.custom_answer {
             let cursor = Span::styled("▌", Style::new().fg(BRIGHT_GREEN));
             let suggested = self.placeholder(question);
@@ -300,24 +338,19 @@ impl JourneyWizard {
                     })
                 }
                 (suggested, _) => {
-                    lines.push(Line::from(vec![
-                        Span::styled(terminal_text(&self.input), Style::new().fg(WHITE)),
-                        cursor,
-                    ]));
+                    lines.push(self.input_line(cursor));
                     suggested
                         .is_some()
                         .then_some("Delete the text to use the suggestion again.")
                 }
             };
-            lines.push(Line::from(Span::styled(
-                "─".repeat(width as usize),
-                Style::new().fg(BRIGHT_GREEN),
-            )));
+            lines.push(rule_line(width, scene));
             if let Some(hint) = hint {
                 lines.push(Line::from(Span::styled(hint, Style::new().fg(MUTED))));
             }
         } else {
             let selected = self.choice_index(question);
+            let is_multi = question.kind() == JourneyQuestionKind::MultipleSelection;
             let images = self
                 .state()
                 .agent_images_request(question.id())
@@ -396,8 +429,26 @@ impl JourneyWizard {
                 choices.push(ChoiceItem::plain("Omit".into()));
             }
             let badge_col = usize::from(width).min(72);
+            let hotkeys = numbered(question);
+            if filterable(question) {
+                lines.push(self.filter_line(question));
+            }
             let mut current_group: Option<ImageGroup> = None;
+            let mut visible_row = 0usize;
             for (index, item) in choices.iter().enumerate() {
+                if !self.entry_visible(question, index) {
+                    continue;
+                }
+                let row_decode = if scene.choices_reveal < 1.0 {
+                    let row_start = (visible_row as f32 * 0.07).min(0.58);
+                    if scene.choices_reveal <= row_start {
+                        break;
+                    }
+                    ((scene.choices_reveal - row_start) / 0.42).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                visible_row += 1;
                 if is_image_question {
                     if let Some(group) = item.group {
                         if current_group != Some(group) {
@@ -421,14 +472,70 @@ impl JourneyWizard {
                 if index == selected {
                     focus = Some(lines.len());
                 }
-                lines.push(choice_line_with_badge(
-                    &item.label,
-                    item.badge
-                        .as_ref()
-                        .map(|(text, color)| (text.as_str(), *color)),
-                    index == selected,
-                    badge_col,
-                ));
+                if is_multi && index < choice_count {
+                    let raw = &question.choices()[index];
+                    let label = labels::choice(question, raw);
+                    let description = nemoclaw_authoring::network_presets()
+                        .iter()
+                        .find(|preset| raw.as_str() == Some(preset.name.as_str()))
+                        .map_or("", |preset| preset.description.as_str());
+                    let state = if !question.choice_enabled(raw) {
+                        CheckState::Disabled
+                    } else if self.checked(question).contains(raw) {
+                        CheckState::Checked
+                    } else {
+                        CheckState::Unchecked
+                    };
+                    let col_w = question
+                        .choices()
+                        .iter()
+                        .map(|v| Span::raw(labels::choice(question, v)).width())
+                        .max()
+                        .unwrap_or(12);
+                    lines.push(checkbox_line(
+                        &label,
+                        description,
+                        state,
+                        index == selected,
+                        col_w,
+                        hotkeys.then_some(index + 1),
+                        scene.selection,
+                    ));
+                } else {
+                    lines.push(choice_line_with_badge(
+                        &item.label,
+                        item.badge
+                            .as_ref()
+                            .map(|(text, color)| (text.as_str(), *color)),
+                        index == selected,
+                        badge_col,
+                        hotkeys.then_some(index + 1),
+                        scene.selection,
+                    ));
+                }
+                if row_decode < 1.0
+                    && let Some(line) = lines.last_mut()
+                {
+                    let row_scene = Scene {
+                        decode: row_decode,
+                        seed: scene.seed.wrapping_add(index as u32 * 0x045d_9f3b),
+                        ..scene.clone()
+                    };
+                    let decoded_spans: Vec<Span<'static>> = line
+                        .spans
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(si, span)| {
+                            // Keep leading hotkey/dot/chevron glyphs crisp; decode the label text.
+                            if si < 3 || span.content.trim().is_empty() {
+                                vec![span.clone()]
+                            } else {
+                                decode_spans(&span.content, &row_scene, span.style)
+                            }
+                        })
+                        .collect();
+                    *line = Line::from(decoded_spans);
+                }
             }
             if let Some(images) = images {
                 let detail = question
@@ -747,7 +854,13 @@ impl JourneyWizard {
                 }
             )
         } else {
-            format!("{entry}     Enter  continue     ←  back     Esc  quit")
+            // While text is typed, ← moves the cursor, so back is ⇧Tab.
+            let back = if self.input.is_empty() {
+                "←"
+            } else {
+                "⇧Tab"
+            };
+            format!("{entry}     Enter  continue     {back}  back     Esc  quit")
         };
         let (controls, color) = match &self.error {
             Some(error) => (terminal_text(error), WARNING),
@@ -768,61 +881,6 @@ impl JourneyWizard {
                 rows[1],
             );
         }
-    }
-
-    fn render_logo(
-        &self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        brand: Option<BrandImage>,
-        compact: bool,
-    ) {
-        if compact {
-            // The brand image spans two rows: the wordmark and the texture.
-            let mut wordmark = Vec::new();
-            let mut texture = Vec::new();
-            if let Some(brand) = brand {
-                wordmark.extend([brand.placeholder(0), Span::raw("  ")]);
-                texture.extend([brand.placeholder(1), Span::raw("  ")]);
-            }
-            wordmark.push(Span::styled(
-                "NEMOCLAW",
-                Style::new()
-                    .fg(LOGO_GRADIENT[0])
-                    .add_modifier(Modifier::BOLD),
-            ));
-            let used = texture.iter().map(Span::width).sum::<usize>();
-            texture.extend(texture_line(usize::from(area.width).saturating_sub(used)).spans);
-            frame.render_widget(
-                Paragraph::new(vec![Line::from(wordmark), Line::from(texture)]),
-                area,
-            );
-            return;
-        }
-        let rows = [
-            "███╗   ██╗███████╗███╗   ███╗ ██████╗  ██████╗██╗      █████╗ ██╗    ██╗",
-            "████╗  ██║██╔════╝████╗ ████║██╔═══██╗██╔════╝██║     ██╔══██╗██║    ██║",
-            "██╔██╗ ██║█████╗  ██╔████╔██║██║   ██║██║     ██║     ███████║██║ █╗ ██║",
-            "██║╚██╗██║██╔══╝  ██║╚██╔╝██║██║   ██║██║     ██║     ██╔══██║██║███╗██║",
-            "██║ ╚████║███████╗██║ ╚═╝ ██║╚██████╔╝╚██████╗███████╗██║  ██║╚███╔███╔╝",
-            "╚═╝  ╚═══╝╚══════╝╚═╝     ╚═╝ ╚═════╝  ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝ ",
-        ];
-        let mut lines = vec![Line::from("")];
-        for (index, row) in rows.into_iter().enumerate() {
-            let mut spans = Vec::new();
-            if let Some(brand) = brand {
-                if (2..=3).contains(&index) {
-                    spans.push(brand.placeholder(index - 2));
-                } else {
-                    spans.push(Span::raw("      "));
-                }
-                spans.push(Span::raw("  "));
-            }
-            spans.push(Span::styled(row, Style::new().fg(LOGO_GRADIENT[index])));
-            lines.push(Line::from(spans));
-        }
-        lines.push(texture_line(area.width as usize));
-        frame.render_widget(Paragraph::new(lines), area);
     }
 }
 
@@ -936,39 +994,67 @@ fn choice_line_with_badge(
     badge: Option<(&str, Color)>,
     active: bool,
     width: usize,
+    hotkey: Option<usize>,
+    settle: f32,
 ) -> Line<'static> {
-    let prefix = if active { "  ●  " } else { "  ○  " };
+    // The marker grows into place as the selection arrives on a row; the
+    // filled and hollow circles tell the rows apart without colour.
+    let marker = match (active, settle) {
+        (false, _) => "○",
+        (true, settle) if settle < 0.34 => "∙",
+        (true, settle) if settle < 0.67 => "•",
+        (true, _) => "●",
+    };
+    // Subtle liquid color bloom as selection lands on a row (electric lime -> crisp white).
+    let bloom = if active {
+        let t = (1.0 - settle).clamp(0.0, 1.0);
+        t * t
+    } else {
+        0.0
+    };
+    let hotkey_color = if active {
+        rgb(mix((82, 121, 84), LIME, bloom * 0.9))
+    } else {
+        DIM
+    };
+    let marker_color = if active {
+        rgb(mix((163, 230, 53), (235, 255, 175), bloom * 0.85))
+    } else {
+        MUTED
+    };
+    let active_fg = rgb(mix((238, 245, 238), LIME, bloom * 0.9));
+    let mut spans = vec![
+        Span::styled(
+            hotkey.map_or_else(|| " ".to_owned(), |digit| digit.to_string()),
+            Style::new().fg(hotkey_color),
+        ),
+        Span::raw(" "),
+        Span::styled(marker, Style::new().fg(marker_color)),
+        Span::raw("  "),
+    ];
+    let prefix_w = 5;
     let label = terminal_text(value);
     let label_style = if active {
-        Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
+        Style::new().fg(active_fg).add_modifier(Modifier::BOLD)
     } else {
         Style::new().fg(MUTED)
     };
     let Some((badge_text, badge_color)) = badge else {
-        return Line::from(vec![
-            Span::styled(
-                prefix,
-                Style::new().fg(if active { BRIGHT_GREEN } else { MUTED }),
-            ),
-            Span::styled(label, label_style),
-        ]);
+        spans.push(Span::styled(label, label_style));
+        return Line::from(spans);
     };
     let badge_clean = terminal_text(badge_text);
-    let prefix_w = Span::raw(prefix).width();
     let badge_w = Span::raw(badge_clean.as_str()).width();
     let max_label_w = width.saturating_sub(prefix_w + badge_w + 2);
     let shown = truncate_cells(&label, max_label_w);
     let shown_w = Span::raw(shown.as_str()).width();
     let gap = width.saturating_sub(prefix_w + shown_w + badge_w).max(2);
-    Line::from(vec![
-        Span::styled(
-            prefix,
-            Style::new().fg(if active { BRIGHT_GREEN } else { MUTED }),
-        ),
+    spans.extend([
         Span::styled(shown, label_style),
         Span::raw(" ".repeat(gap)),
         Span::styled(badge_clean, Style::new().fg(badge_color)),
-    ])
+    ]);
+    Line::from(spans)
 }
 
 /// Truncate text to at most max_cells terminal columns, ending with an ellipsis
@@ -1217,21 +1303,6 @@ fn yaml_line(line: &str) -> Line<'static> {
     }
 }
 
-fn texture_line(width: usize) -> Line<'static> {
-    const CELLS: [char; 14] = [
-        '⠁', '⠃', '⠇', '⡇', '⣇', '⣧', '⣷', '⣿', '⣾', '⣼', '⣸', '⢸', '⠸', '⠘',
-    ];
-    Line::from(
-        (0..width)
-            .map(|column| {
-                let wave = column % CELLS.len();
-                let color = TEXTURE_GRADIENT[(column / 7) % TEXTURE_GRADIENT.len()];
-                Span::styled(CELLS[wave].to_string(), Style::new().fg(color))
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-
 /// The target's status and every reason. A reason that blocks saving is an
 /// error; one that only leaves the target unverified is a warning.
 fn target_lines(assessment: &DiscoveryAssessment, blocked: bool) -> Vec<Line<'static>> {
@@ -1286,11 +1357,14 @@ fn summary_lines(row: &summary::Row, width: usize) -> Vec<Line<'static>> {
             Style::new().fg(if status.attention { WARNING } else { MUTED }),
         ));
     }
-    let label = Span::styled(
-        format!("  {:<LABEL_WIDTH$} ", row.label),
-        Style::new().fg(MUTED),
-    );
-    let mut lines = hanging_lines(vec![label], &hang, content, width);
+    let label = vec![
+        Span::styled("◇ ", Style::new().fg(NVIDIA_GREEN)),
+        Span::styled(
+            format!("{:<LABEL_WIDTH$} ", row.label),
+            Style::new().fg(MUTED),
+        ),
+    ];
+    let mut lines = hanging_lines(label, &hang, content, width);
     if let Some(detail) = &row.detail {
         lines.extend(hanging_lines(
             hang.to_vec(),
@@ -1326,4 +1400,408 @@ fn template_value_lines(kept: &[(String, Value)]) -> Vec<Line<'static>> {
         ))
     }));
     lines
+}
+
+/// The columns the focus bar takes beside the active question.
+const GUTTER: u16 = 2;
+
+impl JourneyWizard {
+    /// Draw the rail of completed steps above the active question, with the
+    /// luminous focus bar beside the question. The question keeps the room
+    /// it needs; the rail shows the latest steps that fit.
+    fn render_asking(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        lines: Vec<Line<'static>>,
+        focus: Option<usize>,
+        title: Option<usize>,
+        scene: &Scene,
+    ) {
+        let width = area.width.saturating_sub(GUTTER);
+        let needed = Paragraph::new(lines.clone())
+            .wrap(Wrap { trim: false })
+            .line_count(width);
+        let steps: Vec<&RailStep> = self.rail.iter().flatten().collect();
+        let room = usize::from(area.height).saturating_sub(needed + 1);
+        let floor = if area.height >= 18 { 2 } else { 0 };
+        let rows = steps
+            .len()
+            .min(room.max(floor))
+            .min(usize::from(area.height / 2));
+        let mut question = area;
+        if rows > 0 {
+            let rail = rail_lines(&steps, rows, area.width, scene);
+            let height = u16::try_from(rail.len()).unwrap_or(0);
+            frame.render_widget(Paragraph::new(rail), Rect { height, ..area });
+            question.y += height + 1;
+            question.height = question.height.saturating_sub(height + 1);
+        }
+        let text = Rect {
+            x: question.x + GUTTER,
+            width,
+            ..question
+        };
+        render_question(frame, text, lines, focus, title);
+        if scene.status.is_some() && needed >= 1 {
+            let start_y = text.y + u16::try_from(needed.saturating_sub(1)).unwrap_or(0);
+            if start_y < text.bottom() {
+                self.loading
+                    .set(Some(Rect::new(text.x, start_y, text.width, 1)));
+            }
+        }
+        let bar = Rect {
+            width: 1,
+            height: u16::try_from(needed)
+                .unwrap_or(u16::MAX)
+                .min(question.height),
+            ..question
+        };
+        focus_bar(frame.buffer_mut(), bar, scene);
+    }
+
+    /// The typed answer with its cursor: a bar after the text, or the
+    /// character under it shown in reverse.
+    fn input_line(&self, cursor: Span<'static>) -> Line<'static> {
+        let at = self.cursor_index();
+        let characters: Vec<char> = self.input.chars().collect();
+        let text = |range: &[char]| terminal_text(&range.iter().collect::<String>());
+        if at >= characters.len() {
+            return Line::from(vec![
+                Span::styled(terminal_text(&self.input), Style::new().fg(WHITE)),
+                cursor,
+            ]);
+        }
+        Line::from(vec![
+            Span::styled(text(&characters[..at]), Style::new().fg(WHITE)),
+            Span::styled(
+                text(&characters[at..=at]),
+                Style::new()
+                    .fg(BRIGHT_GREEN)
+                    .add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            ),
+            Span::styled(text(&characters[at + 1..]), Style::new().fg(WHITE)),
+        ])
+    }
+
+    /// The filter prompt over a long menu, or how to open it.
+    fn filter_line(&self, question: &JourneyQuestion) -> Line<'static> {
+        let Some(filter) = &self.filter else {
+            return Line::from(Span::styled("/  filter", Style::new().fg(DIM)));
+        };
+        let matches = (0..question.choices().len())
+            .filter(|&index| self.entry_visible(question, index))
+            .count();
+        Line::from(vec![
+            Span::styled(
+                "/ ",
+                Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(terminal_text(filter), Style::new().fg(WHITE)),
+            Span::styled("▌", Style::new().fg(BRIGHT_GREEN)),
+            Span::styled(
+                format!("  {matches} of {} · Esc clears", question.choices().len()),
+                Style::new().fg(DIM),
+            ),
+        ])
+    }
+}
+
+/// The latest `rows` completed steps as an aligned rail; when they don't
+/// all fit, the first row counts the earlier ones.
+fn rail_lines(steps: &[&RailStep], rows: usize, width: u16, scene: &Scene) -> Vec<Line<'static>> {
+    let label_width = steps
+        .iter()
+        .map(|step| Span::raw(step.label.as_str()).width())
+        .max()
+        .unwrap_or(0)
+        .min(24);
+    let hidden = steps.len().saturating_sub(rows);
+    let mut lines = Vec::new();
+    let shown = if hidden > 0 {
+        lines.push(Line::from(Span::styled(
+            format!("◇ {} earlier steps", hidden + 1),
+            Style::new().fg(DIM),
+        )));
+        &steps[(hidden + 1).min(steps.len())..]
+    } else {
+        steps
+    };
+    let last = shown.len().saturating_sub(1);
+    for (index, step) in shown.iter().enumerate() {
+        let latest = index == last;
+        let (marker, marker_color) = if latest {
+            (
+                "◆",
+                rgb(mix((118, 185, 0), LIME, 0.35 + scene.pose.flash * 0.65)),
+            )
+        } else {
+            ("◇", NVIDIA_GREEN)
+        };
+        let label = truncate_cells(&terminal_text(&step.label), label_width);
+        let pad = label_width.saturating_sub(Span::raw(label.as_str()).width());
+        let used = 2 + label_width + 2;
+        let value = truncate_cells(
+            &terminal_text(&step.value),
+            usize::from(width).saturating_sub(used),
+        );
+        lines.push(Line::from(vec![
+            Span::styled(format!("{marker} "), Style::new().fg(marker_color)),
+            Span::styled(
+                format!("{label}{}  ", " ".repeat(pad)),
+                Style::new().fg(MUTED),
+            ),
+            Span::styled(
+                value,
+                Style::new().fg(if latest { WHITE } else { MUTED_VALUE }),
+            ),
+        ]));
+    }
+    lines
+}
+
+/// Earlier answers on the rail, quieter than the latest.
+const MUTED_VALUE: Color = Color::Rgb(196, 214, 196);
+
+/// `text` resolving from Braille noise into `style` as `scene.decode` runs
+/// from 0 to 1, sweeping left to right with a little scatter.
+fn decode_spans(text: &str, scene: &Scene, style: Style) -> Vec<Span<'static>> {
+    if scene.decode >= 1.0 {
+        return vec![Span::styled(text.to_owned(), style)];
+    }
+    let characters: Vec<char> = text.chars().collect();
+    let length = characters.len().max(1) as f32;
+    let frame = (scene.pose.time * 40.0) as u32;
+    characters
+        .iter()
+        .enumerate()
+        .map(|(index, &character)| {
+            let scatter = hash(index as u32 ^ scene.seed) as f32 / u32::MAX as f32;
+            let threshold = index as f32 / length * 0.65 + scatter * 0.35;
+            let narrow = Span::raw(character.to_string()).width() == 1;
+            if character == ' ' || !narrow || scene.decode >= threshold {
+                Span::styled(character.to_string(), style)
+            } else {
+                let noise = hash(index as u32 ^ scene.seed ^ frame.wrapping_mul(2_654_435_761));
+                let symbol = char::from_u32(0x2800 + (noise & 0xff).max(1)).unwrap_or('⠿');
+                Span::styled(
+                    symbol.to_string(),
+                    Style::new().fg(rgb(ramp(0.35 + scene.decode * 0.6))),
+                )
+            }
+        })
+        .collect()
+}
+
+fn hash(mut value: u32) -> u32 {
+    value ^= value >> 16;
+    value = value.wrapping_mul(0x7feb_352d);
+    value ^= value >> 15;
+    value = value.wrapping_mul(0x846c_a68b);
+    value ^ (value >> 16)
+}
+
+/// The rule under a text answer, lit at the cursor end and fading out.
+fn rule_line(width: u16, scene: &Scene) -> Line<'static> {
+    let width = usize::from(width);
+    let time = scene.shimmer.unwrap_or(0.0);
+    Line::from(
+        (0..width)
+            .map(|column| {
+                let fade = 1.0 - column as f32 / width.max(1) as f32;
+                let pulse = if scene.shimmer.is_some() {
+                    let position = (time * 0.6).rem_euclid(1.0) * width as f32;
+                    let distance = (column as f32 - position) / 6.0;
+                    (-distance * distance).exp()
+                } else {
+                    0.0
+                };
+                let color = mix(ramp(0.35 + fade * 0.4), LIME, pulse * 0.7);
+                Span::styled("─", Style::new().fg(rgb(color)))
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The luminous bar beside the active question: lime at the title, fading
+/// down, with a slow pulse of light running along it.
+fn focus_bar(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
+    let rows = area.height.max(1);
+    for row in 0..area.height {
+        let depth = f32::from(row) / f32::from(rows);
+        let pulse = scene.shimmer.map_or(0.0, |time| {
+            let position = (time * 0.5).rem_euclid(1.0) * (f32::from(rows) + 6.0) - 3.0;
+            let distance = (f32::from(row) - position) / 1.8;
+            (-distance * distance).exp()
+        });
+        let color = mix(
+            ramp(1.0 - depth * 0.7),
+            (240, 255, 200),
+            pulse * 0.5 + scene.pose.flash * 0.3,
+        );
+        if let Some(cell) = buffer.cell_mut((area.x, area.y + row)) {
+            cell.set_char('┃').set_style(Style::new().fg(rgb(color)));
+        }
+    }
+}
+
+/// The celebratory wave: a band of lime light running down `area`.
+fn wave(frame: &mut Frame<'_>, area: Rect, progress: f32) {
+    let front = progress * (f32::from(area.height) + 8.0) - 4.0;
+    let buffer = frame.buffer_mut();
+    for y in area.y..area.y + area.height {
+        let distance = (f32::from(y - area.y) - front) / 2.4;
+        let light = (-distance * distance).exp();
+        if light < 0.04 {
+            continue;
+        }
+        for x in area.x..area.x + area.width {
+            let Some(cell) = buffer.cell_mut((x, y)) else {
+                continue;
+            };
+            if cell.symbol().trim().is_empty() {
+                continue;
+            }
+            let base = match cell.fg {
+                Color::Rgb(r, g, b) => (r, g, b),
+                _ => (238, 245, 238),
+            };
+            cell.set_fg(rgb(mix(base, LIME, light * 0.9)));
+        }
+    }
+}
+
+/// Inline animated loading shimmer shown right where choices will appear while
+/// discovery fetches local images or remote model catalogs.
+pub(super) fn render_loading(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.reset();
+            }
+        }
+    }
+    for (row, line) in loading_lines(scene, usize::from(area.width))
+        .into_iter()
+        .enumerate()
+    {
+        let y = area.y + row as u16;
+        if y >= area.bottom() {
+            break;
+        }
+        buffer.set_line(area.x, y, &line, area.width);
+    }
+}
+
+fn loading_lines(scene: &Scene, _width: usize) -> Vec<Line<'static>> {
+    const SPINNER: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
+    const DOTS: [char; 6] = ['⠁', '⠂', '⠄', '⡀', '⢀', '⠐'];
+    let time = scene.pose.time;
+    let frame = (time * 12.0) as usize;
+    let status = scene.status.unwrap_or("Loading…");
+    let mut spans = vec![
+        Span::styled(
+            format!("  {}  ", SPINNER[frame % SPINNER.len()]),
+            Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(status, Style::new().fg(MUTED)),
+        Span::raw("  "),
+    ];
+    for i in 0..5 {
+        let phase = (time * 8.0 - i as f32 * 0.7).sin() * 0.5 + 0.5;
+        let glyph = DOTS[(frame + i) % DOTS.len()];
+        spans.push(Span::styled(
+            glyph.to_string(),
+            Style::new().fg(rgb(ramp(0.25 + phase * 0.65))),
+        ));
+    }
+    vec![Line::from(spans)]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckState {
+    Checked,
+    Unchecked,
+    Disabled,
+}
+
+fn checkbox_line(
+    label: &str,
+    description: &str,
+    state: CheckState,
+    active: bool,
+    label_col: usize,
+    hotkey: Option<usize>,
+    settle: f32,
+) -> Line<'static> {
+    let bloom = if active {
+        let t = (1.0 - settle).clamp(0.0, 1.0);
+        t * t
+    } else {
+        0.0
+    };
+    let hotkey_color = if active {
+        rgb(mix((82, 121, 84), LIME, bloom * 0.9))
+    } else {
+        DIM
+    };
+    let chevron = if active { "›" } else { " " };
+    let chevron_color = rgb(mix((163, 230, 53), LIME, bloom));
+    let (box_glyph, box_color) = match state {
+        CheckState::Checked => (
+            "■",
+            if active {
+                rgb(mix(LIME, (240, 255, 195), bloom * 0.85))
+            } else {
+                rgb(LIME)
+            },
+        ),
+        CheckState::Unchecked => (
+            "□",
+            if active {
+                rgb(mix((163, 230, 53), LIME, bloom * 0.85))
+            } else {
+                MUTED
+            },
+        ),
+        CheckState::Disabled => ("⊘", DIM),
+    };
+    let clean_label = terminal_text(label);
+    let pad = label_col.saturating_sub(Span::raw(clean_label.as_str()).width()) + 3;
+    let label_style = if active {
+        Style::new()
+            .fg(rgb(mix((238, 245, 238), LIME, bloom * 0.9)))
+            .add_modifier(Modifier::BOLD)
+    } else if state == CheckState::Checked {
+        Style::new()
+            .fg(rgb((212, 255, 130)))
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(MUTED)
+    };
+    let desc_style = if active || state == CheckState::Checked {
+        Style::new().fg(MUTED)
+    } else {
+        Style::new().fg(DIM)
+    };
+    let mut spans = vec![
+        Span::styled(
+            hotkey.map_or_else(|| " ".to_owned(), |digit| digit.to_string()),
+            Style::new().fg(hotkey_color),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            chevron,
+            Style::new().fg(chevron_color).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(box_glyph, Style::new().fg(box_color)),
+        Span::raw("  "),
+        Span::styled(clean_label, label_style),
+    ];
+    if !description.is_empty() {
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.push(Span::styled(terminal_text(description), desc_style));
+    }
+    Line::from(spans)
 }

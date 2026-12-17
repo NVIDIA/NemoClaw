@@ -18,6 +18,8 @@ struct Text {
 struct QuestionText {
     title: Option<String>,
     description: Option<String>,
+    /// The short name of the step on the rail of answers.
+    step: Option<String>,
 }
 
 /// Friendly text for questions and choices from `text.json`, keyed by
@@ -85,6 +87,20 @@ pub(super) fn title(question: &JourneyQuestion) -> String {
         .and_then(|text| text.title.clone())
         .or_else(|| question.title().map(str::to_owned))
         .unwrap_or_else(|| label(question))
+}
+
+/// The step's short name on the rail of answers: map text first, then a
+/// title that already reads as a short label, then a label from the ID.
+pub(super) fn step(question: &JourneyQuestion) -> String {
+    if let Some(step) = question_text(question.id()).and_then(|text| text.step.clone()) {
+        return step;
+    }
+    let title = title(question);
+    if title.chars().count() <= 24 && !title.ends_with('?') {
+        title
+    } else {
+        label(question)
+    }
 }
 
 /// Map text first, then the schema's description.
