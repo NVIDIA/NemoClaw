@@ -287,10 +287,9 @@ ARG GH_VERSION=2.108.0
 ARG TARGETARCH
 ARG SOURCE_DATE_EPOCH=1789516800
 WORKDIR /src/gh
-COPY --from=sources /gh.tar.gz /tmp/gh.tar.gz
-COPY --from=sources /gh-linux-${TARGETARCH}.tar.gz /tmp/gh-linux.tar.gz
+COPY --from=sources /gh.tar.gz /gh-linux-amd64.tar.gz /gh-linux-arm64.tar.gz /tmp/
 RUN --mount=type=cache,target=/go/pkg/mod \
-    tar -xOzf /tmp/gh-linux.tar.gz "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" > /gh \
+    tar -xOzf "/tmp/gh-linux-${TARGETARCH}.tar.gz" "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" > /gh \
     && tar -xzf /tmp/gh.tar.gz --strip-components=1 \
     && go mod vendor \
     && mkdir /out \
