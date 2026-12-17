@@ -26,10 +26,11 @@ pub(crate) struct JourneyWizard {
     pub(super) capabilities: Capabilities,
     /// Private, with `observations`, so every change clears `resolution`.
     state: JourneyState,
-    pub(super) history: Vec<JourneyState>,
+    pub(super) history: Vec<(JourneyState, Option<Vec<Value>>)>,
     pub(super) selected: usize,
     pub(super) selection_changed: bool,
     pub(super) custom_answer: bool,
+    pub(super) checked: Option<Vec<Value>>,
     observations: DiscoveryObservations,
     /// The last resolution of `state` with `observations`. Resolving
     /// validates and parses the whole document, and the view, the next
@@ -71,6 +72,7 @@ impl JourneyWizard {
             selected: 0,
             selection_changed: false,
             custom_answer: false,
+            checked: None,
             observations: DiscoveryObservations::new(),
             resolution: RefCell::new(None),
             resolutions: Cell::new(0),
@@ -187,7 +189,7 @@ impl JourneyWizard {
         {
             // The chosen image is a default the user didn't confirm: going
             // back from the next question asks for it.
-            self.history.push(before);
+            self.history.push((before, None));
             self.automatic_image = self
                 .state
                 .values()
@@ -208,7 +210,7 @@ impl JourneyWizard {
             .state
             .answer_single_runtime_images(&self.capabilities, &self.observations)
         {
-            self.history.push(before);
+            self.history.push((before, None));
             self.automatic_image = Some(AutomaticImage {
                 reference,
                 runtime: true,
@@ -240,8 +242,38 @@ impl JourneyWizard {
         self.started && matches!(self.question(), Ok(None))
     }
 
+    pub(super) fn checked<'a>(&'a self, question: &'a JourneyQuestion) -> &'a [Value] {
+        self.checked
+            .as_deref()
+            .or_else(|| question.suggestion()?.as_array().map(Vec::as_slice))
+            .unwrap_or_default()
+    }
+
+    fn toggle_choice(&mut self) {
+        let Ok(Some(question)) = self.question() else {
+            return;
+        };
+        let Some(choice) = question.choices().get(self.choice_index(&question)) else {
+            return;
+        };
+        if !question.choice_enabled(choice) {
+            self.error = Some("This preset conflicts with a grant supplied by the template. Rename that grant or edit network access manually.".into());
+            return;
+        }
+        let mut checked = self.checked(&question).to_vec();
+        if checked.contains(choice) {
+            checked.retain(|value| value != choice);
+        } else {
+            checked.push(choice.clone());
+        }
+        self.checked = Some(checked);
+        self.error = None;
+    }
+
     pub(super) fn choice_index(&self, question: &JourneyQuestion) -> usize {
-        if self.selection_changed {
+        if self.selection_changed
+            || question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+        {
             return self.selected;
         }
         question
@@ -274,15 +306,23 @@ impl JourneyWizard {
         }
         answered?;
         self.automatic_image = None;
-        self.history.push(previous);
+        self.history.push((previous, self.checked.take()));
         self.returned = false;
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
         self.custom_answer = false;
+        self.checked = None;
         self.input.clear();
         self.error = None;
         Ok(())
+    }
+
+    pub(super) fn can_delegate(&self) -> bool {
+        self.input.is_empty()
+            && !self.selection_changed
+            && !self.custom_answer
+            && self.checked.is_none()
     }
 
     pub(super) fn delegate(&mut self) {
@@ -291,7 +331,7 @@ impl JourneyWizard {
             .delegate_remaining(&self.capabilities, &self.observations)
         {
             Ok(delegated) => {
-                self.history.push(self.state.clone());
+                self.history.push((self.state.clone(), self.checked.take()));
                 self.state = delegated;
                 self.returned = false;
                 self.changed();
@@ -313,7 +353,7 @@ impl JourneyWizard {
 
     pub(super) fn back(&mut self) {
         self.automatic_image = None;
-        if let Some(previous) = self.history.pop() {
+        if let Some((previous, checked)) = self.history.pop() {
             self.state = previous;
             // Answering the image again would skip the question going back
             // just reached, now or when a read lands before the next answer.
@@ -322,6 +362,7 @@ impl JourneyWizard {
             self.selected = 0;
             self.selection_changed = false;
             self.custom_answer = false;
+            self.checked = checked;
             self.input.clear();
             self.error = None;
         } else {
@@ -392,6 +433,9 @@ impl JourneyWizard {
         &self,
         question: &JourneyQuestion,
     ) -> Result<Option<Value>, String> {
+        if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection {
+            return Ok(Some(Value::Array(self.checked(question).to_vec())));
+        }
         if !question.choices().is_empty() {
             if question.allows_custom_answer() && self.custom_answer {
                 return if self.input.trim().is_empty() {
@@ -477,6 +521,13 @@ impl JourneyWizard {
             KeyCode::Char('a') if control => self.input.clear(),
             KeyCode::Tab if self.reviewing() => self.toggle_configuration(),
             KeyCode::Tab => self.edit_suggestion(),
+            KeyCode::Char(' ')
+                if self.question().ok().flatten().is_some_and(|q| {
+                    q.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+                }) =>
+            {
+                self.toggle_choice()
+            }
             KeyCode::Enter => self.advance(),
             KeyCode::Left => self.back(),
             KeyCode::Up => self.previous(),
