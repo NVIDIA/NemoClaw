@@ -452,4 +452,95 @@ describe("complete native OpenClaw WAL persistence", () => {
       }
     },
   );
+
+  it.each([".openclaw", ".openclaw-data"])(
+    "backs up %s after OpenClaw writes exec approvals and memory artifact provenance",
+    (stateDirectory) => {
+      const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-exec-memory-"));
+      try {
+        const nativeRoot = path.join(fixture, "native-home");
+        const databasePath = path.join(nativeRoot, stateDirectory, "state", "openclaw.sqlite");
+        fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+        const database = new DatabaseSync(databasePath);
+        database.exec(`
+          CREATE TABLE exec_approvals_config (
+            config_key TEXT NOT NULL PRIMARY KEY,
+            raw_json TEXT NOT NULL,
+            has_socket_token INTEGER NOT NULL
+          ) STRICT;
+          CREATE TABLE plugin_state_entries (
+            plugin_id TEXT NOT NULL,
+            namespace TEXT NOT NULL,
+            entry_key TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            PRIMARY KEY (plugin_id, namespace, entry_key)
+          ) STRICT;
+        `);
+        const approvals = {
+          version: 1,
+          socket: { path: "/run/exec.sock", token: "private-exec-socket-token" },
+          agents: { main: { allowlist: [{ pattern: "/usr/bin/git" }] } },
+        };
+        database
+          .prepare("INSERT INTO exec_approvals_config VALUES (?, ?, ?)")
+          .run("current", `${JSON.stringify(approvals, null, 2)}\n`, 1);
+        const provenance = {
+          version: 1,
+          fileHash: "a".repeat(64),
+          originClass: "agent",
+          observedAt: 1_700_000_000_000,
+          sessionId: "session-1",
+          sessionKey: "agent:main:main",
+          reservationId: "res-1",
+        };
+        database
+          .prepare("INSERT INTO plugin_state_entries VALUES (?, ?, ?, ?)")
+          .run(
+            "core:memory-artifact-provenance",
+            "workspace-files",
+            "workspace:memory",
+            JSON.stringify(provenance),
+          );
+        database.close();
+        const before = fs.readFileSync(databasePath);
+
+        const backup = sandboxState.backupSandboxState("alpha", {
+          nativeStateSource: { root: "/sandbox", directory: nativeRoot, assertCurrent: vi.fn() },
+        });
+
+        expect(backup.success, backup.error).toBe(true);
+        sandboxState.inspectNativeSandboxState(
+          backup.manifest!.backupPath,
+          (root: string) => {
+            const archived = new DatabaseSync(
+              path.join(root, stateDirectory, "state", "openclaw.sqlite"),
+              { readOnly: true },
+            );
+            try {
+              const approvalsRow = archived
+                .prepare("SELECT raw_json, has_socket_token FROM exec_approvals_config")
+                .get();
+              expect(approvalsRow?.has_socket_token).toBe(0);
+              expect(JSON.parse(String(approvalsRow?.raw_json))).toEqual({
+                version: 1,
+                socket: { path: "/run/exec.sock" },
+                agents: approvals.agents,
+              });
+              const provenanceRow = archived
+                .prepare("SELECT value_json FROM plugin_state_entries")
+                .get();
+              const { sessionKey: _removed, ...expectedProvenance } = provenance;
+              expect(JSON.parse(String(provenanceRow?.value_json))).toEqual(expectedProvenance);
+            } finally {
+              archived.close();
+            }
+          },
+          `${stateDirectory}/state`,
+        );
+        expect(fs.readFileSync(databasePath)).toEqual(before);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
 });
