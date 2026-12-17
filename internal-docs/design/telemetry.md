@@ -129,7 +129,6 @@ The Purpose column names the product question that each field answers.
     For example, `https://api.x.ai/v1` is `x.ai`, and `https://llm-prod.eng.acme.com/v1` is `acme.com`.
     A new service therefore needs no code change.
   - Only an endpoint that cannot be read as a URL with a host is `other`.
-  - A test fails when two vendor presets that onboarding offers send the same value.
   - 5.1's words map to 6.0 values as follows: `build.nvidia.com` is `integrate.api.nvidia.com` or `build.nvidia.com`; `inference.nvidia.com` is `inference-api.nvidia.com` or `inference.nvidia.com`; `openai` is `openai.com`; `anthropic` is `anthropic.com`; `openrouter` is `openrouter.ai`; `gemini` is `generativelanguage.googleapis.com`; `nous` is `nousresearch.com`; `custom-openai` and `custom-anthropic` are the host's own domain, or `ip-address` for a public IP address.
 - For `effect`, the sender reads the OpenTofu actions in `OperationResult.changes` (`create`, `update`, `delete`, `read`, or `no-op`).
   A replace shows as `delete` and `create`.

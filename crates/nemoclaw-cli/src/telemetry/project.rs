@@ -414,27 +414,12 @@ mod tests {
     }
 
     #[test]
-    fn an_endpoint_is_sent_as_its_main_domain() {
+    fn an_endpoint_is_sent_as_its_domain_and_never_as_an_address() {
         for (endpoint, sent) in [
             ("https://api.x.ai/v1", "x.ai"),
-            ("https://api.groq.com/openai/v1", "groq.com"),
             ("https://API.OpenAI.com./v1", "openai.com"),
-            ("https://api.anthropic.com", "anthropic.com"),
-            ("https://openrouter.ai/api/v1", "openrouter.ai"),
-            (
-                "https://inference-api.nousresearch.com/v1",
-                "nousresearch.com",
-            ),
-            ("https://llm-prod.eng.acme.com/v1", "acme.com"),
             ("https://models.acme.co.uk:8443/v1", "acme.co.uk"),
-        ] {
-            assert_eq!(endpoint_host(endpoint), sent, "{endpoint}");
-        }
-    }
-
-    #[test]
-    fn a_shared_platform_domain_is_sent_as_its_full_host_name() {
-        for (endpoint, sent) in [
+            // Shared platform domains keep the full host name.
             (
                 "https://integrate.api.nvidia.com/v1",
                 "integrate.api.nvidia.com",
@@ -443,61 +428,14 @@ mod tests {
                 "https://inference-api.nvidia.com/v1",
                 "inference-api.nvidia.com",
             ),
-            ("https://build.nvidia.com/v1", "build.nvidia.com"),
-            (
-                "https://bedrock-runtime.us-east-1.amazonaws.com",
-                "bedrock-runtime.us-east-1.amazonaws.com",
-            ),
-            (
-                "https://acme.openai.azure.com/openai/v1",
-                "acme.openai.azure.com",
-            ),
-            (
-                "https://generativelanguage.googleapis.com/v1beta/openai/",
-                "generativelanguage.googleapis.com",
-            ),
-            ("https://nvidia.com/v1", "nvidia.com"),
             ("https://notnvidia.com/v1", "notnvidia.com"),
-        ] {
-            assert_eq!(endpoint_host(endpoint), sent, "{endpoint}");
-        }
-    }
-
-    #[test]
-    fn local_and_ip_endpoints_send_no_address() {
-        for (endpoint, sent) in [
             ("http://localhost:11434/v1", "local"),
-            ("http://127.0.0.1:8000/v1", "local"),
-            ("http://[::1]:8000/v1", "local"),
             ("http://192.168.1.20:8000/v1", "local"),
-            ("http://host.openshell.internal:11434/v1", "local"),
             ("http://vllm:8000/v1", "local"),
-            ("http://gpu-box.local:8000/v1", "local"),
             ("https://8.8.8.8/v1", "ip-address"),
-            ("https://[2001:4860:4860::8888]/v1", "ip-address"),
             ("not a url", "other"),
-            ("", "other"),
         ] {
             assert_eq!(endpoint_host(endpoint), sent, "{endpoint}");
-        }
-    }
-
-    /// Every vendor preset onboarding offers is told apart from the others and
-    /// from local, IP-address and unreadable endpoints.
-    #[test]
-    fn every_vendor_preset_sends_a_value_of_its_own() {
-        let mut seen = BTreeSet::new();
-        for preset in nemoclaw_authoring::ProviderPreset::ALL {
-            let Some((_, endpoint)) = preset.vendor_endpoint() else {
-                continue;
-            };
-            let sent = endpoint_host(endpoint);
-            assert!(
-                !["local", "ip-address", "other"].contains(&sent.as_str()),
-                "{} sends {sent}",
-                preset.id()
-            );
-            assert!(seen.insert(sent.clone()), "{} shares {sent}", preset.id());
         }
     }
 

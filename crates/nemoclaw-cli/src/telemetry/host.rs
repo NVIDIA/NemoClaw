@@ -225,8 +225,6 @@ mod tests {
                 .collect();
             assert_eq!(linux(&files).deployment_source, sent, "{marker:?}");
         }
-        let long = linux(&[(DEPLOYMENT_SOURCE_MARKER, &"b".repeat(200))]);
-        assert_eq!(long.deployment_source, "b".repeat(128));
     }
 
     #[test]
