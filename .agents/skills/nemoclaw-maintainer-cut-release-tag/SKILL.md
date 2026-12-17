@@ -19,17 +19,17 @@ If a version, target, or approval is ambiguous, resolve it before writing.
 
 ## Cutting a Candidate
 
-1. Follow [Staging From a Tag](../../../internal-docs/contributing/releases.md#staging-from-a-tag). Check the next unused number for the target patch. Use `-rc.6` for candidate six. Keep the RC version on its bundles.
-2. For a candidate intended to ship, verify the support matrix, pins, and dated changelog entry at the chosen SHA. Preview the notes with the **final** version. Report missing inputs before tagging.
+1. Follow [Staging From a Tag](../../../internal-docs/contributing/releases.md#staging-from-a-tag). Fetch the current refs and run `cargo release-check "$rc" "$commit"`. Use `--early` only for an early QA candidate that can omit the final notes.
+2. Stop if the command fails. Review the rendered support matrix, release notes, and pins for accuracy before tagging.
 3. Push only the signed candidate tag. Follow the push runs for **CI / Bundle**, **Release / Stage**, and **CD / Documentation**, matching both tag and SHA.
 4. Confirm the private prerelease draft, expected downloads, checksums, inventory, and SBOMs. Read the private assessment. A green staging run can still contain a blocking finding.
 5. Report the tag, SHA, draft and run links, scan outcome, and outstanding sign-offs. Keep findings and private image digests out of public messages.
 
 ## Releasing an Approved Candidate
 
-1. Follow [Publishing](../../../internal-docs/contributing/releases.md#publishing). Resolve the approved RC to its commit, even if `v1` has advanced. Verify the highest numbered RC for this patch at that commit is the approved one. Check the private draft, qualification results, required sign-offs, and final notes. If the candidate predates the rescan workflow or needs a source change, stop and qualify a new candidate.
-2. Dispatch the candidate rescan from `v1`. This updates the private assessment. Match the dispatch to the requested RC job and wait for both to pass. Stop on missing, skipped, incomplete, or blocked results. Follow [image assessment](../../../internal-docs/contributing/image-assessment.md#release-gate-and-code-scanning) and never carry a security exception forward to another release.
-3. Recheck the remote refs and push only the signed final tag at the verified SHA. Watch the three push runs. CI builds final-version bundles while staging rechecks the RC. Signing requires a passing scan and preflight. The final draft must pass a fresh assessment before image promotion, attestation, and publication.
+1. Follow [Publishing](../../../internal-docs/contributing/releases.md#publishing). Resolve the approved RC to its commit. Check the private draft, qualification results, and sign-offs. A source change requires a new candidate.
+2. Dispatch the private rescan from `v1` and wait for that exact run. Run `cargo release-check "$rc" "$commit" --final "$run_id"` with its returned ID. Stop on any failure. Follow [image assessment](../../../internal-docs/contributing/image-assessment.md#release-gate-and-code-scanning) for blockers. Never substitute an earlier run or carry forward another release's exception.
+3. Push only the signed final tag at the checked SHA. Follow the three push runs through signing, fresh assessment, promotion, attestation, and publication.
 4. Verify both remote tags resolve to the same commit. Confirm the final release is public, the expected downloads and [attestations](../../../internal-docs/contributing/releases.md#verifying-provenance) are present, and the documentation published. Report the release URL, tags, SHA, and run links.
 
 ## Handling a Failure

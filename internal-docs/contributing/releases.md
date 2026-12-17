@@ -32,19 +32,19 @@ Until `v1-ci` exists as internal, `v1` pushes skip pushing images with a warning
 
 ## Staging From a Tag
 
-Choose a commit on `v1` and the next unused positive RC number for the target patch.
-Set `final` to the target version (for example, `v0.1.2`), `rc` to the full candidate tag (for example, `v0.1.2-rc.2`), and `commit` to the full commit SHA.
+Merge the [support matrix](#support-matrix-and-known-issues), [dated changelog entry](#documentation-release-notes), and pin changes before cutting the RC you intend to ship.
+Set `rc` to the next candidate tag for the patch (for example, `v0.1.2-rc.2`) and `commit` to the full SHA you intend to test.
+Run the read-only check with the [build prerequisites](../../docs/build-deploy/build.md) installed.
 
 ```sh
 git fetch origin v1 --tags
-git merge-base --is-ancestor "$commit" origin/v1
-git ls-remote --tags origin "refs/tags/$final" "refs/tags/$final-rc.*"
+cargo release-check "$rc" "$commit"
 ```
 
-Stop if the ancestry check fails or the patch already has a final tag.
-For the RC you intend to ship, merge the [support matrix](#support-matrix-and-known-issues), [dated changelog entry](#documentation-release-notes), and any pin changes first.
-From a clean checkout of that commit, [preview the final notes](#support-matrix-and-known-issues) under `$final`.
-An earlier test RC can omit the changelog entry. Any later commit, even a documentation fix, needs a new RC and sign-off.
+The command checks the candidate number against NVIDIA/NemoClaw's remote tags, rejects a patch with an existing final tag, and checks that the commit belongs to `v1` and includes the rescan workflow.
+It renders the final notes from that commit, independent of your working tree. Review the output for accuracy.
+For an early QA candidate only, add `--early` to preview RC notes without the final changelog requirement.
+Any later commit, even a documentation fix, needs a new RC and sign-off.
 
 With authorization to cut this RC, push only its signed tag. This starts CI and creates a private draft.
 
@@ -271,18 +271,14 @@ Docker deployments pull private images through `spec.registries`; Kubernetes dep
 ## Publishing
 
 Confirm installer, onboarding, QA, product, and [license review](image-licenses.md#reviewing-a-release) sign-off for the exact RC.
-Set `rc` to the approved `v0.1.N-rc.M` tag and derive the final version and commit from it. Verify the remote tags, including the peeled commit (`^{}`) of each annotated tag.
+Set `rc` to the approved `v0.1.N-rc.M` tag. Derive the final version and commit from the RC, even if `v1` has advanced.
 
 ```sh
 git fetch origin v1 --tags
 final=${rc%-rc.*}
 commit=$(git rev-parse --verify "refs/tags/$rc^{commit}")
-git merge-base --is-ancestor "$commit" origin/v1
-git ls-remote --tags origin "refs/tags/$final" "refs/tags/$final-rc.*"
-git tag --points-at "$commit" --sort=-version:refname --list "$final-rc.*"
 ```
 
-Confirm the remote RC points to `$commit` and the final tag is unused. The workflow selects the highest numbered `$final-rc.N` at this commit. Stop if it differs from the approved RC.
 Check the [final notes](#support-matrix-and-known-issues) from this commit and the [staging site](documentation-build.md#github-actions) before tagging.
 A tag push runs the workflow at the tagged commit. For a candidate that predates these checks, cut and qualify a new RC with the updated workflow.
 
@@ -294,21 +290,23 @@ Run **Release / Stage** on `v1` with the approved RC. This updates the private d
 gh workflow run release.yml -R NVIDIA/NemoClaw --ref v1 -f candidate="$rc"
 ```
 
-Use the run ID from the returned URL. If the CLI omits it, find the dispatch in [Actions](https://github.com/NVIDIA/NemoClaw/actions/workflows/release.yml). Confirm the event, branch, and `Check candidate security / <RC>` job for this request.
-Set `run_id` to that run's ID.
+Set `run_id` to the ID from this dispatch's URL. If the CLI omits it, identify this dispatch in [Actions](https://github.com/NVIDIA/NemoClaw/actions/workflows/release.yml) before continuing. Never substitute an earlier passing run.
 
 ```sh
 gh run watch "$run_id" -R NVIDIA/NemoClaw --exit-status
-gh run view "$run_id" -R NVIDIA/NemoClaw --json event,headBranch,jobs --jq '{event,headBranch,jobs:[.jobs[] | {name,conclusion}]}'
+git fetch origin v1 --tags
+cargo release-check "$rc" "$commit" --final "$run_id"
 ```
 
-Proceed only if that job and the run both passed. A daily scan or a green RC staging run cannot substitute for this check.
+The command verifies that the run is a manual dispatch of `release.yml` on `v1` and that both the run and the named candidate's security job passed.
+It checks the final notes and requires the approved RC to be the highest numbered candidate for that version at that SHA. A daily scan or a green RC staging run cannot substitute for this check.
 For a blocked or incomplete scan, review the [private findings](image-assessment.md#release-gate-and-code-scanning), resolve the cause, and rescan. Changed images need a new RC.
 Keep advisory details private and apply only reviewed, unexpired exceptions within their approved scope.
 
 ### Pushing the Final Tag
 
-Repeat the remote and local tag checks above immediately before pushing. Stop if the final tag exists or the selected candidate changed.
+Push immediately after the final check passes. If you defer publication, repeat the rescan and check with the new run ID.
+The command checks the run you supply. It cannot establish human sign-off or prevent someone with push access from tagging directly.
 With authorization to publish this version, push only the signed final tag at the verified RC commit.
 This starts automatic publication, including a separate [public documentation build](documentation-build.md#github-actions).
 
