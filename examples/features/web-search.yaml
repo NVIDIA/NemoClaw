@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
 
-# Two agents share one inference provider and one Brave search definition.
-# OpenShell holds the search key and allows each agent's harness to reach the
-# search API; the agent's own tools make the requests. Set your own deployment
-# UID, endpoints, and model, and set BRAVE_API_KEY on the host that runs apply.
+# Two agents share one inference provider and Brave's search API. OpenShell
+# holds the search key and sends it only with Brave's web search request from
+# each agent's harness; the agent's own tools make the requests. Set your own
+# deployment UID, endpoints, and model, and set BRAVE_API_KEY on the host that
+# runs apply.
 # docs/agents-inference/agents.md#web-search shows the Tavily variant and how
 # to verify a search.
 
@@ -26,13 +27,17 @@ spec:
       endpoint: http://172.20.0.1:11446/v1
   integrations:
     search:
-      kind: webSearch
-      provider: brave
+      kind: api
+      endpoints: [https://api.search.brave.com]
       credential:
         env: BRAVE_API_KEY
       # Hermes's Brave plugin reads the key from this variable; without it,
       # Hermes doesn't select Brave.
       sandboxEnv: BRAVE_SEARCH_API_KEY
+      authStyle: header
+      headerName: X-Subscription-Token
+      rules:
+        - allow: {method: GET, path: /res/v1/web/search}
   sandboxes:
     researcher:
       image:

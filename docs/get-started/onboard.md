@@ -14,7 +14,7 @@ Onboarding requires a terminal on standard input and standard error.
 It does not load OpenTofu or need a deployment state directory.
 
 If you plan to use a managed Docker or Podman gateway, start the engine so onboarding can check it.
-To deploy a release bundle with local Docker and NVIDIA Endpoints, follow [Deploying Your First OpenClaw Agent](first-deployment.md).
+To deploy OpenClaw or Hermes from a release bundle with local Docker, follow [Deploying Your First Agent](first-deployment.md).
 To build from a checkout, follow [Onboarding From Source](from-source.md) on Apple silicon or WSL2.
 
 1. Choose an unused output path in an existing directory.
@@ -35,7 +35,8 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    nemoclaw onboard single-sandbox-template.yaml --output my-deployment.yaml
    ```
 
-3. Select a harness. The menu offers OpenClaw, Hermes, and any other harness named in your template. A menu entry does not establish qualification.
+3. Select a harness. The menu offers OpenClaw, Hermes, Pi, and any other harness named in your template. A menu entry does not establish qualification.
+   Pi starts with its [terminal UI](../agents-inference/interfaces.md#pis-terminal-ui), and onboarding asks for the model's maximum response tokens and context window, which Pi needs for a model it doesn't ship.
 4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
    **Esc** exits without saving.

@@ -7,7 +7,7 @@
 use super::labels;
 use nemoclaw_authoring::{BUILD_AGENT_IMAGES, CompatibilityStatus, ProviderPreset};
 use nemoclaw_sdk::{
-    config::{Document, InferenceTarget, Integration, NamedSandbox},
+    config::{Document, InferenceTarget, NamedSandbox},
     discovery::{
         CredentialRequest, DiscoveryObservations, DiscoveryQuery, ObservationStatus, plan_queries,
     },
@@ -119,43 +119,17 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
             ));
             shown.push(key);
         }
-        let integrations = sandbox
+        let apis = !sandbox
             .integration_bindings(&document.spec.integrations)
-            .unwrap_or_default();
-        let mut search = false;
-        let mut apis = false;
-        for binding in &integrations {
-            match binding.definition {
-                Integration::WebSearch(definition) => {
-                    search = true;
-                    let reference = &definition.credential.env;
-                    let mut row = credential_row(
-                        "Search",
-                        reference,
-                        facts.observations,
-                        plan_credentials.contains(&reference.as_str()),
-                    );
-                    let provider = labels::field_value(
-                        "/spec/integrations/*/provider",
-                        &serde_json::to_value(definition.provider).unwrap_or_default(),
-                    );
-                    row.value = format!("{provider} · {reference}");
-                    rows.push(row);
-                    shown.push(reference.clone());
-                }
-                Integration::Api(_) => apis = true,
-            }
-        }
+            .unwrap_or_default()
+            .is_empty();
         rows.push(Row::plain("Runs on", runs_on(document)));
         rows.push(image_row(
             sandbox,
             facts.target,
             image_absent(document, sandbox, facts.observations),
         ));
-        rows.push(Row::plain(
-            "Network",
-            network(document, sandbox, search, apis),
-        ));
+        rows.push(Row::plain("Network", network(document, sandbox, apis)));
     }
     for reference in document.credential_names() {
         if !shown.iter().any(|shown| shown == reference) {
@@ -322,12 +296,12 @@ fn image_row(sandbox: NamedSandbox<'_>, target: Option<CompatibilityStatus>, abs
     }
 }
 
-/// What the agent can reach. The isolated preset adds grants for the model,
-/// search, and API endpoints the document declares, and the named grants,
+/// What the agent can reach. The isolated preset adds grants for the model
+/// and API endpoints the document declares, and the named grants,
 /// written inline or selected by `grantRefs`; an explicit policy, written
 /// inline or selected by `policyRef`, states everything itself. On a gateway
 /// with a policy authority, APF replaces the policy NemoClaw would submit.
-fn network(document: &Document, sandbox: NamedSandbox<'_>, search: bool, apis: bool) -> String {
+fn network(document: &Document, sandbox: NamedSandbox<'_>, apis: bool) -> String {
     if document.spec.gateway.policy_authority().is_some() {
         return "Policy that APF authors on the gateway".into();
     }
@@ -338,7 +312,6 @@ fn network(document: &Document, sandbox: NamedSandbox<'_>, search: bool, apis: b
         return "Explicit policy from the configuration file".into();
     }
     let endpoints = std::iter::once("model")
-        .chain(search.then_some("search"))
         .chain(apis.then_some("API"))
         .collect::<Vec<_>>();
     let mut text = format!("Isolated: only the {}", listed(&endpoints, "endpoint"));

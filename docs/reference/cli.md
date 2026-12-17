@@ -21,7 +21,8 @@ Each command takes the following input and has the following result:
 | `nemoclaw plan --destroy` | Retained state, without YAML | Text preview of workload deletion and retention. |
 | `nemoclaw apply FILE` | YAML path or `-` for stdin | Text result. Computes a checked plan and applies it. |
 | `nemoclaw export` | Retained state, without YAML | Observed YAML after configuration and ownership checks. |
-| `nemoclaw compile FILE --output DIR` | YAML path or `-` for stdin | A new OpenTofu project in HCL, written once to `DIR`, which must be new or empty. Reads no state and no target. |
+| `nemoclaw export FILE --format hcl --output DIR` | YAML path or `-` for stdin | A new OpenTofu project in HCL, written once to `DIR`, which must be new or empty. Reads no state and no target. |
+| `nemoclaw export --format hcl --output DIR` | Retained state, without YAML | The deployment's OpenTofu project in HCL, written once to `DIR`, which must be new or empty, with a copy of the deployment's OpenTofu state. |
 | `nemoclaw destroy` | Retained state, without YAML | Text result. Removes owned workloads under the retention rules. |
 | `nemoclaw openshell [--] ARGS` (alias `osh`) | Retained state and any referenced TLS files | Runs the bundle's pinned OpenShell CLI against the saved gateway and workspace. Supports gateways with no authentication, mTLS, or OIDC. |
 
@@ -106,7 +107,7 @@ The [onboarding guide](../get-started/onboard.md) describes how to run it, what 
 
 ### Writing a Configuration Out as HCL
 
-`nemoclaw compile FILE --output DIR` writes the configuration out once as an OpenTofu project that your team owns.
+`nemoclaw export FILE --format hcl --output DIR` writes the configuration out once as an OpenTofu project that your team owns.
 The project is the graph that `apply` would compile, with new ownership generations, rendered in HCL with the providers' schemas and formatted by `tofu fmt`:
 
 | File | Holds |
@@ -127,24 +128,45 @@ It refuses a managed Kubernetes or OpenShift gateway, whose configuration depend
 For a managed Docker gateway on Docker Desktop, add `--docker-desktop`:
 
 ```sh
-nemoclaw compile deployment.yaml --output deployment-tofu --docker-desktop
+nemoclaw export deployment.yaml --format hcl --output deployment-tofu --docker-desktop
 ```
 
 This publishes managed model services without an explicit placement on `127.0.0.1` and gives sandboxes the endpoint `http://host.openshell.internal:PORT/v1`.
 Without the flag, those services publish on their Docker network's bridge address, which Docker Desktop cannot bind on the host.
 The flag requires a managed Docker gateway and leaves explicit service placements unchanged.
-Compilation does not query the engine; select the option for the engine where the project will run, including when compiling on another host.
+Writing the project does not query the engine; select the option for the engine where the project will run, including when writing it on another host.
 Loopback service ports must be free across deployments on that engine.
+
+### Handing a Deployment Over to HCL
+
+`nemoclaw export --format hcl --output DIR` writes an existing deployment out as an OpenTofu project that your team owns.
+It writes the project as `export FILE --format hcl` does, from the deployment's saved configuration and ownership generations, and copies the deployment's OpenTofu state to `DIR/terraform.tfstate` under the same resource addresses, so OpenTofu manages the running resources instead of creating new ones.
+`DIR` must be new or empty.
+
+The command refuses, without writing a project or copying the state, while an apply or a destroy is unfinished, after a destroy, or when the OpenTofu state doesn't hold the resource bindings that the saved configuration declares.
+It refuses the gateways that `export FILE --format hcl` refuses.
+
+The command changes nothing in the state directory, which keeps its copy of the OpenTofu state.
+If it stops partway, `DIR` can hold some of the files, so run it again with a new or empty directory.
+
+The CLI doesn't track the move, so once your team runs OpenTofu in `DIR`, don't run `nemoclaw apply` or `nemoclaw destroy` against the old state directory: both would manage resources that the project also manages, and `destroy` would remove them.
+Delete the state directory once `tofu plan` in `DIR` reports no changes.
 
 ## Credential Resolution
 
 Plan and apply derive credential requirements from the parsed document.
 Apply requires every credential reference.
-Plan requires only the gateway, cluster, and image metadata references, which it reads.
-It takes inference, web search, and API integration credentials from the environment when they are set, and reports a missing one as deferred work.
-Each command uses a matching nonempty environment variable first and prompts only for unresolved required references.
+Plan requires only the gateway, cluster, and image metadata references.
+It reports missing inference, web search, and API integration credentials as deferred work.
+
+For a reference to `NAME`, the CLI uses the nonempty environment variable `NAME` first.
+If `NAME` is unset or empty, the CLI reads the file whose path `NAME_FILE` holds, such as a mounted Kubernetes Secret.
+The file must contain UTF-8 text, be at most 64 KiB, and have a nonempty value after the CLI removes trailing carriage returns and line feeds.
+An unreadable or invalid file leaves the reference unresolved.
+
+The CLI prompts only for unresolved required references.
 Terminal prompts hide entered values.
-When configuration is read from stdin, the required references must already be satisfied by nonempty environment variables because stdin is occupied by the document stream.
+When configuration comes from stdin, all required references must resolve without prompting.
 The CLI retains collected values only in memory for the current operation and supplies them through the SDK secrets boundary.
 Use `--non-interactive` with plan or apply to fail with the unresolved reference names instead of prompting.
 Credential values are not written to desired state, output, diagnostics, or deployment state by this fulfillment step.
@@ -164,7 +186,7 @@ Each option applies to the commands in its scope:
 | `--express` | `onboard` | Start [Express](../get-started/onboard.md#using-express-on-dgx-spark-and-dgx-station) without the offer, or fail with the reason this machine doesn't qualify. Cannot be combined with a template or `--no-express`. |
 | `--no-express` | `onboard` | Don't read this machine for Express or offer it. Cannot be combined with a template. |
 | `--output FORMAT`, `-o FORMAT` | `plan`, `apply`, `destroy` | Select `text` (default) or `json`, including destroy previews. |
-| `--non-interactive` | `plan`, `apply` | Resolve credential references from nonempty environment variables and fail instead of prompting when a required reference remains unresolved. |
+| `--non-interactive` | `plan`, `apply` | Resolve credentials from `NAME` or the file that `NAME_FILE` names. Fail instead of prompting for unresolved required references. |
 | `--destroy` | `plan` | Preview destroy. Cannot be combined with a YAML input. |
 | `--help`, `-h` | CLI and subcommands | Display help. |
 | `--version`, `-V` | CLI | Display the CLI version. |
@@ -217,6 +239,8 @@ For each enabled agent interface, apply text also prints the commands that forwa
 It never prints a token.
 Destroy distinguishes removed resources from retained storage.
 The retained list describes tracked resources, not every surviving host file or external service.
+For a managed Docker or Podman gateway, `gateway storage` lists the configured engine and subnet and the expected volume, network, and initializer container names.
+The network reserves the subnet only while it exists.
 Refer to [agent runtimes during apply](../build-deploy/usage.md#agent-runtimes-during-apply) and [retention](../build-deploy/state.md#deletion-and-retention).
 
 Progress goes to stderr independently of the result format.
@@ -265,6 +289,7 @@ The CLI preserves the [SDK result fields](../../crates/nemoclaw-sdk/src/deployme
 | `unverified` | Advisories about checks such as apply-time service readiness or an unavailable catalog. Does not change `complete`. Omitted when empty. |
 | `discovery` | Plan query targets, typed observations, credential-reference availability, and resource inventory. Refer to the [SDK report contract](sdk.md#reading-plan-discovery-and-resource-inventory). Omitted when empty. |
 | `retained` | Retained resource addresses reported by the operation, not an inventory of every surviving file or external service. Omitted when empty. |
+| `expectedRetainedObjects` | For managed Docker or Podman gateway storage, maps the `retained` address to the configured `engine` and `subnet` and the expected names in `volumes`, `networks`, and `containers`. Values come from saved configuration and can persist after manual cleanup. [Check the engine](../build-deploy/usage.md#removing-retained-resources) to confirm what remains. Omitted when empty. |
 | `interfaces` | After apply, each enabled agent interface: `sandbox`, `interface`, its loopback `port` for an HTTP interface, the `tokenPath` in the sandbox for an interface with a token, `signIn` (`token_in_url_fragment`, `bearer_token`, `none`, or `adapter_documented`), and, for an interface with a terminal UI, the `terminal` command to run in the sandbox with `TOKEN` in place of the token. Never contains a token. Omitted when empty. Refer to [agent interfaces](../agents-inference/interfaces.md#reaching-an-agent-interface). |
 
 Handled operation errors use the selected format: text on stderr, or one JSON result on stdout with `outcome: failed` or `outcome: interrupted`.

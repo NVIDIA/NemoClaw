@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Update the Bun archive, license and locked relink inputs in versions.json with BUN_IMAGE.
 ARG BUN_IMAGE=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+ARG GO_IMAGE=golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
 ARG NODE_IMAGE=node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 ARG PYTHON_IMAGE=python:3.14.11-slim-trixie@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0
 ARG RUST_IMAGE=rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67
@@ -42,6 +43,8 @@ USER root
 # to read /sandbox: OpenShell copies it to a private workspace volume.
 # Node.js, which the JavaScript harnesses copy in, links libstdc++ and libatomic.
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 iproute2 nftables ca-certificates \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        login.defs=1:4.17.5-0+deb13u1 passwd=1:4.17.5-0+deb13u1 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 node && useradd --uid 10001 --gid node --create-home node \
     && python3 -m venv --without-pip /opt/fabric \
@@ -280,9 +283,29 @@ FROM generic AS mini-swe-agent
 COPY --from=sources --chmod=u=rwX,go=rX /tokenizers-source.tar.gz /opt/nemoclaw/source/tokenizers/
 COPY --from=sources --chmod=0644 /colored-source.crate /option-ext-source.crate /opt/nemoclaw/source/hf-xet/
 
+# Retain upstream GitHub CLI source and dependency notices beside its release binary.
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS gh-release
+ARG GH_VERSION=2.108.0
+ARG TARGETARCH
+ARG SOURCE_DATE_EPOCH=1789516800
+WORKDIR /src/gh
+COPY --from=sources /gh.tar.gz /gh-linux-amd64.tar.gz /gh-linux-arm64.tar.gz /tmp/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    tar -xOzf "/tmp/gh-linux-${TARGETARCH}.tar.gz" "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" > /gh \
+    && tar -xzf /tmp/gh.tar.gz --strip-components=1 \
+    && go mod vendor \
+    && mkdir /out \
+    && cp /usr/local/go/LICENSE /out/go-LICENSE \
+    && tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+        -I 'gzip -n' -cf /out/gh-source.tar.gz .
+
 FROM runtime-base AS interactive
 COPY --from=node /node/ /
-RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep && rm -rf /var/lib/apt/lists/*
+COPY --from=gh-release --chmod=0755 /gh /usr/bin/gh
+COPY --from=gh-release --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/gh/
+# Pi uses rg and fdfind for search and can't download them in an isolated sandbox.
+RUN apt-get update && apt-get install -y --no-install-recommends curl fd-find git ripgrep \
+    && rm -rf /var/lib/apt/lists/*
 
 FROM base AS openclaw-sources
 ARG SOURCE_DATE_EPOCH=1789516800
@@ -407,9 +430,8 @@ RUN mkdir -p /opt/pi/adapters/typescript \
     # adapter package, which packing drops; keep it beside the packed adapter.
     && cp -a /opt/fabric-source/adapters/typescript/pi/node_modules /opt/pi/adapters/typescript/pi/
 
-FROM runtime-base AS pi
+FROM interactive AS pi
 COPY --from=sources --chmod=u=rwX,go=rX /pi-LICENSE /opt/nemoclaw/source/pi/
-COPY --from=node /node/ /
 COPY --from=pi-build /opt/pi /opt/fabric-source
 # Fabric discovery skips symlinked directories, so link only the descriptor.
 # Its runner script resolves beside the real file under /opt/fabric-source.
@@ -441,7 +463,7 @@ RUN mkdir -p /opt/opencode/adapters/typescript \
         && rm /opt/opencode/$package/*.tgz || exit 1; \
     done
 
-# Fabric's OpenCode adapter runs on Bun, so this image carries Bun instead of Node.js.
+# Fabric's OpenCode adapter runs on Bun alongside the interactive stage's Node.js.
 # Bun's WebKit fork disables GitHub source archives. Assemble the JSC build tree
 # from the Git commit pinned by the verified Bun sources, including its CMake tests.
 FROM ${PYTHON_IMAGE} AS bun-relink-sources
@@ -500,7 +522,7 @@ RUN set -eu; \
         -I 'gzip -n' -cf /out/webkit.tar.gz .; \
     printf '%s\n' "$revision" > /out/WEBKIT_REVISION
 
-FROM runtime-base AS opencode
+FROM interactive AS opencode
 COPY --from=bun-relink-sources --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/bun/
 COPY image/fabric/BUN-SOURCES.md /opt/nemoclaw/source/bun/README.md
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
