@@ -42,6 +42,7 @@ impl JourneyState {
             && !question.choices.is_empty()
             && !question.choices.contains(value)
             && !question.allows_custom_answer()
+            && question.kind != JourneyQuestionKind::MultipleSelection
         {
             return Err(diagnostic(
                 "journey",
@@ -90,6 +91,10 @@ impl JourneyState {
         let mut candidate = self.clone();
         let omitted = value.is_none();
         match &question.target {
+            QuestionTarget::NetworkPresets => {
+                candidate
+                    .put_network_presets(value.clone().unwrap_or_else(|| serde_json::json!([])))?;
+            }
             QuestionTarget::DeploymentName => {
                 candidate.authored.put_name(value.expect("required"))?;
                 if PartialDocument::from_value(candidate.authored.values.clone())
@@ -277,6 +282,9 @@ impl JourneyState {
         }
         previous.decisions.omitted.remove(id);
         let suggestion = match &target {
+            QuestionTarget::NetworkPresets => {
+                Some(serde_json::json!(self.decisions.network_presets))
+            }
             QuestionTarget::DeploymentName => {
                 let value = previous.authored.values.pointer(NAME).cloned();
                 previous

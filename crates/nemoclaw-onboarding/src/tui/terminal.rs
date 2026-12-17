@@ -133,7 +133,7 @@ pub(crate) async fn run(
             return Err(Error::Cancelled.into());
         }
         if key.code == KeyCode::Char('d') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            if wizard.input.is_empty() && !wizard.selection_changed && !wizard.custom_answer {
+            if wizard.can_delegate() {
                 let document = wizard
                     .state()
                     .resolve(&wizard.capabilities)
