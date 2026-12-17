@@ -194,8 +194,11 @@ See the [full OpenClaw example](../../examples/platforms/docker/vllm/remote/amd6
 
 ## OpenClaw Tracing
 
-The pinned OpenClaw adapter supports neither Relay telemetry nor native OpenTelemetry.
-Review [trace data exposure](../security/security.md) before enabling collection for another harness.
+The OpenClaw adapter supports NeMo Relay telemetry for SDK, native API, browser, terminal, and messaging turns.
+Provide an installed `nemo-relay-openclaw` 0.11.x package in a volume visible to the sandbox.
+Enable `harness.telemetry.providers.relay` and set `harness.settings.relay_plugin_path` to the installed package directory.
+Follow the [Fabric OpenClaw tracing guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/openclaw/openclaw.mdx#nemo-relay-telemetry) for Relay configuration and status checks.
+Review [trace data exposure](../security/security.md) before enabling collection.
 
 ## Hermes Relay Tracing
 
@@ -206,6 +209,14 @@ On the harness, enable `telemetry.providers.relay` and add Switchyard under `rel
 NemoClaw passes both sections to Fabric without interpreting them, and Relay owns validation and activation.
 Set `manifest` to `/opt/nemo-relay/plugins/switchyard/relay-plugin.toml` and provide either `config.switchyard_config` or `config.switchyard_config_path`.
 Don't infer native API availability from a tracing setting.
+
+## Native Messaging Channels
+
+Fabric 0.8.0 adds native messaging for managed Hermes and OpenClaw agents.
+Configure Hermes platforms under `harness.settings.platforms` and OpenClaw channels under `harness.settings.channel_config`.
+The adapter owns channel startup, credentials, and sender allowlists.
+Configure the sandbox's network policy to allow the selected service separately.
+Follow the pinned [Hermes messaging guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/hermes/hermes-messaging.mdx) or [OpenClaw messaging guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/openclaw/openclaw-messaging.mdx) for the settings each adapter requires.
 
 ## Defining and Attaching Integrations
 
@@ -610,9 +621,17 @@ Follow [credential retirement](../security/security.md#credentials-and-authentic
 
 These rules admit only the search requests the harness's executables make: Brave's `GET /res/v1/web/search`, or Tavily's `POST /search` and `POST /extract`.
 The grant follows the executable, not the tool: any process that runs one of the harness's executables, such as a script run with the Hermes image's Python, can send an admitted request with the key.
-Hermes's `web_extract` tool does not reach Tavily from a sandbox.
-The sandbox's DNS answers with addresses in `198.18.0.0/15`, and Hermes refuses a URL that resolves there as a private address before it calls Tavily.
-Hermes's `security.fake_ip_ranges` setting exempts such a range, but the Fabric Hermes adapter does not accept it, so Tavily search works through Hermes and extraction does not.
+To use Hermes's `web_extract` tool with Tavily, add OpenShell's proxy DNS range to the Hermes adapter settings:
+
+```yaml
+harness:
+  kind: nvidia.fabric.hermes
+  settings:
+    security:
+      fake_ip_ranges: ["198.18.0.0/15"]
+```
+
+Hermes recognizes those placeholder addresses as belonging to OpenShell. OpenShell still enforces destination policy, and Hermes still blocks protected addresses such as loopback and cloud metadata.
 Unused definitions create no resources or credentials.
 
 OpenShell supplies the credential and the network grant.
