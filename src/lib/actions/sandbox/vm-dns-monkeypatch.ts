@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
+import { accessVmFile } from "../../adapters/fs/vm-file-access";
 import os from "node:os";
 import path from "node:path";
 
@@ -57,15 +58,6 @@ function dockerDriverGatewayStateDir(
 export function parseSandboxIdFromGetOutput(output: string): string | null {
   const match = stripAnsi(output).match(/^\s*(?:Id|ID):\s*([A-Za-z0-9._-]+)\s*$/m);
   return match?.[1] ?? null;
-}
-
-function readTextFileIfPresent(filePath: string): string | null {
-  try {
-    return fs.readFileSync(filePath, "utf-8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
 }
 
 function errorMessage(error: unknown): string {
@@ -228,7 +220,10 @@ function buildGvproxyDnsBlock(indent: string): string {
 
 function buildGuestInitPatch(
   initPath: string,
-): { ok: true; changed: boolean; content?: string } | { ok: false; reason: string } {
+  accessFile: typeof accessVmFile,
+):
+  | { ok: true; changed: boolean; content?: string; original?: string }
+  | { ok: false; reason: string } {
   if (path.basename(initPath) !== INIT_SCRIPT_RELATIVE_PATH.at(-1)) {
     return {
       ok: false,
@@ -236,7 +231,7 @@ function buildGuestInitPatch(
     };
   }
 
-  const original = readTextFileIfPresent(initPath);
+  const original = accessFile(initPath);
   if (original === null) {
     return {
       ok: false,
@@ -269,7 +264,7 @@ function buildGuestInitPatch(
       reason: "OpenShell VM init script patch did not produce the gvproxy resolver line",
     };
   }
-  return { ok: true, changed: true, content: patched };
+  return { ok: true, changed: true, content: patched, original };
 }
 
 export function applyOpenShellVmDnsMonkeypatch(
@@ -277,6 +272,7 @@ export function applyOpenShellVmDnsMonkeypatch(
   entry: Pick<SandboxEntry, "gatewayPort" | "openshellDriver"> | null | undefined,
   deps: {
     capture?: CaptureFn;
+    accessFile?: typeof accessVmFile;
     env?: NodeJS.ProcessEnv;
     homeDir?: string;
     platform?: NodeJS.Platform;
@@ -292,6 +288,7 @@ export function applyOpenShellVmDnsMonkeypatch(
   }
 
   const capture = deps.capture ?? captureOpenshell;
+  const accessFile = deps.accessFile ?? accessVmFile;
   const get = capture(["sandbox", "get", sandboxName], {
     ignoreError: true,
     timeout: 10_000,
@@ -362,24 +359,28 @@ export function applyOpenShellVmDnsMonkeypatch(
     const resolvConf = resolveTargetInsideRootfs(rootfsReal, RESOLV_CONF_RELATIVE_PATH);
     if (!resolvConf.ok) return fail(resolvConf.reason, rootfsReal);
 
-    const initPatch = buildGuestInitPatch(initScript.path);
+    const initPatch = buildGuestInitPatch(initScript.path, accessFile);
     if (!initPatch.ok) return fail(initPatch.reason, rootfsReal);
 
-    const currentResolver = readTextFileIfPresent(resolvConf.path) ?? "";
+    const resolverBefore = accessFile(resolvConf.path);
+    const currentResolver = resolverBefore ?? "";
     const desiredResolver = normalizeResolver(currentResolver);
     if (currentResolver !== desiredResolver) {
       revalidateSandboxIdentity(`write VM resolver for sandbox '${sandboxName}'`);
-      fs.writeFileSync(resolvConf.path, desiredResolver);
+      accessFile(resolvConf.path, { before: resolverBefore, after: desiredResolver });
       changed = true;
     }
 
     if (initPatch.changed && initPatch.content !== undefined) {
       revalidateSandboxIdentity(`write VM init script for sandbox '${sandboxName}'`);
-      fs.writeFileSync(initScript.path, initPatch.content);
+      accessFile(initScript.path, {
+        before: initPatch.original ?? null,
+        after: initPatch.content,
+      });
       changed = true;
     }
 
-    const verifiedInit = readTextFileIfPresent(initScript.path) ?? "";
+    const verifiedInit = accessFile(initScript.path) ?? "";
     if (!verifiedInit.includes(GVPROXY_RESOLVER_LINE)) {
       return fail(
         "OpenShell VM init script patch verification failed: gvproxy resolver line missing",

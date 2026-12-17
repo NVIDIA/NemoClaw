@@ -205,7 +205,7 @@ export function parseNativeRuntimeQualificationRow(
     source.repository !== "NVIDIA/NemoClaw" ||
     source.producerWorkflow !== ".github/workflows/e2e.yaml" ||
     source.candidateRepository !== "NVIDIA/NemoClaw" ||
-    source.baseRef !== "main" ||
+    (source.baseRef !== "main" && source.baseRef !== "v0") ||
     !Number.isSafeInteger(source.pullRequestNumber) ||
     Number(source.pullRequestNumber) < 1 ||
     typeof source.candidateSha !== "string" ||

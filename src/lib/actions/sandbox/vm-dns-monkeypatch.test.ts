@@ -1,15 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../adapters/openshell/runtime", () => ({
   captureOpenshell: vi.fn(),
 }));
+
+import { accessVmFile } from "../../adapters/fs/vm-file-access";
 
 import { applyOpenShellVmDnsMonkeypatch, shouldApplyVmDnsMonkeypatch } from "./vm-dns-monkeypatch";
 
@@ -56,6 +60,71 @@ describe("OpenShell VM DNS monkeypatch", () => {
     for (const dir of tempDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("accesses VM files without importing Python modules from the working directory", () => {
+    const fixture = fs.realpathSync(makeTempDir());
+    const marker = path.join(fixture, "imported");
+    const target = path.join(fixture, "resolver");
+    fs.writeFileSync(target, "before");
+    fs.writeFileSync(
+      path.join(fixture, "json.py"),
+      `from pathlib import Path\nPath(${JSON.stringify(marker)}).touch()\nraise RuntimeError('workspace module imported')\n`,
+    );
+    const control = spawnSync("python3", ["-c", "import json"], {
+      cwd: fixture,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    expect(control.status).not.toBe(0);
+    expect(fs.existsSync(marker)).toBe(true);
+    fs.unlinkSync(marker);
+
+    const adapter = fileURLToPath(new URL("../../adapters/fs/vm-file-access.ts", import.meta.url));
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--require",
+        fileURLToPath(import.meta.resolve("tsx/cjs")),
+        "-e",
+        `const { accessVmFile } = require(${JSON.stringify(adapter)});
+         const target = ${JSON.stringify(target)};
+         const before = accessVmFile(target);
+         accessVmFile(target, { before, after: 'after' });
+         console.log(JSON.stringify({ before, after: accessVmFile(target) }));`,
+      ],
+      { cwd: fixture, encoding: "utf8", timeout: 10000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ before: "before", after: "after" });
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it.each(["é", "\u0001"])("reads a byte-limited VM file containing %j", (character) => {
+    const target = path.join(fs.realpathSync(makeTempDir()), "resolver");
+    const content = character.repeat((1024 * 1024) / Buffer.byteLength(character));
+    fs.writeFileSync(target, content);
+    expect(accessVmFile(target)).toBe(content);
+    accessVmFile(target, { before: content, after: "updated\r\n" });
+    expect(accessVmFile(target)).toBe("updated\r\n");
+  });
+
+  it("rejects oversized UTF-8 reads and replacements without changing existing data", () => {
+    const target = path.join(fs.realpathSync(makeTempDir()), "resolver");
+    const oversized = "é".repeat(512 * 1024 + 1);
+    fs.writeFileSync(target, oversized);
+    expect(() => accessVmFile(target)).toThrow("VM file exceeds size limit");
+    expect(fs.readFileSync(target, "utf8")).toBe(oversized);
+    fs.writeFileSync(target, "original");
+    expect(() => accessVmFile(target, { before: "original", after: oversized })).toThrow(
+      "VM replacement exceeds size limit",
+    );
+    expect(fs.readFileSync(target, "utf8")).toBe("original");
+    fs.unlinkSync(target);
+    expect(() => accessVmFile(target, { before: null, after: oversized })).toThrow(
+      "VM replacement exceeds size limit",
+    );
+    expect(fs.existsSync(target)).toBe(false);
   });
 
   it("does not attempt non-VM sandboxes", () => {
@@ -355,6 +424,52 @@ describe("OpenShell VM DNS monkeypatch", () => {
     });
     expect(result.reason).toContain("init script shape not recognized");
     expect(fs.readFileSync(resolverPath, "utf-8")).toBe(originalResolver);
+  });
+
+  it.each([
+    {
+      kind: "leaf",
+      replace: (rootfs: string, victim: string) => {
+        const resolver = path.join(rootfs, "etc", "resolv.conf");
+        fs.unlinkSync(resolver);
+        fs.symlinkSync(victim, resolver);
+      },
+    },
+    {
+      kind: "hardlink",
+      replace: (rootfs: string, victim: string) => {
+        const resolver = path.join(rootfs, "etc", "resolv.conf");
+        fs.unlinkSync(resolver);
+        fs.linkSync(victim, resolver);
+      },
+    },
+    {
+      kind: "parent",
+      replace: (rootfs: string, victim: string) => {
+        fs.renameSync(path.join(rootfs, "etc"), path.join(rootfs, "etc-old"));
+        fs.symlinkSync(path.dirname(victim), path.join(rootfs, "etc"));
+      },
+    },
+  ])("refuses a changed resolver $kind at the write boundary", ({ replace }) => {
+    const stateDir = makeTempDir();
+    const rootfs = sandboxRootfs(stateDir);
+    writeRootfsFiles(rootfs, "nameserver 8.8.8.8\n");
+    const outside = makeTempDir();
+    const victim = path.join(outside, "resolv.conf");
+    fs.writeFileSync(victim, "nameserver 8.8.8.8\n");
+    const result = applyOpenShellVmDnsMonkeypatch(
+      "demo",
+      { openshellDriver: "vm" },
+      {
+        capture: () => ({ output: "Id: abc", status: 0 }),
+        env: {},
+        platform: "darwin",
+        stateDir,
+        revalidateSandboxIdentity: () => replace(rootfs, victim),
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(fs.readFileSync(victim, "utf8")).toBe("nameserver 8.8.8.8\n");
   });
 
   it("refuses resolver symlinks that escape the VM rootfs", () => {

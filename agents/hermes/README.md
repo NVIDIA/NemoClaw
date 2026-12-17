@@ -31,6 +31,9 @@ The existing Hermes inference-switch E2E owns full rebuild and credential-preser
 
 ## Switchyard preflight
 
+Generated capability routes give the judge up to 8,192 output tokens, including private reasoning
+before the JSON verdict. The same limit applies to reused and dedicated judges.
+
 Managed routing retains an expected configuration fingerprint in the startup environment.
 The three protected routing files must match it before each gateway launch, including recovery.
 Publication validates the proposed deployment with the installed Hermes/Relay/Switchyard loader

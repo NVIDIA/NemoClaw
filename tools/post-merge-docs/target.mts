@@ -7,12 +7,12 @@ import {
   safeDocumentationPath,
 } from "./contract.mts";
 
-// One documentation branch served by the post-merge writer. `main` is the v0 writer; `v1` is the
+// One documentation branch served by the post-merge writer. `v0` is the v0 writer; `v1` is the
 // separate writer for the unrelated v1 branch. Each target has its own managed PR branch, base, and
 // release rule, so neither writer can select or update the other's draft.
 export type DocsTarget = {
   allowedPath: (file: string) => boolean;
-  branch: "main" | "v1";
+  branch: "v0" | "v1";
   commitMessage: string;
   headPattern: RegExp;
   headPrefix: string;
@@ -55,10 +55,10 @@ export function v1AllowedDocumentationPath(file: string): boolean {
 }
 
 export const TARGETS: Readonly<Record<DocsTarget["branch"], DocsTarget>> = {
-  main: {
+  v0: {
     allowedPath: allowedDocumentationPath,
-    branch: "main",
-    commitMessage: "docs: catch up after main",
+    branch: "v0",
+    commitMessage: "docs: catch up after v0",
     headPattern: /^automation\/post-merge-docs-[0-9a-f]{12}$/u,
     headPrefix: "automation/post-merge-docs-",
     headShaVariable: "GITHUB_SHA",
@@ -105,8 +105,7 @@ export const TARGETS: Readonly<Record<DocsTarget["branch"], DocsTarget>> = {
 };
 
 export function docsTarget(env: NodeJS.ProcessEnv): DocsTarget {
-  const name = env.POST_MERGE_DOCS_TARGET || "main";
-  if (name !== "main" && name !== "v1")
-    throw new Error("POST_MERGE_DOCS_TARGET must be main or v1");
+  const name = env.POST_MERGE_DOCS_TARGET || "v0";
+  if (name !== "v0" && name !== "v1") throw new Error("POST_MERGE_DOCS_TARGET must be v0 or v1");
   return TARGETS[name];
 }

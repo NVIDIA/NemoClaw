@@ -69,6 +69,7 @@ describe("config export parses on current v1 (#14580)", () => {
       const exported = await exportSnapshots([source()]);
       expect(exported.outcome.ok).toBe(true);
       const { document } = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
+      expect(document.spec.gateway.target.docker.port).toBe(8080);
       const sandboxes = Object.values(document.spec.sandboxes) as Array<{
         harness: { kind: string };
         image: { ref: string };
@@ -79,7 +80,7 @@ describe("config export parses on current v1 (#14580)", () => {
       const declared = consumer.exampleHarnessKinds(example);
       expect(declared).toHaveLength(1);
       expect(sandboxes[0]!.harness.kind).toBe(declared[0]);
-      // No V0 agent image ships Fabric and v1 publishes none, so every export carries the placeholder.
+      // This fixture supplies no release pins, so the export carries the placeholder.
       expect(sandboxes[0]!.image.ref).toBe(V1_IMAGE_REF_PLACEHOLDER);
     },
   );

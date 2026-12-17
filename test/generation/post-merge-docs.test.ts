@@ -10,6 +10,7 @@ import { parse } from "yaml";
 
 import { nextPatchReleaseTag } from "../../tools/post-merge-docs/contract.mts";
 import { configurePostMergeDocs, executePostMergeDocs } from "../../tools/post-merge-docs/run.mts";
+import { docsTarget } from "../../tools/post-merge-docs/target.mts";
 import type { OpenShellTools } from "../../tools/openshell-agent/runtime.mts";
 import {
   FakeGitHub,
@@ -97,6 +98,19 @@ describe("post-merge documentation selection", () => {
   });
 });
 
+describe("post-merge documentation target", () => {
+  it("documents the v0 branch unless the v1 writer is selected", () => {
+    expect(docsTarget({}).branch).toBe("v0");
+    expect(docsTarget({ POST_MERGE_DOCS_TARGET: "v0" }).branch).toBe("v0");
+    expect(docsTarget({ POST_MERGE_DOCS_TARGET: "v1" }).branch).toBe("v1");
+  });
+  it("rejects the retired main target", () => {
+    expect(() => docsTarget({ POST_MERGE_DOCS_TARGET: "main" })).toThrow(
+      "POST_MERGE_DOCS_TARGET must be v0 or v1",
+    );
+  });
+});
+
 describe("post-merge documentation publisher", () => {
   it("increments a canonical release tag", () => {
     expect(nextPatchReleaseTag("v1.2.3")).toBe("v1.2.4");
@@ -108,7 +122,7 @@ describe("post-merge documentation publisher", () => {
     const value = fixture();
     const api = new FakeGitHub(value);
     await expect(publish(value, api)).resolves.toBeUndefined();
-    expect(api.commitBodies[0]?.message).toEqual(expect.stringContaining(signOff));
+    expect(api.commitBodies[0]?.message).toBe(`docs: catch up after v0\n\n${signOff}`);
     expect(api.commitBodies[0]).toMatchObject({
       parents: [value.mainSha],
       tree: value.finalTree,
@@ -116,10 +130,10 @@ describe("post-merge documentation publisher", () => {
     expect(api.branchRef?.object.sha).toBe(api.commitSha);
     expect(api.openPulls[0]?.title).toBe(managedTitle);
     expect(api.openPulls[0]?.body).toContain(
-      "through the reviewed `main` commit recorded as a parent of the latest workflow-created commit",
+      "through the reviewed `v0` commit recorded as a parent of the latest workflow-created commit",
     );
     expect(api.openPulls[0]?.body).toContain(
-      "https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#post-merge-documentation-catch-up",
+      "https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#post-merge-documentation-catch-up",
     );
     expect(api.openPulls[0]?.body).not.toContain("## Release cutoff");
     expectDraftNotice(api);
@@ -137,7 +151,7 @@ describe("post-merge documentation publisher", () => {
       throw new Error("pull creation failed");
     };
     await expect(publish(value, api)).rejects.toThrow(
-      `managed documentation branch ${api.branch} at ${api.commitSha} remains without a draft PR; PR creation failed: pull creation failed; follow https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#recover-an-orphaned-managed-branch`,
+      `managed documentation branch ${api.branch} at ${api.commitSha} remains without a draft PR; PR creation failed: pull creation failed; follow https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#recover-an-orphaned-managed-branch`,
     );
     expect(api.branchRef?.object.sha).toBe(api.commitSha);
     expect(api.openPulls).toEqual([]);
@@ -165,7 +179,7 @@ describe("post-merge documentation publisher", () => {
       `managed documentation branch ${api.branch} at ${api.commitSha} remains without a draft PR`,
     );
     expect(console.error).toHaveBeenCalledWith(
-      `managed documentation branch ${api.branch} at ${api.commitSha} was created; if publication stops before draft PR creation, follow https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#recover-an-orphaned-managed-branch`,
+      `managed documentation branch ${api.branch} at ${api.commitSha} was created; if publication stops before draft PR creation, follow https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#recover-an-orphaned-managed-branch`,
     );
     expect(api.branchRef?.object.sha).toBe(api.commitSha);
     expect(api.openPulls[0]?.head.ref).not.toBe(api.branch);
@@ -251,11 +265,11 @@ describe("post-merge documentation publisher", () => {
       expect(writeCount(api)).toBe(0);
     },
   );
-  it("stops when main moved after review", async () => {
+  it("stops when v0 moved after review", async () => {
     const value = emptyFixture();
     const api = new FakeGitHub(value);
     api.liveSha = "d".repeat(40);
-    await expect(publish(value, api)).rejects.toThrow("main changed after documentation review");
+    await expect(publish(value, api)).rejects.toThrow("v0 changed after documentation review");
   });
   it("fails when multiple managed documentation PRs are open", async () => {
     const value = fixture();
@@ -399,7 +413,7 @@ describe("post-merge documentation publisher", () => {
     await expect(publish(value, api)).rejects.toThrow("point to different commits");
     expect(writeCount(api)).toBe(0);
   });
-  it("rejects an unmanaged branch for the current main commit", async () => {
+  it("rejects an unmanaged branch for the current v0 commit", async () => {
     const value = fixture();
     const api = new FakeGitHub(value);
     api.branchRef = { object: { sha: api.existingSha } };
@@ -488,7 +502,7 @@ describe("post-merge documentation runner", () => {
       git(source, ["add", "."]);
       git(source, ["commit", "-m", "docs: previous draft"]);
       input.env.POST_MERGE_DOCS_PREVIOUS_SHA = git(source, ["rev-parse", "HEAD"]);
-      git(source, ["checkout", "main"]);
+      git(source, ["checkout", "v0"]);
       input.env.GITHUB_SHA = git(source, ["rev-parse", "HEAD"]);
       const { state, tools } = runnerTools(input);
       state.author = (repository) => {
@@ -528,19 +542,19 @@ describe("post-merge documentation runner", () => {
     },
   );
 
-  it("stops before authoring when the draft conflicts with newer main changes", () => {
+  it("stops before authoring when the draft conflicts with newer v0 changes", () => {
     const input = runnerFixture("author");
     const source = input.env.TRUSTED_CHECKOUT;
     git(source, ["checkout", "-b", "draft", input.env.GITHUB_SHA]);
     fs.writeFileSync(path.join(source, "docs/guide.mdx"), "Previous draft guidance.\n");
     git(source, ["commit", "-am", "docs: previous draft"]);
     input.env.POST_MERGE_DOCS_PREVIOUS_SHA = git(source, ["rev-parse", "HEAD"]);
-    git(source, ["checkout", "main"]);
+    git(source, ["checkout", "v0"]);
     input.env.GITHUB_SHA = git(source, ["rev-parse", "HEAD"]);
     const { tools } = runnerTools(input);
     const run = () => executePostMergeDocs(input.env, tools);
     expect(run).toThrow(
-      `The managed documentation draft ${input.env.POST_MERGE_DOCS_PREVIOUS_SHA} conflicts with main ${input.env.GITHUB_SHA} in: docs/guide.mdx`,
+      `The managed documentation draft ${input.env.POST_MERGE_DOCS_PREVIOUS_SHA} conflicts with v0 ${input.env.GITHUB_SHA} in: docs/guide.mdx`,
     );
     expect(run).toThrow("CONFLICT (content): Merge conflict in docs/guide.mdx");
     expect(run).toThrow("docs/AUTOMATION.md#resolve-a-draft-merge-conflict");
@@ -548,7 +562,7 @@ describe("post-merge documentation runner", () => {
     expect(fs.existsSync(path.join(input.root, "artifact/docs.patch"))).toBe(false);
   });
 
-  it("preserves separate main and draft edits to the same page", () => {
+  it("preserves separate v0 and draft edits to the same page", () => {
     const input = runnerFixture("author");
     const source = input.env.TRUSTED_CHECKOUT;
     const file = path.join(source, "docs/guide.mdx");
@@ -559,9 +573,9 @@ describe("post-merge documentation runner", () => {
     fs.writeFileSync(file, original.replace("Introduction", "Reviewed introduction"));
     git(source, ["commit", "-am", "docs: previous draft"]);
     input.env.POST_MERGE_DOCS_PREVIOUS_SHA = git(source, ["rev-parse", "HEAD"]);
-    git(source, ["checkout", "main"]);
-    fs.writeFileSync(file, original.replace("Conclusion", "Updated conclusion on main"));
-    git(source, ["commit", "-am", "docs: advance main"]);
+    git(source, ["checkout", "v0"]);
+    fs.writeFileSync(file, original.replace("Conclusion", "Updated conclusion on v0"));
+    git(source, ["commit", "-am", "docs: advance v0"]);
     input.env.GITHUB_SHA = git(source, ["rev-parse", "HEAD"]);
     const { state, tools } = runnerTools(input);
     state.author = () => undefined;
@@ -569,7 +583,7 @@ describe("post-merge documentation runner", () => {
     expect(fs.readFileSync(path.join(input.root, "work/repo/docs/guide.mdx"), "utf8")).toBe(
       original
         .replace("Introduction", "Reviewed introduction")
-        .replace("Conclusion", "Updated conclusion on main"),
+        .replace("Conclusion", "Updated conclusion on v0"),
     );
   });
 

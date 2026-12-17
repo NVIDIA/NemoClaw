@@ -203,7 +203,7 @@ function expectedSource(
     pullRequestNumber: first.source.pullRequestNumber,
     candidateRepository: first.source.candidateRepository,
     headSha: first.source.candidateSha,
-    baseRef: "main" as const,
+    baseRef: first.source.baseRef,
     baseSha: first.source.baseSha,
     runId: positiveInteger(first.source.producerRunId, "producer run id"),
     attempt: first.source.producerRunAttempt,

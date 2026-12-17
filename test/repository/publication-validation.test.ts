@@ -12,6 +12,7 @@ import { fixtureGit, validationFixture, writeFixture } from "./validation-fixtur
 
 let root: string;
 beforeEach(() => {
+  vi.stubEnv("GITHUB_BASE_REF", "");
   root = validationFixture();
   writeFixture(
     root,
@@ -24,6 +25,7 @@ beforeEach(() => {
   fixtureGit(root, "commit", "-m", "test: hook configuration");
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -162,22 +164,69 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
   });
 
   it("builds artifacts, runs all validation stages, and removes its temporary configuration", () => {
-    const execute = vi.fn(() => 0);
+    vi.stubEnv("GITHUB_BASE_REF", undefined);
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
     expect(validatePr(root, execute)).toBe(0);
     expect(execute.mock.calls).toHaveLength(5);
+    expect(execute.mock.calls[0]![1].slice(-6)).toEqual([
+      "--from-ref",
+      "origin/v0",
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-commit",
+    ]);
+    expect(execute.mock.calls[4]![1].slice(-6)).toEqual([
+      "--from-ref",
+      "origin/v0",
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-push",
+    ]);
     expect(execute).toHaveBeenNthCalledWith(2, "npx", [
       "--no-install",
       "commitlint",
       "--from",
-      "origin/main",
+      "origin/v0",
       "--to",
       "HEAD",
     ]);
     expect(execute).toHaveBeenNthCalledWith(3, "npm", ["run", "build:cli"]);
     expect(execute).toHaveBeenNthCalledWith(4, "npm", ["--prefix", "nemoclaw", "run", "build"]);
-    const args = execute.mock.calls[0] as unknown as [string, string[]];
+    const args = execute.mock.calls[0]!;
     expect(existsSync(args[1][3])).toBe(false);
     expect(fixtureGit(root, "status", "--porcelain")).toBe("");
+  });
+
+  it.each(["main", "v0"])("compares all publication stages with the supplied %s base", (base) => {
+    vi.stubEnv("GITHUB_BASE_REF", base);
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
+    expect(validatePr(root, execute)).toBe(0);
+    expect(execute.mock.calls[0]![1].slice(-6)).toEqual([
+      "--from-ref",
+      `origin/${base}`,
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-commit",
+    ]);
+    expect(execute).toHaveBeenNthCalledWith(2, "npx", [
+      "--no-install",
+      "commitlint",
+      "--from",
+      `origin/${base}`,
+      "--to",
+      "HEAD",
+    ]);
+    expect(execute.mock.calls[4]![1].slice(-6)).toEqual([
+      "--from-ref",
+      `origin/${base}`,
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-push",
+    ]);
   });
 
   it("leaves compiler checks to the outer pre-push hook", () => {
@@ -185,6 +234,23 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
     expect(validatePr(root, execute, { includePrePush: false })).toBe(0);
     expect(execute).toHaveBeenCalledTimes(4);
     expect(execute.mock.calls.flatMap(([, args]) => args)).not.toContain("pre-push");
+  });
+
+  it("checks the v0 target in both hooks and commit lint", () => {
+    vi.stubEnv("GITHUB_BASE_REF", "v0");
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
+    expect(validatePr(root, execute)).toBe(0);
+    expect(execute.mock.calls[0][1]).toContain("origin/v0");
+    expect(execute.mock.calls[1][1]).toContain("origin/v0");
+    expect(execute.mock.calls[4][1]).toContain("origin/v0");
+    expect(execute.mock.calls.flatMap(([, args]) => args)).not.toContain("origin/main");
+  });
+
+  it("rejects an invalid base branch before executing checks", () => {
+    vi.stubEnv("GITHUB_BASE_REF", "../HEAD");
+    const execute = vi.fn(() => 0);
+    expect(() => validatePr(root, execute)).toThrow("Invalid publication base branch");
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("stops after a failed check without invoking later stages", () => {

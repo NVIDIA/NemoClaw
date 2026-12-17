@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,7 @@ import {
 } from "./reviewed-openshell-sdk-install-workflow-boundary.mts";
 
 export const MANUAL_PR_CANCEL_IN_PROGRESS =
-  "${{ inputs.checkout_sha != '' && inputs.checkout_sha != inputs.base_sha && inputs.jobs != 'llama-cpp-dgx-spark-qualification' && !inputs.allow_jetson_dispatch && !contains(format(',{0},{1},', inputs.jobs, inputs.targets), ',dgx-station-express,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable-identity,') && !inputs.include_staging_brev_launchable }}";
+  "${{ inputs.checkout_sha != '' && inputs.checkout_sha != inputs.base_sha && inputs.jobs != 'llama-cpp-dgx-spark-qualification' && !contains(format(',{0},{1},', inputs.jobs, inputs.targets), ',dgx-station-express,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable-identity,') && !inputs.include_staging_brev_launchable }}";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DEFAULT_WORKFLOW_PATH = join(REPO_ROOT, ".github", "workflows", "e2e.yaml");
@@ -109,7 +110,6 @@ const PR_MANAGED_IMAGE_RESOLVER_SCRIPT =
     "      exit 1",
     "    }",
     '    printf \'catalog=%s\\n\' "$catalog" >>"$GITHUB_OUTPUT"',
-    '    echo "::notice::Jetson dispatch is unavailable because the exact PR managed-image catalog qualifies linux/amd64 only."',
     "    ;;",
     '  *) echo "::error::PR managed-image selection is invalid" >&2; exit 1 ;;',
     "esac",
@@ -119,13 +119,15 @@ const PUBLICATION_CLASSIFIER_SCRIPT =
   [
     "set -euo pipefail",
     'case "${REPOSITORY}:${REF}:${EVENT_NAME}:${CHECKOUT_SHA:+controller}" in',
-    "  NVIDIA/NemoClaw:refs/heads/main:push:)",
+    "  NVIDIA/NemoClaw:refs/heads/main:push: | NVIDIA/NemoClaw:refs/heads/v0:push:)",
     '    expected_sha="$WORKFLOW_SHA"',
+    '    publication_ref="$REF"',
     "    allow_non_head=0",
     "    select_nearest_successful=0",
     "    ;;",
-    "  NVIDIA/NemoClaw:refs/heads/main:workflow_dispatch:)",
+    "  NVIDIA/NemoClaw:refs/heads/main:workflow_dispatch: | NVIDIA/NemoClaw:refs/heads/v0:workflow_dispatch:)",
     '    expected_sha="$WORKFLOW_SHA"',
+    '    publication_ref="$REF"',
     "    allow_non_head=0",
     "    select_nearest_successful=1",
     "    ;;",
@@ -134,6 +136,15 @@ const PUBLICATION_CLASSIFIER_SCRIPT =
     '      echo "::error::manual PR publication selection requires an exact base SHA" >&2',
     "      exit 1",
     "    }",
+    '    case "$PR_BASE_REF" in',
+    "      main | v0)",
+    '        publication_ref="refs/heads/${PR_BASE_REF}"',
+    "        ;;",
+    "      *)",
+    '        echo "::error::manual PR publication selection requires an authenticated PR base branch" >&2',
+    "        exit 1",
+    "        ;;",
+    "    esac",
     '    expected_sha="$BASE_SHA"',
     "    allow_non_head=1",
     "    select_nearest_successful=1",
@@ -145,6 +156,7 @@ const PUBLICATION_CLASSIFIER_SCRIPT =
     "esac",
     'printf \'allow_non_head=%s\\n\' "${allow_non_head}" >> "${GITHUB_OUTPUT}"',
     'printf \'expected_sha=%s\\n\' "${expected_sha}" >> "${GITHUB_OUTPUT}"',
+    'printf \'publication_ref=%s\\n\' "${publication_ref}" >> "${GITHUB_OUTPUT}"',
     'printf \'select_nearest_successful=%s\\n\' "${select_nearest_successful}" >> "${GITHUB_OUTPUT}"',
   ].join("\n") + "\n";
 const ISSUE_API_REFERENCE = /\bgithub\.rest\.issues\b/u;
@@ -152,6 +164,8 @@ const ISSUE_MUTATION_BEYOND_COMMENT =
   /github\.rest\.issues\.(?:addAssignees|addLabels|create|deleteComment|lock|removeAssignees|removeLabel|setLabels|unlock|update|updateComment)\s*\(/u;
 const GENERIC_GITHUB_WRITE_SURFACE =
   /github\s*(?:(?:\?\.|\.)\s*(?:graphql|request)\b|\[\s*["'](?:graphql|request)["']\s*\])|\b(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*\s*=\s*github\b|\{[^}]*\b(?:graphql|request)\b[^}]*\}\s*=\s*github(?:\.rest)?\b)|\bfetch\b|\bgh\s+api\b/u;
+const PUBLIC_FIXTURE_CAPABILITY_GET =
+  "await fetch(`https://api.github.com/repos/NVIDIA/NemoClaw/contents/test/e2e/live/mcp-bridge-servers.ts?ref=${encodeURIComponent(process.env.SOURCE_REVISION)}`, {\n    method: 'GET',\n    headers: {Authorization: `Bearer ${process.env.SOURCE_TOKEN}`, Accept: 'application/vnd.github+json'},\n    signal: AbortSignal.timeout(30_000),\n  });";
 const GH_API_WRITE_METHOD =
   /\bgh\s+api\b[\s\S]{0,160}?(?:(?:--method|-X)\s+(?:POST|PUT|PATCH|DELETE)\b|graphql\b[\s\S]{0,160}?\bmutation\b)/iu;
 const NATIVE_RUNTIME_QUALIFICATION_READ_JOBS = new Set([
@@ -463,12 +477,9 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
     '--header "Authorization: Bearer ${GITHUB_TOKEN}"',
     "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}",
     `[[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "NVIDIA/NemoClaw" ]]`,
-    `[[ "$(jq -r '.base.ref // ""' <<< "$pull_json")" == "main" ]]`,
+    `base_ref="$(jq -r '.base.ref // ""' <<< "$pull_json")"`,
+    `[[ "$base_ref" =~ ^(main|v0)$ ]]`,
     'if [[ "$CHECKOUT_SHA" == "$BASE_SHA" ]]',
-    '"$ALLOW_JETSON_DISPATCH" != "true"',
-    '",${TARGETS}," != *",jetson-nvmap-gpu,"*',
-    '",${JOBS}," != *",jetson-nvmap-gpu,"*',
-    "exact-base E2E cannot select dedicated hardware jobs",
     `[[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "$CHECKOUT_REPOSITORY" ]]`,
     `[[ "$(jq -r '.head.repo.full_name // ""' <<< "$pull_json")" == "$CHECKOUT_REPOSITORY" ]]`,
     `[[ "$(jq -r '.head.sha' <<< "$pull_json")" == "$CHECKOUT_SHA" ]]`,
@@ -487,6 +498,7 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
     "Manual PR E2E requires a source branch in NVIDIA/NemoClaw.",
     "nvidia_owned=false",
     "nvidia_owned=true",
+    `printf 'base_ref=%s\\n' "$base_ref" >> "$GITHUB_OUTPUT"`,
     `printf 'nvidia_owned=%s\\n' "$nvidia_owned" >> "$GITHUB_OUTPUT"`,
   ]) {
     if (!authSource.includes(fragment))
@@ -495,7 +507,7 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
   const qualificationPlanName = "native-runtime-qualification-producer-plan";
   const qualificationPlan = workflow.jobs[qualificationPlanName] ?? {};
   const trustedMainPlanCondition =
-    "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}";
+    "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}";
   if (qualificationPlan.if !== trustedMainPlanCondition) {
     errors.push("Native runtime qualification producer plan must execute only from trusted main");
   }
@@ -652,10 +664,9 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
         step.name === "Checkout trusted Hermes resolver" &&
         step.with?.repository === "${{ github.repository }}" &&
         step.with?.ref === "${{ inputs.workflow_sha || github.workflow_sha }}";
-      const trustedJetsonControllerCheckout =
-        ((jobName === "jetson-nvmap-gpu" && step.name === "Check out trusted Jetson controller") ||
-          (jobName === "dgx-station-express" &&
-            step.name === "Check out trusted Station controller")) &&
+      const trustedStationControllerCheckout =
+        jobName === "dgx-station-express" &&
+        step.name === "Check out trusted Station controller" &&
         step.with?.repository === "NVIDIA/NemoClaw" &&
         step.with?.ref === "${{ github.workflow_sha }}";
       const trustedOpenShellDevToolingCheckout =
@@ -737,7 +748,7 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
         trustedOpenShellSdkPackageCheckout ||
         trustedManagedImageMultiarchResolverCheckout ||
         trustedManagedImageRuntimeCheckout ||
-        trustedJetsonControllerCheckout ||
+        trustedStationControllerCheckout ||
         nativeRuntimeQualificationCheckout ||
         trustedOpenShellDevToolingCheckout;
       if (
@@ -759,7 +770,9 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
 }
 
 export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): string[] {
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
+  const errors: string[] = [...expanded.errors];
   const job = workflow.jobs["base-image-publication"] ?? {};
   const expectedJob = {
     needs: "generate-matrix",
@@ -787,6 +800,7 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
           BASE_SHA: "${{ inputs.base_sha }}",
           CHECKOUT_SHA: "${{ inputs.checkout_sha }}",
           EVENT_NAME: "${{ github.event_name }}",
+          PR_BASE_REF: "${{ needs.generate-matrix.outputs.pr_base_ref }}",
           REF: "${{ github.ref }}",
           REPOSITORY: "${{ github.repository }}",
           WORKFLOW_SHA: "${{ github.workflow_sha }}",
@@ -817,6 +831,7 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
         name: "Resolve exact PR managed-image publication",
         if: "${{ inputs.pr_number != '' }}",
         env: {
+          PR_BASE_REF: "${{ needs.generate-matrix.outputs.pr_base_ref }}",
           BASE_SHA: "${{ inputs.base_sha }}",
           CANDIDATE_REPOSITORY: "${{ inputs.checkout_repository }}",
           CANDIDATE_SHA: "${{ inputs.checkout_sha }}",
@@ -836,6 +851,7 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
           GITHUB_TOKEN: "${{ github.token }}",
           PUBLICATION_HISTORY_ALLOW_NON_HEAD:
             "${{ steps.publication_mode.outputs.allow_non_head }}",
+          PUBLICATION_REF: "${{ steps.publication_mode.outputs.publication_ref }}",
           REQUIRE_MANAGED_IMAGE_PUBLICATION:
             "${{ steps.select_pr_source.outputs.selection == 'candidate-catalog' && '0' || '1' }}",
           SELECT_NEAREST_SUCCESSFUL_PUBLICATION:
@@ -844,7 +860,7 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
         shell: "bash",
         run: [
           "set -euo pipefail",
-          "export GITHUB_REF=refs/heads/main",
+          'export GITHUB_REF="$PUBLICATION_REF"',
           'export GITHUB_SHA="$EXPECTED_SHA"',
           "wait_seconds=3000",
           'if [[ "$PUBLICATION_HISTORY_ALLOW_NON_HEAD" == "1" ]]; then',
@@ -925,6 +941,9 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
     matrixOutputs.managed_image_required !== "${{ steps.matrix.outputs.managed_image_required }}"
   ) {
     errors.push("managed-image admission must use the trusted planner output");
+  }
+  if (matrixOutputs.pr_base_ref !== "${{ steps.candidate_authorization.outputs.base_ref }}") {
+    errors.push("generate-matrix must expose the authenticated PR base branch output");
   }
   if ("dcode_base_contract" in matrixOutputs || "dcode_base_ref" in matrixOutputs) {
     errors.push("generate-matrix must not relay Deep Agents Code base outputs");
@@ -1047,6 +1066,9 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
         "base-image-publication",
         "generate-matrix",
         "package-openshell-sdk",
+        ...(jobName === "catalogue-standard"
+          ? ["public-fixture-plan", "prepare-public-fixtures"]
+          : []),
       ])
     ) {
       errors.push(`${jobName} must wait for matrix generation and base-image publication`);
@@ -1249,7 +1271,7 @@ function validateAggregation(errors: string[], workflow: OperationsWorkflow): vo
 function validateRelevantE2e(errors: string[], workflow: OperationsWorkflow): void {
   const job = workflow.jobs["relevant-e2e"] ?? {};
   const expectedCondition =
-    "${{ always() && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.checkout_sha != '')) }}";
+    "${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.checkout_sha != '')) }}";
   if (job.name !== "Relevant E2E" || job.if !== expectedCondition) {
     errors.push(
       "relevant-e2e must be the stable aggregate check for main pushes and trusted PR runs",
@@ -1290,7 +1312,7 @@ function validateRelevantE2e(errors: string[], workflow: OperationsWorkflow): vo
 function validateReleaseQualification(errors: string[], workflow: OperationsWorkflow): void {
   const job = workflow.jobs["release-qualification"] ?? {};
   const expectedCondition =
-    "${{ always() && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.checkout_sha == '' && inputs.jobs == '' && inputs.targets == '' && inputs.include_staging_brev_launchable && !inputs.allow_jetson_dispatch }}";
+    "${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && inputs.checkout_sha == '' && inputs.jobs == '' && inputs.targets == '' && inputs.include_staging_brev_launchable }}";
   if (job.if !== expectedCondition) {
     errors.push("release-qualification must run only for a full manual run against main");
   }
@@ -1368,7 +1390,7 @@ function validateIssueRoutingRetirement(errors: string[], workflow: OperationsWo
       }
       if (
         job.if !==
-        "${{ always() && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || (github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && needs.generate-matrix.result == 'success' && (contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'catalogue-hosted-inference') || contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'llama-cpp-dgx-spark-qualification')))) }}"
+        "${{ always() && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || (github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && needs.generate-matrix.result == 'success' && (contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'catalogue-hosted-inference') || contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'llama-cpp-dgx-spark-qualification')))) }}"
       ) {
         errors.push("report-to-pr must run only for manual workflow dispatches");
       }
@@ -1439,7 +1461,7 @@ function validateIssueRoutingRetirement(errors: string[], workflow: OperationsWo
     }
 
     // Deny these generic API clients by default. The scorecard's single fixed
-    // Slack webhook call is the only allowlisted use outside report-to-pr;
+    // Slack webhook and fixed read-only calls below are allowlisted outside report-to-pr;
     // validateScorecard binds webhookUrl to a step-scoped Slack secret. This
     // textual scan is defense in depth; token permissions are the hard boundary.
     const sourceWithoutSlackPublisher =
@@ -1459,9 +1481,21 @@ function validateIssueRoutingRetirement(errors: string[], workflow: OperationsWo
     ) {
       errors.push(`${name} must limit GitHub API access to the reviewed read-only contract`);
     }
-    const sourceWithoutReviewedReads = trustedQualificationReadJob
-      ? sourceWithoutSlackPublisher.replace(/\bgh\s+api\b/gu, "validatedGhRead")
+    const plan = job.steps?.find((step) => step.id === "plan");
+    const reviewedFixtureRead =
+      name === "public-fixture-plan" &&
+      isDeepStrictEqual(permissions, { contents: "read" }) &&
+      plan?.env?.SOURCE_REVISION === "${{ inputs.checkout_sha }}" &&
+      plan?.env?.SOURCE_TOKEN === "${{ github.token }}";
+    const sourceWithoutFixtureRead = reviewedFixtureRead
+      ? sourceWithoutSlackPublisher.replace(
+          PUBLIC_FIXTURE_CAPABILITY_GET,
+          "validatedFixtureCapabilityRead()",
+        )
       : sourceWithoutSlackPublisher;
+    const sourceWithoutReviewedReads = trustedQualificationReadJob
+      ? sourceWithoutFixtureRead.replace(/\bgh\s+api\b/gu, "validatedGhRead")
+      : sourceWithoutFixtureRead;
 
     if (
       ISSUE_API_REFERENCE.test(jobSource) ||
@@ -1590,7 +1624,8 @@ function validateScorecard(errors: string[], workflow: OperationsWorkflow): void
   const slack = findStep(job, "Post scorecard to Slack");
   requirePinnedAction(errors, slack, "scorecard Slack publisher");
   if (
-    slack.if !== "${{ steps.scorecard.outputs.slackData != '' && github.ref == 'refs/heads/main' }}"
+    slack.if !==
+    "${{ steps.scorecard.outputs.slackData != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}"
   ) {
     errors.push("scorecard Slack publisher must expose webhook secrets only on main");
   }
@@ -1718,7 +1753,7 @@ function validateSparkQualificationBoundary(errors: string[], workflow: Operatio
   const qualification = workflow.jobs["llama-cpp-dgx-spark-qualification"] ?? {};
   if (
     plan.if !==
-      "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.jobs == 'llama-cpp-dgx-spark-qualification' && inputs.targets == '' }}" ||
+      "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.jobs == 'llama-cpp-dgx-spark-qualification' && inputs.targets == '' }}" ||
     !sameMembers(needs(plan), ["generate-matrix"]) ||
     qualification.if !==
       "${{ !cancelled() && needs.llama-cpp-dgx-spark-plan.result == 'success' }}" ||
@@ -1744,6 +1779,8 @@ function validateSparkQualificationBoundary(errors: string[], workflow: Operatio
     '"$EXPECTED_WORKFLOW_SHA" == "$WORKFLOW_SHA"',
     ".head.sha == $head",
     ".base.sha == $base",
+    ".base.ref == $baseRef",
+    '--arg baseRef "$GITHUB_REF_NAME"',
     "merge-base --is-ancestor",
     "':!managed-inference/images/llama-cpp/image.yaml'",
   ])
@@ -1833,9 +1870,12 @@ function validatePinnedV1Protoc(errors: string[], workflow: OperationsWorkflow):
 }
 
 export function validateE2eOperationsWorkflow(workflow: OperationsWorkflow): string[] {
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
   const errors = validateStandardProfileWorkflowBoundary(
     workflow as unknown as Record<string, unknown>,
   );
+  errors.push(...expanded.errors);
   errors.push(...validateBaseImagePublicationGate(workflow));
   errors.push(...validateStockOnboardingPublicationBoundary(workflow));
   validateManualPrDispatch(errors, workflow);

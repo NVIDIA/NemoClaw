@@ -38,6 +38,7 @@ import type {
 } from "../../registry/types.ts";
 import type { ArtifactSink } from "../artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../availability-env.ts";
+import { expectedExportImageRef } from "../config-export-image-evidence.ts";
 import type { CleanupRegistry } from "../cleanup.ts";
 import { resultText } from "../clients/command.ts";
 import type { HostCliClient } from "../clients/host.ts";
@@ -270,11 +271,15 @@ const ConfigExportDocumentSchema = Type.Object(
         gateway: Type.Object(
           {
             management: Type.Literal("managed"),
-            runtime: Type.Object(
-              { provider: Type.Literal("docker") },
+            target: Type.Object(
+              {
+                docker: Type.Object(
+                  { port: Type.Integer({ minimum: 1024, maximum: 65_535 }) },
+                  { additionalProperties: false },
+                ),
+              },
               { additionalProperties: false },
             ),
-            endpoint: NonEmptyStringSchema,
           },
           { additionalProperties: false },
         ),
@@ -322,6 +327,7 @@ export interface ConfigExportSemantics {
   sandboxName: string | null;
   agent: string | null;
   runtimeProvider: string | null;
+  gatewayPort: number | null;
   imageRef: string | null;
   inferenceProviderName: string | null;
   inferenceProvider: string | null;
@@ -393,6 +399,7 @@ export type ConfigExportRegistryEntry = Pick<
   | "agent"
   | "openshellDriver"
   | "gatewayName"
+  | "gatewayPort"
   | "provider"
   | "preferredInferenceApi"
   | "endpointUrl"
@@ -692,7 +699,8 @@ function semanticsFromDocument(document: ConfigExportDocument): ConfigExportSema
   return {
     sandboxName: sandboxName ?? null,
     agent: sandbox?.harness.kind ?? null,
-    runtimeProvider: document.spec.gateway.runtime.provider,
+    runtimeProvider: Object.keys(document.spec.gateway.target)[0] ?? null,
+    gatewayPort: document.spec.gateway.target.docker.port,
     imageRef: sandbox?.image?.ref ?? null,
     inferenceProviderName: provider ? (providerName ?? null) : null,
     inferenceProvider: provider?.provider ?? null,
@@ -770,6 +778,7 @@ async function expectedSemantics(
     sandboxName: instance.sandboxName,
     agent: exportedHarnessKind(manifest.document.spec.onboarding.agent),
     runtimeProvider: entry.openshellDriver ?? null,
+    gatewayPort: entry.gatewayPort ?? null,
     imageRef: V1_IMAGE_REF_PLACEHOLDER,
     inferenceProviderName: exportedProviderName(entry.provider),
     inferenceProvider:
@@ -794,6 +803,7 @@ function compareSemantics(
     "sandboxName",
     "agent",
     "runtimeProvider",
+    "gatewayPort",
     "imageRef",
     "inferenceProviderName",
     "inferenceProvider",
@@ -1160,6 +1170,8 @@ export class ConfigExportValidationPhaseFixture {
         observed = semanticsFromDocument(document);
         failureStage = "verification";
         if (!expected) throw new Error("config export expectations were not captured");
+        const expectedImageRef = expectedExportImageRef(raw, expected.agent ?? "");
+        expected = { ...expected, imageRef: expectedImageRef };
         verifications = compareSemantics(expected, observed);
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;
         verifications.push({
@@ -1174,7 +1186,11 @@ export class ConfigExportValidationPhaseFixture {
             `config export omitted or changed expected semantics: ${failed.map((entry) => entry.id).join(", ")}`,
           );
         }
-        if (!expectedConsumerEvidence) throw new Error("pinned v1 expectations were not captured");
+        const expectedSandbox = expectedConsumerEvidence?.sandboxes[instance.sandboxName];
+        if (!expectedConsumerEvidence || !expectedSandbox) {
+          throw new Error("pinned v1 expectations were not captured");
+        }
+        expectedSandbox.imageRef = expectedImageRef;
         consumer = {
           revision: V1ALPHA1_CHECKED_REVISION,
           expected: expectedConsumerEvidence,

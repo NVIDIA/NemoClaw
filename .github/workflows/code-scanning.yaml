@@ -10,7 +10,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: [main, v0]
   schedule:
     - cron: "23 6 * * 1"
   workflow_dispatch:

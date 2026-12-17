@@ -102,6 +102,9 @@ jobs:
           echo "DOCS_ONLY_FROM_REF=$DOCS_ONLY_FROM_REF" >> "$GITHUB_ENV"
 
       - name: Run docs-only hook checks
+        env:
+          # The growth guardrail hook otherwise compares against origin/v0.
+          NEMOCLAW_GROWTH_BASE_REF: origin/${{ github.base_ref }}
         run: npx prek run --from-ref "$DOCS_ONLY_FROM_REF" --to-ref HEAD
 
       - name: Verify platform matrix is in sync
@@ -128,6 +131,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .trusted-ci-actions
           persist-credentials: false
+          # Keep legacy import paths for trusted checkouts of pre-removal bases.
           sparse-checkout: |
             .github/actions/ci-static-checks
             .github/actions/ci-build-typecheck
@@ -320,7 +324,7 @@ jobs:
           bundle_name="reviewed-openshell-sdk-$bundle"
           candidate="$(jq -er '.candidate // false | tostring' <<<"$decision")"
           if [ "$candidate" = "true" ]; then
-            bundle_name="$(jq -er '.bundleName | select(test("^candidate-openshell-sdk-[0-9]+-[a-f0-9]{40}-[a-f0-9]{40}-[0-9]+$"))' <<<"$decision")"
+            bundle_name="$(jq -er '.bundleName | select(test("^candidate-openshell-sdk-[0-9]+-[a-f0-9]{40}-[a-f0-9]{40}$"))' <<<"$decision")"
           fi
           if ! artifacts="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$bundle_name&per_page=100" 2>/dev/null)"; then
             echo "::error::Could not list approved SDK artifacts. Restore Actions access, then rerun this CI job."
@@ -330,7 +334,7 @@ jobs:
             [.[] | .artifacts[] | select(.name == $name and .expired == false
               and ($candidate == "true" or .workflow_run.head_branch == "main") and .workflow_run.head_repository_id == $repo)]
             | max_by(.id) // error("missing SDK artifact")' <<<"$artifacts")" || {
-            echo "::error::No retained SDK archive matches the approved identity. For a new SDK, wait for Candidate Upgrade Admission to publish its archive after approval, then rerun CI. For a trusted SDK, run gh workflow run main.yaml --ref main to restore its archive."
+            echo "::error::No retained SDK archive matches the approved identity. For a new SDK, wait for Candidate Upgrade Admission to publish its archive after validation, then rerun CI. For a trusted SDK, run gh workflow run main.yaml --ref main to restore its archive."
             exit 1
           }
           run_id="$(jq -er '.workflow_run.id | select(type == "number" and . > 0 and . <= 9007199254740991)' <<<"$artifact")"
@@ -1224,6 +1228,41 @@ jobs:
           fi
 
           [ "$failed" -eq 0 ]
+
+  dispatch-pr-advisor:
+    name: Dispatch PR review advisor (v0)
+    needs: [checks]
+    if: >-
+      ${{
+      !cancelled() &&
+      needs.checks.result == 'success' &&
+      github.repository == 'NVIDIA/NemoClaw' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'v0' &&
+      github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+      }}
+    # Advisory only: never block PR merge if dispatch is unavailable.
+    continue-on-error: true
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch v0 PR review advisor
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh workflow run pr-review-advisor.yaml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref v0 \
+            -f target_repo="$GITHUB_REPOSITORY" \
+            -f target_pr="$PR_NUMBER" \
+            -f target_base=v0 \
+            -f publish_comment=true
 
   # Sandbox image builds and E2E tests have moved to pr-self-hosted.yaml,
   # which runs on NVIDIA self-hosted runners via copy-pr-bot.

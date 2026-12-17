@@ -401,6 +401,25 @@ describe("unconfirmed create reporting (#14323)", () => {
     expect(unconfirmedCreateMessage("alpha", null)).not.toContain("()");
   });
 
+  it("reports a non-zero create exit status in retained recovery and unconfirmed errors (#14813)", () => {
+    const recovery = formatRetainedSandboxRecoveryMessage({
+      sandboxName: "alpha",
+      gatewayName: "gw",
+      createAttemptLabel: "label=abc",
+      sandboxIdentityFingerprint: null,
+      createStatus: 1,
+    });
+    expect(recovery).toContain("Create-attempt label: label=abc.");
+    expect(recovery).toContain("OpenShell sandbox create exited with code 1.");
+    expect(recovery).not.toMatch(/reached Ready|was created/u);
+
+    const error = unconfirmedCreateMessage("alpha", "settlement-incomplete", 1);
+    expect(error).toContain("OpenShell sandbox create failed (exit 1)");
+    expect(error).toContain("cannot confirm the sandbox was created");
+    expect(error).toContain("settlement-incomplete");
+    expect(error).not.toContain("reached Ready");
+  });
+
   it("shows a redacted tail of the create output", () => {
     const output = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
     const tail = formatCreateOutputTail(`${output}\nnvapi-abcdefghijklmnopqrstuvwxyz0123456789`);

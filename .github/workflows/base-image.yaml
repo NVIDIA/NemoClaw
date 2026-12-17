@@ -15,7 +15,7 @@ name: Images / Publish Base and Managed Images
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0]
     tags:
       - "v*"
     paths:
@@ -453,7 +453,7 @@ jobs:
     name: Publish complete managed images
     if: >-
       github.repository == 'NVIDIA/NemoClaw' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') || startsWith(github.ref, 'refs/tags/v')) &&
       (github.event_name != 'workflow_dispatch' || inputs.openclaw_version == '')
     needs:
       - build-and-push-hermes

@@ -83,7 +83,10 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
   return found;
 }
 
-function fabricImageOmissions(source: VerifiedExportSource): ExportOmission[] {
+function fabricImageOmissions(
+  source: VerifiedExportSource,
+  hasAgentImage: boolean,
+): ExportOmission[] {
   const found: ExportOmission[] = [];
   if (source.agent !== "langchain-deepagents-code") {
     found.push(
@@ -103,12 +106,14 @@ function fabricImageOmissions(source: VerifiedExportSource): ExportOmission[] {
       message: `${field} is a placeholder: v0 has no v1 ${backend === "ollama" ? "Ollama proxy" : "vLLM"} service image. Replace it with a v1 service image digest.`,
     });
   }
-  found.push({
-    field: "image.ref",
-    kind: "placeholder",
-    message:
-      "image.ref is a placeholder: v0 agent images do not ship Fabric or its adapter. Replace it with a v1 agent image digest.",
-  });
+  if (!hasAgentImage) {
+    found.push({
+      field: "image.ref",
+      kind: "placeholder",
+      message:
+        "Automatic lookup found no Agent Configs image pin for image.ref. Replace the placeholder with the full image reference and digest for your adapter from the release's version-pins.json.",
+    });
+  }
   return found;
 }
 
@@ -207,11 +212,14 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
  * warning per entry, and a structured report can read the same list. `changed` entries are
  * values the export rewrote to their v1 spelling.
  */
-export function exportOmissions(source: VerifiedExportSource): readonly ExportOmission[] {
+export function exportOmissions(
+  source: VerifiedExportSource,
+  hasAgentImage = false,
+): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
     ...tuningOmissions(source),
-    ...fabricImageOmissions(source),
+    ...fabricImageOmissions(source, hasAgentImage),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
     ...binaryReview(source),

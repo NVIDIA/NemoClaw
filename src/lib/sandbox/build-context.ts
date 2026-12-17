@@ -377,6 +377,12 @@ function stageOptimizedSandboxBuildContext(
     path.join(rootDir, "scripts", "lib", "refresh-openclaw-wechat-placeholder.py"),
     path.join(stagedScriptsDir, "lib", "refresh-openclaw-wechat-placeholder.py"),
   );
+  for (const helper of ["migrate-legacy-layout.py", "prepare-codex-acp-state.py"]) {
+    fs.copyFileSync(
+      path.join(rootDir, "scripts", "lib", helper),
+      path.join(stagedScriptsDir, "lib", helper),
+    );
+  }
   // Build-time messaging applier used by OpenClaw and Hermes Dockerfiles.
   fs.cpSync(
     path.join(rootDir, "src", "lib", "messaging"),

@@ -16,7 +16,9 @@ export function usesOpenShellNativeProjection(version: string): boolean {
     version === "0.1.5" ||
     version === "0.1.7" ||
     version === "0.1.9" ||
-    version === "0.1.10"
+    version === "0.1.10" ||
+    version === "0.1.11" ||
+    version === "0.1.12"
   );
 }
 

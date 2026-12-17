@@ -278,7 +278,7 @@ function managedBranchIdentity(branch: string, commitSha: string): string {
   return `managed documentation branch ${branch} at ${commitSha}`;
 }
 function orphanRecoveryUrl(repository: string): string {
-  return `https://github.com/${repository}/blob/main/docs/AUTOMATION.md#recover-an-orphaned-managed-branch`;
+  return `https://github.com/${repository}/blob/v0/docs/AUTOMATION.md#recover-an-orphaned-managed-branch`;
 }
 export function pullBody(
   repository: string,
@@ -296,7 +296,7 @@ ${docs.releaseRule(target, rangeStart)}
 
 The workflow owns this branch while the PR is a draft. Ready-for-review status transfers branch ownership to maintainers, and later workflow runs leave the PR unchanged.
 
-Follow [${docs.procedureTitle}](https://github.com/${repository}/blob/main/docs/AUTOMATION.md#${docs.procedureAnchor}) for development, recovery, validation, and release-cutoff routing.
+Follow [${docs.procedureTitle}](https://github.com/${repository}/blob/v0/docs/AUTOMATION.md#${docs.procedureAnchor}) for development, recovery, validation, and release-cutoff routing.
 
 ## Verification
 
@@ -596,7 +596,7 @@ export async function publishDocumentation(input: {
   target?: DocsTarget;
 }): Promise<void> {
   const { expectedRepository: repository, request } = input;
-  const docs = input.target ?? TARGETS.main;
+  const docs = input.target ?? TARGETS.v0;
   const mainSha = sha(input.expectedMainSha, docs.headShaVariable);
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)) fail("GITHUB_REPOSITORY is invalid");
   const approval = approvedPatch(input.artifactDirectory, repository, mainSha, docs);

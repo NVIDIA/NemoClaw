@@ -11,12 +11,7 @@ import type {
 } from "../../config/v1alpha1-export";
 import type { VerifiedExportSource } from "./export-evidence";
 
-/**
- * v1 requires a digest-pinned agent `image.ref` and service `image`. None of v0's agent images
- * (OpenClaw, Hermes, Deep Agents) ships Fabric or its adapter, v0 has no v1 vLLM or Ollama service
- * image, and v1 publishes none yet. The export writes this parseable stand-in, and the export report
- * names each place it appears.
- */
+/** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
 /**
  * OpenShell names the network policy it composes from an attached provider with this prefix
@@ -157,9 +152,15 @@ const FABRIC_HARNESS_KIND: Readonly<
   "langchain-deepagents-code": "nvidia.fabric.langchain.deepagents",
 };
 
+export function exportFabricAdapter(
+  agent: VerifiedExportSource["agent"],
+): V1Alpha1FabricHarnessKind {
+  return FABRIC_HARNESS_KIND[agent];
+}
+
 function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
   return {
-    kind: FABRIC_HARNESS_KIND[source.agent],
+    kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
       ? {}
       : { runtime: { timeout_seconds: source.execution.timeoutSeconds } }),
@@ -220,10 +221,14 @@ export function exportedExplicitPolicy(sourcePolicy: unknown): Record<string, un
   return policy;
 }
 
-function exportSandbox(source: VerifiedExportSource, providerName: string): V1Alpha1ExportSandbox {
+function exportSandbox(
+  source: VerifiedExportSource,
+  providerName: string,
+  agentImageRef: string,
+): V1Alpha1ExportSandbox {
   return {
     network: { policy: { explicit: exportedExplicitPolicy(source.policy) } },
-    image: { ref: V1_IMAGE_REF_PLACEHOLDER },
+    image: { ref: agentImageRef },
     harness: exportHarness(source),
     agent: exportAgent(source, providerName),
   };
@@ -250,11 +255,15 @@ export interface ExportConfigBuildIdentity {
 /** Map one verified export source to an unbound aggregate document. */
 export function buildExportConfig(
   source: VerifiedExportSource,
-  identity: ExportConfigBuildIdentity,
+  identity: ExportConfigBuildIdentity & { readonly agentImageRef?: string },
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
   const services = exportServices(source, targetBridgeAddress(identity.documentUid));
-  const sandbox = exportSandbox(source, providerName);
+  const sandbox = exportSandbox(
+    source,
+    providerName,
+    identity.agentImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+  );
   const integrations = exportIntegrations(source);
   const candidate = {
     apiVersion: "nemoclaw.nvidia.com/v1alpha1",
@@ -263,8 +272,7 @@ export function buildExportConfig(
     spec: {
       gateway: {
         management: "managed",
-        runtime: { provider: "docker" },
-        endpoint: `http://127.0.0.1:${source.gateway.port}`,
+        target: { docker: { port: source.gateway.port } },
       },
       ...(services ? { services } : {}),
       inferenceProviders: { [providerName]: inferenceProvider(source) },

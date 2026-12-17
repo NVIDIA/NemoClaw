@@ -8,8 +8,10 @@ import { redactString } from "../fixtures/redaction.ts";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
+import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
+import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -43,7 +45,7 @@ import {
 const IMAGE_REF = "nvcr.io/nvidia/nemoclaw@sha256:" + "a".repeat(64);
 const EMPTY_MESSAGING_PLAN = MessagingSetupApplier.emptyPlan("hermes", "hermes");
 
-function exportedHermesDocument() {
+function exportedHermesDocument(imageRef = V1_IMAGE_REF_PLACEHOLDER) {
   return {
     apiVersion: "nemoclaw.nvidia.com/v1alpha1",
     kind: "NemoClawConfig",
@@ -54,8 +56,7 @@ function exportedHermesDocument() {
     spec: {
       gateway: {
         management: "managed",
-        runtime: { provider: "docker" },
-        endpoint: "http://127.0.0.1:8080",
+        target: { docker: { port: 8080 } },
       },
       inferenceProviders: {
         "hosted-compatible-endpoint": {
@@ -67,7 +68,7 @@ function exportedHermesDocument() {
       },
       sandboxes: {
         hermes: {
-          image: { ref: V1_IMAGE_REF_PLACEHOLDER },
+          image: { ref: imageRef },
           network: { policy: { explicit: {} } },
           harness: { kind: "nvidia.fabric.hermes" },
           agent: {
@@ -100,6 +101,7 @@ beforeEach(() => {
         credentialEnv: "NVIDIA_API_KEY",
         endpointUrl: "https://integrate.api.nvidia.com/v1",
         gatewayName: "nemoclaw",
+        gatewayPort: 8080,
         workload: { kind: "managed-image", reference: IMAGE_REF },
       },
     },
@@ -107,8 +109,10 @@ beforeEach(() => {
   mocks.readSandboxPolicy.mockReturnValue({ ok: false });
 });
 
-function passingEvidence(): Extract<HermesConfigExportLiveEvidence, { outcome: "published" }> {
-  const consumerEvidence = pinnedConsumerEvidence();
+function passingEvidence(
+  imageRef = V1_IMAGE_REF_PLACEHOLDER,
+): Extract<HermesConfigExportLiveEvidence, { outcome: "published" }> {
+  const consumerEvidence = pinnedConsumerEvidence(imageRef);
   return {
     outcome: "published",
     agent: "nvidia.fabric.hermes",
@@ -121,9 +125,10 @@ function passingEvidence(): Extract<HermesConfigExportLiveEvidence, { outcome: "
     },
     credentialReferenceMatches: true,
     credentialValuesOmitted: true,
+    gatewayPortMatches: true,
     identityDriftPreventedPublication: true,
     identityDriftReported: true,
-    managedImageIsPlaceholder: true,
+    agentImageMatches: true,
     interfacesOmitted: true,
     dashboardRuntimeMatches: true,
     inferenceEndpointMatches: true,
@@ -133,13 +138,13 @@ function passingEvidence(): Extract<HermesConfigExportLiveEvidence, { outcome: "
   };
 }
 
-function pinnedConsumerEvidence(): V1ParseSummary {
+function pinnedConsumerEvidence(imageRef = V1_IMAGE_REF_PLACEHOLDER): V1ParseSummary {
   return {
-    revision: "d1d0c87e535f9c757f47dde6ee157e9859dd91fd",
+    revision: V1ALPHA1_CHECKED_REVISION,
     sandboxes: {
       hermes: {
         harnessKind: "nvidia.fabric.hermes",
-        imageRef: V1_IMAGE_REF_PLACEHOLDER,
+        imageRef,
         integrationRefs: [],
       },
     },
@@ -216,6 +221,32 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
   });
 
+  it("checks that both launchers export the Hermes image for the reported release", async () => {
+    const pin = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
+      adapters.includes("nvidia.fabric.hermes"),
+    )!;
+    const raw = `# release tag="${V1_RELEASE_PINS.release}"\n${JSON.stringify(exportedHermesDocument(pin.reference))}`;
+    const writeExport = async (_command: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      return { exitCode: 0, stderr: "", stdout: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+    await expect(
+      runEnabledFixture([], false, {}, pinnedConsumerEvidence(pin.reference)),
+    ).resolves.toEqual({
+      checked: true,
+      passed: true,
+    });
+    expect(mocks.writeJson).toHaveBeenCalledWith(
+      "hermes-config-export-live-evidence.json",
+      passingEvidence(pin.reference),
+    );
+  });
+
   it.each([
     {
       label: "configured",
@@ -256,9 +287,10 @@ describe("Hermes config export live evidence", () => {
     "aliasesEquivalent",
     "credentialReferenceMatches",
     "credentialValuesOmitted",
+    "gatewayPortMatches",
     "identityDriftPreventedPublication",
     "identityDriftReported",
-    "managedImageIsPlaceholder",
+    "agentImageMatches",
     "interfacesOmitted",
     "dashboardRuntimeMatches",
     "inferenceEndpointMatches",
@@ -1106,6 +1138,29 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeJson).toHaveBeenCalledWith(
       "hermes-config-export-live-evidence.json",
       expect.objectContaining({ consumer: expect.objectContaining({ passed: false }) }),
+    );
+    expect(mocks.writeText).not.toHaveBeenCalled();
+  });
+
+  it("withholds YAML when the exported Docker port differs from the registry gateway port (#14696)", async () => {
+    const exported = exportedHermesDocument();
+    exported.spec.gateway.target.docker.port = 18_081;
+    const writeExport = async (_command: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, JSON.stringify(exported));
+      return { exitCode: 0, stderr: "", stdout: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+    expect(mocks.writeJson).toHaveBeenCalledWith(
+      "hermes-config-export-live-evidence.json",
+      expect.objectContaining({
+        gatewayPortMatches: false,
+        consumer: expect.objectContaining({ passed: true }),
+      }),
     );
     expect(mocks.writeText).not.toHaveBeenCalled();
   });

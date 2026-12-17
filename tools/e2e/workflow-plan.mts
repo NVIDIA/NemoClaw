@@ -25,10 +25,7 @@ import {
   discoverCredentialFreeTests,
   SHARED_E2E_JOB_ID,
 } from "./credential-free-tests.mts";
-import {
-  DGX_STATION_DISPATCH_TARGET,
-  JETSON_DISPATCH_TARGET,
-} from "./jetson-dispatch-contract.mts";
+import { DGX_STATION_DISPATCH_TARGET } from "./dispatch-contract.mts";
 import { normalizeE2eSelectorIds } from "./selector-aliases.mts";
 import {
   catalogueExclusionReason,
@@ -452,16 +449,6 @@ function isCatalogueMatrices(
   );
 }
 
-function emptyCatalogueMatrices(): Record<E2eExecutionProfile, E2eCatalogueMatrixRow[]> {
-  return {
-    standard: [],
-    "nvidia-api": [],
-    "nvidia-inference": [],
-    "hosted-inference": [],
-    "github-read": [],
-  };
-}
-
 function catalogueMatrices(
   targets: readonly E2eCatalogueTarget[],
   gatewayRuntimes: readonly E2eGatewayRuntime[],
@@ -684,24 +671,6 @@ export function buildE2eWorkflowPlan(
   }
 
   const inventory = readFreeStandingJobsInventory();
-  const jetsonDispatchSelected =
-    (jobs.length === 1 && jobs[0] === JETSON_DISPATCH_TARGET && targets.length === 0) ||
-    (targets.length === 1 && targets[0] === JETSON_DISPATCH_TARGET && jobs.length === 0);
-  if (jetsonDispatchSelected) {
-    return withCoverageMatrix(
-      {
-        gatewayRuntimes,
-        matrix: [],
-        testMatrix: [],
-        catalogueMatrices: emptyCatalogueMatrices(),
-        selectedJobs: [JETSON_DISPATCH_TARGET],
-        runtimeProvidersByJob: { [JETSON_DISPATCH_TARGET]: ["none"] },
-        hermesSelected: false,
-        explicitOnlyJobs: [...inventory.explicitOnlyJobs],
-      },
-      inventory,
-    );
-  }
   const credentialFreeTests = discoverCredentialFreeTests();
   const catalogueIds = new Set(
     E2E_TARGET_CATALOGUE.flatMap((target) => [target.id, target.targetId]),
@@ -806,19 +775,7 @@ export function buildE2eWorkflowPlan(
         gatewayRuntimes,
         includeStagingBrevLaunchable: options.includeStagingBrevLaunchable,
       });
-      const { coverageMatrix: _coverageMatrix, ...planWithoutCoverage } = plan;
-      const selectedJobs = [...new Set([...plan.selectedJobs, JETSON_DISPATCH_TARGET])];
-      return withCoverageMatrix(
-        {
-          ...planWithoutCoverage,
-          selectedJobs,
-          runtimeProvidersByJob: {
-            ...plan.runtimeProvidersByJob,
-            [JETSON_DISPATCH_TARGET]: ["none"],
-          },
-        },
-        inventory,
-      );
+      return plan;
     }
     const focusedLegacyJobs = focusedE2eJobsForChangedFiles(changedFiles, inventory);
     const directlySelectedCatalogueTargets = catalogueTargetsForChangedFiles(changedFiles);
@@ -847,7 +804,6 @@ export function buildE2eWorkflowPlan(
     if (selectedJobSet.has("mcp-bridge")) {
       selectedJobSet.add("openshell-credential-generation-window");
     }
-    selectedJobSet.add(JETSON_DISPATCH_TARGET);
     const selectedJobs = [...selectedJobSet];
     const runtimeSelectedJobs = selectedJobs.filter(
       (job) =>

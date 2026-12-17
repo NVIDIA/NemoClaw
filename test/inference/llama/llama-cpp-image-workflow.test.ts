@@ -282,7 +282,7 @@ esac
           WORKFLOW_JOB: JSON.stringify(scenario.jobMetadata ?? {}),
           GITHUB_RUN_ID: "123",
           GITHUB_RUN_ATTEMPT: "1",
-          ALLOWED_REF: "refs/heads/main",
+          ALLOWED_REF: ref === "refs/heads/v0" ? ref : "refs/heads/main",
           PUBLICATION_TRIGGER: "workflow_dispatch",
           PUBLICATION_ENABLED: "true",
           IMAGE: "ghcr.io/nvidia/nemoclaw/llama-cpp-server",
@@ -299,8 +299,7 @@ esac
           RECEIPT_SCHEMA_VERSION: "1",
           QUALIFICATION: JSON.stringify(imageManifest.spec?.publication?.qualification),
           CANDIDATE_TAG_TEMPLATE: "llama-cpp-candidate-{runId}-{runAttempt}",
-          SIGNATURE_IDENTITY:
-            "https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@refs/heads/main",
+          SIGNATURE_IDENTITY: `https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@${ref === "refs/heads/v0" ? ref : "refs/heads/main"}`,
           CALLER_WORKFLOW_REF:
             scenario.caller ?? `NVIDIA/NemoClaw/.github/workflows/llama-cpp-image.yaml@${ref}`,
           INPUT_CANDIDATE_TAG: "llama-cpp-candidate-123-1",
@@ -447,7 +446,7 @@ describe("llama.cpp image PR workflow", () => {
     },
   );
 
-  it.each(["refs/heads/main", approvedPublicationRef])(
+  it.each(["refs/heads/main", "refs/heads/v0", approvedPublicationRef])(
     "binds manual publication and signing to the authorized ref [%s]",
     (ref) => {
       const gate = namedStep(
@@ -458,7 +457,7 @@ describe("llama.cpp image PR workflow", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.output).toContain(`publication_ref=${ref}`);
       expect(result.output).toContain(
-        `signature_identity=https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@${ref === "refs/heads/main" ? ref : trustedPublisherSha}`,
+        `signature_identity=https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@${ref === "refs/heads/main" || ref === "refs/heads/v0" ? ref : trustedPublisherSha}`,
       );
       const attest = namedStep(
         required(attestationWorkflow.jobs?.["validate-inputs"], "attestation gate missing"),
@@ -559,7 +558,7 @@ describe("llama.cpp image PR workflow", () => {
       "src/lib/onboard/runtime-provider/docker-operation-authority.ts",
     );
     expect(workflow.on?.workflow_dispatch?.inputs?.publish).toEqual({
-      description: "Publish a run-unique candidate from main",
+      description: "Publish a run-unique candidate from v0",
       required: true,
       default: false,
       type: "boolean",

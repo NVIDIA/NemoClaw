@@ -23,8 +23,8 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/e2e/support/hermes-workflow-boundary.test.ts",
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
-  "test/e2e/support/jetson-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
+  "test/e2e/support/brev-public-fixture-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
   "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
@@ -47,6 +47,24 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
+    pattern:
+      /(?:^|\/)(?:\.github\/workflows\/(?:public-fixture-key-canary|e2e-public-fixture-canary)\.yaml|tools\/e2e\/public-fixture-key-canary\.py)$/,
+    testsToRun: runTests(
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+      "test/e2e/support/brev-public-fixture-handoff.test.ts",
+      "test/e2e/support/public-fixture-key-canary.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)(?:\.github\/actions\/(?:brev-public-fixtures|unseal-public-fixture)\/action\.yaml|\.github\/workflows\/e2e-public-fixtures\.yaml|tools\/e2e\/brev-public-fixture(?:-handoff|-ownership)?\.mts)$/,
+    testsToRun: runTests(
+      "test/e2e/support/brev-public-fixture-controller.test.ts",
+      "test/e2e/support/brev-public-fixture-handoff.test.ts",
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
     testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
   },
@@ -60,14 +78,20 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)\.github\/workflows\/candidate-(?:upgrade-admission|review-signal)\.yaml$/,
+    testsToRun: runTests(
+      "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/pr-self-hosted\.yaml$/,
+    testsToRun: runTests("test/e2e/support/pr-self-hosted-llama-selector.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
     ),
-  },
-  {
-    pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
-    testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
   },
   {
     pattern:
@@ -214,20 +238,30 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)test\/helpers\/(?:onboard-fixture-contract\.json|onboard-script-mocks\.cjs)$/,
     testsToRun: runTests(
+      "test/agents/hermes/hermes-config-transaction-wiring.test.ts",
+      "test/credentials/rebuild-credential-hydration.test.ts",
+      "test/credentials/rebuild-credential-preflight.test.ts",
       "test/helpers/onboard-created-sandbox-fixture.test.ts",
       "test/onboarding/onboard-custom-dockerfile.test.ts",
       "test/onboarding/onboard-extra-provider-reconciliation.test.ts",
+      "test/onboarding/onboard-failed-backup-route.test.ts",
       "test/onboarding/onboard-fresh-create-identity.test.ts",
+      "test/onboarding/onboard-fsm-live-slices.test.ts",
+      "test/onboarding/onboard-inference-smoke.test.ts",
       "test/onboarding/onboard-installer-restore-intent.test.ts",
       "test/onboarding/onboard-messaging.test.ts",
+      "test/onboarding/onboard-pi-native-lifecycle.test.ts",
       "test/onboarding/onboard-prepared-build-context.test.ts",
+      "test/onboarding/onboard-prepared-gateway-handoff.test.ts",
       "test/onboarding/onboard-reservation-recreate.test.ts",
       "test/onboarding/onboard-sandbox-build.test.ts",
       "test/onboarding/onboard-sandbox-recreation.test.ts",
       "test/onboarding/onboard-script-mocks-contract.test.ts",
       "test/onboarding/onboard-terminal-dashboard.test.ts",
       "test/onboarding/onboard.test.ts",
+      "test/runtime/gateway/gateway-state-reconcile-2276.test.ts",
       "test/security/shellquote-sandbox.test.ts",
+      "test/security/strict-tool-call-probe.test.ts",
       "test/repository/source-require-loader.test.ts",
     ),
   },
@@ -291,6 +325,10 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       "test/inference/managed/managed-image-publication-workflow.test.ts",
       "test/runtime/sandbox/sandbox-provisioning.test.ts",
     ),
+  },
+  {
+    pattern: /(?:^|\/)scripts\/security\/build-pip-security-packages\.py$/,
+    testsToRun: runTests("test/install/pip-security-packages.test.ts"),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/install-switchyard\.py$/,
@@ -443,8 +481,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/scripts/backup-workspace.test.ts"),
   },
   {
-    pattern: /(?:^|\/)tools\/e2e\/contracts\/v1\/jetson-dispatch\.json$/,
-    testsToRun: runTests("test/e2e/support/jetson-dispatch-client.test.ts"),
+    pattern: /(?:^|\/)tools\/e2e\/contracts\/v3\/dgx-station-dispatch\.json$/,
+    testsToRun: runTests(
+      "test/e2e/support/dispatch-client.test.ts",
+      "test/e2e/support/dgx-station-dispatch.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/base-image\.yaml$/,
@@ -470,6 +511,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       "test/e2e/support/managed-podman-docker-guard.test.ts",
       "test/inference/managed/managed-image-mcp-bridge-publication.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
     ),
   },
@@ -521,6 +563,13 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)scripts\/checks\/inspect-published-manifest-raw\.sh$/,
+    testsToRun: runTests(
+      "test/platform/images/inspect-published-manifest-raw.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)scripts\/checks\/pull-public-exact-digest\.sh$/,
     testsToRun: runTests(
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
@@ -539,16 +588,19 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/e2e/support/e2e-manifests.test.ts"),
   },
   {
-    pattern: /(?:^|\/)\.github\/workflows\/e2e\.yaml$/,
+    pattern:
+      /(?:^|\/)(?:\.github\/workflows\/e2e(?:-public-fixture-consumer)?\.yaml|tools\/e2e\/public-fixture-consumer-workflow\.mts)$/,
     testsToRun: runTests(
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
     ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/e2e-standard-profile\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/standard-profile-workflow-boundary.test.ts",
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
       "test/e2e/support/openshell-sdk-install.test.ts",
     ),
   },
@@ -596,7 +648,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs(?:-v1)?\.yaml|test\/helpers\/post-merge-docs-fixtures\.ts|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
+      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs\.yaml|test\/helpers\/post-merge-docs-fixtures\.ts|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
     testsToRun: runTests(
       "test/generation/post-merge-docs.test.ts",
       "test/generation/post-merge-docs-v1.test.ts",

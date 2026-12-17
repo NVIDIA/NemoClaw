@@ -562,4 +562,29 @@ describe("sandbox-create-stream", () => {
       sawProgress: false,
     });
   });
+
+  it("exits non-zero without reporting Ready when readyCheck returns false and failureCheck triggers", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild();
+    const logLine = vi.fn();
+    const promise = streamSandboxCreate("echo create", dockerEnv, {
+      spawnImpl: () => child,
+      readyCheck: () => false,
+      failureCheck: () => "OpenShell did not confirm one exact durable identity.",
+      pollIntervalMs: 50,
+      heartbeatIntervalMs: 1_000,
+      silentPhaseMs: 10_000,
+      logLine,
+    });
+
+    await vi.advanceTimersByTimeAsync(60);
+
+    const result = await promise;
+    expect(result).toMatchObject({
+      status: 1,
+      output: expect.stringContaining("OpenShell did not confirm one exact durable identity."),
+    });
+    expect(result.forcedReady).toBeUndefined();
+    expect(logLine.mock.calls.flat().join("\n")).not.toContain("Sandbox reported Ready");
+  });
 });

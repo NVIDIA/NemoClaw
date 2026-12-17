@@ -82,6 +82,30 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     ],
   },
   {
+    file: "node_modules/libnpmdiff/lib/index.js",
+    sha256: "8762e2f0ad5d12e9e0cd2f9d00a3e93451a1f27b38d1b8e72848126c7018fabd",
+    edits: [
+      [
+        "const diff = async (specs, opts = {}) => {",
+        `const finishArchiveReads = async reads => {
+  const results = await Promise.allSettled(reads.map(async read => read()))
+  const failure = results.find(result => result.status === 'rejected')
+  if (failure) throw failure.reason
+  return results.map(result => result.value)
+}
+
+const diff = async (specs, opts = {}) => {`,
+      ],
+      [
+        "await Promise.all(specs.map(spec => pacote.manifest(spec, {",
+        "await finishArchiveReads(specs.map(spec => () => pacote.manifest(spec, {",
+      ],
+      ["= await Promise.all([", "= await finishArchiveReads(["],
+      ["    getTarball(aManifest, opts),", "    () => getTarball(aManifest, opts),"],
+      ["    getTarball(bManifest, opts),", "    () => getTarball(bManifest, opts),"],
+    ],
+  },
+  {
     file: "lib/utils/tar.js",
     sha256: "4e2b3f4dd2d35e3eb31fe27c91ca89798e832aa813db946c8773fffab50ceae6",
     edits: [

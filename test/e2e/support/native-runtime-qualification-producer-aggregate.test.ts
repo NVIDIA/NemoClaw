@@ -160,7 +160,7 @@ function candidateReceipts(
   return executionPath;
 }
 
-function fixture() {
+function fixture(baseRef: "main" | "v0" = "main") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "native-runtime-aggregate-"));
   roots.push(root);
   const plan = buildNativeRuntimeQualificationProducerPlan({
@@ -170,7 +170,7 @@ function fixture() {
       pullRequestNumber: 9144,
       candidateRepository: "NVIDIA/NemoClaw",
       candidateSha: "a".repeat(40),
-      baseRef: "main",
+      baseRef,
       baseSha: "b".repeat(40),
       workflowSha: "b".repeat(40),
       producerRunId: "7001",
@@ -210,6 +210,22 @@ afterEach(() => {
 });
 
 describe("native runtime qualification producer aggregate", () => {
+  it(
+    "retains the v0 branch through all 24 receipts and canonical consumption",
+    AGGREGATE_TEST_OPTIONS,
+    () => {
+      const value = fixture("v0");
+      const envelope = aggregateNativeRuntimeQualificationProducerEvidence({
+        plan: value.plan,
+        caseArtifactRoot: value.artifactRoot,
+        evidenceDirectory: value.evidenceDirectory,
+        aggregateJobId: 811,
+      });
+      expect(envelope.cases).toHaveLength(24);
+      expect(envelope.cases.every((entry) => entry.protectedRun.baseRef === "v0")).toBe(true);
+    },
+  );
+
   it(
     "binds the exact 24-case cohort to one protected aggregate job",
     AGGREGATE_TEST_OPTIONS,

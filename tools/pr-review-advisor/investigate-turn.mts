@@ -21,7 +21,7 @@ export type InvestigateTurnContext = {
 };
 
 export function buildInvestigateTurn(context: InvestigateTurnContext): AdvisorPromptTurn {
-  const json = (value: unknown) => JSON.stringify(value, null, 2);
+  const json = (value: unknown) => JSON.stringify(value);
   const contextToolResults = [
     createAdvisorContextToolResult(
       "pr_review_scope_risk_context",

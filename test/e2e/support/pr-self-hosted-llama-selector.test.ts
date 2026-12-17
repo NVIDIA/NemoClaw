@@ -68,10 +68,10 @@ type RunProcessResult = {
   stderr: string;
 };
 
-function runProcess(file: string, args: readonly string[], env: NodeJS.ProcessEnv) {
+function runBashCommand(args: readonly string[], env: NodeJS.ProcessEnv) {
   return new Promise<RunProcessResult>((resolve) => {
     execFile(
-      file,
+      "bash",
       [...args],
       { encoding: "utf8", env, killSignal: "SIGKILL", timeout: 10_000 },
       (error, stdout, stderr) => {
@@ -138,7 +138,7 @@ async function executeSelector(
   filesResponse = JSON.stringify([changedFiles.map((filename) => ({ filename }))]),
   prResponse = JSON.stringify({
     number: 8748,
-    base: { sha: baseSha },
+    base: { ref: "main", sha: baseSha },
     changed_files: reportedChangedFileCount,
     head: { sha: CANDIDATE_SHA },
   }),
@@ -164,8 +164,7 @@ fi
   writeFileSync(outputPath, "");
 
   try {
-    const result = await runProcess(
-      "bash",
+    const result = await runBashCommand(
       ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
       {
         ...process.env,
@@ -219,6 +218,142 @@ function selectHermesRootEntrypoint(
 }
 
 describe.concurrent("generic NVIDIA GPU PR selection", () => {
+  it.each(["main", "v0"])("retains the authenticated %s base branch", async (baseRef) => {
+    const output = await executeSelector(
+      selectorScript(),
+      "generic-gpu-base",
+      [],
+      CANDIDATE_SHA,
+      BASE_SHA,
+      0,
+      0,
+      0,
+      "[[]]",
+      JSON.stringify({
+        base: { ref: baseRef, sha: BASE_SHA },
+        changed_files: 0,
+        head: { sha: CANDIDATE_SHA },
+      }),
+    );
+    expect(Object.fromEntries(output.split("\n").map((line) => line.split("=")))).toMatchObject({
+      base_ref: baseRef,
+      base_sha: BASE_SHA,
+    });
+  });
+
+  it.each([undefined, null, 1, "", "v1", " main ", "v0\nmain", "v0;exit 0"])(
+    "rejects base branch %s without publishing selector outputs",
+    async (baseRef) => {
+      await executeSelector(
+        selectorScript(),
+        "generic-gpu-invalid-base",
+        [],
+        CANDIDATE_SHA,
+        BASE_SHA,
+        0,
+        0,
+        4,
+        "[[]]",
+        JSON.stringify({
+          base: { ref: baseRef, sha: BASE_SHA },
+          changed_files: 0,
+          head: { sha: CANDIDATE_SHA },
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ["main", "candidate-catalog"],
+    ["v0", "candidate-catalog"],
+    ["main", "base-cohort"],
+    ["v0", "base-cohort"],
+  ])("passes the authenticated %s branch through %s selection", async (baseRef, selection) => {
+    const output = await executeSelector(
+      selectorScript(),
+      "generic-gpu-publication-base",
+      ["scripts/install.sh"],
+      CANDIDATE_SHA,
+      BASE_SHA,
+      0,
+      1,
+      0,
+      '[[{"filename":"scripts/install.sh"}]]',
+      JSON.stringify({
+        base: { ref: baseRef, sha: BASE_SHA },
+        changed_files: 1,
+        head: { sha: CANDIDATE_SHA },
+      }),
+    );
+    const outputs = Object.fromEntries(output.split("\n").map((line) => line.split("=")));
+    const publication =
+      workflow().jobs["select-llama-cpp-generic-gpu"]?.steps?.find(
+        (step) => step.id === "publication",
+      ) ?? assert.fail("Copied-PR publication fixture is missing its step");
+    const script =
+      publication.run ?? assert.fail("Copied-PR publication fixture is missing its script");
+    const directory = mkdtempSync(join(tmpdir(), "nemoclaw-copied-publication-base-"));
+    const tracePath = join(directory, "calls");
+    const outputPath = join(directory, "github-output");
+    writeFileSync(outputPath, "");
+    const env = Object.fromEntries(
+      Object.entries(publication.env ?? {}).map(([name, value]) => [
+        name,
+        value
+          .replace(
+            /\$\{\{ steps\.changed\.outputs\.(\w+) \}\}/gu,
+            (_expression, key) => outputs[key] ?? "",
+          )
+          .replace("${{ github.repository }}", "NVIDIA/NemoClaw")
+          .replace("${{ github.token }}", "test-token"),
+      ]),
+    );
+    try {
+      const result = await runBashCommand(
+        [
+          "--noprofile",
+          "--norc",
+          "-c",
+          `
+node() {
+  if [[ "$*" == *tools/e2e/pr-managed-image-publication.mts* ]]; then
+    printf 'resolver|%s\\n' "\${PR_BASE_REF:-}" >> "$TRACE_PATH"
+    printf '%s\\n' "$SELECTION"
+  else
+    printf 'base|%s|%s|%s|%s|%s|%s\\n' "$GITHUB_REF" "$GITHUB_SHA" "$EXPECTED_SHA" \\
+      "$PUBLICATION_HISTORY_ALLOW_NON_HEAD" "$REQUIRE_MANAGED_IMAGE_PUBLICATION" \\
+      "$SELECT_NEAREST_SUCCESSFUL_PUBLICATION" >> "$TRACE_PATH"
+  fi
+}
+sleep() { return 97; }
+${script}`,
+        ],
+        {
+          ...process.env,
+          ...env,
+          GITHUB_OUTPUT: outputPath,
+          GITHUB_REF: "refs/heads/pull-request/8748",
+          GITHUB_SHA: CANDIDATE_SHA,
+          RUNNER_TEMP: directory,
+          SELECTION: selection,
+          TRACE_PATH: tracePath,
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(tracePath, "utf8").trim().split("\n")).toEqual([
+        `resolver|${baseRef}`,
+        ...(selection === "base-cohort"
+          ? [`base|refs/heads/${baseRef}|${BASE_SHA}|${BASE_SHA}|1|1|0`]
+          : []),
+      ]);
+      expect(readFileSync(outputPath, "utf8")).toBe(
+        selection === "candidate-catalog" ? `head_sha=${CANDIDATE_SHA}\n` : "",
+      );
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
   // source-shape-contract: security -- The copied PR workflow must run the exact Hermes root-entrypoint recovery proof while excluding unrelated image jobs
   it("runs the Hermes root-entrypoint recovery proof for the copied PR revision", ({ expect }) => {
     const selector = workflow().jobs["select-hermes-root-entrypoint"];
@@ -332,7 +467,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
     async (changedFile, { expect }) => {
       const result = await selectGenericGpuLane([changedFile]);
       expect(result).toBe(
-        `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
+        `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
       );
     },
   );
@@ -342,7 +477,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
     async (changedFile, { expect }) => {
       const result = await selectGenericGpuLane([changedFile]);
       expect(result).toBe(
-        `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
+        `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
       );
     },
   );
@@ -352,7 +487,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
     async (changedFile, { expect }) => {
       const result = await selectGenericGpuLane([changedFile]);
       expect(result).toBe(
-        `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
+        `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
       );
     },
   );
@@ -362,7 +497,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
     async (changedFile, { expect }) => {
       const result = await selectGenericGpuLane([changedFile]);
       expect(result).toBe(
-        `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
+        `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
       );
     },
   );
@@ -374,7 +509,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
       "test/e2e/fixtures/llama-cpp-runtime-diagnostics.ts",
     ]);
     expect(result).toBe(
-      `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
+      `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
     );
   });
 
@@ -383,7 +518,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
     async (changedFile, { expect }) => {
       const result = await selectGenericGpuLane([changedFile]);
       expect(result).toBe(
-        `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
+        `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
       );
     },
   );
@@ -393,7 +528,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
   }) => {
     const result = await selectGenericGpuLane(["src/lib/onboard/runtime-provider/podman.ts"]);
     expect(result).toBe(
-      `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
+      `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
     );
   });
 
@@ -402,7 +537,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
   }) => {
     const result = await selectGenericGpuLane(["src/lib/inference/platform-identity/n1x.ts"]);
     expect(result).toBe(
-      `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
+      `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
     );
   });
 
@@ -411,7 +546,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
   }) => {
     const result = await selectGenericGpuLane(["docs/get-started/quickstart.mdx"]);
     expect(result).toBe(
-      `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
+      `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
     );
   });
 
@@ -521,7 +656,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
       "[[]]",
       JSON.stringify({
         number: 8748,
-        base: { sha: BASE_SHA },
+        base: { ref: "main", sha: BASE_SHA },
         head: { sha: CANDIDATE_SHA },
       }),
     );
@@ -542,7 +677,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
         response,
       );
       expect(result).toBe(
-        `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
+        `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=false`,
       );
     },
   );
@@ -560,7 +695,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
       '[[{"filename":"docs/readme.md"}],[{"filename":"scripts/install.sh"}]]',
     );
     expect(result).toBe(
-      `base_sha=${BASE_SHA}\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
+      `base_sha=${BASE_SHA}\nbase_ref=main\nhead_sha=${CANDIDATE_SHA}\npr_number=8748\nselected=true`,
     );
   });
 
@@ -627,6 +762,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
         CANDIDATE_SHA: "${{ steps.changed.outputs.head_sha }}",
         GITHUB_TOKEN: "${{ github.token }}",
         MANAGED_IMAGE_SHA: "${{ steps.changed.outputs.head_sha }}",
+        PR_BASE_REF: "${{ steps.changed.outputs.base_ref }}",
         PR_NUMBER: "${{ steps.changed.outputs.pr_number }}",
       },
       if: "${{ steps.changed.outputs.selected == 'true' }}",
@@ -635,7 +771,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
     expect(publication?.run).toContain("candidate-catalog)");
     expect(publication?.run).toContain("base-cohort)");
     expect(publication?.run).toContain("sleep 30");
-    expect(publication?.run).toContain("export GITHUB_REF=refs/heads/main");
+    expect(publication?.run).toContain('export GITHUB_REF="refs/heads/${PR_BASE_REF}"');
     expect(publication?.run).toContain('export GITHUB_SHA="$EXPECTED_SHA"');
     expect(publication?.run).toContain(
       "node --no-warnings tools/e2e/base-image-publication.mts \\",

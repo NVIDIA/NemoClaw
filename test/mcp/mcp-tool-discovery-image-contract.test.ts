@@ -334,7 +334,7 @@ describe("MCP tool discovery image contract", () => {
   // source-shape-contract: security -- Exact reviewed runtime digests reject substituted executable and license artifacts before managed image construction.
   it.each([
     {
-      expectedHash: "4aee80a4f4ff3e8731fc9d33df61779609e7d66e7a102b2b5ab8bbfbf3d46035",
+      expectedHash: "13ce97c53e9b49d54d1ef61a61a73066d2e98c22ef7a421f40f522fd99c49666",
       relativePath: "managed-startup-direct-image-runtime.bundle",
     },
     {
@@ -397,7 +397,9 @@ describe("MCP tool discovery image contract", () => {
         forward_auth: false,
       }),
     });
-    expect(installed.routes).toMatchObject({ switchyard: { classifier_target: "capable" } });
+    expect(installed.routes).toMatchObject({
+      switchyard: { classifier_target: "capable", max_output_tokens: 8192 },
+    });
     expect(
       artifacts.map(([source, target]) => ({
         staged: fs.existsSync(source),
@@ -407,32 +409,39 @@ describe("MCP tool discovery image contract", () => {
     ).toEqual(artifacts.map(([, , contents]) => ({ staged: false, contents, mode: 0o444 })));
   });
 
-  it("rejects stale Switchyard client policy without changing staged or installed files", () => {
-    const { result, artifacts, deployment, serialized } = runSwitchyardBundleInstall((value) =>
-      value.replaceAll(/^timeout_ms = 120000\nmax_retries = 0\n/gm, ""),
-    );
-    expect(deployment).not.toBe(serialized.switchyardDeploymentToml);
-    expect(result).toMatchObject({
-      status: 1,
-      stdout: "",
-      stderr: expect.stringContaining("generated Hermes routing artifact is invalid:"),
-    });
-    expect(
-      artifacts.map(([source, target]) => ({
-        staged: fs.readFileSync(source, "utf8"),
-        installed: fs.readFileSync(target, "utf8"),
-        sourceMode: fs.statSync(source).mode & 0o777,
-        targetMode: fs.statSync(target).mode & 0o777,
-      })),
-    ).toEqual(
-      artifacts.map(([, , contents]) => ({
-        staged: contents,
-        installed: "previous configuration",
-        sourceMode: 0o600,
-        targetMode: 0o444,
-      })),
-    );
-  });
+  it.each([
+    [
+      "client policy",
+      (value: string) => value.replaceAll(/^timeout_ms = 120000\nmax_retries = 0\n/gm, ""),
+    ],
+    ["judge budget", (value: string) => value.replace(/^max_output_tokens = 8192\n/m, "")],
+  ] as const)(
+    "rejects stale Switchyard %s without changing staged or installed files",
+    (_name, transform) => {
+      const { result, artifacts, deployment, serialized } = runSwitchyardBundleInstall(transform);
+      expect(deployment).not.toBe(serialized.switchyardDeploymentToml);
+      expect(result).toMatchObject({
+        status: 1,
+        stdout: "",
+        stderr: expect.stringContaining("generated Hermes routing artifact is invalid:"),
+      });
+      expect(
+        artifacts.map(([source, target]) => ({
+          staged: fs.readFileSync(source, "utf8"),
+          installed: fs.readFileSync(target, "utf8"),
+          sourceMode: fs.statSync(source).mode & 0o777,
+          targetMode: fs.statSync(target).mode & 0o777,
+        })),
+      ).toEqual(
+        artifacts.map(([, , contents]) => ({
+          staged: contents,
+          installed: "previous configuration",
+          sourceMode: 0o600,
+          targetMode: 0o444,
+        })),
+      );
+    },
+  );
 
   it("executes the reviewed MCP discovery runtime artifact", () => {
     const bundleRoot = path.join(

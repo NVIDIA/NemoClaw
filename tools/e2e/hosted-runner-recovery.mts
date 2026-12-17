@@ -189,10 +189,11 @@ function eligibleRunDefinition(
     definition.path !== source.path ||
     definition.runName !== source.runName ||
     workflow.id !== source.workflowId ||
-    workflow.state !== "active" ||
+    (workflow.state !== "active" &&
+      !(source.headBranch === "v0" && workflow.state === "deleted")) ||
     source.repository !== repository ||
     source.headRepository !== repository ||
-    source.headBranch !== "main" ||
+    (source.headBranch !== "main" && source.headBranch !== "v0") ||
     source.htmlUrl !== exactRunUrl ||
     !(definition.events as readonly string[]).includes(source.event)
   ) {
@@ -252,7 +253,7 @@ async function latestEligibleRunEvidence(options: {
   for (let page = 1; page <= MAX_WORKFLOW_RUN_PAGES; page += 1) {
     const response = validateWorkflowRunsPage(
       await githubApi<unknown>(
-        `repos/${options.repository}/actions/workflows/${options.workflow.id}/runs?branch=main&per_page=100&page=${page}`,
+        `repos/${options.repository}/actions/workflows/${options.workflow.id}/runs?branch=${options.source.headBranch}&per_page=100&page=${page}`,
         options.token,
         { userAgent: USER_AGENT },
       ),
@@ -262,7 +263,7 @@ async function latestEligibleRunEvidence(options: {
       throw new Error("GitHub returned an unstable workflow run count");
     }
     for (const run of response.runs) {
-      if (run.workflowId !== options.workflow.id) {
+      if (run.workflowId !== options.workflow.id || run.headBranch !== options.source.headBranch) {
         throw new Error("workflow run listing crossed its authenticated workflow boundary");
       }
       if (runIds.has(run.id)) {

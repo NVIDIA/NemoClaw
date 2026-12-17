@@ -19,7 +19,8 @@ The project globs in `vitest.config.ts` must remain disjoint and exhaustive.
 
 ## Early changed-input validation
 
-Run `npm run test:changed -- --changed=origin/main` to compare the working tree with the PR base.
+Run `npm run test:changed -- --changed=origin/v0` for a PR targeting `v0`.
+For another target branch, replace `origin/v0` with that PR's authenticated base ref.
 The default comparison is `HEAD`; staged, unstaged, deleted, and untracked inputs are included.
 The command runs source and integration projects, including mapped tests for files that Vitest cannot import.
 It reuses `test/helpers/vitest-watch-triggers.ts`; add concrete opaque-input relationships there.

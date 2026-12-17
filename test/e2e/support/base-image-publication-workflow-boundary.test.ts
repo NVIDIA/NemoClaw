@@ -71,6 +71,7 @@ function runClassifier(environment: {
   baseSha?: string;
   checkoutSha: string;
   eventName: string;
+  prBaseRef?: string;
   ref: string;
   repository: string;
   workflowSha?: string;
@@ -89,6 +90,7 @@ function runClassifier(environment: {
         CHECKOUT_SHA: environment.checkoutSha,
         EVENT_NAME: environment.eventName,
         GITHUB_OUTPUT: outputPath,
+        PR_BASE_REF: environment.prBaseRef ?? (environment.checkoutSha ? "main" : ""),
         REF: environment.ref,
         REPOSITORY: environment.repository,
         WORKFLOW_SHA: environment.workflowSha ?? "c".repeat(40),
@@ -131,6 +133,7 @@ describe("base-image publication workflow boundary (#7372)", () => {
       env: {
         EXPECTED_SHA: mode.expected_sha,
         PUBLICATION_HISTORY_ALLOW_NON_HEAD: mode.allow_non_head,
+        PUBLICATION_REF: mode.publication_ref,
         SELECT_NEAREST_SUCCESSFUL_PUBLICATION: mode.select_nearest_successful,
       },
     });
@@ -152,15 +155,71 @@ describe("base-image publication workflow boundary (#7372)", () => {
   });
 
   it.each([
-    ["push to main", "push", "", "refs/heads/main", "0", "c".repeat(40), "0"],
-    ["manual main", "workflow_dispatch", "", "refs/heads/main", "0", "c".repeat(40), "1"],
     [
-      "controller-selected PR",
+      "push to main",
+      "push",
+      "",
+      "refs/heads/main",
+      "",
+      "0",
+      "c".repeat(40),
+      "refs/heads/main",
+      "0",
+    ],
+    ["push to v0", "push", "", "refs/heads/v0", "", "0", "c".repeat(40), "refs/heads/v0", "0"],
+    [
+      "manual main",
+      "workflow_dispatch",
+      "",
+      "refs/heads/main",
+      "",
+      "0",
+      "c".repeat(40),
+      "refs/heads/main",
+      "1",
+    ],
+    [
+      "manual v0",
+      "workflow_dispatch",
+      "",
+      "refs/heads/v0",
+      "",
+      "0",
+      "c".repeat(40),
+      "refs/heads/v0",
+      "1",
+    ],
+    [
+      "controller-selected PR targeting main from candidate branch",
       "workflow_dispatch",
       "a".repeat(40),
       "refs/heads/candidate",
+      "main",
       "1",
       "b".repeat(40),
+      "refs/heads/main",
+      "1",
+    ],
+    [
+      "controller-selected PR targeting v0 from main branch",
+      "workflow_dispatch",
+      "a".repeat(40),
+      "refs/heads/main",
+      "v0",
+      "1",
+      "b".repeat(40),
+      "refs/heads/v0",
+      "1",
+    ],
+    [
+      "controller-selected PR targeting main from v0 branch",
+      "workflow_dispatch",
+      "a".repeat(40),
+      "refs/heads/v0",
+      "main",
+      "1",
+      "b".repeat(40),
+      "refs/heads/main",
       "1",
     ],
     [
@@ -168,42 +227,74 @@ describe("base-image publication workflow boundary (#7372)", () => {
       "workflow_dispatch",
       "a4f9b59aa64f88532a3e64e949dd1b4068aa1f1e",
       "refs/heads/candidate",
+      "main",
       "1",
       "b".repeat(40),
+      "refs/heads/main",
       "1",
     ],
   ])(
     "classifies %s without executing untrusted code (#7372)",
-    (_case, eventName, checkoutSha, ref, allowNonHead, expectedSha, selectNearest) => {
+    (
+      _case,
+      eventName,
+      checkoutSha,
+      ref,
+      prBaseRef,
+      allowNonHead,
+      expectedSha,
+      publicationRef,
+      selectNearest,
+    ) => {
       expect(
         runClassifier({
           checkoutSha,
           eventName,
+          prBaseRef,
           ref,
           repository: "NVIDIA/NemoClaw",
         }),
       ).toEqual({
-        output: `allow_non_head=${allowNonHead}\nexpected_sha=${expectedSha}\nselect_nearest_successful=${selectNearest}\n`,
+        output: `allow_non_head=${allowNonHead}\nexpected_sha=${expectedSha}\npublication_ref=${publicationRef}\nselect_nearest_successful=${selectNearest}\n`,
         status: 0,
       });
     },
   );
 
   it.each([
-    ["a fork", "push", "", "refs/heads/main", "attacker/NemoClaw"],
-    ["a non-main ref", "push", "", "refs/heads/release", "NVIDIA/NemoClaw"],
-    ["an unexpected event", "pull_request", "", "refs/heads/main", "NVIDIA/NemoClaw"],
+    ["a fork", "push", "", "refs/heads/main", "attacker/NemoClaw", ""],
+    ["a non-main ref", "push", "", "refs/heads/release", "NVIDIA/NemoClaw", ""],
+    ["an unexpected event", "pull_request", "", "refs/heads/main", "NVIDIA/NemoClaw", ""],
     [
       "a push with a controller checkout",
       "push",
       "a".repeat(40),
       "refs/heads/main",
       "NVIDIA/NemoClaw",
+      "main",
+    ],
+    [
+      "a controller PR dispatch without an authenticated PR base branch",
+      "workflow_dispatch",
+      "a".repeat(40),
+      "refs/heads/main",
+      "NVIDIA/NemoClaw",
+      "",
+    ],
+    [
+      "a controller PR dispatch with an unsupported PR base branch",
+      "workflow_dispatch",
+      "a".repeat(40),
+      "refs/heads/main",
+      "NVIDIA/NemoClaw",
+      "release",
     ],
   ])(
     "rejects %s instead of skipping the gate (#7372)",
-    (_case, eventName, checkoutSha, ref, repository) => {
-      expect(runClassifier({ checkoutSha, eventName, ref, repository }).status).not.toBe(0);
+    (_case, eventName, checkoutSha, ref, repository, prBaseRef) => {
+      expect(runClassifier({ checkoutSha, eventName, prBaseRef, ref, repository }).status).not.toBe(
+        0,
+      );
     },
   );
 
@@ -404,6 +495,27 @@ describe("base-image publication workflow boundary (#7372)", () => {
       },
     ],
     [
+      "matrix PR base branch output",
+      (value) => {
+        (value.jobs["generate-matrix"].outputs as Record<string, unknown>).pr_base_ref =
+          "${{ inputs.base_ref }}";
+      },
+    ],
+    [
+      "publication ref expression",
+      (value) => {
+        gateStep(value, "Select base and optional managed-image publication").env!.PUBLICATION_REF =
+          "${{ github.ref }}";
+      },
+    ],
+    [
+      "candidate catalog base branch",
+      (value) => {
+        gateStep(value, "Resolve exact PR managed-image publication").env!.PR_BASE_REF =
+          "${{ github.ref_name }}";
+      },
+    ],
+    [
       "live mutable base",
       (value) => {
         value.jobs.live.env!.NEMOCLAW_LANGCHAIN_DEEPAGENTS_CODE_SANDBOX_BASE_IMAGE_REF =
@@ -438,4 +550,56 @@ describe("base-image publication workflow boundary (#7372)", () => {
     mutate(value);
     expect(validate(value)).not.toEqual([]);
   });
+
+  it.each(["main", "v0"] as const)(
+    "emits authenticated PR base branch %s from candidate_authorization",
+    (baseRef) => {
+      const authStep = required(
+        workflow().jobs["generate-matrix"]?.steps?.find(
+          (step) => step.name === "Authenticate manual PR dispatch",
+        ),
+        "Authenticate manual PR dispatch step is missing",
+      );
+      const headSha = "a".repeat(40);
+      const baseSha = "b".repeat(40);
+      const workflowSha = "c".repeat(40);
+      const prefix = [
+        "curl() {",
+        '  case "${@: -1}" in',
+        `    *pulls/42) printf '%s' '{"state":"open","head":{"repo":{"full_name":"NVIDIA/NemoClaw","owner":{"login":"NVIDIA","type":"Organization"}},"sha":"${headSha}"},"base":{"repo":{"full_name":"NVIDIA/NemoClaw"},"ref":"${baseRef}","sha":"${baseSha}"}}' ;;`,
+        "    *) return 1 ;;",
+        "  esac",
+        "}",
+      ].join("\n");
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-pr-base-ref-"));
+      const outputPath = path.join(directory, "github-output");
+      try {
+        const result = spawnSync("/bin/bash", ["-c", `${prefix}\n${authStep.run}`], {
+          encoding: "utf8",
+          env: {
+            BASE_SHA: baseSha,
+            CHECKOUT_REPOSITORY: "NVIDIA/NemoClaw",
+            CHECKOUT_SHA: headSha,
+            EXPECTED_WORKFLOW_SHA: workflowSha,
+            GITHUB_OUTPUT: outputPath,
+            GITHUB_REPOSITORY: "NVIDIA/NemoClaw",
+            GITHUB_TOKEN: "token",
+            INCLUDE_LAUNCHABLE: "false",
+            JOBS: "",
+            PR_NUMBER: "42",
+            TARGETS: "",
+            WORKFLOW_EVENT: "workflow_dispatch",
+            WORKFLOW_REF: "refs/heads/main",
+            WORKFLOW_SHA: workflowSha,
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(fs.readFileSync(outputPath, "utf8")).toBe(
+          `base_ref=${baseRef}\nnvidia_owned=true\n`,
+        );
+      } finally {
+        fs.rmSync(directory, { force: true, recursive: true });
+      }
+    },
+  );
 });

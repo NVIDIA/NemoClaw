@@ -310,6 +310,37 @@ function mutationRequests(requests: RecordedGitHubRequest[]) {
 }
 
 describe("hosted-runner recovery controller", () => {
+  it.each(["active", "deleted"])(
+    "binds v0 recovery to the same branch with %s workflow metadata",
+    async (state) => {
+      const source = sourceRun({ head_branch: "v0" });
+      const requests = setupRoutes({
+        sources: [source],
+        workflows: [{ ...workflowForSource(source), state }],
+      });
+      await expect(recoverHostedRunnerLoss(recoveryRequest())).resolves.toMatchObject({
+        action: "rerun-requested",
+      });
+      expect(
+        requests
+          .filter((request) => request.url.includes("/runs?"))
+          .every((request) => request.url.includes("branch=v0&")),
+      ).toBe(true);
+      expect(mutationRequests(requests)).toHaveLength(1);
+    },
+  );
+
+  it("rejects a cross-branch recovery listing", async () => {
+    const requests = setupRoutes({
+      sources: [sourceRun({ head_branch: "v0" })],
+      runListings: [{ total_count: 1, workflow_runs: [sourceRun()] }],
+    });
+    await expect(recoverHostedRunnerLoss(recoveryRequest())).rejects.toThrow(
+      "authenticated workflow boundary",
+    );
+    expect(mutationRequests(requests)).toHaveLength(0);
+  });
+
   it.each([
     {
       label: "platform Ubuntu main push",
