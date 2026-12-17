@@ -137,6 +137,12 @@ impl JourneyWizard {
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
+            Ok(Some(question))
+                if question.kind()
+                    == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection =>
+            {
+                "↑/↓  Space  toggle"
+            }
             Ok(Some(question)) if !question.choices().is_empty() && !self.custom_answer => {
                 "↑/↓  choose"
             }
@@ -297,6 +303,21 @@ impl JourneyWizard {
                 .iter()
                 .map(|value| {
                     let label = labels::choice(question, value);
+                    if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+                    {
+                        let marker = if !question.choice_enabled(value) {
+                            "-"
+                        } else if self.checked(question).contains(value) {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let description = nemoclaw_authoring::network_presets()
+                            .iter()
+                            .find(|preset| value.as_str() == Some(preset.name.as_str()))
+                            .map_or("", |preset| preset.description.as_str());
+                        return format!("[{marker}] {label} · {description}");
+                    }
                     match images {
                         Some(images) => {
                             let tags = value

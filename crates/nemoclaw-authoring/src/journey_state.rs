@@ -22,8 +22,8 @@ use crate::{
     diagnostics::diagnostic,
     identity::new_deployment_uid,
     journey_definition::{
-        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, adapter_field, adapter_schema,
-        harness_question, is_harness_question, native_field, sandbox_path,
+        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, NETWORK_PRESETS, adapter_field,
+        adapter_schema, harness_question, is_harness_question, native_field, sandbox_path,
     },
     sdk_schema::{
         finite_choices, sdk_discriminator, sdk_exclusive_required_fields, sdk_field_possible,
@@ -50,6 +50,7 @@ pub enum JourneyQuestionKind {
     Field,
     InferenceModel,
     StructuralForm,
+    MultipleSelection,
 }
 
 /// Where the journey found the sandbox image it chose without asking.
@@ -68,6 +69,7 @@ pub enum AgentImageSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum QuestionTarget {
     DeploymentName,
+    NetworkPresets,
     Harness,
     SdkField { path: String, role: SdkFieldRole },
     StructuralForm { path: String },
@@ -172,6 +174,11 @@ impl JourneyQuestion {
     }
     pub fn choices(&self) -> &[Value] {
         &self.choices
+    }
+    /// Whether a checklist item is admitted by the current question's schema.
+    pub fn choice_enabled(&self, value: &Value) -> bool {
+        self.kind != JourneyQuestionKind::MultipleSelection
+            || schema_accepts(&self.schema["items"], value) == Some(true)
     }
     pub fn kind(&self) -> JourneyQuestionKind {
         self.kind
@@ -434,6 +441,7 @@ mod authored_values;
 mod decision_record;
 mod journey_position;
 mod mutation;
+mod network;
 mod observations;
 mod paths;
 mod resolver;
