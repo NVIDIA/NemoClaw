@@ -39,7 +39,7 @@ spec:
         maxSequences: 1
         batchTokens: 1024
         speculativeTokens: 0
-        startupTimeoutSeconds: 1800
+        startupTimeoutSeconds: 60
       memory:
         gpuMemoryGiB: 32
         hostReserveGiB: 28
