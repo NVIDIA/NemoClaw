@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    app::{ExpressChoice, JourneyWizard},
+    app::{AutomaticImageKind, ExpressChoice, JourneyWizard},
     labels::{self, terminal_text},
     logo::BrandImage,
     summary::{self, Facts},
 };
 use nemoclaw_authoring::{
-    CompatibilityStatus, DiscoveryAssessment, JourneyQuestion, JourneyQuestionKind,
+    AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
+    JourneyQuestionKind,
 };
 use ratatui::{
     Frame,
@@ -192,31 +193,52 @@ impl JourneyWizard {
         ]);
         let mut lines = vec![Line::from(title)];
         if let Some(image) = &self.automatic_image {
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "Automatically selected image: {}",
-                    terminal_text(&image.reference)
-                ),
-                Style::new().fg(MUTED),
-            )));
-            let source = self
-                .capabilities
-                .image_release(&image.reference)
-                .map_or_else(
-                    || {
-                        if image.runtime {
-                            "It is the only image discovered for this service's runtime.".to_owned()
-                        } else {
-                            "It is the only image discovered for this harness.".to_owned()
-                        }
-                    },
-                    |release| format!("Suggested by {release}; apply pulls and verifies it."),
-                );
-            lines.push(Line::from(Span::styled(source, Style::new().fg(MUTED))));
-            lines.push(Line::from(Span::styled(
-                "Press ← back to change it.",
-                Style::new().fg(MUTED),
-            )));
+            // The release's image comes with the harness; a local or runtime
+            // image is a default that going back asks about.
+            let notes = match image.kind {
+                AutomaticImageKind::Agent(AgentImageSource::Release) => [
+                    format!(
+                        "Image for this harness: {}",
+                        terminal_text(&image.reference)
+                    ),
+                    format!(
+                        "Published by {}; apply pulls and verifies it.",
+                        self.capabilities
+                            .image_release(&image.reference)
+                            .unwrap_or("this CLI's release")
+                    ),
+                    "Choose another harness to change it.".to_owned(),
+                ],
+                AutomaticImageKind::Agent(AgentImageSource::Local) => [
+                    format!(
+                        "Automatically selected image: {}",
+                        terminal_text(&image.reference)
+                    ),
+                    "It is the only image discovered for this harness.".to_owned(),
+                    "Press ← back to change it.".to_owned(),
+                ],
+                AutomaticImageKind::Runtime => [
+                    format!(
+                        "Automatically selected image: {}",
+                        terminal_text(&image.reference)
+                    ),
+                    self.capabilities
+                        .image_release(&image.reference)
+                        .map_or_else(
+                            || {
+                                "It is the only image discovered for this service's runtime."
+                                    .to_owned()
+                            },
+                            |release| {
+                                format!("Suggested by {release}; apply pulls and verifies it.")
+                            },
+                        ),
+                    "Press ← back to change it.".to_owned(),
+                ],
+            };
+            for note in notes {
+                lines.push(Line::from(Span::styled(note, Style::new().fg(MUTED))));
+            }
         }
         if let Some(service) = labels::service(question) {
             lines.push(Line::from(Span::styled(

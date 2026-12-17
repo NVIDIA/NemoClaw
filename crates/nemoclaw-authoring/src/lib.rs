@@ -33,8 +33,8 @@ pub use journey_definition::{
     JourneyDefinition, JourneyScope, JourneySelector, TargetPrerequisite,
 };
 pub use journey_state::{
-    DecisionStatus, JourneyQuestion, JourneyQuestionKind, JourneyQuestionReason, JourneyResolution,
-    JourneyState,
+    AgentImageSource, DecisionStatus, JourneyQuestion, JourneyQuestionKind, JourneyQuestionReason,
+    JourneyResolution, JourneyState,
 };
 pub use network_presets::{NetworkPreset, network_presets};
 pub use partial_document::{PartialAssessment, PartialDocument, PartialIssue, PartialIssueKind};

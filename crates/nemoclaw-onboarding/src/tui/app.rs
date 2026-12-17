@@ -5,8 +5,8 @@ use super::labels::display_value;
 use crate::express::{Express, Platform};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nemoclaw_authoring::{
-    Capabilities, Diagnostics, JourneyQuestion, JourneyQuestionKind, JourneyResolution,
-    JourneyState,
+    AgentImageSource, Capabilities, Diagnostics, JourneyQuestion, JourneyQuestionKind,
+    JourneyResolution, JourneyState,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
 use nemoclaw_sdk::{config::Document, discovery::DiscoveryRequest};
@@ -16,11 +16,17 @@ use std::{
     path::PathBuf,
 };
 
-/// An image the journey chose because discovery offered only one.
+/// Where an automatically selected image came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AutomaticImageKind {
+    Agent(AgentImageSource),
+    Runtime,
+}
+
+/// An image the journey chose automatically, shown on the following question.
 pub(super) struct AutomaticImage {
     pub(super) reference: String,
-    /// A managed service's runtime image, rather than a sandbox's agent image.
-    pub(super) runtime: bool,
+    pub(super) kind: AutomaticImageKind,
 }
 
 /// What the welcome screen offers this machine.
@@ -58,7 +64,8 @@ pub(crate) struct JourneyWizard {
     /// The engines this machine's environment names, read before the first question.
     pub(super) local_engine_candidates: Vec<DiscoveryRequest>,
     pub(super) input: String,
-    /// The image selected by discovery, shown on the following question.
+    /// The image the journey selected and where it came from, shown on the
+    /// following question.
     pub(super) automatic_image: Option<AutomaticImage>,
     /// The user went back and hasn't answered since. A read that lands
     /// meanwhile doesn't answer an image question, so it can't replace the
@@ -236,14 +243,11 @@ impl JourneyWizard {
     /// and name the image on the following question.
     fn answer_single_images(&mut self) {
         let before = self.state.clone();
-        if self
+        if let Some(source) = self
             .state
             .answer_single_agent_images(&self.capabilities, &self.observations)
         {
-            // The chosen image is a default the user didn't confirm: going
-            // back from the next question asks for it.
-            self.history.push((before, None));
-            self.automatic_image = self
+            let image = self
                 .state
                 .values()
                 .pointer("/spec/sandboxes")
@@ -253,10 +257,18 @@ impl JourneyWizard {
                         .values()
                         .find_map(|sandbox| sandbox.pointer("/image/ref").and_then(Value::as_str))
                 })
-                .map(|reference| AutomaticImage {
-                    reference: reference.to_owned(),
-                    runtime: false,
-                });
+                .map(str::to_owned);
+            // A local image is a default the user didn't confirm: going back
+            // from the next question asks for it, even when the release also
+            // lists it. The release's image comes with the harness, so going
+            // back asks for the harness instead.
+            if source == AgentImageSource::Local {
+                self.history.push((before, None));
+            }
+            self.automatic_image = image.map(|reference| AutomaticImage {
+                reference,
+                kind: AutomaticImageKind::Agent(source),
+            });
         }
         let before = self.state.clone();
         if let Some(reference) = self
@@ -266,7 +278,7 @@ impl JourneyWizard {
             self.history.push((before, None));
             self.automatic_image = Some(AutomaticImage {
                 reference,
-                runtime: true,
+                kind: AutomaticImageKind::Runtime,
             });
         }
     }

@@ -55,6 +55,17 @@ pub enum JourneyQuestionKind {
     MultipleSelection,
 }
 
+/// Where the journey found the sandbox image it chose without asking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentImageSource {
+    /// The one image this CLI's release publishes for the chosen harness. It
+    /// comes with the harness, so changing it means choosing another harness.
+    Release,
+    /// The one usable image the engine offered for the harness. It is a
+    /// default the user didn't confirm, so going back asks for it.
+    Local,
+}
+
 /// The operation represented by a question. IDs remain stable UI keys; this
 /// target carries the meaning needed to apply and record an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
