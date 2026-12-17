@@ -60,7 +60,7 @@ Inspect the selected harness configuration before collecting files.
 NemoClaw sets the workspace and artifact locations in the agent's Fabric configuration.
 The [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python) define the rest.
 When the image's adapter accepts Fabric's `runtime.keep_state`, NemoClaw sets it, so Fabric gives every runtime of the agent the same state folder instead of one per runtime.
-Among the bundled images, Hermes, OpenClaw, and Pi accept it.
+The Hermes, OpenClaw, and Pi adapters accept it.
 An image whose adapter doesn't, such as one built from another Fabric revision, runs without it: each runtime gets its own state folder, so a new runtime starts without the previous one's native state.
 With `/sandbox/artifacts` on a [mounted volume](#keeping-agent-files-on-mounted-volumes), that state survives sandbox replacement.
 Only one runtime can use the folder at a time.
