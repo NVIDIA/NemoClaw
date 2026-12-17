@@ -5,13 +5,14 @@
 mod tests;
 
 mod export;
+mod handover;
 mod openshell_cli;
 mod opentofu;
 mod plan;
 mod reporting;
 pub use reporting::{
     DiscoveryObservation, DiscoveryReport, DiscoveryScope, DiscoveryTarget, PlanObservation,
-    ReportedObservation, ResourceInventoryEntry, ResourceSource,
+    ReportedObservation, ResourceInventoryEntry, ResourceSource, RetainedObjects,
 };
 mod runtime;
 mod timing;
@@ -129,6 +130,10 @@ pub struct OperationResult {
     pub unverified: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retained: Vec<String>,
+    /// Expected Docker or Podman gateway storage by retained address.
+    /// Saved configuration can outlive the objects on the engine.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub expected_retained_objects: BTreeMap<String, RetainedObjects>,
     #[serde(default, skip_serializing_if = "DiscoveryReport::is_empty")]
     pub discovery: DiscoveryReport,
     /// URLs the gateway reported for each sandbox's service exposures, by
@@ -169,6 +174,7 @@ impl OperationResult {
             resource_sources: BTreeMap::new(),
             unverified: Vec::new(),
             retained: Vec::new(),
+            expected_retained_objects: BTreeMap::new(),
             discovery: DiscoveryReport::default(),
             service_urls: BTreeMap::new(),
             agents: BTreeMap::new(),
@@ -274,7 +280,26 @@ impl Deployment {
         document: &Document,
         cancel: &CancellationToken,
     ) -> Result<OperationResult, Error> {
-        Box::pin(self.run(document, cancel, false)).await
+        let result = Box::pin(self.run(document, cancel, false)).await;
+        // An engine the providers can't read fails OpenTofu's plan before it
+        // reports deferrals, so the failure carries the placeholder guidance.
+        match (result, document.placeholder_images()) {
+            (
+                Err(Error::Execution {
+                    operation,
+                    diagnostic,
+                    postcondition_failures,
+                    uncreated,
+                }),
+                Some(placeholders),
+            ) => Err(Error::Execution {
+                operation,
+                diagnostic: format!("{diagnostic}\n{placeholders}"),
+                postcondition_failures,
+                uncreated,
+            }),
+            (result, _) => result,
+        }
     }
     pub async fn apply(
         &self,
@@ -292,6 +317,11 @@ impl Deployment {
         let mut document = document.clone();
         document.defaults();
         document.validate()?;
+        // Apply can't pull a placeholder, so it stops before reading state or
+        // the engine; plan reports the placeholder as a deferral instead.
+        if apply && let Some(placeholders) = document.placeholder_images() {
+            return Err(Error::Configuration(placeholders));
+        }
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -445,11 +475,25 @@ impl Deployment {
             let mut discovery = plan.discovery_report(&runtime, &bindings, &retained)?;
             discovery.credentials =
                 crate::inference_discovery::observe_credentials(&document, self.secrets.as_ref())?;
+            // A placeholder's own deferral replaces its image reads', which
+            // would say that apply pulls it.
+            let placeholder_reads = document
+                .placeholder_image_sandboxes()
+                .map(crate::discovery_graph::harness_read)
+                .collect();
             result.deferred = if discovery.observations.is_empty() {
                 plan.discovery_deferred(&discovery)
             } else {
-                discovery.deferred()
+                discovery.deferred_except(&placeholder_reads)
             };
+            if let Some(placeholders) = document.placeholder_images() {
+                result.deferred.extend(
+                    placeholders
+                        .into_diagnostics()
+                        .iter()
+                        .map(ToString::to_string),
+                );
+            }
             append_credential_deferrals(&mut result.deferred, &discovery.credentials);
             discovery.gateway_target(&document);
             result.unverified = discovery.unverified();

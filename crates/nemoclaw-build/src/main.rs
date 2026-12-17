@@ -3,6 +3,8 @@
 mod assessment_cli;
 #[cfg(feature = "sdk")]
 mod platform;
+#[cfg(feature = "sdk")]
+mod release_check;
 mod run_ci;
 use clap::{Parser, Subcommand};
 use nemoclaw_build::download::{Artifact, download};
@@ -27,6 +29,9 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Check a v1 candidate or final release without changing refs or running workflows.
+    #[cfg(feature = "sdk")]
+    ReleaseCheck(release_check::Check),
     /// Assess saved release SBOMs without authorizing or publishing a release.
     ReleaseAssess {
         #[command(flatten)]
@@ -760,6 +765,10 @@ async fn main() -> Result<()> {
         std::process::exit(assessment_cli::exit_code(output.assessment.status));
     }
     #[cfg(feature = "sdk")]
+    if let Action::ReleaseCheck(check) = &cli.command {
+        return check.run();
+    }
+    #[cfg(feature = "sdk")]
     if let Action::ReleaseNotes { tag, root, check } = &cli.command {
         use nemoclaw_build::release_notes;
         let section = release_notes::support(root, tag)?;
@@ -1090,6 +1099,7 @@ async fn main() -> Result<()> {
         Action::Schema { .. }
         | Action::Docs { .. }
         | Action::Fern { .. }
+        | Action::ReleaseCheck(..)
         | Action::ReleaseNotes { .. } => {
             unreachable!("documentation generation returned before build tool checks")
         }

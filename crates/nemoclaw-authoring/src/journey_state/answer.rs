@@ -42,6 +42,7 @@ impl JourneyState {
             && !question.choices.is_empty()
             && !question.choices.contains(value)
             && !question.allows_custom_answer()
+            && question.kind != JourneyQuestionKind::MultipleSelection
         {
             return Err(diagnostic(
                 "journey",
@@ -62,6 +63,20 @@ impl JourneyState {
                 "The answer does not satisfy its field schema.",
             ));
         }
+        // A template's placeholder digest satisfies the schema but names no
+        // image, and apply refuses it.
+        if id.starts_with("/spec/sandboxes/")
+            && id.ends_with("/image/ref")
+            && value
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_some_and(nemoclaw_sdk::config::is_placeholder_image)
+        {
+            return Err(diagnostic(
+                "journey",
+                "This is the template's all-zero placeholder digest, which names no image. Enter the image's reference from the Images table of the release notes, or the digest of an image you built.",
+            ));
+        }
         if matches!(
             question.target,
             QuestionTarget::SdkField {
@@ -76,6 +91,10 @@ impl JourneyState {
         let mut candidate = self.clone();
         let omitted = value.is_none();
         match &question.target {
+            QuestionTarget::NetworkPresets => {
+                candidate
+                    .put_network_presets(value.clone().unwrap_or_else(|| serde_json::json!([])))?;
+            }
             QuestionTarget::DeploymentName => {
                 candidate.authored.put_name(value.expect("required"))?;
                 if PartialDocument::from_value(candidate.authored.values.clone())
@@ -91,9 +110,11 @@ impl JourneyState {
                 }
             }
             QuestionTarget::Harness => {
-                candidate
-                    .authored
-                    .put_harness(&candidate.position, value.expect("required"))?;
+                candidate.authored.put_harness(
+                    &candidate.position,
+                    value.expect("required"),
+                    &self.definition.harness_values,
+                )?;
             }
             QuestionTarget::StructuralForm { path } => {
                 let selected = value
@@ -206,7 +227,11 @@ impl JourneyState {
                     .definition
                     .ask_scopes
                     .contains(&JourneyScope::DeploymentFields)
-                    && !self.definition.ask.contains(path)
+                    && !self
+                        .definition
+                        .for_harness(harness_kind(&self.authored.values))
+                        .ask
+                        .contains(path)
                     && resolution.question(id).is_some()
                     && PartialDocument::from_value(self.authored.values.clone())
                         .assess()
@@ -257,6 +282,9 @@ impl JourneyState {
         }
         previous.decisions.omitted.remove(id);
         let suggestion = match &target {
+            QuestionTarget::NetworkPresets => {
+                Some(serde_json::json!(self.decisions.network_presets))
+            }
             QuestionTarget::DeploymentName => {
                 let value = previous.authored.values.pointer(NAME).cloned();
                 previous

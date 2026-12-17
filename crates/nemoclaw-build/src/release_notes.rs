@@ -33,7 +33,7 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
         return Err(format!("not a release tag: {tag}").into());
     }
     let root = root.canonicalize()?;
-    // Release candidates precede their entry, which merges before the final tag.
+    // Early QA candidates may precede the changelog entry.
     if !tag.contains('-') {
         changelog_entry(&root, tag)?;
     }

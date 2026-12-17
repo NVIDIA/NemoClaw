@@ -36,7 +36,9 @@ pub(crate) mod validation;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 pub use types::*;
-pub use validation::{is_fabric_harness, valid_name, validate_endpoint, validate_endpoint_url};
+pub use validation::{
+    is_fabric_harness, is_placeholder_image, valid_name, validate_endpoint, validate_endpoint_url,
+};
 
 pub const API_VERSION: &str = "nemoclaw.nvidia.com/v1alpha1";
 pub const MAX_DOCUMENT_BYTES: u64 = 1 << 20;
@@ -156,10 +158,8 @@ impl Document {
                 .integration_bindings(&self.spec.integrations)
                 .expect("validated integration references")
             {
-                match binding.definition {
-                    Integration::WebSearch(search) => names.push(&search.credential.env),
-                    Integration::Api(api) => names.push(&api.credential.env),
-                }
+                let Integration::Api(api) = binding.definition;
+                names.push(&api.credential.env);
             }
         }
         names.sort_unstable();
@@ -369,7 +369,7 @@ impl ManagedGateway {
     }
     /// The address clients dial: a Docker or Podman gateway's loopback port,
     /// or a cluster gateway's published endpoint. A cluster gateway without
-    /// `expose` has none; NemoClaw reaches it through a port forward.
+    /// `expose` has none, even when NemoClaw can reach its Service.
     pub fn endpoint(&self) -> Option<String> {
         match &self.target {
             ManagedTarget::Docker(local) | ManagedTarget::Podman(local) => Some(local.endpoint()),
@@ -425,7 +425,7 @@ impl Gateway {
     /// The address clients dial: an existing gateway's endpoint, a managed
     /// Docker or Podman gateway's loopback port, or a managed cluster
     /// gateway's published endpoint. A managed cluster gateway without
-    /// `expose` has none; NemoClaw reaches it through a port forward.
+    /// `expose` has none, even when NemoClaw can reach its Service.
     pub fn endpoint(&self) -> Option<String> {
         match self {
             Self::Managed(gateway) => gateway.endpoint(),

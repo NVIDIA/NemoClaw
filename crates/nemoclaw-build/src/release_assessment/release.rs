@@ -442,7 +442,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_final_release_publishes_only_images_a_release_candidate_staged() {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use std::process::Command;
         let workflow: Value =
             serde_saphyr::from_str(include_str!("../../../../.github/workflows/release.yml"))
                 .unwrap();
@@ -450,7 +450,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|v| v["name"] == "Require a tested release candidate")
+            .find(|v| v["name"] == "Require the inventory scanned before signing")
             .unwrap()["run"]
             .as_str()
             .unwrap();
@@ -471,48 +471,23 @@ mod tests {
         let tested = inventory(&[("pi", &["sha256:a", "sha256:b"]), ("proxy", &["sha256:c"])]);
         let reordered = inventory(&[("proxy", &["sha256:c"]), ("pi", &["sha256:b", "sha256:a"])]);
         let changed = inventory(&[("pi", &["sha256:a", "sha256:d"]), ("proxy", &["sha256:c"])]);
-        for (candidates, final_checksum, allowed) in [
-            (vec![("v0.1.1-rc2", reordered.clone())], hash(&tested), true),
-            (vec![("v0.1.1-rc1", changed.clone())], hash(&tested), false),
-            (vec![("v0.1.10-rc1", tested.clone())], hash(&tested), false),
-            (vec![("v0.1.1-rc2", tested.clone())], hash(b"other"), false),
+        for (rc, scanned, allowed) in [
+            ("v0.1.1-rc.2", hash(&tested), true),
+            ("v0.1.1-rc.2", hash(&reordered), false),
+            ("v0.1.1-rc.2", hash(&changed), false),
+            ("v0.1.10-rc.1", hash(&tested), false),
+            ("v0.1.1-rc.2", String::new(), false),
         ] {
-            let root = tempfile::tempdir().unwrap();
-            let fixture = root.path().join("fixture");
-            let bin = root.path().join("bin");
-            fs::create_dir(&fixture).unwrap();
-            fs::create_dir(&bin).unwrap();
-            fs::write(fixture.join("v0.1.1.json"), &tested).unwrap();
-            let mut tags = String::from("v0.1.1\n");
-            for (tag, bytes) in &candidates {
-                fs::write(fixture.join(format!("{tag}.json")), bytes).unwrap();
-                tags.push_str(&format!("{tag}\n"));
-            }
-            fs::write(fixture.join("tags"), tags).unwrap();
-            let gh = bin.join("gh");
-            fs::write(&gh, "#!/bin/sh\ncase \"$1 $2\" in\n'release list') /bin/cat \"$FIXTURE/tags\" ;;\n'release download') tag=$3; out=; while [ $# -gt 0 ]; do [ \"$1\" = --output ] && out=$2; shift; done; [ -f \"$FIXTURE/$tag.json\" ] || exit 1; /bin/cat \"$FIXTURE/$tag.json\" > \"$out\" ;;\n*) exit 2 ;;\nesac\n").unwrap();
-            fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
-            if !["/usr/bin/sha256sum", "/bin/sha256sum"]
-                .iter()
-                .any(|p| std::path::Path::new(p).exists())
-            {
-                let shim = bin.join("sha256sum");
-                fs::write(&shim, "#!/bin/sh\nexec /usr/bin/shasum -a 256 \"$@\"\n").unwrap();
-                fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
-            }
             let output = Command::new("/bin/bash")
                 .args(["-euo", "pipefail", "-c", script])
                 .env_clear()
-                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-                .env("FIXTURE", &fixture)
-                .env("RUNNER_TEMP", root.path())
-                .env("GITHUB_STEP_SUMMARY", root.path().join("summary"))
-                .env("GITHUB_REPOSITORY", "fixture/repository")
                 .env("TAG", "v0.1.1")
-                .env("INVENTORY_SHA256", &final_checksum)
+                .env("RC", rc)
+                .env("SCANNED_INVENTORY", scanned)
+                .env("INVENTORY_SHA256", hash(&tested))
                 .output()
                 .unwrap();
-            assert_eq!(output.status.success(), allowed);
+            assert_eq!(output.status.success(), allowed, "{output:?}");
         }
     }
 }

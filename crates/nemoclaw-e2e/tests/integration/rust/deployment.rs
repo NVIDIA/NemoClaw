@@ -425,7 +425,7 @@ async fn shell_restriction_and_restore_replace_only_the_target_sandbox() {
 }
 
 /// One document carries the authored settings that export must reproduce:
-/// web search and API integrations, an authored inference API, native harness
+/// a search API with REST rules and an MCP API, an authored inference API, native harness
 /// settings, network grants, service exposures, and a second sandbox's tool
 /// limit and middleware binding. The bundle's CLI exports what the SDK
 /// applied, and reapplying the export changes nothing. Each kind of observed
@@ -439,7 +439,10 @@ async fn authored_settings_survive_cli_export_and_drift_stops_plan_and_export() 
     )
     .unwrap();
     document.spec.integrations = serde_json::from_value(serde_json::json!({
-        "search": {"kind":"webSearch", "provider":"tavily", "credential":{"env":"SEARCH_KEY"}},
+        "search": {"kind":"api", "endpoints":["https://api.tavily.com"],
+            "credential":{"env":"SEARCH_KEY"}, "sandboxEnv":"TAVILY_API_KEY",
+            "rules":[{"allow":{"method":"POST","path":"/search"}},
+                {"allow":{"method":"POST","path":"/extract"}}]},
         "bookings": {"kind":"api", "endpoints":["https://bookings.example.com/mcp"],
             "credential":{"env":"BOOKINGS_API_KEY"}}
     }))
@@ -901,12 +904,9 @@ impl Lifecycle {
         type Drift = fn(&mut nemoclaw_e2e::openshell::State, &str);
         let drifts: [(&str, Drift); 4] = [
             ("search profile without endpoints", |state, _| {
-                // A web search registers an API profile named after it.
+                // An API registers a profile named after its definition.
                 for profile in state.profiles.values_mut() {
-                    if ["nemoclaw-api-brave-search-", "nemoclaw-api-tavily-search-"]
-                        .iter()
-                        .any(|prefix| profile.id.starts_with(prefix))
-                    {
+                    if profile.id.starts_with("nemoclaw-api-search-") {
                         profile.endpoints.clear();
                     }
                 }
@@ -1197,6 +1197,7 @@ async fn rejected_policy_fails_promptly_with_context_and_allows_recovery_or_dest
         assert_eq!(fixture.state.lock().unwrap().effects, 0);
         let started = std::time::Instant::now();
         let output = Command::new(bundle.join("bin/nemoclaw"))
+            .env("XDG_STATE_HOME", directory.path())
             .args(["--state-dir"])
             .arg(&state_dir)
             .args([
@@ -1232,6 +1233,22 @@ async fn rejected_policy_fails_promptly_with_context_and_allows_recovery_or_dest
             started.elapsed() < std::time::Duration::from_secs(15),
             "known rejection must not wait for the startup deadline"
         );
+        let archive = directory.path().join("failure.tar");
+        let effects = fixture.state.lock().unwrap().effects;
+        let saved = Command::new(bundle.join("bin/nemoclaw"))
+            .env("XDG_STATE_HOME", directory.path())
+            .arg("--state-dir")
+            .arg(&state_dir)
+            .args(["diagnostics", "--output"])
+            .arg(&archive)
+            .output()
+            .unwrap();
+        assert!(saved.status.success(), "{saved:?}");
+        let bytes = fs::read(archive).unwrap();
+        let summary = String::from_utf8_lossy(&bytes);
+        assert!(summary.contains("configuration rejected"), "{summary}");
+        assert!(!summary.contains("PRIVATE_SENTINEL"));
+        assert_eq!(fixture.state.lock().unwrap().effects, effects);
         let sandboxes = fixture.state.lock().unwrap().sandboxes.clone();
         assert_eq!(sandboxes.len(), 1);
         assert!(fixture.state.lock().unwrap().exec_calls.is_empty());

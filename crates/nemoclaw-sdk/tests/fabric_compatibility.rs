@@ -71,6 +71,8 @@ fn agents_keep_their_state_where_the_adapter_accepts_it() {
     assert_eq!(hermes["runtime"]["keep_state"], true, "{hermes}");
     let openclaw = project(include_bytes!("../../../examples/agents/openclaw.yaml"));
     assert_eq!(openclaw["runtime"]["keep_state"], true, "{openclaw}");
+    let pi = project(include_bytes!("../../../examples/agents/fabric-pi.yaml"));
+    assert_eq!(pi["runtime"]["keep_state"], true, "{pi}");
     let remote = project(include_bytes!(
         "../../../examples/agents/fabric-remote-agent.yaml"
     ));
@@ -241,6 +243,87 @@ fn openclaw_fetches_hosts_that_policy_dns_answers() {
     // Hermes declares no such setting, and Fabric rejects undeclared settings.
     let hermes = project(include_str!("../../../examples/agents/fabric-hermes.yaml"));
     assert_eq!(hermes["harness"]["settings"], json!({}), "{hermes}");
+}
+
+#[test]
+fn hermes_web_extraction_preserves_the_authored_openshell_proxy_range() {
+    use nemoclaw_sdk::config::Document;
+
+    let text = include_str!("../../../examples/agents/fabric-hermes.yaml");
+    let default = Document::parse(text.as_bytes()).unwrap();
+    let actual =
+        nemoclaw_sdk::fabric_config::for_sandbox(&default, default.sandbox("assistant").unwrap())
+            .unwrap();
+    assert!(actual["harness"]["settings"].get("security").is_none());
+
+    let mut input: serde_json::Value = serde_saphyr::from_str(text).unwrap();
+    input["spec"]["sandboxes"]["assistant"]["harness"]["settings"] = json!({
+        "security": {"fake_ip_ranges": ["198.18.0.0/15"]},
+    });
+    let doc = Document::parse(input.to_string().as_bytes()).unwrap();
+    let actual =
+        nemoclaw_sdk::fabric_config::for_sandbox(&doc, doc.sandbox("assistant").unwrap()).unwrap();
+    assert_eq!(
+        actual["harness"]["settings"]["security"]["fake_ip_ranges"],
+        json!(["198.18.0.0/15"])
+    );
+}
+
+#[test]
+fn openclaw_receives_relay_settings_for_a_mounted_plugin() {
+    use nemoclaw_sdk::config::Document;
+
+    let mut input: serde_json::Value =
+        serde_saphyr::from_str(include_str!("../../../examples/agents/openclaw.yaml")).unwrap();
+    let plugin_path = "/sandbox/workspace/plugins/nemo-relay-openclaw";
+    let harness = &mut input["spec"]["sandboxes"]["assistant"]["harness"];
+    harness["settings"]["relay_plugin_path"] = json!(plugin_path);
+    harness["telemetry"] = json!({"providers": {"relay": {}}});
+    let doc = Document::parse(input.to_string().as_bytes()).unwrap();
+    let actual =
+        nemoclaw_sdk::fabric_config::for_sandbox(&doc, doc.sandbox("assistant").unwrap()).unwrap();
+    assert_eq!(
+        actual["harness"]["settings"]["relay_plugin_path"],
+        plugin_path
+    );
+    assert_eq!(actual["telemetry"], json!({"providers": {"relay": {}}}));
+}
+
+#[test]
+fn managed_messaging_settings_reach_both_fabric_adapters() {
+    use nemoclaw_sdk::config::Document;
+
+    for (text, settings) in [
+        (
+            include_str!("../../../examples/agents/fabric-hermes.yaml"),
+            json!({
+                "sdk": {"enabled": false},
+                "platforms": {"telegram": {"enabled": true}},
+                "telegram": {"allow_from": ["123456789"]},
+            }),
+        ),
+        (
+            include_str!("../../../examples/agents/openclaw.yaml"),
+            json!({
+                "channel_config": {"channels": {"telegram": {
+                    "botToken": {"source": "env", "provider": "default", "id": "TELEGRAM_BOT_TOKEN"},
+                    "dmPolicy": "allowlist",
+                    "allowFrom": ["tg:123456789"],
+                    "groupPolicy": "disabled",
+                }}},
+            }),
+        ),
+    ] {
+        let mut input: serde_json::Value = serde_saphyr::from_str(text).unwrap();
+        input["spec"]["sandboxes"]["assistant"]["harness"]["settings"] = settings.clone();
+        let doc = Document::parse(input.to_string().as_bytes()).unwrap();
+        let actual =
+            nemoclaw_sdk::fabric_config::for_sandbox(&doc, doc.sandbox("assistant").unwrap())
+                .unwrap();
+        for (field, value) in settings.as_object().unwrap() {
+            assert_eq!(&actual["harness"]["settings"][field], value);
+        }
+    }
 }
 
 #[test]

@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 /// What the README describes besides the document.
 pub(crate) struct About<'a> {
-    /// The document's file, as the command named it.
+    /// What the project was written from, for the README's first sentence: the
+    /// document's file, or the deployment's state directory.
     pub source: &'a str,
     pub version: &'a str,
     pub opentofu: &'a str,
@@ -54,11 +55,12 @@ pub(crate) fn readme(
 ) -> String {
     let mut text = format!("# {}\n\n", document.metadata.name);
     text.push_str(&format!(
-        "`nemoclaw compile` wrote this OpenTofu project from `{}` with NemoClaw {}.\n\
-         The project is yours: the NemoClaw CLI never reads, regenerates, or merges it, and later NemoClaw releases don't change it.\n\
+        "`nemoclaw export --format hcl` wrote this OpenTofu project from `{}` with NemoClaw {}.\n",
+        about.source, about.version
+    ));
+    text.push_str(&format!(
+        "The project is yours: the NemoClaw CLI never reads, regenerates, or merges it, and later NemoClaw releases don't change it.\n\
          The [guide]({}) explains what the CLI does that plain OpenTofu doesn't.\n",
-        about.source,
-        about.version,
         crate::documentation_url("docs/build-deploy/opentofu-project.md"),
     ));
 
