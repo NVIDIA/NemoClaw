@@ -286,3 +286,73 @@ async fn planning_rejects_incompatible_and_unreadable_images_even_when_pulling_i
         }
     }
 }
+
+/// The errors from resolving a managed Docker gateway and its storage on `engine`.
+fn gateway_connection_errors(engine: &str) -> Vec<String> {
+    let input = include_str!("../../../../examples/platforms/docker/gateway-only.yaml")
+        .replace("docker: {}", &format!("docker: {{engine: \"{engine}\"}}"));
+    let document = Document::parse(input.as_bytes()).unwrap();
+    let generations = [("managed_gateway".into(), "a".repeat(32))].into();
+    let targets = compile::runtime_targets(&document, &generations).unwrap();
+    let connections = Connections::default();
+    [super::GATEWAY_STORAGE_KIND, super::GATEWAY_KIND]
+        .map(|kind| {
+            let target = targets.iter().find(|target| target.kind == kind).unwrap();
+            match BackendRegistry::new(&connections).resolve(kind, &target.values) {
+                Ok(_) => panic!("{kind} connected to {engine}"),
+                Err(error) => error.to_string(),
+            }
+        })
+        .into()
+}
+
+/// A missing socket, a broken link such as a stopped Docker Desktop leaves, and
+/// a directory the client can't enter look alike, so the advice covers each.
+#[cfg(unix)]
+#[test]
+fn a_missing_engine_socket_names_the_endpoint_and_starts_the_engine_only_if_it_is_stopped() {
+    let endpoint = "unix:///nemoclaw-missing-engine/docker.sock";
+    for message in gateway_connection_errors(endpoint) {
+        assert!(message.contains(endpoint), "{message}");
+        assert!(
+            message.contains("Check the socket path and your access"),
+            "{message}"
+        );
+        assert!(
+            message.contains("If Docker or Podman is stopped, start it"),
+            "{message}"
+        );
+    }
+}
+
+/// Starting Docker Desktop can't help a client that has no such transport.
+#[test]
+fn an_engine_on_the_other_platforms_transport_names_the_client_it_needs_not_a_stopped_engine() {
+    let (endpoint, requirement) = if cfg!(windows) {
+        ("unix:///var/run/docker.sock", "requires a Unix client")
+    } else {
+        (
+            "npipe:////./pipe/docker_engine",
+            "requires a Windows client",
+        )
+    };
+    for message in gateway_connection_errors(endpoint) {
+        assert!(message.contains(endpoint), "{message}");
+        assert!(message.contains(requirement), "{message}");
+        assert!(!message.contains("start"), "{message}");
+    }
+}
+
+#[test]
+fn an_invalid_proxy_engine_reports_its_configuration_error_without_the_endpoint() {
+    let engine = "ssh://operator:PRIVATE_SENTINEL@gpu-box";
+    let row = [("engine".into(), engine.into())].into();
+    let Err(error) =
+        BackendRegistry::new(&Connections::default()).resolve("ollama_proxy_storage", &row)
+    else {
+        panic!("connected to an invalid engine");
+    };
+    let message = error.to_string();
+    assert!(message.contains("SSH engine requires"), "{message}");
+    assert!(!message.contains("PRIVATE_SENTINEL"), "{message}");
+}
