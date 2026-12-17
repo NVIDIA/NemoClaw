@@ -50,6 +50,12 @@ pub(crate) struct Cli {
 }
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Archive the last failed setup for manual review and sharing.
+    Diagnostics {
+        /// New tar file to create.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
     /// Run the bundled OpenShell CLI against this deployment's gateway and workspace.
     #[command(name = "openshell", visible_alias = "osh")]
     OpenShell {
@@ -129,9 +135,10 @@ impl Command {
             Self::Plan { output, .. } | Self::Apply { output, .. } | Self::Destroy { output } => {
                 *output
             }
-            Self::Export { .. } | Self::Onboard { .. } | Self::OpenShell { .. } => {
-                OutputFormat::Text
-            }
+            Self::Diagnostics { .. }
+            | Self::Export { .. }
+            | Self::Onboard { .. }
+            | Self::OpenShell { .. } => OutputFormat::Text,
         }
     }
 }

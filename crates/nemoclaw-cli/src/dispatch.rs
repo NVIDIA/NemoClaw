@@ -209,6 +209,7 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             deployment.destroy(cancel).await?
         }
         Command::Onboard { .. } => unreachable!("onboarding returns before deployment setup"),
+        Command::Diagnostics { .. } => unreachable!("handled before deployment dispatch"),
         Command::OpenShell { .. } => unreachable!("OpenShell runs before deployment dispatch"),
     };
     Ok(CommandResult::Operation(Box::new(result)))
