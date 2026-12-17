@@ -24,7 +24,7 @@ spec:
   sandboxes:
     assistant:
       image:
-        # Replace with the digest from a fresh OpenClaw image build; see docs/agents-inference/inference.md.
+        # Replace the full image.ref with the immutable reference printed by docs/build-deploy/build.md#building-agent-images.
         ref: local-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
       network:
         tier: isolated
