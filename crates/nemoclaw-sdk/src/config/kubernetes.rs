@@ -38,6 +38,10 @@ pub struct ManagedKubernetes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "KubernetesExpose")]
     pub expose: Option<KubernetesExpose>,
+    /// Publish sandbox service URLs through a separate NodePort on one shared supervisor. Independent of expose and off by default. The application must authenticate its clients. This setting stays as first planned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "KubernetesServiceIngress")]
+    pub service_ingress: Option<KubernetesServiceIngress>,
     /// StorageClass of the gateway's data volume, which holds its SQLite database; omit to use the cluster's default StorageClass. Use a block-backed class: SQLite runs in write-ahead-log mode, which NFS and other network filesystems do not support. The SDK does not check that the class exists: with a missing class, the volume's claim stays pending and apply fails when Helm's wait times out. Fixed after the first plan, because the claim keeps the class it was created with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "String", length(min = 1, max = 253))]
@@ -46,6 +50,30 @@ pub struct ManagedKubernetes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "GatewayResources")]
     pub resources: Option<GatewayResources>,
+}
+
+/// A TLS pass-through NodePort for the shared supervisor's application listener. OpenShell advertises each service at its own hostname under the base URL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KubernetesServiceIngress {
+    /// HTTPS origin with a lowercase DNS name and explicit node port, such as https://apps.example.com:30443. Point wildcard DNS at the node running the supervisor. Kubernetes checks the node-port range.
+    pub base_url: String,
+    /// Existing TLS Secret in the target namespace with tls.crt and tls.key covering the wildcard service names. NemoClaw neither creates nor deletes it.
+    #[schemars(length(min = 1, max = 253))]
+    pub tls_secret_name: String,
+    /// Client networks admitted by the application's NetworkPolicy. Use canonical CIDRs, such as 192.0.2.8/32. A zero-length prefix is refused. Other NetworkPolicies can also allow traffic.
+    #[serde(rename = "sourceCIDRs")]
+    #[schemars(length(min = 1, max = 64))]
+    pub source_cidrs: Vec<String>,
+}
+
+impl KubernetesServiceIngress {
+    /// The cluster publishes the public port, not the listener's pod port.
+    pub(crate) fn node_port(&self) -> Option<u16> {
+        url::Url::parse(&self.base_url)
+            .ok()?
+            .port_or_known_default()
+    }
 }
 
 /// A Kubernetes container's CPU and memory requests and limits.
@@ -107,7 +135,7 @@ impl GatewayResourceList {
 pub struct KubernetesExpose {
     /// The address clients outside the cluster dial: `https://HOST:PORT`, with a lowercase DNS name or IPv4 address and an explicit nonzero port, and no path. The gateway certificate names its host.
     pub endpoint: String,
-    /// The gateway chart's own Service, which publishes the endpoint's port and forwards it to the gateway pod. TLS and client certificates pass through to the gateway unchanged.
+    /// The Service that publishes the endpoint's port and forwards it to the gateway pod. With serviceIngress this is a separate API-only Service, otherwise the chart's own. TLS and client certificates pass through unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "ExposureService")]
     pub service: Option<ExposureService>,

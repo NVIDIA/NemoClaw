@@ -169,6 +169,7 @@ Other clients dial the endpoint through the router, so to add the gateway to the
 With `kubeconfig`, NemoClaw's plan, apply, and destroy use port forwards and need `pods/portforward` ([#14422](https://github.com/NVIDIA/NemoClaw/issues/14422)).
 Without `kubeconfig`, they connect directly to the gateway's Service, even when a Route publishes the gateway.
 The notes on service URLs and on retained certificate Secrets in [Publishing the Gateway Outside the Cluster](kubernetes.md#publishing-the-gateway-outside-the-cluster) apply to a Route too.
+The Route publishes only the gateway. For [sandbox service URLs](kubernetes.md#publishing-sandbox-services), `target.openshift.serviceIngress` uses a separate NodePort and a single shared supervisor, not an OpenShift Route. This path is [untested on OpenShift](../resources/limits.md#access-and-diagnostics).
 
 ## Deploying With an External Gateway on OpenShift
 

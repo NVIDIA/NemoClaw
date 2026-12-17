@@ -20,7 +20,8 @@ Empty or zero selects a default only where stated.
 
 - Document::parse rejects YAML aliases, anchors, merge keys, all explicit tags (including core tags such as !!binary), duplicate keys, multiple documents, and input larger than 1 MiB. It applies the compiled input schema before defaulting; Document::validate applies the normalized schema and semantic checks, including for directly constructed Rust values.
 - The parser checks the shape of every endpoint URL and the gateway endpoint's transport and address policy; OpenShell checks inference destinations when sandboxes connect. It also checks canonical private IPv4 /24 networks, local engine socket syntax, and publication address/port/network agreement.
-- A managed kubernetes or openshift target requires a namespace and an authentication profile, and a kubeconfig environment reference and context together; omitting both selects the service account of the pod that runs NemoClaw. Agent Sandbox, and the StorageClass that dataStorageClass names or else a default one, are platform prerequisites that are not checked. Each request in resources must not exceed its limit, compared in millicores or mebibytes. Without expose, the document names no endpoint. With it, expose.endpoint names a lowercase DNS name or IPv4 address and an explicit port. expose.service has the chart's NodePort Service publish that port, which Kubernetes checks against the cluster's node-port range; expose.route, only on the openshift target, has the chart's pass-through Route publish the host, which must be a DNS name, at the port the cluster's router serves. Managed inference services are excluded. OpenShift uses the upstream Kubernetes driver and requires platform-owned OpenShift security prerequisites. Namespace identity, ownership, and credential files are checked during operations.
+- A managed kubernetes or openshift target requires a namespace and an authentication profile, and a kubeconfig environment reference and context together; omitting both selects the service account of the pod that runs NemoClaw. Agent Sandbox, and the StorageClass that dataStorageClass names or else a default one, are platform prerequisites that are not checked. Each request in resources must not exceed its limit, compared in millicores or mebibytes. Without expose, the document names no gateway endpoint. With it, expose.endpoint names a lowercase DNS name or IPv4 address and an explicit port. expose.service publishes that port through a NodePort Service, which Kubernetes checks against the cluster's node-port range; expose.route, only on the openshift target, has the chart's pass-through Route publish the host, which must be a DNS name, at the port the cluster's router serves. Managed inference services are excluded. OpenShift uses the upstream Kubernetes driver and requires platform-owned OpenShift security prerequisites. Namespace identity, ownership, and credential files are checked during operations.
+- serviceIngress requires a non-localhost DNS origin, a node port distinct from any gateway NodePort, and canonical client networks with nonzero prefixes. It owns the shared supervisor topology and application listener settings in spec.gateway.config.
 - Explicit sandbox policies are also checked by the pinned OpenShell policy parser and validator, including protocol-specific rule semantics, process identities, filesystem paths, and destination address restrictions.
 - Explicit filesystem grants must permit reads of the paths the selected image's runtime requires, such as Fabric's /opt/fabric; parent and read-write grants count. Planning checks them against the image's metadata; it does not resolve symlinks or establish runtime permissions.
 - The schema requires an explicit default for multiple model choices. Rust checks unique route names, that the default names a route, and that native model and tool fields have valid structural shapes. Fabric validates adapter-specific combinations.
@@ -652,7 +653,7 @@ Paths:
 
 ### KubernetesExpose
 
-Publication of a managed Kubernetes gateway's endpoint through the chart's Service.
+Publication of a managed Kubernetes gateway's endpoint through a NodePort Service.
 
 Guide: [Configuration and credentials](../build-deploy/usage.md#configuration-and-credentials).
 
@@ -663,7 +664,24 @@ Paths:
 | Field | Input type | Required | Default | Description and constraints |
 |---|---|---|---|---|
 | `endpoint` | string | Yes | — | The address clients outside the cluster dial: `https://HOST:PORT`, with a lowercase DNS name or IPv4 address and an explicit nonzero port, and no path. The gateway certificate names its host. Constraints: pattern `^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*:(?:[1-9][0-9]{0,3}\|[1-5][0-9]{4}\|6[0-4][0-9]{3}\|65[0-4][0-9]{2}\|655[0-2][0-9]\|6553[0-5])$`. |
-| `service` | [ExposureService](#exposureservice) | Yes | — | The gateway chart's own Service, which publishes the endpoint's port and forwards it to the gateway pod. TLS and client certificates pass through to the gateway unchanged. |
+| `service` | [ExposureService](#exposureservice) | Yes | — | The Service that publishes the endpoint's port and forwards it to the gateway pod. With serviceIngress this is a separate API-only Service, otherwise the chart's own. TLS and client certificates pass through unchanged. |
+
+### KubernetesServiceIngress
+
+A TLS pass-through NodePort for the shared supervisor's application listener. OpenShell advertises each service at its own hostname under the base URL.
+
+Guide: [Configuration and credentials](../build-deploy/usage.md#configuration-and-credentials).
+
+Paths:
+
+- `spec.gateway.target.kubernetes.serviceIngress`
+- `spec.gateway.target.openshift.serviceIngress`
+
+| Field | Input type | Required | Default | Description and constraints |
+|---|---|---|---|---|
+| `baseUrl` | string | Yes | — | HTTPS origin with a lowercase DNS name and explicit node port, such as https://apps.example.com:30443. Point wildcard DNS at the node running the supervisor. Kubernetes checks the node-port range. Constraints: pattern `^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*:(?:[1-9][0-9]{0,3}\|[1-5][0-9]{4}\|6[0-4][0-9]{3}\|65[0-4][0-9]{2}\|655[0-2][0-9]\|6553[0-5])$`. |
+| `sourceCIDRs` | array of string | Yes | — | Client networks admitted by the application's NetworkPolicy. Use canonical CIDRs, such as 192.0.2.8/32. A zero-length prefix is refused. Other NetworkPolicies can also allow traffic. Constraints: minimum items 1; maximum items 64. |
+| `tlsSecretName` | string | Yes | — | Existing TLS Secret in the target namespace with tls.crt and tls.key covering the wildcard service names. NemoClaw neither creates nor deletes it. Constraints: pattern `^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*$`; minimum characters 1; maximum characters 253. |
 
 ### LlamaCppServing
 
@@ -705,6 +723,7 @@ Paths:
 | `kubeconfig` | [FileRef](#fileref) | No | — | Environment reference whose value is the local kubeconfig file path. Requires context; omit both to use the pod's service account. The file and its credentials remain outside configuration and exported state. Process, loader, trust, proxy, cluster, Python, Helm, OpenTofu, and SDK control variable names are reserved. |
 | `namespace` | string | Yes | — | Namespace for this deployment's gateway and generated development authentication resources. An existing namespace is bound by UID and never changed; a missing one is created. A namespace another NemoClaw deployment created is refused. Constraints: pattern `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`; minimum characters 1; maximum characters 63. |
 | `resources` | [GatewayResources](#gatewayresources) | No | — | CPU and memory for the gateway container, which the chart's resources take as written. Omitted, the gateway requests 250m CPU and 256Mi and is limited to 1 CPU and 2Gi, which fit 256 sandboxes. Set, it replaces all four, and a quantity it leaves out takes Kubernetes' default: a namespace LimitRange's, or for a request, its limit. A change restarts the gateway, and its sandboxes keep running. |
+| `serviceIngress` | [KubernetesServiceIngress](#kubernetesserviceingress) | No | — | Publish sandbox service URLs through a separate NodePort on one shared supervisor. Independent of expose and off by default. The application must authenticate its clients. This setting stays as first planned. |
 
 ### ManagedOpenShift
 
@@ -726,6 +745,7 @@ Paths:
 | `kubeconfig` | [FileRef](#fileref) | No | — | Environment reference whose value is the local kubeconfig file path. Requires context; omit both to use the pod's service account. The file and its credentials remain outside configuration and exported state. Process, loader, trust, proxy, cluster, Python, Helm, OpenTofu, and SDK control variable names are reserved. |
 | `namespace` | string | Yes | — | Namespace for this deployment's gateway and generated development authentication resources. An existing namespace is bound by UID and never changed; a missing one is created. A namespace another NemoClaw deployment created is refused. Constraints: pattern `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`; minimum characters 1; maximum characters 63. |
 | `resources` | [GatewayResources](#gatewayresources) | No | — | CPU and memory for the gateway container, which the chart's resources take as written. Omitted, the gateway requests 250m CPU and 256Mi and is limited to 1 CPU and 2Gi, which fit 256 sandboxes. Set, it replaces all four, and a quantity it leaves out takes Kubernetes' default: a namespace LimitRange's, or for a request, its limit. A change restarts the gateway, and its sandboxes keep running. |
+| `serviceIngress` | [KubernetesServiceIngress](#kubernetesserviceingress) | No | — | Publish sandbox service URLs through a separate NodePort on one shared supervisor. Independent of expose and off by default. The application must authenticate its clients. This setting stays as first planned. |
 
 ### ManagedTarget
 
@@ -958,7 +978,7 @@ Paths:
 |---|---|---|---|---|
 | `endpoint` | string | Yes | — | The address clients outside the cluster dial: `https://HOST:PORT`, with a lowercase DNS name or IPv4 address and an explicit nonzero port, and no path. The gateway certificate names its host. Constraints: pattern `^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*:(?:[1-9][0-9]{0,3}\|[1-5][0-9]{4}\|6[0-4][0-9]{3}\|65[0-4][0-9]{2}\|655[0-2][0-9]\|6553[0-5])$`. |
 | `route` | [ExposureRoute](#exposureroute) | No | — | The gateway chart's own OpenShift Route, which publishes the endpoint's host through the cluster's router and passes TLS through to the gateway by SNI, so TLS and client certificates reach the gateway unchanged. The endpoint's host is a DNS name, since clients send no SNI host name for an IP address, and its port is the one the router serves. Only the openshift target takes it. |
-| `service` | [ExposureService](#exposureservice) | No | — | The gateway chart's own Service, which publishes the endpoint's port and forwards it to the gateway pod. TLS and client certificates pass through to the gateway unchanged. |
+| `service` | [ExposureService](#exposureservice) | No | — | The Service that publishes the endpoint's port and forwards it to the gateway pod. With serviceIngress this is a separate API-only Service, otherwise the chart's own. TLS and client certificates pass through unchanged. |
 
 ### PodmanTarget
 

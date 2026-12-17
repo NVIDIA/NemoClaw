@@ -186,6 +186,123 @@ fn the_chart_publishes_an_exposed_gateway_at_its_endpoint() {
     assert!(values.get("service").is_none(), "{values}");
 }
 
+fn service_ingress() -> Value {
+    json!({
+        "baseUrl": "https://apps.example.com:30443",
+        "tlsSecretName": "apps-tls",
+        "sourceCIDRs": ["192.0.2.8/32", "2001:db8::/64"]
+    })
+}
+
+#[test]
+fn service_ingress_publishes_a_separate_origin_without_requiring_a_gateway_endpoint() {
+    let mut private = input("", None);
+    private["spec"]["gateway"]["target"]["kubernetes"]["serviceIngress"] = service_ingress();
+    private["spec"]["gateway"]["config"] = json!({
+        "openshell.drivers.kubernetes": {"allow_driver_config": true}
+    });
+    let document = parse(&private).unwrap();
+    assert_eq!(document.spec.gateway.endpoint(), None);
+    let exported = serde_json::to_value(&document).unwrap();
+    assert_eq!(
+        exported["spec"]["gateway"]["target"]["kubernetes"]["serviceIngress"],
+        service_ingress()
+    );
+    let values = chart_values(&private);
+    assert!(values.get("service").is_none());
+    assert_eq!(values["supervisor"]["replicas"], 1);
+    assert_eq!(values["supervisor"]["pool"]["maxInstancesPerMember"], 256);
+    let config = &values["gatewayConfig"];
+    let driver = &config["openshell.drivers.kubernetes"];
+    assert_eq!(driver["allow_driver_config"], true);
+    assert_eq!(driver["supervisor_topology"], "gateway");
+    assert_eq!(
+        config["openshell.supervisor.app_listener"],
+        json!({"enabled":true, "base_url":"https://apps.example.com:30443", "port":9443})
+    );
+    assert_eq!(
+        config["openshell.drivers.kubernetes.sandbox_runtime.app_listener"]["tls_secret_name"],
+        "apps-tls"
+    );
+
+    let mut published = input("https://192.0.2.10:30080", node_port());
+    published["spec"]["gateway"]["target"]["kubernetes"]["serviceIngress"] = service_ingress();
+    let values = chart_values(&published);
+    // The gateway needs its internal host-count metric even when its API
+    // is published. Only the separate API Service can have a node port.
+    assert!(values.get("service").is_none());
+    assert_ne!(values["metrics"]["enabled"], false);
+    assert_eq!(
+        values["pkiInitJob"]["serverIpAddresses"],
+        json!(["192.0.2.10"])
+    );
+    assert_eq!(
+        values["gatewayConfig"],
+        chart_values(&openshift(published))["gatewayConfig"]
+    );
+    let plain = chart_values(&input("", None));
+    assert!(
+        plain["gatewayConfig"]
+            .get("openshell.supervisor.app_listener")
+            .is_none()
+    );
+}
+
+#[test]
+fn service_ingress_rejects_ambiguous_addresses_and_unrestricted_sources_before_apply() {
+    let validator = jsonschema::validator_for(&schema::input_schema()).unwrap();
+    for (field, value, in_schema) in [
+        ("baseUrl", json!("http://apps.example.com:30443"), true),
+        ("baseUrl", json!("https://apps.example.com"), true),
+        (
+            "baseUrl",
+            json!("https://apps.example.com:30443/ignored"),
+            true,
+        ),
+        ("baseUrl", json!("https://192.0.2.10:30443"), true),
+        ("baseUrl", json!("https://openshell.localhost:30443"), false),
+        ("baseUrl", json!("https://apps.example.com:30080"), false),
+        ("tlsSecretName", json!("Not_A_Secret"), true),
+        ("sourceCIDRs", json!([]), true),
+        ("sourceCIDRs", json!(["0.0.0.0/0"]), false),
+        ("sourceCIDRs", json!(["::/0"]), false),
+        ("sourceCIDRs", json!(["192.0.2.1/24"]), false),
+        ("sourceCIDRs", json!(["not-a-cidr"]), false),
+        ("sourceCIDRs", json!(["192.0.2.1/32", "192.0.2.1/32"]), true),
+    ] {
+        let mut document = input("https://192.0.2.10:30080", node_port());
+        let ingress = &mut document["spec"]["gateway"]["target"]["kubernetes"]["serviceIngress"];
+        *ingress = service_ingress();
+        ingress[field] = value;
+        if in_schema {
+            assert!(!validator.is_valid(&document), "schema accepted {field}");
+        }
+        let error = parse(&document).unwrap_err();
+        assert!(error.contains(field), "{error}");
+    }
+}
+
+#[test]
+fn service_ingress_owns_the_listener_and_topology_only_when_enabled() {
+    for config in [
+        json!({"openshell.drivers.kubernetes": {"supervisor_topology":"gateway"}}),
+        json!({"openshell.supervisor.app_listener": {"enabled":false}}),
+        json!({"openshell.supervisor": {"app_listener":{"port":443}}}),
+        json!({"openshell.drivers.kubernetes": {"sandbox_runtime":{"app_listener":{"tls_secret_name":"other"}}}}),
+        json!({"openshell.gateway": {"enable_gateway_service_routing":true}}),
+    ] {
+        let mut document = input("", None);
+        document["spec"]["gateway"]["config"] = config;
+        parse(&document).unwrap();
+        document["spec"]["gateway"]["target"]["kubernetes"]["serviceIngress"] = service_ingress();
+        let error = parse(&document).unwrap_err();
+        assert!(
+            error.contains("serviceIngress") && error.contains("config"),
+            "{error}"
+        );
+    }
+}
+
 /// On OpenShift, the chart's pass-through Route publishes the gateway at the
 /// endpoint's host with the authored annotations, and the certificate names
 /// that host. The chart's Service stays in the cluster.

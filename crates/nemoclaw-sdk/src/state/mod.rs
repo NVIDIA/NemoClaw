@@ -24,8 +24,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    36,
-    "53af0fa79a7e8bc79c20e9470ef92c130cb89cc9a065146a86235a703845418d",
+    37,
+    "755a2922dafbffa5322b069bea45d5d20eadef511eb8c7625b3b13c4b4a50a4a",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 
@@ -364,6 +364,9 @@ pub(crate) struct StateBinding {
     pub authentication_profile: String,
     #[serde(default, deserialize_with = "nullable_list")]
     pub environment: Vec<String>,
+    /// Optional nested block, as OpenTofu recorded it.
+    #[serde(default)]
+    pub service_ingress: serde_json::Value,
     /// A sandbox's URLs the gateway reported, by service name.
     #[serde(default, deserialize_with = "nullable_map")]
     pub service_urls: BTreeMap<String, String>,
@@ -413,16 +416,25 @@ impl StateBinding {
             Some(spec) => *spec != self.spec,
             None => {
                 let bound = self.typed_values();
-                // An omitted environment list is still part of a Kubernetes target.
-                let environment = crate::kubernetes::ENVIRONMENT_FIELD;
+                // Missing and newly added optional blocks both change the
+                // bound cluster target, even when all string fields agree.
+                if values.contains_key("kubeconfig_env") {
+                    let ingress = &*crate::kubernetes::SERVICE_INGRESS;
+                    let environment = crate::kubernetes::ENVIRONMENT_FIELD;
+                    if values.get(environment) != bound.get(environment)
+                        || ingress.row_value(self.service_ingress.clone())
+                            != Ok(values.get(ingress.field).cloned())
+                    {
+                        return true;
+                    }
+                }
                 // A compiled empty value, such as the kubeconfig_env of a
                 // target without a kubeconfig, matches an unset bound one.
                 TYPED_ATTRIBUTES.into_iter().any(|attribute| {
                     values
                         .get(attribute)
                         .is_some_and(|want| bound.get(attribute).map_or("", String::as_str) != want)
-                }) || (values.contains_key("kubeconfig_env")
-                    && values.get(environment) != bound.get(environment))
+                })
             }
         }
     }
@@ -655,6 +667,7 @@ fn parse_bindings(bytes: &[u8]) -> Result<BTreeMap<String, StateBinding>, Error>
                 binding.context = attributes.context;
                 binding.authentication_profile = attributes.authentication_profile;
                 binding.environment = attributes.environment;
+                binding.service_ingress = attributes.service_ingress;
                 binding.service_urls = attributes.service_urls;
                 binding.runtime_id = attributes.runtime_id;
             }

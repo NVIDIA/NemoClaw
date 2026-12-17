@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# The gateway stays private. The test operator supplies wildcard TLS and
+# resolves the URL returned by apply to the kind node, like wildcard DNS.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: hcl-kind-service-ingress
+  uid: 3f6d2b8e-1c4a-4e7f-9b2d-5a8c0e1f7d36
+spec:
+  gateway:
+    management: managed
+    target:
+      kubernetes:
+        kubeconfig: {env: NEMOCLAW_TEST_KUBECONFIG}
+        context: kind-nemoclaw
+        namespace: nc-hcl-kind
+        authentication: {profile: development}
+        serviceIngress:
+          baseUrl: https://apps.example.test:30084
+          tlsSecretName: sandbox-apps-tls
+          sourceCIDRs: [192.0.2.2/32]
+    config:
+      openshell.drivers.kubernetes:
+        allow_driver_config: true
+        image_pull_secrets: [agent-registry]
+  inferenceProviders:
+    stub:
+      provider: openai
+      endpoint: http://model.nc-hcl-kind-model.svc.cluster.local:8000/v1
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-registry:5000/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        metadata: {env: NEMOCLAW_TEST_AGENT_METADATA}
+      driverConfig:
+        kubernetes:
+          volumes:
+            - name: agent-data
+              persistent_volume_claim: {claim_name: assistant-data, read_only: false}
+          containers:
+            agent:
+              volume_mounts:
+                - {name: agent-data, mount_path: /sandbox/artifacts, sub_path: artifacts, read_only: false}
+                - {name: agent-data, mount_path: /sandbox/workspace, sub_path: workspace, read_only: false}
+                - {name: agent-data, mount_path: /sandbox/.cache, sub_path: cache, read_only: false}
+      network: {tier: isolated}
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          interfaces:
+            dashboard: {port: 18789}
+      serviceExposures:
+        dashboard: {targetPort: 18789}
+      agent:
+        name: main
+        inference:
+          routes:
+            - name: primary
+              providerRef: stub
+              overrides: {model: fixture-model, maxTokens: 2048}

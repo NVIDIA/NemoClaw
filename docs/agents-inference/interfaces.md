@@ -351,7 +351,7 @@ A Hermes interface process that exits leaves the agent running: plan reports no 
 
 ## Exposing a Service Through the Gateway
 
-To make a sandbox's loopback listener reachable at a URL that OpenShell's gateway serves, declare it under the sandbox's `serviceExposures`, keyed by service name:
+To give a sandbox's loopback listener a URL, declare it under the sandbox's `serviceExposures`, keyed by service name:
 
 ```yaml
 sandboxes:
@@ -371,14 +371,20 @@ Adding, changing, or removing an exposure updates the running sandbox's endpoint
 Apply also restores a declared endpoint that was changed or deleted on the gateway, and leaves endpoints under other names alone.
 In HCL, use `openshell_sandbox`'s [`service` blocks](../reference/provider.md#openshell-resources-and-data-sources).
 
-Requests to the URL skip OpenShell's gateway authentication: they use no OIDC or CLI login, and only the gateway listener's TLS, including any required client certificate, applies.
+With `serviceIngress`, requests go directly to the supervisor's TLS listener, without the gateway's OIDC or CLI login.
+Gateway-routed service URLs also skip gateway sign-in by default.
 The service must listen on loopback and authenticate its own clients.
 `BEARER_PASSTHROUGH` delivers the caller's bearer token to the service, so use it only for a service trusted with that credential.
 A successful apply lists the URL the gateway reports for each exposure under **Service URLs**, as `sandbox/service: URL`.
-A gateway that doesn't route services reports none, as a [managed Kubernetes gateway](../build-deploy/kubernetes.md#deploying-with-a-managed-gateway) doesn't by default.
+A managed Kubernetes gateway reports none by default. To reach the URLs from outside the cluster, [publish sandbox services](../build-deploy/kubernetes.md#publishing-sandbox-services) independently of the gateway API.
 The unnamed endpoint is listed as `sandbox: URL`.
 JSON results key them by sandbox and service name under `serviceUrls`, with `""` for the unnamed endpoint.
 An unchanged apply lists them again.
+
+For OpenClaw's Control UI, include the exact origin in `harness.settings.interfaces.dashboard.public_origins`, alongside `port`.
+Use the scheme, hostname, and port from the dashboard URL, without a trailing slash or path.
+Otherwise the page can load but report `Browser origin not allowed` when it connects.
+Changing the setting replaces the sandbox. The [OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw-dashboard.mdx#origins-and-conversations) still requires authentication and may require device pairing.
 
 ## Diagnosing Failures
 

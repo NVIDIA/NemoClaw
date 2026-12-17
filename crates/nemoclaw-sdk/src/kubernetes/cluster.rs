@@ -108,6 +108,19 @@ impl Cluster {
         &self.client
     }
 
+    /// Check an operator-owned Secret without downloading its contents.
+    pub(super) async fn secret_exists(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<bool, ObservationError> {
+        Api::<k8s_openapi::api::core::v1::Secret>::namespaced(self.client.clone(), namespace)
+            .get_metadata_opt(name)
+            .await
+            .map(|secret| secret.is_some_and(|s| s.metadata.deletion_timestamp.is_none()))
+            .map_err(failure)
+    }
+
     fn api(&self, api_version: &str, kind: &str, namespace: &str) -> Api<DynamicObject> {
         let resource = resource(api_version, kind);
         if namespace.is_empty() {

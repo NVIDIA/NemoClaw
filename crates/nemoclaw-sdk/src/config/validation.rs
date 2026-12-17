@@ -342,6 +342,59 @@ impl super::ManagedGateway {
         }
         // The key of a cluster target, where its checks report.
         let target = self.compute_driver().as_str();
+        if let Some(cluster) = self.cluster()
+            && let Some(ingress) = &cluster.service_ingress
+        {
+            let path = format!("/spec/gateway/target/{target}/serviceIngress");
+            let listener = openshell_core::app_listener::AppListenerConfig {
+                enabled: true,
+                base_url: Some(ingress.base_url.clone()),
+                ..Default::default()
+            };
+            let domain = listener.domain();
+            require(
+                listener.validate().is_ok()
+                    && domain != "localhost"
+                    && !domain.ends_with(".localhost"),
+                "must name a non-localhost HTTPS application origin with a DNS name",
+            )
+            .at(&format!("{path}/baseUrl"))?;
+            if let Some(expose) = &cluster.expose
+                && expose.service.is_some()
+            {
+                let port = url::Url::parse(&expose.endpoint)
+                    .ok()
+                    .and_then(|url| url.port_or_known_default());
+                require(
+                    ingress.node_port() != port,
+                    "the application NodePort must differ from the gateway's expose.endpoint port",
+                )
+                .at(&format!("{path}/baseUrl"))?;
+            }
+            for (index, cidr) in ingress.source_cidrs.iter().enumerate() {
+                require(
+                    cidr.parse::<ipnet::IpNet>()
+                        .is_ok_and(|net| net.prefix_len() != 0 && net.trunc().to_string() == *cidr),
+                    "must be a canonical client network in CIDR notation with a nonzero prefix",
+                )
+                .at(&format!("{path}/sourceCIDRs/{index}"))?;
+            }
+            if let Some(config) = &self.config
+                && let Some(key) = [
+                    "openshell.drivers.kubernetes.supervisor_topology",
+                    "openshell.supervisor.app_listener",
+                    "openshell.drivers.kubernetes.sandbox_runtime.app_listener",
+                    "openshell.gateway.enable_gateway_service_routing",
+                ]
+                .into_iter()
+                .find(|key| crate::managed::gateway_config::sets(config, key))
+            {
+                return Err(ConfigError::at(
+                    "/spec/gateway/config",
+                    format!("serviceIngress manages {key}; remove it from spec.gateway.config"),
+                ));
+            }
+        }
         // Kubernetes refuses a request above its limit only when Helm
         // creates the gateway's StatefulSet, after apply has created the
         // namespace and issuer; plan refuses it before anything changes.

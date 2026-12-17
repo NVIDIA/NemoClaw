@@ -127,6 +127,15 @@ resource openshell_kubernetes_gateway (version 0)
   oidc: string, optional
   owner: string, optional, computed
   running: string, computed
+  block service_ingress: optional
+    base_url: string, required
+      > HTTPS origin with a lowercase DNS name and explicit node port, such as https://apps.example.com:30443. Point wildcard DNS at the node running the supervisor. Kubernetes checks the node-port range.
+    gateway_endpoint: string, optional
+      > Optional API endpoint from expose.service. Publish only its gRPC port, never metrics.
+    source_cidrs: list(string), required
+      > Client networks admitted by the application's NetworkPolicy. Use canonical CIDRs, such as 192.0.2.8/32. A zero-length prefix is refused. Other NetworkPolicies can also allow traffic.
+    tls_secret_name: string, required
+      > Existing TLS Secret in the target namespace with tls.crt and tls.key covering the wildcard service names. NemoClaw neither creates nor deletes it.
 
 resource openshell_kubernetes_storage (version 0)
   authentication_profile: string, required

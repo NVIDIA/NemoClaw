@@ -109,12 +109,35 @@ pub(super) async fn run_live_kind(
         kind: kind.clone(),
         name: name.clone(),
     };
-    run(Command::new(&kind)
+    let mut create = Command::new(&kind);
+    create
         .args([
             "create", "cluster", "--name", &name, "--image", node, "--wait", "180s",
         ])
         .arg("--kubeconfig")
-        .arg(&kubeconfig))?;
+        .arg(&kubeconfig);
+    if cases
+        .iter()
+        .any(|case| case == "kind-kubernetes-service-ingress")
+    {
+        // The gateway fills the shared supervisor's initially empty Secret
+        // after its pod starts. On the default kubelet the first projection
+        // alone took 82s. Shorten the disposable node's volume sync period.
+        let config = inputs.path().join("kind.yaml");
+        fs::write(
+            &config,
+            r#"kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    syncFrequency: 5s
+"#,
+        )?;
+        create.arg("--config").arg(config);
+    }
+    run(&mut create)?;
     // The pinned images the cases' pods run, pulled into the node while the
     // rest of the cluster is prepared, so no case waits on a registry.
     let node_container = format!("{name}-control-plane");
@@ -265,6 +288,7 @@ pub(super) async fn run_live_kind(
         command
             .env("NEMOCLAW_TEST_KUBECONFIG", &kubeconfig)
             .env("NEMOCLAW_TEST_KUBE_CONTEXT", format!("kind-{name}"))
+            .env("NEMOCLAW_TEST_KIND_NODE", node.to_string())
             .env("NEMOCLAW_TEST_BUNDLE", &bundle)
             .env("NEMOCLAW_TEST_AGENT_METADATA", &pushed_metadata)
             .env("NEMOCLAW_HCL_CASE", case_name)
@@ -361,6 +385,15 @@ fn kind_case(
     let mut bindings = vec![("3f6d2b8e-1c4a-4e7f-9b2d-5a8c0e1f7d36", uid)];
     if template.contains(PUBLISHED_ENDPOINT) {
         bindings.push((PUBLISHED_ENDPOINT, &published));
+    }
+    // Use the source address the host routes to this node, without sending
+    // a packet or assuming a particular Docker bridge subnet.
+    let source;
+    if template.contains("192.0.2.2/32") {
+        let socket = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))?;
+        socket.connect((node, 9))?;
+        source = format!("{}/32", socket.local_addr()?.ip());
+        bindings.push(("192.0.2.2/32", &source));
     }
     bindings.push(("nc-hcl-kind", namespace));
     if template.contains("kind-nemoclaw") {

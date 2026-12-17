@@ -13,7 +13,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use nemoclaw_sdk::kubernetes::{
-    AUTH_KIND, GATEWAY_KIND, STORAGE_KIND, Spec,
+    AUTH_KIND, GATEWAY_KIND, INGRESS_FIELD, SERVICE_INGRESS, STORAGE_KIND, Spec,
     operations::{Operations, Response},
 };
 
@@ -60,6 +60,9 @@ fn row(spec: &Spec, response: Response) -> Result<Option<Row>, ObservationError>
         .or_default();
     result.insert("id".into(), id);
     result.insert("running".into(), running.to_string());
+    if spec.kind == GATEWAY_KIND {
+        result.entry(INGRESS_FIELD.into()).or_default();
+    }
     if spec.kind == AUTH_KIND {
         let release_present = response
             .release_present
@@ -81,6 +84,51 @@ fn failed_mutation(
         Ok(Some(row)) => Mutation::partial(row, error),
         Ok(None) | Err(_) => Mutation::failed(error),
     }
+}
+
+// A shared supervisor's TCP probe is ready before the gateway can assign
+// sandboxes to it. Wait for the gateway's documented host count, never retry
+// a CreateSandbox mutation. No credentials or public metrics listener needed.
+async fn wait_for_supervisor(endpoint: &str) -> Result<(), ObservationError> {
+    use std::time::Duration;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|_| ObservationError::Transport)?;
+    let url = format!("{endpoint}/metrics");
+    let attached = async || -> Option<bool> {
+        let mut response = client
+            .get(&url)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let count = std::str::from_utf8(&bytes)
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("openshell_server_supervisor_hosts "))?;
+        Some(count.trim().parse::<f64>().ok()? == 1.0)
+    };
+    // The chart initially creates an empty token Secret; kubelet projects
+    // the gateway's first update on its next volume synchronization.
+    tokio::time::timeout(Duration::from_secs(180), async {
+        while attached().await != Some(true) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }).await.map_err(|_| ObservationError::Backend(
+        "the gateway did not report one attached shared supervisor within 180 seconds; check the supervisor and retry apply with the same state",
+    ))
 }
 
 #[async_trait]
@@ -132,7 +180,17 @@ impl Backend for KubernetesBackend {
             Ok(operations) => operations,
             Err(error) => return Mutation::failed(error),
         };
-        match operations.ensure(&spec, bound_id(desired)).await {
+        let result = async {
+            let response = operations.ensure(&spec, bound_id(desired)).await?;
+            if response.running == Some(true)
+                && let Some(metrics) = operations.supervisor_metrics(&spec).await?
+            {
+                wait_for_supervisor(metrics.endpoint()).await?;
+            }
+            Ok(response)
+        }
+        .await;
+        match result {
             Ok(response) => match row(&spec, response) {
                 Ok(Some(row)) => Mutation::complete(row),
                 Ok(None) => Mutation::failed(ObservationError::Incomplete),
@@ -198,6 +256,12 @@ pub(crate) fn definitions() -> [crate::Definition; 3] {
             .refuse_replacement()
             .keep_running_during_destroy(),
         typed(GATEWAY_KIND)
+            .optional(&[INGRESS_FIELD])
+            .structured(
+                SERVICE_INGRESS.attribute,
+                INGRESS_FIELD,
+                SERVICE_INGRESS.shape.clone(),
+            )
             .computed("running", rerun_when_stopped)
             .refuse_replacement(),
         typed(AUTH_KIND)
@@ -210,6 +274,27 @@ pub(crate) fn definitions() -> [crate::Definition; 3] {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn waits_for_one_attached_shared_supervisor_before_sandbox_creation() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let server = crate::docker::fixture::Fixture::start_tcp(move |request| {
+            assert_eq!(request.path, "/metrics");
+            let hosts = match count.fetch_add(1, Ordering::Relaxed) {
+                0 => 0,
+                1 => 2,
+                _ => 1,
+            };
+            Some((200, format!("# TYPE openshell_server_supervisor_hosts gauge\nopenshell_server_supervisor_hosts {hosts}\n").into_bytes()))
+        }).await;
+        wait_for_supervisor(&server.endpoint).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
 
     fn spec_row(kind: &str) -> Row {
         target_row(

@@ -12,6 +12,7 @@ pub mod auth;
 pub mod cluster;
 pub mod connection;
 pub mod gateway;
+mod ingress;
 pub mod issuer;
 pub mod operations;
 pub mod receipt;
@@ -137,6 +138,20 @@ impl Spec {
                 .map(|object| object.remove("profile"));
             row.insert(OIDC_FIELD.into(), settings.to_string());
         }
+        if self.kind == GATEWAY_KIND
+            && let Some(ingress) = &target.service_ingress
+        {
+            let settings = serde_json::to_value(ingress::Publication {
+                settings: ingress.clone(),
+                gateway_endpoint: target
+                    .expose
+                    .as_ref()
+                    .filter(|e| e.service.is_some())
+                    .map(|e| e.endpoint.clone()),
+            })
+            .map_err(|_| Error::State("cannot encode Kubernetes service ingress"))?;
+            row.insert(INGRESS_FIELD.into(), settings.to_string());
+        }
         Ok(row)
     }
     /// The `kind` resource's specification named by its attributes.
@@ -186,16 +201,34 @@ impl Spec {
         authentication["profile"] = parse("authentication_profile")?;
         let authentication: crate::config::KubernetesAuthentication =
             serde_json::from_value(authentication).map_err(|_| invalid())?;
+        let (service_ingress, expose) = match row.get(INGRESS_FIELD).filter(|v| !v.is_empty()) {
+            Some(value) if kind == GATEWAY_KIND => {
+                use crate::config::{ExposureService, ExposureServiceType, KubernetesExpose};
+                let publication: ingress::Publication =
+                    serde_json::from_str(value).map_err(|_| invalid())?;
+                let expose = publication
+                    .gateway_endpoint
+                    .map(|endpoint| KubernetesExpose {
+                        endpoint,
+                        service: Some(ExposureService {
+                            service_type: ExposureServiceType::NodePort,
+                        }),
+                        route: None,
+                    });
+                (Some(publication.settings), expose)
+            }
+            Some(_) => return Err(invalid()),
+            None => (None, None),
+        };
         let cluster = Box::new(crate::config::ManagedKubernetes {
             kubeconfig: optional("kubeconfig_env")?.map(|env| crate::config::FileRef { env }),
             context: optional("context")?,
             namespace: get("namespace")?,
             authentication,
             environment,
-            // Exposure, the gateway volume's StorageClass, and the gateway's
-            // resources configure the Helm release, not these platform
-            // resources.
-            expose: None,
+            service_ingress,
+            expose,
+            // StorageClass and resource requests configure only Helm.
             data_storage_class: None,
             resources: None,
         });
@@ -236,6 +269,19 @@ pub const ATTRIBUTES: [&str; 8] = [
 pub const ENVIRONMENT_FIELD: &str = "environment_json";
 /// Row field carrying an OIDC profile's settings as JSON.
 pub const OIDC_FIELD: &str = "oidc_json";
+/// Only the gateway resource provisions the application Service and policy.
+pub const INGRESS_FIELD: &str = "service_ingress_json";
+pub static SERVICE_INGRESS: std::sync::LazyLock<nemoclaw_tofu::Structured> =
+    std::sync::LazyLock::new(|| {
+        let schema = schemars::schema_for!(ingress::Publication).to_value();
+        nemoclaw_tofu::Structured {
+            attribute: "service_ingress",
+            field: INGRESS_FIELD,
+            shape: crate::hcl_schema::Shape::Object(
+                crate::hcl_schema::fields(&schema, &[]).expect("typed service ingress"),
+            ),
+        }
+    });
 
 /// Check one attribute without the others, explaining a rejected value
 /// without echoing it.

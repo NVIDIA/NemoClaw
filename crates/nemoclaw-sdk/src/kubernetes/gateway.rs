@@ -82,10 +82,12 @@ pub fn values(spec: &Spec) -> Result<Value, Error> {
     if let Some(expose) = &target.expose {
         let endpoint = url::Url::parse(&expose.endpoint)
             .map_err(|_| Error::State("invalid managed Kubernetes endpoint"))?;
-        // The Service publishes the endpoint's port on every node. The
-        // plaintext metrics port stays unpublished: with metrics disabled, the
-        // chart serves no metrics.
-        if let Some(service) = &expose.service {
+        // A NodePort on the chart's Service must disable plaintext metrics.
+        // With serviceIngress we need the internal supervisor host gauge, so
+        // the gateway resource publishes just the API on a separate Service.
+        if let Some(service) = &expose.service
+            && target.service_ingress.is_none()
+        {
             let port = endpoint
                 .port_or_known_default()
                 .ok_or(Error::State("managed Kubernetes endpoint has no port"))?;
@@ -158,6 +160,30 @@ pub fn values(spec: &Spec) -> Result<Value, Error> {
                 }
             }
         }
+    }
+    if let Some(ingress) = &target.service_ingress {
+        // A Service can route every hostname to the same supervisor only
+        // when that supervisor owns every sandbox. The chart's own Service
+        // publishes the runtime port, not the application listener.
+        values["supervisor"]["replicas"] = json!(1);
+        values["supervisor"]["pool"]["maxInstancesPerMember"] =
+            json!(crate::config::constraints::CLUSTER_SANDBOXES);
+        // Only the internal ClusterIP Service carries the startup gauge.
+        values["metrics"] = json!({"enabled": true});
+        let config = &mut values["gatewayConfig"];
+        config["openshell.drivers.kubernetes"]
+            .as_object_mut()
+            .ok_or(Error::Conflict(
+                "serviceIngress requires a Kubernetes driver table",
+            ))?
+            .insert("supervisor_topology".into(), json!("gateway"));
+        config["openshell.supervisor.app_listener"] = json!({
+            "enabled": true,
+            "base_url": ingress.base_url,
+            "port": super::ingress::LISTENER_PORT,
+        });
+        config["openshell.drivers.kubernetes.sandbox_runtime.app_listener"] =
+            json!({"tls_secret_name": ingress.tls_secret_name});
     }
     Ok(values)
 }

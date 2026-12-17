@@ -264,7 +264,7 @@ Destroy removes workloads but leaves some bound data and infrastructure for expl
 | Managed vLLM credentials | Separate tracked credential volume retained |
 | Managed Ollama proxy | Container removed; tracked credential volume retained |
 | Managed Docker or Podman gateway | Process removed; database, signing and encryption keys, the gateway's Docker or Podman network, and stopped initializer retained |
-| Managed Kubernetes gateway | Release and development issuer removed; namespace, credential key Secret, and the gateway's persistent volumes retained |
+| Managed Kubernetes gateway | Application Service and NetworkPolicy, release, and development issuer removed; namespace, credential key Secret, operator's TLS Secret, and the gateway's persistent volumes retained |
 | Local deployment state, bundle, and container images | Remain; removing the CLI bundle is separate from destroying its deployment |
 
 The retained network keeps the `networkCIDR` subnet of the gateway's `docker` or `podman` target on that engine.

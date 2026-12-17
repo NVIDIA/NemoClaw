@@ -51,6 +51,10 @@ pub struct Receipt {
     /// Set while a Helm release exists for the gateway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<String>,
+    /// Application NetworkPolicy, its NodePort, then the optional API
+    /// NodePort. The operator's TLS Secret is never owned by the deployment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_ingress: Vec<Owned>,
 }
 
 impl Receipt {

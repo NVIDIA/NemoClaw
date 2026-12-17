@@ -487,7 +487,8 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
     root["x-nemoclaw-parser-checks"] = json!([
         "Document::parse rejects YAML aliases, anchors, merge keys, all explicit tags (including core tags such as !!binary), duplicate keys, multiple documents, and input larger than 1 MiB. It applies the compiled input schema before defaulting; Document::validate applies the normalized schema and semantic checks, including for directly constructed Rust values.",
         "The parser checks the shape of every endpoint URL and the gateway endpoint's transport and address policy; OpenShell checks inference destinations when sandboxes connect. It also checks canonical private IPv4 /24 networks, local engine socket syntax, and publication address/port/network agreement.",
-        "A managed kubernetes or openshift target requires a namespace and an authentication profile, and a kubeconfig environment reference and context together; omitting both selects the service account of the pod that runs NemoClaw. Agent Sandbox, and the StorageClass that dataStorageClass names or else a default one, are platform prerequisites that are not checked. Each request in resources must not exceed its limit, compared in millicores or mebibytes. Without expose, the document names no endpoint. With it, expose.endpoint names a lowercase DNS name or IPv4 address and an explicit port. expose.service has the chart's NodePort Service publish that port, which Kubernetes checks against the cluster's node-port range; expose.route, only on the openshift target, has the chart's pass-through Route publish the host, which must be a DNS name, at the port the cluster's router serves. Managed inference services are excluded. OpenShift uses the upstream Kubernetes driver and requires platform-owned OpenShift security prerequisites. Namespace identity, ownership, and credential files are checked during operations.",
+        "A managed kubernetes or openshift target requires a namespace and an authentication profile, and a kubeconfig environment reference and context together; omitting both selects the service account of the pod that runs NemoClaw. Agent Sandbox, and the StorageClass that dataStorageClass names or else a default one, are platform prerequisites that are not checked. Each request in resources must not exceed its limit, compared in millicores or mebibytes. Without expose, the document names no gateway endpoint. With it, expose.endpoint names a lowercase DNS name or IPv4 address and an explicit port. expose.service publishes that port through a NodePort Service, which Kubernetes checks against the cluster's node-port range; expose.route, only on the openshift target, has the chart's pass-through Route publish the host, which must be a DNS name, at the port the cluster's router serves. Managed inference services are excluded. OpenShift uses the upstream Kubernetes driver and requires platform-owned OpenShift security prerequisites. Namespace identity, ownership, and credential files are checked during operations.",
+        "serviceIngress requires a non-localhost DNS origin, a node port distinct from any gateway NodePort, and canonical client networks with nonzero prefixes. It owns the shared supervisor topology and application listener settings in spec.gateway.config.",
         "Explicit sandbox policies are also checked by the pinned OpenShell policy parser and validator, including protocol-specific rule semantics, process identities, filesystem paths, and destination address restrictions.",
         "Explicit filesystem grants must permit reads of the paths the selected image's runtime requires, such as Fabric's /opt/fabric; parent and read-write grants count. Planning checks them against the image's metadata; it does not resolve symlinks or establish runtime permissions.",
         "The schema requires an explicit default for multiple model choices. Rust checks unique route names, that the default names a route, and that native model and tool fields have valid structural shapes. Fabric validates adapter-specific combinations.",
@@ -601,6 +602,33 @@ fn targets(defs: &mut serde_json::Map<String, Value>, normalized: bool) {
         defs.insert(name.into(), target);
     }
 
+    let ingress = &mut defs["KubernetesServiceIngress"];
+    property(
+        ingress,
+        "baseUrl",
+        json!({
+            "pattern": c::KUBERNETES_EXPOSED_GATEWAY_ENDPOINT,
+            "not": {"pattern": r"^https://[0-9]+(?:\.[0-9]+){3}:[0-9]+$"},
+            "x-nemoclaw-error": "serviceIngress.baseUrl must be https://DOMAIN:PORT with a lowercase DNS name, an explicit nonzero node port, and no path"
+        }),
+    );
+    property(
+        ingress,
+        "tlsSecretName",
+        json!({
+            "pattern": c::KUBERNETES_SUBDOMAIN_NAME,
+            "x-nemoclaw-error": "tlsSecretName must be a Kubernetes Secret name"
+        }),
+    );
+    property(
+        ingress,
+        "sourceCIDRs",
+        json!({
+            "uniqueItems": true,
+            "x-nemoclaw-error": "sourceCIDRs must list 1 to 64 distinct client networks"
+        }),
+    );
+
     // Only OpenShift serves Routes, so only its expose takes route.
     let expose = &mut defs["KubernetesExpose"];
     property(
@@ -616,9 +644,8 @@ fn targets(defs: &mut serde_json::Map<String, Value>, normalized: bool) {
         .as_object_mut()
         .expect("expose properties")
         .remove("route");
-    expose["description"] = json!(
-        "Publication of a managed Kubernetes gateway's endpoint through the chart's Service."
-    );
+    expose["description"] =
+        json!("Publication of a managed Kubernetes gateway's endpoint through a NodePort Service.");
     expose["required"] = json!(["endpoint", "service"]);
     expose["x-nemoclaw-error"] = json!(
         "a kubernetes target's expose takes endpoint and service; only the openshift target publishes the gateway through a route"

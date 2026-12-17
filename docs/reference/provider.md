@@ -51,7 +51,7 @@ The generated graphs manage these objects and observations:
 | vLLM provider | Retained vLLM credentials (`vllm_credential_storage`) |
 | Ollama provider | Retained Ollama proxy credentials (`ollama_proxy_credential_storage`) |
 | vLLM and Ollama provider data sources | Runtime contracts, service or proxy readiness, and the upstream model digest behind an Ollama proxy (`ollama_model`) |
-| OpenShell provider | Kubernetes namespace and encryption key (`openshell_kubernetes_storage`), development issuer (`openshell_kubernetes_auth`), and gateway readiness (`openshell_kubernetes_gateway`) |
+| OpenShell provider | Kubernetes namespace and encryption key (`openshell_kubernetes_storage`), development issuer (`openshell_kubernetes_auth`), and gateway readiness and optional application ingress (`openshell_kubernetes_gateway`) |
 | Host provider data source | Engine facts and advertised hardware (`host_engine`) |
 | Host provider data source | Managed vLLM and Ollama image platform and labels (`host_image`) |
 | Host provider data source | Application container health (`host_container_health`) |
@@ -358,7 +358,7 @@ It provides these gateway installation types:
 | `openshell_gateway_storage` | Gateway storage, initialization, and retained bridge |
 | `openshell_kubernetes_storage` | Kubernetes namespace and encryption key |
 | `openshell_kubernetes_auth` | Kubernetes development token issuer |
-| `openshell_kubernetes_gateway` | Kubernetes gateway StatefulSet identity and readiness |
+| `openshell_kubernetes_gateway` | Kubernetes gateway StatefulSet identity, readiness, and optional application Service and NetworkPolicy |
 | `openshell_docker_gateway_readiness` data source | [Managed Docker gateway process and health](#gateway-capabilities) |
 | `openshell_docker_gateway_runtime` data source | Nothing: it [computes a Docker gateway's launch](#docker-gateway-launch) |
 | `openshell_gateway_prerequisites` data source | [Whether an engine can host a managed gateway](#engine-and-fabric-discovery) |
@@ -1075,6 +1075,9 @@ The generated graph for a managed Kubernetes or OpenShift gateway declares four 
 2. `openshell_kubernetes_auth.runtime` prepares the development token issuer.
 3. `helm_release.gateway` installs the pinned OpenShell chart into the prepared namespace without creating the namespace or taking ownership of existing objects.
 4. `openshell_kubernetes_gateway.runtime` records the chart's StatefulSet identity and reports readiness in `running`.
+   Its optional `service_ingress` block takes `base_url`, `tls_secret_name`, and `source_cidrs` from [`serviceIngress`](../build-deploy/kubernetes.md#publishing-sandbox-services).
+   With that block, the resource creates a NetworkPolicy and then a NodePort Service for the Helm release's single shared supervisor. The Helm values configure OpenShell's application listener and reference the operator's Secret.
+   If `expose.service` is also set, the block's `gateway_endpoint` names a second NodePort for the API. The gateway's metrics port stays internal.
 
 The three NemoClaw resources take the same cluster target and identity:
 
@@ -1097,7 +1100,7 @@ The Helm provider receives only the authored kubeconfig path and context.
 Without them, it receives neither, and its client uses the pod's service account.
 Ambient Helm and Kubernetes settings are excluded.
 
-Teardown removes the release before the issuer.
+Teardown removes the optional NodePort Services and application policy, then the release, then the issuer.
 The authentication resource must confirm through `release_present` that the Helm release records are absent before it deletes the issuer.
 The namespace, encryption key, and persistent volumes remain.
 [Managed Kubernetes ownership](../../internal-docs/design/architecture.md#managed-kubernetes-ownership) explains recovery when Helm loses its release binding, and [Destroying a Managed Deployment](../build-deploy/kubernetes.md#destroying-a-managed-deployment) gives the procedure.

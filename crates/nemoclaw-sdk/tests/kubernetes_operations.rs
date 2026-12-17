@@ -186,6 +186,246 @@ async fn observing_an_installed_gateway_does_not_invoke_helm() {
     );
 }
 
+fn ingress_gateway() -> Spec {
+    let mut gateway = serde_json::to_value(spec(GATEWAY_KIND)).unwrap();
+    gateway["settings"]["target"]["kubernetes"]["serviceIngress"] = json!({
+        "baseUrl":"https://apps.example.org:30443",
+        "tlsSecretName":"apps-tls",
+        "sourceCIDRs":["192.0.2.0/24"]
+    });
+    let gateway: Spec = serde_json::from_value(gateway).unwrap();
+    Spec::from_row(GATEWAY_KIND, &gateway.row().unwrap()).unwrap()
+}
+
+fn supervisor(objects: &Objects, replicas: u32) {
+    objects.insert(json!({
+        "apiVersion":"apps/v1", "kind":"Deployment",
+        "metadata":{"name":format!("{NAME}-supervisor"), "namespace":"agents",
+            "labels":{"app.kubernetes.io/instance": NAME},
+            "annotations":{"meta.helm.sh/release-name":NAME,"meta.helm.sh/release-namespace":"agents"}},
+        "spec":{"replicas":replicas,"selector":{"matchLabels":{
+            "app.kubernetes.io/name":"openshell-supervisor",
+            "app.kubernetes.io/instance":NAME,
+            "app.kubernetes.io/component":"supervisor"
+        }}},
+        "status":{"readyReplicas":replicas,"replicas":replicas}
+    }));
+}
+
+async fn ingress_prerequisites(objects: &Objects, ops: &Operations) {
+    ops.ensure(&spec(STORAGE_KIND), None).await.unwrap();
+    ops.ensure(&spec(AUTH_KIND), None).await.unwrap();
+    ready_gateway(objects);
+    supervisor(objects, 1);
+    objects.insert(json!({"apiVersion":"v1", "kind":"Secret",
+        "metadata":{"name":"apps-tls", "namespace":"agents"}}));
+}
+
+#[tokio::test]
+async fn service_ingress_binds_one_shared_supervisor_and_keeps_the_operators_tls_secret() {
+    let gateway = ingress_gateway();
+    let objects = cluster();
+    let directory = tempfile::tempdir().unwrap();
+    let (_fixture, operations) = operations(&objects, directory.path()).await;
+    let before = objects.0.lock().unwrap().clone();
+    assert!(
+        operations.plan(&gateway).await.is_err(),
+        "missing TLS Secret"
+    );
+    assert_eq!(*objects.0.lock().unwrap(), before);
+    ingress_prerequisites(&objects, &operations).await;
+    let before = objects.0.lock().unwrap().clone();
+    operations.plan(&gateway).await.unwrap();
+    assert_eq!(*objects.0.lock().unwrap(), before);
+    let observed = operations.ensure(&gateway, None).await.unwrap();
+    assert_eq!(observed.running, Some(true));
+    let id = observed.id.as_deref();
+    let name = format!("{NAME}-apps");
+    let service = objects.get("v1", "Service", "agents", &name).unwrap();
+    let policy = objects
+        .get("networking.k8s.io/v1", "NetworkPolicy", "agents", &name)
+        .unwrap();
+    let selected = &service["spec"]["selector"];
+    assert_eq!(selected["app.kubernetes.io/instance"], NAME);
+    assert_eq!(selected["app.kubernetes.io/component"], "supervisor");
+    assert_eq!(service["spec"]["type"], "NodePort");
+    assert_eq!(service["spec"]["externalTrafficPolicy"], "Local");
+    assert_eq!(service["spec"]["ports"][0]["nodePort"], 30443);
+    assert_eq!(service["spec"]["ports"][0]["targetPort"], "app");
+    assert_eq!(policy["spec"]["podSelector"]["matchLabels"], *selected);
+    assert_eq!(
+        policy["spec"]["ingress"],
+        json!([{
+            "from":[{"ipBlock":{"cidr":"192.0.2.0/24"}}], "ports":[{"protocol":"TCP","port":9443}]
+        }])
+    );
+    let installed = objects.0.lock().unwrap().clone();
+    assert_eq!(operations.ensure(&gateway, id).await.unwrap(), observed);
+    assert_eq!(*objects.0.lock().unwrap(), installed);
+    operations.remove(&gateway, id).await.unwrap();
+    assert_eq!(*objects.0.lock().unwrap(), before);
+}
+
+#[tokio::test]
+async fn service_ingress_checks_supervisor_attachment_without_a_port_forward_in_cluster() {
+    let mut gateway = ingress_gateway();
+    let target = gateway.settings.target.cluster_mut().unwrap();
+    target.kubeconfig = None;
+    target.context = None;
+    let objects = cluster();
+    let directory = tempfile::tempdir().unwrap();
+    let (_fixture, operations) = operations(&objects, directory.path()).await;
+    ingress_prerequisites(&objects, &operations).await;
+    let mut workload = objects
+        .get("apps/v1", "StatefulSet", "agents", NAME)
+        .unwrap();
+    workload["spec"] = json!({"template":{"spec":{"containers":[{
+        "ports":[{"name":"grpc","containerPort":8080},{"name":"metrics","containerPort":9090}]
+    }]}}});
+    objects.insert(workload);
+    operations.ensure(&gateway, None).await.unwrap();
+
+    let metrics = operations
+        .supervisor_metrics(&gateway)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metrics.endpoint(), format!("http://{NAME}.agents.svc:9090"));
+    assert!(metrics.environment().is_empty());
+}
+
+#[tokio::test]
+async fn service_ingress_and_gateway_exposure_publish_distinct_ports_without_metrics() {
+    let mut gateway = ingress_gateway();
+    gateway.settings.target.cluster_mut().unwrap().expose = Some(
+        serde_json::from_value(json!({
+            "endpoint":"https://192.0.2.10:30080", "service":{"type":"NodePort"}
+        }))
+        .unwrap(),
+    );
+    let gateway = Spec::from_row(GATEWAY_KIND, &gateway.row().unwrap()).unwrap();
+    let objects = cluster();
+    let directory = tempfile::tempdir().unwrap();
+    let (_fixture, operations) = operations(&objects, directory.path()).await;
+    ingress_prerequisites(&objects, &operations).await;
+    let before = objects.0.lock().unwrap().clone();
+    let observed = operations.ensure(&gateway, None).await.unwrap();
+    for (suffix, component, port, target) in [
+        ("api", "openshell", 30080, "grpc"),
+        ("apps", "openshell-supervisor", 30443, "app"),
+    ] {
+        let service = objects
+            .get("v1", "Service", "agents", &format!("{NAME}-{suffix}"))
+            .unwrap();
+        assert_eq!(
+            service["spec"]["selector"]["app.kubernetes.io/name"],
+            component
+        );
+        let ports = service["spec"]["ports"].as_array().unwrap();
+        assert_eq!(ports.len(), 1);
+        assert_eq!(ports[0]["nodePort"], port);
+        assert_eq!(ports[0]["targetPort"], target);
+    }
+    operations
+        .remove(&gateway, observed.id.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(*objects.0.lock().unwrap(), before);
+}
+
+#[tokio::test]
+async fn service_ingress_refuses_multiple_supervisors_and_does_not_delete_a_replacement() {
+    let gateway = ingress_gateway();
+    let objects = cluster();
+    let directory = tempfile::tempdir().unwrap();
+    let (_fixture, operations) = operations(&objects, directory.path()).await;
+    ingress_prerequisites(&objects, &operations).await;
+    supervisor(&objects, 2);
+    let before = objects.0.lock().unwrap().clone();
+    assert!(operations.ensure(&gateway, None).await.is_err());
+    assert_eq!(*objects.0.lock().unwrap(), before);
+    supervisor(&objects, 1);
+    let observed = operations.ensure(&gateway, None).await.unwrap();
+    let id = observed.id.as_deref();
+    let mut policy = objects
+        .get(
+            "networking.k8s.io/v1",
+            "NetworkPolicy",
+            "agents",
+            &format!("{NAME}-apps"),
+        )
+        .unwrap();
+    policy["metadata"]["uid"] = json!("replacement");
+    objects.insert(policy);
+    let before = objects.0.lock().unwrap().clone();
+    assert!(operations.read(&gateway, id).await.is_err());
+    assert!(operations.remove(&gateway, id).await.is_err());
+    assert_eq!(*objects.0.lock().unwrap(), before);
+}
+
+#[tokio::test]
+async fn service_ingress_never_adopts_a_service_or_removes_it_after_a_partial_install() {
+    let gateway = ingress_gateway();
+    let objects = cluster();
+    let directory = tempfile::tempdir().unwrap();
+    let (_fixture, operations) = operations(&objects, directory.path()).await;
+    ingress_prerequisites(&objects, &operations).await;
+    let name = format!("{NAME}-apps");
+    let other = json!({"apiVersion":"v1","kind":"Service",
+        "metadata":{"name":name, "namespace":"agents", "uid":"operator-owned"}});
+    objects.insert(other);
+    let before = objects.0.lock().unwrap().clone();
+    assert!(operations.plan(&gateway).await.is_err());
+    assert_eq!(*objects.0.lock().unwrap(), before);
+
+    // If the operator creates that Service after plan, only the policy can
+    // be installed. Destroy has to keep the foreign Service.
+    assert!(operations.ensure(&gateway, None).await.is_err());
+    let observed = operations.read_for_removal(&gateway, None).await.unwrap();
+    assert_eq!(observed.running, Some(false));
+    assert!(
+        objects
+            .get("networking.k8s.io/v1", "NetworkPolicy", "agents", &name)
+            .is_some()
+    );
+    operations
+        .remove(&gateway, observed.id.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(*objects.0.lock().unwrap(), before);
+}
+
+#[tokio::test]
+async fn service_ingress_rejects_drift_and_recovers_an_interrupted_delete() {
+    let gateway = ingress_gateway();
+    let objects = cluster();
+    let directory = tempfile::tempdir().unwrap();
+    let (_fixture, operations) = operations(&objects, directory.path()).await;
+    ingress_prerequisites(&objects, &operations).await;
+    objects.insert(json!({
+        "apiVersion":"v1", "kind":"Secret",
+        "metadata":{"name":format!("{NAME}-client-tls"), "namespace":"agents"},
+        "data":{"ca.crt":"Y2E=", "tls.crt":"Y3J0", "tls.key":"a2V5"}
+    }));
+    let before = objects.0.lock().unwrap().clone();
+    let observed = operations.ensure(&gateway, None).await.unwrap();
+    let id = observed.id.as_deref();
+    let name = format!("{NAME}-apps");
+    let mut service = objects.get("v1", "Service", "agents", &name).unwrap();
+    service["spec"]["ports"][0]["targetPort"] = json!("runtime");
+    objects.insert(service);
+    assert!(operations.read(&gateway, id).await.is_err());
+    let path = format!("/api/v1/namespaces/agents/services/{name}");
+    objects.0.lock().unwrap().remove(&path);
+    assert!(operations.read(&gateway, id).await.is_err());
+    // Removing sandboxes still needs the gateway API when the operator
+    // has lost the application Service.
+    let connection = operations.connect(&gateway).await.unwrap();
+    assert!(connection.endpoint().starts_with("https://127.0.0.1:"));
+    operations.remove(&gateway, id).await.unwrap();
+    assert_eq!(*objects.0.lock().unwrap(), before);
+}
+
 #[tokio::test]
 async fn missing_bound_auth_files_fail_without_regeneration() {
     use base64::{Engine, engine::general_purpose::STANDARD};

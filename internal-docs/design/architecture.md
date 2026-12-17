@@ -55,12 +55,17 @@ The native bundle includes the pinned Helm provider; no Helm CLI is required.
 |---|---|
 | SDK | Compile the graph, validate saved plans against deployment intent and retained bindings, and order runtime and OpenShell work within one graph |
 | OpenTofu | Execute dependencies and retain each provider's resource state |
-| OpenShell provider | Bind or create and retain the namespace, and create and retain the encryption key; prepare and remove the development issuer; verify object identities and gateway readiness |
+| OpenShell provider | Bind or create and retain the namespace, and create and retain the encryption key; prepare and remove the development issuer and optional application ingress; verify object identities and gateway readiness |
 | Helm provider | Install, upgrade, and remove the pinned OpenShell chart release, using the prepared namespace and credentials |
 | Platform operator | Install and maintain Agent Sandbox, the gateway volume's StorageClass, and OpenShift security prerequisites |
 
 The OpenShell provider does not install or remove the chart, and the Helm release cannot create or adopt the namespace or take ownership of existing resources.
 Before Helm can change the release, NemoClaw verifies retained Kubernetes identities; after installation, it records the StatefulSet identity and observes readiness.
+With [service ingress](../../docs/build-deploy/kubernetes.md#publishing-sandbox-services), the gateway resource records the UIDs of its NetworkPolicy and NodePort Services separately from the release and removes them in reverse order.
+OpenShell owns URL publication and routing within the shared supervisor. The Service selects that supervisor by release, not by sandbox identity, so replacing a sandbox does not invalidate its selector.
+The supervisor's TCP readiness probe can succeed before it attaches. The provider waits for `openshell_server_supervisor_hosts` to reach one through a command-scoped port forward, or directly through the gateway Service when running in the cluster without a kubeconfig.
+The chart exposes all its Service ports together, so with both `serviceIngress` and `expose.service` the provider publishes only the API on a second NodePort and leaves the chart's metrics on `ClusterIP`.
+The operator supplies the TLS Secret and DNS. The provider checks the Secret's metadata but never reads its private key.
 For OpenShift, the chart values leave the gateway's UID and `fsGroup`, and a shared supervisor's UID, group, and `fsGroup`, unset, so OpenShift's security context constraint assigns them from the namespace's range.
 Teardown reverses that order, removes the release before the issuer, and retains the namespace, encryption key, and persistent volumes.
 Before teardown accepts a missing release, the authentication resource must independently confirm that its Helm release records are absent.

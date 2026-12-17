@@ -77,20 +77,16 @@ const KUBERNETES_FIELDS: [&str; 11] = [
     crate::kubernetes::OIDC_FIELD,
     "running",
 ];
-const KUBERNETES_AUTH_FIELDS: [&str; 12] = [
-    "name",
-    "owner",
-    "generation",
-    "compute_driver",
-    "kubeconfig_env",
-    "context",
-    "namespace",
-    "authentication_profile",
-    crate::kubernetes::ENVIRONMENT_FIELD,
-    crate::kubernetes::OIDC_FIELD,
-    "running",
-    "release_present",
-];
+const fn kubernetes_with(field: &'static str) -> [&'static str; 12] {
+    let mut fields = [field; 12];
+    fields
+        .split_at_mut(KUBERNETES_FIELDS.len())
+        .0
+        .copy_from_slice(&KUBERNETES_FIELDS);
+    fields
+}
+const KUBERNETES_AUTH_FIELDS: [&str; 12] = kubernetes_with("release_present");
+const KUBERNETES_GATEWAY_FIELDS: [&str; 12] = kubernetes_with(crate::kubernetes::INGRESS_FIELD);
 pub fn resource_schemas() -> Vec<ResourceSchema> {
     vec![
         ResourceSchema {
@@ -100,7 +96,7 @@ pub fn resource_schemas() -> Vec<ResourceSchema> {
         },
         ResourceSchema {
             kind: crate::kubernetes::GATEWAY_KIND,
-            fields: &KUBERNETES_FIELDS,
+            fields: &KUBERNETES_GATEWAY_FIELDS,
             mutable: &["running"],
         },
         ResourceSchema {

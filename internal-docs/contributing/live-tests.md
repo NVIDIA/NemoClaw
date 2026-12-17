@@ -21,7 +21,7 @@ cargo ci live-kind
 
 The runner builds OpenClaw, exports its metadata bundle, loads it by digest, and installs the pinned Agent Sandbox prerequisite.
 Meanwhile, the node pulls the pinned OpenShell gateway, supervisor, and sandbox images and the development issuer's image, so that no scenario's time includes those pulls.
-It then runs three [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
+It then runs the selected [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
 The cases use caller-provisioned PVC subpaths for `/sandbox/artifacts`, `/sandbox/workspace`, and `/sandbox/.cache`; they do not qualify OpenShell's default workspace volume.
 The default volume can expose a world-writable `/sandbox` without sticky protection, which OpenClaw 2026.11.13 refuses even with `TMPDIR=/tmp` when Fabric keeps agent state beneath it.
 
@@ -60,6 +60,12 @@ The chart's NodePort Service [publishes](../../docs/build-deploy/kubernetes.md#p
 NemoClaw's operations still reach the gateway through the SDK's port-forward; the probe instead dials the node's address with the gateway's client certificate and the token, as another client would, and checks that the gateway's certificate names it.
 Each agent must answer from its recorded runtime with the stub's reply, a plan must report no changes, and destroy must keep only the gateway's storage.
 The test runner then uninstalls the releases, which deletes their namespaces; it does not wait for Kubernetes to finish deleting them.
+
+The `kind-kubernetes-service-ingress` scenario keeps the gateway API private and publishes OpenClaw's dashboard through the shared supervisor.
+When this case is selected, the disposable node's kubelet synchronizes volumes every five seconds so the supervisor receives the gateway's first Secret update promptly.
+The fixture installs a wildcard TLS Secret. The client substitutes the kind node's address for DNS and requests the exact HTTPS URL from `apply`, verifying the certificate and dashboard response.
+An unchanged apply and a sandbox replacement must preserve the URL. Destroy must remove the Service and NetworkPolicy but leave the operator's Secret.
+This checks reachability, not browser sign-in, public DNS, or NetworkPolicy enforcement by kind's default network plugin.
 
 The `kind-kubernetes-external` scenario deploys one agent to an external gateway: the pinned OpenShell chart, which the `kind` module releases a third time, in the deployment's namespace, after the issuer is ready, as the gateway's operator would install it.
 The chart's PKI job signs the gateway's certificate for the node's address, the gateway accepts the issuer's tokens and requires no client certificate, as OpenShell's Kubernetes guide sets it up, and the chart's NodePort Service publishes it with its metrics port unpublished.
@@ -141,6 +147,7 @@ Run blocks call these modules:
 | `docker-dummy` | `cargo ci live-docker` | The [dummy agent](#dummy-agent-lifecycle); its configured reply before and after a redeploy that reuses the gateway's storage, a workspace file on a named volume that survives the destroy and redeploy, and sandbox requests that an external middleware allows, denies, fails on (blocked by the fail-closed binding), or, for an excluded destination, never sees. |
 | `kind-kubernetes-development` | `cargo ci live-kind` | One agent with the `kubernetes` target and the development authentication profile [on kind](#kubernetes-gateway-without-the-helm-cli), applied with no `PATH`; it answers with the stub's reply before and after a redeploy that reuses the gateway's storage, and its sandbox's explicit policy lets `python3` reach the stub's `/health` and refuses an undeclared in-cluster address. |
 | `kind-kubernetes-oidc` | `cargo ci live-kind` | Two agents [on kind](#kubernetes-gateway-without-the-helm-cli) in a namespace with OpenShift's UID range, from a private registry's image, behind a gateway that accepts an existing OIDC issuer's tokens and that the chart's NodePort Service publishes at the node's address; apply goes through the port-forward, and each agent answers the stub's reply through the published address. |
+| `kind-kubernetes-service-ingress` | `cargo ci live-kind` | OpenClaw's dashboard at the HTTPS URL from apply, before and after replacing its sandbox, with a separate NodePort and no published gateway API. |
 | `kind-kubernetes-external` | `cargo ci live-kind` | One agent [on kind](#kubernetes-gateway-without-the-helm-cli) on an external gateway that the pinned chart installs with its own PKI, an existing OIDC issuer's tokens, and a NodePort Service at the node's address; NemoClaw reaches it only through the endpoint, the chart's CA, and the token, the agent answers the stub's reply, and destroy keeps nothing. |
 | `openshift-oidc` | By hand on OpenShift | The same two agents with the `openshift` target [on OpenShift](#openshift-gateway), whose `restricted-v2` constraint assigns the gateway its UID and `fsGroup`, behind the chart's pass-through Route; each answers with the stub's reply through the Route's host. |
 

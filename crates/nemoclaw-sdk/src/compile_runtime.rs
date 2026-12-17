@@ -163,6 +163,11 @@ pub(crate) fn runtime_graph(
                 if name == crate::kubernetes::ENVIRONMENT_FIELD {
                     attributes["environment"] = serde_json::from_str(value)
                         .map_err(|_| Error::State("invalid Kubernetes environment"))?;
+                } else if name == crate::kubernetes::INGRESS_FIELD {
+                    let ingress = &*crate::kubernetes::SERVICE_INGRESS;
+                    attributes[ingress.attribute] = ingress
+                        .configuration(value)
+                        .map_err(|_| Error::State("invalid Kubernetes service ingress"))?;
                 } else if name == crate::kubernetes::OIDC_FIELD {
                     // The provider takes the settings as JSON text.
                     attributes["oidc"] = json!(value.replace("${", "$${").replace("%{", "%%{"));

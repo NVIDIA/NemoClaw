@@ -5,8 +5,9 @@
 # Ollama release, which the nemoclaw-community kubernetes-gpu-autoscaling
 # chart's install-two-runtimes.sh installs on shared GPUs. The gateway uses the
 # oidc profile so that you, and load.sh, can reach the agents through the
-# OpenShell CLI. Hermes serves its OpenAI-compatible API, published at a URL
-# the gateway serves. NemoClaw creates nothing for the chart; see README.md.
+# OpenShell CLI. Hermes serves its OpenAI-compatible API on loopback. To
+# publish its URL, configure serviceIngress before the first plan as shown
+# in docs/build-deploy/kubernetes.md. See README.md for load.sh's SERVICE_CA.
 # Replace the deployment UID, the context, the issuer settings, and the image
 # digests before applying. Set GPU_VLLM_API_KEY and GPU_OLLAMA_API_KEY to the
 # two releases' inference keys, and NEMOCLAW_GATEWAY_TOKEN to a token from your
@@ -84,8 +85,8 @@ spec:
             # Hermes's OpenAI-compatible API server, on loopback in the sandbox.
             api:
               port: 8642
-      # Publishes the API server at a URL the gateway serves. Hermes checks
-      # the bearer token itself, so the gateway passes it through.
+      # Declares the API for publication. Hermes checks the bearer token
+      # itself, so OpenShell passes it through.
       serviceExposures:
         api:
           targetPort: 8642

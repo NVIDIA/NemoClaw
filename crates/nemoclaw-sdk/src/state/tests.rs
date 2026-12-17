@@ -864,6 +864,40 @@ fn kubernetes_bindings_compare_how_they_reach_the_cluster() {
 }
 
 #[test]
+fn kubernetes_bindings_compare_application_ingress_with_the_planned_publication() {
+    use crate::kubernetes::INGRESS_FIELD;
+    use serde_json::json;
+
+    let gateway = "openshell_kubernetes_gateway.runtime";
+    let expected = json!({
+        "baseUrl": "https://apps.example.com:30443", "tlsSecretName":"apps-tls",
+        "sourceCIDRs":["192.0.2.0/24"]
+    });
+    let desired = crate::backend::Row::from([
+        ("kubeconfig_env".into(), String::new()),
+        (INGRESS_FIELD.into(), expected.to_string()),
+    ]);
+    let bound = |blocks| {
+        read(&state(json!([{
+            "address": gateway, "mode":"managed", "values": {
+                "id":"gateway-uid", "service_ingress":blocks
+            }
+        }])))
+        .unwrap()
+        .remove(gateway)
+        .unwrap()
+    };
+    let mut block = json!({
+        "base_url":"https://apps.example.com:30443", "tls_secret_name":"apps-tls",
+        "source_cidrs":["192.0.2.0/24"], "gateway_endpoint":null
+    });
+    assert!(!bound(json!([block])).differs(&desired));
+    assert!(bound(json!([])).differs(&desired));
+    block["gateway_endpoint"] = json!("https://gateway.example.com:30080");
+    assert!(bound(json!([block])).differs(&desired));
+}
+
+#[test]
 fn gateway_storage_bindings_record_their_typed_settings() {
     // Docker gateway storage omits its endpoint, which state records as null.
     let values = serde_json::json!({

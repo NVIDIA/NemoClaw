@@ -41,8 +41,8 @@ impl Connection {
             _forward: None,
         }
     }
-    /// The HTTPS endpoint the gateway answers on: a loopback forward, or its
-    /// Service name inside the cluster.
+    /// The API or internal metrics endpoint, reached through a loopback
+    /// forward or the gateway Service inside the cluster.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }

@@ -17,7 +17,7 @@ The document's `spec.gateway.management` selects one of two cases:
 | What it fits | Evaluation, and one team's agents: one gateway replica on SQLite, limited by default to 1 CPU and 2 GiB, whose certificates nothing renews | Production: the gateway operator can run replicas on PostgreSQL, have cert-manager renew the certificates, and scrape each replica's metrics, as [the reference external gateway](../../examples/platforms/kubernetes/external-gateway/README.md) does |
 | Who runs the gateway | NemoClaw installs the pinned OpenShell Helm chart in a namespace that it binds or creates | A gateway operator installs, upgrades, and removes it |
 | What NemoClaw needs | A kubeconfig and an exact context, or the service account of the pod that runs NemoClaw, with rights in the namespace and on two cluster-wide objects | The gateway's endpoint, and a token and TLS material from the gateway operator, but no cluster access |
-| How people reach the agents | With the `oidc` profile, the OpenShell CLI and their own tokens; with `development`, not at all | An OpenShell CLI profile for the gateway, from the gateway operator |
+| How people reach the agents | The OpenShell CLI and their own tokens with `oidc`. With either profile, the operator can [publish sandbox services](#publishing-sandbox-services) that authenticate their own clients. | An OpenShell CLI profile for the gateway, from the gateway operator |
 
 Choose a managed gateway to evaluate NemoClaw or to run one team's agents, when you can give NemoClaw access to a namespace and want it to install a gateway for this deployment.
 Choose an external gateway for production, when a gateway operator already runs OpenShell at NemoClaw's pinned version, when NemoClaw must not hold cluster credentials, or when the gateway must sit behind a [Gateway API ingress](#reaching-an-external-gateway-through-an-ingress), which a managed gateway does not support ([current limits](../resources/limits.md#platforms-models-and-placement)).
@@ -65,7 +65,7 @@ To deploy with a managed gateway, follow these sections in order:
 3. [Applying the Managed Deployment](#applying-the-managed-deployment).
 4. With `oidc`, [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli).
 
-[Destroying a Managed Deployment](#destroying-a-managed-deployment) follows them, and the four sections after it describe settings to decide before the first plan: [Publishing the Gateway Outside the Cluster](#publishing-the-gateway-outside-the-cluster), [Referencing Registry Credentials](#referencing-registry-credentials), [Choosing the Gateway's StorageClass and Resources](#choosing-the-gateways-storageclass-and-resources), and [Running NemoClaw in a Pod](#running-nemoclaw-in-a-pod).
+[Destroying a Managed Deployment](#destroying-a-managed-deployment) follows them. Before the first plan, decide whether to [publish the gateway](#publishing-the-gateway-outside-the-cluster), [publish sandbox services](#publishing-sandbox-services), [reference registry credentials](#referencing-registry-credentials), [choose storage and resources](#choosing-the-gateways-storageclass-and-resources), or [run NemoClaw in a pod](#running-nemoclaw-in-a-pod).
 
 ### Preparing the Cluster
 
@@ -114,13 +114,11 @@ Copy the example to `deployment.yaml` in a new working directory, or start from 
 
 If any sandbox will use `driverConfig`, such as to choose its nodes and resources, set `allow_driver_config: true` in the `openshell.drivers.kubernetes` table of [`spec.gateway.config`](usage.md#configuring-a-managed-gateway) from the first apply, as [the placement example](../../examples/platforms/kubernetes/sandbox-placement.yaml) does, because changing it later upgrades the gateway's release.
 
-Before the first plan, also decide whether the deployment [publishes the gateway](#publishing-the-gateway-outside-the-cluster), uses [another StorageClass](#choosing-the-gateways-storageclass-and-resources), pulls with [registry credentials](#referencing-registry-credentials), or [runs NemoClaw in a pod](#running-nemoclaw-in-a-pod), because `expose` and `dataStorageClass` are fixed after the first plan, and the pod's service account after the first apply.
-
 NemoClaw fixes each of the following settings at the plan or apply that the table names, then refuses to change it and leaves the resources unchanged:
 
 | Fixed After | Settings |
 |---|---|
-| The first plan | `metadata.uid`, `management`, the target key (`kubernetes` or `openshift`), whether [`expose`](#publishing-the-gateway-outside-the-cluster) is set and its Service type, `expose.endpoint`, and [`dataStorageClass`](#choosing-the-gateways-storageclass-and-resources) |
+| The first plan | `metadata.uid`, `management`, the target key (`kubernetes` or `openshift`), whether [`expose`](#publishing-the-gateway-outside-the-cluster) is set and its Service type, `expose.endpoint`, [`serviceIngress`](#publishing-sandbox-services) and all its fields, and [`dataStorageClass`](#choosing-the-gateways-storageclass-and-resources) |
 | The first apply | `namespace`, `context`, `environment`, `authentication.profile`, [`caConfigMap` and `token.env`](#authenticating-through-an-existing-oidc-issuer), the `kubeconfig` variable's name, and whether NemoClaw uses a kubeconfig or [the pod's service account](#running-nemoclaw-in-a-pod) |
 
 To change one of these settings before any apply, plan again with a new state directory, because plan creates nothing in the cluster.
@@ -234,6 +232,7 @@ To start a new destroy, follow these steps from the directory that holds the sta
 5. Run `nemoclaw destroy --state-dir .local/kubernetes` only if you accept the removals. Destroy does not prompt.
 
 Destroy removes the sandboxes and their agents, the deployment's OpenShell workspace and provider registrations, the gateway's Helm release with its [cluster-wide objects](#preparing-the-cluster), and, with the `development` profile, the issuer.
+With `serviceIngress`, destroy removes the application Service and NetworkPolicy before the Helm release and leaves your TLS Secret in place.
 It keeps the namespace, the gateway's volume, the Secrets that hold its keys and certificates, and the chart's certificate hook ServiceAccount, Role, and RoleBinding, which Helm does not remove, as [Finding Retained Kubernetes Objects](state.md#finding-retained-kubernetes-objects) lists.
 It leaves the objects you created unchanged: a namespace that existed before the first apply, registry pull Secrets, and the `caConfigMap`.
 Applying the same document with the same state directory reinstalls the gateway on the kept volume and recreates the sandboxes.
@@ -255,7 +254,7 @@ Keep the original state directory. Use the next action that matches the preview 
 
 The target's `expose` publishes the gateway at `expose.endpoint`, where other clients, such as the OpenShell CLI with the `oidc` profile, dial it without a port forward.
 With `kubeconfig`, NemoClaw's own plan, apply, and destroy still use port forwards, so they still need `pods/portforward` ([current limits](../resources/limits.md#platforms-models-and-placement)); without `kubeconfig` they dial the gateway's Service.
-On the `kubernetes` target, `expose` takes `endpoint` and `service`, and `service` sets the OpenShell chart's own gateway Service to `NodePort` at the endpoint's port, which passes TLS and client certificates through to the gateway unchanged.
+On the `kubernetes` target, `expose` takes `endpoint` and `service`. The NodePort at the endpoint's port passes TLS and client certificates through to the gateway unchanged.
 Plan refuses a `route`, which only the `openshift` target takes, as [Publishing the Gateway Through a Route](openshift.md#publishing-the-gateway-through-a-route) describes.
 A published gateway on a cluster other than kind is untested, and `expose.service` takes no `LoadBalancer` yet ([current limits](../resources/limits.md#platforms-models-and-placement)).
 Add `expose` under `target.kubernetes`, as [the NodePort example](../../examples/platforms/kubernetes/published-nodeport.yaml) does: `expose: {endpoint: https://gateway.agents.example.com:30080, service: {type: NodePort}}`.
@@ -271,8 +270,73 @@ The endpoint follows these rules:
 Before you publish the gateway, consider the following:
 
 - The port is open on every node, and the gateway authenticates each request by its token, not by a client certificate, so restrict who can reach the port with your network's own controls.
-- The Service does not publish the gateway's plaintext metrics port, and the gateway then serves no metrics.
+- The NodePort never publishes the gateway's plaintext metrics port. With `expose.service` alone, the chart publishes its own Service and disables metrics. With [service ingress](#publishing-sandbox-services) too, `<release>-api` publishes only the API. The chart's Service stays internal so NemoClaw can check supervisor attachment.
 - With gateway service routing turned on, [service URLs](../agents-inference/interfaces.md#exposing-a-service-through-the-gateway) skip the gateway's sign-in, so anyone who reaches the endpoint with a service's host name reaches that service.
+
+### Publishing Sandbox Services
+
+Use `serviceIngress` to make the HTTPS URLs that `apply` prints reachable on your network.
+It publishes [sandbox service exposures](../agents-inference/interfaces.md#exposing-a-service-through-the-gateway) through one shared OpenShell supervisor.
+It does not publish the gateway API, and `expose` alone does not publish the supervisor.
+Without either an application listener or gateway service routing, `apply` lists no service URLs.
+
+**The supervisor does not ask clients to sign in to the gateway.**
+Publish only applications that authenticate their own clients, and restrict network access to the node port.
+The NetworkPolicy allows the client networks you list. It requires a [network plugin that enforces policies](#preparing-the-cluster), and other policies can allow additional clients.
+
+1. Choose a domain and an unused node port, such as `apps.example.com` and `30443`.
+   Kubernetes checks the port against the cluster's range. If `expose.service` also publishes the gateway, use a different port.
+2. Before the first plan, create the deployment namespace and a TLS Secret in it for `*.apps.example.com`.
+   Supply the certificate chain and private key from your certificate issuer. Clients must trust the issuer.
+
+   ```sh
+   kubectl --kubeconfig "$NEMOCLAW_CLUSTER_KUBECONFIG" --context my-cluster create namespace agents
+   kubectl --kubeconfig "$NEMOCLAW_CLUSTER_KUBECONFIG" --context my-cluster -n agents \
+     create secret tls apps-tls --cert=/path/to/tls.crt --key=/path/to/tls.key
+   ```
+
+3. Add this block under `spec.gateway.target.kubernetes` alongside `namespace: agents` and `authentication`.
+   Replace the example address with the client network as the node sees it.
+
+   ```yaml
+   serviceIngress:
+     baseUrl: https://apps.example.com:30443
+     tlsSecretName: apps-tls
+     sourceCIDRs: [192.0.2.8/32]
+   ```
+
+   Do not also set `openshell.drivers.kubernetes.supervisor_topology`, `openshell.supervisor.app_listener`, `openshell.drivers.kubernetes.sandbox_runtime.app_listener`, or `openshell.gateway.enable_gateway_service_routing` in `spec.gateway.config`.
+   NemoClaw selects the shared supervisor, configures its [application listener](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx#supervisor-application-listener), and leaves gateway service routing off.
+4. Declare `serviceExposures` on each sandbox whose services you want to publish, then [plan and apply](#applying-the-managed-deployment).
+   The first apply waits up to three minutes for the [gateway's supervisor host count](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/observability/gateway-metrics.mdx) to reach one. A supervisor pod can be ready before it connects to the gateway.
+   The `<release>-apps` Service passes TLS through from the node port to supervisor port `9443`.
+   The Service uses `externalTrafficPolicy: Local` to preserve source addresses, so only the node running the supervisor serves the port.
+5. Point `*.apps.example.com` at that node. Update DNS if the supervisor moves to another node.
+   To test before DNS is ready, use the host and URL from **Service URLs**:
+
+   ```sh
+   curl --cacert /path/to/ca.crt --resolve "$HOST:30443:$NODE_IP" "$URL"
+   ```
+
+Use the application's own path and authentication. For example, Hermes's API server answers `/health` but returns `404` at `/`.
+For OpenClaw, [allow the dashboard origin](../agents-inference/interfaces.md#exposing-a-service-through-the-gateway).
+Replacing a sandbox keeps its URL if its service name stays the same. Do not scale the supervisor: a Service cannot select the owner of each sandbox from multiple replicas.
+
+#### Using the Local Gateway URL Instead
+
+For a private gateway without `serviceIngress`, prefer [forwarding a native service](../agents-inference/interfaces.md#forwarding-a-native-service) with `oidc`.
+If you explicitly set `enable_gateway_service_routing: true` in the `openshell.gateway` table of `spec.gateway.config`, `apply` lists URLs under `openshell.localhost:8080`.
+To use those URLs as printed, set `RELEASE` to the workspace name followed by `-gateway`, keep local port `8080` free, and run:
+
+```sh
+kubectl --kubeconfig "$NEMOCLAW_CLUSTER_KUBECONFIG" --context my-cluster -n agents \
+  get secret "$RELEASE-client-tls" -o 'jsonpath={.data.ca\.crt}' | base64 --decode > gateway-ca.crt
+kubectl --kubeconfig "$NEMOCLAW_CLUSTER_KUBECONFIG" --context my-cluster -n agents \
+  port-forward --address 127.0.0.1 "pod/$RELEASE-0" 8080:8080
+```
+
+While the forward runs, use `curl --cacert gateway-ca.crt "$URL"` in another terminal, or open the URL in a browser that trusts the gateway CA.
+The client must resolve `*.localhost` to loopback. The default gateway listener does not require a client certificate for these URLs.
 
 ### Referencing Registry Credentials
 
@@ -367,6 +431,7 @@ To run NemoClaw in a pod, follow these steps:
 4. Bind the ClusterRole with a ClusterRoleBinding, and the Role with a RoleBinding in the namespace, both to the service account.
 5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and each credential that the document's references name, in `NAME` or in a mounted file whose path `NAME_FILE` holds ([Credential Resolution](../reference/cli.md#credential-resolution)).
    Without `kubeconfig`, NemoClaw dials the gateway's Service, `https://<release>.<namespace>.svc:8080`, so the pod needs DNS and egress to that port.
+   With `serviceIngress`, the pod also needs egress to the Service's internal metrics port `9090` to check supervisor attachment.
 
 These rules cover plan, a first apply, export, and destroy with `workspace_mode: shared`, which NemoClaw sets, and OpenShell's default supervisor topology, but not what the chart's Roles and PodDisruptionBudget need with `supervisor_topology: gateway`.
 They grant no `patch` or `update` on the chart's StatefulSets, Deployments, Services, or ConfigMaps, so if an apply that upgrades the gateway's release, such as after a `resources` or `spec.gateway.config` change, fails with a permission error, add those verbs to the Role.

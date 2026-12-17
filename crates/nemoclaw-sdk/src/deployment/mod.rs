@@ -370,19 +370,24 @@ impl Deployment {
                 "state is bound to a different gateway endpoint: the target's port, expose.endpoint, or an external gateway's endpoint stays as first planned; create a separate deployment to change it",
             ));
         }
-        // The gateway volume's claim keeps the class it was created with, and
-        // a StatefulSet's claim template can't change.
-        let storage_class = |document: &Document| {
-            document
-                .spec
-                .gateway
-                .as_kubernetes()
-                .and_then(|target| target.data_storage_class.clone())
-        };
-        if storage_class(&record.document) != storage_class(&document) {
-            return Err(Error::Conflict(
-                "state is bound to a different gateway StorageClass: dataStorageClass stays as first planned, because the gateway volume keeps the class it was created with; create a separate deployment to change it",
-            ));
+        if let (Some(bound), Some(target)) = (
+            record.document.spec.gateway.as_kubernetes(),
+            document.spec.gateway.as_kubernetes(),
+        ) {
+            // Switching topology in place would leave existing sandboxes on
+            // their old supervisors. Bind the origin and access policy together.
+            if bound.service_ingress != target.service_ingress {
+                return Err(Error::Conflict(
+                    "state is bound to a different serviceIngress: the application listener and its NodePort and access policy stay as first planned; create a separate deployment to change them",
+                ));
+            }
+            // The gateway volume's claim keeps the class it was created with,
+            // and a StatefulSet's claim template can't change.
+            if bound.data_storage_class != target.data_storage_class {
+                return Err(Error::Conflict(
+                    "state is bound to a different gateway StorageClass: dataStorageClass stays as first planned, because the gateway volume keeps the class it was created with; create a separate deployment to change it",
+                ));
+            }
         }
         self.observe_engine(&mut record, &mut document).await;
         record.allocate_missing_generations(&document)?;

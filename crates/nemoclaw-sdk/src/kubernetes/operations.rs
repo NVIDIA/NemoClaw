@@ -3,7 +3,8 @@
 //! Kubernetes preparation and observation around the Helm release.
 //!
 //! Storage and authentication are prepared before Helm installs the release.
-//! Gateway observation records its StatefulSet identity after installation.
+//! The gateway resource records the StatefulSet identity after installation
+//! and, when requested, publishes the shared supervisor's application port.
 //! The Helm provider owns release creation and removal.
 
 use super::connection::{self, Connection};
@@ -11,6 +12,7 @@ use super::{
     AUTH_KIND, GATEWAY_KIND, STORAGE_KIND, Spec,
     auth::{Development, Material},
     cluster::{Cluster, Owned},
+    ingress::Ingress,
     issuer,
     receipt::Receipt,
     storage::{Storage, ensure_storage},
@@ -20,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The gateway container's gRPC port.
-const GATEWAY_PORT: u16 = 8080;
+pub(super) const GATEWAY_PORT: u16 = 8080;
 
 /// What an operation observed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,7 +160,18 @@ impl Operations {
         let response = match spec.kind.as_str() {
             STORAGE_KIND => self.read_storage(spec).await?,
             AUTH_KIND => self.read_auth(spec, removing).await?.0,
-            GATEWAY_KIND => self.read_gateway(spec, true).await?,
+            GATEWAY_KIND => {
+                let mut gateway = self.read_gateway(spec, true).await?;
+                if let Some(ingress) = Ingress::new(spec)
+                    && let Some(running) = &mut gateway.running
+                {
+                    let receipt = self.receipt(spec)?.ok_or(ObservationError::Incomplete)?;
+                    *running &= ingress
+                        .observe(&self.cluster(spec), &receipt, removing)
+                        .await?;
+                }
+                gateway
+            }
             _ => return Err(ObservationError::Query),
         };
         if let (Some(prior), Some(id)) = (prior, &response.id)
@@ -356,6 +369,13 @@ impl Operations {
     /// deleted or another deployment created it. A deployment that already
     /// bound a namespace keeps that one.
     pub async fn plan(&self, spec: &Spec) -> Result<(), ObservationError> {
+        if spec.kind == GATEWAY_KIND
+            && let Some(ingress) = Ingress::new(spec)
+        {
+            return ingress
+                .plan(&self.cluster(spec), self.receipt(spec)?.as_ref())
+                .await;
+        }
         if spec.kind != STORAGE_KIND {
             return Ok(());
         }
@@ -460,6 +480,11 @@ impl Operations {
                 }
                 receipt.gateway = Some(uid);
                 receipt.save(&self.state)?;
+                if let Some(ingress) = Ingress::new(spec) {
+                    ingress
+                        .ensure(&self.cluster(spec), &mut receipt, &self.state)
+                        .await?;
+                }
             }
             _ => return Err(ObservationError::Query),
         }
@@ -474,7 +499,9 @@ impl Operations {
         if authentication.running != Some(true) {
             return Err(ObservationError::Incomplete.into());
         }
-        let gateway = self.read(&spec.with_kind(GATEWAY_KIND), None).await?;
+        // Sandbox teardown still needs the API if the application Service
+        // is gone. The gateway resource checks ingress ownership separately.
+        let gateway = self.read_gateway(spec, false).await?;
         if gateway.running != Some(true) {
             return Err(ObservationError::Backend(
                 "the Kubernetes gateway is not running; apply it first",
@@ -530,20 +557,58 @@ impl Operations {
                 ))?,
         };
         environment.insert(super::TOKEN_ENV.to_owned(), token);
-        // Without a kubeconfig NemoClaw runs in the cluster, so it dials the
-        // Service name the gateway certificate lists. Omitting `.cluster.local`
-        // keeps custom cluster domains working.
+        Ok(self
+            .connect_port(spec, GATEWAY_PORT, "https", environment)
+            .await?)
+    }
+
+    /// Reach the installed gateway's internal metrics listener only for
+    /// shared supervisor startup. No Service publishes it outside the cluster.
+    pub async fn supervisor_metrics(
+        &self,
+        spec: &Spec,
+    ) -> Result<Option<Connection>, ObservationError> {
+        if spec.kind != GATEWAY_KIND || Ingress::new(spec).is_none() {
+            return Ok(None);
+        }
+        let mut address = self.statefulset(spec)?;
+        address.uid = self
+            .receipt(spec)?
+            .and_then(|r| r.gateway)
+            .ok_or(ObservationError::Incomplete)?;
+        let gateway = self.cluster(spec).verify_uid(&address).await?;
+        let port = gateway
+            .data
+            .pointer("/spec/template/spec/containers/0/ports")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|ports| ports.iter().find(|port| port["name"] == "metrics"))
+            .and_then(|metrics| metrics["containerPort"].as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+            .ok_or(ObservationError::Incomplete)?;
+        self.connect_port(spec, port, "http", Default::default())
+            .await
+            .map(Some)
+    }
+
+    // Both API and metrics use the private Service from a pod, or a free
+    // loopback port with a kubeconfig, regardless of public NodePorts.
+    async fn connect_port(
+        &self,
+        spec: &Spec,
+        remote_port: u16,
+        scheme: &str,
+        environment: std::collections::BTreeMap<String, String>,
+    ) -> Result<Connection, ObservationError> {
+        let target = self.target(spec)?;
         if target.kubeconfig.is_none() {
+            // The gateway certificate lists the short Service name, which
+            // also works with custom cluster domains.
             let endpoint = format!(
-                "https://{}.{}.svc:{GATEWAY_PORT}",
+                "{scheme}://{}.{}.svc:{remote_port}",
                 spec.name, target.namespace
             );
             return Ok(Connection::direct(endpoint, environment));
         }
-        // Each provider process connects on its own, so each takes a free
-        // loopback port, also when expose publishes the gateway elsewhere for
-        // other clients. The gateway certificate always names 127.0.0.1, not
-        // the port.
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|_| ObservationError::Transport)?;
@@ -551,7 +616,7 @@ impl Operations {
             .local_addr()
             .map_err(|_| ObservationError::Transport)?
             .port();
-        let endpoint = format!("https://127.0.0.1:{port}");
+        let endpoint = format!("{scheme}://127.0.0.1:{port}");
         let pods: kube::Api<k8s_openapi::api::core::v1::Pod> =
             kube::Api::namespaced(self.client.clone(), &target.namespace);
         // The chart runs one gateway replica, named after the release.
@@ -561,11 +626,11 @@ impl Operations {
             let pod = pod.clone();
             async move {
                 let mut forwarder = pods
-                    .portforward(&pod, &[GATEWAY_PORT])
+                    .portforward(&pod, &[remote_port])
                     .await
                     .map_err(std::io::Error::other)?;
                 forwarder
-                    .take_stream(GATEWAY_PORT)
+                    .take_stream(remote_port)
                     .ok_or_else(|| std::io::Error::other("no forwarded stream"))
             }
         });
@@ -586,6 +651,15 @@ impl Operations {
             return Ok(());
         }
         if spec.kind == GATEWAY_KIND {
+            if Ingress::new(spec).is_some() {
+                let mut receipt = self.receipt(spec)?.ok_or(ObservationError::Incomplete)?;
+                let cluster = self.cluster(spec);
+                while let Some(owned) = receipt.service_ingress.last() {
+                    cluster.delete(owned).await?;
+                    receipt.service_ingress.pop();
+                    receipt.save(&self.state)?;
+                }
+            }
             return Ok(());
         }
         if current.release_present != Some(false) {
@@ -596,6 +670,9 @@ impl Operations {
             return Err(ObservationError::Incomplete);
         }
         let mut receipt = self.receipt(spec)?.ok_or(ObservationError::Incomplete)?;
+        if !receipt.service_ingress.is_empty() {
+            return Err(ObservationError::Incomplete);
+        }
         receipt.gateway = None;
         receipt.issuer_ready = false;
         receipt.save(&self.state)?;

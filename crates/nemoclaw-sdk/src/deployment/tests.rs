@@ -1289,6 +1289,41 @@ pub(super) fn guard_bundle() -> tempfile::TempDir {
     bundle_directory
 }
 
+#[tokio::test]
+async fn changing_service_ingress_preserves_saved_intent() {
+    let bundle = guard_bundle();
+    let (original, _) = kubernetes_context();
+    let published = |origin: &str| {
+        let mut input = serde_json::to_value(&original).unwrap();
+        input["spec"]["gateway"]["target"]["kubernetes"]["serviceIngress"] = json!({
+            "baseUrl":origin, "tlsSecretName":"apps-tls", "sourceCIDRs":["192.0.2.1/32"]
+        });
+        Document::parse(input.to_string().as_bytes()).unwrap()
+    };
+    let apps = published("https://apps.example.org:30443");
+    let other = published("https://other.example.org:30443");
+    for (before, changed) in [(&original, &apps), (&apps, &original), (&apps, &other)] {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store.save(&Record::new(before.clone()).unwrap()).unwrap();
+        drop(store);
+        let intent = directory.path().join("intent.json");
+        let saved = fs::read(&intent).unwrap();
+        let deployment = Deployment::new(directory.path(), bundle.path());
+        for apply in [false, true] {
+            let error = deployment
+                .run(changed, &CancellationToken::new(), apply)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, Error::Conflict(message) if message.contains("serviceIngress")),
+                "{error:?}"
+            );
+            assert_eq!(fs::read(&intent).unwrap(), saved);
+        }
+    }
+}
+
 /// A gateway's exposure selects the address its endpoint names, so, like the
 /// endpoint, whether a Service or a Route publishes it stays as first planned.
 #[tokio::test]
