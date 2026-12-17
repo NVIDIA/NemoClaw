@@ -3359,21 +3359,6 @@ fn drawn(wizard: &JourneyWizard, width: u16, height: u16) -> ratatui::buffer::Bu
     terminal.backend().buffer().clone()
 }
 
-/// The foreground of the cell after the first `prefix` on the rendered screen.
-fn foreground_after(wizard: &JourneyWizard, prefix: &str) -> ratatui::style::Color {
-    let buffer = drawn(wizard, 100, 40);
-    for y in 0..buffer.area.height {
-        let row = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol().to_owned())
-            .collect::<String>();
-        if let Some(column) = row.find(prefix) {
-            let x = row[..column + prefix.len()].chars().count() as u16;
-            return buffer[(x, y)].fg;
-        }
-    }
-    panic!("{prefix:?} is not on screen");
-}
-
 /// The foreground of the first cell of `needle` on the rendered screen.
 fn foreground_of(wizard: &JourneyWizard, needle: &str) -> ratatui::style::Color {
     let buffer = drawn(wizard, 100, 40);

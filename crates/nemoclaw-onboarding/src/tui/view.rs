@@ -325,7 +325,7 @@ impl JourneyWizard {
             let is_image_question = question.kind() == JourneyQuestionKind::Image
                 || images.is_some()
                 || question.id().ends_with("/image/ref");
-            let mut choices: Vec<(String, Option<(String, Color)>, Option<ImageGroup>)> = question
+            let mut choices: Vec<ChoiceItem> = question
                 .choices()
                 .iter()
                 .map(|value| {
@@ -343,21 +343,29 @@ impl JourneyWizard {
                             .iter()
                             .find(|preset| value.as_str() == Some(preset.name.as_str()))
                             .map_or("", |preset| preset.description.as_str());
-                        return (format!("[{marker}] {label} · {description}"), None, None);
+                        return ChoiceItem::plain(format!("[{marker}] {label} · {description}"));
                     }
                     if question.id() == "/spec/gateway/target" {
                         let badge = value
                             .as_str()
                             .and_then(|choice| self.engine_target_badge(choice))
                             .map(|(text, color)| (text.to_owned(), color));
-                        return (label, badge, None);
+                        return ChoiceItem {
+                            label,
+                            badge,
+                            group: None,
+                        };
                     }
                     if is_image_question {
-                        let (primary, digest, group) =
+                        let (label, badge, group) =
                             self.image_choice_parts(question.id(), value, &label, images);
-                        return (primary, digest, Some(group));
+                        return ChoiceItem {
+                            label,
+                            badge,
+                            group: Some(group),
+                        };
                     }
-                    (label, None, None)
+                    ChoiceItem::plain(label)
                 })
                 .collect();
             let choice_count = choices.len();
@@ -366,14 +374,14 @@ impl JourneyWizard {
                 // distinct human-readable label; keep it only as a tie-breaker
                 // when two images would otherwise look identical.
                 let mut counts = std::collections::HashMap::<String, usize>::new();
-                for (label, _, group) in &choices {
-                    if group.is_some() {
-                        *counts.entry(label.clone()).or_insert(0) += 1;
+                for item in &choices {
+                    if item.group.is_some() {
+                        *counts.entry(item.label.clone()).or_insert(0) += 1;
                     }
                 }
-                for (label, badge, group) in &mut choices {
-                    if group.is_some() && counts.get(label).copied().unwrap_or(0) <= 1 {
-                        *badge = None;
+                for item in &mut choices {
+                    if item.group.is_some() && counts.get(&item.label).copied().unwrap_or(0) <= 1 {
+                        item.badge = None;
                     }
                 }
             }
@@ -382,16 +390,16 @@ impl JourneyWizard {
                     JourneyQuestionKind::Image => "Type another image",
                     _ => "Type another model",
                 };
-                choices.push((label.into(), None, None));
+                choices.push(ChoiceItem::plain(label.into()));
             }
             if question.omittable() {
-                choices.push(("Omit".into(), None, None));
+                choices.push(ChoiceItem::plain("Omit".into()));
             }
             let badge_col = usize::from(width).min(72);
             let mut current_group: Option<ImageGroup> = None;
-            for (index, (value, badge, group)) in choices.iter().enumerate() {
+            for (index, item) in choices.iter().enumerate() {
                 if is_image_question {
-                    if let Some(group) = *group {
+                    if let Some(group) = item.group {
                         if current_group != Some(group) {
                             if current_group.is_some() {
                                 lines.push(Line::from(""));
@@ -414,8 +422,10 @@ impl JourneyWizard {
                     focus = Some(lines.len());
                 }
                 lines.push(choice_line_with_badge(
-                    value,
-                    badge.as_ref().map(|(text, color)| (text.as_str(), *color)),
+                    &item.label,
+                    item.badge
+                        .as_ref()
+                        .map(|(text, color)| (text.as_str(), *color)),
                     index == selected,
                     badge_col,
                 ));
@@ -876,6 +886,22 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
 
 /// The algorithm and first 12 hex digits of `reference`'s digest, as Docker
 /// abbreviates image IDs, or `None` when it names no digest.
+struct ChoiceItem {
+    label: String,
+    badge: Option<(String, Color)>,
+    group: Option<ImageGroup>,
+}
+
+impl ChoiceItem {
+    fn plain(label: String) -> Self {
+        Self {
+            label,
+            badge: None,
+            group: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ImageGroup {
     Official,
