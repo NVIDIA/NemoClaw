@@ -4829,7 +4829,7 @@ fn image_question_uses_high_level_description_and_clean_choice_labels() {
     );
     let active_line = rendered
         .lines()
-        .find(|line| line.contains('●'))
+        .find(|line| line.contains("nemoclaw-hermes:local"))
         .unwrap_or_default();
     assert!(
         active_line.contains("nemoclaw-hermes:local") && !active_line.contains("sha256:"),

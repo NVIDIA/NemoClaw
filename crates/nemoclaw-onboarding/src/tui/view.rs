@@ -1432,10 +1432,10 @@ impl JourneyWizard {
         let mut question = area;
         if rows > 0 {
             let rail = rail_lines(&steps, rows, area.width, scene);
-            let height = u16::try_from(rail.len()).unwrap_or(0);
+            let height = u16::try_from(rail.len()).unwrap_or(0).min(area.height);
             frame.render_widget(Paragraph::new(rail), Rect { height, ..area });
-            question.y += height + 1;
-            question.height = question.height.saturating_sub(height + 1);
+            question.y += height;
+            question.height = question.height.saturating_sub(height);
         }
         let text = Rect {
             x: question.x + GUTTER,
@@ -1532,7 +1532,7 @@ fn rail_lines(steps: &[&RailStep], rows: usize, width: u16, scene: &Scene) -> Ve
         let latest = index == last;
         let (marker, marker_color) = if latest {
             (
-                "◆",
+                "◇",
                 rgb(mix((118, 185, 0), LIME, 0.35 + scene.pose.flash * 0.65)),
             )
         } else {
@@ -1556,6 +1556,12 @@ fn rail_lines(steps: &[&RailStep], rows: usize, width: u16, scene: &Scene) -> Ve
                 Style::new().fg(if latest { WHITE } else { MUTED_VALUE }),
             ),
         ]));
+    }
+    // Vertical connector stem joining the last completed ◇ directly into the
+    // active question's ● node.
+    if !lines.is_empty() {
+        let stem_color = rgb(mix((82, 121, 84), LIME, scene.pose.flash * 0.85));
+        lines.push(Line::from(Span::styled("│", Style::new().fg(stem_color))));
     }
     lines
 }
@@ -1634,13 +1640,29 @@ fn focus_bar(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
             let distance = (f32::from(row) - position) / 1.8;
             (-distance * distance).exp()
         });
-        let color = mix(
-            ramp(1.0 - depth * 0.7),
-            (240, 255, 200),
-            pulse * 0.5 + scene.pose.flash * 0.3,
-        );
+        let (symbol, color) = if row == 0 {
+            (
+                '●',
+                mix(LIME, (240, 255, 200), 0.35 + scene.pose.flash * 0.65),
+            )
+        } else if area.height > 2 && row == area.height - 1 {
+            ('│', mix((20, 46, 22), (82, 121, 84), pulse * 0.5))
+        } else {
+            (
+                '┃',
+                mix(
+                    ramp(1.0 - depth * 0.82),
+                    (240, 255, 200),
+                    pulse * 0.45 + scene.pose.flash * 0.3,
+                ),
+            )
+        };
         if let Some(cell) = buffer.cell_mut((area.x, area.y + row)) {
-            cell.set_char('┃').set_style(Style::new().fg(rgb(color)));
+            let mut style = Style::new().fg(rgb(color));
+            if row == 0 {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            cell.set_char(symbol).set_style(style);
         }
     }
 }
