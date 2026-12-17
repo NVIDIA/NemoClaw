@@ -1452,9 +1452,7 @@ impl JourneyWizard {
         }
         let bar = Rect {
             width: 1,
-            height: u16::try_from(needed.saturating_add(5))
-                .unwrap_or(u16::MAX)
-                .min(question.height),
+            height: question.height.min(17),
             ..question
         };
         focus_bar(frame.buffer_mut(), bar, scene);
@@ -1632,41 +1630,35 @@ fn rule_line(width: u16, scene: &Scene) -> Line<'static> {
 /// The luminous bar beside the active question: lime at the title, fading
 /// down, with a slow pulse of light running along it.
 fn focus_bar(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
-    let rows = area.height.max(1);
-    for row in 0..area.height {
-        let depth = f32::from(row) / f32::from(rows);
-        let tail = area.height.saturating_sub(1 + row);
+    const FAR: (u8, u8, u8) = (13, 38, 18);
+    const SPECULAR: (u8, u8, u8) = (240, 255, 200);
+    if area.height == 0 {
+        return;
+    }
+    let node_color = mix(LIME, SPECULAR, 0.25 + scene.pose.flash * 0.75);
+    if let Some(cell) = buffer.cell_mut((area.x, area.y)) {
+        cell.set_char('●').set_style(
+            Style::new()
+                .fg(rgb(node_color))
+                .add_modifier(Modifier::BOLD),
+        );
+    }
+    let bar = area.height.saturating_sub(1);
+    for row in 1..=bar {
+        let fade = f32::from(row) / f32::from(bar.max(1));
         let pulse = scene.shimmer.map_or(0.0, |time| {
-            let position = (time * 0.5).rem_euclid(1.0) * (f32::from(rows) + 6.0) - 3.0;
+            let position = (time * 0.5).rem_euclid(1.0) * (f32::from(bar) + 6.0) - 3.0;
             let distance = (f32::from(row) - position) / 1.8;
             (-distance * distance).exp()
         });
-        let (symbol, color) = if row == 0 {
-            (
-                '●',
-                mix(LIME, (240, 255, 200), 0.35 + scene.pose.flash * 0.65),
-            )
-        } else if area.height > 4 && tail == 0 {
-            ('╵', (14, 30, 16))
-        } else if area.height > 4 && tail <= 2 {
-            let t = f32::from(tail) / 3.0;
-            ('│', mix((16, 36, 18), (62, 118, 36), t * t))
-        } else {
-            (
-                '┃',
-                mix(
-                    ramp((1.0 - depth * 0.92).max(0.0)),
-                    (240, 255, 200),
-                    pulse * 0.4 + scene.pose.flash * 0.3,
-                ),
-            )
-        };
+        let base = mix(LIME, FAR, fade * 0.9);
+        let color = mix(
+            base,
+            SPECULAR,
+            (pulse * 0.35 + scene.pose.flash * 0.3) * (1.0 - fade * 0.6),
+        );
         if let Some(cell) = buffer.cell_mut((area.x, area.y + row)) {
-            let mut style = Style::new().fg(rgb(color));
-            if row == 0 {
-                style = style.add_modifier(Modifier::BOLD);
-            }
-            cell.set_char(symbol).set_style(style);
+            cell.set_char('┃').set_style(Style::new().fg(rgb(color)));
         }
     }
 }
