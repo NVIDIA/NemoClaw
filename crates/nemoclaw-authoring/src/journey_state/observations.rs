@@ -246,6 +246,15 @@ impl JourneyState {
                     .as_str()
                     .is_some_and(|reference| observations.image_rejection(reference).is_none())
             };
+            if let Some(named) = self.template_image(&question.id) {
+                let named = Value::String(named.to_owned());
+                if usable(&named) {
+                    if !references.contains(&named) {
+                        references.insert(0, named.clone());
+                    }
+                    question.suggestion = Some(named);
+                }
+            }
             let suggestion = question.suggestion.as_ref();
             if !suggestion.is_some_and(|image| references.contains(image) && usable(image)) {
                 question.suggestion = references
@@ -258,25 +267,32 @@ impl JourneyState {
         }
     }
 
-    /// Answer the sandbox image question with the sole usable local or release
-    /// image for the harness, unless the document names another, and say whether
-    /// it answered. Rejected choices remain visible but do not count. The read
-    /// depends on the harness, the target and the engine, so it waits until
-    /// none of their questions is open.
+    /// Answer the sandbox image question with the image this CLI's release
+    /// publishes for the harness, or else with the sole usable local or release
+    /// image for it, unless the document names another, and say which source
+    /// answered. Rejected choices remain visible but do not count. The release
+    /// image depends only on the harness, so it answers once the harness is
+    /// chosen. The local read depends on the harness, the target and the
+    /// engine, so it waits until none of their questions is open.
     pub fn answer_single_agent_images(
         &mut self,
         capabilities: &Capabilities,
         observations: &DiscoveryObservations,
-    ) -> bool {
-        let Ok(resolution) = self.resolve_with_observations(capabilities, observations) else {
-            return false;
-        };
+    ) -> Option<AgentImageSource> {
+        let resolution = self
+            .resolve_with_observations(capabilities, observations)
+            .ok()?;
         let open = |id: &str| resolution.questions().iter().any(|open| open.id() == id);
+        if harness_question(&self.authored.values).is_some_and(|id| open(&id)) {
+            return None;
+        }
+        if self.answer_release_image(capabilities, observations, &resolution) {
+            return Some(AgentImageSource::Release);
+        }
         if open(GATEWAY_TARGET)
             || gateway_engine(&self.authored.values).is_some_and(|(_, engine)| open(&engine))
-            || harness_question(&self.authored.values).is_some_and(|id| open(&id))
         {
-            return false;
+            return None;
         }
         let mut answered = false;
         for question in resolution.questions() {
@@ -319,7 +335,63 @@ impl JourneyState {
                 answered = true;
             }
         }
-        answered
+        answered.then_some(AgentImageSource::Local)
+    }
+
+    /// Answer the open sandbox image question with the one image this CLI's
+    /// release publishes for the chosen harness that no read rejected, and say
+    /// whether it answered. A template's own image for the harness it names
+    /// stays the suggestion, so a template can name another image.
+    fn answer_release_image(
+        &mut self,
+        capabilities: &Capabilities,
+        observations: &DiscoveryObservations,
+        resolution: &JourneyResolution,
+    ) -> bool {
+        let values = &self.authored.values;
+        let (Some(sandbox), Some(adapter)) = (sandbox_path(values), harness_kind(values)) else {
+            return false;
+        };
+        let id = format!("{sandbox}/image/ref");
+        if resolution.question(&id).is_none() {
+            return false;
+        }
+        let mut published = capabilities
+            .release_images
+            .get(adapter)
+            .into_iter()
+            .flatten()
+            .filter(|reference| observations.image_rejection(reference).is_none());
+        let (Some(only), None) = (published.next(), published.next()) else {
+            return false;
+        };
+        if self.template_image(&id).is_some() {
+            return false;
+        }
+        let only = only.clone();
+        if self
+            .answer(capabilities, &id, Some(Value::String(only)))
+            .is_err()
+        {
+            return false;
+        }
+        self.decisions.defaulted.insert(id);
+        true
+    }
+
+    /// The image the template names at the sandbox image question `id`, when
+    /// it is a real reference, the template names the harness now chosen, and
+    /// the document still holds it. It stays the suggestion, so a template can
+    /// name an image the engine and the release don't offer.
+    fn template_image(&self, id: &str) -> Option<&str> {
+        let values = &self.authored.values;
+        let base = self.definition.base.supplied();
+        let named = values.pointer(id).and_then(Value::as_str)?;
+        (!nemoclaw_sdk::config::is_placeholder_image(named)
+            && base.pointer(id).and_then(Value::as_str) == Some(named)
+            && harness_kind(base).is_some()
+            && harness_kind(base) == harness_kind(values))
+        .then_some(named)
     }
 
     /// Withdraw each image the journey chose itself once a read finds it can't

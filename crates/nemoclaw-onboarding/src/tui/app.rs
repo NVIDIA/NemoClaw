@@ -4,7 +4,7 @@
 use super::labels::display_value;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nemoclaw_authoring::{
-    Capabilities, Diagnostics, JourneyQuestion, JourneyResolution, JourneyState,
+    AgentImageSource, Capabilities, Diagnostics, JourneyQuestion, JourneyResolution, JourneyState,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
 use nemoclaw_sdk::{config::Document, discovery::DiscoveryRequest};
@@ -36,8 +36,9 @@ pub(crate) struct JourneyWizard {
     /// The engines this machine's environment names, read before the first question.
     pub(super) local_engine_candidates: Vec<DiscoveryRequest>,
     pub(super) input: String,
-    /// The image selected by discovery, shown on the following question.
-    pub(super) automatic_image: Option<String>,
+    /// The image the journey selected and where it came from, shown on the
+    /// following question.
+    pub(super) automatic_image: Option<(String, AgentImageSource)>,
     pub(super) error: Option<String>,
     pub(super) started: bool,
     pub(super) accepted: bool,
@@ -161,14 +162,11 @@ impl JourneyWizard {
         // for again, with why.
         self.state.withdraw_rejected_images(&self.observations);
         let before = self.state.clone();
-        if self
+        if let Some(source) = self
             .state
             .answer_single_agent_images(&self.capabilities, &self.observations)
         {
-            // The chosen image is a default the user didn't confirm: going
-            // back from the next question asks for it.
-            self.history.push((before, None));
-            self.automatic_image = self
+            let image = self
                 .state
                 .values()
                 .pointer("/spec/sandboxes")
@@ -179,6 +177,14 @@ impl JourneyWizard {
                         .find_map(|sandbox| sandbox.pointer("/image/ref").and_then(Value::as_str))
                 })
                 .map(str::to_owned);
+            // A local image is a default the user didn't confirm: going back
+            // from the next question asks for it, even when the release also
+            // lists it. The release's image comes with the harness, so going
+            // back asks for the harness instead.
+            if source == AgentImageSource::Local {
+                self.history.push((before, None));
+            }
+            self.automatic_image = image.map(|image| (image, source));
         }
         self.invalidate();
     }

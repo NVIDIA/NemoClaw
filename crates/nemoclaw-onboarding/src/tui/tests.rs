@@ -1650,12 +1650,33 @@ const IMAGE_QUESTION: &str = "/spec/sandboxes/assistant/image/ref";
 
 const RELEASE_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+const RELEASE_OPENCLAW_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
 /// The bundled capabilities with suggestions from a `v0.1.0-rc.5` release
 /// that lists `images` for Hermes.
 fn with_release_images(images: &[&str]) -> Capabilities {
+    let images: Vec<(&str, &str)> = images
+        .iter()
+        .map(|reference| ("nvidia.fabric.hermes", *reference))
+        .collect();
+    with_published_images(&images)
+}
+
+/// The bundled capabilities of a `v0.1.0-rc.5` release CLI whose release
+/// publishes one image for each harness.
+fn on_a_release_cli() -> Capabilities {
+    with_published_images(&[
+        ("nvidia.fabric.openclaw", RELEASE_OPENCLAW_IMAGE),
+        ("nvidia.fabric.hermes", RELEASE_IMAGE),
+    ])
+}
+
+/// The bundled capabilities with suggestions from a `v0.1.0-rc.5` release
+/// that lists each `(adapter, reference)` image.
+fn with_published_images(images: &[(&str, &str)]) -> Capabilities {
     let images: Vec<Value> = images
         .iter()
-        .map(|reference| serde_json::json!({"reference": reference, "adapters": ["nvidia.fabric.hermes"]}))
+        .map(|(adapter, reference)| serde_json::json!({"reference": reference, "adapters": [adapter]}))
         .collect();
     let pins = serde_json::json!({
         "release": "v0.1.0-rc.5",
@@ -1715,48 +1736,172 @@ fn reject_the_documents_image(wizard: &mut JourneyWizard) {
     );
 }
 
+/// Accept every suggestion until review, failing if the image is asked for,
+/// and checking that no local image list is read on the way.
+fn to_review_without_an_image_question(wizard: &mut JourneyWizard) {
+    for _ in 0..40 {
+        assert_eq!(agent_images_probe(wizard), None, "local images were read");
+        let Some(question) = wizard.question().unwrap() else {
+            return;
+        };
+        assert_ne!(question.id(), IMAGE_QUESTION, "the image was asked for");
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    panic!("the journey did not reach review");
+}
+
+fn image_of(wizard: &JourneyWizard) -> Option<&str> {
+    wizard
+        .state()
+        .values()
+        .pointer(IMAGE_QUESTION)
+        .and_then(Value::as_str)
+}
+
 #[test]
-fn a_single_release_image_fills_an_empty_engine_or_replaces_a_rejected_local_image() {
-    for local in [&[][..], &[HERMES_IMAGE]] {
-        let mut wizard = with_local_images(
-            with_release_images(&[RELEASE_IMAGE]),
-            "nvidia.fabric.hermes",
-            local,
+fn on_a_release_cli_choosing_the_harness_chooses_its_release_image() {
+    for (harness, image) in [
+        ("nvidia.fabric.openclaw", RELEASE_OPENCLAW_IMAGE),
+        ("nvidia.fabric.hermes", RELEASE_IMAGE),
+    ] {
+        let capabilities = on_a_release_cli();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        // The engine holds another image for the harness; the release's wins.
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.submit(Some(serde_json::json!(harness))).unwrap();
+        assert_eq!(image_of(&wizard), Some(image), "{harness}");
+        let text = flat(&screen(&wizard, 160, 40));
+        assert!(
+            text.contains(image) && text.contains("v0.1.0-rc.5"),
+            "{text}"
         );
-        if !local.is_empty() {
-            questions_until_review(&mut wizard);
-            reject_the_documents_image(&mut wizard);
-        }
-        assert_eq!(
-            wizard
-                .state()
-                .values()
-                .pointer(IMAGE_QUESTION)
-                .and_then(Value::as_str),
-            Some(RELEASE_IMAGE),
-            "the sole usable release image must be selected without another image question"
-        );
-        questions_until_review(&mut wizard);
+        to_review_without_an_image_question(&mut wizard);
         let yaml = wizard.configuration().unwrap().unwrap();
-        assert!(yaml.contains(RELEASE_IMAGE));
+        assert!(yaml.contains(image), "{yaml}");
     }
 }
 
 #[test]
-fn a_usable_local_image_takes_precedence_over_release_images() {
-    let wizard = with_local_images(
-        with_release_images(&[RELEASE_IMAGE]),
-        "nvidia.fabric.hermes",
-        &[HERMES_IMAGE],
+fn going_back_from_the_question_after_the_harness_lets_another_harness_change_the_image() {
+    let capabilities = on_a_release_cli();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.openclaw")))
+        .unwrap();
+    assert_eq!(image_of(&wizard), Some(RELEASE_OPENCLAW_IMAGE));
+    wizard.back();
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/spec/sandboxes/assistant/harness/kind"
+    );
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    assert_eq!(image_of(&wizard), Some(RELEASE_IMAGE));
+    to_review_without_an_image_question(&mut wizard);
+}
+
+/// The express OpenClaw template after `edit`, on a release CLI and a
+/// machine whose one Docker engine answered, after choosing `harness`.
+fn release_template_with(edit: impl FnOnce(&mut Value), harness: &str) -> JourneyWizard {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/onboarding/openclaw.yaml"
+    ))
+    .unwrap();
+    edit(&mut values);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, values.to_string()).unwrap();
+    let capabilities = on_a_release_cli();
+    let state = load_journey(Source::Template(&path), &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.submit(Some(serde_json::json!(harness))).unwrap();
+    wizard
+}
+
+#[test]
+fn a_template_image_is_kept_for_its_harness_and_replaced_by_the_release_image_otherwise() {
+    let mut kept =
+        release_template_with(with_image(Some(OPENCLAW_IMAGE)), "nvidia.fabric.openclaw");
+    assert_eq!(image_of(&kept), Some(OPENCLAW_IMAGE));
+    let asked = questions_until_review(&mut kept);
+    assert!(asked.iter().any(|id| id == IMAGE_QUESTION), "{asked:?}");
+
+    let switched = release_template_with(with_image(Some(OPENCLAW_IMAGE)), "nvidia.fabric.hermes");
+    assert_eq!(image_of(&switched), Some(RELEASE_IMAGE));
+
+    // The template's own image is a placeholder digest, which names no image.
+    let placeholder = release_template_with(|_| {}, "nvidia.fabric.openclaw");
+    assert_eq!(image_of(&placeholder), Some(RELEASE_OPENCLAW_IMAGE));
+}
+
+/// A template's own image for its harness stays the suggestion and a choice
+/// at the image question, even when the engine doesn't hold it. (#15366)
+#[test]
+fn a_template_image_the_engine_lacks_stays_the_suggestion_beside_local_images() {
+    const LOCAL_OPENCLAW_IMAGE: &str =
+        "nc-fabric@sha256:5555555555555555555555555555555555555555555555555555555555555555";
+    let wizard = release_template_with(with_image(Some(OPENCLAW_IMAGE)), "nvidia.fabric.openclaw");
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[LOCAL_OPENCLAW_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
     );
     assert_eq!(
-        wizard
-            .state()
-            .values()
-            .pointer(IMAGE_QUESTION)
-            .and_then(Value::as_str),
-        Some(HERMES_IMAGE)
+        question.choices(),
+        &[
+            serde_json::json!(OPENCLAW_IMAGE),
+            serde_json::json!(LOCAL_OPENCLAW_IMAGE)
+        ]
     );
+    wizard.advance();
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(image_of(&wizard), Some(OPENCLAW_IMAGE));
+}
+
+/// An engine image chosen because it is the only one there is a default the
+/// user didn't confirm, so going back asks for it even when the release also
+/// lists it. (#15366)
+#[test]
+fn a_local_image_the_release_also_lists_is_asked_for_again_on_back() {
+    const SECOND: &str = "ghcr.io/nvidia/nemoclaw/v1/alternate@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = with_local_images(
+        with_release_images(&[RELEASE_IMAGE, SECOND]),
+        "nvidia.fabric.hermes",
+        &[RELEASE_IMAGE],
+    );
+    assert_eq!(image_of(&wizard), Some(RELEASE_IMAGE));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(text.contains("Automatically selected image"), "{text}");
+    assert!(text.contains("back to change"), "{text}");
+    wizard.back();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+}
+
+#[test]
+fn a_release_image_the_review_rejects_is_asked_for_again_without_offering_it() {
+    let capabilities = on_a_release_cli();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    to_review_without_an_image_question(&mut wizard);
+    reject_the_documents_image(&mut wizard);
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_ne!(
+        question.suggestion(),
+        Some(&serde_json::json!(RELEASE_IMAGE))
+    );
+    assert_eq!(image_of(&wizard), None);
 }
 
 #[test]
@@ -2358,17 +2503,29 @@ fn with_image(image: Option<&str>) -> impl FnOnce(&mut Value) {
 
 #[test]
 fn a_template_image_is_asked_about_unless_it_is_the_one_local_image() {
-    // The template's own image is a placeholder digest.
+    // The template's own image is a placeholder digest, which names no image,
+    // so the engine's image is suggested.
     let placeholder = template_at_the_image_question(|_| {}, &[OPENCLAW_IMAGE]);
+    let question = placeholder.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
+    );
+    // The template names another image, which stays the suggestion beside the
+    // engine's image. (#15366)
     let other = template_at_the_image_question(with_image(Some(HERMES_IMAGE)), &[OPENCLAW_IMAGE]);
-    for wizard in [placeholder, other] {
-        let question = wizard.question().unwrap().unwrap();
-        assert_eq!(question.id(), IMAGE_QUESTION);
-        assert_eq!(
-            question.suggestion(),
-            Some(&serde_json::json!(OPENCLAW_IMAGE))
-        );
-    }
+    let question = other.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(HERMES_IMAGE))
+    );
+    assert!(
+        question
+            .choices()
+            .contains(&serde_json::json!(OPENCLAW_IMAGE))
+    );
     let same = template_at_the_image_question(with_image(Some(OPENCLAW_IMAGE)), &[OPENCLAW_IMAGE]);
     let next = same
         .question()
@@ -3750,6 +3907,12 @@ fn network_checklist_marks_survive_automatic_image_selection() {
         .push((wizard.state().clone(), Some(marks.clone())));
     wizard.back();
     wizard.remember(DiscoveryObservations::new().with(query, agent_images(&[HERMES_IMAGE])));
-    assert_eq!(wizard.automatic_image.as_deref(), Some(HERMES_IMAGE));
+    assert_eq!(
+        wizard
+            .automatic_image
+            .as_ref()
+            .map(|(image, _)| image.as_str()),
+        Some(HERMES_IMAGE)
+    );
     assert_eq!(wizard.checked(&checklist), marks);
 }
