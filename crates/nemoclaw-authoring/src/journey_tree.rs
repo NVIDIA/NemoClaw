@@ -148,6 +148,7 @@ impl TreePrinter<'_> {
             .iter()
             .filter(|question| {
                 !question.choices().is_empty()
+                    && question.kind() != crate::JourneyQuestionKind::MultipleSelection
                     && !question.allows_custom_answer()
                     && !expanded.contains(question.id())
             })

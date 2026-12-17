@@ -1197,6 +1197,7 @@ async fn rejected_policy_fails_promptly_with_context_and_allows_recovery_or_dest
         assert_eq!(fixture.state.lock().unwrap().effects, 0);
         let started = std::time::Instant::now();
         let output = Command::new(bundle.join("bin/nemoclaw"))
+            .env("XDG_STATE_HOME", directory.path())
             .args(["--state-dir"])
             .arg(&state_dir)
             .args([
@@ -1232,6 +1233,22 @@ async fn rejected_policy_fails_promptly_with_context_and_allows_recovery_or_dest
             started.elapsed() < std::time::Duration::from_secs(15),
             "known rejection must not wait for the startup deadline"
         );
+        let archive = directory.path().join("failure.tar");
+        let effects = fixture.state.lock().unwrap().effects;
+        let saved = Command::new(bundle.join("bin/nemoclaw"))
+            .env("XDG_STATE_HOME", directory.path())
+            .arg("--state-dir")
+            .arg(&state_dir)
+            .args(["diagnostics", "--output"])
+            .arg(&archive)
+            .output()
+            .unwrap();
+        assert!(saved.status.success(), "{saved:?}");
+        let bytes = fs::read(archive).unwrap();
+        let summary = String::from_utf8_lossy(&bytes);
+        assert!(summary.contains("configuration rejected"), "{summary}");
+        assert!(!summary.contains("PRIVATE_SENTINEL"));
+        assert_eq!(fixture.state.lock().unwrap().effects, effects);
         let sandboxes = fixture.state.lock().unwrap().sandboxes.clone();
         assert_eq!(sandboxes.len(), 1);
         assert!(fixture.state.lock().unwrap().exec_calls.is_empty());

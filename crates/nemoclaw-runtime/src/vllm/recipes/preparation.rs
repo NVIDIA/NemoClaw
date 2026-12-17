@@ -5,13 +5,14 @@ use super::super::Service;
 use super::inline::{InlineRecipe, relative};
 use crate::{
     CancellationToken, Error,
-    files::save_json,
+    files::{atomic_write, json_bytes},
     snapshot::{File, VerifiedFile},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, path::Path};
 
 pub const MANIFEST_FILE: &str = "manifest.json";
+const MANIFEST_LIMIT: usize = 1 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
@@ -87,7 +88,8 @@ fn observe(root: &Path, recipe: &InlineRecipe, key: &str) -> Result<OutputManife
         return Err(invalid());
     }
     let marker = root.join(MANIFEST_FILE);
-    if !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() <= 1 << 20) {
+    if !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() <= MANIFEST_LIMIT as u64)
+    {
         return Err(invalid());
     }
     let output: OutputManifest =
@@ -203,8 +205,7 @@ pub async fn prepare(
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        save_json(&staging.join(MANIFEST_FILE), &output)?;
-        fs::rename(&staging, &directory).map_err(|_| invalid())?;
+        publish(&staging, &directory, &output)?;
         #[cfg(unix)]
         fs::File::open(root)
             .and_then(|f| f.sync_all())
@@ -212,4 +213,69 @@ pub async fn prepare(
         observe(&directory, recipe, &key)
     };
     tokio::select! { ()=cancel.cancelled()=>Err(Error::Cancelled), result=work=>result }
+}
+
+fn publish(staging: &Path, directory: &Path, output: &OutputManifest) -> Result<(), Error> {
+    // Once renamed, every retry observes this manifest instead of running the tools.
+    let bytes = json_bytes(output)?;
+    if bytes.len() > MANIFEST_LIMIT {
+        return Err(Error::State(
+            "The recipe manifest exceeds 1 MiB. Prepared files remain in staging. Reduce the number of output files or shorten their paths before retrying.",
+        ));
+    }
+    atomic_write(&staging.join(MANIFEST_FILE), &bytes)?;
+    fs::rename(staging, directory).map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_manifest_leaves_the_preparation_in_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let key = "a".repeat(64);
+        let staging = root.path().join(format!("{key}.preparing"));
+        let directory = root.path().join(&key);
+        fs::create_dir(&staging).unwrap();
+        // The verifier's compact file list fits in 1 MiB. Adding timestamps
+        // and formatting the runtime manifest pushes it over the read limit.
+        let prefix = "dir/".repeat(225);
+        let files: Vec<_> = (0..1024)
+            .map(|i| File {
+                name: format!("{prefix}{i}"),
+                size: 1,
+                sha256: "b".repeat(64),
+            })
+            .collect();
+        assert!(
+            serde_json::to_vec(&serde_json::json!({"files": files}))
+                .unwrap()
+                .len()
+                <= 1 << 20
+        );
+        let mut output = OutputManifest {
+            key,
+            files: files
+                .into_iter()
+                .map(|file| VerifiedFile { file, modified: 1 })
+                .collect(),
+        };
+        let error = publish(&staging, &directory, &output)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("1 MiB"), "{error}");
+        assert!(error.contains("remain in staging"), "{error}");
+        assert!(
+            error.contains("Reduce the number of output files"),
+            "{error}"
+        );
+        assert!(error.contains("shorten their paths"), "{error}");
+        assert!(staging.is_dir());
+        assert!(!directory.exists());
+
+        output.files.truncate(1);
+        publish(&staging, &directory, &output).unwrap();
+        assert!(directory.join(MANIFEST_FILE).is_file());
+    }
 }

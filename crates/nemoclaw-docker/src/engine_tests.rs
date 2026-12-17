@@ -114,3 +114,22 @@ fn archive_observation_requires_one_complete_regular_file_within_limit() {
     assert!(read_archive(&duplicate, 128).is_err());
     assert!(read_archive(b"", 128).is_err());
 }
+
+/// A Unix socket the user may not open, as Docker's is to a user outside the
+/// docker group, is a permission failure, not a broken transport.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_unix_socket_is_reported_as_permission_denied() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root opens the socket anyway, so the refusal can't be observed.
+    if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+        return;
+    }
+    let engine = Engine::connect(&format!("unix://{}", path.display())).unwrap();
+    let error = engine.info().await.unwrap_err();
+    assert_eq!(error.to_string(), "observation permission denied");
+}

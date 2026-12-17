@@ -347,21 +347,25 @@ fn adapter_catalog(observation: &Value<String>, adapter_id: &str) -> Option<Stri
     serde_json::to_string(&catalog.for_adapter(adapter_id)).ok()
 }
 
-/// Why a harness has no launch. A metadata bundle that didn't verify says
-/// nothing about the image's catalog label, so its observation's reason
-/// stands; otherwise the image doesn't install this adapter's runtime.
+/// Why a harness has no launch. An observation with no image ID read no image,
+/// because its engine or metadata bundle failed or the image isn't present,
+/// so it says nothing about the catalog label and its reason stands;
+/// otherwise the image doesn't install this adapter's runtime.
 fn unavailable_harness(state: &FabricHarnessState) -> String {
-    let bundle_reason = match (&state.metadata_env, &state.status, &state.observation_json) {
-        (Value::Value(name), Value::Value(status), Value::Value(observation))
-            if !name.is_empty() && status != "available" =>
-        {
+    let observation_reason = match (&state.status, &state.observation_json) {
+        (Value::Value(status), Value::Value(observation)) if status != "available" => {
             serde_json::from_str::<serde_json::Value>(observation)
                 .ok()
+                .filter(|observation| {
+                    observation["image_id"]
+                        .as_str()
+                        .is_none_or(|id| id.is_empty())
+                })
                 .and_then(|observation| observation["reason"].as_str().map(str::to_owned))
         }
         _ => None,
     };
-    bundle_reason.unwrap_or_else(|| {
+    observation_reason.unwrap_or_else(|| {
         "The image's io.nemoclaw.fabric.catalog label declares no runtime for this adapter. Select an image that installs it; an image derived from a NemoClaw agent image must keep its base image's labels.".into()
     })
 }
@@ -583,6 +587,31 @@ mod tests {
             ),
             "{errors}"
         );
+        assert!(!errors.contains("io.nemoclaw.fabric.catalog"), "{errors}");
+    }
+
+    /// A harness whose image couldn't be read, here because its engine is
+    /// unreachable, gives the observation's reason, not a catalog label that
+    /// nothing read.
+    #[tokio::test]
+    async fn a_harness_whose_image_was_not_read_gives_the_observation_reason() {
+        let mut diagnostics = Diagnostics::default();
+        let output = FabricHarnessDataSource::default()
+            .read(
+                &mut diagnostics,
+                FabricHarnessState {
+                    engine: Value::Value("unix:///does-not-exist/nemoclaw.sock".into()),
+                    image: Value::Value(format!("registry/agent@sha256:{}", "a".repeat(64))),
+                    adapter_id: Value::Value("nvidia.fabric.openclaw".into()),
+                    agent_name: Value::Value("assistant".into()),
+                    ..Default::default()
+                },
+                ValueEmpty::default(),
+            )
+            .await;
+        assert!(output.is_none());
+        let errors = format!("{diagnostics:?}");
+        assert!(errors.contains("Harness unavailable"), "{errors}");
         assert!(!errors.contains("io.nemoclaw.fabric.catalog"), "{errors}");
     }
 
@@ -927,6 +956,8 @@ mod tests {
                 .await
                 .is_none()
         );
-        assert!(format!("{diagnostics:?}").contains("Harness unavailable"));
+        let errors = format!("{diagnostics:?}");
+        assert!(errors.contains("Harness unavailable"), "{errors}");
+        assert!(errors.contains("io.nemoclaw.fabric.catalog"), "{errors}");
     }
 }

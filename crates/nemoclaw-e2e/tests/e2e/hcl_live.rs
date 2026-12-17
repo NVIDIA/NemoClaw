@@ -148,6 +148,20 @@ async fn case() {
                 "another deployment is still running"
             );
         }
+    }
+    #[cfg(unix)]
+    let config = if let Some(profile) = expected_express_profile(&case) {
+        let destination = if persistent {
+            PathBuf::from(&config)
+        } else {
+            work.join("express.yaml")
+        };
+        author_express(&bundle, &work, profile, &destination);
+        destination.to_string_lossy().into_owned()
+    } else {
+        config
+    };
+    if persistent {
         let mut document: Value =
             serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
         let ids = docker(&["network", "ls", "--quiet"]);
@@ -356,6 +370,207 @@ async fn case() {
         "tofu test could not clean up its run blocks' state; see errored_test.tfstate in {}",
         root.display()
     );
+}
+
+/// The hardware profile expected from `nemoclaw onboard --express` for an
+/// Express live case, or `None` for cases that deploy their checked-in file.
+#[cfg(unix)]
+fn expected_express_profile(case: &str) -> Option<&'static str> {
+    match case {
+        "dgx-spark-express" => Some("dgx-spark"),
+        "dgx-station-express" => Some("dgx-station"),
+        _ => None,
+    }
+}
+
+/// Author the deployment with `nemoclaw onboard --express` in a 40-by-120
+/// pseudo-terminal, selecting the candidate images bound in `destination`
+/// when multiple images exist on a persistent runner, confirm the review,
+/// validate the saved file, and copy it to `destination` so the host model
+/// cache and HCL scenario deploy what Express wrote.
+#[cfg(unix)]
+fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Path) {
+    use nix::pty::{Winsize, openpty};
+    use std::{io::Read as _, sync::Mutex, time::Instant};
+
+    // When Live / HCL bound candidate images into `destination`, require
+    // Express to select those exact digests so a persistent runner never
+    // tests a stale image from another run.
+    let expected_image = |pointer: &str| -> Option<String> {
+        let text = fs::read_to_string(destination).ok()?;
+        let value: Value = serde_saphyr::from_str(&text).ok()?;
+        let image = value.pointer(pointer)?.as_str()?;
+        (!image.is_empty() && !nemoclaw_sdk::config::is_placeholder_image(image))
+            .then(|| image.to_owned())
+    };
+    let expected_agent = expected_image("/spec/sandboxes/assistant/image/ref");
+    let expected_runtime = expected_image("/spec/services/super/image");
+    let short_digest = |reference: &str| -> Option<String> {
+        let (_, hex) = reference.rsplit_once("@sha256:")?;
+        Some(format!("sha256:{}", hex.get(..12)?))
+    };
+
+    let output_path = work.join("express.yaml");
+    let _ = fs::remove_file(&output_path);
+    let size = Winsize {
+        ws_row: 40,
+        ws_col: 120,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let pty = openpty(Some(&size), None).unwrap();
+    let cli = bundle
+        .root()
+        .join("bin")
+        .join(nemoclaw_sdk::bundle::executable("nemoclaw"));
+    let mut command = Command::new(&cli);
+    command
+        .args(["onboard", "--express", "--output"])
+        .arg(&output_path)
+        .env("TERM", "xterm-256color")
+        .stdin(pty.slave.try_clone().unwrap())
+        .stdout(pty.slave.try_clone().unwrap())
+        .stderr(pty.slave.try_clone().unwrap());
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    drop(pty.slave);
+
+    let screen = Arc::new(Mutex::new((Vec::new(), Instant::now())));
+    let reader = {
+        let screen = Arc::clone(&screen);
+        let mut master = fs::File::from(pty.master.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let mut buffer = [0; 8192];
+            while let Ok(read @ 1..) = master.read(&mut buffer) {
+                let mut guard = screen.lock().unwrap();
+                guard.0.extend_from_slice(&buffer[..read]);
+                guard.1 = Instant::now();
+            }
+        })
+    };
+    let mut master = fs::File::from(pty.master);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let (mut answered_1, mut answered_2, mut last_review_enter) = (false, false, None::<Instant>);
+    let (mut steps_1, mut steps_2) = (0usize, 0usize);
+    let mut last_step_at = None::<Instant>;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        let (shown, quiet) = {
+            let guard = screen.lock().unwrap();
+            (visible(&guard.0), guard.1.elapsed())
+        };
+        // Wait for each frame to settle so discovery finishes before a key
+        // is sent.
+        if quiet < Duration::from_millis(300) {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        let active_choice = |marker: &str| -> Option<&str> {
+            let slice = &shown[shown.rfind(marker)?..];
+            slice.rsplit('\n').find(|line| line.contains('●'))
+        };
+        let wants_down = |line: &str, expected: Option<&str>, steps: usize| -> bool {
+            steps < 64
+                && expected
+                    .and_then(short_digest)
+                    .is_some_and(|digest| !line.contains(&digest))
+        };
+        // Match the fixed footer ("Enter  save") rather than the scrollable
+        // body so long review reasons cannot clip it off a 40-row terminal.
+        if shown.contains("Review your deployment")
+            && shown.contains("Enter  save")
+            && last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3))
+        {
+            last_review_enter = Some(Instant::now());
+            let _ = master.write_all(b"\r");
+        } else if !answered_2
+            && let Some(line) = active_choice("⟦ 2 ⟧")
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(250))
+        {
+            if wants_down(line, expected_runtime.as_deref(), steps_2) {
+                steps_2 += 1;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\x1b[B");
+            } else {
+                answered_2 = true;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\r");
+            }
+        } else if !answered_1
+            && let Some(line) = active_choice("⟦ 1 ⟧")
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(250))
+        {
+            if wants_down(line, expected_agent.as_deref(), steps_1) {
+                steps_1 += 1;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\x1b[B");
+            } else {
+                answered_1 = true;
+                last_step_at = Some(Instant::now());
+                let _ = master.write_all(b"\r");
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    drop(master);
+    let _ = reader.join();
+    let transcript = visible(&screen.lock().unwrap().0);
+    fs::write(work.join("onboard-express.txt"), &transcript).unwrap();
+    assert!(
+        status.is_some_and(|status| status.success()),
+        "nemoclaw onboard --express failed ({status:?}):\n{transcript}"
+    );
+    let yaml = fs::read_to_string(&output_path).expect("nemoclaw onboard --express wrote no file");
+    Document::parse(yaml.as_bytes()).expect("Express wrote an invalid document");
+    let value: Value = serde_saphyr::from_str(&yaml).unwrap();
+    assert_eq!(
+        value
+            .pointer("/spec/services/super/hardware/profile")
+            .and_then(Value::as_str),
+        Some(profile),
+        "Express selected the wrong hardware profile:\n{yaml}"
+    );
+    assert_eq!(
+        value
+            .pointer("/spec/gateway/target/docker/engine")
+            .and_then(Value::as_str),
+        Some("unix:///var/run/docker.sock"),
+        "Express did not target the local Docker socket:\n{yaml}"
+    );
+    assert!(
+        nemoclaw_build::ci::model_cache::supports(&value),
+        "Express document is not eligible for the host model cache:\n{yaml}"
+    );
+    for (pointer, expected) in [
+        ("/spec/sandboxes/assistant/image/ref", expected_agent),
+        ("/spec/services/super/image", expected_runtime),
+    ] {
+        let image = value
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            !image.is_empty() && !nemoclaw_sdk::config::is_placeholder_image(image),
+            "Express left {pointer} unbound: {image}"
+        );
+        if let Some(expected) = expected {
+            assert_eq!(
+                image, expected,
+                "Express did not select this run's candidate image for {pointer}"
+            );
+        }
+    }
+    if destination != output_path {
+        fs::copy(&output_path, destination).unwrap();
+    }
 }
 
 /// For a case that a row of `examples/scenarios.md` names, writes the QA
