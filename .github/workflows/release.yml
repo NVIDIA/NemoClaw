@@ -1305,7 +1305,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           RECOVERY: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          if [ "$RECOVERY" = true ]; then
+          if [ "${RECOVERY:-false}" = true ]; then
             TAG=v0.1.1
             CANDIDATE_REVISION=eb327ae232821f3ab7502021c2c8eab9d9657d75
             test "$(git rev-parse 'v0.1.1-rc.6^{commit}')" = "$CANDIDATE_REVISION"
@@ -1638,7 +1638,7 @@ jobs:
           TAG: ${{ needs.security-controller.outputs.tag }}
           RECOVERY: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          if [ "$RECOVERY" = true ]; then
+          if [ "${RECOVERY:-false}" = true ]; then
             test "$(date -u +%s)" -lt "$RECOVERY_EXPIRES"
           fi
           if ! [[ "$TAG" =~ ^v0\.1\.[0-9]+$ ]]; then
@@ -1725,7 +1725,7 @@ jobs:
             echo "::error::Refusing to publish security assessment assets: $reports"
             exit 1
           fi
-          if [ "$RECOVERY" = true ]; then
+          if [ "${RECOVERY:-false}" = true ]; then
             assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | sort_by(.name) | map([.name, .digest])')
             test "$(printf '%s\n' "$assets" | sha256sum | cut -d ' ' -f1)" = "$RECOVERY_ASSETS_SHA256"
             test "$(date -u +%s)" -lt "$RECOVERY_EXPIRES"
