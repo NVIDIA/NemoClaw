@@ -249,8 +249,8 @@
         "sha256": "dee5c574fab79b4b45aa24f7260613977d820e62013a7923647c066c10bdaec5"
       },
       "fabric.tar.gz": {
-        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/1b200fa125a43168538a234be079c8510d75ccfb",
-        "sha256": "bc16f2e71a93172951257b5fa5bf2f19aa3d7265321618fa653ab272ee210c9d"
+        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc",
+        "sha256": "e1665f01aebf35982c08b15d21ff4538e13d2f9b805f9a9aab22e26c08f81d8d"
       },
       "hermes.tar.gz": {
         "url": "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/b200f5bc60e31588ba2cb60e288029c4a54ba5fa",

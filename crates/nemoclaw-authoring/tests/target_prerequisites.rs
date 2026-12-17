@@ -24,6 +24,7 @@ fn express() -> JourneyDefinition {
         "adapter:nvidia.fabric.openclaw:/openclaw_command",
         "adapter:nvidia.fabric.openclaw:/port_range",
         "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+        "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
         "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
         "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
         "adapter:nvidia.fabric.openclaw:/agents",
