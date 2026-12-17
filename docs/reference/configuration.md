@@ -20,15 +20,15 @@ Empty or zero selects a default only where stated.
 
 - Document::parse rejects YAML aliases, anchors, merge keys, all explicit tags (including core tags such as !!binary), duplicate keys, multiple documents, and input larger than 1 MiB. It applies the compiled input schema before defaulting; Document::validate applies the normalized schema and semantic checks, including for directly constructed Rust values.
 - The parser checks the shape of every endpoint URL and the gateway endpoint's transport and address policy; OpenShell checks inference destinations when sandboxes connect. It also checks canonical private IPv4 /24 networks, local engine socket syntax, and publication address/port/network agreement.
-- A managed kubernetes or openshift target requires a namespace and an authentication profile, and a kubeconfig environment reference and context together; omitting both selects the service account of the pod that runs NemoClaw. Agent Sandbox, and the StorageClass that dataStorageClass names or else a default one, are platform prerequisites that are not checked. Each request in resources must not exceed its limit, compared in millicores or mebibytes. Without expose, the document names no endpoint: each command forwards a free local port to the gateway pod. With it, expose.endpoint names a lowercase DNS name or IPv4 address and an explicit port. expose.service has the chart's NodePort Service publish that port, which Kubernetes checks against the cluster's node-port range; expose.route, only on the openshift target, has the chart's pass-through Route publish the host, which must be a DNS name, at the port the cluster's router serves. Managed inference services are excluded. OpenShift uses the upstream Kubernetes driver and requires platform-owned OpenShift security prerequisites. Namespace identity, ownership, and credential files are checked during operations.
+- A managed kubernetes or openshift target requires a namespace and an authentication profile, and a kubeconfig environment reference and context together; omitting both selects the service account of the pod that runs NemoClaw. Agent Sandbox, and the StorageClass that dataStorageClass names or else a default one, are platform prerequisites that are not checked. Each request in resources must not exceed its limit, compared in millicores or mebibytes. Without expose, the document names no endpoint. With it, expose.endpoint names a lowercase DNS name or IPv4 address and an explicit port. expose.service has the chart's NodePort Service publish that port, which Kubernetes checks against the cluster's node-port range; expose.route, only on the openshift target, has the chart's pass-through Route publish the host, which must be a DNS name, at the port the cluster's router serves. Managed inference services are excluded. OpenShift uses the upstream Kubernetes driver and requires platform-owned OpenShift security prerequisites. Namespace identity, ownership, and credential files are checked during operations.
 - Explicit sandbox policies are also checked by the pinned OpenShell policy parser and validator, including protocol-specific rule semantics, process identities, filesystem paths, and destination address restrictions.
 - Explicit filesystem grants must permit reads of the paths the selected image's runtime requires, such as Fabric's /opt/fabric; parent and read-write grants count. Planning checks them against the image's metadata; it does not resolve symlinks or establish runtime permissions.
 - The schema requires an explicit default for multiple model choices. Rust checks unique route names, that the default names a route, and that native model and tool fields have valid structural shapes. Fabric validates adapter-specific combinations.
-- The parser resolves integrationRefs only from enclosing deployment or sandbox definitions, rejects name shadowing and missing agent references, and permits at most one attached web search definition per sandbox. Native search must be authored separately through public Fabric configuration and validated by Fabric. Agent-inline definitions attach directly; unused enclosing definitions grant no access.
+- The parser resolves integrationRefs only from enclosing deployment or sandbox definitions, and rejects name shadowing and missing agent references. Native search must be authored separately through public Fabric configuration and validated by Fabric. Agent-inline definitions attach directly; unused enclosing definitions grant no access.
 - The schema requires exactly one sandbox harness or harnessRef and rejects agent-level harness selection. Rust resolves visible harnesses without shadowing. Each sandbox requires one agent and hosts one Fabric runtime using the sandbox-selected implementation. Shared definitions reuse configuration across sandboxes.
 - Native reasoning-effort identifiers are preserved for Fabric validation. Managed inference services may constrain routes to their declared served model.
 - Rust resolves inferenceRef from enclosing inferences, preserves declaration scope for nested provider references, and rejects missing names and shadowing. The schema rejects inline/reference ambiguity.
-- The parser resolves providerRef from enclosing inferenceProviders, rejects shadowing, conflicting selected names, more than 32 providers attached to one sandbox (its inference providers, web search, and api integrations, OpenShell's limit per sandbox), incompatible managed-service combinations, and compares route models and authentication with the selected provider. Provider transport and reference consistency are checked after reference resolution for both inline and shared definitions. Unselected definitions create no resources. Snapshot identity must match the service model.
+- The parser resolves providerRef from enclosing inferenceProviders, rejects shadowing, conflicting selected names, more than 32 providers attached to one sandbox (its inference providers and api integrations, OpenShell's limit per sandbox), incompatible managed-service combinations, and compares route models and authentication with the selected provider. Provider transport and reference consistency are checked after reference resolution for both inline and shared definitions. Unselected definitions create no resources. Snapshot identity must match the service model.
 - The parser checks memory threshold ordering and GPU/KV budget relationships; that a recipe's GPU belongs to a hardware profile's GPU family; recipe path safety, byte-length limits, environment-map conflicts, snapshot file uniqueness, directory conflicts, and total-size overflow.
 - Schema validation does not observe hardware, image labels, model weights, credentials, ownership, connectivity, or inference readiness. Those checks run during the relevant SDK operation.
 
@@ -687,7 +687,7 @@ Paths:
 
 ### ManagedKubernetes
 
-An existing cluster for a managed gateway, reached with an explicit kubeconfig and context or, with both omitted, the service account of the pod that runs NemoClaw. The SDK does not create a cluster or select an ambient context. Agent Sandbox, and a default StorageClass unless dataStorageClass names another, are platform prerequisites that the SDK does not check. Without expose, NemoClaw reaches the gateway through a port forward on a free local port for each command, so the document names no port.
+An existing cluster for a managed gateway. With an explicit kubeconfig and context, NemoClaw forwards a free local port to the gateway pod. With both omitted, NemoClaw uses the pod's service account and connects directly to the gateway Service on port 8080. The SDK does not create a cluster or select an ambient context. Agent Sandbox, and a default StorageClass unless dataStorageClass names another, are platform prerequisites that the SDK does not check.
 
 Guide: [Configuration and credentials](../build-deploy/usage.md#configuration-and-credentials).
 
@@ -701,7 +701,7 @@ Paths:
 | `context` | string | No | — | Exact kubeconfig context used for every cluster operation. Requires kubeconfig. Constraints: pattern `^[^\x00-\x20\x7f]+$`; minimum characters 1; maximum characters 253. |
 | `dataStorageClass` | string | No | — | StorageClass of the gateway's data volume, which holds its SQLite database; omit to use the cluster's default StorageClass. Use a block-backed class: SQLite runs in write-ahead-log mode, which NFS and other network filesystems do not support. The SDK does not check that the class exists: with a missing class, the volume's claim stays pending and apply fails when Helm's wait times out. Fixed after the first plan, because the claim keeps the class it was created with. Constraints: pattern `^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*$`; minimum characters 1; maximum characters 253. |
 | `environment` | array of string | No | — | Caller environment variables that the kubeconfig's exec credential plugin needs, such as `AWS_PROFILE` for an EKS cluster. Requires kubeconfig. Cluster operations receive only platform variables and these; they are resolved like credential references and never written to configuration or state. Constraints: maximum items 32; items: pattern `^[A-Z_][A-Z0-9_]{0,127}$`. |
-| `expose` | [KubernetesExpose](#kubernetesexpose) | No | — | How clients outside the cluster reach the gateway: the endpoint they dial, and the Service or Route that publishes it. The gateway certificate names the endpoint's host. NemoClaw's own commands still forward a free local port to the gateway pod. The endpoint, whether a Service or a Route publishes the gateway, and the Service's type are fixed after the first plan. |
+| `expose` | [KubernetesExpose](#kubernetesexpose) | No | — | How clients outside the cluster reach the gateway: the endpoint they dial, and the Service or Route that publishes it. The gateway certificate names the endpoint's host. Publishing the gateway does not change how NemoClaw connects to it. The endpoint, whether a Service or a Route publishes the gateway, and the Service's type are fixed after the first plan. |
 | `kubeconfig` | [FileRef](#fileref) | No | — | Environment reference whose value is the local kubeconfig file path. Requires context; omit both to use the pod's service account. The file and its credentials remain outside configuration and exported state. Process, loader, trust, proxy, cluster, Python, Helm, OpenTofu, and SDK control variable names are reserved. |
 | `namespace` | string | Yes | — | Namespace for this deployment's gateway and generated development authentication resources. An existing namespace is bound by UID and never changed; a missing one is created. A namespace another NemoClaw deployment created is refused. Constraints: pattern `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`; minimum characters 1; maximum characters 63. |
 | `resources` | [GatewayResources](#gatewayresources) | No | — | CPU and memory for the gateway container, which the chart's resources take as written. Omitted, the gateway requests 250m CPU and 256Mi and is limited to 1 CPU and 2Gi, which fit 256 sandboxes. Set, it replaces all four, and a quantity it leaves out takes Kubernetes' default: a namespace LimitRange's, or for a request, its limit. A change restarts the gateway, and its sandboxes keep running. |
@@ -722,7 +722,7 @@ Paths:
 | `context` | string | No | — | Exact kubeconfig context used for every cluster operation. Requires kubeconfig. Constraints: pattern `^[^\x00-\x20\x7f]+$`; minimum characters 1; maximum characters 253. |
 | `dataStorageClass` | string | No | — | StorageClass of the gateway's data volume, which holds its SQLite database; omit to use the cluster's default StorageClass. Use a block-backed class: SQLite runs in write-ahead-log mode, which NFS and other network filesystems do not support. The SDK does not check that the class exists: with a missing class, the volume's claim stays pending and apply fails when Helm's wait times out. Fixed after the first plan, because the claim keeps the class it was created with. Constraints: pattern `^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*$`; minimum characters 1; maximum characters 253. |
 | `environment` | array of string | No | — | Caller environment variables that the kubeconfig's exec credential plugin needs, such as `AWS_PROFILE` for an EKS cluster. Requires kubeconfig. Cluster operations receive only platform variables and these; they are resolved like credential references and never written to configuration or state. Constraints: maximum items 32; items: pattern `^[A-Z_][A-Z0-9_]{0,127}$`. |
-| `expose` | [OpenShiftExpose](#openshiftexpose) | No | — | How clients outside the cluster reach the gateway: the endpoint they dial, and the Service or Route that publishes it. The gateway certificate names the endpoint's host. NemoClaw's own commands still forward a free local port to the gateway pod. The endpoint, whether a Service or a Route publishes the gateway, and the Service's type are fixed after the first plan. |
+| `expose` | [OpenShiftExpose](#openshiftexpose) | No | — | How clients outside the cluster reach the gateway: the endpoint they dial, and the Service or Route that publishes it. The gateway certificate names the endpoint's host. Publishing the gateway does not change how NemoClaw connects to it. The endpoint, whether a Service or a Route publishes the gateway, and the Service's type are fixed after the first plan. |
 | `kubeconfig` | [FileRef](#fileref) | No | — | Environment reference whose value is the local kubeconfig file path. Requires context; omit both to use the pod's service account. The file and its credentials remain outside configuration and exported state. Process, loader, trust, proxy, cluster, Python, Helm, OpenTofu, and SDK control variable names are reserved. |
 | `namespace` | string | Yes | — | Namespace for this deployment's gateway and generated development authentication resources. An existing namespace is bound by UID and never changed; a missing one is created. A namespace another NemoClaw deployment created is refused. Constraints: pattern `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`; minimum characters 1; maximum characters 63. |
 | `resources` | [GatewayResources](#gatewayresources) | No | — | CPU and memory for the gateway container, which the chart's resources take as written. Omitted, the gateway requests 250m CPU and 256Mi and is limited to 1 CPU and 2Gi, which fit 256 sandboxes. Set, it replaces all four, and a quantity it leaves out takes Kubernetes' default: a namespace LimitRange's, or for a request, its limit. A change restarts the gateway, and its sandboxes keep running. |
@@ -1578,19 +1578,7 @@ Accepted input: object.
 
 #### Alternative 1
 
-Web search with gateway-held credentials and explicit agent grants.
-
-
-| Field | Input type | Required | Default | Description and constraints |
-|---|---|---|---|---|
-| `credential` | [SecretRef](#secretref) | Yes | — | Host environment reference. OpenShell supplies the search provider's placeholder to the sandbox. |
-| `kind` | string | Yes | — | Integration implementation selected by this definition. Constraints: `"webSearch"`. |
-| `provider` | [SearchProvider](#searchprovider) | Yes | — | Supported search service. |
-| `sandboxEnv` | string | No | — | Variable name the sandbox sees for the key, such as BRAVE_SEARCH_API_KEY for Hermes's Brave plugin. Defaults to the provider's own, BRAVE_API_KEY or TAVILY_API_KEY. Constraints: pattern `^[A-Z_][A-Z0-9_]{0,127}$`. |
-
-#### Alternative 2
-
-A key-authenticated HTTP API, such as an MCP service, with a gateway-held key.
+A key-authenticated HTTP API, such as a web search API or an MCP service, with a gateway-held key.
 
 
 | Field | Input type | Required | Default | Description and constraints |
@@ -1601,6 +1589,7 @@ A key-authenticated HTTP API, such as an MCP service, with a gateway-held key.
 | `headerName` | string | No | — | The header that carries the key. Defaults to Authorization for bearer; required for header. |
 | `kind` | string | Yes | — | Integration implementation selected by this definition. Constraints: `"api"`. |
 | `pathTemplate` | string | No | — | The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree. |
+| `rules` | array of [PolicyAllowRule](#policyallowrule) | No | — | The only requests the key is sent with, as OpenShell allow rules that name a method and a path glob, such as GET /res/v1/web/search. OpenShell validates the rules, and they take exactly one HTTPS endpoint that names only a host. Without rules, the key reaches each endpoint's whole path subtree. Constraints: minimum items 1. |
 | `sandboxEnv` | string | No | — | Variable name the sandbox sees for the key, such as NVIDIA_API_KEY for tools that read it. Defaults to `NEMOCLAW_API_<registration>_KEY`. Constraints: pattern `^[A-Z_][A-Z0-9_]{0,127}$`. |
 
 ### Network
@@ -1652,7 +1641,10 @@ Guide: [Sandbox policy](../security/sandbox-network.md).
 Paths:
 
 - `spec.grants.{key}.endpoints[].rules[]`
+- `spec.integrations.{key}.rules[]`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[]`
+- `spec.sandboxes.{key}.agent.integrations.{key}.rules[]`
+- `spec.sandboxes.{key}.integrations.{key}.rules[]`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].rules[]`
 - `spec.sandboxes.{key}.network.policy.explicit.network_policies.{key}.endpoints[].rules[]`
 
@@ -1672,10 +1664,16 @@ Paths:
 - `spec.grants.{key}.endpoints[].deny_rules[].tool`
 - `spec.grants.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.grants.{key}.endpoints[].rules[].allow.tool`
+- `spec.integrations.{key}.rules[].allow.params.{key}`
+- `spec.integrations.{key}.rules[].allow.tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.tool`
+- `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.tool`
+- `spec.sandboxes.{key}.integrations.{key}.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.integrations.{key}.rules[].allow.tool`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[].params.{key}`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[].tool`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].rules[].allow.params.{key}`
@@ -1797,8 +1795,11 @@ Paths:
 
 - `spec.grants.{key}.endpoints[].deny_rules[]`
 - `spec.grants.{key}.endpoints[].rules[].allow`
+- `spec.integrations.{key}.rules[].allow`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[]`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow`
+- `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow`
+- `spec.sandboxes.{key}.integrations.{key}.rules[].allow`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[]`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].rules[].allow`
 - `spec.sandboxes.{key}.network.policy.explicit.network_policies.{key}.endpoints[].deny_rules[]`
@@ -1912,10 +1913,16 @@ Paths:
 - `spec.grants.{key}.endpoints[].deny_rules[].tool`
 - `spec.grants.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.grants.{key}.endpoints[].rules[].allow.tool`
+- `spec.integrations.{key}.rules[].allow.params.{key}`
+- `spec.integrations.{key}.rules[].allow.tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.tool`
+- `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.tool`
+- `spec.sandboxes.{key}.integrations.{key}.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.integrations.{key}.rules[].allow.tool`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[].params.{key}`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[].tool`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].rules[].allow.params.{key}`
@@ -1945,22 +1952,6 @@ Paths:
 | `overrides` | [Overrides](#overrides) | Yes | — | Model selection, shared limits, and optional native settings. |
 | `provider` | [InlineInferenceProvider](#inlineinferenceprovider) | No | — | Inline inference definition owned by this route. Excludes providerRef and must not shadow an enclosing definition. |
 | `providerRef` | string | No | — | Name of an enclosing inference provider. Exactly one of providerRef or provider is required. Constraints: pattern `^[a-z][a-z0-9-]{0,39}$`. |
-
-### SearchProvider
-
-Search provider supported by the managed profile.
-
-Guide: [Agent runtimes](../agents-inference/agents.md).
-
-Paths:
-
-- `spec.integrations.{key}.provider`
-- `spec.sandboxes.{key}.agent.integrations.{key}.provider`
-- `spec.sandboxes.{key}.integrations.{key}.provider`
-
-Accepted input: string.
-
-Constraints: `"brave"` or `"tavily"`.
 
 ## Runtime Settings
 

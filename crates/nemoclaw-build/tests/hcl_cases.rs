@@ -194,3 +194,51 @@ fn station_harnesses_are_independently_selectable_only_on_station() {
     }
     assert!(on(root.path(), Runner::DgxStation, Some(&["unknown".into()])).is_err());
 }
+
+#[test]
+fn rtx_harnesses_share_the_lifecycle_scenario_and_never_run_on_other_hardware() {
+    let root = page(&[
+        ("✅", "RTXSPARKWSL2-OPENCLAW", document("docker", VLLM)),
+        ("✅", "RTXSPARKWSL2-HERMES", document("docker", VLLM)),
+    ]);
+    let placements = nemoclaw_build::hcl_cases::placements(root.path()).unwrap();
+    for id in ["rtxsparkwsl2-openclaw", "rtxsparkwsl2-hermes"] {
+        assert_eq!(
+            placements.get(id).map(|needs| needs.runner.name()),
+            Some("rtx-spark")
+        );
+        assert_eq!(
+            nemoclaw_build::hcl_cases::files(root.path(), id).unwrap()[1],
+            "crates/nemoclaw-e2e/tests/e2e/hcl/scenarios/lifecycle-model.tftest.hcl"
+        );
+        for other in [Runner::DgxStation, Runner::DgxSpark, Runner::Gpu] {
+            assert!(on(root.path(), other, Some(&[id.into()])).is_err());
+        }
+    }
+}
+
+#[test]
+fn rtx_openclaw_and_hermes_are_independently_selectable_with_their_catalog_examples() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for ids in [
+        vec!["rtxsparkwsl2-openclaw".to_owned()],
+        vec!["rtxsparkwsl2-hermes".to_owned()],
+        vec![
+            "rtxsparkwsl2-hermes".to_owned(),
+            "rtxsparkwsl2-openclaw".to_owned(),
+        ],
+    ] {
+        assert_eq!(on(&root, Runner::RtxSpark, Some(&ids)).unwrap(), ids);
+        for id in &ids {
+            let harness = id.strip_prefix("rtxsparkwsl2-").unwrap();
+            assert_eq!(
+                nemoclaw_build::hcl_cases::files(&root, id).unwrap()[0],
+                format!(
+                    "examples/platforms/docker/vllm/rtx-spark-wsl2/{harness}-windows-wsl2-rtx-spark.yaml"
+                )
+            );
+        }
+    }
+    assert!(on(&root, Runner::RtxSpark, Some(&["spark-openclaw".into()])).is_err());
+    assert!(on(&root, Runner::RtxSpark, Some(&["unknown".into()])).is_err());
+}

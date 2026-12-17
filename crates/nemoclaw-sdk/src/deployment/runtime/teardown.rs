@@ -49,6 +49,7 @@ impl Deployment {
         let mut result = OperationResult::planned(Vec::new());
         result.describe_sources(&record.document)?;
         result.retained.extend(compiled.retained.iter().cloned());
+        result.describe_retained_objects(&record.document, &record.generations)?;
         if record.destroyed() {
             if !preview {
                 result.outcome = Outcome::Destroyed;

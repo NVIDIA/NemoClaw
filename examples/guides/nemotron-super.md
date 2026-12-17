@@ -5,22 +5,23 @@
 
 The six Nemotron Super local-inference templates cover Hermes, OpenClaw, and LangChain Deep Agents on Linux ARM64 DGX Station and DGX Spark.
 Each declares one agent, a local managed Docker gateway, and one managed vLLM service.
-On DGX Spark, the Hermes and Deep Agents templates are verified; the other combinations are untested.
+The Hermes and OpenClaw templates are [live cases](../scenarios.md) on both platforms: CI applies each one on a DGX Spark or DGX Station runner and checks an agent reply.
+The Deep Agents template has a recorded DGX Spark run; Deep Agents on DGX Station is untested.
 The three Windows WSL2 RTX Spark templates use Qwen3.6 35B-A3B NVFP4 instead; see the [Windows WSL2 RTX Spark guide](../platforms/docker/vllm/rtx-spark-wsl2/README.md).
 The [AMD64 Kubernetes profile](#amd64-kubernetes-with-nvidia-cloud-inference) uses NVIDIA cloud inference.
 
-| Template | DGX Spark result |
-|---|---|
-| Hermes | Applies and answers, including tool calls |
-| Deep Agents | Applies and answers, including file tool calls |
-| OpenClaw | Not yet run with this template |
+| Template | DGX Spark | DGX Station |
+|---|---|---|
+| Hermes | Live case; a recorded run also answered with tool calls | Live case |
+| OpenClaw | Live case | Live case |
+| Deep Agents | Recorded run answered, including file tool calls | Untested |
 
 The first apply downloads the 74.8 GiB model; on the verified DGX Spark the download took about 55 minutes and loading about 15.
 After the model loaded, a short question took about 5 seconds, a five-point itinerary about 15–18 seconds, and a task with a tool call 17–29 seconds.
 Those measurements used a 1,024-token output limit.
 The templates allow 8,192 output tokens for longer replies: within the 300-second execution timeout, one sequence of this model on a GB10 produces about 8,000 tokens, so a larger limit would reach the timeout first.
 Switching a deployment from one harness to another replaces only the sandbox, while the model service keeps running.
-DGX Station remains untested in this guide.
+This guide records no download or response times for DGX Station.
 
 | Harness | Linux ARM64 DGX Station | Linux ARM64 DGX Spark |
 |---|---|---|

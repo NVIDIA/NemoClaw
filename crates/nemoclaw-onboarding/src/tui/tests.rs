@@ -692,13 +692,20 @@ fn the_configuration_file_opens_under_the_summary_as_the_saved_yaml() {
 }
 
 #[test]
-fn a_template_with_search_and_grants_summarizes_both() {
+fn a_template_with_an_api_and_grants_summarizes_both() {
     let mut values: Value = serde_saphyr::from_slice(include_bytes!(
         "../../../../examples/onboarding/openclaw.yaml"
     ))
     .unwrap();
     values["spec"]["integrations"] = serde_json::json!({
-        "search": {"kind": "webSearch", "provider": "brave", "credential": {"env": "BRAVE_API_KEY"}}
+        "search": {
+            "kind": "api",
+            "endpoints": ["https://api.search.brave.com"],
+            "credential": {"env": "BRAVE_API_KEY"},
+            "authStyle": "header",
+            "headerName": "X-Subscription-Token",
+            "rules": [{"allow": {"method": "GET", "path": "/res/v1/web/search"}}]
+        }
     });
     let sandbox = &mut values["spec"]["sandboxes"]["assistant"];
     sandbox["harness"]["kind"] = serde_json::json!("nvidia.fabric.hermes");
@@ -712,10 +719,10 @@ fn a_template_with_search_and_grants_summarizes_both() {
     std::fs::write(&path, serde_json::to_vec(&values).unwrap()).unwrap();
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
-    assert!(text.contains("Search Brave · BRAVE_API_KEY"), "{text}");
+    assert!(text.contains("Credential BRAVE_API_KEY"), "{text}");
     assert!(
         text.contains(
-            "Network Isolated: only the model and search endpoints, and the documentation grant"
+            "Network Isolated: only the model and API endpoints, and the documentation grant"
         ),
         "{text}"
     );
@@ -2756,6 +2763,49 @@ async fn the_enter_that_reveals_an_absent_image_shows_it_before_saving() {
     assert!(flat(&screen(&wizard, 160, 40)).contains("not present"));
     assert!(enter(&mut wizard).await);
     assert!(wizard.accepted, "the review now shows what saving reads");
+}
+
+#[tokio::test]
+async fn a_buffered_cancel_exits_review_without_accepting_the_configuration() {
+    use crossterm::event::Event;
+    use std::collections::VecDeque;
+
+    for (key, interrupted) in [
+        (KeyEvent::from(KeyCode::Esc), false),
+        (
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            true,
+        ),
+    ] {
+        let mut wizard = reviewing_wizard(unverified_engine());
+        let cancel = CancellationToken::new();
+        let mut queued = VecDeque::new();
+        assert!(
+            accept_review(&mut wizard, without_images, &cancel, &mut queued, || {
+                Ok(None)
+            })
+            .await
+            .unwrap()
+        );
+        assert!(
+            !wizard.accepted,
+            "the updated verdict requires another Enter"
+        );
+
+        // The final read can finish before the next poll sees the cancellation
+        // behind a terminal event already waiting to be read.
+        let mut pending = VecDeque::from([Event::Resize(80, 30), Event::Key(key)]);
+        let result = accept_review(&mut wizard, without_images, &cancel, &mut queued, || {
+            Ok(pending.pop_front())
+        })
+        .await;
+        if interrupted {
+            assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        } else {
+            assert!(matches!(result, Ok(false)), "{result:?}");
+        }
+        assert!(!wizard.accepted, "cancellation must stop the save");
+    }
 }
 
 #[test]

@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       target:
-        description: RTX PRO 6000 by default, or a qualified DGX Station or Spark.
+        description: RTX PRO 6000 by default, DGX Station, DGX Spark, or RTX Spark under WSL2.
         type: string
         default: rtx-pro-6000
       hosted:
@@ -116,11 +116,14 @@ jobs:
           persistent=false
           case "$TARGET" in
             rtx-pro-6000) runner=linux-amd64-gpu-rtxpro6000-latest-1 platform=linux_amd64 ;;
-            dgx-station | dgx-spark)
+            dgx-station | dgx-spark | rtx-spark)
               [[ $GITHUB_EVENT_NAME == workflow_dispatch || ($GITHUB_EVENT_NAME == push && $GITHUB_ACTOR == 'copy-pr-bot[bot]' && $GITHUB_REF_NAME == pull-request/*) ]] || exit 1
               platform=linux_arm64 persistent=true
-              if [[ $TARGET == dgx-spark ]]; then runner=colossus-gb10
-              else runner=colossus-gb300; fi ;;
+              case "$TARGET" in
+                dgx-station) runner=colossus-gb300 ;;
+                dgx-spark) runner=colossus-gb10 ;;
+                rtx-spark) runner=colossus-rtx-spark ;;
+              esac ;;
             *) echo "Unknown target: $TARGET" >&2; exit 1 ;;
           esac
           printf 'runner=%s\nplatform=%s\npersistent=%s\n' "$runner" "$platform" "$persistent" >> "$GITHUB_OUTPUT"
@@ -152,7 +155,7 @@ jobs:
           # is its example.
           documents=$("$tool" changes cases --all | jq -c .documents)
           # Station and Spark cases run on their own runners.
-          if [[ $TARGET == dgx-station || $TARGET == dgx-spark ]]; then
+          if [[ $TARGET == dgx-station || $TARGET == dgx-spark || $TARGET == rtx-spark ]]; then
             CASES=$(jq -c --arg target "$TARGET" '.runners.gpu = (.runners[$target] // []) | .runners.hosted = []' <<< "$CASES")
           fi
           if [[ -n $JOBS ]]; then
@@ -251,12 +254,20 @@ jobs:
           case "$TARGET" in
             dgx-station) gpu=GB300 ;;
             dgx-spark) gpu=GB10 ;;
+            rtx-spark)
+              # WSL reports GPU names differently; the model's hardware profile
+              # checks the CUDA device during apply, then inference exercises it.
+              [[ $(uname -r) == *[Mm]icrosoft*WSL2* ]]
+              test -c /dev/dxg
+              gpu='' ;;
             *) exit 1 ;;
           esac
           test "$(uname -m)" = aarch64
           . /etc/os-release
           test "$ID:$VERSION_ID" = ubuntu:24.04
-          nvidia-smi --query-gpu=name --format=csv,noheader | grep -q "$gpu"
+          if [[ -n $gpu ]]; then
+            nvidia-smi --query-gpu=name --format=csv,noheader | grep -q "$gpu"
+          fi
           docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1
       # Since v0.37.0, Buildx starts a runtime image's base pull only after the
       # supervisor target finishes (https://github.com/docker/buildx/issues/4216).
@@ -323,7 +334,7 @@ jobs:
             done
             docker logout ghcr.io
           else
-            zstd -d -c -q ".build/ci/live-images$SUFFIX.tar.zst" | docker load
+            docker load --input ".build/ci/live-images$SUFFIX.tar.zst"
             for name in "${agent_names[@]}"; do docker tag "nc-live-images:$name" "nc-fabric:$name"; done
           fi
           # A case builds the model runtime images its services run, from the
@@ -439,7 +450,7 @@ jobs:
         if: >-
           always() && steps.destroy.outcome == 'success' &&
           steps.model_cache_cleanup.outcome == 'success' &&
-          (inputs.target == 'dgx-spark' || inputs.target == 'dgx-station')
+          needs.cases.outputs.persistent == 'true'
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -d $NEMOCLAW_HCL_RUN/deployment ]] || exit 0
           executable="$GITHUB_WORKSPACE/.build/e2e"

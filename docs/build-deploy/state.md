@@ -289,6 +289,9 @@ Their names start with the deployment's workspace, `WS` below: `nc-` followed by
 | `proxy credentials/NAME` | Volume `WS-ollama-proxy-NAME-auth` |
 
 On Podman, the same objects exist with the same names and label, in the Podman engine the deployment selects.
+`plan --destroy` and `destroy` show the expected object names and configured subnet under `gateway storage`.
+These values come from saved configuration and can still appear after manual cleanup.
+Use the [Docker inventory commands](usage.md#removing-retained-resources) to check which objects remain. The network reserves its subnet only while it exists.
 
 ### Finding Retained Kubernetes Objects
 
@@ -315,3 +318,4 @@ To [evaluate NemoClaw Agent Configs alongside NemoClaw v0](../get-started/migrat
 The platform owns transfer of mounted native data.
 A copied volume doesn't move deployment ownership or establish compatibility with another harness version.
 Moving deployment state to another host is unqualified, and native conversation continuity depends on Fabric and the selected harness.
+To manage the deployment from your own OpenTofu project instead of the CLI, [write it out as a project](../reference/cli.md#handing-a-deployment-over-to-hcl), and stop using the old state directory.

@@ -62,8 +62,8 @@ pub struct ResourceSchema {
 }
 
 /// Managed Kubernetes resource fields: the cluster target and identity, the
-/// environment list as JSON, and the observed reconciliation. Each command
-/// forwards a free local port to the gateway, so none names an endpoint.
+/// environment list as JSON, and the observed reconciliation. The provider
+/// derives the gateway endpoint when it connects.
 const KUBERNETES_FIELDS: [&str; 11] = [
     "name",
     "owner",
