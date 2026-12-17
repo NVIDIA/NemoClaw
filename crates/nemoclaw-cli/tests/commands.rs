@@ -720,3 +720,140 @@ fn onboarding_requires_a_terminal_without_loading_a_bundle_or_creating_state() {
     assert!(!destination.exists());
     assert_eq!(fs::read(template).unwrap(), original);
 }
+
+#[test]
+fn collect_setup_failure_after_exit_without_creating_deployment_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        crate::nemoclaw()
+            .current_dir(dir.path())
+            .env("XDG_STATE_HOME", dir.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        dir.path().join("bad.yaml"),
+        "apiKey: secret-sentinel\n[invalid",
+    )
+    .unwrap();
+    let failed = run(&["apply", "bad.yaml", "--non-interactive"]);
+    assert_eq!(failed.status.code(), Some(1));
+    let collected = run(&["diagnostics", "--output", "setup.tar"]);
+    assert!(collected.status.success(), "{:?}", collected);
+    let archive = fs::read(dir.path().join("setup.tar")).unwrap();
+    let text = String::from_utf8_lossy(&archive);
+    for expected in ["setup.json", "apply", "failed", "configuration", "line"] {
+        assert!(text.contains(expected), "{expected}");
+    }
+    assert!(!text.contains("secret-sentinel"));
+    assert!(!dir.path().join(".nemoclaw").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(dir.path().join("setup.tar"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    assert!(
+        !run(&["diagnostics", "--output", "setup.tar"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(dir.path().join("setup.tar")).unwrap(), archive);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    let missing = run(&["diagnostics", "--state-dir", "other", "-o", "other.tar"]);
+    assert!(!missing.status.success());
+    assert!(!dir.path().join("other.tar").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn plan_archive_keeps_provider_evidence_and_excludes_private_messages() {
+    use std::io::Read;
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("bundle");
+    crate::bundle::write_bundle(
+        &bundle,
+        Some(
+            r#"#!/bin/sh
+if [ "$1" = plan ]; then
+  echo '{"type":"version","ui":"1.0"}'
+  i=0
+  while [ "$i" -lt 48 ]; do
+    echo '{"type":"refresh_complete","hook":{"resource":{"resource_type":"openshell_sandbox","addr":"openshell_sandbox.assistant"}}}'
+    i=$((i+1))
+  done
+  printf '{"type":"diagnostic","diagnostic":{"summary":"Provider rejected configuration","detail":"token=secret-sentinel; Fabric%s message is in %s/fabric-assistant.start.json; resources retained"}}\n' "'s" "$NEMOCLAW_INTERNAL_DIAGNOSTICS"
+  echo '{"type":"diagnostic","diagnostic":{"summary":"Gateway rejected policy","detail":"policy mismatch"}}'
+  exit 1
+fi
+exit 0
+"#,
+        ),
+    );
+    let state = dir.path().join("state");
+    let reports = state.join("diagnostics");
+    fs::create_dir_all(&reports).unwrap();
+    let report = reports.join("fabric-assistant.start.json");
+    fs::write(&report,r#"{"operation":"start","stage":"transport","code":"start_failed","effects":"unknown","message":"private-sentinel"}"#).unwrap();
+    fs::write(
+        dir.path().join("input.yaml"),
+        include_bytes!("../../nemoclaw-sdk/tests/fixtures/config/local.yaml"),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        crate::nemoclaw()
+            .current_dir(dir.path())
+            .env("XDG_STATE_HOME", dir.path())
+            .args(["--bundle", "bundle", "--state-dir", "state"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for available in [true, false] {
+        if !available {
+            fs::remove_file(&report).unwrap();
+        }
+        let failed = run(&["plan", "input.yaml", "--non-interactive"]);
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("Provider rejected configuration"),
+            "{failed:?}"
+        );
+        let output = if available {
+            "present.tar"
+        } else {
+            "missing.tar"
+        };
+        let saved = run(&["diagnostics", "-o", output]);
+        assert!(saved.status.success(), "{saved:?}");
+        let mut archive = tar::Archive::new(fs::File::open(dir.path().join(output)).unwrap());
+        let mut entries = archive.entries().unwrap();
+        let mut body = String::new();
+        entries
+            .next()
+            .unwrap()
+            .unwrap()
+            .read_to_string(&mut body)
+            .unwrap();
+        assert!(entries.next().is_none());
+        assert!(body.contains("Provider rejected configuration"), "{body}");
+        assert!(body.contains("Gateway rejected policy"), "{body}");
+        assert!(body.contains("resources retained"), "{body}");
+        assert!(!body.contains("fabric-assistant.start.json"), "{body}");
+        assert!(!body.contains("sentinel"), "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["recentSteps"].as_array().unwrap().len(), 32);
+        assert!(body.len() <= 64 * 1024);
+        if available {
+            assert_eq!(json["fabric"]["code"], "start_failed", "{body}");
+        } else {
+            assert_eq!(json["fabric"], "unavailable", "{body}");
+        }
+    }
+}

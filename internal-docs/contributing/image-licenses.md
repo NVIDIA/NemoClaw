@@ -40,7 +40,9 @@ Retaining a source archive or notice does not establish complete coverage.
 
 ## Reviewing a Release
 
-1. Download every platform's SPDX asset and `sboms.json` from the release draft, as [SBOM assets](releases.md#sbom-assets) describes.
+Before [publishing](releases.md#publishing), review the candidate whose images the final release will reuse. Repeat the review for any changed digest.
+
+1. Download every platform's SPDX asset and `sboms.json` from the private candidate draft, as [SBOM assets](releases.md#sbom-assets) describes.
 2. Classify each package by its declared license expression: take the most permissive choice of an `OR`, and the most restrictive term of an `AND`.
 3. Resolve entries the SBOM marks `NOASSERTION` from their registry's metadata, such as [deps.dev](https://deps.dev) for Cargo, Go, npm, and PyPI packages, or from the upstream repository's license.
 4. Inspect the image for components the SBOM can't see, such as executables bundled inside a package or libraries copied without package metadata.

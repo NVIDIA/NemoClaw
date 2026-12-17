@@ -25,7 +25,9 @@ pub mod schema;
 mod source;
 mod version;
 pub use source::{SOURCE_ROOTS, hex, source_inputs, source_version};
-pub use version::{BUNDLE_VERSION_FILE, Run, build_kind, bundle_version, stamped_version};
+pub use version::{
+    BUNDLE_VERSION_FILE, Run, build_kind, bundle_version, candidate_version, stamped_version,
+};
 #[cfg(feature = "sdk")]
 pub const BUILDER_SOURCE_VERSION: &str = env!("NEMOCLAW_BUILD_SOURCE_VERSION");
 pub fn extract_tofu(bytes: &[u8], windows: bool) -> Result<Vec<u8>, String> {
