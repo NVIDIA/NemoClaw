@@ -66,6 +66,14 @@ export function formatConfigExportFailure(failure: ConfigExportFailure): string 
       ),
     ].join("\n");
   }
+  if (failure.kind === "release-image") {
+    const reasons = {
+      "asset-unavailable": "Could not read version-pins.json.",
+      "no-suitable-pin": "version-pins.json has no suitable published image pin for this adapter.",
+      "unsupported-release": "This exporter does not support the requested release.",
+    };
+    return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)} and adapter ${failure.adapter}. ${reasons[failure.category]}`;
+  }
   const diagnostic =
     failure.target === "stdout"
       ? "The export could not be written to stdout."
