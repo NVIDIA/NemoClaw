@@ -213,11 +213,10 @@ Define an integration in `spec.integrations` or a sandbox's `integrations` map a
 An agent can also declare its own inline `integrations` map.
 The [shared authoring rules](../build-deploy/configuration-references.md#the-authoring-rule) define scope, references, and collisions.
 
-The managed `kind: webSearch` integration supports Brave and Tavily credential routing.
-One sandbox can attach one search definition.
+An integration is a [key-authenticated API](#key-authenticated-apis), `kind: api`, such as Brave's or Tavily's [search API](#web-search).
 Unused enclosing definitions create no resources, credential requirements, or grants.
-The managed binding doesn't enable a native search tool.
-Declare its native plugin or public Fabric MCP configuration separately and validate it against the selected adapter.
+An integration doesn't enable a native tool.
+Declare the tool's native plugin or public Fabric MCP configuration separately and validate it against the selected adapter.
 A deployment credential grant isn't a native capability claim.
 
 ## Key-Authenticated APIs
@@ -255,7 +254,7 @@ Set `sandboxEnv` when the agent's tools read the key from a fixed variable, as c
       sandboxEnv: NVIDIA_API_KEY
 ```
 
-OpenShell rejects, during apply, a sandbox whose attached registrations put keys in the same variable, including a `sandboxEnv` that matches a web search's variable.
+OpenShell rejects, during apply, a sandbox whose attached registrations put keys in the same variable.
 Give each integration its own `sandboxEnv`, or list the URLs that share a key in one integration's `endpoints`.
 The key goes in `Authorization` as a bearer token by default.
 Set `authStyle: header` and `headerName` to send the raw value in another header.
@@ -291,6 +290,25 @@ When a client also sends the key in WebSocket messages, such as a chat bot that 
 ```
 
 A `wss://` URL grants WebSocket connections to its host, port, and path subtree, and OpenShell also replaces the placeholder in the client's text messages.
+
+To send the key only with some requests, list them in `rules`, each an OpenShell allow rule with a method and a path glob:
+
+```yaml
+    search:
+      kind: api
+      endpoints: [https://api.search.brave.com]
+      credential:
+        env: BRAVE_API_KEY
+      sandboxEnv: BRAVE_API_KEY
+      authStyle: header
+      headerName: X-Subscription-Token
+      rules:
+        - allow: {method: GET, path: /res/v1/web/search}
+```
+
+Rules take exactly one HTTPS endpoint that names only a host, and OpenShell validates them when you plan.
+OpenShell sends the key with the requests the rules admit and denies the harness's other requests to that host.
+Without `rules`, the key reaches each endpoint's whole path subtree.
 OpenShell closes such a connection when the client sends a binary message, which it can't inspect for the key.
 A `wss://` URL takes no query, so list the gateway's host and path, not the URL with its connection parameters.
 
@@ -525,66 +543,92 @@ For entry options and native installer behavior, see the pinned Fabric [OpenClaw
 
 ## Web Search
 
-Declare the credential reference and attach the definition to each agent that searches:
+A search API is a [key-authenticated API](#key-authenticated-apis) whose rules admit only the provider's search requests.
+Declare it and attach it to each agent that searches:
 
 ```yaml
 agent:
   name: researcher
   integrations:
     search:
-      kind: webSearch
-      provider: brave
+      kind: api
+      endpoints: [https://api.search.brave.com]
       credential:
         env: BRAVE_API_KEY
+      sandboxEnv: BRAVE_API_KEY
+      authStyle: header
+      headerName: X-Subscription-Token
+      rules:
+        - allow: {method: GET, path: /res/v1/web/search}
 ```
 
 The [web search example](../../examples/features/web-search.yaml) shows two agents sharing one definition.
 Set the referenced variable on the applying host through your secret-management mechanism.
 NemoClaw registers the search API as an [`openshell_api`](../reference/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
-The sandbox receives a placeholder, `BRAVE_API_KEY` or `TAVILY_API_KEY` even when the host reference has another name, and OpenShell substitutes the real key for authorized requests to the search API.
-Set `sandboxEnv` when the harness reads the key under another name.
-Hermes's Brave plugin reads only `BRAVE_SEARCH_API_KEY`, so a Hermes agent searches with Brave only when the definition sets it:
+The sandbox receives a placeholder in the `sandboxEnv` variable, and OpenShell substitutes the real key in the requests the rules admit.
+Set `sandboxEnv` to the variable the harness's search plugin reads.
+OpenClaw's Brave plugin reads `BRAVE_API_KEY`, and Hermes's Brave plugin reads only `BRAVE_SEARCH_API_KEY`, so a Hermes agent searches with Brave only when the definition sets it:
 
 ```yaml
     search:
-      kind: webSearch
-      provider: brave
+      kind: api
+      endpoints: [https://api.search.brave.com]
       credential:
         env: BRAVE_API_KEY
       sandboxEnv: BRAVE_SEARCH_API_KEY
+      authStyle: header
+      headerName: X-Subscription-Token
+      rules:
+        - allow: {method: GET, path: /res/v1/web/search}
 ```
 
-Hermes's Tavily plugin reads `TAVILY_API_KEY`, the provider's own variable, so a Tavily definition needs no `sandboxEnv`.
+Both harnesses' Tavily plugins read `TAVILY_API_KEY`, and Tavily takes the key as a bearer token, the default.
 To run the web search example with Tavily, set `TAVILY_API_KEY` on the applying host and replace the example's search definition with:
 
 ```yaml
     search:
-      kind: webSearch
-      provider: tavily
+      kind: api
+      endpoints: [https://api.tavily.com]
       credential:
         env: TAVILY_API_KEY
+      sandboxEnv: TAVILY_API_KEY
+      rules:
+        - allow: {method: POST, path: /search}
+        - allow: {method: POST, path: /extract}
 ```
 
 Hermes selects the search backend from the variable it finds, so neither provider needs a Hermes backend setting.
+
+NemoClaw Agent Configs v0.1.1 and earlier declared search with `kind: webSearch`, which no longer parses.
+Rewrite each such definition as one of the search APIs above.
+The CLI bundle that created a deployment keeps managing it; to move the deployment to this release, destroy it with that bundle and apply the rewritten YAML.
 
 Exported YAML and OpenTofu state retain the host reference, not its value.
 Destroy removes the owned provider and profile without revoking the upstream key.
 Apply registers a new value behind an unchanged reference and replaces the sandboxes that use the search; see [rotating credentials](../security/credential-rotation.md).
 Follow [credential retirement](../security/security.md#credentials-and-authentication) when replacing or revoking the key.
 
-The profile admits only the search requests the harness's executables make: Brave's `GET /res/v1/web/search`, or Tavily's `POST /search` and `POST /extract`.
+These rules admit only the search requests the harness's executables make: Brave's `GET /res/v1/web/search`, or Tavily's `POST /search` and `POST /extract`.
 The grant follows the executable, not the tool: any process that runs one of the harness's executables, such as a script run with the Hermes image's Python, can send an admitted request with the key.
 Hermes's `web_extract` tool does not reach Tavily from a sandbox.
 The sandbox's DNS answers with addresses in `198.18.0.0/15`, and Hermes refuses a URL that resolves there as a private address before it calls Tavily.
 Hermes's `security.fake_ip_ranges` setting exempts such a range, but the Fabric Hermes adapter does not accept it, so Tavily search works through Hermes and extraction does not.
-Inference provider and `api` integration names can't use the reserved `brave-search` or `tavily-search` registration prefixes.
 Unused definitions create no resources or credentials.
 
 OpenShell supplies the credential and the network grant.
 The agent's own tools make the search requests.
 NemoClaw doesn't configure harness-native search: Hermes selects a search backend on its own, and an OpenClaw agent loads a search plugin from a prepared volume, as [searching with OpenClaw](#searching-with-openclaw) describes.
-The [managed search tests](../../crates/nemoclaw-sdk/tests/web_search.rs) cover profile selection, grants, credentials, and authored scope.
+The [search API tests](../../crates/nemoclaw-sdk/tests/web_search.rs) cover grants, credentials, and authored scope.
 Native tool behavior, account quota, and live search results require separate qualification ([#12641](https://github.com/NVIDIA/NemoClaw/issues/12641)).
+
+### Choosing Among Several Search Keys
+
+An agent can attach both search APIs, and each one puts its key in the sandbox.
+The harness, not NemoClaw, chooses which provider a search uses:
+
+- Hermes takes the first backend whose key it finds, in its [own order](https://github.com/NousResearch/hermes-agent/blob/b200f5bc60e31588ba2cb60e288029c4a54ba5fa/tools/web_tools.py#L118-L138): Tavily comes first, and Brave comes after Perplexity, Exa, Parallel, Keenable, Firecrawl, and SearXNG.
+  Hermes's `web.backend` setting would choose one, but the Fabric Hermes adapter does not accept it, so attach only the search API that the agent should use.
+- OpenClaw takes the first provider whose key it finds, Brave before Tavily, as [searching with OpenClaw](#searching-with-openclaw) describes.
 
 ### Searching With OpenClaw
 
@@ -646,8 +690,8 @@ On Docker:
    A managed gateway takes `allow_driver_config: true`, as the example sets it; an external gateway's administrator enables it, as [mounted volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) describes, along with Podman and Kubernetes storage.
 5. Set the search key's variable on the applying host and apply.
 
-To search with Tavily, load `/sandbox/plugins/tavily` under the `tavily` entry, and use a definition with `provider: tavily` that references `TAVILY_API_KEY`.
-Both plugins read the provider's own variable, `BRAVE_API_KEY` or `TAVILY_API_KEY`, so neither definition needs `sandboxEnv`.
+To search with Tavily, load `/sandbox/plugins/tavily` under the `tavily` entry, and attach the Tavily search API from [Web Search](#web-search).
+The plugins read the provider's own variable, `BRAVE_API_KEY` or `TAVILY_API_KEY`, so each definition sets `sandboxEnv` to it.
 The OpenClaw image's harness executables are Node.js and the Python that runs Fabric's adapter, so a script run with either can send an admitted search request with the key.
 The agent doesn't start when an enabled plugin doesn't load, such as after a mistyped path or entry, or with a plugin built for a later OpenClaw.
 OpenClaw logs that it can't verify where each plugin came from, because no OpenClaw installation record names its folder; the plugin still loads.
@@ -657,7 +701,7 @@ The harness settings don't choose the provider.
 Fabric's OpenClaw adapter doesn't accept OpenClaw's `tools.web.search.provider` ([#15315](https://github.com/NVIDIA/NemoClaw/issues/15315)), so OpenClaw searches with the first provider whose key it finds, in its [own order](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/docs/tools/web.md#auto-detection).
 Brave comes first, and Gemini, xAI, and MiniMax, whose plugins ship with OpenClaw, come before Tavily.
 A Tavily agent that also holds `GEMINI_API_KEY`, `XAI_API_KEY`, or a MiniMax key, such as through an `api` integration's `sandboxEnv`, tries that provider first and falls back to Tavily only when that provider fails, such as when no grant admits it.
-The Brave plugin's `llm-context` mode calls `/res/v1/llm/context`, which the search profile doesn't admit; keep its default `web` mode.
+The Brave plugin's `llm-context` mode calls `/res/v1/llm/context`, which the Brave rules in [Web Search](#web-search) don't admit; keep its default `web` mode.
 
 ### Verifying a Search
 
@@ -677,11 +721,11 @@ Then read the sandbox's network decisions for the search hosts:
 nemoclaw osh -- logs SANDBOX --source sandbox -n 200 | grep -E 'api.search.brave.com|api.tavily.com'
 ```
 
-A search that the harness sent with the gateway-held key appears as an allowed request under the search registration's policy, whose name starts with the provider, `_provider_brave_search_` or `_provider_tavily_search_`:
+A search that the harness sent with the gateway-held key appears as an allowed request under the policy of the search API's registration, named `_provider_` followed by the definition's name and the image's scope, such as `_provider_search_` for a definition named `search`:
 
 ```output
-[1797232882.265] [sandbox] [OCSF ] [ocsf] HTTP:GET [INFO] ALLOWED GET https://api.search.brave.com/res/v1/web/search [policy:_provider_brave_search_8ff3a02278e7_d8fb77e5c8c7 engine:l7] [http_event_kind:decision request_sequence:1]
-[1797237419.634] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://api.tavily.com/search [policy:_provider_tavily_search_d550f5be486d_d8fb77e5c8c7 engine:l7] [http_event_kind:decision request_sequence:1]
+[1797350749.397] [sandbox] [OCSF ] [ocsf] HTTP:GET [INFO] ALLOWED GET https://api.search.brave.com/res/v1/web/search [policy:_provider_search_cfadf9f4c16d engine:l7] [http_event_kind:decision request_sequence:1]
+[1797350754.182] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://api.tavily.com/search [policy:_provider_tavily_cfadf9f4c16d engine:l7] [http_event_kind:decision request_sequence:1]
 ```
 
 OpenShell denies and logs other uses of the key.
