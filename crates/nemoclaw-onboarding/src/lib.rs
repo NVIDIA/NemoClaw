@@ -133,8 +133,6 @@ fn load_journey(
             "nvidia.fabric.pi",
         ])
         // A person works with Pi through its terminal UI, which runs only
-        // without Pi's embedded SDK session.
-        // A person works with Pi through its terminal UI, which runs only
         // without Pi's embedded SDK session. For a model Pi doesn't ship, Pi
         // also needs its input kinds and cost rates; zero rates turn off
         // Pi's cost tracking.
