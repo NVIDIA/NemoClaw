@@ -220,7 +220,7 @@ fn publish(staging: &Path, directory: &Path, output: &OutputManifest) -> Result<
     let bytes = json_bytes(output)?;
     if bytes.len() > MANIFEST_LIMIT {
         return Err(Error::State(
-            "recipe output manifest exceeds 1 MiB; staged data retained",
+            "The recipe manifest exceeds 1 MiB. Prepared files remain in staging. Reduce the number of output files or shorten their paths before retrying.",
         ));
     }
     atomic_write(&staging.join(MANIFEST_FILE), &bytes)?;
@@ -261,7 +261,16 @@ mod tests {
                 .map(|file| VerifiedFile { file, modified: 1 })
                 .collect(),
         };
-        publish(&staging, &directory, &output).unwrap_err();
+        let error = publish(&staging, &directory, &output)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("1 MiB"), "{error}");
+        assert!(error.contains("remain in staging"), "{error}");
+        assert!(
+            error.contains("Reduce the number of output files"),
+            "{error}"
+        );
+        assert!(error.contains("shorten their paths"), "{error}");
         assert!(staging.is_dir());
         assert!(!directory.exists());
 

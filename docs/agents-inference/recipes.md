@@ -81,6 +81,8 @@ Both executables receive one JSON request on stdin:
 It might not exist.
 Preparation owns how to resume its unpublished output.
 It must leave previous published data intact.
+If a retry changes output names, remove obsolete files or move them out of staging before verification.
+The runtime checks only the listed files but publishes the entire staging directory.
 
 Preparation exits successfully after producing candidate files.
 Verification independently checks those candidates and returns JSON on stdout:
