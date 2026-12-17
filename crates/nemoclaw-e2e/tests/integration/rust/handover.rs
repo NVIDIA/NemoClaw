@@ -7,9 +7,10 @@
 
 use nemoclaw_e2e::openshell::Fixture;
 use nemoclaw_sdk::{CancellationToken, Deployment, config::Document};
+use nemoclaw_test_fixtures::{Bundle, executable};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output},
 };
 
@@ -22,18 +23,17 @@ fn document() -> Document {
 
 /// The bundle's OpenTofu in `project`, installing every provider from the
 /// bundle's mirror, as the project's README describes.
-fn tofu(bundle: &Path, project: &Path, args: &[&str]) -> Output {
+fn tofu(bundle: &Bundle, project: &Path, args: &[&str]) -> Output {
     let configuration = project.join("../providers.tfrc");
     fs::write(
         &configuration,
         format!(
             "provider_installation {{\n  filesystem_mirror {{\n    path = {:?}\n  }}\n}}\n",
-            bundle.join("providers")
+            bundle.root().join("providers")
         ),
     )
     .unwrap();
-    let tofu = nemoclaw_sdk::bundle::Bundle::open(bundle).unwrap().tofu();
-    Command::new(tofu)
+    Command::new(bundle.tofu())
         .args(args)
         .current_dir(project)
         .env("TF_CLI_CONFIG_FILE", &configuration)
@@ -54,14 +54,14 @@ fn shown(output: &Output) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
 async fn an_exported_deployment_plans_no_changes_under_plain_opentofu_and_tears_down() {
-    let bundle = PathBuf::from(std::env::var_os("NEMOCLAW_TEST_BUNDLE").unwrap());
+    let bundle = Bundle::from_env();
     let directory = tempfile::tempdir().unwrap();
     let fixture = Fixture::start().await;
     let mut document = document();
     nemoclaw_e2e::point_gateway_at(&mut document, &fixture.endpoint);
     let _image_engine = nemoclaw_e2e::image_runtime::engine(&mut document).await;
     let state = directory.path().join("state");
-    let deployment = Deployment::new(&state, &bundle);
+    let deployment = Deployment::new(&state, bundle.root());
     let cancel = CancellationToken::new();
     deployment.apply(&document, &cancel).await.unwrap();
     let sandboxes = fixture.state.lock().unwrap().sandboxes.len();
@@ -69,7 +69,7 @@ async fn an_exported_deployment_plans_no_changes_under_plain_opentofu_and_tears_
 
     // The export runs through the bundle's CLI, as a user runs it.
     let project = directory.path().join("project");
-    let exported = Command::new(bundle.join("bin/nemoclaw"))
+    let exported = Command::new(bundle.root().join("bin").join(executable("nemoclaw")))
         .arg("--state-dir")
         .arg(&state)
         .args(["export", "--format", "hcl", "--progress", "off", "--output"])
@@ -169,14 +169,14 @@ async fn an_exported_deployment_plans_no_changes_under_plain_opentofu_and_tears_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
 async fn an_export_is_refused_while_a_creation_is_pending() {
-    let bundle = PathBuf::from(std::env::var_os("NEMOCLAW_TEST_BUNDLE").unwrap());
+    let bundle = Bundle::from_env();
     let directory = tempfile::tempdir().unwrap();
     let fixture = Fixture::start().await;
     let mut document = document();
     nemoclaw_e2e::point_gateway_at(&mut document, &fixture.endpoint);
     let _image_engine = nemoclaw_e2e::image_runtime::engine(&mut document).await;
     let state = directory.path().join("state");
-    let deployment = Deployment::new(&state, &bundle);
+    let deployment = Deployment::new(&state, bundle.root());
     let cancel = CancellationToken::new();
     // A gateway that can't admit request IDs gets creates without them, so a
     // lost reply can't be replayed: the apply fails with its creation pending.
