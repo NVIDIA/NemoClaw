@@ -257,3 +257,108 @@ fn rtx_openclaw_and_hermes_are_independently_selectable_with_their_catalog_examp
     assert!(on(&root, Runner::RtxSpark, Some(&["spark-openclaw".into()])).is_err());
     assert!(on(&root, Runner::RtxSpark, Some(&["unknown".into()])).is_err());
 }
+
+const MANUAL: &str = "workflow_dispatch";
+const V1: &str = "refs/heads/v1";
+const UNIQUE: &str = "colossus-12ab34cd";
+const COLOSSUS: [&str; 3] = ["dgx-station", "dgx-spark", "rtx-spark"];
+
+fn selected_runner(
+    target: &str,
+    event: &str,
+    reference: &str,
+    actor: &str,
+    label: &str,
+) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
+        .args(["hcl-runner-label", "--target", target, "--label", label])
+        .env("GITHUB_EVENT_NAME", event)
+        .env("GITHUB_REF", reference)
+        .env("GITHUB_ACTOR", actor)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn hcl_runner_keeps_shared_defaults_and_copied_pr_routing() {
+    let targets = ["rtx-pro-6000", "dgx-station", "dgx-spark", "rtx-spark"];
+    let labels = [
+        "linux-amd64-gpu-rtxpro6000-latest-1",
+        "colossus-gb300",
+        "colossus-gb10",
+        "colossus-rtx-spark",
+    ];
+    for (target, label) in targets.into_iter().zip(labels) {
+        let result = selected_runner(target, MANUAL, V1, "operator", "");
+        assert!(result.status.success());
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), label);
+    }
+    let result = selected_runner(
+        "rtx-spark",
+        "push",
+        "refs/heads/pull-request/123",
+        "copy-pr-bot[bot]",
+        "",
+    );
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap().trim(),
+        "colossus-rtx-spark"
+    );
+}
+
+#[test]
+fn hcl_runner_manual_qualification_targets_the_unique_runner() {
+    for target in COLOSSUS {
+        let result = selected_runner(target, MANUAL, V1, "operator", UNIQUE);
+        assert!(result.status.success());
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), UNIQUE);
+    }
+}
+
+#[test]
+fn hcl_runner_refuses_qualification_overrides_outside_manual_v1() {
+    let copied = "refs/heads/pull-request/123";
+    for (event, reference, actor) in [
+        ("push", V1, "operator"),
+        ("pull_request", "refs/pull/1/merge", "operator"),
+        ("push", copied, "copy-pr-bot[bot]"),
+        (MANUAL, copied, "operator"),
+        (MANUAL, "refs/heads/feature", "operator"),
+    ] {
+        assert!(
+            !selected_runner("rtx-spark", event, reference, actor, UNIQUE)
+                .status
+                .success()
+        );
+    }
+    for label in [
+        "colossus-rtx-spark",
+        "colossus-12AB34CD",
+        "colossus-1234567",
+        "colossus-123456789",
+    ] {
+        assert!(
+            !selected_runner("rtx-spark", MANUAL, V1, "operator", label)
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !selected_runner("rtx-pro-6000", MANUAL, V1, "operator", UNIQUE)
+            .status
+            .success()
+    );
+    for (event, actor) in [("pull_request", "operator"), ("push", "operator")] {
+        assert!(
+            !selected_runner("rtx-spark", event, copied, actor, "")
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !selected_runner("unknown", MANUAL, V1, "operator", "")
+            .status
+            .success()
+    );
+}

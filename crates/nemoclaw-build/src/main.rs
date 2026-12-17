@@ -128,6 +128,13 @@ enum Action {
         /// The bundle directory, such as `dist/PLATFORM`.
         directory: PathBuf,
     },
+    /// Select Live / HCL's hardware runner after workflow source admission.
+    HclRunnerLabel {
+        #[arg(long)]
+        target: String,
+        #[arg(long, default_value = "")]
+        label: String,
+    },
     /// Run this platform's `CI / Bundle` steps, or one named step.
     ///
     /// Build this command without default features (`cargo ci`), so it can
@@ -678,6 +685,21 @@ fn reseal(directory: &Path) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Action::HclRunnerLabel { target, label } = &cli.command {
+        let metadata = |name| std::env::var(name).unwrap_or_default();
+        println!(
+            "{}",
+            nemoclaw_build::hcl_cases::runner_label(
+                target,
+                &metadata("GITHUB_EVENT_NAME"),
+                &metadata("GITHUB_REF"),
+                &metadata("GITHUB_ACTOR"),
+                label
+            )?
+        );
+        return Ok(());
+    }
+
     if let Action::ReleasePins {
         versions,
         inventory,
@@ -1106,6 +1128,7 @@ async fn main() -> Result<()> {
         #[cfg(feature = "sdk")]
         Action::Reseal { .. } => unreachable!("resealing returned before build tool checks"),
         Action::Ci { .. }
+        | Action::HclRunnerLabel { .. }
         | Action::ReleaseGate(..)
         | Action::ReleaseVerifyPromotion { .. }
         | Action::ReleaseMonitorPlan { .. }

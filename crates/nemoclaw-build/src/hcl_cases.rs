@@ -90,6 +90,48 @@ impl Runner {
     }
 }
 
+/// Select the hardware label after Live / HCL has admitted its source.
+pub fn runner_label(
+    target: &str,
+    event: &str,
+    reference: &str,
+    actor: &str,
+    label: &str,
+) -> Result<String> {
+    let default = match target {
+        "rtx-pro-6000" => "linux-amd64-gpu-rtxpro6000-latest-1",
+        "dgx-station" => "colossus-gb300",
+        "dgx-spark" => "colossus-gb10",
+        "rtx-spark" => "colossus-rtx-spark",
+        _ => return Err("Unknown HCL hardware target".into()),
+    };
+    if !label.is_empty() {
+        let unique = label.strip_prefix("colossus-").is_some_and(|id| {
+            id.len() == 8
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        });
+        if target == "rtx-pro-6000"
+            || event != "workflow_dispatch"
+            || reference != "refs/heads/v1"
+            || !unique
+        {
+            return Err("A unique Colossus label requires manual qualification from v1 on a Colossus target".into());
+        }
+        return Ok(label.into());
+    }
+    if target != "rtx-pro-6000"
+        && event != "workflow_dispatch"
+        && !(event == "push"
+            && actor == "copy-pr-bot[bot]"
+            && reference.starts_with("refs/heads/pull-request/"))
+    {
+        return Err("Colossus HCL requires manual or admitted copied-PR execution".into());
+    }
+    Ok(default.into())
+}
+
 /// What a case needs from the job that runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Needs {

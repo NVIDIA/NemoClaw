@@ -47,6 +47,10 @@ on:
         description: Comma-separated case IDs on this target; empty selects every case on the target.
         type: string
         default: ""
+      runner-label:
+        description: Optional unique Colossus label for manual qualification from v1.
+        type: string
+        default: ""
 
 # The case jobs pull a v1 commit's pushed images when CI / Bundle names one.
 permissions:
@@ -110,28 +114,23 @@ jobs:
           elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
             [[ $GITHUB_REF == refs/heads/v1 ]] || exit 1
           fi
-      - name: Select target
-        id: target
-        run: |
-          persistent=false
-          case "$TARGET" in
-            rtx-pro-6000) runner=linux-amd64-gpu-rtxpro6000-latest-1 platform=linux_amd64 ;;
-            dgx-station | dgx-spark | rtx-spark)
-              [[ $GITHUB_EVENT_NAME == workflow_dispatch || ($GITHUB_EVENT_NAME == push && $GITHUB_ACTOR == 'copy-pr-bot[bot]' && $GITHUB_REF_NAME == pull-request/*) ]] || exit 1
-              platform=linux_arm64 persistent=true
-              case "$TARGET" in
-                dgx-station) runner=colossus-gb300 ;;
-                dgx-spark) runner=colossus-gb10 ;;
-                rtx-spark) runner=colossus-rtx-spark ;;
-              esac ;;
-            *) echo "Unknown target: $TARGET" >&2; exit 1 ;;
-          esac
-          printf 'runner=%s\nplatform=%s\npersistent=%s\n' "$runner" "$platform" "$persistent" >> "$GITHUB_OUTPUT"
       # CI / Bundle's build tool, so that this job compiles nothing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.tests }}-inputs
           path: .build/ci
+      - name: Select target
+        id: target
+        env:
+          HCL_RUNNER_LABEL: ${{ inputs.runner-label }}
+        run: |
+          tar -xf .build/ci/lifecycle-inputs.tar .build/ci/nemoclaw-build
+          runner=$(.build/ci/nemoclaw-build hcl-runner-label --target "$TARGET" --label "$HCL_RUNNER_LABEL")
+          platform=linux_amd64 persistent=false
+          if [[ $TARGET != rtx-pro-6000 ]]; then
+            platform=linux_arm64 persistent=true
+          fi
+          printf 'runner=%s\nplatform=%s\npersistent=%s\n' "$runner" "$platform" "$persistent" >> "$GITHUB_OUTPUT"
       # The image builds' pinned sources, as CI / Images saved them.
       - name: Restore the verified image sources
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -145,7 +144,6 @@ jobs:
           HOSTED: ${{ inputs.hosted }}
           JOBS: ${{ inputs.jobs }}
         run: |
-          tar -xf .build/ci/lifecycle-inputs.tar .build/ci/nemoclaw-build
           tool=.build/ci/nemoclaw-build
           if [[ -z $CASES ]]; then
             CASES=$("$tool" changes cases --all | jq -c '{runners, nvidia_key}')

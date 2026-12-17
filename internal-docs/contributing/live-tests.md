@@ -226,6 +226,14 @@ resource cleanup. They do not require the Nemotron model-cache helper.
 
 For a reviewer-requested extra case, dispatch CI / Bundle with `suite=hcl` on the PR's current admitted `pull-request/<number>` branch with that case ID in `hcl-jobs`. This starts an additional selection and leaves automatic selections intact. To preview an additive selection locally, use `changes cases --base origin/v1 --add CASE`; reviewed additions do not require an Advisor service.
 
+For isolated qualification before shared admission, a manual `suite=hcl` run
+from `v1` accepts `hcl-runner-label=colossus-<eight lowercase hex digits>` for
+Station, Spark, or RTX Spark. Use the controller's unique qualification label.
+The case still checks hardware identity and uses the same model, inference, and
+cleanup path. The override is rejected for PRs, copied-PR branches, other refs,
+and RTX PRO 6000. Leave it empty for normal shared routing. This option does
+not register, prepare, or promote a runner.
+
 Build, inference, and cleanup failures fail the run visibly. An offline runner leaves its hardware job queued. A queued PR revision that becomes draft, closes, or is superseded cannot deploy when it reaches a runner; copying the newer head also cancels the superseded revision's automatic run.
 
 Colorunner must prepare Ubuntu 24.04 ARM64, the intended GPU (GB300 for Station or GB10 for Spark), Docker/Buildx, NVIDIA Container Toolkit, container GPU access, and the containerd image store. CI does not provision the host or manage its lease.

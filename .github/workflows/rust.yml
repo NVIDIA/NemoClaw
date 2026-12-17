@@ -41,6 +41,10 @@ on:
         description: With hcl, comma-separated case IDs on the target; empty selects every case on the target.
         type: string
         default: ""
+      hcl-runner-label:
+        description: Optional unique Colossus label for manual qualification from v1; empty uses the shared hardware label.
+        type: string
+        default: ""
 # The planner and the Linux live suites read the per-commit image package for
 # images to reuse. GitHub checks a reusable workflow's job permissions for every
 # caller, including platforms whose live jobs never run, so grant it here.
@@ -106,6 +110,7 @@ jobs:
       hcl-gpu: ${{ needs.plan.outputs.suite != 'ci' }}
       hcl-hosted: false
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
+      hcl-runner-label: ${{ inputs.hcl-runner-label || '' }}
     secrets: inherit
   linux_amd64:
     needs: plan
@@ -130,6 +135,7 @@ jobs:
         needs.plan.outputs.gpu == 'true' }}
       hcl-hosted: ${{ needs.plan.outputs.suite == 'hcl' && inputs.hcl-hosted == true }}
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
+      hcl-runner-label: ${{ inputs.hcl-runner-label || '' }}
     secrets: inherit
   darwin_arm64:
     needs: plan

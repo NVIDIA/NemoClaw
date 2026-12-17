@@ -80,6 +80,10 @@ on:
         description: With hcl-gpu, comma-separated case IDs on the target, or empty for every selected case.
         type: string
         default: ""
+      hcl-runner-label:
+        description: Optional unique Colossus label for manual qualification from v1; empty uses the shared hardware label.
+        type: string
+        default: ""
       split-bundle:
         description: >-
           Compile the bundle's executables in three parts on separate runners, and
@@ -974,5 +978,6 @@ jobs:
       live-suites: ${{ inputs.live-suites }}
       hcl-hosted: ${{ inputs.hcl-hosted }}
       hcl-jobs: ${{ inputs.hcl-jobs }}
+      hcl-runner-label: ${{ inputs.hcl-runner-label }}
     # The HCL cases read NVIDIA_API_KEY.
     secrets: inherit

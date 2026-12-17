@@ -55,6 +55,10 @@ on:
         description: With hcl-gpu, comma-separated case IDs on the target, or empty for every selected case.
         type: string
         default: ""
+      hcl-runner-label:
+        description: Optional unique Colossus label for manual qualification from v1; empty uses the shared hardware label.
+        type: string
+        default: ""
 permissions:
   contents: read
   packages: read
@@ -217,6 +221,7 @@ jobs:
       target: ${{ matrix.target }}
       hosted: ${{ inputs.hcl-hosted }}
       jobs: ${{ inputs.hcl-jobs }}
+      runner-label: ${{ inputs.hcl-runner-label }}
       cases: ${{ inputs.hcl-cases }}
       tests: ${{ inputs.tests }}
       bundle: ${{ inputs.bundle }}
