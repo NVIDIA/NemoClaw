@@ -18,6 +18,7 @@ pub mod inference;
 mod inference_catalog;
 #[cfg(feature = "client")]
 mod local;
+pub mod runtime_images;
 mod types;
 
 #[cfg(feature = "client")]
@@ -43,6 +44,9 @@ pub use local::local_engine_candidates;
 pub use nemoclaw_docker::ssh_command;
 #[cfg(feature = "client")]
 pub use nemoclaw_fabric::{judge_image, observe_agent_images, observe_fabric};
+#[cfg(feature = "client")]
+pub use runtime_images::observe_runtime_images;
+pub use runtime_images::{RuntimeImagesObservation, RuntimeImagesRequest};
 pub use types::{
     AgentImagesObservation, AgentImagesRequest, CredentialRequest, DiscoveryObservation,
     DiscoveryObservations, DiscoveryQuery, DiscoveryRequest, EngineObservation, EngineProbe,
@@ -137,6 +141,15 @@ pub async fn observe(
                 ),
                 DiscoveryQuery::AgentImages(request) => DiscoveryObservation::AgentImages(
                     observe_agent_images(engines, &request.engine, &request.adapter_id).await,
+                ),
+                DiscoveryQuery::RuntimeImages(request) => DiscoveryObservation::RuntimeImages(
+                    observe_runtime_images(
+                        engines,
+                        &request.engine,
+                        &request.backend,
+                        &request.labels,
+                    )
+                    .await,
                 ),
             };
             ((*query).clone(), observation)

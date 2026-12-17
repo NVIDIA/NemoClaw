@@ -115,6 +115,8 @@ The Purpose column names the product question that each field answers.
   `<run>` is 1 to 32 characters and `<case>` is 1 to 40, each made of lowercase letters, digits, and `-`.
   `<n>` is 1 to 999.
   For example, `qa-1120a:onboard-hermes:attempt-2` is valid, and a label that holds a path is not.
+- For `webSearch`, the sender reads the host of each endpoint of the `api` integrations the agents attach: `api.search.brave.com` is `brave` and `api.tavily.com` is `tavily`.
+  Other hosts don't count, and a deployment that uses both services sends `other`.
 - For `harnesses`, the sender sends an ID in the bundled Fabric catalog as written and sends any other ID as `other`.
   An ID is up to 64 characters.
 - Harness IDs have no format rule beyond their length.

@@ -67,14 +67,7 @@ fn specification(
     service: &Service,
     generations: &Generations,
 ) -> Result<Spec, Error> {
-    let mut labels =
-        std::collections::BTreeMap::from([("org.nemoclaw.backend".into(), "nim".into())]);
-    if service.authentication.is_some() {
-        labels.insert(
-            "org.nemoclaw.inference.authentication".into(),
-            "bearer-v1".into(),
-        );
-    }
+    let labels = super::runtime_image_labels("nim", service.authentication.is_some());
     inference::specification(
         document,
         name,

@@ -70,14 +70,10 @@ fn specification(
         .as_ref()
         .map(|recipe| recipe.compatibility.image_labels.clone())
         .unwrap_or_default();
-    image_labels.insert("org.nemoclaw.backend".into(), "vllm".into());
-    if service.authentication.is_some() {
-        image_labels.insert(
-            "org.nemoclaw.inference.authentication".into(),
-            "bearer-v1".into(),
-        );
-        image_labels.insert("org.nemoclaw.inference.routes".into(), "openai-v2".into());
-    }
+    image_labels.extend(super::runtime_image_labels(
+        "vllm",
+        service.authentication.is_some(),
+    ));
     inference::specification(
         document,
         name,

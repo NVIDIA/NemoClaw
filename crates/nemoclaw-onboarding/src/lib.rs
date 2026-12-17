@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Shared terminal onboarding frontend for the native CLI and standalone example.
+mod express;
 #[cfg(test)]
 #[path = "../../test-support/http.rs"]
 mod http;
 mod release_images;
 mod tui;
+pub use express::ExpressMode;
 use nemoclaw_authoring::{Capabilities, new_deployment_uid};
 use nemoclaw_authoring::{JourneyDefinition, JourneyScope, JourneyState, PartialDocument};
 use nemoclaw_sdk::{CancellationToken, Error, config::MAX_DOCUMENT_BYTES};
@@ -26,10 +28,13 @@ pub enum Source<'a> {
 /// credential references are read; without it, they remain explicitly
 /// unverified. Reads never create deployment state or apply resources.
 /// A release `version` adds its release's agent images as suggestions.
+/// With discovery and the built-in defaults, `express` decides whether a DGX
+/// Spark or DGX Station is offered Express; a template turns it off.
 pub async fn author(
     source: Source<'_>,
     output: &Path,
     discover: bool,
+    express: ExpressMode,
     cancel: &CancellationToken,
     version: Option<&str>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
@@ -52,8 +57,15 @@ pub async fn author(
     if let Some(warning) = warning {
         eprintln!("{warning}");
     }
+    if express == ExpressMode::Require && (!discover || !matches!(source, Source::Defaults)) {
+        return Err("Express needs discovery and the built-in defaults, not a template".into());
+    }
+    let express = match source {
+        Source::Defaults if discover => express,
+        _ => ExpressMode::Off,
+    };
     let state = load_journey(source, &capabilities)?;
-    let Some(yaml) = tui::run(capabilities, state, cancel, discover, output).await? else {
+    let Some(yaml) = tui::run(capabilities, state, cancel, discover, express, output).await? else {
         return Ok(false);
     };
     if cancel.is_cancelled() {
@@ -92,6 +104,34 @@ fn load_journey(
         .as_deref()
         .and_then(|harness| harness.strip_suffix("/harness/kind"))
         .map(|sandbox| format!("{sandbox}/network/tier"));
+    let sandbox = harness
+        .as_deref()
+        .and_then(|harness| harness.strip_suffix("/harness/kind"));
+    let overrides = sandbox.map(|sandbox| format!("{sandbox}/agent/inference/routes/0/overrides"));
+    let pi_values = sandbox
+        .zip(overrides.as_deref())
+        .map(|(sandbox, overrides)| {
+            [
+                (
+                    format!("{sandbox}/harness/settings"),
+                    serde_json::json!({"sdk": {"enabled": false}, "interfaces": {"terminal": {}}}),
+                ),
+                (
+                    format!("{overrides}/extensions/input"),
+                    serde_json::json!(["text"]),
+                ),
+                (
+                    format!("{overrides}/extensions/cost"),
+                    serde_json::json!({"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}),
+                ),
+            ]
+        });
+    let model_limits = overrides.as_deref().map(|overrides| {
+        [
+            format!("{overrides}/maxTokens"),
+            format!("{overrides}/extensions/context_window"),
+        ]
+    });
     definition
         // The agent comes first, so a name the template leaves out can be
         // suggested from it.
@@ -99,7 +139,19 @@ fn load_journey(
         .ask(["/metadata/name"])
         // Only these run as full agents in a deployment today; a template that
         // names another harness keeps it.
-        .offer_harnesses(["nvidia.fabric.openclaw", "nvidia.fabric.hermes"])
+        .offer_harnesses([
+            "nvidia.fabric.openclaw",
+            "nvidia.fabric.hermes",
+            "nvidia.fabric.pi",
+        ])
+        // A person works with Pi through its terminal UI, which runs only
+        // without Pi's embedded SDK session. For a model Pi doesn't ship, Pi
+        // also needs its input kinds and cost rates; zero rates turn off
+        // Pi's cost tracking.
+        .harness_values("nvidia.fabric.pi", pi_values.into_iter().flatten())
+        // Pi needs a model's token limits unless Pi ships the model, and the
+        // SDK can't tell which models those are.
+        .ask_for_harness("nvidia.fabric.pi", model_limits.into_iter().flatten())
         .ask(["/spec/gateway/target", "inference:preset"])
         .ask([JourneyScope::InferenceApi])
         .ask([JourneyScope::RouteModels])
@@ -107,6 +159,7 @@ fn load_journey(
         // until onboarding has a channel journey. Optional native settings
         // keep theirs too; Fabric-required and invalid ones are still asked.
         .omit([JourneyScope::ActiveAdapterSettings])
+        .ask(["network:presets"])
         .ask([JourneyScope::DeploymentFields])
         .omit([
             "/spec/gateway/target/docker/port",
@@ -117,6 +170,24 @@ fn load_journey(
         .omit(tier)
         .start(capabilities)
         .map_err(Into::into)
+}
+
+/// The Express journey for `template`, a sparse deployment bound to this
+/// machine, with a new deployment UID. It asks only for what the template
+/// leaves out, which is its images, and keeps adapter settings at their
+/// defaults.
+pub(crate) fn express_journey(
+    template: &serde_json::Value,
+    capabilities: &Capabilities,
+) -> Result<JourneyState, Box<dyn std::error::Error>> {
+    let mut supplied = template.clone();
+    supplied["metadata"]["uid"] = serde_json::json!(new_deployment_uid()?);
+    let partial = PartialDocument::from_yaml(&serde_json::to_vec(&supplied)?)?;
+    let state = JourneyDefinition::new("express", partial)
+        .omit([JourneyScope::ActiveAdapterSettings])
+        .start(capabilities)?;
+    state.resolve(capabilities)?;
+    Ok(state)
 }
 
 fn read_template(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -149,6 +220,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn onboarding_offers_network_presets() {
+        let capabilities = Capabilities::available();
+        let journey = load_journey(Source::Defaults, &capabilities).unwrap();
+        assert!(
+            journey
+                .resolve(&capabilities)
+                .unwrap()
+                .question("network:presets")
+                .is_some(),
+            "onboarding must offer network presets"
+        );
+    }
+
+    #[test]
     fn default_source_starts_a_sparse_journey_with_existing_questions() {
         let capabilities = Capabilities::available();
         let journey = load_journey(Source::Defaults, &capabilities).unwrap();
@@ -177,6 +262,80 @@ mod tests {
         assert_eq!(
             wizard.state().values().pointer("/metadata/name"),
             Some(&serde_json::json!("guided-deployment"))
+        );
+    }
+
+    /// Choosing Pi sets it up for its terminal UI, which needs Pi's embedded
+    /// SDK session off, and for a model Pi doesn't ship.
+    #[test]
+    fn choosing_pi_sets_it_up_for_its_terminal_ui() {
+        let capabilities = Capabilities::available();
+        let mut state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let harness = "/spec/sandboxes/assistant/harness/kind";
+        state
+            .answer(
+                &capabilities,
+                harness,
+                Some(serde_json::json!("nvidia.fabric.pi")),
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .values()
+                .pointer("/spec/sandboxes/assistant/harness/settings"),
+            Some(&serde_json::json!({"sdk": {"enabled": false}, "interfaces": {"terminal": {}}}))
+        );
+        // Pi needs these for a model it doesn't ship; zero rates turn off its
+        // cost tracking.
+        assert_eq!(
+            state
+                .values()
+                .pointer("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/extensions"),
+            Some(&serde_json::json!({
+                "input": ["text"],
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+            }))
+        );
+    }
+
+    /// Pi needs a model's token limits unless Pi ships the model, so choosing
+    /// Pi asks them.
+    #[test]
+    fn choosing_pi_asks_the_models_token_limits() {
+        let capabilities = Capabilities::available();
+        let mut state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let overrides = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides";
+        let limits = [
+            format!("{overrides}/maxTokens"),
+            format!("{overrides}/extensions/context_window"),
+        ];
+        let asked = |state: &nemoclaw_authoring::JourneyState| {
+            let resolution = state.resolve(&capabilities).unwrap();
+            limits
+                .iter()
+                .filter(|id| resolution.question(id).is_some())
+                .count()
+        };
+        assert_eq!(asked(&state), 0);
+        state
+            .answer(
+                &capabilities,
+                "/spec/sandboxes/assistant/harness/kind",
+                Some(serde_json::json!("nvidia.fabric.pi")),
+            )
+            .unwrap();
+        assert_eq!(asked(&state), 2);
+        for (id, value) in limits.iter().zip([4096, 131072]) {
+            state
+                .answer(&capabilities, id, Some(serde_json::json!(value)))
+                .unwrap();
+        }
+        assert_eq!(asked(&state), 0);
+        assert_eq!(
+            state
+                .values()
+                .pointer(&format!("{overrides}/extensions/context_window")),
+            Some(&serde_json::json!(131072))
         );
     }
 

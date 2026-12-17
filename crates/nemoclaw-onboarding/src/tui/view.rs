@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    app::JourneyWizard,
+    app::{AutomaticImageKind, ExpressChoice, JourneyWizard},
     labels::{self, terminal_text},
     logo::BrandImage,
     summary::{self, Facts},
 };
-use nemoclaw_authoring::{CompatibilityStatus, DiscoveryAssessment, JourneyQuestion};
+use nemoclaw_authoring::{
+    AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
+    JourneyQuestionKind,
+};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -92,7 +95,7 @@ impl JourneyWizard {
         let mut focus = None;
         let mut title = None;
         let mut lines = if !self.started {
-            welcome()
+            welcome(self.express.as_ref())
         } else if let Err(error) = &current {
             vec![
                 Line::from(Span::styled(
@@ -135,6 +138,12 @@ impl JourneyWizard {
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
+            Ok(Some(question))
+                if question.kind()
+                    == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection =>
+            {
+                "↑/↓  Space  toggle"
+            }
             Ok(Some(question)) if !question.choices().is_empty() && !self.custom_answer => {
                 "↑/↓  choose"
             }
@@ -184,19 +193,52 @@ impl JourneyWizard {
         ]);
         let mut lines = vec![Line::from(title)];
         if let Some(image) = &self.automatic_image {
-            lines.push(Line::from(Span::styled(
-                format!("Automatically selected image: {}", terminal_text(image)),
-                Style::new().fg(MUTED),
-            )));
-            let source = self.capabilities.image_release(image).map_or_else(
-                || "It is the only image discovered for this harness.".to_owned(),
-                |release| format!("Suggested by {release}; apply pulls and verifies it."),
-            );
-            lines.push(Line::from(Span::styled(source, Style::new().fg(MUTED))));
-            lines.push(Line::from(Span::styled(
-                "Press ← back to change it.",
-                Style::new().fg(MUTED),
-            )));
+            // The release's image comes with the harness; a local or runtime
+            // image is a default that going back asks about.
+            let notes = match image.kind {
+                AutomaticImageKind::Agent(AgentImageSource::Release) => [
+                    format!(
+                        "Image for this harness: {}",
+                        terminal_text(&image.reference)
+                    ),
+                    format!(
+                        "Published by {}; apply pulls and verifies it.",
+                        self.capabilities
+                            .image_release(&image.reference)
+                            .unwrap_or("this CLI's release")
+                    ),
+                    "Choose another harness to change it.".to_owned(),
+                ],
+                AutomaticImageKind::Agent(AgentImageSource::Local) => [
+                    format!(
+                        "Automatically selected image: {}",
+                        terminal_text(&image.reference)
+                    ),
+                    "It is the only image discovered for this harness.".to_owned(),
+                    "Press ← back to change it.".to_owned(),
+                ],
+                AutomaticImageKind::Runtime => [
+                    format!(
+                        "Automatically selected image: {}",
+                        terminal_text(&image.reference)
+                    ),
+                    self.capabilities
+                        .image_release(&image.reference)
+                        .map_or_else(
+                            || {
+                                "It is the only image discovered for this service's runtime."
+                                    .to_owned()
+                            },
+                            |release| {
+                                format!("Suggested by {release}; apply pulls and verifies it.")
+                            },
+                        ),
+                    "Press ← back to change it.".to_owned(),
+                ],
+            };
+            for note in notes {
+                lines.push(Line::from(Span::styled(note, Style::new().fg(MUTED))));
+            }
         }
         if let Some(service) = labels::service(question) {
             lines.push(Line::from(Span::styled(
@@ -286,6 +328,21 @@ impl JourneyWizard {
                 .iter()
                 .map(|value| {
                     let label = labels::choice(question, value);
+                    if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+                    {
+                        let marker = if !question.choice_enabled(value) {
+                            "-"
+                        } else if self.checked(question).contains(value) {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let description = nemoclaw_authoring::network_presets()
+                            .iter()
+                            .find(|preset| value.as_str() == Some(preset.name.as_str()))
+                            .map_or("", |preset| preset.description.as_str());
+                        return format!("[{marker}] {label} · {description}");
+                    }
                     match images {
                         Some(images) => {
                             let tags = value
@@ -306,7 +363,11 @@ impl JourneyWizard {
                 })
                 .collect::<Vec<_>>();
             if question.allows_custom_answer() {
-                choices.push("Type another model".into());
+                let label = match question.kind() {
+                    JourneyQuestionKind::Image => "Type another image",
+                    _ => "Type another model",
+                };
+                choices.push(label.into());
             }
             if question.omittable() {
                 choices.push("Omit".into());
@@ -485,7 +546,11 @@ impl JourneyWizard {
     ) {
         let rows = Layout::vertical([Constraint::Length(1); 2]).split(area);
         let controls = if !self.started {
-            "Enter  begin     Esc  exit".to_owned()
+            if matches!(self.express, Some(ExpressChoice::Offered { .. })) {
+                "Enter  Express     G  guided questions     Esc  exit".to_owned()
+            } else {
+                "Enter  begin     Esc  exit".to_owned()
+            }
         } else if reviewing {
             format!(
                 "{}↑/↓  scroll     Tab  file     ←  back     Esc  exit",
@@ -575,21 +640,60 @@ impl JourneyWizard {
     }
 }
 
-fn welcome() -> Vec<Line<'static>> {
-    let muted = |text: &'static str| Line::from(Span::styled(text, Style::new().fg(MUTED)));
-    vec![
+fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
+    let muted = |text: String| Line::from(Span::styled(text, Style::new().fg(MUTED)));
+    let mut lines = vec![
         Line::from(Span::styled(
             "Welcome to NemoClaw",
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        muted("Create desired state for an isolated sandbox."),
+        muted("Create desired state for an isolated sandbox.".into()),
         Line::from(""),
-        muted("Review deployment settings and author deployment YAML."),
-        muted("Nothing is installed or started yet."),
-        Line::from(""),
-        muted("Press Enter to begin."),
-    ]
+    ];
+    match express {
+        Some(ExpressChoice::Offered { express, .. }) => {
+            let platform = express.platform.name();
+            lines.extend([
+                Line::from(Span::styled(
+                    format!(
+                        "Detected {platform} with {}.",
+                        terminal_text(&express.gpu)
+                    ),
+                    Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
+                )),
+                muted(format!(
+                    "Express writes the OpenClaw deployment that CI runs on {platform}: managed vLLM serves {} on this GPU.",
+                    terminal_text(&express.model)
+                )),
+                muted("Images come from this Docker engine or the release; review shows the file before saving.".into()),
+                muted("Nothing is installed or started yet. Apply downloads the model weights.".into()),
+                Line::from(""),
+                muted("Press Enter for Express, or G for the guided questions.".into()),
+            ]);
+        }
+        Some(ExpressChoice::Unavailable { platform, reason }) => {
+            lines.extend([
+                muted(format!(
+                    "Express isn't available on this {}: {}",
+                    platform.name(),
+                    terminal_text(reason)
+                )),
+                Line::from(""),
+                muted("Review deployment settings and author deployment YAML.".into()),
+                muted("Nothing is installed or started yet.".into()),
+                Line::from(""),
+                muted("Press Enter to begin.".into()),
+            ]);
+        }
+        None => lines.extend([
+            muted("Review deployment settings and author deployment YAML.".into()),
+            muted("Nothing is installed or started yet.".into()),
+            Line::from(""),
+            muted("Press Enter to begin.".into()),
+        ]),
+    }
+    lines
 }
 
 /// The algorithm and first 12 hex digits of `reference`'s digest, as Docker

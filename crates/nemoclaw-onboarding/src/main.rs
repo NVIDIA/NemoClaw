@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use clap::Parser;
-use nemoclaw_onboarding::{Source, author};
+use nemoclaw_onboarding::{ExpressMode, Source, author};
 use nemoclaw_sdk::CancellationToken;
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
 
@@ -47,7 +47,7 @@ async fn main() -> ExitCode {
         .template
         .as_deref()
         .map_or(Source::Defaults, Source::Template);
-    let result = author(source, &cli.output, false, &cancel, None).await;
+    let result = author(source, &cli.output, false, ExpressMode::Off, &cancel, None).await;
     signals.abort();
     match result {
         Ok(saved) => {

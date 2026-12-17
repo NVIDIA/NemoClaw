@@ -352,7 +352,7 @@ fn consistent_provider_credentials(
     Ok(())
 }
 
-/// API credentials, web search included, come from selected integrations:
+/// API credentials come from selected integrations:
 /// export keeps their authored definitions unchanged, and refuses when the
 /// deployed resource drifted from them. Projection validation already
 /// compared the typed inputs that rows carry as JSON.
@@ -722,18 +722,34 @@ mod tests {
     }
 
     #[test]
-    fn export_rejects_a_search_registration_that_drifted() {
-        for provider in ["tavily", "brave"] {
+    fn export_rejects_an_api_registration_that_drifted() {
+        // Search APIs whose rules admit only their search requests.
+        for (provider, endpoint, auth_style, rules) in [
+            (
+                "tavily",
+                "https://api.tavily.com",
+                "bearer",
+                json!([{"allow":{"method":"POST","path":"/search"}}]),
+            ),
+            (
+                "brave",
+                "https://api.search.brave.com",
+                "header",
+                json!([{"allow":{"method":"GET","path":"/res/v1/web/search"}}]),
+            ),
+        ] {
             for scope in ["deployment", "sandbox", "agent"] {
                 let mut document = Document::parse(
                     include_str!("../../tests/fixtures/config/local.yaml").as_bytes(),
                 )
                 .unwrap();
-                let definitions = serde_json::from_value(json!({
-                    "search":{"kind":"webSearch", "provider":provider,
-                        "credential":{"env":"SEARCH_KEY"}}
-                }))
-                .unwrap();
+                let mut search = json!({"kind":"api", "endpoints":[endpoint],
+                    "credential":{"env":"SEARCH_KEY"}, "sandboxEnv":"SEARCH_KEY",
+                    "authStyle":auth_style, "rules":rules});
+                if auth_style == "header" {
+                    search["headerName"] = json!("X-Subscription-Token");
+                }
+                let definitions = serde_json::from_value(json!({ "search": search })).unwrap();
                 let sandbox = document.spec.sandboxes.get_mut("assistant").unwrap();
                 sandbox.agent.integration_refs = vec!["search".into()];
                 match scope {
@@ -748,10 +764,7 @@ mod tests {
                 let target = compile::targets(&document, &record.generations)
                     .unwrap()
                     .into_iter()
-                    .find(|target| {
-                        target.kind == "api"
-                            && target.values["name"].starts_with(&format!("{provider}-search-"))
-                    })
+                    .find(|target| target.kind == "api")
                     .unwrap();
                 // Typed inputs are compared as the JSON rows carry.
                 let observed = observation(&target);

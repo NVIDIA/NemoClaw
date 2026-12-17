@@ -31,7 +31,7 @@
   },
   "resource": {
     "openshell_api": {
-      "brave_search_8ff3a02278e7_71458798e8e4": {
+      "search_71458798e8e4": {
         "auth_style": "header",
         "binaries": [
           "/usr/local/bin/python3.99"
@@ -62,7 +62,7 @@
             }
           ]
         },
-        "name": "brave-search-8ff3a02278e7-71458798e8e4",
+        "name": "search-71458798e8e4",
         "rest": {
           "rules": [
             {
@@ -118,7 +118,7 @@
       "researcher": {
         "depends_on": [
           "openshell_inference.inference_local-4dcf1b725a48b148ce57287f",
-          "openshell_api.brave_search_8ff3a02278e7_71458798e8e4",
+          "openshell_api.search_71458798e8e4",
           "data.openshell_gateway.apply"
         ],
         "gateway": {
@@ -143,7 +143,7 @@
           "replace_triggered_by": [
             "terraform_data.agent_researcher",
             "openshell_inference.inference_local-4dcf1b725a48b148ce57287f.credential_digest",
-            "openshell_api.brave_search_8ff3a02278e7_71458798e8e4.credential_digest"
+            "openshell_api.search_71458798e8e4.credential_digest"
           ]
         },
         "name": "researcher",
@@ -171,14 +171,14 @@
         },
         "providers": [
           "${openshell_inference.inference_local-4dcf1b725a48b148ce57287f.ref}",
-          "${openshell_api.brave_search_8ff3a02278e7_71458798e8e4.ref}"
+          "${openshell_api.search_71458798e8e4.ref}"
         ],
         "workspace": "${openshell_workspace.deployment.ref}"
       },
       "writer": {
         "depends_on": [
           "openshell_inference.inference_local-4dcf1b725a48b148ce57287f",
-          "openshell_api.brave_search_8ff3a02278e7_71458798e8e4",
+          "openshell_api.search_71458798e8e4",
           "data.openshell_gateway.apply"
         ],
         "gateway": {
@@ -203,7 +203,7 @@
           "replace_triggered_by": [
             "terraform_data.agent_writer",
             "openshell_inference.inference_local-4dcf1b725a48b148ce57287f.credential_digest",
-            "openshell_api.brave_search_8ff3a02278e7_71458798e8e4.credential_digest"
+            "openshell_api.search_71458798e8e4.credential_digest"
           ]
         },
         "name": "writer",
@@ -231,7 +231,7 @@
         },
         "providers": [
           "${openshell_inference.inference_local-4dcf1b725a48b148ce57287f.ref}",
-          "${openshell_api.brave_search_8ff3a02278e7_71458798e8e4.ref}"
+          "${openshell_api.search_71458798e8e4.ref}"
         ],
         "workspace": "${openshell_workspace.deployment.ref}"
       }

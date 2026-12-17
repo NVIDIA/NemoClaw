@@ -35,10 +35,67 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    nemoclaw onboard single-sandbox-template.yaml --output my-deployment.yaml
    ```
 
-3. Select a harness. The menu offers OpenClaw, Hermes, and any other harness named in your template. A menu entry does not establish qualification.
+3. Select a harness. The menu offers OpenClaw, Hermes, Pi, and any other harness named in your template. A menu entry does not establish qualification.
+   Pi starts with its [terminal UI](../agents-inference/interfaces.md#pis-terminal-ui), and onboarding asks for the model's maximum response tokens and context window, which Pi needs for a model it doesn't ship.
+   A release or release candidate CLI selects the harness's image from its release, so onboarding does not ask for an image.
+   To change the image, choose another harness, or name the image for that harness in your template.
 4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
+   Ctrl+D confirms the image only when the image is already on the engine, and a release image usually is not pulled yet.
    **Esc** exits without saving.
+
+## Using Express on DGX Spark and DGX Station
+
+On a DGX Spark or DGX Station, onboarding without a template can offer Express, which writes the OpenClaw deployment that CI applies and checks for an agent reply on that platform, as the `SPARK-OPENCLAW` and `STATION-OPENCLAW` rows of the [deployment scenarios](../../examples/scenarios.md) describe.
+Express uses [managed vLLM](../agents-inference/models.md) with NVIDIA Nemotron 3 Super 120B-A12B NVFP4 on DGX Spark and NVIDIA Nemotron 3.5 Super VL 120B-A12B NVFP4 on DGX Station.
+It doesn't install drivers, Docker, or the NVIDIA Container Toolkit; prepare the host first, as the [Nemotron Super guide](../../examples/guides/nemotron-super.md#prepare-the-target-host) describes.
+
+Onboarding offers Express when all of the following are true:
+
+- The machine's firmware identifies it as a DGX Spark or DGX Station, and it runs Linux on ARM64.
+- A local Docker engine answers on a Unix socket.
+- `nvidia-smi` shows exactly one GPU of the platform's family: a GB10 on DGX Spark, or a GB300 on DGX Station.
+- That GPU and the host meet the platform's [hardware profile](../agents-inference/models.md#choosing-a-hardware-profile), including the driver version and, on DGX Spark, host memory.
+
+On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the check that failed, and onboarding continues with the guided questions.
+
+1. Start onboarding without a template.
+
+   ```sh
+   nemoclaw onboard --output my-deployment.yaml
+   ```
+
+2. On the welcome screen, press **Enter** for Express, or **G** for the guided questions.
+3. If the Docker engine holds more than one OpenClaw or vLLM runtime image, choose one. Onboarding selects a sole image itself, or the release's image when the engine has none.
+4. Review the summary and press **Enter** to save.
+
+The saved file targets the Docker engine that answered and leaves ports and the gateway network at their defaults.
+On a DGX Station that also shows a display GPU, the file selects the GB300 by UUID in the model service's `container.gpuDevices`, so it is specific to that machine.
+The first apply downloads the model weights before the agent starts.
+To skip the offer, run `nemoclaw onboard --no-express`; to start Express without the offer, or learn why the machine doesn't qualify, run `nemoclaw onboard --express`.
+
+## Selecting Network Presets
+
+For OpenClaw and Hermes, the network checklist offers `github`, `npm`, `pypi`, `huggingface`, `brave`, `weather`, and `public-reference`.
+Use **Up/Down** to move, **Space** to toggle selections, and **Enter** to continue.
+All presets start unchecked. Leaving them unchecked preserves the existing access.
+The Brave preset permits network access; it does not configure search or credentials.
+
+Large selections can currently fail during apply because NemoClaw stores the policy input in an OpenShell annotation with an 8,192-byte value limit.
+Selecting all seven presets exceeded that limit in testing; GitHub, npm, and PyPI together passed on both harnesses.
+The limit depends on the complete policy input, including supplied grants, rather than a fixed number of presets.
+Select fewer presets until [the provider snapshot storage fix](https://github.com/NVIDIA/NemoClaw/issues/15363) is delivered.
+If apply fails, it can retain deployment resources; follow [deployment recovery](../build-deploy/usage.md#updates-and-recovery) with the original state directory.
+
+Each selection writes two ordinary named grants: `<preset>` for the agent and `<preset>-tools` for the preset's command line tools.
+Both grants use the same endpoint restrictions.
+Review lists the grants in the **Network** row, and export retains them.
+The executable paths match the shipped OpenClaw and Hermes images; review them before switching to an image with a different layout.
+
+Supplied grants are preserved. If either generated grant name already exists, including in `grantRefs`, that preset is unavailable; rename the supplied grant or edit network access manually.
+Deselecting a preset removes only the grants added by the current authoring session.
+When you reopen saved YAML as a template, its grants are supplied configuration; onboarding does not infer earlier preset selections.
+Templates with an explicit policy or `policyRef`, and gateways whose policy is managed by APF, skip the checklist and retain their policy.
 
 ## Target Checks
 
@@ -48,10 +105,17 @@ These reads do not change the target.
 If a template uses an external Docker or Podman gateway, specify the image inspection engine in `spec.gateway.target.docker.engine` or `spec.gateway.target.podman.engine`.
 Without it, onboarding cannot verify the image on the selected engine.
 
-When no usable local image fits the harness, release and release candidate CLIs can suggest images from the release's `version-pins.json` on GitHub.
-The suggestions match the selected adapter in the release metadata. Onboarding selects a sole match or lists multiple matches as choices.
-If the pins are unavailable or name another release or Fabric revision, onboarding offers local images and manual entry.
-A suggested release image has not been pulled or validated on your engine. Apply can pull the digest and check it.
+Release and release candidate CLIs read the agent images of their release from its `version-pins.json` on GitHub.
+When the release lists one image for the selected harness, onboarding selects it. A template's own image for the harness it names is suggested instead, so you can keep it.
+Onboarding asks for the image when the CLI is not a release build, when the pins are unavailable or name another release or Fabric revision, or when the release lists several images for the harness.
+The question offers the template's own image for the harness and the engine's images that install the harness. When it has no images to offer, it accepts a typed digest.
+A release image has not been pulled or validated on your engine. Apply can pull the digest and check it.
+
+For a managed vLLM, Ollama, llama.cpp, or NIM service on a managed Docker gateway, onboarding also lists the engine's [runtime images](../build-deploy/build.md#building-a-runtime-image) for that service, newest first, by their `org.nemoclaw.backend` label and repository digest.
+An image is listed only if it also carries the labels the service requires, such as the bearer authentication labels for a service with `authentication`. When the engine holds images it cannot list, the question says why.
+When the engine holds none, a release or release candidate CLI offers the release's runtime image from `version-pins.json`.
+If the template already names a non-placeholder image digest, onboarding keeps it as the default choice; otherwise it selects a sole image, unless the engine holds images it cannot list, and names it on the next question, where pressing **Left Arrow** returns to the image menu and **Type another image** lets you enter a custom digest.
+A service with SSH placement runs on another host, so onboarding doesn't list images for it.
 Refer to [provider discovery](../reference/provider.md#engine-and-fabric-discovery) for the read contracts.
 
 ## Reviewing and Saving the YAML
@@ -61,7 +125,7 @@ The file names credential variables, not values.
 
 1. Review the summary for conflicts and unverified checks.
    A confirmed conflict blocks saving. An unverified check can leave an advisory that allows saving, but does not establish that the deployment will run.
-   If an automatically selected image conflicts with the configuration, onboarding prompts for another image. If you chose the image, the conflict stays in review.
+   If an image that onboarding selected conflicts with the configuration, onboarding asks for another image. If you chose the image, the conflict stays in review.
 2. Press **Left Arrow** to return to the questions if an answer needs to change.
 3. Correct any answer that caused a conflict.
 4. Press **Tab** on the review screen to show the complete YAML under **Configuration file**.

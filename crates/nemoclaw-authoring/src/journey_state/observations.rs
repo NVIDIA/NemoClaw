@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::BUILD_AGENT_IMAGES;
+use crate::{BUILD_AGENT_IMAGES, BUILD_RUNTIME_IMAGES};
 
 impl JourneyState {
     /// Resolve questions and readiness against the observations gathered so far.
@@ -69,6 +69,7 @@ impl JourneyState {
                 .insert(0, reason);
         }
         self.offer_agent_images(capabilities, &mut resolution.questions, observations);
+        self.offer_runtime_images(capabilities, &mut resolution.questions, observations);
         let Some(document) = resolution.assessment.document() else {
             return Ok(resolution);
         };
@@ -246,6 +247,15 @@ impl JourneyState {
                     .as_str()
                     .is_some_and(|reference| observations.image_rejection(reference).is_none())
             };
+            if let Some(named) = self.template_image(&question.id) {
+                let named = Value::String(named.to_owned());
+                if usable(&named) {
+                    if !references.contains(&named) {
+                        references.insert(0, named.clone());
+                    }
+                    question.suggestion = Some(named);
+                }
+            }
             let suggestion = question.suggestion.as_ref();
             if !suggestion.is_some_and(|image| references.contains(image) && usable(image)) {
                 question.suggestion = references
@@ -258,25 +268,181 @@ impl JourneyState {
         }
     }
 
-    /// Answer the sandbox image question with the sole usable local or release
-    /// image for the harness, unless the document names another, and say whether
-    /// it answered. Rejected choices remain visible but do not count. The read
-    /// depends on the harness, the target and the engine, so it waits until
-    /// none of their questions is open.
+    /// Offer each managed service image question the runtime images on the
+    /// gateway's engine for the service's backend, newest first, or the
+    /// release's runtime image when the engine has none; with neither, link
+    /// the build instructions. An explicit non-placeholder suggestion stays
+    /// selectable as the default; otherwise the suggestion is the first offered
+    /// image.
+    fn offer_runtime_images(
+        &self,
+        capabilities: &Capabilities,
+        questions: &mut [JourneyQuestion],
+        observations: &DiscoveryObservations,
+    ) {
+        let build_guide = nemoclaw_sdk::documentation_url(BUILD_RUNTIME_IMAGES);
+        for question in questions {
+            let Some(request) = self.runtime_images_request(&question.id) else {
+                continue;
+            };
+            let Some(observed) = observations
+                .get(&request)
+                .filter(|observed| observed.status == ObservationStatus::Available)
+            else {
+                continue;
+            };
+            let mut references: Vec<Value> = observed
+                .references
+                .iter()
+                .cloned()
+                .map(Value::String)
+                .collect();
+            let used_release_fallback = references.is_empty()
+                && capabilities
+                    .release_runtime_images
+                    .get(&request.backend)
+                    .is_some_and(|published| {
+                        references.push(Value::String(published.clone()));
+                        true
+                    });
+            if references.is_empty() {
+                question.note = Some(observed.reason.as_ref().map_or_else(
+                    || {
+                        format!(
+                            "No image on this engine runs {}; see {build_guide}.",
+                            request.backend
+                        )
+                    },
+                    |reason| format!("{reason} See {build_guide}."),
+                ));
+                continue;
+            }
+            let mut retained_explicit = false;
+            if let Some(explicit) = question.suggestion.as_ref().filter(|image| {
+                image
+                    .as_str()
+                    .is_some_and(|reference| !nemoclaw_sdk::config::is_placeholder_image(reference))
+                    && schema_accepts(&question.schema, image) == Some(true)
+            }) && !references.contains(explicit)
+            {
+                references.insert(0, explicit.clone());
+                retained_explicit = true;
+            }
+            if used_release_fallback {
+                // Say why the engine's own images aren't offered, when the
+                // read found some it couldn't use.
+                let found = observed.reason.clone().unwrap_or_else(|| {
+                    format!("No {} image was found on this engine.", request.backend)
+                });
+                let offered = if retained_explicit {
+                    "The release image is also offered; apply pulls it."
+                } else {
+                    "The release image is a suggestion; apply pulls it."
+                };
+                question.note = Some(format!("{found} {offered}"));
+            }
+            if !question
+                .suggestion
+                .as_ref()
+                .is_some_and(|image| references.contains(image))
+            {
+                question.suggestion = references.first().cloned();
+            }
+            question.kind = JourneyQuestionKind::Image;
+            question.choices = references;
+        }
+    }
+
+    /// Answer each managed service image question with the sole runtime image
+    /// offered for it, unless the document names another image that isn't the
+    /// template's placeholder or the read found images it couldn't offer, and
+    /// return the image it chose last. The read depends on the target and the
+    /// engine, so it waits until neither is open.
+    pub fn answer_single_runtime_images(
+        &mut self,
+        capabilities: &Capabilities,
+        observations: &DiscoveryObservations,
+    ) -> Option<String> {
+        let resolution = self
+            .resolve_with_observations(capabilities, observations)
+            .ok()?;
+        let open = |id: &str| resolution.questions().iter().any(|open| open.id() == id);
+        if open(GATEWAY_TARGET)
+            || gateway_engine(&self.authored.values).is_some_and(|(_, engine)| open(&engine))
+        {
+            return None;
+        }
+        let mut answered = None;
+        for question in resolution.questions() {
+            // When the read found images it couldn't offer, the question's
+            // note says why, so the user sees it.
+            if !self
+                .runtime_images_request(question.id())
+                .and_then(|request| observations.get(&request))
+                .is_some_and(|observed| {
+                    observed.status == ObservationStatus::Available && observed.reason.is_none()
+                })
+            {
+                continue;
+            }
+            let [only] = question.choices() else {
+                continue;
+            };
+            let Some(only) = only.as_str() else {
+                continue;
+            };
+            if self
+                .authored
+                .values
+                .pointer(question.id())
+                .and_then(Value::as_str)
+                .is_some_and(|named| {
+                    named != only && !nemoclaw_sdk::config::is_placeholder_image(named)
+                })
+            {
+                continue;
+            }
+            if self
+                .answer(
+                    capabilities,
+                    question.id(),
+                    Some(Value::String(only.to_owned())),
+                )
+                .is_ok()
+            {
+                self.decisions.defaulted.insert(question.id().to_owned());
+                answered = Some(only.to_owned());
+            }
+        }
+        answered
+    }
+
+    /// Answer the sandbox image question with the image this CLI's release
+    /// publishes for the harness, or else with the sole usable local or release
+    /// image for it, unless the document names another, and say which source
+    /// answered. Rejected choices remain visible but do not count. The release
+    /// image depends only on the harness, so it answers once the harness is
+    /// chosen. The local read depends on the harness, the target and the
+    /// engine, so it waits until none of their questions is open.
     pub fn answer_single_agent_images(
         &mut self,
         capabilities: &Capabilities,
         observations: &DiscoveryObservations,
-    ) -> bool {
-        let Ok(resolution) = self.resolve_with_observations(capabilities, observations) else {
-            return false;
-        };
+    ) -> Option<AgentImageSource> {
+        let resolution = self
+            .resolve_with_observations(capabilities, observations)
+            .ok()?;
         let open = |id: &str| resolution.questions().iter().any(|open| open.id() == id);
+        if harness_question(&self.authored.values).is_some_and(|id| open(&id)) {
+            return None;
+        }
+        if self.answer_release_image(capabilities, observations, &resolution) {
+            return Some(AgentImageSource::Release);
+        }
         if open(GATEWAY_TARGET)
             || gateway_engine(&self.authored.values).is_some_and(|(_, engine)| open(&engine))
-            || harness_question(&self.authored.values).is_some_and(|id| open(&id))
         {
-            return false;
+            return None;
         }
         let mut answered = false;
         for question in resolution.questions() {
@@ -319,7 +485,63 @@ impl JourneyState {
                 answered = true;
             }
         }
-        answered
+        answered.then_some(AgentImageSource::Local)
+    }
+
+    /// Answer the open sandbox image question with the one image this CLI's
+    /// release publishes for the chosen harness that no read rejected, and say
+    /// whether it answered. A template's own image for the harness it names
+    /// stays the suggestion, so a template can name another image.
+    fn answer_release_image(
+        &mut self,
+        capabilities: &Capabilities,
+        observations: &DiscoveryObservations,
+        resolution: &JourneyResolution,
+    ) -> bool {
+        let values = &self.authored.values;
+        let (Some(sandbox), Some(adapter)) = (sandbox_path(values), harness_kind(values)) else {
+            return false;
+        };
+        let id = format!("{sandbox}/image/ref");
+        if resolution.question(&id).is_none() {
+            return false;
+        }
+        let mut published = capabilities
+            .release_images
+            .get(adapter)
+            .into_iter()
+            .flatten()
+            .filter(|reference| observations.image_rejection(reference).is_none());
+        let (Some(only), None) = (published.next(), published.next()) else {
+            return false;
+        };
+        if self.template_image(&id).is_some() {
+            return false;
+        }
+        let only = only.clone();
+        if self
+            .answer(capabilities, &id, Some(Value::String(only)))
+            .is_err()
+        {
+            return false;
+        }
+        self.decisions.defaulted.insert(id);
+        true
+    }
+
+    /// The image the template names at the sandbox image question `id`, when
+    /// it is a real reference, the template names the harness now chosen, and
+    /// the document still holds it. It stays the suggestion, so a template can
+    /// name an image the engine and the release don't offer.
+    fn template_image(&self, id: &str) -> Option<&str> {
+        let values = &self.authored.values;
+        let base = self.definition.base.supplied();
+        let named = values.pointer(id).and_then(Value::as_str)?;
+        (!nemoclaw_sdk::config::is_placeholder_image(named)
+            && base.pointer(id).and_then(Value::as_str) == Some(named)
+            && harness_kind(base).is_some()
+            && harness_kind(base) == harness_kind(values))
+        .then_some(named)
     }
 
     /// Withdraw each image the journey chose itself once a read finds it can't

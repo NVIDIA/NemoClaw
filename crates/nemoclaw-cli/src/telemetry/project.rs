@@ -92,9 +92,8 @@ pub fn config(document: Option<&Document>) -> Config {
             .integration_bindings(&document.spec.integrations)
             .unwrap_or_default()
         {
-            if let Integration::WebSearch(web_search) = binding.definition {
-                search.insert(web_search.provider.name());
-            }
+            let Integration::Api(api) = binding.definition;
+            search.extend(api.endpoints.iter().filter_map(|url| search_service(url)));
         }
         config.mcp_configured |= sandbox
             .agent
@@ -106,6 +105,16 @@ pub fn config(document: Option<&Document>) -> Config {
     let search = search.into_iter().collect::<Vec<_>>().join(",");
     config.web_search = as_read(&search).unwrap_or_else(|| "none".into());
     config
+}
+
+/// The search service whose API an API endpoint calls, known by its host.
+fn search_service(endpoint: &str) -> Option<&'static str> {
+    let host = Url::parse(endpoint).ok()?.host_str()?.to_ascii_lowercase();
+    match host.trim_end_matches('.') {
+        "api.search.brave.com" => Some("brave"),
+        "api.tavily.com" => Some("tavily"),
+        _ => None,
+    }
 }
 
 /// The inference definition `name` visible to the sandbox's routes.
@@ -259,7 +268,8 @@ mod tests {
             }}},
             "inferenceProviders": {"vllm": {"provider": "openai", "serviceRef": "vllm"}},
             "integrations": {"search": {
-                "kind": "webSearch", "provider": "tavily", "credential": {"env": "TAVILY_API_KEY"},
+                "kind": "api", "endpoints": ["https://api.tavily.com"],
+                "credential": {"env": "TAVILY_API_KEY"}, "sandboxEnv": "TAVILY_API_KEY",
             }},
             "sandboxes": {
                 "alice": sandbox("nvidia.fabric.openclaw", json!({"default": "fast", "routes": [
@@ -441,7 +451,7 @@ mod tests {
 
     #[test]
     fn compute_driver_and_web_search_follow_the_document() {
-        let search = |provider: &str| json!({"kind": "webSearch", "provider": provider, "credential": {"env": "KEY"}});
+        let api = |endpoint: &str| json!({"kind": "api", "endpoints": [endpoint], "credential": {"env": "KEY"}});
         let spec = |gateway: Value, refs: [&[&str]; 2]| {
             let sandboxes: serde_json::Map<_, _> = refs
                 .iter()
@@ -457,7 +467,11 @@ mod tests {
                 .collect();
             document(json!({
                 "gateway": gateway,
-                "integrations": {"b": search("brave"), "t": search("tavily")},
+                "integrations": {
+                    "b": api("https://api.search.brave.com"),
+                    "t": api("https://api.tavily.com"),
+                    "x": api("https://bookings.example.com/mcp"),
+                },
                 "sandboxes": sandboxes,
             }))
         };
@@ -480,10 +494,13 @@ mod tests {
             assert_eq!(config.web_search, "none");
             assert!(!config.mcp_configured);
         }
+        // The search service is the one whose API host an attached API names.
         let managed = || json!({"management": "managed"});
         let web_search = |refs| config(Some(&spec(managed(), refs))).web_search;
         assert_eq!(web_search([&["b"], &["b"]]), "brave");
         assert_eq!(web_search([&[], &["t"]]), "tavily");
+        assert_eq!(web_search([&["x"], &["x", "t"]]), "tavily");
+        assert_eq!(web_search([&["x"], &[]]), "none");
         // Sandboxes that use different search services send each, sorted.
         assert_eq!(web_search([&["b"], &["t"]]), "brave,tavily");
     }

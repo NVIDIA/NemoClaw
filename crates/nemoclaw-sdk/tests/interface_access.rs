@@ -201,6 +201,41 @@ async fn hermes_terminal_reports_the_attach_command_for_its_kept_attachment_file
     );
 }
 
+/// Pi's terminal interface, experimental in Fabric, is opened by the launcher
+/// the runtime writes in its Pi directory; the launcher fetches what Pi needs
+/// from the runtime itself, so it needs no forward and no token. Pi keeps its
+/// state, so the launcher's path is known without a runtime ID.
+#[tokio::test]
+async fn pi_terminal_reports_the_launcher_in_its_kept_state_folder() {
+    let mut value = serde_json::to_value(document()).unwrap();
+    value["spec"]["sandboxes"]["reviewer"]["harness"] = json!({"kind": "nvidia.fabric.pi",
+        "settings": {"sdk": {"enabled": false}, "interfaces": {"terminal": {}}}});
+    let document = Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap();
+    let result = apply(
+        &document,
+        &[("assistant", "rt-openclaw-1"), ("reviewer", "")],
+    )
+    .await;
+    let terminal = result
+        .interfaces
+        .iter()
+        .find(|access| access.sandbox == "reviewer")
+        .unwrap();
+    assert_eq!(
+        *terminal,
+        InterfaceAccess {
+            sandbox: "reviewer".into(),
+            interface: "terminal".into(),
+            port: None,
+            token_path: None,
+            sign_in: SignIn::TerminalCommand,
+            terminal: Some(
+                "/sandbox/artifacts/.fabric/state/nvidia.fabric.pi/main/interfaces/terminal".into()
+            ),
+        }
+    );
+}
+
 /// Without interfaces, the result has none and its JSON omits the key.
 #[tokio::test]
 async fn a_deployment_without_interfaces_reports_none() {

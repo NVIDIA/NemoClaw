@@ -18,6 +18,7 @@ mod identity;
 mod journey_definition;
 mod journey_state;
 mod journey_tree;
+mod network_presets;
 mod partial_document;
 mod provider_presets;
 mod target_assessment;
@@ -32,9 +33,10 @@ pub use journey_definition::{
     JourneyDefinition, JourneyScope, JourneySelector, TargetPrerequisite,
 };
 pub use journey_state::{
-    DecisionStatus, JourneyQuestion, JourneyQuestionKind, JourneyQuestionReason, JourneyResolution,
-    JourneyState,
+    AgentImageSource, DecisionStatus, JourneyQuestion, JourneyQuestionKind, JourneyQuestionReason,
+    JourneyResolution, JourneyState,
 };
+pub use network_presets::{NetworkPreset, network_presets};
 pub use partial_document::{PartialAssessment, PartialDocument, PartialIssue, PartialIssueKind};
 pub use provider_presets::ProviderPreset;
 pub use target_assessment::{CompatibilityStatus, DiscoveryAssessment, assess_target};
@@ -42,6 +44,10 @@ pub use target_assessment::{CompatibilityStatus, DiscoveryAssessment, assess_tar
 /// Source-relative path to the agent image guide; resolve it with
 /// [`nemoclaw_sdk::documentation_url`] for the running build.
 pub const BUILD_AGENT_IMAGES: &str = "docs/build-deploy/build.md#building-agent-images";
+
+/// Source-relative path to the runtime image guide; resolve it with
+/// [`nemoclaw_sdk::documentation_url`] for the running build.
+pub const BUILD_RUNTIME_IMAGES: &str = "docs/build-deploy/build.md#building-a-runtime-image";
 
 mod fingerprint;
 mod sdk_schema;

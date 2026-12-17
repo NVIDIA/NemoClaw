@@ -24,6 +24,8 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["signal", "io-std", "io-util", "net"] }
 
 tempfile.workspace = true
+tar.workspace = true
+sha2.workspace = true
 # Telemetry: the 6.0 record, its generated schema, the install ID, and the sender.
 getrandom.workspace = true
 # The main domain of an inference endpoint, from the Public Suffix List.

@@ -6,8 +6,9 @@ use super::{
     labels::{label, terminal_text},
     logo::BrandImage,
     terminal::{
-        accept_review, agent_images_probe, ask_target, credential_probe, discover_before_input,
-        image_probe, local_engine_probe, model_catalog_probe,
+        accept_review, agent_images_probe, ask_target, check_express, credential_probe,
+        discover_before_input, express_pending, image_probe, local_engine_probe,
+        model_catalog_probe, prepare_before_input, runtime_images_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -23,7 +24,7 @@ use nemoclaw_sdk::{
     discovery::{
         AgentImagesObservation, AgentImagesRequest, CredentialRequest, DiscoveryObservation,
         DiscoveryQuery, DiscoveryRequest, EngineObservation, FabricObservation, GatewayObservation,
-        ObservationStatus,
+        ObservationStatus, RuntimeImagesObservation,
     },
     hardware_discovery::HardwareObservation,
     inference_discovery::{CredentialObservation, EndpointObservation},
@@ -250,6 +251,7 @@ fn configured_target_prerequisite_blocks_save_until_observed() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -480,6 +482,7 @@ fn default_journey_asks_route_choices_and_leaves_adapter_settings_at_their_defau
             "/metadata/name",
             "/spec/gateway/target",
             "inference:preset",
+            "network:presets",
             "/spec/sandboxes/assistant/image/ref",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
             "/spec/gateway/target/docker/engine",
@@ -692,13 +695,20 @@ fn the_configuration_file_opens_under_the_summary_as_the_saved_yaml() {
 }
 
 #[test]
-fn a_template_with_search_and_grants_summarizes_both() {
+fn a_template_with_an_api_and_grants_summarizes_both() {
     let mut values: Value = serde_saphyr::from_slice(include_bytes!(
         "../../../../examples/onboarding/openclaw.yaml"
     ))
     .unwrap();
     values["spec"]["integrations"] = serde_json::json!({
-        "search": {"kind": "webSearch", "provider": "brave", "credential": {"env": "BRAVE_API_KEY"}}
+        "search": {
+            "kind": "api",
+            "endpoints": ["https://api.search.brave.com"],
+            "credential": {"env": "BRAVE_API_KEY"},
+            "authStyle": "header",
+            "headerName": "X-Subscription-Token",
+            "rules": [{"allow": {"method": "GET", "path": "/res/v1/web/search"}}]
+        }
     });
     let sandbox = &mut values["spec"]["sandboxes"]["assistant"];
     sandbox["harness"]["kind"] = serde_json::json!("nvidia.fabric.hermes");
@@ -712,10 +722,10 @@ fn a_template_with_search_and_grants_summarizes_both() {
     std::fs::write(&path, serde_json::to_vec(&values).unwrap()).unwrap();
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
-    assert!(text.contains("Search Brave · BRAVE_API_KEY"), "{text}");
+    assert!(text.contains("Credential BRAVE_API_KEY"), "{text}");
     assert!(
         text.contains(
-            "Network Isolated: only the model and search endpoints, and the documentation grant"
+            "Network Isolated: only the model and API endpoints, and the documentation grant"
         ),
         "{text}"
     );
@@ -1502,6 +1512,7 @@ fn review_uses_authoring_readiness_for_an_observed_target_conflict() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -1640,12 +1651,33 @@ const IMAGE_QUESTION: &str = "/spec/sandboxes/assistant/image/ref";
 
 const RELEASE_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+const RELEASE_OPENCLAW_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
 /// The bundled capabilities with suggestions from a `v0.1.0-rc.5` release
 /// that lists `images` for Hermes.
 fn with_release_images(images: &[&str]) -> Capabilities {
+    let images: Vec<(&str, &str)> = images
+        .iter()
+        .map(|reference| ("nvidia.fabric.hermes", *reference))
+        .collect();
+    with_published_images(&images)
+}
+
+/// The bundled capabilities of a `v0.1.0-rc.5` release CLI whose release
+/// publishes one image for each harness.
+fn on_a_release_cli() -> Capabilities {
+    with_published_images(&[
+        ("nvidia.fabric.openclaw", RELEASE_OPENCLAW_IMAGE),
+        ("nvidia.fabric.hermes", RELEASE_IMAGE),
+    ])
+}
+
+/// The bundled capabilities with suggestions from a `v0.1.0-rc.5` release
+/// that lists each `(adapter, reference)` image.
+fn with_published_images(images: &[(&str, &str)]) -> Capabilities {
     let images: Vec<Value> = images
         .iter()
-        .map(|reference| serde_json::json!({"reference": reference, "adapters": ["nvidia.fabric.hermes"]}))
+        .map(|(adapter, reference)| serde_json::json!({"reference": reference, "adapters": [adapter]}))
         .collect();
     let pins = serde_json::json!({
         "release": "v0.1.0-rc.5",
@@ -1705,48 +1737,172 @@ fn reject_the_documents_image(wizard: &mut JourneyWizard) {
     );
 }
 
+/// Accept every suggestion until review, failing if the image is asked for,
+/// and checking that no local image list is read on the way.
+fn to_review_without_an_image_question(wizard: &mut JourneyWizard) {
+    for _ in 0..40 {
+        assert_eq!(agent_images_probe(wizard), None, "local images were read");
+        let Some(question) = wizard.question().unwrap() else {
+            return;
+        };
+        assert_ne!(question.id(), IMAGE_QUESTION, "the image was asked for");
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    panic!("the journey did not reach review");
+}
+
+fn image_of(wizard: &JourneyWizard) -> Option<&str> {
+    wizard
+        .state()
+        .values()
+        .pointer(IMAGE_QUESTION)
+        .and_then(Value::as_str)
+}
+
 #[test]
-fn a_single_release_image_fills_an_empty_engine_or_replaces_a_rejected_local_image() {
-    for local in [&[][..], &[HERMES_IMAGE]] {
-        let mut wizard = with_local_images(
-            with_release_images(&[RELEASE_IMAGE]),
-            "nvidia.fabric.hermes",
-            local,
+fn on_a_release_cli_choosing_the_harness_chooses_its_release_image() {
+    for (harness, image) in [
+        ("nvidia.fabric.openclaw", RELEASE_OPENCLAW_IMAGE),
+        ("nvidia.fabric.hermes", RELEASE_IMAGE),
+    ] {
+        let capabilities = on_a_release_cli();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        // The engine holds another image for the harness; the release's wins.
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.submit(Some(serde_json::json!(harness))).unwrap();
+        assert_eq!(image_of(&wizard), Some(image), "{harness}");
+        let text = flat(&screen(&wizard, 160, 40));
+        assert!(
+            text.contains(image) && text.contains("v0.1.0-rc.5"),
+            "{text}"
         );
-        if !local.is_empty() {
-            questions_until_review(&mut wizard);
-            reject_the_documents_image(&mut wizard);
-        }
-        assert_eq!(
-            wizard
-                .state()
-                .values()
-                .pointer(IMAGE_QUESTION)
-                .and_then(Value::as_str),
-            Some(RELEASE_IMAGE),
-            "the sole usable release image must be selected without another image question"
-        );
-        questions_until_review(&mut wizard);
+        to_review_without_an_image_question(&mut wizard);
         let yaml = wizard.configuration().unwrap().unwrap();
-        assert!(yaml.contains(RELEASE_IMAGE));
+        assert!(yaml.contains(image), "{yaml}");
     }
 }
 
 #[test]
-fn a_usable_local_image_takes_precedence_over_release_images() {
-    let wizard = with_local_images(
-        with_release_images(&[RELEASE_IMAGE]),
-        "nvidia.fabric.hermes",
-        &[HERMES_IMAGE],
+fn going_back_from_the_question_after_the_harness_lets_another_harness_change_the_image() {
+    let capabilities = on_a_release_cli();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.openclaw")))
+        .unwrap();
+    assert_eq!(image_of(&wizard), Some(RELEASE_OPENCLAW_IMAGE));
+    wizard.back();
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/spec/sandboxes/assistant/harness/kind"
+    );
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    assert_eq!(image_of(&wizard), Some(RELEASE_IMAGE));
+    to_review_without_an_image_question(&mut wizard);
+}
+
+/// The express OpenClaw template after `edit`, on a release CLI and a
+/// machine whose one Docker engine answered, after choosing `harness`.
+fn release_template_with(edit: impl FnOnce(&mut Value), harness: &str) -> JourneyWizard {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/onboarding/openclaw.yaml"
+    ))
+    .unwrap();
+    edit(&mut values);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, values.to_string()).unwrap();
+    let capabilities = on_a_release_cli();
+    let state = load_journey(Source::Template(&path), &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.submit(Some(serde_json::json!(harness))).unwrap();
+    wizard
+}
+
+#[test]
+fn a_template_image_is_kept_for_its_harness_and_replaced_by_the_release_image_otherwise() {
+    let mut kept =
+        release_template_with(with_image(Some(OPENCLAW_IMAGE)), "nvidia.fabric.openclaw");
+    assert_eq!(image_of(&kept), Some(OPENCLAW_IMAGE));
+    let asked = questions_until_review(&mut kept);
+    assert!(asked.iter().any(|id| id == IMAGE_QUESTION), "{asked:?}");
+
+    let switched = release_template_with(with_image(Some(OPENCLAW_IMAGE)), "nvidia.fabric.hermes");
+    assert_eq!(image_of(&switched), Some(RELEASE_IMAGE));
+
+    // The template's own image is a placeholder digest, which names no image.
+    let placeholder = release_template_with(|_| {}, "nvidia.fabric.openclaw");
+    assert_eq!(image_of(&placeholder), Some(RELEASE_OPENCLAW_IMAGE));
+}
+
+/// A template's own image for its harness stays the suggestion and a choice
+/// at the image question, even when the engine doesn't hold it. (#15366)
+#[test]
+fn a_template_image_the_engine_lacks_stays_the_suggestion_beside_local_images() {
+    const LOCAL_OPENCLAW_IMAGE: &str =
+        "nc-fabric@sha256:5555555555555555555555555555555555555555555555555555555555555555";
+    let wizard = release_template_with(with_image(Some(OPENCLAW_IMAGE)), "nvidia.fabric.openclaw");
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[LOCAL_OPENCLAW_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
     );
     assert_eq!(
-        wizard
-            .state()
-            .values()
-            .pointer(IMAGE_QUESTION)
-            .and_then(Value::as_str),
-        Some(HERMES_IMAGE)
+        question.choices(),
+        &[
+            serde_json::json!(OPENCLAW_IMAGE),
+            serde_json::json!(LOCAL_OPENCLAW_IMAGE)
+        ]
     );
+    wizard.advance();
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(image_of(&wizard), Some(OPENCLAW_IMAGE));
+}
+
+/// An engine image chosen because it is the only one there is a default the
+/// user didn't confirm, so going back asks for it even when the release also
+/// lists it. (#15366)
+#[test]
+fn a_local_image_the_release_also_lists_is_asked_for_again_on_back() {
+    const SECOND: &str = "ghcr.io/nvidia/nemoclaw/v1/alternate@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = with_local_images(
+        with_release_images(&[RELEASE_IMAGE, SECOND]),
+        "nvidia.fabric.hermes",
+        &[RELEASE_IMAGE],
+    );
+    assert_eq!(image_of(&wizard), Some(RELEASE_IMAGE));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(text.contains("Automatically selected image"), "{text}");
+    assert!(text.contains("back to change"), "{text}");
+    wizard.back();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+}
+
+#[test]
+fn a_release_image_the_review_rejects_is_asked_for_again_without_offering_it() {
+    let capabilities = on_a_release_cli();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    to_review_without_an_image_question(&mut wizard);
+    reject_the_documents_image(&mut wizard);
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_ne!(
+        question.suggestion(),
+        Some(&serde_json::json!(RELEASE_IMAGE))
+    );
+    assert_eq!(image_of(&wizard), None);
 }
 
 #[test]
@@ -2280,6 +2436,20 @@ fn going_back_from_the_question_after_a_chosen_image_asks_for_the_image() {
     );
 }
 
+/// A read that lands after going back to the image question doesn't answer it
+/// again under the user.
+#[test]
+fn a_late_read_does_not_answer_the_image_question_going_back_reached() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query.clone(), agent_images(&[HERMES_IMAGE]));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    wizard.back();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    assert!(wizard.automatic_image.is_none());
+}
+
 /// A rejected entry at the reopened image question keeps the question open,
 /// rather than bringing back the image the user went back to replace.
 #[test]
@@ -2348,17 +2518,29 @@ fn with_image(image: Option<&str>) -> impl FnOnce(&mut Value) {
 
 #[test]
 fn a_template_image_is_asked_about_unless_it_is_the_one_local_image() {
-    // The template's own image is a placeholder digest.
+    // The template's own image is a placeholder digest, which names no image,
+    // so the engine's image is suggested.
     let placeholder = template_at_the_image_question(|_| {}, &[OPENCLAW_IMAGE]);
+    let question = placeholder.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
+    );
+    // The template names another image, which stays the suggestion beside the
+    // engine's image. (#15366)
     let other = template_at_the_image_question(with_image(Some(HERMES_IMAGE)), &[OPENCLAW_IMAGE]);
-    for wizard in [placeholder, other] {
-        let question = wizard.question().unwrap().unwrap();
-        assert_eq!(question.id(), IMAGE_QUESTION);
-        assert_eq!(
-            question.suggestion(),
-            Some(&serde_json::json!(OPENCLAW_IMAGE))
-        );
-    }
+    let question = other.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(HERMES_IMAGE))
+    );
+    assert!(
+        question
+            .choices()
+            .contains(&serde_json::json!(OPENCLAW_IMAGE))
+    );
     let same = template_at_the_image_question(with_image(Some(OPENCLAW_IMAGE)), &[OPENCLAW_IMAGE]);
     let next = same
         .question()
@@ -3309,6 +3491,7 @@ fn an_unverified_target_the_journey_requires_blocks_saving_in_the_error_colour()
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -3377,7 +3560,7 @@ fn review_opens_at_the_top_after_going_back_and_returning() {
 }
 
 #[test]
-fn the_default_harness_menu_offers_openclaw_then_hermes() {
+fn the_default_harness_menu_offers_openclaw_hermes_then_pi() {
     let capabilities = Capabilities::available();
     let state = load_defaults(&capabilities);
     let mut wizard = JourneyWizard::new(capabilities, state);
@@ -3388,7 +3571,8 @@ fn the_default_harness_menu_offers_openclaw_then_hermes() {
         question.choices(),
         [
             serde_json::json!("nvidia.fabric.openclaw"),
-            serde_json::json!("nvidia.fabric.hermes")
+            serde_json::json!("nvidia.fabric.hermes"),
+            serde_json::json!("nvidia.fabric.pi")
         ]
     );
     assert_eq!(
@@ -3644,4 +3828,923 @@ fn the_review_footer_fits_the_narrowest_terminal() {
         }
         wizard.toggle_configuration();
     }
+}
+
+const SERVICE_IMAGE_QUESTION: &str = "/spec/services/super/image";
+const VLLM_IMAGE: &str =
+    "nc-prototype-vllm@sha256:7777777777777777777777777777777777777777777777777777777777777777";
+const OLDER_VLLM_IMAGE: &str =
+    "nc-prototype-vllm@sha256:8888888888888888888888888888888888888888888888888888888888888888";
+const RELEASE_VLLM_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// The DGX Spark OpenClaw example, a managed vLLM service named `super`, on a
+/// machine whose one Docker engine answered, at the service's image question.
+/// The example's placeholder agent image is replaced on the way.
+fn at_the_service_image_question(capabilities: Capabilities) -> JourneyWizard {
+    at_the_service_image_question_with(capabilities, |_| {})
+}
+
+/// The DGX Spark OpenClaw example after `edit`, at the service's image question.
+fn at_the_service_image_question_with(
+    capabilities: Capabilities,
+    edit: impl FnOnce(&mut Value),
+) -> JourneyWizard {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml"
+    ))
+    .unwrap();
+    edit(&mut values);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, values.to_string()).unwrap();
+    let state = load_journey(Source::Template(&path), &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    for _ in 0..60 {
+        let question = wizard.question().unwrap().expect("a question");
+        if question.id() == SERVICE_IMAGE_QUESTION {
+            return wizard;
+        }
+        if question.id() == IMAGE_QUESTION {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+            continue;
+        }
+        wizard.advance();
+        assert!(
+            wizard.error.is_none(),
+            "{}: {:?}",
+            question.id(),
+            wizard.error
+        );
+    }
+    panic!("the journey did not reach the service image question");
+}
+
+/// The engine's runtime images for the backend asked about.
+fn runtime_images(references: &[&str]) -> DiscoveryObservation {
+    DiscoveryObservation::RuntimeImages(RuntimeImagesObservation {
+        status: ObservationStatus::Available,
+        reason: None,
+        references: references
+            .iter()
+            .map(|reference| (*reference).into())
+            .collect(),
+    })
+}
+
+/// The bundled capabilities with a `v0.1.0-rc.5` release whose pins name
+/// `image` as its vLLM runtime.
+fn with_release_vllm_image(image: &str) -> Capabilities {
+    let pins = serde_json::json!({
+        "release": "v0.1.0-rc.5",
+        "components": {
+            "fabric": {
+                "version": nemoclaw_sdk::fabric_catalog::FabricCatalog::bundled_ref().fabric_revision
+            },
+            "vllm": {"image": image, "version": "v0.1.0-rc.5"},
+        },
+        "agentImages": [],
+    });
+    Capabilities::available()
+        .with_release_pins(pins.to_string().as_bytes(), "v0.1.0-rc.5")
+        .unwrap()
+}
+
+#[test]
+fn the_only_vllm_image_on_the_engine_answers_the_service_image_question() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).expect("the service image question reads the engine");
+    assert_eq!(
+        query,
+        DiscoveryQuery::RuntimeImages(nemoclaw_sdk::discovery::RuntimeImagesRequest {
+            engine: "unix:///var/run/docker.sock".into(),
+            backend: "vllm".into(),
+            // The example's service uses bearer authentication.
+            labels: [
+                ("org.nemoclaw.backend", "vllm"),
+                ("org.nemoclaw.inference.authentication", "bearer-v1"),
+                ("org.nemoclaw.inference.routes", "openai-v2"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect(),
+        })
+    );
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert_ne!(
+        wizard
+            .question()
+            .unwrap()
+            .map(|question| question.id().to_owned()),
+        Some(SERVICE_IMAGE_QUESTION.to_owned()),
+        "the sole image should answer the question"
+    );
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(VLLM_IMAGE))
+    );
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(
+        text.contains("only image discovered for this service's runtime"),
+        "{text}"
+    );
+    assert!(text.contains(VLLM_IMAGE), "{text}");
+}
+
+#[test]
+fn several_vllm_images_stay_a_choice_that_suggests_the_newest() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE, OLDER_VLLM_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(VLLM_IMAGE),
+            serde_json::json!(OLDER_VLLM_IMAGE)
+        ]
+    );
+    assert_eq!(question.suggestion(), Some(&serde_json::json!(VLLM_IMAGE)));
+}
+
+#[test]
+fn the_release_vllm_image_answers_when_the_engine_has_none() {
+    let mut wizard = at_the_service_image_question(with_release_vllm_image(RELEASE_VLLM_IMAGE));
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[]));
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(RELEASE_VLLM_IMAGE))
+    );
+}
+
+/// When the engine holds vLLM images it can't offer, the release image is
+/// offered beside the read's reason instead of being chosen without asking.
+#[test]
+fn engine_images_the_read_could_not_offer_keep_its_reason_beside_the_release_image() {
+    let mut wizard = at_the_service_image_question(with_release_vllm_image(RELEASE_VLLM_IMAGE));
+    let query = runtime_images_probe(&wizard).unwrap();
+    let reason = "Images for vllm were found, but none has a repository digest. On Docker Desktop, enable the containerd image store and rebuild the image.";
+    wizard.record(
+        query,
+        DiscoveryObservation::RuntimeImages(RuntimeImagesObservation {
+            status: ObservationStatus::Available,
+            reason: Some(reason.into()),
+            references: Vec::new(),
+        }),
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(question.choices(), [serde_json::json!(RELEASE_VLLM_IMAGE)]);
+    let note = question.note().unwrap_or_default();
+    assert!(note.contains("containerd image store"), "{note}");
+    assert!(note.contains("release image"), "{note}");
+    assert!(!note.contains("No vllm image was found"), "{note}");
+}
+
+#[test]
+fn an_engine_without_vllm_images_links_the_runtime_build_instructions() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    let note = question.note().unwrap_or_default();
+    assert!(note.contains("building-a-runtime-image"), "{note}");
+}
+
+#[test]
+fn an_explicit_template_service_image_stays_the_default_and_enter_keeps_it() {
+    let mut wizard = at_the_service_image_question_with(Capabilities::available(), |values| {
+        values["spec"]["services"]["super"]["image"] = serde_json::json!(OLDER_VLLM_IMAGE);
+    });
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(OLDER_VLLM_IMAGE),
+            serde_json::json!(VLLM_IMAGE)
+        ]
+    );
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+}
+
+#[test]
+fn going_back_from_an_automatically_selected_runtime_image_allows_typing_another() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(VLLM_IMAGE))
+    );
+    wizard.press(key(KeyCode::Left));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert!(question.allows_custom_answer());
+    let shown = flat(&screen(&wizard, 140, 40));
+    assert!(shown.contains("Type another image"), "{shown}");
+    wizard.press(key(KeyCode::Down));
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.custom_answer);
+    for ch in OLDER_VLLM_IMAGE.chars() {
+        wizard.press(key(KeyCode::Char(ch)));
+    }
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+}
+
+/// A read that lands after going back to the service image question doesn't
+/// answer it again under the user.
+#[test]
+fn a_late_read_does_not_answer_the_service_image_question_going_back_reached() {
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query.clone(), runtime_images(&[VLLM_IMAGE]));
+    assert_ne!(
+        wizard.question().unwrap().unwrap().id(),
+        SERVICE_IMAGE_QUESTION
+    );
+    wizard.press(key(KeyCode::Left));
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        SERVICE_IMAGE_QUESTION
+    );
+    assert!(wizard.automatic_image.is_none());
+    // Answering moves on as before.
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(VLLM_IMAGE))
+    );
+}
+
+#[test]
+fn an_explicit_template_service_image_stays_the_default_over_release_fallback() {
+    let mut wizard =
+        at_the_service_image_question_with(with_release_vllm_image(RELEASE_VLLM_IMAGE), |values| {
+            values["spec"]["services"]["super"]["image"] = serde_json::json!(OLDER_VLLM_IMAGE);
+        });
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), SERVICE_IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(OLDER_VLLM_IMAGE),
+            serde_json::json!(RELEASE_VLLM_IMAGE)
+        ]
+    );
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+    let note = question.note().unwrap_or_default();
+    assert!(note.contains("also offered"), "{note}");
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    assert_eq!(
+        wizard.state().values().pointer(SERVICE_IMAGE_QUESTION),
+        Some(&serde_json::json!(OLDER_VLLM_IMAGE))
+    );
+}
+
+/// A machine whose firmware is `firmware`, with 128 GiB of memory and `gpus`.
+fn dgx_host(
+    firmware: nemoclaw_runtime::hardware::firmware::FirmwareIdentity,
+    gpus: &[(&str, u32)],
+) -> crate::express::Host {
+    use nemoclaw_runtime::hardware::{Capacity, GIB, Gpu, GpuMemory};
+    let mut capacity = Capacity {
+        firmware,
+        architecture: "arm64".into(),
+        total: 128 * GIB,
+        available: 120 * GIB,
+        free: 100 * GIB,
+        ..Default::default()
+    };
+    capacity.set_gpus(
+        gpus.iter()
+            .enumerate()
+            .map(|(index, (name, compute))| Gpu {
+                pci_device_id: None,
+                index: index as u32,
+                uuid: format!("GPU-{index}0000000-0000-0000-0000-000000000000"),
+                name: (*name).into(),
+                driver_major: 580,
+                compute_capability: *compute,
+                memory: (*compute == 103).then_some(GpuMemory {
+                    total: 252 * GIB,
+                    free: 250 * GIB,
+                }),
+            })
+            .collect(),
+    );
+    crate::express::Host {
+        firmware,
+        capacity: Ok(capacity),
+    }
+}
+
+fn dgx_spark() -> crate::express::Host {
+    dgx_host(
+        nemoclaw_runtime::hardware::firmware::FirmwareIdentity::DgxSpark,
+        &[("NVIDIA GB10", 121)],
+    )
+}
+
+/// The default journey on a machine whose one Docker engine answered, on the
+/// welcome screen after onboarding read `host` for Express.
+fn welcomed_on(host: crate::express::Host, mode: crate::ExpressMode) -> JourneyWizard {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    assert!(express_pending(&wizard, mode));
+    check_express(&mut wizard, mode, host).unwrap();
+    assert!(!express_pending(&wizard, mode));
+    wizard
+}
+
+#[test]
+fn the_welcome_screen_offers_express_on_a_qualifying_dgx_spark() {
+    let wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(
+        text.contains("Detected DGX Spark with NVIDIA GB10."),
+        "{text}"
+    );
+    assert!(
+        text.contains("nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"),
+        "{text}"
+    );
+    assert!(text.contains("Enter Express"), "{text}");
+    assert!(text.contains("G guided questions"), "{text}");
+}
+
+#[test]
+fn express_asks_only_for_the_images_discovery_leaves_open_and_saves_the_live_case_deployment() {
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[OPENCLAW_IMAGE]));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        SERVICE_IMAGE_QUESTION
+    );
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    wizard.advance();
+    assert!(wizard.accepted, "{:?}", wizard.error);
+    let saved: Value = serde_saphyr::from_str(&wizard.saved_yaml().unwrap()).unwrap();
+    for (pointer, expected) in [
+        ("/spec/gateway/target/docker/engine", DOCKER_ENGINE),
+        ("/spec/sandboxes/assistant/image/ref", OPENCLAW_IMAGE),
+        ("/spec/services/super/image", VLLM_IMAGE),
+        ("/spec/services/super/hardware/profile", "dgx-spark"),
+        (
+            "/spec/sandboxes/assistant/harness/kind",
+            "nvidia.fabric.openclaw",
+        ),
+    ] {
+        assert_eq!(
+            saved.pointer(pointer),
+            Some(&serde_json::json!(expected)),
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn g_on_the_welcome_screen_and_back_from_express_lead_to_the_guided_questions() {
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    wizard.back();
+    assert!(!wizard.started);
+    wizard.press(key(KeyCode::Char('g')));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/spec/sandboxes/assistant/harness/kind"
+    );
+}
+
+#[test]
+fn a_dgx_station_that_fails_a_check_says_why_and_begins_the_guided_questions() {
+    let display_only = dgx_host(
+        nemoclaw_runtime::hardware::firmware::FirmwareIdentity::DgxStation,
+        &[("NVIDIA RTX PRO 2000 Blackwell", 120)],
+    );
+    let mut wizard = welcomed_on(display_only, crate::ExpressMode::Offer);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(
+        text.contains("Express isn't available on this DGX Station: No GB300 GPU"),
+        "{text}"
+    );
+    assert!(text.contains("Enter begin"), "{text}");
+    wizard.advance();
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/spec/sandboxes/assistant/harness/kind"
+    );
+}
+
+#[test]
+fn required_express_starts_without_the_offer_or_fails_with_the_reason() {
+    let wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Require);
+    assert!(wizard.started);
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    for (host, expected) in [
+        (
+            dgx_host(
+                nemoclaw_runtime::hardware::firmware::FirmwareIdentity::Other,
+                &[],
+            ),
+            "Express needs a DGX Spark or DGX Station.",
+        ),
+        (
+            dgx_host(
+                nemoclaw_runtime::hardware::firmware::FirmwareIdentity::DgxStation,
+                &[],
+            ),
+            "Express isn't available on this DGX Station: No GB300 GPU",
+        ),
+    ] {
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.started = false;
+        let error = check_express(&mut wizard, crate::ExpressMode::Require, host)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with(expected), "{error}");
+    }
+}
+
+#[test]
+fn express_waits_for_this_machines_engines_and_is_not_read_when_off() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: DOCKER_ENGINE.into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let wizard =
+        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    let wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    assert!(!express_pending(&wizard, crate::ExpressMode::Off));
+}
+
+#[test]
+fn express_on_a_docker_engine_that_refused_the_user_names_the_refusal() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: "unix:///var/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    wizard.remember(DiscoveryObservations::new().with(
+        DiscoveryQuery::Engine(candidate),
+        DiscoveryObservation::Engine(EngineObservation {
+            reason: Some("observation permission denied".into()),
+            ..engine_observation(ObservationStatus::Unknown)
+        }),
+    ));
+    check_express(&mut wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&wizard, 240, 40));
+    assert!(
+        text.contains(
+            "The Docker engine at unix:///var/run/docker.sock didn't answer: observation permission denied."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("docker group"), "{text}");
+}
+
+#[tokio::test]
+async fn required_express_discovers_images_before_accepting_input() {
+    let candidate = DiscoveryRequest {
+        engine: DOCKER_ENGINE.into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let read_for = |agents: &'static [&'static str], runtimes: &'static [&'static str]| {
+        async move |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
+            let mut observed = DiscoveryObservations::new();
+            for query in queries {
+                let observation = match &query {
+                    DiscoveryQuery::Engine(_) => DiscoveryObservation::Engine(engine_observation(
+                        ObservationStatus::Available,
+                    )),
+                    DiscoveryQuery::AgentImages(_) => agent_images(agents),
+                    DiscoveryQuery::RuntimeImages(_) => runtime_images(runtimes),
+                    DiscoveryQuery::Fabric(_) => DiscoveryObservation::Fabric(FabricObservation {
+                        status: ObservationStatus::Available,
+                        ..FabricObservation::unknown("fixture")
+                    }),
+                    _ => continue,
+                };
+                observed.record(query, observation);
+            }
+            Ok(observed)
+        }
+    };
+
+    // One matching image of each kind reaches review without a keypress.
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    let mut queued = std::collections::VecDeque::new();
+    let continued = prepare_before_input(
+        &mut wizard,
+        crate::ExpressMode::Require,
+        read_for(&[OPENCLAW_IMAGE], &[VLLM_IMAGE]),
+        async |_| Ok(dgx_spark()),
+        &CancellationToken::new(),
+        &mut queued,
+        || Ok(None),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(continued);
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+
+    // Multiple agent images show their choices immediately without a keypress.
+    const OLDER_OPENCLAW_IMAGE: &str =
+        "nc-fabric@sha256:9999999999999999999999999999999999999999999999999999999999999999";
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard =
+        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+    let mut queued = std::collections::VecDeque::new();
+    let continued = prepare_before_input(
+        &mut wizard,
+        crate::ExpressMode::Require,
+        read_for(&[OPENCLAW_IMAGE, OLDER_OPENCLAW_IMAGE], &[VLLM_IMAGE]),
+        async |_| Ok(dgx_spark()),
+        &CancellationToken::new(),
+        &mut queued,
+        || Ok(None),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(continued);
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(OPENCLAW_IMAGE),
+            serde_json::json!(OLDER_OPENCLAW_IMAGE),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn keys_typed_before_express_changes_the_welcome_screen_are_dropped() {
+    use crossterm::event::Event;
+
+    for mode in [crate::ExpressMode::Offer, crate::ExpressMode::Require] {
+        let candidate = DiscoveryRequest {
+            engine: DOCKER_ENGINE.into(),
+            compute_driver: ComputeDriver::Docker,
+        };
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard =
+            JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+        let mut queued = std::collections::VecDeque::from([
+            Event::Key(key(KeyCode::Enter)),
+            Event::Resize(120, 40),
+        ]);
+        let mut pending = std::collections::VecDeque::from([
+            Event::Key(key(KeyCode::Enter)),
+            Event::Resize(140, 45),
+        ]);
+        let continued = prepare_before_input(
+            &mut wizard,
+            mode,
+            async |queries, _| {
+                let mut observed = DiscoveryObservations::new();
+                for query in queries {
+                    let observation = match &query {
+                        DiscoveryQuery::Engine(_) => DiscoveryObservation::Engine(
+                            engine_observation(ObservationStatus::Available),
+                        ),
+                        DiscoveryQuery::AgentImages(_) => agent_images(&[OPENCLAW_IMAGE]),
+                        DiscoveryQuery::RuntimeImages(_) => runtime_images(&[VLLM_IMAGE]),
+                        DiscoveryQuery::Fabric(_) => {
+                            DiscoveryObservation::Fabric(FabricObservation {
+                                status: ObservationStatus::Available,
+                                ..FabricObservation::unknown("fixture")
+                            })
+                        }
+                        _ => continue,
+                    };
+                    observed.record(query, observation);
+                }
+                Ok(observed)
+            },
+            async |_| Ok(dgx_spark()),
+            &CancellationToken::new(),
+            &mut queued,
+            || Ok(pending.pop_front()),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
+        assert!(continued, "{mode:?}");
+        assert_eq!(wizard.started, mode == crate::ExpressMode::Require);
+        assert!(
+            queued.iter().all(|event| !matches!(event, Event::Key(_))),
+            "{mode:?}: stale keys survived Express changing the screen: {queued:?}"
+        );
+        assert!(
+            queued.contains(&Event::Resize(120, 40)) && queued.contains(&Event::Resize(140, 45)),
+            "{mode:?}: resize events should be preserved: {queued:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancellation_keys_in_the_post_express_drain_are_not_swallowed() {
+    use crossterm::event::Event;
+
+    for (event, expect_cancelled) in [
+        (key(KeyCode::Esc), false),
+        (
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            true,
+        ),
+    ] {
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.started = false;
+        let mut queued = std::collections::VecDeque::new();
+        let mut pending = std::collections::VecDeque::from([Event::Key(event)]);
+        let result = prepare_before_input(
+            &mut wizard,
+            crate::ExpressMode::Offer,
+            async |_, _| Ok(DiscoveryObservations::new()),
+            // Resolve immediately so wait_for_discovery does not poll before
+            // the post-check_express drain runs.
+            async |_| Ok(dgx_spark()),
+            &CancellationToken::new(),
+            &mut queued,
+            || Ok(pending.pop_front()),
+            |_| Ok(()),
+        )
+        .await;
+        if expect_cancelled {
+            let err = result.unwrap_err();
+            assert!(
+                err.downcast_ref::<Error>()
+                    .is_some_and(|error| matches!(error, Error::Cancelled)),
+                "{err}"
+            );
+        } else {
+            assert!(!result.unwrap(), "Esc was swallowed by the stale-key drain");
+        }
+    }
+}
+
+#[test]
+fn welcome_screen_navigation_does_not_carry_into_express_or_guided_questions() {
+    const OLDER_OPENCLAW_IMAGE: &str =
+        "nc-fabric@sha256:9999999999999999999999999999999999999999999999999999999999999999";
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.press(key(KeyCode::Down));
+    wizard.press(key(KeyCode::Char('x')));
+    wizard.press(key(KeyCode::Enter));
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[OPENCLAW_IMAGE, OLDER_OPENCLAW_IMAGE]));
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(wizard.choice_index(&question), 0);
+    assert!(!wizard.selection_changed);
+    assert!(wizard.input.is_empty());
+}
+
+#[tokio::test]
+async fn escape_and_ctrl_c_cancel_the_express_host_read() {
+    use crossterm::event::Event;
+
+    let run_with_key = async |event: KeyEvent| {
+        let capabilities = Capabilities::available();
+        let state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let mut wizard = on_one_docker_engine(capabilities, state);
+        wizard.started = false;
+        let mut queued = std::collections::VecDeque::new();
+        let mut sent = false;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            prepare_before_input(
+                &mut wizard,
+                crate::ExpressMode::Offer,
+                async |_, _| Ok(DiscoveryObservations::new()),
+                async |cancel| {
+                    cancel.cancelled().await;
+                    Err(Error::Cancelled)
+                },
+                &CancellationToken::new(),
+                &mut queued,
+                move || {
+                    if sent {
+                        Ok(None)
+                    } else {
+                        sent = true;
+                        Ok(Some(Event::Key(event)))
+                    }
+                },
+                |_| Ok(()),
+            ),
+        )
+        .await
+        .expect("host read did not respond to cancellation key")
+    };
+
+    assert!(!run_with_key(key(KeyCode::Esc)).await.unwrap());
+    let err = run_with_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
+        .await
+        .unwrap_err();
+    assert!(
+        err.downcast_ref::<Error>()
+            .is_some_and(|error| matches!(error, Error::Cancelled)),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_failed_express_journey_makes_express_unavailable_in_offer_mode_and_errors_in_require_mode() {
+    use nemoclaw_sdk::fabric_catalog::FabricCatalog;
+
+    let mut catalog = FabricCatalog::bundled();
+    let openclaw = catalog
+        .adapters
+        .iter()
+        .find(|adapter| adapter.descriptor["adapter_id"] == "nvidia.fabric.openclaw")
+        .unwrap()
+        .clone();
+    let mut conflicting = openclaw.clone();
+    conflicting.descriptor["settings_schema"] =
+        serde_json::json!({"type": "object", "properties": {"conflict": {"type": "boolean"}}});
+    catalog.adapters.push(conflicting);
+    let capabilities = Capabilities::from_catalog(&catalog);
+
+    // Build a valid default state from normal capabilities, then test check_express
+    // against the conflicting capabilities that break express_journey.
+    let normal = Capabilities::available();
+    let state = load_journey(Source::Defaults, &normal).unwrap();
+
+    let mut offer_wizard = on_one_docker_engine(capabilities.clone(), state.clone());
+    offer_wizard.started = false;
+    check_express(&mut offer_wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&offer_wizard, 160, 40));
+    assert!(
+        text.contains("Express isn't available on this DGX Spark:"),
+        "{text}"
+    );
+
+    let mut require_wizard = on_one_docker_engine(capabilities, state);
+    require_wizard.started = false;
+    assert!(
+        check_express(
+            &mut require_wizard,
+            crate::ExpressMode::Require,
+            dgx_spark()
+        )
+        .is_err()
+    );
+}
+
+fn at_network_checklist() -> JourneyWizard {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    for _ in 0..40 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|q| q.id() == "network:presets")
+        {
+            break;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert_eq!(wizard.question().unwrap().unwrap().id(), "network:presets");
+    wizard
+}
+
+#[test]
+fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
+    let mut wizard = at_network_checklist();
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    let rendered = screen(&wizard, 120, 45);
+    assert!(rendered.contains("[x] github"), "{rendered}");
+    assert!(rendered.contains("[x] npm"), "{rendered}");
+    wizard.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+    assert!(grants.get("github").is_some(), "agent needs GitHub access");
+    assert!(
+        grants.get("github-tools").is_some(),
+        "tools need GitHub access"
+    );
+    assert!(grants.get("npm").is_some(), "agent needs npm access");
+    assert!(grants.get("npm-tools").is_some(), "tools need npm access");
+    wizard.back();
+    let revisited = screen(&wizard, 120, 45);
+    assert!(
+        revisited.contains("[x] github"),
+        "revisiting must retain selections: {revisited}"
+    );
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.advance();
+    let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+    assert!(
+        grants.get("github").is_none(),
+        "deselection removes the harness grant"
+    );
+    assert!(
+        grants.get("github-tools").is_none(),
+        "deselection removes the tool grant"
+    );
+    assert!(grants.get("npm").is_some(), "other selections survive");
+}
+
+#[test]
+fn network_checklist_requires_enter_before_delegating_pending_marks() {
+    let mut wizard = at_network_checklist();
+    assert!(wizard.can_delegate());
+    wizard.press(key(KeyCode::Char(' ')));
+    assert!(!wizard.can_delegate(), "first toggle needs confirmation");
+    wizard.advance();
+    assert!(wizard.can_delegate());
+    wizard.back();
+    assert!(!wizard.can_delegate(), "restored marks need confirmation");
+}
+
+#[test]
+fn network_checklist_footer_fits_the_narrowest_terminal() {
+    let text = flat(&screen(&at_network_checklist(), 72, 24));
+    for key in ["Space toggle", "Enter continue", "Esc exit"] {
+        assert!(text.contains(key), "{key:?} in {text}");
+    }
+}
+
+#[test]
+fn network_checklist_marks_survive_automatic_image_selection() {
+    let checklist = at_network_checklist().question().unwrap().unwrap();
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    // The default journey asks for the image first. Seed pending marks
+    // directly to exercise discovery independently of question order without
+    // triggering the going-back guard that suppresses automatic selection.
+    let marks = vec![Value::from("github")];
+    wizard.checked = Some(marks.clone());
+    wizard.remember(DiscoveryObservations::new().with(query, agent_images(&[HERMES_IMAGE])));
+    assert_eq!(
+        wizard
+            .automatic_image
+            .as_ref()
+            .map(|image| image.reference.as_str()),
+        Some(HERMES_IMAGE)
+    );
+    assert_eq!(wizard.checked(&checklist), marks);
 }

@@ -53,12 +53,13 @@ A checkout built before the rename may also hold an ignored `fern/_main/` direct
 The v1 [changelog overview](../../docs/changelog/overview.md) introduces the release series.
 Fern displays each `docs/changelog/YYYY-MM-DD.md` file as a searchable entry.
 Use the version as its heading, for example `## v0.1.0`.
-Merge each final release's entry before its tag: [staging and the public documentation workflow refuse a final tag without exactly one entry](releases.md#documentation-release-notes).
+Merge each final release's entry before cutting the candidate intended for publication.
+The [final tag uses the approved candidate's commit](releases.md#publishing). Both staging and the public documentation build require exactly one entry.
 Keep changes between release candidates in the [maintainer notes](release-candidates.md).
 
-Before publishing the 0.1.0 entry, verify the changes against the release tag and confirm the date in the filename.
+Verify the changes and date against the planned release from the candidate commit.
 If the filename changes, redirect the draft entry URL to the published entry. Add the redirect to both `fern/product.yml` for the standalone product and `fern/docs.yml` for the local preview. Keep legacy v1 aliases in sync across those files and keep `release-notes` canonical.
-Use the published release date for each subsequent entry.
+If the entry needs a correction after tagging the RC, cut and qualify a new candidate.
 
 ## Validating Locally
 
@@ -163,7 +164,7 @@ Each v1 release updates the same public path, `https://docs.nvidia.com/nemoclaw/
 To roll back or correct the published v1 documentation, use one of these paths:
 
 - **Republish an earlier release.** Open the `CD / Documentation` run for the last good final tag and choose **Re-run all jobs**. The `Release` job publishes that tag's content again. Do not rerun only `Release`, because the build tool artifact from Validate expires after one day.
-- **Publish a correction.** Revert the source or configuration change on `v1`, validate staging, and publish a new release tag. A new tag also starts the release staging workflow.
+- **Publish a correction.** Merge the fix on `v1`, validate staging, and [cut a new candidate](releases.md#staging-from-a-tag). Follow the [publication procedure](releases.md#publishing) for the next patch. A final tag also starts product publication.
 - **Publish urgently from a workstation.** A documentation writer or Fern admin who is logged in to the Fern CLI can publish from a checkout of the final tag:
 
   ```sh

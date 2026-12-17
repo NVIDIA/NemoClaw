@@ -13,6 +13,8 @@ publish = false
 nemoclaw-authoring = { path = "../nemoclaw-authoring" }
 nemoclaw-discovery = { path = "../nemoclaw-discovery" }
 nemoclaw-sdk = { path = "../nemoclaw-sdk" }
+# Hardware reads and the hardware profile check, without the service supervisor.
+nemoclaw-runtime = { path = "../nemoclaw-runtime", default-features = false }
 clap.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
