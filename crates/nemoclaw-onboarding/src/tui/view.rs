@@ -1452,7 +1452,7 @@ impl JourneyWizard {
         }
         let bar = Rect {
             width: 1,
-            height: u16::try_from(needed)
+            height: u16::try_from(needed.saturating_add(5))
                 .unwrap_or(u16::MAX)
                 .min(question.height),
             ..question
@@ -1635,6 +1635,7 @@ fn focus_bar(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
     let rows = area.height.max(1);
     for row in 0..area.height {
         let depth = f32::from(row) / f32::from(rows);
+        let tail = area.height.saturating_sub(1 + row);
         let pulse = scene.shimmer.map_or(0.0, |time| {
             let position = (time * 0.5).rem_euclid(1.0) * (f32::from(rows) + 6.0) - 3.0;
             let distance = (f32::from(row) - position) / 1.8;
@@ -1645,15 +1646,18 @@ fn focus_bar(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
                 '●',
                 mix(LIME, (240, 255, 200), 0.35 + scene.pose.flash * 0.65),
             )
-        } else if area.height > 2 && row == area.height - 1 {
-            ('│', mix((20, 46, 22), (82, 121, 84), pulse * 0.5))
+        } else if area.height > 4 && tail == 0 {
+            ('╵', (14, 30, 16))
+        } else if area.height > 4 && tail <= 2 {
+            let t = f32::from(tail) / 3.0;
+            ('│', mix((16, 36, 18), (62, 118, 36), t * t))
         } else {
             (
                 '┃',
                 mix(
-                    ramp(1.0 - depth * 0.82),
+                    ramp((1.0 - depth * 0.92).max(0.0)),
                     (240, 255, 200),
-                    pulse * 0.45 + scene.pose.flash * 0.3,
+                    pulse * 0.4 + scene.pose.flash * 0.3,
                 ),
             )
         };
