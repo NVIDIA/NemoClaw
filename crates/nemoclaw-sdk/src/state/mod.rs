@@ -512,10 +512,12 @@ impl Store {
             && *loaded != bytes
             && !self.backed_up.load(Ordering::Relaxed)
         {
-            atomic_write(&self.directory.join("intent.json.backup"), loaded)?;
+            WriteRole::IntentBackup.write(&self.directory.join("intent.json.backup"), loaded)?;
             self.backed_up.store(true, Ordering::Relaxed);
         }
-        atomic_write(&self.directory.join("intent.json"), &bytes).map_err(Into::into)
+        WriteRole::PrimaryIntent
+            .write(&self.directory.join("intent.json"), &bytes)
+            .map_err(Into::into)
     }
     pub async fn bindings(
         &self,
@@ -662,4 +664,4 @@ fn parse_bindings(bytes: &[u8]) -> Result<BTreeMap<String, StateBinding>, Error>
     }
     Ok(bindings)
 }
-pub(crate) use nemoclaw_runtime::files::{atomic_write, json_bytes, save_json};
+pub(crate) use nemoclaw_runtime::files::{WriteRole, atomic_write, json_bytes, save_json};
