@@ -33,7 +33,7 @@ pub struct EngineCache {
 impl EngineCache {
     /// For a document that the host model cache supports.
     pub fn of(document: &Value, workspace: &str) -> Option<Self> {
-        let (service_name, service) = super::model_cache::local_vllm(document)?;
+        let service = document.pointer("/spec/services/super")?;
         let text = |pointer| service.pointer(pointer).and_then(Value::as_str);
         let model = format!(
             "{}/{}",
@@ -48,8 +48,8 @@ impl EngineCache {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
         };
-        (plain(service_name) && model.split('/').all(plain)).then(|| Self {
-            volume: format!("{workspace}-inference-{service_name}-data"),
+        model.split('/').all(plain).then(|| Self {
+            volume: format!("{workspace}-inference-super-data"),
             image: text("/image").unwrap_or_default().to_owned(),
             model,
         })
@@ -126,9 +126,7 @@ esac
     fn a_case_starts_from_what_earlier_successful_cases_kept_and_replaces_none_of_it() {
         let root = tempfile::tempdir().unwrap();
         let docker = fake_docker(root.path());
-        let document = serde_json::json!({"spec":{
-            "gateway":{"management":"managed","target":{"docker":{"engine":"unix:///var/run/docker.sock"}}},
-            "services":{"super":{"kind":"vllm","image":"vllm@sha256:1",
+        let document = serde_json::json!({"spec":{"services":{"super":{"image":"vllm@sha256:1",
             "model":{"repository":"nvidia/model","revision":"abc"}}}}});
         let run = |workspace: &str| EngineCache::of(&document, workspace).unwrap();
         let cache = |volume: &str| root.path().join(volume).join("vllm-cache");
@@ -164,23 +162,17 @@ esac
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod service_tests {
     use super::*;
 
     #[test]
-    fn qwen_uses_its_admitted_docker_volume() {
+    fn rtx_qwen_does_not_reuse_compiled_engine_files() {
         let document = serde_json::json!({"spec":{
             "gateway":{"management":"managed","target":{"docker":{"engine":"unix:///var/run/docker.sock"}}},
             "services":{"qwen":{"kind":"vllm","image":"vllm@sha256:1",
+                "hardware":{"profile":"rtx-spark"},
                 "model":{"repository":"nvidia/Qwen3.6-35B-A3B-NVFP4","revision":"abc"}}}}});
-        let cache = EngineCache::of(&document, "nc-rtx").unwrap();
-        // The Docker boundary exposes only this deployment's qwen volume.
-        let docker = || {
-            let mut command = Command::new("sh");
-            command.args(["-c", "case \"$1 $2 $3\" in 'volume inspect nc-rtx-inference-qwen-data'|'run --rm --runtime=runc') exit 0;; *) exit 1;; esac", "docker"]);
-            command
-        };
-        assert!(cache.publish(docker));
+        assert!(EngineCache::of(&document, "nc-rtx").is_none());
     }
 }

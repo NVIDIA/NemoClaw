@@ -292,10 +292,10 @@ multiple vLLM services keep their original acquisition paths. The RTX PRO 6000
 lane is unchanged. Hosts without the helper keep the original acquisition path.
 The public E2E workflow does not install privileged host software.
 
-Those cases also reuse the model server's engine caches: the kernels that vLLM
+The Nemotron cases also reuse the model server's engine caches: the kernels that vLLM
 compiles and its autotune results, in `/data/vllm-cache`. Before apply, the case
 copies what earlier successful cases kept in the `nemoclaw-ci-engine-cache` Docker
-volume into the per-service model volume that the helper created. After a
+volume into the `super` model volume that the helper created. After a
 successful scenario, it adds the files that this run compiled and never replaces
 a kept file. `reports/engine-cache.json` records both steps. The volume has one
 directory for each model revision and belongs to the runner's Docker engine.
@@ -304,7 +304,8 @@ On RTX Spark, Colorunner installs the trusted helper inside the owned Ubuntu
 WSL2 guest after runtime verification. The model cache and recovery journal stay
 on that guest's Linux filesystem. Each deployment retains its own `qwen` volume,
 state and writable engine storage; only verified model files are mounted
-read-only. The cache survives replacement of containers and images on an intact
+read-only. RTX Qwen does not reuse compiled kernels or autotune results between
+deployments. The cache survives replacement of containers and images on an intact
 guest filesystem. It does not provide cross-host persistence; replacing or
 reimaging the guest starts cold.
 

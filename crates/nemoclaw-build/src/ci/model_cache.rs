@@ -11,7 +11,7 @@ use std::{
 
 const HELPER: &str = "/usr/local/libexec/colorunner-model-cache";
 
-pub(super) fn local_vllm(document: &Value) -> Option<(&str, &Value)> {
+fn local_vllm(document: &Value) -> Option<(&str, &Value)> {
     if document.pointer("/spec/gateway/management")?.as_str()? != "managed"
         || document
             .pointer("/spec/gateway/target/docker/engine")?
