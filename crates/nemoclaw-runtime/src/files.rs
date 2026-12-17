@@ -9,7 +9,30 @@ use std::{
     path::Path,
 };
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    atomic_write_with(path, |file| file.write_all(bytes))
+    WriteRole::State.write(path, bytes)
+}
+
+#[derive(Clone, Copy)]
+pub enum WriteRole {
+    State,
+    IntentBackup,
+    PrimaryIntent,
+    OpenTofuConfig,
+    ProviderConfig,
+}
+
+impl WriteRole {
+    pub fn write(self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+        atomic_write_with(path, self, |file| file.write_all(bytes), sync_directory)
+    }
+}
+
+fn sync_directory(parent: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(parent)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = parent;
+    Ok(())
 }
 
 fn write_error(error: &io::Error, fallback: &'static str) -> Error {
@@ -22,7 +45,9 @@ fn write_error(error: &io::Error, fallback: &'static str) -> Error {
 
 fn atomic_write_with(
     path: &Path,
+    role: WriteRole,
     write: impl FnOnce(&mut File) -> io::Result<()>,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), Error> {
     let parent = path.parent().ok_or(Error::State("invalid state path"))?;
     let mut file = tempfile::NamedTempFile::new_in(parent)
@@ -39,15 +64,26 @@ fn atomic_write_with(
         .map_err(|e| write_error(&e, "cannot write and sync state file"))?;
     file.persist(path)
         .map_err(|e| write_error(&e.error, "cannot commit state file"))?;
-    #[cfg(unix)]
-    File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|e| match e.kind() {
-            io::ErrorKind::StorageFull => Error::State(
-                "state file replaced but cannot sync state directory: no space left on device",
-            ),
-            _ => Error::State("cannot sync state directory"),
-        })?;
+    sync(parent).map_err(|e| match e.kind() {
+        io::ErrorKind::StorageFull => Error::State(match role {
+            WriteRole::IntentBackup => {
+                "intent backup replaced but cannot sync directory: no space left on device"
+            }
+            WriteRole::PrimaryIntent => {
+                "primary intent replaced but cannot sync directory: no space left on device"
+            }
+            WriteRole::OpenTofuConfig => {
+                "OpenTofu configuration replaced but cannot sync directory: no space left on device"
+            }
+            WriteRole::ProviderConfig => {
+                "provider configuration replaced but cannot sync directory: no space left on device"
+            }
+            WriteRole::State => {
+                "state file replaced but cannot sync state directory: no space left on device"
+            }
+        }),
+        _ => Error::State("cannot sync state directory"),
+    })?;
     Ok(())
 }
 pub fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>, Error> {
@@ -88,10 +124,15 @@ mod tests {
         let path = directory.path().join("intent.json");
         atomic_write(&path, b"previous").unwrap();
 
-        let error = atomic_write_with(&path, |file| {
-            file.write_all(b"partial")?;
-            Err(io::ErrorKind::StorageFull.into())
-        })
+        let error = atomic_write_with(
+            &path,
+            WriteRole::PrimaryIntent,
+            |file| {
+                file.write_all(b"partial")?;
+                Err(io::ErrorKind::StorageFull.into())
+            },
+            |_| panic!("should not sync on failed write"),
+        )
         .unwrap_err();
 
         assert_eq!(std::fs::read(&path).unwrap(), b"previous");
@@ -105,11 +146,65 @@ mod tests {
     #[test]
     fn other_write_failures_keep_the_generic_state_error() {
         let directory = tempfile::tempdir().unwrap();
-        let error = atomic_write_with(&directory.path().join("intent.json"), |_| {
-            Err(io::ErrorKind::PermissionDenied.into())
-        })
+        let error = atomic_write_with(
+            &directory.path().join("intent.json"),
+            WriteRole::State,
+            |_| Err(io::ErrorKind::PermissionDenied.into()),
+            sync_directory,
+        )
         .unwrap_err();
         assert_eq!(error.to_string(), "cannot write and sync state file");
+    }
+
+    #[test]
+    fn directory_sync_failure_identifies_the_visible_replacement() {
+        let directory = tempfile::tempdir().unwrap();
+        let primary = directory.path().join("intent.json");
+        let backup = directory.path().join("intent.json.backup");
+        let config = directory.path().join("main.tf.json");
+        std::fs::write(&primary, b"previous").unwrap();
+        std::fs::write(&backup, b"older").unwrap();
+        let replace = |path: &Path, role, bytes: &[u8]| {
+            atomic_write_with(
+                path,
+                role,
+                |file| file.write_all(bytes),
+                |parent| {
+                    assert_eq!(parent, directory.path());
+                    assert_eq!(std::fs::read(path).unwrap(), bytes);
+                    Err(io::ErrorKind::StorageFull.into())
+                },
+            )
+            .unwrap_err()
+            .to_string()
+        };
+
+        let provider_error = replace(
+            &directory.path().join("providers.tfrc"),
+            WriteRole::ProviderConfig,
+            b"mirror",
+        );
+        let config_error = replace(&config, WriteRole::OpenTofuConfig, b"generated");
+        assert_eq!(std::fs::read(&primary).unwrap(), b"previous");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"older");
+        let backup_error = replace(&backup, WriteRole::IntentBackup, b"previous");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"previous");
+        assert_eq!(std::fs::read(&primary).unwrap(), b"previous");
+        let primary_error = replace(&primary, WriteRole::PrimaryIntent, b"pending");
+        assert_eq!(std::fs::read(&primary).unwrap(), b"pending");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"previous");
+
+        for (error, role) in [
+            (provider_error, "provider configuration"),
+            (config_error, "OpenTofu configuration"),
+            (backup_error, "intent backup"),
+            (primary_error, "primary intent"),
+        ] {
+            assert_eq!(
+                error,
+                format!("{role} replaced but cannot sync directory: no space left on device")
+            );
+        }
     }
 
     #[test]
