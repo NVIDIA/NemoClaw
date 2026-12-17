@@ -126,6 +126,10 @@ fn load_journey(
                 ),
             ]
         });
+    let model = overrides
+        .as_deref()
+        .map(|overrides| format!("{overrides}/model"));
+    let image = sandbox.map(|sandbox| format!("{sandbox}/image/ref"));
     let model_limits = overrides.as_deref().map(|overrides| {
         [
             format!("{overrides}/maxTokens"),
@@ -156,11 +160,13 @@ fn load_journey(
         .ask_for_harness("nvidia.fabric.pi", model_limits.into_iter().flatten())
         .ask(["/spec/gateway/target", "inference:preset"])
         .ask([JourneyScope::InferenceApi])
+        .ask(model)
         .ask([JourneyScope::RouteModels])
         // Adapter settings keep their defaults, including messaging channels
         // until onboarding has a channel journey. Optional native settings
         // keep theirs too; Fabric-required and invalid ones are still asked.
         .omit([JourneyScope::ActiveAdapterSettings])
+        .ask(image)
         .ask(["network:presets"])
         .ask([JourneyScope::DeploymentFields])
         .omit([

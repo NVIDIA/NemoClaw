@@ -11,6 +11,10 @@ use nemoclaw_authoring::{
     AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
     JourneyQuestionKind,
 };
+use nemoclaw_sdk::{
+    config::ComputeDriver,
+    discovery::{AgentImagesObservation, ObservationStatus},
+};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -323,7 +327,10 @@ impl JourneyWizard {
                 .state()
                 .agent_images_request(question.id())
                 .and_then(|request| self.observations().get(&request));
-            let mut choices = question
+            let is_image_question = question.kind() == JourneyQuestionKind::Image
+                || images.is_some()
+                || question.id().ends_with("/image/ref");
+            let mut choices: Vec<(String, Option<(String, Color)>, Option<ImageGroup>)> = question
                 .choices()
                 .iter()
                 .map(|value| {
@@ -341,44 +348,83 @@ impl JourneyWizard {
                             .iter()
                             .find(|preset| value.as_str() == Some(preset.name.as_str()))
                             .map_or("", |preset| preset.description.as_str());
-                        return format!("[{marker}] {label} · {description}");
+                        return (format!("[{marker}] {label} · {description}"), None, None);
                     }
-                    match images {
-                        Some(images) => {
-                            let tags = value
-                                .as_str()
-                                .and_then(|reference| images.details.get(reference))
-                                .map(|details| details.tags.join(", "))
-                                .filter(|tags| !tags.is_empty())
-                                .unwrap_or_else(|| "tags not advertised".into());
-                            // The digest leads, so a row whose tags fill the
-                            // screen still shows which image it is.
-                            match value.as_str().and_then(short_digest) {
-                                Some(digest) => format!("{digest} · {tags} · {label}"),
-                                None => format!("{tags} · {label}"),
-                            }
-                        }
-                        None => label,
+                    if question.id() == "/spec/gateway/target" {
+                        let badge = value
+                            .as_str()
+                            .and_then(|choice| self.engine_target_badge(choice))
+                            .map(|(text, color)| (text.to_owned(), color));
+                        return (label, badge, None);
                     }
+                    if is_image_question {
+                        let (primary, digest, group) =
+                            self.image_choice_parts(question.id(), value, &label, images);
+                        return (primary, digest, Some(group));
+                    }
+                    (label, None, None)
                 })
-                .collect::<Vec<_>>();
+                .collect();
+            let choice_count = choices.len();
+            if is_image_question {
+                // Hide the right-hand SHA column whenever each choice has a
+                // distinct human-readable label; keep it only as a tie-breaker
+                // when two images would otherwise look identical.
+                let mut counts = std::collections::HashMap::<String, usize>::new();
+                for (label, _, group) in &choices {
+                    if group.is_some() {
+                        *counts.entry(label.clone()).or_insert(0) += 1;
+                    }
+                }
+                for (label, badge, group) in &mut choices {
+                    if group.is_some() && counts.get(label).copied().unwrap_or(0) <= 1 {
+                        *badge = None;
+                    }
+                }
+            }
             if question.allows_custom_answer() {
                 let label = match question.kind() {
                     JourneyQuestionKind::Image => "Type another image",
                     _ => "Type another model",
                 };
-                choices.push(label.into());
+                choices.push((label.into(), None, None));
             }
             if question.omittable() {
-                choices.push("Omit".into());
+                choices.push(("Omit".into(), None, None));
             }
-            focus = Some(lines.len() + selected);
-            lines.extend(
-                choices
-                    .iter()
-                    .enumerate()
-                    .map(|(index, value)| choice_line(value, index == selected)),
-            );
+            let badge_col = usize::from(width).min(72);
+            let mut current_group: Option<ImageGroup> = None;
+            for (index, (value, badge, group)) in choices.iter().enumerate() {
+                if is_image_question {
+                    if let Some(group) = *group {
+                        if current_group != Some(group) {
+                            if current_group.is_some() {
+                                lines.push(Line::from(""));
+                            }
+                            let heading = match group {
+                                ImageGroup::Official => "  Official release",
+                                ImageGroup::Local => "  Local images",
+                            };
+                            lines.push(Line::from(Span::styled(
+                                heading,
+                                Style::new().fg(DIM).add_modifier(Modifier::BOLD),
+                            )));
+                            current_group = Some(group);
+                        }
+                    } else if index == choice_count && current_group.is_some() {
+                        lines.push(Line::from(""));
+                    }
+                }
+                if index == selected {
+                    focus = Some(lines.len());
+                }
+                lines.push(choice_line_with_badge(
+                    value,
+                    badge.as_ref().map(|(text, color)| (text.as_str(), *color)),
+                    index == selected,
+                    badge_col,
+                ));
+            }
             if let Some(images) = images {
                 let detail = question
                     .choices()
@@ -392,21 +438,123 @@ impl JourneyWizard {
                         created
                             .format(&time::format_description::well_known::Rfc3339)
                             .ok()
-                    })
-                    .unwrap_or_else(|| "not advertised".into());
-                let revision = detail
-                    .and_then(|detail| detail.revision.as_deref())
-                    .unwrap_or("not advertised");
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(
-                    terminal_text(&format!(
-                        "Selected image: created {created} · revision label {revision}"
-                    )),
-                    Style::new().fg(MUTED),
-                )));
+                    });
+                let revision = detail.and_then(|detail| detail.revision.as_deref());
+                let mut parts = Vec::new();
+                if let Some(created) = created {
+                    parts.push(format!("created {created}"));
+                }
+                if let Some(revision) = revision {
+                    parts.push(format!("revision {revision}"));
+                }
+                if !parts.is_empty() {
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(Span::styled(
+                        terminal_text(&format!("Selected image: {}", parts.join(" · "))),
+                        Style::new().fg(MUTED),
+                    )));
+                }
             }
         }
         (lines, focus)
+    }
+
+    /// Observed status for a local container engine target (docker / podman),
+    /// shown right-aligned beside the choice when discovery has probed it.
+    fn engine_target_badge(&self, choice: &str) -> Option<(&'static str, Color)> {
+        let driver = match choice {
+            "docker" => ComputeDriver::Docker,
+            "podman" => ComputeDriver::Podman,
+            _ => return None,
+        };
+        let mut saw_unavailable = false;
+        let mut saw_unknown = false;
+        for candidate in self
+            .local_engine_candidates
+            .iter()
+            .filter(|candidate| candidate.compute_driver == driver)
+        {
+            if let Some(observed) = self.observations().get(candidate) {
+                match observed.status {
+                    ObservationStatus::Available => return Some(("✓ detected", BRIGHT_GREEN)),
+                    ObservationStatus::Unavailable => saw_unavailable = true,
+                    ObservationStatus::Unknown => saw_unknown = true,
+                }
+            }
+        }
+        if saw_unknown {
+            Some(("◌ not verified", WARNING))
+        } else if saw_unavailable {
+            Some(("○ not detected", DIM))
+        } else {
+            None
+        }
+    }
+
+    /// Friendly harness label (e.g. "OpenClaw", "Hermes") for the sandbox
+    /// owning `question_id`, when available.
+    fn sandbox_harness_label(&self, question_id: &str) -> Option<String> {
+        let sandbox = question_id.strip_suffix("/image/ref")?;
+        let harness = self
+            .state()
+            .values()
+            .pointer(&format!("{sandbox}/harness/kind"))?;
+        Some(labels::field_value(
+            "/spec/sandboxes/*/harness/kind",
+            harness,
+        ))
+    }
+
+    /// Readable primary label for an image choice, with its short digest as a
+    /// right-aligned secondary badge so long tags never push the digest away
+    /// and the SHA never appears twice.
+    fn image_choice_parts(
+        &self,
+        question_id: &str,
+        value: &Value,
+        fallback: &str,
+        images: Option<&AgentImagesObservation>,
+    ) -> (String, Option<(String, Color)>, ImageGroup) {
+        let Some(reference) = value.as_str() else {
+            return (fallback.to_owned(), None, ImageGroup::Local);
+        };
+        let digest = short_digest(reference).map(|digest| (digest, DIM));
+        let tags = images
+            .and_then(|images| images.details.get(reference))
+            .map(|details| details.tags.as_slice())
+            .unwrap_or(&[]);
+        let agent = self
+            .sandbox_harness_label(question_id)
+            .unwrap_or_else(|| "agent".to_owned());
+        if let Some(release) = self.capabilities.image_release(reference) {
+            return (
+                format!("Official {agent} image · {release}"),
+                digest,
+                ImageGroup::Official,
+            );
+        }
+        if reference.starts_with("ghcr.io/nvidia/nemoclaw/") {
+            let version = tags
+                .iter()
+                .find_map(|tag| tag.rsplit_once(':').map(|(_, version)| version))
+                .filter(|version| is_real_tag(version));
+            let label = match version {
+                Some(version) => format!("Official {agent} image · {version}"),
+                None => format!("Official {agent} image"),
+            };
+            return (label, digest, ImageGroup::Official);
+        }
+        let primary = if let Some((first, rest)) = tags.split_first() {
+            let short = friendly_image_name(first);
+            if rest.is_empty() {
+                short
+            } else {
+                format!("{short} (+{} more)", rest.len())
+            }
+        } else {
+            friendly_image_name(reference)
+        };
+        (primary, digest, ImageGroup::Local)
     }
 
     /// The review, with the open configuration file wrapped to `width`.
@@ -698,26 +846,98 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
 
 /// The algorithm and first 12 hex digits of `reference`'s digest, as Docker
 /// abbreviates image IDs, or `None` when it names no digest.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImageGroup {
+    Official,
+    Local,
+}
+
+/// Strip any `@sha256:...` digest and registry/organization URL prefixes so an
+/// image reads as a short, friendly name (for example `openclaw:local`).
+fn friendly_image_name(raw: &str) -> String {
+    let without_digest = raw.split_once("@sha256:").map_or(raw, |(name, _)| name);
+    without_digest
+        .rsplit_once('/')
+        .map_or(without_digest, |(_, leaf)| leaf)
+        .to_owned()
+}
+
+/// Whether a Docker tag looks like a human-readable version or name rather
+/// than an untagged placeholder or raw hex commit hash.
+fn is_real_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag != "<none>"
+        && !(tag.len() >= 7 && tag.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 fn short_digest(reference: &str) -> Option<String> {
     let (_, hex) = reference.rsplit_once("@sha256:")?;
     Some(format!("sha256:{}", hex.get(..12)?))
 }
 
-fn choice_line(value: &str, active: bool) -> Line<'static> {
+fn choice_line_with_badge(
+    value: &str,
+    badge: Option<(&str, Color)>,
+    active: bool,
+    width: usize,
+) -> Line<'static> {
+    let prefix = if active { "  ●  " } else { "  ○  " };
+    let label = terminal_text(value);
+    let label_style = if active {
+        Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(MUTED)
+    };
+    let Some((badge_text, badge_color)) = badge else {
+        return Line::from(vec![
+            Span::styled(
+                prefix,
+                Style::new().fg(if active { BRIGHT_GREEN } else { MUTED }),
+            ),
+            Span::styled(label, label_style),
+        ]);
+    };
+    let badge_clean = terminal_text(badge_text);
+    let prefix_w = Span::raw(prefix).width();
+    let badge_w = Span::raw(badge_clean.as_str()).width();
+    let max_label_w = width.saturating_sub(prefix_w + badge_w + 2);
+    let shown = truncate_cells(&label, max_label_w);
+    let shown_w = Span::raw(shown.as_str()).width();
+    let gap = width.saturating_sub(prefix_w + shown_w + badge_w).max(2);
     Line::from(vec![
         Span::styled(
-            if active { "  ●  " } else { "  ○  " },
+            prefix,
             Style::new().fg(if active { BRIGHT_GREEN } else { MUTED }),
         ),
-        Span::styled(
-            terminal_text(value),
-            if active {
-                Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
-            } else {
-                Style::new().fg(MUTED)
-            },
-        ),
+        Span::styled(shown, label_style),
+        Span::raw(" ".repeat(gap)),
+        Span::styled(badge_clean, Style::new().fg(badge_color)),
     ])
+}
+
+/// Truncate text to at most max_cells terminal columns, ending with an ellipsis
+/// when shortened.
+fn truncate_cells(text: &str, max_cells: usize) -> String {
+    if Span::raw(text).width() <= max_cells {
+        return text.to_owned();
+    }
+    if max_cells == 0 {
+        return String::new();
+    }
+    let limit = max_cells.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let mut buf = [0u8; 4];
+        let w = Span::raw(&*ch.encode_utf8(&mut buf)).width();
+        if used + w > limit {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push('…');
+    out
 }
 
 /// Draw a question's `lines` in `area`. When they don't fit, scroll just far

@@ -482,9 +482,9 @@ fn default_journey_asks_route_choices_and_leaves_adapter_settings_at_their_defau
             "/metadata/name",
             "/spec/gateway/target",
             "inference:preset",
-            "network:presets",
-            "/spec/sandboxes/assistant/image/ref",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
+            "/spec/sandboxes/assistant/image/ref",
+            "network:presets",
             "/spec/gateway/target/docker/engine",
         ]
     );
@@ -1981,7 +1981,7 @@ fn image_choices_show_engine_metadata_without_changing_the_saved_digest() {
         ),
     );
     let text = flat(&screen(&wizard, 160, 45));
-    for expected in ["hermes:local", "2026-11-24", "abc123", "not advertised"] {
+    for expected in ["hermes:local", "2026-11-24", "abc123", "nc-fabric"] {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
     wizard.advance();
@@ -2036,7 +2036,7 @@ fn a_short_terminal_keeps_the_image_enter_would_save_on_screen() {
             .unwrap()
             .to_owned();
         let tag = format!(
-            "image-{} ·",
+            "image-{} ",
             references.iter().position(|r| *r == saved).unwrap() + 1
         );
         let screen = screen(wizard, width, height);
@@ -2699,7 +2699,28 @@ fn observe_fixture(queries: Vec<DiscoveryQuery>) -> DiscoveryObservations {
 
 #[tokio::test]
 async fn the_question_after_the_one_image_is_read_for_before_input() {
-    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    // Chain an image question directly into a model question so this test
+    // exercises discover_before_input's multi-pass loop independently of the
+    // default onboarding question order.
+    let capabilities = Capabilities::available();
+    let base = PartialDocument::from_yaml(include_bytes!("../defaults.yaml")).unwrap();
+    let state = JourneyDefinition::new("image-then-model", base)
+        .ask([
+            "/spec/sandboxes/assistant/harness/kind",
+            "/metadata/name",
+            "/spec/gateway/target",
+            IMAGE_QUESTION,
+        ])
+        .ask([nemoclaw_authoring::JourneyScope::RouteModels])
+        .omit([nemoclaw_authoring::JourneyScope::ActiveAdapterSettings])
+        .start(&capabilities)
+        .unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
     let reads = std::cell::RefCell::new(Vec::new());
     let read = async |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
         reads.borrow_mut().push(queries.clone());
@@ -4747,4 +4768,158 @@ fn network_checklist_marks_survive_automatic_image_selection() {
         Some(HERMES_IMAGE)
     );
     assert_eq!(wizard.checked(&checklist), marks);
+}
+
+#[test]
+fn target_question_shows_detected_and_not_detected_engine_status() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let docker = DiscoveryRequest {
+        engine: "unix:///home/me/.docker/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let podman = DiscoveryRequest {
+        engine: "unix:///run/podman/podman.sock".into(),
+        compute_driver: ComputeDriver::Podman,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![docker.clone(), podman.clone()]);
+    wizard.record(
+        DiscoveryQuery::Engine(docker.clone()),
+        DiscoveryObservation::Engine(engine_observation(ObservationStatus::Available)),
+    );
+    wizard.record(
+        DiscoveryQuery::Engine(podman.clone()),
+        DiscoveryObservation::Engine(engine_observation(ObservationStatus::Unavailable)),
+    );
+    wizard.started = true;
+    while wizard
+        .question()
+        .unwrap()
+        .is_some_and(|q| q.id() != "/spec/gateway/target")
+    {
+        wizard.advance();
+    }
+    let rendered = screen(&wizard, 100, 30);
+    let docker_line = rendered
+        .lines()
+        .find(|line| line.contains("Docker"))
+        .unwrap_or_default();
+    let podman_line = rendered
+        .lines()
+        .find(|line| line.contains("Podman"))
+        .unwrap_or_default();
+    assert!(
+        docker_line.contains("detected"),
+        "Docker row should show detected status:
+{rendered}"
+    );
+    assert!(
+        podman_line.contains("not detected"),
+        "Podman row should show not detected status:
+{rendered}"
+    );
+}
+
+#[test]
+fn image_question_uses_high_level_description_and_clean_choice_labels() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": [HERMES_IMAGE, OLDER_HERMES_IMAGE],
+                "details": {
+                    HERMES_IMAGE: {"tags": ["nemoclaw-hermes:local"]},
+                    OLDER_HERMES_IMAGE: {"tags": []}
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    let rendered = screen(&wizard, 100, 30);
+    let text = flat(&rendered);
+    assert!(
+        !text.contains("Immutable image reference"),
+        "description should avoid low-level digest jargon:
+{rendered}"
+    );
+    assert!(
+        !text.contains("tags not advertised"),
+        "untagged image row should not print 'tags not advertised':
+{rendered}"
+    );
+    let active_line = rendered
+        .lines()
+        .find(|line| line.contains('●'))
+        .unwrap_or_default();
+    assert!(
+        active_line.contains("nemoclaw-hermes:local") && !active_line.contains("sha256:"),
+        "unique tagged choice should hide the SHA column:
+{rendered}"
+    );
+}
+
+#[test]
+fn image_choices_group_official_release_and_local_images_with_friendly_names() {
+    const SECOND_RELEASE: &str = "ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let capabilities = with_release_images(&[RELEASE_IMAGE, SECOND_RELEASE]);
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": [RELEASE_IMAGE, HERMES_IMAGE],
+                "details": {
+                    RELEASE_IMAGE: {"tags": ["ghcr.io/nvidia/nemoclaw/v1/hermes:v0.1.0-rc.5"]},
+                    HERMES_IMAGE: {"tags": ["localhost/nemoclaw-hermes:local"]}
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let rendered = screen(&wizard, 100, 30);
+    assert!(
+        rendered.contains("Official release"),
+        "expected Official release section header:
+{rendered}"
+    );
+    assert!(
+        rendered.contains("Local images"),
+        "expected Local images section header:
+{rendered}"
+    );
+    assert!(
+        rendered.contains("Official Hermes image · v0.1.0-rc.5"),
+        "expected friendly official release label:
+{rendered}"
+    );
+    assert!(
+        !rendered.contains("ghcr.io/"),
+        "image choice rows should not show raw registry URLs:
+{rendered}"
+    );
+    // Distinct labeled choices should hide the SHA column.
+    let official_row = rendered
+        .lines()
+        .find(|line| line.contains("Official Hermes image"))
+        .unwrap_or_default();
+    assert_eq!(
+        official_row.matches("sha256:").count(),
+        0,
+        "distinct official row should hide the SHA column:
+{official_row}"
+    );
 }
