@@ -3988,6 +3988,7 @@ fn dgx_host(
         gpus.iter()
             .enumerate()
             .map(|(index, (name, compute))| Gpu {
+                pci_device_id: None,
                 index: index as u32,
                 uuid: format!("GPU-{index}0000000-0000-0000-0000-000000000000"),
                 name: (*name).into(),

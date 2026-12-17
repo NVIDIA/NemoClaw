@@ -114,7 +114,7 @@ async fn case() {
     // NEMOCLAW_HCL_TEST_DIRECTORY names a scenario outside it, such as a
     // manual case's, with NEMOCLAW_HCL_SCENARIO when its name differs.
     let registered = nemoclaw_build::hcl_cases::files(Path::new("../.."), &case).unwrap();
-    let mut config =
+    let config =
         var("NEMOCLAW_HCL_DOCUMENT").unwrap_or_else(|_| format!("../../{}", registered[0]));
     let (directory, scenario) = match var("NEMOCLAW_HCL_TEST_DIRECTORY") {
         Ok(directory) => (
@@ -150,15 +150,17 @@ async fn case() {
         }
     }
     #[cfg(unix)]
-    if let Some(profile) = expected_express_profile(&case) {
+    let config = if let Some(profile) = expected_express_profile(&case) {
         let destination = if persistent {
             PathBuf::from(&config)
         } else {
             work.join("express.yaml")
         };
         author_express(&bundle, &work, profile, &destination);
-        config = destination.to_string_lossy().into_owned();
-    }
+        destination.to_string_lossy().into_owned()
+    } else {
+        config
+    };
     if persistent {
         let mut document: Value =
             serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();

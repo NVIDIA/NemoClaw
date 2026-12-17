@@ -247,6 +247,7 @@ mod tests {
 
     fn gpu(index: u32, name: &str, compute: u32, memory: Option<u64>) -> Gpu {
         Gpu {
+            pci_device_id: None,
             index,
             uuid: format!(
                 "GPU-{index}{index}{index}{index}{index}{index}{index}{index}-0000-0000-0000-000000000000"
