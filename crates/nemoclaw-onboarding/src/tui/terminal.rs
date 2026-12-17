@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{app::JourneyWizard, logo::BrandImage};
+use crate::express::{self, ExpressMode, Host, Offer};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use nemoclaw_authoring::{
     Capabilities, DiscoveryAssessment, JourneyQuestionKind, JourneyState, credential_queries,
@@ -53,6 +54,7 @@ pub(crate) async fn run(
     state: JourneyState,
     cancel: &CancellationToken,
     discover: bool,
+    express: ExpressMode,
     output: &Path,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let mut guard = TerminalGuard::enter()?;
@@ -82,9 +84,11 @@ pub(crate) async fn run(
         // Each read is attempted once, even when it fails.
         if discover
             && needs_render
-            && !discover_before_input(
+            && !prepare_before_input(
                 &mut wizard,
+                express,
                 read_target,
+                read_host,
                 cancel,
                 &mut queued_events,
                 poll_pending_event,
@@ -260,6 +264,96 @@ async fn wait_for_discovery<T>(
     }
 }
 
+/// Whether this machine is still to be read for Express: on the welcome
+/// screen, once its engines have answered.
+pub(super) fn express_pending(wizard: &JourneyWizard, mode: ExpressMode) -> bool {
+    mode != ExpressMode::Off
+        && !wizard.express_checked
+        && !wizard.started
+        && local_engine_probe(wizard).is_empty()
+}
+
+/// Offer Express from what `host` shows, on the first local Docker engine
+/// that answered. With `ExpressMode::Require`, start Express, or fail with
+/// why this machine doesn't qualify. Returns whether what is on screen changed.
+pub(super) fn check_express(
+    wizard: &mut JourneyWizard,
+    mode: ExpressMode,
+    host: Host,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    wizard.express_checked = true;
+    let engine = local_docker_engine(wizard);
+    match express::assess(&host, engine.as_deref().map_err(Clone::clone)) {
+        Some(Offer::Available(offer)) => {
+            match crate::express_journey(&offer.template, &wizard.capabilities) {
+                Ok(state) => {
+                    wizard.offer_express(offer, state);
+                    if mode == ExpressMode::Require {
+                        wizard.begin(true);
+                    }
+                }
+                Err(error) if mode == ExpressMode::Require => return Err(error),
+                Err(error) => {
+                    wizard.express_unavailable(offer.platform, error.to_string());
+                }
+            }
+            Ok(true)
+        }
+        Some(Offer::Unavailable { platform, reason }) => {
+            if mode == ExpressMode::Require {
+                return Err(format!(
+                    "Express isn't available on this {}: {reason}",
+                    platform.name()
+                )
+                .into());
+            }
+            wizard.express_unavailable(platform, reason);
+            Ok(true)
+        }
+        None if mode == ExpressMode::Require => {
+            Err("Express needs a DGX Spark or DGX Station.".into())
+        }
+        None => Ok(false),
+    }
+}
+
+/// The first local Docker engine on a Unix socket that answered, or why none
+/// did: the first such engine's read failure, which names a refused socket.
+fn local_docker_engine(wizard: &JourneyWizard) -> Result<String, String> {
+    use nemoclaw_sdk::discovery::ObservationStatus;
+    let local: Vec<_> = wizard
+        .local_engine_candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.compute_driver == nemoclaw_sdk::config::ComputeDriver::Docker
+                && candidate.engine.starts_with("unix://")
+        })
+        .collect();
+    if let Some(answered) = local.iter().find(|candidate| {
+        wizard
+            .observations()
+            .get(**candidate)
+            .is_some_and(|engine| engine.status == ObservationStatus::Available)
+    }) {
+        return Ok(answered.engine.clone());
+    }
+    let refused = local.iter().find_map(|candidate| {
+        let reason = wizard.observations().get(*candidate)?.reason.as_deref()?;
+        let mut message = format!(
+            "The Docker engine at {} didn't answer: {}.",
+            candidate.engine,
+            reason.trim_end_matches('.')
+        );
+        if reason.contains("permission denied") {
+            message.push_str(" Add your user to the docker group, then log in again.");
+        }
+        Some(message)
+    });
+    Err(refused.unwrap_or_else(|| {
+        "No local Docker engine answered. Start Docker, then run onboarding again.".into()
+    }))
+}
+
 /// This machine's candidate engines, until each has been asked about once.
 pub(super) fn local_engine_probe(wizard: &JourneyWizard) -> Vec<DiscoveryQuery> {
     let queries: Vec<DiscoveryQuery> = wizard
@@ -406,6 +500,98 @@ pub(super) fn model_catalog_probe(wizard: &JourneyWizard) -> Option<DiscoveryQue
         inference_request_for_document(document, wizard.state().current_route()).ok()??;
     let query = DiscoveryQuery::Inference(request);
     (!wizard.observations().contains(&query)).then_some(query)
+}
+
+/// Read the target and, on the welcome screen once this machine's engines
+/// have answered, check whether it qualifies for Express. `false` means the
+/// user escaped while a read was in progress.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper taking the terminal loop's I/O callbacks so tests drive it directly"
+)]
+pub(super) async fn prepare_before_input(
+    wizard: &mut JourneyWizard,
+    express: ExpressMode,
+    read_target: impl AsyncFn(
+        Vec<DiscoveryQuery>,
+        &CancellationToken,
+    ) -> Result<DiscoveryObservations, Error>,
+    read_host: impl AsyncFn(&CancellationToken) -> Result<Host, Error>,
+    cancel: &CancellationToken,
+    queued_events: &mut VecDeque<Event>,
+    mut poll: impl FnMut() -> io::Result<Option<Event>>,
+    mut draw: impl FnMut(&JourneyWizard) -> io::Result<()>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    if !discover_before_input(
+        wizard,
+        &read_target,
+        cancel,
+        queued_events,
+        &mut poll,
+        &mut draw,
+    )
+    .await?
+    {
+        return Ok(false);
+    }
+    if express_pending(wizard, express) {
+        draw(wizard)?;
+        let discovery_cancel = cancel.child_token();
+        let Some(host) = wait_for_discovery(
+            read_host(&discovery_cancel),
+            cancel,
+            &discovery_cancel,
+            queued_events,
+            &mut poll,
+        )
+        .await?
+        else {
+            return Ok(false);
+        };
+        if check_express(wizard, express, host)? {
+            // Keys typed while the welcome screen offered only "Press Enter
+            // to begin" must not accept the Express offer or submit Express's
+            // first question unseen, but Esc and Ctrl+C still cancel.
+            queued_events.retain(|event| !matches!(event, Event::Key(_)));
+            while let Some(event) = poll()? {
+                match event {
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        if key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)
+                        {
+                            return Err(Error::Cancelled.into());
+                        }
+                        if key.code == KeyCode::Esc {
+                            return Ok(false);
+                        }
+                    }
+                    Event::Key(_) => {}
+                    other => queued_events.push_back(other),
+                }
+            }
+        }
+        if wizard.started
+            && !discover_before_input(
+                wizard,
+                &read_target,
+                cancel,
+                queued_events,
+                &mut poll,
+                &mut draw,
+            )
+            .await?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+async fn read_host(cancel: &CancellationToken) -> Result<Host, Error> {
+    tokio::select! {
+        () = cancel.cancelled() => Err(Error::Cancelled),
+        host = Host::read() => Ok(host),
+    }
 }
 
 /// Read what the journey needs from the target before it takes input, drawing

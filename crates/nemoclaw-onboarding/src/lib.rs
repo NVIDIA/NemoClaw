@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Shared terminal onboarding frontend for the native CLI and standalone example.
+mod express;
 #[cfg(test)]
 #[path = "../../test-support/http.rs"]
 mod http;
 mod release_images;
 mod tui;
+pub use express::ExpressMode;
 use nemoclaw_authoring::{Capabilities, new_deployment_uid};
 use nemoclaw_authoring::{JourneyDefinition, JourneyScope, JourneyState, PartialDocument};
 use nemoclaw_sdk::{CancellationToken, Error, config::MAX_DOCUMENT_BYTES};
@@ -26,10 +28,13 @@ pub enum Source<'a> {
 /// credential references are read; without it, they remain explicitly
 /// unverified. Reads never create deployment state or apply resources.
 /// A release `version` adds its release's agent images as suggestions.
+/// With discovery and the built-in defaults, `express` decides whether a DGX
+/// Spark or DGX Station is offered Express; a template turns it off.
 pub async fn author(
     source: Source<'_>,
     output: &Path,
     discover: bool,
+    express: ExpressMode,
     cancel: &CancellationToken,
     version: Option<&str>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
@@ -52,8 +57,15 @@ pub async fn author(
     if let Some(warning) = warning {
         eprintln!("{warning}");
     }
+    if express == ExpressMode::Require && (!discover || !matches!(source, Source::Defaults)) {
+        return Err("Express needs discovery and the built-in defaults, not a template".into());
+    }
+    let express = match source {
+        Source::Defaults if discover => express,
+        _ => ExpressMode::Off,
+    };
     let state = load_journey(source, &capabilities)?;
-    let Some(yaml) = tui::run(capabilities, state, cancel, discover, output).await? else {
+    let Some(yaml) = tui::run(capabilities, state, cancel, discover, express, output).await? else {
         return Ok(false);
     };
     if cancel.is_cancelled() {
@@ -160,6 +172,24 @@ fn load_journey(
         .omit(tier)
         .start(capabilities)
         .map_err(Into::into)
+}
+
+/// The Express journey for `template`, a sparse deployment bound to this
+/// machine, with a new deployment UID. It asks only for what the template
+/// leaves out, which is its images, and keeps adapter settings at their
+/// defaults.
+pub(crate) fn express_journey(
+    template: &serde_json::Value,
+    capabilities: &Capabilities,
+) -> Result<JourneyState, Box<dyn std::error::Error>> {
+    let mut supplied = template.clone();
+    supplied["metadata"]["uid"] = serde_json::json!(new_deployment_uid()?);
+    let partial = PartialDocument::from_yaml(&serde_json::to_vec(&supplied)?)?;
+    let state = JourneyDefinition::new("express", partial)
+        .omit([JourneyScope::ActiveAdapterSettings])
+        .start(capabilities)?;
+    state.resolve(capabilities)?;
+    Ok(state)
 }
 
 fn read_template(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {

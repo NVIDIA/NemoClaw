@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    app::{AutomaticImageKind, JourneyWizard},
+    app::{AutomaticImageKind, ExpressChoice, JourneyWizard},
     labels::{self, terminal_text},
     logo::BrandImage,
     summary::{self, Facts},
@@ -95,7 +95,7 @@ impl JourneyWizard {
         let mut focus = None;
         let mut title = None;
         let mut lines = if !self.started {
-            welcome()
+            welcome(self.express.as_ref())
         } else if let Err(error) = &current {
             vec![
                 Line::from(Span::styled(
@@ -546,7 +546,11 @@ impl JourneyWizard {
     ) {
         let rows = Layout::vertical([Constraint::Length(1); 2]).split(area);
         let controls = if !self.started {
-            "Enter  begin     Esc  exit".to_owned()
+            if matches!(self.express, Some(ExpressChoice::Offered { .. })) {
+                "Enter  Express     G  guided questions     Esc  exit".to_owned()
+            } else {
+                "Enter  begin     Esc  exit".to_owned()
+            }
         } else if reviewing {
             format!(
                 "{}↑/↓  scroll     Tab  file     ←  back     Esc  exit",
@@ -636,21 +640,60 @@ impl JourneyWizard {
     }
 }
 
-fn welcome() -> Vec<Line<'static>> {
-    let muted = |text: &'static str| Line::from(Span::styled(text, Style::new().fg(MUTED)));
-    vec![
+fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
+    let muted = |text: String| Line::from(Span::styled(text, Style::new().fg(MUTED)));
+    let mut lines = vec![
         Line::from(Span::styled(
             "Welcome to NemoClaw",
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        muted("Create desired state for an isolated sandbox."),
+        muted("Create desired state for an isolated sandbox.".into()),
         Line::from(""),
-        muted("Review deployment settings and author deployment YAML."),
-        muted("Nothing is installed or started yet."),
-        Line::from(""),
-        muted("Press Enter to begin."),
-    ]
+    ];
+    match express {
+        Some(ExpressChoice::Offered { express, .. }) => {
+            let platform = express.platform.name();
+            lines.extend([
+                Line::from(Span::styled(
+                    format!(
+                        "Detected {platform} with {}.",
+                        terminal_text(&express.gpu)
+                    ),
+                    Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
+                )),
+                muted(format!(
+                    "Express writes the OpenClaw deployment that CI runs on {platform}: managed vLLM serves {} on this GPU.",
+                    terminal_text(&express.model)
+                )),
+                muted("Images come from this Docker engine or the release; review shows the file before saving.".into()),
+                muted("Nothing is installed or started yet. Apply downloads the model weights.".into()),
+                Line::from(""),
+                muted("Press Enter for Express, or G for the guided questions.".into()),
+            ]);
+        }
+        Some(ExpressChoice::Unavailable { platform, reason }) => {
+            lines.extend([
+                muted(format!(
+                    "Express isn't available on this {}: {}",
+                    platform.name(),
+                    terminal_text(reason)
+                )),
+                Line::from(""),
+                muted("Review deployment settings and author deployment YAML.".into()),
+                muted("Nothing is installed or started yet.".into()),
+                Line::from(""),
+                muted("Press Enter to begin.".into()),
+            ]);
+        }
+        None => lines.extend([
+            muted("Review deployment settings and author deployment YAML.".into()),
+            muted("Nothing is installed or started yet.".into()),
+            Line::from(""),
+            muted("Press Enter to begin.".into()),
+        ]),
+    }
+    lines
 }
 
 /// The algorithm and first 12 hex digits of `reference`'s digest, as Docker

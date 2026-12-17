@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::labels::display_value;
+use crate::express::{Express, Platform};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nemoclaw_authoring::{
     AgentImageSource, Capabilities, Diagnostics, JourneyQuestion, JourneyQuestionKind,
@@ -26,6 +27,19 @@ pub(super) enum AutomaticImageKind {
 pub(super) struct AutomaticImage {
     pub(super) reference: String,
     pub(super) kind: AutomaticImageKind,
+}
+
+/// What the welcome screen offers this machine.
+pub(super) enum ExpressChoice {
+    /// Express for this machine and the journey it starts. The guided journey
+    /// stays available.
+    Offered {
+        express: Express,
+        state: Box<JourneyState>,
+        guided: Box<JourneyState>,
+    },
+    /// A DGX Spark or DGX Station that doesn't qualify, and why.
+    Unavailable { platform: Platform, reason: String },
 }
 
 pub(crate) struct JourneyWizard {
@@ -68,6 +82,10 @@ pub(crate) struct JourneyWizard {
     pub(super) output: Option<PathBuf>,
     /// Whether the review shows the saved YAML under its summary.
     pub(super) show_configuration: bool,
+    /// Express on this machine, once it has been read.
+    pub(super) express: Option<ExpressChoice>,
+    /// Whether this machine has been read for Express.
+    pub(super) express_checked: bool,
 }
 
 impl JourneyWizard {
@@ -96,7 +114,42 @@ impl JourneyWizard {
             review_scroll_limit: Cell::new(0),
             output: None,
             show_configuration: false,
+            express: None,
+            express_checked: false,
         }
+    }
+
+    /// Offer `express`, which starts `state`, beside the guided journey.
+    pub(super) fn offer_express(&mut self, express: Express, state: JourneyState) {
+        self.express = Some(ExpressChoice::Offered {
+            express,
+            state: Box::new(state),
+            guided: Box::new(self.state.clone()),
+        });
+    }
+
+    /// Say why this DGX Spark or DGX Station doesn't qualify for Express.
+    pub(super) fn express_unavailable(&mut self, platform: Platform, reason: String) {
+        self.express = Some(ExpressChoice::Unavailable { platform, reason });
+    }
+
+    /// Leave the welcome screen: for Express when `express` and it is
+    /// offered, otherwise for the guided questions.
+    pub(super) fn begin(&mut self, express: bool) {
+        if let Some(ExpressChoice::Offered { state, guided, .. }) = &self.express {
+            self.state = if express { state } else { guided }.as_ref().clone();
+            self.history.clear();
+            self.automatic_image = None;
+            self.returned = false;
+            self.changed();
+        }
+        self.selected = 0;
+        self.selection_changed = false;
+        self.custom_answer = false;
+        self.checked = None;
+        self.input.clear();
+        self.error = None;
+        self.started = true;
     }
 
     /// Name `output` on the review as the file saving writes.
@@ -489,7 +542,7 @@ impl JourneyWizard {
 
     pub(super) fn advance(&mut self) {
         if !self.started {
-            self.started = true;
+            self.begin(true);
             return;
         }
         let resolution = match self.resolution() {
@@ -529,6 +582,7 @@ impl JourneyWizard {
     pub(super) fn press(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            KeyCode::Char('g' | 'G') if !self.started => self.begin(false),
             KeyCode::Char('o') if control => self.omit(),
             KeyCode::Char('a') if control => self.input.clear(),
             KeyCode::Tab if self.reviewing() => self.toggle_configuration(),

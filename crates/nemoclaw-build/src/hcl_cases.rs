@@ -213,9 +213,10 @@ pub fn runtimes(root: &Path) -> Result<BTreeMap<String, BTreeSet<&'static str>>>
 /// What a case document needs from the job that runs it. A Kubernetes
 /// gateway needs the kind cluster. An OpenShift gateway needs OpenShift,
 /// which kind can't stand in for: the gateway gets its fsGroup only from
-/// OpenShift. Otherwise a managed model runtime image needs the GPU runner,
-/// and reading the NVIDIA API key needs a hosted job. Every other case runs
-/// in the Docker live suite.
+/// OpenShift. Otherwise a managed service naming a `dgx-station` or
+/// `dgx-spark` hardware profile needs that DGX runner, any other managed
+/// model runtime image needs the GPU runner, and reading the NVIDIA API key
+/// needs a hosted job. Every other case runs in the Docker live suite.
 pub fn needs(document: &str) -> Result<Needs> {
     let parsed: Value =
         serde_saphyr::from_str(document).map_err(|error| format!("invalid document: {error}"))?;
@@ -226,10 +227,20 @@ pub fn needs(document: &str) -> Result<Needs> {
         .flat_map(|providers| providers.values())
         .any(|provider| provider["credential"]["env"] == NVIDIA_KEY);
     let target = &spec["gateway"]["target"];
+    let profiles: Vec<&str> = spec["services"]
+        .as_object()
+        .into_iter()
+        .flat_map(|services| services.values())
+        .filter_map(|service| service.pointer("/hardware/profile").and_then(Value::as_str))
+        .collect();
     let runner = if target.get("kubernetes").is_some() {
         Runner::LiveKind
     } else if target.get("openshift").is_some() {
         Runner::OpenShift
+    } else if profiles.contains(&"dgx-station") {
+        Runner::DgxStation
+    } else if profiles.contains(&"dgx-spark") {
+        Runner::DgxSpark
     } else if !crate::images::runtime_targets(document)?.is_empty() {
         Runner::Gpu
     } else if nvidia_key {

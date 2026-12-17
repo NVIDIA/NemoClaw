@@ -205,6 +205,8 @@ Each option applies to the commands in its scope:
 | `--progress MODE` | All commands | `auto` (default) selects inline terminal progress or plain redirected output. `plain` disables animation. `off` suppresses progress. |
 | `--output FILE`, `-o FILE` | `diagnostics` | Create a new tar archive. |
 | `--output FILE`, `-o FILE` | `export`, `onboard` | Write YAML to a file. Onboarding requires a new file. |
+| `--express` | `onboard` | Start [Express](../get-started/onboard.md#using-express-on-dgx-spark-and-dgx-station) without the offer, or fail with the reason this machine doesn't qualify. Cannot be combined with a template or `--no-express`. |
+| `--no-express` | `onboard` | Don't read this machine for Express or offer it. Cannot be combined with a template. |
 | `--output FORMAT`, `-o FORMAT` | `plan`, `apply`, `destroy` | Select `text` (default) or `json`, including destroy previews. |
 | `--non-interactive` | `plan`, `apply` | Resolve credentials from `NAME` or the file that `NAME_FILE` names. Fail instead of prompting for unresolved required references. |
 | `--destroy` | `plan` | Preview destroy. Cannot be combined with a YAML input. |

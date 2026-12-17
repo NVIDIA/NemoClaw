@@ -71,6 +71,12 @@ pub(crate) enum Command {
         /// Save to a new file, preserving the input template.
         #[arg(short, long, default_value = "deployment.yaml", value_name = "FILE")]
         output: PathBuf,
+        /// Start Express on a qualifying DGX Spark or DGX Station, or fail with why the machine doesn't qualify.
+        #[arg(long, conflicts_with_all = ["file", "no_express"])]
+        express: bool,
+        /// Don't read this machine for Express or offer it.
+        #[arg(long, conflicts_with = "file")]
+        no_express: bool,
     },
     /// Preview configuration changes without changing runtime resources.
     #[command(after_help = "Examples:\n  nemoclaw plan spark.yaml\n  nemoclaw plan --destroy")]
@@ -130,6 +136,18 @@ pub(crate) enum Command {
 }
 
 impl Command {
+    /// Whether `onboard` offers, requires, or skips Express.
+    pub(crate) fn express_mode(&self) -> nemoclaw_onboarding::ExpressMode {
+        use nemoclaw_onboarding::ExpressMode;
+        match self {
+            Self::Onboard { express: true, .. } => ExpressMode::Require,
+            Self::Onboard {
+                no_express: true, ..
+            } => ExpressMode::Off,
+            _ => ExpressMode::Offer,
+        }
+    }
+
     pub(crate) fn output_format(&self) -> OutputFormat {
         match self {
             Self::Plan { output, .. } | Self::Apply { output, .. } | Self::Destroy { output } => {
@@ -213,6 +231,33 @@ mod tests {
             "onboard must accept a YAML template: {:?}",
             cli.err()
         );
+    }
+
+    #[test]
+    fn onboard_requires_or_skips_express_only_without_a_template() {
+        let mode = |args: &[&str]| {
+            let mut all = vec!["nemoclaw", "onboard"];
+            all.extend(args);
+            Cli::try_parse_from(all).map(|cli| match cli.command {
+                Command::Onboard { .. } => cli.command.express_mode(),
+                _ => unreachable!(),
+            })
+        };
+        use nemoclaw_onboarding::ExpressMode;
+        assert_eq!(mode(&[]).unwrap(), ExpressMode::Offer);
+        assert_eq!(mode(&["--express"]).unwrap(), ExpressMode::Require);
+        assert_eq!(mode(&["--no-express"]).unwrap(), ExpressMode::Off);
+        for refused in [
+            &["--express", "--no-express"][..],
+            &["--express", "example.yaml"][..],
+            &["--no-express", "example.yaml"][..],
+        ] {
+            assert_eq!(
+                mode(refused).unwrap_err().kind(),
+                ErrorKind::ArgumentConflict,
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]
