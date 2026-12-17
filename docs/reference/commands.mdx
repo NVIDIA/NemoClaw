@@ -266,8 +266,7 @@ Start a new shell session to refresh the cached sandbox names after creating or 
 ### `$$nemoclaw config export <sandbox>`
 
 Export a supported registered OpenClaw, Hermes, or LangChain Deep Agents Code sandbox as a credential-value-free `nemoclaw.nvidia.com/v1alpha1` `NemoClawConfig` document.
-Version 1 accepts valid empty messaging plans, including plans left after removing the last channel.
-It rejects plans that retain channels or messaging effects and writes no YAML or output file.
+Version 1 accepts valid empty messaging plans, including plans left after removing the last channel and rebuilding.
 The command reads the registry and current OpenShell state without changing the sandbox.
 It stops without writing output when required identity, policy, inference, or workload evidence is missing or inconsistent.
 If the source changes during observation, the command retries the complete observation once and stops without output if the retry also changes.
@@ -403,6 +402,27 @@ Export verifies the source's provider and profile binding, including the Hermes-
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
+A sandbox with messaging channels exports each channel whole or leaves it out, and the export report names every channel.
+A managed OpenClaw or Hermes sandbox with Telegram exports the channel's native settings under `harness.settings`, and a `telegram` integration of `kind: api` for `https://api.telegram.org` with the `TELEGRAM_BOT_TOKEN` reference, never the token.
+The integration sends the token in the request path beneath `/bot<token>` and allows the `GET` and `POST` requests of the source's Telegram policy there.
+v1 cannot send the token in `/file/bot<token>` paths, so file downloads are not carried over.
+A sandbox with Discord exports the channel's native settings and a `discord` integration for `https://discord.com/api` and `wss://gateway.discord.gg` with the `DISCORD_BOT_TOKEN` reference.
+v1 allows every method beneath `/api` and no other path on `discord.com`, so the method limits of the source's Discord policy are not carried over.
+v1 names the one gateway host, so it denies a session that Discord resumes on another `*.discord.gg` host.
+v1's OpenClaw image has no Discord plugin, so an OpenClaw export loads it from the `openclaw-channel-plugins` volume, which the operator prepares before apply as the report describes.
+Hermes with Discord is left out when the source lets every Discord user message the bot, because no v1 setting is confirmed to do that.
+For OpenClaw, the report lists the account's proxy and health-monitor settings and the Telegram plugin entry, which serve the source sandbox and are not carried over.
+For Hermes with Discord, the report lists the reactions setting and the recorded server ID, which are not carried over.
+Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again on v1.
+The export leaves out Slack, Microsoft Teams, WhatsApp, WeChat, Google Chat, and any channel that is not running.
+For each one, the report gives the reason, the channel's non-secret settings, and the names of its credential variables.
+The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
+An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.
+Before apply, stop an exported channel in the source sandbox, so that two deployments do not use one bot token at the same time.
+v1 waits for an exported channel to connect during apply, so set its credential variable on the applying host first.
+Export fails when the persisted messaging plan is malformed or belongs to another sandbox or agent.
+Export also fails when the plan differs from the plan the sandbox was built with, such as after a channel change without a rebuild.
+Rebuild the sandbox, then export again.
 The export leaves out settings that have no confirmed v1 equivalent and lists each one in the export report.
 These are the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, and the OpenClaw and Hermes interface settings.
 For hosted inference, each route keeps its model and maximum-token setting.

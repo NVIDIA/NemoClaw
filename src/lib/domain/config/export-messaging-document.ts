@@ -1,0 +1,251 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import type {
+  V1Alpha1ExportIntegration,
+  V1Alpha1ExportMessagingChannel,
+  V1Alpha1ExportMessagingSettings,
+} from "../../config/v1alpha1-export";
+import type { ObservedExportRegistry, VerifiedExportSource } from "./export-evidence";
+import { readMessagingPlan, verifiedMessagingChannels } from "./export-messaging";
+import { mapDiscord } from "./export-messaging-discord";
+import {
+  type Channel,
+  type ChannelExport,
+  type ChannelMapper,
+  isProviderBoundEndpoint,
+  type MessagingAgent,
+} from "./export-messaging-mapping";
+import { mapTelegram } from "./export-messaging-telegram";
+import type { ExportOmission, ExportOmissionValue } from "./export-omissions";
+
+const NOT_RUNNING =
+  "it is not running in the source sandbox. Start it there and export again, or configure it on v1.";
+const UNSUPPORTED = "v1 does not support this channel.";
+const BODY_REWRITE =
+  "v1's kind: api integration cannot rewrite credentials in request bodies, which the source's";
+
+/** Why the export leaves out each channel that it does not write. */
+const OMITTED_CHANNELS: Readonly<Record<string, string>> = {
+  wechat: "this export does not map WeChat yet.",
+  slack: `${BODY_REWRITE} Slack policy enables for Slack's API.`,
+  teams: `${BODY_REWRITE} Teams policy enables for the client-secret exchange.`,
+};
+
+const CHANNEL_MAPPERS: Readonly<Record<V1Alpha1ExportMessagingChannel, ChannelMapper>> = {
+  telegram: mapTelegram,
+  discord: mapDiscord,
+};
+
+function isMappedChannel(id: string): id is V1Alpha1ExportMessagingChannel {
+  return Object.hasOwn(CHANNEL_MAPPERS, id);
+}
+
+function channelOutcome(channel: Channel, agent: MessagingAgent): ChannelExport | string {
+  if (!channel.active) return NOT_RUNNING;
+  if (!isMappedChannel(channel.id)) return OMITTED_CHANNELS[channel.id] ?? UNSUPPORTED;
+  return CHANNEL_MAPPERS[channel.id](channel, agent);
+}
+
+/** The settings and credential variable names of a channel, which are safe to repeat. */
+function channelValue(channel: Channel): ExportOmissionValue {
+  return {
+    ...channel.inputs,
+    ...(channel.credentialEnvs.length > 0 ? { credentials: [...channel.credentialEnvs] } : {}),
+  };
+}
+
+function omitted(field: string, why: string, value?: ExportOmissionValue): ExportOmission {
+  return {
+    field,
+    kind: "omitted",
+    message: `${field} is not included in the exported YAML: ${why}`,
+    ...(value === undefined ? {} : { value }),
+  };
+}
+
+/** The report field that names a source channel, whether the export writes it or leaves it out. */
+export function messagingChannelField(channelId: string): string {
+  return `messaging.channels.${channelId}`;
+}
+
+/** A channel's policy entries that the source has: those the export keeps in part, and the rest. */
+interface ChannelPolicies {
+  /** Entries with an endpoint that binds no source provider. The export keeps those endpoints. */
+  readonly kept: readonly string[];
+  /** Entries the exported policy leaves out whole. */
+  readonly dropped: readonly string[];
+}
+
+function exportedChannelNotes(
+  channel: Channel,
+  exported: ChannelExport,
+  policies: ChannelPolicies,
+): ExportOmission[] {
+  const field = messagingChannelField(channel.id);
+  const credentials = channel.credentialEnvs.join(", ");
+  const sourceOnly = exported.sourceOnly ?? {};
+  return [
+    {
+      field,
+      kind: "review",
+      message: `${field}: set ${credentials} on the host that runs apply; the YAML holds only the name. ${exported.operatorNote} v1 waits for the channel to connect, so apply fails when the credential is rejected or the service is unreachable. Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies.`,
+    },
+    ...(Object.keys(sourceOnly).length > 0
+      ? [
+          omitted(
+            `${field}.sourceSettings`,
+            "the export does not carry these source settings; no v1 equivalent is confirmed.",
+            sourceOnly as ExportOmissionValue,
+          ),
+        ]
+      : []),
+    ...policies.dropped.map((key) => omitted(`network_policies.${key}`, exported.policyNote)),
+    ...policies.kept.map((key): ExportOmission => ({
+      field: `network_policies.${key}`,
+      kind: "review",
+      message: `network_policies.${key} keeps only its endpoints that bind no provider of the source sandbox: ${exported.policyNote}`,
+    })),
+  ];
+}
+
+function omittedChannelNotes(
+  channel: Channel,
+  why: string,
+  policyKeys: readonly string[],
+): ExportOmission[] {
+  return [
+    omitted(messagingChannelField(channel.id), why, channelValue(channel)),
+    ...policyKeys.map((key) =>
+      omitted(
+        `network_policies.${key}`,
+        `it belongs to the ${channel.id} messaging channel, which this export leaves out.`,
+      ),
+    ),
+  ];
+}
+
+/** What the source's messaging channels contribute to the exported document and its report. */
+export interface MessagingExport {
+  /** Native harness settings for the exported channels. */
+  readonly settings?: V1Alpha1ExportMessagingSettings;
+  readonly integrations: Readonly<
+    Partial<Record<V1Alpha1ExportMessagingChannel, V1Alpha1ExportIntegration>>
+  >;
+  /** OpenClaw channel plugins that v1's image lacks. The operator prepares them in a volume. */
+  readonly plugins: readonly NonNullable<ChannelExport["plugin"]>[];
+  readonly notes: readonly ExportOmission[];
+  /** Channel policy entries the exported policy leaves out whole. */
+  readonly droppedPolicies: ReadonlySet<string>;
+  /** Channel policy entries the exported policy keeps without their provider-bound endpoints. */
+  readonly unboundPolicies: ReadonlySet<string>;
+}
+
+type SourceNetworks = Readonly<Record<string, { readonly endpoints?: unknown } | undefined>>;
+
+/** The parts of a verified source that decide what its channels contribute. */
+type MessagingSource = Pick<VerifiedExportSource, "agent" | "messaging"> & {
+  readonly policy: unknown;
+};
+
+/**
+ * Sort the channel's policy entries that the source has. The source applies no entry for a
+ * channel that is not running, so the report names only the entries the source has.
+ */
+function channelPolicies(channel: Channel, networks: SourceNetworks, exported: boolean) {
+  const present = channel.policyKeys.filter((key) => key in networks);
+  const kept = present.filter((key) => {
+    const endpoints = networks[key]?.endpoints;
+    return exported && Array.isArray(endpoints) && !endpoints.every(isProviderBoundEndpoint);
+  });
+  return { kept, dropped: present.filter((key) => !kept.includes(key)) };
+}
+
+/** Two channels of one agent share the shape of their settings, so their maps and lists join. */
+function mergeSettings(
+  left: V1Alpha1ExportMessagingSettings,
+  right: V1Alpha1ExportMessagingSettings,
+): V1Alpha1ExportMessagingSettings {
+  const config = left.channel_config;
+  const added = right.channel_config;
+  return {
+    ...left,
+    ...right,
+    ...(config && added
+      ? {
+          channel_config: {
+            channels: { ...config.channels, ...added.channels },
+            bindings: [...config.bindings, ...added.bindings],
+          },
+        }
+      : {}),
+    ...(left.platforms && right.platforms
+      ? { platforms: { ...left.platforms, ...right.platforms } }
+      : {}),
+  };
+}
+
+function withChannel(
+  result: MessagingExport,
+  channel: Channel,
+  exported: ChannelExport,
+  policies: ChannelPolicies,
+): MessagingExport {
+  return {
+    ...result,
+    settings: result.settings
+      ? mergeSettings(result.settings, exported.settings)
+      : exported.settings,
+    integrations: {
+      ...result.integrations,
+      [channel.id]: { ...exported.integration, credential: { env: channel.credentialEnvs[0]! } },
+    },
+    plugins: exported.plugin ? [...result.plugins, exported.plugin] : result.plugins,
+    notes: [...result.notes, ...exportedChannelNotes(channel, exported, policies)],
+    droppedPolicies: new Set([...result.droppedPolicies, ...policies.dropped]),
+    unboundPolicies: new Set([...result.unboundPolicies, ...policies.kept]),
+  };
+}
+
+/**
+ * Map each verified channel whole or leave it out with the reason. Channel policy endpoints bind
+ * source-sandbox providers, which a v1 policy cannot name. An exported channel's integration
+ * replaces them, and its entry keeps only the endpoints that bind no provider.
+ */
+export function exportMessaging(source: MessagingSource): MessagingExport {
+  const agent = source.agent === "hermes" ? "hermes" : "openclaw";
+  const networks: SourceNetworks =
+    (source.policy as { network_policies?: SourceNetworks }).network_policies ?? {};
+  const none: MessagingExport = {
+    integrations: {},
+    plugins: [],
+    notes: [],
+    droppedPolicies: new Set(),
+    unboundPolicies: new Set(),
+  };
+  return (source.messaging?.channels ?? []).reduce((result, channel) => {
+    const outcome = channelOutcome(channel, agent);
+    const policies = channelPolicies(channel, networks, typeof outcome !== "string");
+    if (typeof outcome !== "string") return withChannel(result, channel, outcome, policies);
+    return {
+      ...result,
+      notes: [...result.notes, ...omittedChannelNotes(channel, outcome, policies.dropped)],
+      droppedPolicies: new Set([...result.droppedPolicies, ...policies.dropped]),
+    };
+  }, none);
+}
+
+/**
+ * What the export writes for the channels of a registry row with this policy. Live checks hold
+ * the row, not a verified source, and reuse this so their expectations cannot drift from the
+ * export. It hydrates without the startup profile's proxy, which changes no integration or
+ * policy entry.
+ */
+export function exportMessagingForEntry(
+  entry: ObservedExportRegistry,
+  policy: unknown,
+): MessagingExport {
+  const plan = readMessagingPlan(entry);
+  const messaging = plan ? { channels: verifiedMessagingChannels(plan) } : undefined;
+  return exportMessaging({ agent: entry.agent as MessagingSource["agent"], messaging, policy });
+}

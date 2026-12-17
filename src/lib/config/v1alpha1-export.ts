@@ -79,7 +79,7 @@ export interface V1Alpha1ExportAgent {
     }>[];
   }>;
   readonly auth?: Readonly<{ method: "api-key" }>;
-  readonly integrationRefs?: readonly `${WebSearchProvider}-search`[];
+  readonly integrationRefs?: readonly V1Alpha1ExportIntegrationName[];
 }
 
 interface V1Alpha1ExportSandboxBase {
@@ -94,15 +94,53 @@ export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.hermes"
   | "nvidia.fabric.openclaw";
 
-/** OpenClaw's external plugin settings, which the Fabric adapter passes to OpenClaw unchanged. */
-export type V1Alpha1ExportHarnessSettings = Readonly<{
-  plugins: Readonly<{
-    external: Readonly<{
-      paths: readonly string[];
-      entries: Readonly<Partial<Record<WebSearchProvider, Readonly<{ enabled: true }>>>>;
+/** A messaging channel whose key OpenShell holds, named after the channel. */
+export type V1Alpha1ExportMessagingChannel = "telegram" | "discord";
+
+/** The integrations an export can write: a search provider's or a messaging channel's API. */
+export type V1Alpha1ExportIntegrationName =
+  | `${WebSearchProvider}-search`
+  | V1Alpha1ExportMessagingChannel;
+
+/** OpenClaw's reference to a channel credential: the variable name, never the value. */
+export type V1Alpha1ExportChannelSecretRef = Readonly<{
+  source: "env";
+  provider: "default";
+  id: string;
+}>;
+
+/**
+ * Native messaging settings, which the Fabric adapters pass to the harness unchanged: OpenClaw's
+ * channels and bindings under `channel_config`, or Hermes's platforms and per-platform rules.
+ */
+export type V1Alpha1ExportMessagingSettings = Readonly<{
+  channel_config?: Readonly<{
+    channels: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+    bindings: readonly Readonly<{ agentId: string; match: Readonly<{ channel: string }> }>[];
+  }>;
+  platforms?: Readonly<Record<string, Readonly<{ enabled: true }>>>;
+  telegram?: Readonly<Record<string, unknown>>;
+  discord?: Readonly<Record<string, unknown>>;
+}>;
+
+/** An OpenClaw plugin the v1 image lacks, which the sandbox loads from a prepared volume. */
+export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord";
+
+/**
+ * Native harness settings, which the Fabric adapter passes to the harness unchanged: OpenClaw's
+ * external plugins and each harness's messaging channels.
+ */
+export type V1Alpha1ExportHarnessSettings = V1Alpha1ExportMessagingSettings &
+  Readonly<{
+    plugins?: Readonly<{
+      external: Readonly<{
+        paths: readonly string[];
+        entries: Readonly<
+          Partial<Record<V1Alpha1ExportExternalPlugin, Readonly<{ enabled: true }>>>
+        >;
+      }>;
     }>;
   }>;
-}>;
 
 interface V1Alpha1ExportHarness {
   readonly kind: V1Alpha1FabricHarnessKind;
@@ -134,12 +172,15 @@ export type V1Alpha1ExportIntegration = Readonly<{
   kind: "api";
   endpoints: readonly string[];
   credential: Readonly<{ env: string }>;
-  /** The variable the harness's search client reads; it holds a placeholder, never the key. */
+  /** The variable the harness's client reads; it holds a placeholder, never the key. */
   sandboxEnv: string;
-  /** Omitted for bearer, v1's default. */
-  authStyle?: "header";
+  /** Omitted for bearer, v1's default. `pathSubtree` sends the key in paths under `pathTemplate`. */
+  authStyle?: "header" | "pathSubtree";
   headerName?: string;
-  rules: readonly V1Alpha1ExportApiRule[];
+  /** An absolute path with `{credential}` once, such as Telegram's `/bot{credential}`. */
+  pathTemplate?: string;
+  /** Omitted when an endpoint is a WebSocket: v1 then grants each endpoint's path subtree. */
+  rules?: readonly V1Alpha1ExportApiRule[];
 }>;
 
 /** Producer-owned pre-release v1 shape emitted by v0. */
@@ -157,7 +198,9 @@ export interface V1Alpha1Export {
     inferenceProviders: Readonly<
       Record<string, Readonly<V1Alpha1HostedInferenceProvider | V1Alpha1ServiceInferenceProvider>>
     >;
-    integrations?: Readonly<Record<`${WebSearchProvider}-search`, V1Alpha1ExportIntegration>>;
+    integrations?: Readonly<
+      Partial<Record<V1Alpha1ExportIntegrationName, V1Alpha1ExportIntegration>>
+    >;
     sandboxes: Readonly<Record<string, V1Alpha1ExportSandbox>>;
   }>;
 }

@@ -10,7 +10,13 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { HERMES_INTERFACE_DEFAULTS } from "../../../src/lib/config/model.ts";
-import { hasExportExcludedMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
+import { messagingChannelIds } from "../../../src/lib/domain/config/export-messaging.ts";
+import {
+  exportMessagingForEntry,
+  type MessagingExport,
+  messagingChannelField,
+} from "../../../src/lib/domain/config/export-messaging-document.ts";
+import { hasUnverifiableMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
 import {
   exportedExplicitPolicy,
   V1_IMAGE_REF_PLACEHOLDER,
@@ -49,6 +55,11 @@ interface HermesConfigExportLiveInput {
   readonly host: HostCliClient;
   readonly redactionValues: readonly string[];
   readonly sandboxName: string;
+  /**
+   * The channels the caller expects the export to publish. The expected integrations come from
+   * the exporter's own projection, so without this a channel left out by mistake still passes.
+   */
+  readonly publishedChannels?: readonly string[];
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
 }
 
@@ -70,6 +81,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly identityDriftReported: boolean;
   readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
+  readonly messagingChannelsReported: boolean;
   readonly dashboardRuntimeMatches: boolean;
   readonly inferenceEndpointMatches: boolean;
   readonly launchersSucceeded: boolean;
@@ -155,6 +167,7 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.identityDriftReported &&
     evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
+    evidence.messagingChannelsReported &&
     evidence.dashboardRuntimeMatches &&
     evidence.inferenceEndpointMatches &&
     evidence.launchersSucceeded &&
@@ -163,9 +176,11 @@ export function passesHermesConfigExportLiveEvidence(
   );
 }
 
+/** The parse summary of a Hermes export, with the integrations of its exported channels. */
 function expectedHermesConsumerEvidence(
   input: HermesConfigExportLiveInput,
-  imageRef = V1_IMAGE_REF_PLACEHOLDER,
+  imageRef: string,
+  integrations: MessagingExport["integrations"],
 ): V1ParseSummary {
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
@@ -173,10 +188,15 @@ function expectedHermesConsumerEvidence(
       [input.sandboxName]: {
         harnessKind: "nvidia.fabric.hermes",
         imageRef,
-        integrationRefs: [],
+        integrationRefs: Object.keys(integrations),
       },
     },
-    integrations: {},
+    integrations: Object.fromEntries(
+      Object.entries(integrations).map(([name, integration]) => [
+        name,
+        { endpoints: [...integration.endpoints], credentialReference: integration.credential.env },
+      ]),
+    ),
   };
 }
 
@@ -193,10 +213,12 @@ function validateHermesConsumers(
   input: HermesConfigExportLiveInput,
   nemoclawRaw: string,
   nemohermesRaw: string,
+  integrations: MessagingExport["integrations"],
 ): HermesV1ParseSummary {
   const expected = expectedHermesConsumerEvidence(
     input,
     expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
+    integrations,
   );
   const actual: HermesV1ParseSummary["actual"] = {};
   const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
@@ -232,10 +254,12 @@ function validateHermesConsumers(
       };
     }
   }
+  const published = input.publishedChannels ?? Object.keys(integrations);
   return {
     expected,
     actual,
     passed:
+      isDeepStrictEqual(Object.keys(integrations), [...published]) &&
       isDeepStrictEqual(actual.nemoclaw, expected) &&
       isDeepStrictEqual(actual.nemohermes, expected),
   };
@@ -352,7 +376,7 @@ export async function verifyHermesConfigExportLive(
     typeof entry.credentialEnv === "string" &&
     entry.credentialEnv.length > 0 &&
     entry.endpointUrl?.toLowerCase().startsWith("http:") === true;
-  const expectsMessagingRefusal = hasExportExcludedMessaging(entry);
+  const expectsMessagingRefusal = hasUnverifiableMessaging(entry);
   const expectsRefusal =
     expectsMessagingRefusal || entry.openshellDriver === "podman" || expectsCredentialHttpRefusal;
   if (expectsRefusal || !launchersSucceeded) {
@@ -379,7 +403,7 @@ export async function verifyHermesConfigExportLive(
       const expectedFields = [
         ...(expectsCredentialHttpRefusal ? ["spec.inferenceProviders[].credential"] : []),
         ...(entry.openshellDriver === "podman" ? ["spec.sandboxes[].runtime.provider"] : []),
-        ...(expectsMessagingRefusal ? ["spec.sandboxes[].integrations.messaging"] : []),
+        ...(expectsMessagingRefusal ? ["source.messaging"] : []),
       ];
       const allowedFields = [
         ...expectedFields,
@@ -430,7 +454,7 @@ export async function verifyHermesConfigExportLive(
       aliasesEquivalent: false,
       checked: true,
       consumer: {
-        expected: expectedHermesConsumerEvidence(input),
+        expected: expectedHermesConsumerEvidence(input, V1_IMAGE_REF_PLACEHOLDER, {}),
         actual: {},
         passed: false,
       },
@@ -441,6 +465,7 @@ export async function verifyHermesConfigExportLive(
       identityDriftReported: false,
       agentImageMatches: false,
       interfacesOmitted: false,
+      messagingChannelsReported: false,
       dashboardRuntimeMatches: false,
       inferenceEndpointMatches: false,
       launchersSucceeded,
@@ -468,11 +493,19 @@ export async function verifyHermesConfigExportLive(
     sandboxName: input.sandboxName,
     scope: "base",
   });
-  // Compare in the export's own projection (TLS spellings, omitted sections), not a second copy.
-  const expectedPolicy = policy.ok
-    ? exportedExplicitPolicy(YAML.parse(policy.value.document))
+  // Compare in the export's own projection (TLS spellings, omitted sections, and the entries of
+  // messaging channels), not a second copy.
+  const sourcePolicy = policy.ok ? YAML.parse(policy.value.document) : null;
+  const messaging = exportMessagingForEntry(entry, sourcePolicy ?? {});
+  const expectedPolicy = sourcePolicy
+    ? exportedExplicitPolicy(sourcePolicy, messaging.droppedPolicies, messaging.unboundPolicies)
     : null;
-  const consumer = validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
+  const consumer = validateHermesConsumers(
+    input,
+    nemoclawRaw,
+    nemohermesRaw,
+    messaging.integrations,
+  );
 
   const nemoclawMismatchPath = path.join(exportDirectory, "nemoclaw-mismatch.yaml");
   const nemohermesMismatchPath = path.join(exportDirectory, "nemohermes-mismatch.yaml");
@@ -537,7 +570,13 @@ export async function verifyHermesConfigExportLive(
       nemohermesDriftDiagnostics.includes("drifted"),
     agentImageMatches:
       sandbox.image.ref === consumer.expected.sandboxes[input.sandboxName]?.imageRef,
-    interfacesOmitted: !("settings" in sandbox.harness),
+    interfacesOmitted: !("interfaces" in (sandbox.harness.settings ?? {})),
+    // The report names every source channel, whether the export writes it or leaves it out.
+    messagingChannelsReported: messagingChannelIds(entry).every(
+      (channelId) =>
+        nemoclawRaw.includes(messagingChannelField(channelId)) &&
+        nemohermesRaw.includes(messagingChannelField(channelId)),
+    ),
     dashboardRuntimeMatches: await dashboardRuntimeMatches(input),
     inferenceEndpointMatches: hostedProvider?.endpoint === entry.endpointUrl,
     launchersSucceeded,

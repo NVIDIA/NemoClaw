@@ -1097,11 +1097,14 @@ a first-party action pinned to a reviewed main commit, before candidate checkout
 authentication. The installer runs from the action directory, not the candidate workspace. The pinned
 consumer compiler finds this binary through `PATH`.
 
-The `hermes-discord` target owns the live messaging refusal boundary for #12987. After Discord
-onboarding, it requires the persisted sandbox state to contain the configured Discord channel, then
-uses the shared Hermes export fixture to run both real CLI launchers. Both must refuse the unsupported
-messaging state without publishing a file or exposing credentials. The E2E support tests cover the
-deterministic refusal selection and category comparison.
+The `hermes-discord` target owns the live messaging export boundary for #12987 and #15389. After
+Discord onboarding, it requires the persisted sandbox state to contain the configured Discord
+channel, then uses the shared Hermes export fixture to run both real CLI launchers. Both must publish
+a document that holds the Discord integration, keep only the policy endpoints that bind no source
+provider, name the channel in the export report, and expose no credential. The target names Discord
+as the channel it expects the export to publish. The E2E support tests cover the deterministic
+integration, policy, and report checks with the exporter's real output, and the refusal selection
+and category comparison for a messaging plan that cannot be verified.
 The target owns the shared export fixture in the catalogue so fixture changes select this live check.
 The target removes redundant CLI-presence, sandbox-list, and standalone provider-get probes: later
 live commands use both CLIs, read the persisted sandbox entry, and require the named provider to be

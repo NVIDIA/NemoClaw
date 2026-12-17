@@ -15,7 +15,7 @@ import { fixedNativeProviderForAttachment } from "../../inference/native-provide
 import { BUILD_ENDPOINT_URL } from "../../inference/provider-models";
 import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "../../inference/native-nvidia/contract";
 import type { ManagedStartupProfile } from "../../onboard/managed-startup/profile";
-import type { MessagingCompilerWorkflow } from "../../messaging/manifest";
+import type { MessagingCompilerWorkflow, SandboxMessagingPlan } from "../../messaging/manifest";
 import {
   buildManagedStartupProfile,
   type ManagedStartupProfileBuilderInput,
@@ -49,6 +49,15 @@ import {
   exportWebSearchBinding,
   exportNativeInferenceReceipt,
 } from "./export-evidence";
+import {
+  builtMessagingPlan,
+  hasMessagingChannels,
+  messagingHydrationEnvironment,
+  messagingProviderNames,
+  readMessagingPlan,
+  settledBuiltPlan,
+  verifiedMessagingChannels,
+} from "./export-messaging";
 import { inspectAgentInterfaces } from "./verify-agent-interfaces";
 import type {
   CanonicalExportPolicy,
@@ -170,8 +179,13 @@ function hasEntries(value: unknown): boolean {
     : value !== undefined && value !== null && value !== false;
 }
 
-export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boolean {
+/**
+ * True when the persisted messaging state cannot be verified. A plan with channels must be the
+ * compact plan for this sandbox and agent; the export then writes or reports each channel.
+ */
+export function hasUnverifiableMessaging(entry: ObservedExportRegistry): boolean {
   if (!hasEntries(entry.messaging)) return false;
+  if (hasMessagingChannels(entry)) return readMessagingPlan(entry) === null;
   const plan = entry.messaging?.plan;
   if (
     !plan ||
@@ -406,7 +420,6 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
       !exportWebSearchBinding(entry) && (entry.webSearchEnabled || entry.webSearchProvider),
       "web search",
     ],
-    ["spec.sandboxes[].integrations.messaging", hasExportExcludedMessaging(entry), "messaging"],
     [
       "spec.sandboxes[].harness.interfaces.dashboard",
       entry.agent !== "openclaw" && entry.dashboardRemoteBindPrepared,
@@ -420,6 +433,15 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
     );
   return [
     ...findings,
+    ...(hasUnverifiableMessaging(entry)
+      ? [
+          finding(
+            "source.messaging",
+            "unsupported",
+            "The persisted messaging plan cannot be verified for this sandbox.",
+          ),
+        ]
+      : []),
     ...classifyHermesExcludedCapabilities(entry),
     ...classifyDeepAgentsBaseline(entry),
   ];
@@ -590,7 +612,10 @@ function exportRouteEndpoint(entry: ObservedExportRegistry): string | undefined 
   );
 }
 
-function expectedManagedStartupProfile(entry: ObservedExportRegistry): ManagedStartupProfile {
+function expectedManagedStartupProfile(
+  entry: ObservedExportRegistry,
+  messagingPlan: SandboxMessagingPlan | null,
+): ManagedStartupProfile {
   if (!isSupportedExportAgent(entry.agent)) {
     throw new Error("The agent is unsupported.");
   }
@@ -630,7 +655,7 @@ function expectedManagedStartupProfile(entry: ObservedExportRegistry): ManagedSt
     webSearch: search ? { fetchEnabled: true, provider: search.provider } : null,
     toolDisclosure: registeredToolDisclosure(entry),
     hermesToolGateways: [],
-    messagingPlan: null,
+    messagingPlan,
     dcodeAutoApprovalMode: deepAgentsApprovalMode(agent),
     observabilityEnabled: deepAgentsObservability(agent),
     environment:
@@ -760,11 +785,35 @@ function supportedHostProfile(
   };
 }
 
+/**
+ * A verified plan that differs from the built one is a channel change the sandbox has not been
+ * rebuilt with. Only the profile's messaging section depends on the plan, so `built` sets that
+ * section aside for the remaining drift checks once a finding names it.
+ */
+function classifyMessagingAgreement(
+  profile: ManagedStartupProfile,
+  expected: ManagedStartupProfile,
+): { findings: ExportFinding[]; built: ManagedStartupProfile } {
+  const agrees = hasEqualJsonStructure(profile.messaging, expected.messaging);
+  if (agrees || expected.messaging.plan === null) return { findings: [], built: profile };
+  return {
+    findings: [
+      finding(
+        "source.messaging",
+        "drifted",
+        "The registered messaging plan differs from the plan the sandbox was built with. " +
+          "Rebuild the sandbox to apply its channel changes, then export again.",
+      ),
+    ],
+    built: { ...profile, messaging: expected.messaging },
+  };
+}
+
 function classifyProfileEquality(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
 ): ExportFinding[] {
-  const findings: ExportFinding[] = [];
+  const { findings, built } = classifyMessagingAgreement(profile, expected);
   const unsupportedInputs =
     profile.agent === "openclaw" && profile.inference?.inputModalities?.includes("image") === true;
   if (unsupportedInputs) {
@@ -792,7 +841,7 @@ function classifyProfileEquality(
       ),
     );
   }
-  if (!hasEqualJsonStructure({ ...profile, inference: expected.inference }, expected)) {
+  if (!hasEqualJsonStructure({ ...built, inference: expected.inference }, expected)) {
     findings.push(
       finding(
         "source.workload.startupProfile",
@@ -822,7 +871,10 @@ function expectedProfileWithObservedHostSettings(
   profile: ManagedStartupProfile,
 ): ManagedStartupProfile | null {
   try {
-    let expected = supportedHostProfile(profile, expectedManagedStartupProfile(entry));
+    let expected = supportedHostProfile(
+      profile,
+      expectedManagedStartupProfile(entry, builtMessagingPlan(entry, profile)),
+    );
     const servingPreset = profile.inference?.servingPreset;
     if (
       expected.inference &&
@@ -842,8 +894,10 @@ function expectedProfileWithObservedHostSettings(
 
 function classifyManagedStartupProfile(
   entry: ObservedExportRegistry,
-  profile: ManagedStartupProfile,
+  built: ManagedStartupProfile,
 ): ExportFinding[] {
+  // Compare the messaging plan as the registry holds it after the build retired removed channels.
+  const profile = { ...built, messaging: { ...built.messaging, plan: settledBuiltPlan(built) } };
   let expected = expectedProfileWithObservedHostSettings(entry, profile);
   if (!expected) {
     return [
@@ -1073,10 +1127,14 @@ function sandboxProviderAttachmentsMatch(snapshot: QualifiedExportSnapshot): boo
   const inferenceAttachment = nativeReceipt?.providerName ?? inference.provider;
   const additionalProviders = sandbox.providerNames.filter((name) => name !== inferenceAttachment);
   const webSearch = exportWebSearchBinding(entry);
-  const expectedAdditionalProviders = webSearch ? [webSearch.name] : [];
+  const messagingPlan = readMessagingPlan(entry);
+  const expectedAdditionalProviders = [
+    ...(webSearch ? [webSearch.name] : []),
+    ...(messagingPlan ? messagingProviderNames(messagingPlan) : []),
+  ];
   return (
     !(nativeReceipt && !sandbox.providerNames.includes(nativeReceipt.providerName)) &&
-    isDeepStrictEqual(additionalProviders, expectedAdditionalProviders) &&
+    isDeepStrictEqual([...additionalProviders].sort(), expectedAdditionalProviders.sort()) &&
     new Set(sandbox.providerNames).size === sandbox.providerNames.length
   );
 }
@@ -1607,6 +1665,15 @@ function projectVerifiedWebSearch(entry: ObservedExportRegistry) {
   };
 }
 
+function projectVerifiedMessaging(
+  entry: ObservedExportRegistry,
+  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
+) {
+  if (!authority) return {};
+  const plan = readMessagingPlan(entry, messagingHydrationEnvironment(authority.profile));
+  return plan ? { messaging: { channels: verifiedMessagingChannels(plan) } } : {};
+}
+
 function projectVerifiedTools(
   entry: ObservedExportRegistry,
   authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
@@ -1630,7 +1697,7 @@ function projectHostSettings(
   const proxy = authority.profile.proxy;
   return {
     ...(interfaces ? { interfaces } : {}),
-    ...(!hasEqualJsonStructure(proxy, expectedManagedStartupProfile(entry).proxy)
+    ...(!hasEqualJsonStructure(proxy, expectedManagedStartupProfile(entry, null).proxy)
       ? { proxy: { host: proxy.managedHost, port: proxy.managedPort } }
       : {}),
   };
@@ -1652,6 +1719,7 @@ function completeVerifiedSource(
     agent: entry.agent,
     ...projectVerifiedExecution(settings),
     ...projectVerifiedWebSearch(entry),
+    ...projectVerifiedMessaging(entry, authority),
     ...verifiedHermesAuth(entry),
     runtime: { provider: entry.openshellDriver, imageRef: authority?.receipt.reference },
     gateway: { name: snapshot.gateway.name, port: snapshot.gateway.port },
