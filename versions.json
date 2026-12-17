@@ -252,9 +252,17 @@
         "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/1b200fa125a43168538a234be079c8510d75ccfb",
         "sha256": "bc16f2e71a93172951257b5fa5bf2f19aa3d7265321618fa653ab272ee210c9d"
       },
+      "gh-linux-amd64.tar.gz": {
+        "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz",
+        "sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
+      },
+      "gh-linux-arm64.tar.gz": {
+        "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz",
+        "sha256": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+      },
       "gh.tar.gz": {
-        "url": "https://codeload.github.com/cli/cli/tar.gz/refs/tags/v2.107.0",
-        "sha256": "ad3c9d7e9c307940753d0c7121563e33e5c1f7d5912f3a6cdba97c2cbce9b2b6"
+        "url": "https://codeload.github.com/cli/cli/tar.gz/refs/tags/v2.108.0",
+        "sha256": "930990fcedc2df8f434a0552c84619465bae4934713c04a5dc8286e5027d7b99"
       },
       "hermes.tar.gz": {
         "url": "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/b200f5bc60e31588ba2cb60e288029c4a54ba5fa",

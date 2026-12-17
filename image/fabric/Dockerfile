@@ -281,31 +281,27 @@ FROM generic AS mini-swe-agent
 COPY --from=sources --chmod=u=rwX,go=rX /tokenizers-source.tar.gz /opt/nemoclaw/source/tokenizers/
 COPY --from=sources --chmod=0644 /colored-source.crate /option-ext-source.crate /opt/nemoclaw/source/hf-xet/
 
-# Debian's gh embeds an older Go toolchain. The upstream 2.107.0 binaries
-# still include GO-2026-7051, so build the release with the fixed x/net.
-FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS gh-build
+# Retain upstream GitHub CLI source and dependency notices beside its release binary.
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS gh-release
+ARG GH_VERSION=2.108.0
+ARG TARGETARCH
 ARG SOURCE_DATE_EPOCH=1789516800
 WORKDIR /src/gh
 COPY --from=sources /gh.tar.gz /tmp/gh.tar.gz
+COPY --from=sources /gh-linux-${TARGETARCH}.tar.gz /tmp/gh-linux.tar.gz
 RUN --mount=type=cache,target=/go/pkg/mod \
-    tar -xzf /tmp/gh.tar.gz --strip-components=1 \
-    && go mod edit -require=golang.org/x/net@v0.64.0 \
-    && go mod download golang.org/x/net \
+    tar -xOzf /tmp/gh-linux.tar.gz "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" > /gh \
+    && tar -xzf /tmp/gh.tar.gz --strip-components=1 \
     && go mod vendor \
     && mkdir /out \
     && cp /usr/local/go/LICENSE /out/go-LICENSE \
     && tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
         -I 'gzip -n' -cf /out/gh-source.tar.gz .
-ARG TARGETARCH
-RUN --network=none --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -mod=vendor -trimpath \
-        -ldflags="-s -w -X github.com/cli/cli/v2/internal/build.Version=2.107.0" \
-        -o /gh ./cmd/gh
 
 FROM runtime-base AS interactive
 COPY --from=node /node/ /
-COPY --from=gh-build --chmod=0755 /gh /usr/bin/gh
-COPY --from=gh-build --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/gh/
+COPY --from=gh-release --chmod=0755 /gh /usr/bin/gh
+COPY --from=gh-release --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/gh/
 # Pi uses rg and fdfind for search and can't download them in an isolated sandbox.
 RUN apt-get update && apt-get install -y --no-install-recommends curl fd-find git ripgrep \
     && rm -rf /var/lib/apt/lists/*
