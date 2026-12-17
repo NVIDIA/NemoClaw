@@ -41,7 +41,7 @@ The [staging workflow](../../.github/workflows/release.yml):
 2. Builds the vLLM, Ollama, and llama.cpp runtime images on each native platform; their builds are reproducible.
 3. Checks the [version pins](#version-pins) the final release needs, before it signs or packages anything.
 4. Joins each image's ARM64 and AMD64 images into one internal index at `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<tag>`, without rebuilding or pushing to `ghcr.io/nvidia/nemoclaw/v1/<image>`.
-5. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Release candidate notes and `version-pins.json` point to the pullable internal `ghcr.io/nvidia/nemoclaw/v1-ci@<digest>` references; final releases point to the `ghcr.io/nvidia/nemoclaw/v1/<image>@<digest>` references promoted after assessment passes. Rerunning the workflow updates the draft; a published release is never changed.
+5. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [curl installer](#curl-installer), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Release candidate notes and `version-pins.json` point to the pullable internal `ghcr.io/nvidia/nemoclaw/v1-ci@<digest>` references; final releases point to the `ghcr.io/nvidia/nemoclaw/v1/<image>@<digest>` references promoted after assessment passes. Rerunning the workflow updates the draft; a published release is never changed.
 
 Only users with push access see a draft release, staged candidate indexes stay internal in `v1-ci`, and public `v1/<image>` packages are preserved.
 
@@ -149,6 +149,13 @@ The product name carries the bundle's own version, which **Settings** > **Apps**
 
 When CI / Bundle selects the installer checks, `E2E installer` builds the package from the Windows bundle, then installs it on the runner, checks that a failed upgrade restores it, upgrades it, refuses a downgrade, and uninstalls it; see [its sources](../../tools/release/windows-installer/README.md#testing-the-package).
 
+
+### Curl Installer
+
+Staging also attaches `nemoclaw-install.sh`, the [curl installer](../../tools/release/curl-installer/README.md), after `stamp.sh` writes in the tag and each Linux and macOS archive's SHA-256.
+The copy attached to a release installs that release by default and accepts only those archives for it; a release chosen with `--version` is checked against that release's `SHA256SUMS`, and `releases/latest/download/nemoclaw-install.sh` installs the latest release.
+`SHA256SUMS` lists it, and a final release attests it with the archives.
+CI / Bundle's Curl installer jobs test the script on Linux AMD64 and macOS, and install that run's bundle with it.
 
 ### Final Releases Require Signing
 

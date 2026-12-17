@@ -72,4 +72,8 @@ Follow [the deployment workflow](../../../../../docs/build-deploy/usage.md) for 
 ## Verification Status
 
 All three configurations receive schema, round-trip, compiler, and OpenTofu integration plan checks.
-V0 parity establishes the model choice only; live deployment, peak memory during model loading, and agent responses remain unverified on RTX Spark hardware.
+OpenClaw and Hermes passed local-model inference and owned deployment cleanup
+at canonical V1 commit `3bb3422e8e9de3dd5ea1d8f6ba623469a70c5a2e` with the settings
+documented here. Deep Agents remains unqualified on RTX hardware. These
+bounded results do not establish peak memory capacity, arbitrary workloads,
+or model-cache reuse and recovery through WSL or Windows restarts.

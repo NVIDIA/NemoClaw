@@ -694,6 +694,10 @@ impl Spec {
     pub fn volume(&self) -> String {
         format!("{}-data", self.name)
     }
+    /// The container that initializes gateway storage's volume and keys.
+    pub fn initializer(&self) -> String {
+        format!("{}-initialize", self.name)
+    }
     pub fn network(&self) -> String {
         format!(
             "nc-{}-network",

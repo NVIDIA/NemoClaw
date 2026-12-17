@@ -237,6 +237,8 @@ For each enabled agent interface, apply text also prints the commands that forwa
 It never prints a token.
 Destroy distinguishes removed resources from retained storage.
 The retained list describes tracked resources, not every surviving host file or external service.
+For a managed Docker or Podman gateway, `gateway storage` lists the configured engine and subnet and the expected volume, network, and initializer container names.
+The network reserves the subnet only while it exists.
 Refer to [agent runtimes during apply](../build-deploy/usage.md#agent-runtimes-during-apply) and [retention](../build-deploy/state.md#deletion-and-retention).
 
 Progress goes to stderr independently of the result format.
@@ -285,6 +287,7 @@ The CLI preserves the [SDK result fields](../../crates/nemoclaw-sdk/src/deployme
 | `unverified` | Advisories about checks such as apply-time service readiness or an unavailable catalog. Does not change `complete`. Omitted when empty. |
 | `discovery` | Plan query targets, typed observations, credential-reference availability, and resource inventory. Refer to the [SDK report contract](sdk.md#reading-plan-discovery-and-resource-inventory). Omitted when empty. |
 | `retained` | Retained resource addresses reported by the operation, not an inventory of every surviving file or external service. Omitted when empty. |
+| `expectedRetainedObjects` | For managed Docker or Podman gateway storage, maps the `retained` address to the configured `engine` and `subnet` and the expected names in `volumes`, `networks`, and `containers`. Values come from saved configuration and can persist after manual cleanup. [Check the engine](../build-deploy/usage.md#removing-retained-resources) to confirm what remains. Omitted when empty. |
 | `interfaces` | After apply, each enabled agent interface: `sandbox`, `interface`, its loopback `port` for an HTTP interface, the `tokenPath` in the sandbox for an interface with a token, `signIn` (`token_in_url_fragment`, `bearer_token`, `none`, or `adapter_documented`), and, for an interface with a terminal UI, the `terminal` command to run in the sandbox with `TOKEN` in place of the token. Never contains a token. Omitted when empty. Refer to [agent interfaces](../agents-inference/interfaces.md#reaching-an-agent-interface). |
 
 Handled operation errors use the selected format: text on stderr, or one JSON result on stdout with `outcome: failed` or `outcome: interrupted`.

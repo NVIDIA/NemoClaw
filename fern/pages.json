@@ -41,7 +41,7 @@
           "slug": "install"
         },
         {
-          "title": "Deploying Your First OpenClaw Agent",
+          "title": "Deploying Your First Agent",
           "source": "docs/get-started/first-deployment.md",
           "slug": "get-started"
         },

@@ -1081,8 +1081,8 @@ fn compile_with_plans(
 
 #[path = "compile_runtime.rs"]
 mod runtime;
-pub(crate) use runtime::compiled_runtime;
 pub use runtime::{compile_runtime, runtime_targets};
+pub(crate) use runtime::{compiled_runtime, local_gateway};
 
 #[cfg(test)]
 pub(crate) use runtime::runtime_graph;

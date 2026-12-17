@@ -45,7 +45,7 @@ pub enum Runner {
     DgxStation,
     /// The qualified ARM64 GB10 runner, separate from the Station runner.
     DgxSpark,
-    /// The ARM64 Windows/WSL2 runner, qualified by manual HCL dispatch.
+    /// The qualified ARM64 Windows/WSL2 runner, separate from the DGX Spark runner.
     RtxSpark,
     /// An OpenShift cluster, such as OpenShift Local, where the case runs by
     /// hand: no CI job has one.
