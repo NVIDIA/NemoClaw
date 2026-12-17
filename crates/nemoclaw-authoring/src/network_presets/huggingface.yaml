@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Adapted from NVIDIA/NemoClaw at 81c5269ee4974f632c582521931a79f84b74e771:
+# nemoclaw-blueprint/policies/presets/huggingface.yaml.
+# Kept endpoint restrictions; replaced Classic executable paths with v1 image paths.
+name: huggingface
+description: Hugging Face Hub, LFS, and Inference API access
+grant:
+  endpoints:
+  - host: huggingface.co
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+    - allow:
+        method: GET
+        path: "/**"
+  - host: cdn-lfs.huggingface.co
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+    - allow:
+        method: GET
+        path: "/**"
+  - host: router.huggingface.co
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+    - allow:
+        method: GET
+        path: "/**"
+    - allow:
+        method: POST
+        path: "/**"
+  binaries:
+  - path: "/usr/local/bin/python3*"
+  - path: "/opt/fabric/bin/python*"
+  - path: "/usr/local/bin/node"
+  - path: "/usr/bin/curl"

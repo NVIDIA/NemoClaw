@@ -5,7 +5,7 @@ use crate::Error;
 
 /// Reads every GPU's inventory in one call, one CSV line per GPU.
 pub const GPU_QUERY: &str =
-    "--query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version";
+    "--query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version,pci.device_id";
 /// Lists the processes that hold GPU memory.
 pub const PROCESS_QUERY: &str = "--query-compute-apps=pid";
 
@@ -46,7 +46,7 @@ pub fn gpus(text: &str) -> Result<Vec<Gpu>, Error> {
     let mut gpus: Vec<Gpu> = Vec::new();
     for line in text.trim().lines() {
         let fields: Vec<_> = line.split(',').map(str::trim).collect();
-        let [index, uuid, name, compute, total, free, driver] = fields[..] else {
+        let [index, uuid, name, compute, total, free, driver, pci] = fields[..] else {
             return Err(incomplete());
         };
         if uuid.is_empty() || name.is_empty() {
@@ -60,6 +60,7 @@ pub fn gpus(text: &str) -> Result<Vec<Gpu>, Error> {
             return Err(Error::State("GPU inventory is ambiguous"));
         }
         gpus.push(Gpu {
+            pci_device_id: pci_device_id(pci)?,
             index,
             uuid: uuid.into(),
             name: name.into(),
@@ -69,6 +70,20 @@ pub fn gpus(text: &str) -> Result<Vec<Gpu>, Error> {
         });
     }
     Ok(gpus)
+}
+
+fn pci_device_id(value: &str) -> Result<Option<u32>, Error> {
+    if matches!(value, "N/A" | "[N/A]") {
+        return Ok(None);
+    }
+    let value = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"));
+    value
+        .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .map(Some)
+        .ok_or(Error::State("GPU PCI identity is incomplete"))
 }
 
 fn driver_major(version: &str) -> Result<u32, Error> {
@@ -154,6 +169,8 @@ where
     .into();
     let gpus = query(GPU_QUERY).await?;
     let processes = query(PROCESS_QUERY).await?;
+    capacity.wsl2 = super::firmware::read_value(std::path::Path::new("/proc/sys/kernel/osrelease"))
+        .is_some_and(|release| super::is_wsl2_kernel(&release));
     capacity.firmware = super::firmware::FirmwareIdentity::read(std::path::Path::new("/"));
     apply_observations(capacity, &gpus, &processes)
 }
@@ -163,10 +180,9 @@ mod tests {
     use super::*;
     use crate::hardware::GIB;
 
-    const GB10: &str =
-        "0, GPU-a0a0a0a0-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.95.05";
+    const GB10: &str = "0, GPU-a0a0a0a0-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.95.05, N/A";
     #[cfg(target_os = "linux")]
-    const H100: &str = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 71680, 580.65.06";
+    const H100: &str = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 71680, 580.65.06, N/A";
 
     /// Eight H200 NVL GPUs at indexes 0 to 7, with the display GPU of a
     /// workstation at index 3.
@@ -178,7 +194,7 @@ mod tests {
                 } else {
                     ("NVIDIA H200 NVL", "9.0", "143771, 143000")
                 };
-                format!("{index}, GPU-{index}{index}{index}{index}{index}{index}{index}{index}-0000-0000-0000-000000000000, {name}, {compute}, {memory}, 580.65.06\n")
+                format!("{index}, GPU-{index}{index}{index}{index}{index}{index}{index}{index}-0000-0000-0000-000000000000, {name}, {compute}, {memory}, 580.65.06, N/A\n")
             })
             .collect()
     }
@@ -241,7 +257,7 @@ mod tests {
     #[tokio::test]
     async fn native_collector_lists_every_gpu_and_managed_inference_refuses_more_than_one() {
         let two = format!(
-            "{H100}\n1, GPU-c2c2c2c2-0000-0000-0000-000000000000, NVIDIA L4, 8.9, 23034, 22000, 580.65.06\n"
+            "{H100}\n1, GPU-c2c2c2c2-0000-0000-0000-000000000000, NVIDIA L4, 8.9, 23034, 22000, 580.65.06, N/A\n"
         );
         for (text, count) in [(two, 2), (eight_gpus(), 8)] {
             let mut capacity = Capacity::default();
@@ -272,6 +288,21 @@ mod tests {
     }
 
     #[test]
+    fn gpu_parser_accepts_the_observed_n1x_development_pci_identity() {
+        let result = gpus(
+            "0, GPU-development, NVIDIA JMJWOA-Generic-GPU, 12.1, 111758, 100000, 616.99, 0x2E2A10DE",
+        );
+        let gpus = result.expect("the device and vendor identity must be collected with the GPU");
+        assert_eq!(gpus[0].pci_device_id, Some(0x2e2a_10de));
+        for unavailable in ["N/A", "[N/A]"] {
+            assert_eq!(self::gpus(&format!("0, GPU-development, NVIDIA JMJWOA-Generic-GPU, 12.1, 111758, 100000, 616.99, {unavailable}")).unwrap()[0].pci_device_id, None);
+        }
+        for invalid in ["", "2E2A10DE", "0x2E2A", "0x2E2A10DE0", "0x2E2A10DZ"] {
+            assert!(self::gpus(&format!("0, GPU-development, NVIDIA JMJWOA-Generic-GPU, 12.1, 111758, 100000, 616.99, {invalid}")).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
     fn gpu_parser_reads_each_gpu_with_its_own_name_and_memory() {
         let gpus = gpus(&eight_gpus()).unwrap();
         assert_eq!(
@@ -296,7 +327,8 @@ mod tests {
 
     #[test]
     fn gpu_parser_preserves_unsupported_counters_and_rejects_incomplete_observations() {
-        let gpu = &gpus(" 0 , GPU-x , NVIDIA GB10 , 12.1 , 98304, 90112 , 580.142 \n").unwrap()[0];
+        let gpu =
+            &gpus(" 0 , GPU-x , NVIDIA GB10 , 12.1 , 98304, 90112 , 580.142, N/A \n").unwrap()[0];
         assert_eq!(gpu.memory.as_ref().unwrap().total, 96 * GIB);
         assert_eq!(
             (gpu.uuid.as_str(), gpu.name.as_str()),
@@ -304,7 +336,7 @@ mod tests {
         );
         assert_eq!(gpu.driver_major, 580);
         for unsupported in ["N/A, N/A", "[N/A], [N/A]", "N/A, [N/A]"] {
-            let line = format!("0, GPU-x, NVIDIA GB10, 12.1, {unsupported}, 580");
+            let line = format!("0, GPU-x, NVIDIA GB10, 12.1, {unsupported}, 580, N/A");
             assert_eq!(gpus(&line).unwrap()[0].memory, None, "{line}");
         }
         for memory in [
@@ -315,20 +347,20 @@ mod tests {
             "0, 0",
             "999999999999, 0",
         ] {
-            let line = format!("0, GPU-x, NVIDIA GB10, 12.1, {memory}, 580");
+            let line = format!("0, GPU-x, NVIDIA GB10, 12.1, {memory}, 580, N/A");
             assert!(gpus(&line).is_err(), "{line}");
         }
         for line in [
             "0, GPU-x, NVIDIA GB10, 12.1, 98304, 580",
             "0, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580, extra",
             "0, , NVIDIA GB10, 12.1, 98304, 90112, 580",
-            "0, GPU-x, , 12.1, 98304, 90112, 580",
-            "x, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580",
-            "0, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, unknown",
-            "0, GPU-x, NVIDIA GB10, [N/A], 98304, 90112, 580",
-            "0, GPU-x, NVIDIA GB10, 12.10, 98304, 90112, 580",
-            "0, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580\n0, GPU-y, NVIDIA GB10, 12.1, 98304, 90112, 580",
-            "0, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580\n1, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580",
+            "0, GPU-x, , 12.1, 98304, 90112, 580, N/A",
+            "x, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580, N/A",
+            "0, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, unknown, N/A",
+            "0, GPU-x, NVIDIA GB10, [N/A], 98304, 90112, 580, N/A",
+            "0, GPU-x, NVIDIA GB10, 12.10, 98304, 90112, 580, N/A",
+            "0, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580, N/A\n0, GPU-y, NVIDIA GB10, 12.1, 98304, 90112, 580, N/A",
+            "0, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580, N/A\n1, GPU-x, NVIDIA GB10, 12.1, 98304, 90112, 580, N/A",
         ] {
             assert!(gpus(line).is_err(), "{line}");
         }
@@ -341,7 +373,10 @@ mod tests {
         assert_eq!(processes, 2);
         assert_eq!(inventory(GB10, "").unwrap().1, 0);
         for (gpu, processes) in [
-            ("0, GPU-x, NVIDIA GB10, 12.1, [N/A], [N/A], unknown", ""),
+            (
+                "0, GPU-x, NVIDIA GB10, 12.1, [N/A], [N/A], unknown, N/A",
+                "",
+            ),
             (GB10, "unknown"),
             (GB10, "12\n12"),
             (GB10, "0"),

@@ -463,6 +463,70 @@ async fn a_create_the_gateway_never_confirms_is_bound_by_the_next_apply() {
     );
 }
 
+/// Create the workspace and profile, leaving the credential registration to the test.
+async fn pending_registration(client: &OpenShell) -> Row {
+    let mut rows = fixture_rows("hermes-auth");
+    let index = rows
+        .iter()
+        .position(|(kind, _)| *kind == "provider")
+        .unwrap();
+    create(client, &rows[..index]).await;
+    let (_, mut registration) = rows.swap_remove(index);
+    registration.insert(credential::REGISTER.into(), "true".into());
+    registration
+}
+
+#[tokio::test]
+async fn registration_digest_matches_the_value_sent_on_create_retry_and_update() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // A mounted credential rotates after the first read and disappears after the second.
+    struct RotatingKeys(AtomicUsize);
+    impl Secrets for RotatingKeys {
+        fn resolve(&self, _: &str) -> Result<String, ObservationError> {
+            match self.0.fetch_add(1, Ordering::Relaxed) {
+                0 => Ok("initial".into()),
+                1 => Ok("rotated".into()),
+                _ => Err(ObservationError::Authentication),
+            }
+        }
+    }
+
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(RotatingKeys(0.into())));
+    let mut registration = pending_registration(&client).await;
+    fixture.state.lock().unwrap().lose_create = true;
+    for expected in ["initial", "rotated"] {
+        let result = client.ensure("provider", &registration).await;
+        assert!(result.error().is_none(), "{:?}", result.error());
+        let bound = result.state().unwrap();
+        let state = fixture.state.lock().unwrap();
+        let stored = &state.providers[&key(bound)].credentials;
+        assert!(stored.values().map(String::as_str).eq([expected]));
+        assert!(credential::verifies(
+            &bound[credential::CREDENTIAL_DIGEST],
+            expected
+        ));
+        registration.insert("id".into(), bound["id"].clone());
+    }
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.replays, 1);
+    assert_eq!(state.conditional_updates, 1);
+}
+
+#[tokio::test]
+async fn failed_registration_readback_keeps_the_identity_without_a_new_digest() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(Keys));
+    let registration = pending_registration(&client).await;
+    fixture.state.lock().unwrap().fail_after_create = Some(("provider", tonic::Code::Unavailable));
+    let result = client.ensure("provider", &registration).await;
+    assert_eq!(result.error(), Some(ObservationError::Transport));
+    let retained = result.state().unwrap();
+    assert!(!retained["id"].is_empty());
+    assert!(!retained.contains_key(credential::CREDENTIAL_DIGEST));
+}
+
 #[tokio::test]
 async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates() {
     let fixture = Fixture::start().await;
@@ -1926,10 +1990,14 @@ impl crate::transport::OpenShellGateway for PhaseUnavailable {
     ) -> Result<Option<Row>, ObservationError> {
         self.inner.observe(kind, workspace, name, removing).await
     }
-    async fn create(&self, kind: &str, want: &Row) -> Result<String, ObservationError> {
+    async fn create(&self, kind: &str, want: &Row) -> Result<transport::Created, ObservationError> {
         self.inner.create(kind, want).await
     }
-    async fn update_provider(&self, want: &Row, live: &Row) -> Result<(), ObservationError> {
+    async fn update_provider(
+        &self,
+        want: &Row,
+        live: &Row,
+    ) -> Result<Option<String>, ObservationError> {
         self.inner.update_provider(want, live).await
     }
     async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError> {

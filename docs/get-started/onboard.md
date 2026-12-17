@@ -14,7 +14,7 @@ Onboarding requires a terminal on standard input and standard error.
 It does not load OpenTofu or need a deployment state directory.
 
 If you plan to use a managed Docker or Podman gateway, start the engine so onboarding can check it.
-To deploy a release bundle with local Docker and NVIDIA Endpoints, follow [Deploying Your First OpenClaw Agent](first-deployment.md).
+To deploy OpenClaw or Hermes from a release bundle with local Docker, follow [Deploying Your First Agent](first-deployment.md).
 To build from a checkout, follow [Onboarding From Source](from-source.md) on Apple silicon or WSL2.
 
 1. Choose an unused output path in an existing directory.
@@ -35,10 +35,34 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    nemoclaw onboard single-sandbox-template.yaml --output my-deployment.yaml
    ```
 
-3. Select a harness. The menu offers OpenClaw, Hermes, and any other harness named in your template. A menu entry does not establish qualification.
+3. Select a harness. The menu offers OpenClaw, Hermes, Pi, and any other harness named in your template. A menu entry does not establish qualification.
+   Pi starts with its [terminal UI](../agents-inference/interfaces.md#pis-terminal-ui), and onboarding asks for the model's maximum response tokens and context window, which Pi needs for a model it doesn't ship.
 4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
    **Esc** exits without saving.
+
+## Selecting Network Presets
+
+For OpenClaw and Hermes, the network checklist offers `github`, `npm`, `pypi`, `huggingface`, `brave`, `weather`, and `public-reference`.
+Use **Up/Down** to move, **Space** to toggle selections, and **Enter** to continue.
+All presets start unchecked. Leaving them unchecked preserves the existing access.
+The Brave preset permits network access; it does not configure search or credentials.
+
+Large selections can currently fail during apply because NemoClaw stores the policy input in an OpenShell annotation with an 8,192-byte value limit.
+Selecting all seven presets exceeded that limit in testing; GitHub, npm, and PyPI together passed on both harnesses.
+The limit depends on the complete policy input, including supplied grants, rather than a fixed number of presets.
+Select fewer presets until [the provider snapshot storage fix](https://github.com/NVIDIA/NemoClaw/issues/15363) is delivered.
+If apply fails, it can retain deployment resources; follow [deployment recovery](../build-deploy/usage.md#updates-and-recovery) with the original state directory.
+
+Each selection writes two ordinary named grants: `<preset>` for the agent and `<preset>-tools` for the preset's command line tools.
+Both grants use the same endpoint restrictions.
+Review lists the grants in the **Network** row, and export retains them.
+The executable paths match the shipped OpenClaw and Hermes images; review them before switching to an image with a different layout.
+
+Supplied grants are preserved. If either generated grant name already exists, including in `grantRefs`, that preset is unavailable; rename the supplied grant or edit network access manually.
+Deselecting a preset removes only the grants added by the current authoring session.
+When you reopen saved YAML as a template, its grants are supplied configuration; onboarding does not infer earlier preset selections.
+Templates with an explicit policy or `policyRef`, and gateways whose policy is managed by APF, skip the checklist and retain their policy.
 
 ## Target Checks
 

@@ -52,15 +52,15 @@ Inspect the selected harness configuration before collecting files.
 | Kept agent state | `/sandbox/artifacts/.fabric/state/<adapter id>/<agent name>`, for an adapter that keeps its state across runtimes; every runtime of the agent uses it, and Fabric never deletes it |
 | Hermes native home | The kept agent state folder, `/sandbox/artifacts/.fabric/state/nvidia.fabric.hermes/<agent name>`; contains the generated configuration, the native session database, memory, skills, and the interface tokens |
 | OpenClaw native home | The kept agent state folder, `/sandbox/artifacts/.fabric/state/nvidia.fabric.openclaw/<agent name>`; contains OpenClaw's conversations, indexes, installed skills, caches, and the dashboard token. The adapter writes the configuration and the Gateway's authentication again at every start |
-| Pi conversation | Held in the running Pi process; switching declared choices preserves it, while applying configuration changes or restarting the runtime loses it |
+| Pi conversations | `pi-sessions` in the kept agent state folder, `/sandbox/artifacts/.fabric/state/nvidia.fabric.pi/<agent name>` |
 | mini-SWE-agent conversation | Held by the live runtime; discarded when that runtime stops |
 | OO Agents (`nooa`) and BenchAgent (`nooa-bench`) | Working files use the configured workspace; persistence beyond those files belongs to the selected native target, with no common backup path defined by these adapters |
 | Remote agent | Conversation history is held by the live Fabric adapter and discarded when it stops; server-side data remains under the remote service's control and isn't backed up by collecting sandbox files |
 
 NemoClaw sets the workspace and artifact locations in the agent's Fabric configuration.
-The [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python) define the rest.
+The [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python) define the rest.
 When the image's adapter accepts Fabric's `runtime.keep_state`, NemoClaw sets it, so Fabric gives every runtime of the agent the same state folder instead of one per runtime.
-Among the bundled images, Hermes's and OpenClaw's adapters do.
+The Hermes, OpenClaw, and Pi adapters accept it.
 An image whose adapter doesn't, such as one built from another Fabric revision, runs without it: each runtime gets its own state folder, so a new runtime starts without the previous one's native state.
 With `/sandbox/artifacts` on a [mounted volume](#keeping-agent-files-on-mounted-volumes), that state survives sandbox replacement.
 Only one runtime can use the folder at a time.
@@ -79,7 +79,7 @@ Workspace directories don't further isolate processes within that sandbox.
 
 Claude and Codex reuse one native client or thread within a started Fabric runtime.
 The pinned adapters start a new client or thread on runtime start.
-NemoClaw has no procedure to reattach a restarted runtime to a saved native conversation.
+NemoClaw does not provide a resume command for Claude or Codex.
 Claude's adapter directory contains generated integration files.
 It doesn't inventory the native SDK's conversation or login storage.
 For Codex's OpenAI provider with an API-key environment reference, the adapter creates a temporary `CODEX_HOME` outside the artifact root and removes it on stop.
@@ -164,17 +164,17 @@ Paths describe the pinned Fabric adapters linked above, not a common history imp
 
 | Harness | Additional mount and retained files | Conversation after runtime replacement |
 |---|---|---|
-| [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/openclaw/src/nemo_fabric_adapters/openclaw/adapter.py) | `/sandbox/artifacts` retains the native home under `.fabric/state/nvidia.fabric.openclaw/<agent name>`, with OpenClaw's conversations, installed skills, and caches; workspace memory files such as `MEMORY.md` stay in the workspace | A new runtime starts a new conversation; earlier conversations stay in the native home, but NemoClaw doesn't resume them |
-| [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/hermes/src/nemo_fabric_adapters/hermes/adapter.py) | `/sandbox/artifacts` retains the native home under `.fabric/state/nvidia.fabric.hermes/<agent name>`, with the session database, memory, and skills, plus Relay traces when enabled | A new runtime starts a new session in the same database; the API server still finds earlier sessions, but the agent doesn't resume them |
-| [Claude Code](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/claude/src/nemo_fabric_adapters/claude/adapter.py) | `/sandbox/artifacts` retains generated MCP configuration and skill plugins under `.fabric/claude`; this isn't an inventory of the native client's home | The adapter starts a new native client; no saved-conversation reattachment procedure is provided |
-| [Codex](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/codex/README.md#authentication) | `/sandbox/artifacts` retains `.fabric/codex`, including `custom-provider-home` for non-OpenAI providers; cached native login uses `CODEX_HOME` (default `/sandbox/.codex`), which needs its own mount if retained | The adapter starts a new thread; OpenAI API-key login instead uses a temporary home outside artifacts and removes it on stop, even if `CODEX_HOME` was supplied |
-| [LangChain Deep Agents](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/deepagents/src/nemo_fabric_adapters/deepagents/adapter.py) | `/sandbox/artifacts` retains the SQLite checkpoints under `.fabric/deepagents/runtimes` | Each runtime creates a new LangGraph thread ID; the saved SQLite file alone doesn't resume the old thread |
-| [Pi](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/typescript/pi/src/pi-sdk.ts) | Workspace files; the adapter uses an in-memory session manager | No conversation file to retain; stopping the runtime loses its conversation |
-| [OpenCode](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/typescript/opencode/README.md) | Workspace files, and each invocation's reported diff under `opencode/` in the artifact directory | No conversation file to retain; stopping the runtime removes its session |
-| [mini-SWE-agent](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/mini-swe-agent/src/nemo_fabric_adapters/mini_swe_agent/adapter.py) | Workspace files; the adapter keeps the conversation in the live runtime | No conversation file to retain; stopping the runtime loses its conversation |
-| [OO Agents (`nooa`)](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/nooa/src/nemo_fabric_adapters/nooa/adapter.py) | Workspace files; additional storage depends on the selected native target | The adapter defines no common persistent conversation path or restore procedure |
-| [BenchAgent (`nooa-bench`)](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/nooa/src/nemo_fabric_adapters/nooa/bench_adapter.py) | Workspace files; additional storage depends on the selected native target | The adapter defines no common persistent conversation path or restore procedure |
-| [Remote agent](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/remote-agent/src/nemo_fabric_adapters/remote_agent/adapter.py) | Workspace files and any requested local artifacts; remote service data stays with that service | Local adapter history is in memory; a local volume doesn't back up the remote service |
+| [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/openclaw/src/nemo_fabric_adapters/openclaw/adapter.py) | `/sandbox/artifacts` retains the native home under `.fabric/state/nvidia.fabric.openclaw/<agent name>`, with OpenClaw's conversations, installed skills, and caches; workspace memory files such as `MEMORY.md` stay in the workspace | A new runtime starts a new conversation; earlier conversations stay in the native home, but NemoClaw doesn't resume them |
+| [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/hermes/src/nemo_fabric_adapters/hermes/adapter.py) | `/sandbox/artifacts` retains the native home under `.fabric/state/nvidia.fabric.hermes/<agent name>`, with the session database, memory, and skills, plus Relay traces when enabled | A new runtime starts a new session in the same database; the API server still finds earlier sessions, but the agent doesn't resume them |
+| [Claude Code](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/claude/src/nemo_fabric_adapters/claude/adapter.py) | `/sandbox/artifacts` retains generated MCP configuration and skill plugins under `.fabric/claude`; this isn't an inventory of the native client's home | The adapter starts a new native client; no saved-conversation reattachment procedure is provided |
+| [Codex](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/codex/README.md#authentication) | `/sandbox/artifacts` retains `.fabric/codex`, including `custom-provider-home` for non-OpenAI providers; cached native login uses `CODEX_HOME` (default `/sandbox/.codex`), which needs its own mount if retained | The adapter starts a new thread; OpenAI API-key login instead uses a temporary home outside artifacts and removes it on stop, even if `CODEX_HOME` was supplied |
+| [LangChain Deep Agents](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/deepagents/src/nemo_fabric_adapters/deepagents/adapter.py) | `/sandbox/artifacts` retains the SQLite checkpoints under `.fabric/deepagents/runtimes` | Each runtime creates a new LangGraph thread ID; the saved SQLite file alone doesn't resume the old thread |
+| [Pi](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/adapters/typescript/pi/README.md#keep-state-across-runtimes) | `/sandbox/artifacts` retains the agent's `pi-sessions` directory under `.fabric/state/nvidia.fabric.pi/<agent name>` | A [Pi terminal launcher](../agents-inference/interfaces.md#pis-terminal-ui) can reopen saved sessions with `--continue` or `--resume` |
+| [OpenCode](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/typescript/opencode/README.md) | Workspace files, and each invocation's reported diff under `opencode/` in the artifact directory | No conversation file to retain; stopping the runtime removes its session |
+| [mini-SWE-agent](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/mini-swe-agent/src/nemo_fabric_adapters/mini_swe_agent/adapter.py) | Workspace files; the adapter keeps the conversation in the live runtime | No conversation file to retain; stopping the runtime loses its conversation |
+| [OO Agents (`nooa`)](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/nooa/src/nemo_fabric_adapters/nooa/adapter.py) | Workspace files; additional storage depends on the selected native target | The adapter defines no common persistent conversation path or restore procedure |
+| [BenchAgent (`nooa-bench`)](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/nooa/src/nemo_fabric_adapters/nooa/bench_adapter.py) | Workspace files; additional storage depends on the selected native target | The adapter defines no common persistent conversation path or restore procedure |
+| [Remote agent](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/adapters/python/remote-agent/src/nemo_fabric_adapters/remote_agent/adapter.py) | Workspace files and any requested local artifacts; remote service data stays with that service | Local adapter history is in memory; a local volume doesn't back up the remote service |
 
 Mounting the whole home or a temporary directory doesn't establish conversation resume.
 Homes can contain login tokens and generated authentication configuration, while adapter cleanup can still delete files on a mounted temporary directory.
@@ -289,6 +289,9 @@ Their names start with the deployment's workspace, `WS` below: `nc-` followed by
 | `proxy credentials/NAME` | Volume `WS-ollama-proxy-NAME-auth` |
 
 On Podman, the same objects exist with the same names and label, in the Podman engine the deployment selects.
+`plan --destroy` and `destroy` show the expected object names and configured subnet under `gateway storage`.
+These values come from saved configuration and can still appear after manual cleanup.
+Use the [Docker inventory commands](usage.md#removing-retained-resources) to check which objects remain. The network reserves its subnet only while it exists.
 
 ### Finding Retained Kubernetes Objects
 
@@ -315,3 +318,4 @@ To [evaluate NemoClaw Agent Configs alongside NemoClaw v0](../get-started/migrat
 The platform owns transfer of mounted native data.
 A copied volume doesn't move deployment ownership or establish compatibility with another harness version.
 Moving deployment state to another host is unqualified, and native conversation continuity depends on Fabric and the selected harness.
+To manage the deployment from your own OpenTofu project instead of the CLI, [write it out as a project](../reference/cli.md#handing-a-deployment-over-to-hcl), and stop using the old state directory.

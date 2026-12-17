@@ -3,16 +3,6 @@
 
 use super::*;
 
-/// Whether `name` is a web search's registration name, `<provider>-search-…`.
-/// Web search registers as an API credential, so other registrations must not
-/// take these names, and output recognizes a web search by them.
-fn reserved_for_web_search(name: &str) -> bool {
-    ["brave-search", "tavily-search"].iter().any(|prefix| {
-        name.strip_prefix(prefix)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-    })
-}
-
 pub(crate) fn require(valid: bool, reason: &'static str) -> Result<(), ConfigError> {
     if valid {
         Ok(())
@@ -49,6 +39,14 @@ impl Errors {
 
 pub use nemoclaw_backend::{validate_endpoint, validate_endpoint_url};
 
+/// Whether `reference` has the all-zero digest that the onboarding starter
+/// file and the shipped examples use as a placeholder. It names no image.
+pub fn is_placeholder_image(reference: &str) -> bool {
+    reference
+        .rsplit_once("@sha256:")
+        .is_some_and(|(_, digest)| digest.len() == 64 && digest.bytes().all(|byte| byte == b'0'))
+}
+
 pub fn is_fabric_harness(harness: &str) -> bool {
     harness.parse::<super::HarnessKind>().is_ok()
 }
@@ -58,6 +56,31 @@ impl Document {
     /// path; [`Document::parse`] adds its position.
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.check().map_err(|error| self.locate(error, None))
+    }
+
+    /// The sandboxes whose image reference still has the all-zero digest that
+    /// the onboarding starter file and the shipped examples use as a
+    /// placeholder, in name order.
+    pub fn placeholder_image_sandboxes(&self) -> impl Iterator<Item = &str> {
+        self.sandboxes()
+            .filter(|sandbox| is_placeholder_image(&sandbox.definition.image.ref_))
+            .map(|sandbox| sandbox.name)
+    }
+
+    /// One diagnostic for each `image.ref` that still has the placeholder
+    /// digest, or `None`. The digest names no image, so apply can't pull it,
+    /// whatever the engine holds; the reference alone shows this, so plan and
+    /// apply report it without reading the engine. The document stays valid,
+    /// so the starter file and examples still serve as templates.
+    pub fn placeholder_images(&self) -> Option<ConfigError> {
+        let message = format!(
+            "still has the all-zero placeholder digest from the starter file or example, which names no image, so apply can't pull it; replace it with the image's reference from the Images table of the release notes for this CLI's release, or with the digest of an image you built; see {}",
+            crate::documentation_url("docs/build-deploy/build.md#building-agent-images")
+        );
+        let errors = self.placeholder_image_sandboxes().map(|name| {
+            ConfigError::at(format!("/spec/sandboxes/{name}/image/ref"), message.clone())
+        });
+        ConfigError::collect(errors).map(|error| self.locate(error, None))
     }
 
     /// Names where each of `error`'s diagnostics is, with its line and column
@@ -178,23 +201,9 @@ impl Document {
         )
         .at(&at("network"))?;
         self.validate_sandbox_providers(sandbox)?;
-        let web_search = self.web_search(sandbox)?;
         crate::image_runtime::policy_input(self, sandbox)?;
-        if let Some(search) = web_search {
-            require(
-                selected_providers
-                    .iter()
-                    .all(|provider| !reserved_for_web_search(provider.name)),
-                "brave-search and tavily-search names are reserved for web search",
-            )?;
-            search.validate(std::iter::once(sandbox.agent.name.as_str()))?;
-        }
         let image_scope = self.image_scope(sandbox)?;
         for api in self.apis(sandbox)? {
-            require(
-                !reserved_for_web_search(&api.name),
-                "brave-search and tavily-search names are reserved for web search",
-            )?;
             require(
                 !api.agent_refs.is_empty()
                     && api

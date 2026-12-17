@@ -6,7 +6,7 @@
 Choose a harness before selecting an image, inference API, and management mode.
 The table lists maintained examples, not a closed set of supported identifiers or live qualification of every model and host.
 Available adapters and native settings constraints come from canonical NVIDIA NeMo Fabric descriptors packaged in the selected image.
-Onboarding offers OpenClaw and Hermes.
+Onboarding offers OpenClaw, Hermes, and Pi.
 A template that names another harness from the bundled catalog keeps it as the suggested answer.
 Without target metadata, compatibility remains unknown.
 Use [inference API selection](../agents-inference/inference.md#choosing-the-request-api) for the protocol restrictions and [agent access](../agents-inference/agents.md#choosing-native-access) for interaction and session behavior.

@@ -53,7 +53,7 @@ impl std::fmt::Display for ProjectError {
             Self::Sdk(error) => error.fmt(formatter),
             Self::ManagedCluster => write!(
                 formatter,
-                "a managed Kubernetes or OpenShift gateway's configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies, so nemoclaw compile writes projects only for Docker, Podman, and external gateways; to manage this gateway from your own OpenTofu project, write it against the providers as {} describes",
+                "a managed Kubernetes or OpenShift gateway's configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies, so NemoClaw writes OpenTofu projects only for Docker, Podman, and external gateways; to manage this gateway from your own OpenTofu project, write it against the providers as {} describes",
                 crate::documentation_url("docs/build-deploy/opentofu-project.md")
             ),
             Self::Render(reason) => write!(
@@ -62,7 +62,7 @@ impl std::fmt::Display for ProjectError {
             ),
             Self::NotEmpty(path) => write!(
                 formatter,
-                "{} already has files; nemoclaw compile writes a project only into a new or empty directory",
+                "{} already has files; nemoclaw export writes an OpenTofu project only into a new or empty directory",
                 path.display()
             ),
             Self::Io { path, error } => {
@@ -232,6 +232,15 @@ pub async fn write(
     output: &Path,
     cancel: &CancellationToken,
 ) -> Result<Project, ProjectError> {
+    writable(document, output)?;
+    let bundle = Bundle::open(bundle_directory)?;
+    let generations = crate::state::Record::new(document.clone())?.generations;
+    write_project(&bundle, document, &generations, source, output, cancel).await
+}
+
+/// Refuse a document whose project needs what only the SDK supplies, and an
+/// output directory that already has files.
+pub(crate) fn writable(document: &Document, output: &Path) -> Result<(), ProjectError> {
     check(document)?;
     match fs::read_dir(output) {
         Ok(mut entries) => {
@@ -247,13 +256,24 @@ pub async fn write(
             });
         }
     }
-    let bundle = Bundle::open(bundle_directory)?;
-    let generations = crate::state::Record::new(document.clone())?.generations;
-    let graph = crate::compile::compile(document, &generations, &bundle.manifest.version)?;
-    let retained = retained(document, &generations, &bundle.manifest.version, &graph)?;
-    let schemas = schemas(&bundle, &graph, cancel).await?;
+    Ok(())
+}
+
+/// Compile `document` with `generations` and write its project, with a
+/// README that names its `source`, into `output`, which `writable` accepted.
+pub(crate) async fn write_project(
+    bundle: &Bundle,
+    document: &Document,
+    generations: &crate::compile::Generations,
+    source: &str,
+    output: &Path,
+    cancel: &CancellationToken,
+) -> Result<Project, ProjectError> {
+    let graph = crate::compile::compile(document, generations, &bundle.manifest.version)?;
+    let retained = retained(document, generations, &bundle.manifest.version, &graph)?;
+    let schemas = schemas(bundle, &graph, cancel).await?;
     let (mut project, lifted, lifted_graph) = rendered(document, &graph, &schemas)?;
-    format(&bundle, &mut project, cancel).await?;
+    format(bundle, &mut project, cancel).await?;
     let about = readme::About {
         source,
         version: &bundle.manifest.version,

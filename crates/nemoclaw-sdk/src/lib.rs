@@ -67,8 +67,8 @@ mod deployment;
 pub use deployment::{
     AgentRuntime, Change, Deployment, DeploymentConnection, DiscoveryObservation, DiscoveryReport,
     DiscoveryScope, DiscoveryTarget, EngineProbe, InterfaceAccess, OperationResult, Outcome,
-    PlanObservation, Progress, ReportedObservation, ResourceInventoryEntry, ResourceSource, SignIn,
-    StepOutcome,
+    PlanObservation, Progress, ReportedObservation, ResourceInventoryEntry, ResourceSource,
+    RetainedObjects, SignIn, StepOutcome,
 };
 
 pub mod managed;

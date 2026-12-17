@@ -13,6 +13,38 @@ OpenShell 0.1.12 does not provide a native Windows CLI.
 <a name="choosing-an-installation-method"></a>
 <a name="installing-the-bundle"></a>
 
+## Installing With One Command
+
+On Linux AMD64 or ARM64 with glibc 2.35 or later, including Ubuntu under WSL2, or on Apple silicon macOS, one command installs the latest release for your user and then starts [onboarding](onboard.md).
+It requires `curl`.
+Releases after v0.1.0 attach the installer as `nemoclaw-install.sh`; until one is published, use one of the [procedures below](#choosing-your-operating-system).
+
+1. Change to the directory where onboarding should save `deployment.yaml`.
+2. Run the installer.
+
+   ```sh
+   curl -fsSL https://github.com/NVIDIA/NemoClaw/releases/latest/download/nemoclaw-install.sh | sh
+   ```
+
+   The installer refuses other hosts before downloading anything.
+   It checks the archive against the SHA-256 checksum that the release wrote into the installer.
+   To install another release, add `-s -- --version TAG` after `sh`; the installer then checks that release's archive against its `SHA256SUMS`.
+   It doesn't verify attestations; to verify them, use one of the manual procedures below.
+3. Follow onboarding, which saves `deployment.yaml` and prints the commands to plan and apply it.
+   Without a terminal, the installer prints the onboarding command instead of starting it.
+
+The installer puts the release in `~/.local/opt/nemoclaw/TAG`, links `~/.local/opt/nemoclaw/current` to its bundle, and adds `~/.local/opt/nemoclaw/current/bin` to `PATH` in your shell's startup file.
+Open a new shell to run `nemoclaw`.
+If another `nemoclaw` that isn't an Agent Configs bundle, such as NemoClaw Classic's, comes first on `PATH`, the installer leaves `PATH` unchanged and prints the full path of the new CLI.
+To list the options, such as `--no-onboard` and `--no-modify-path`, add `-s -- --help` after `sh`.
+
+To upgrade, run the command again after a newer release is published.
+The installer keeps each release in its own directory and moves `current`, and with it `nemoclaw` on `PATH`, to the new one.
+To manage a deployment that an earlier release created, run that release's CLI by its path, such as `~/.local/opt/nemoclaw/v0.1.1/dist/linux_amd64/bin/nemoclaw`; the installer prints it when it moves `current`.
+To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux) for each release directory you no longer need, then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.
+
+To choose a platform or verify attestations, use one of the procedures below instead.
+
 ## Choosing Your Operating System
 
 Use [**macOS**](install.md?language=macos#installing-with-the-macos-installer) for the Apple silicon package, [**Windows**](install.md?language=windows#installing-with-the-windows-installer) for the native x64 package or archive, or [**Linux and macOS Archives**](install.md?language=linux#installing-on-linux-or-macos) for Linux, WSL2, and the Apple silicon archive.
@@ -286,14 +318,14 @@ Run deployment commands from the deployment directory. The default state path is
 
 ### Next Steps
 
-If you came from [Deploying Your First OpenClaw Agent](first-deployment.md#preparing-the-tools-and-services), return there after checking the installed CLI path and version, then create the tutorial's private working directory.
+If you came from [Deploying Your First Agent](first-deployment.md#preparing-the-tools-and-services), return there after checking the installed CLI path and version, then create the tutorial's private working directory.
 You do not need to follow another platform's installation procedure or build the CLI from source.
 
 The CLI sends NVIDIA a usage record after `apply` or `destroy` finishes or `onboard` saves a configuration.
 To disable records, set `NEMOCLAW_DISABLE_TELEMETRY=1` before running those commands.
 Refer to [Usage Telemetry](../security/security.md#usage-telemetry).
 
-- [Deploy OpenClaw and verify a reply](first-deployment.md) with local Docker and NVIDIA Endpoints. On Windows hosts, start with [WSL2 setup](prerequisites.md#preparing-windows-with-wsl2).
+- [Deploy OpenClaw or Hermes and verify a reply](first-deployment.md) with onboarding and local Docker. On Windows hosts, start with [WSL2 setup](prerequisites.md#preparing-windows-with-wsl2).
 - [Use an existing gateway and model endpoint](first-deployment.md#using-an-existing-gateway-and-inference-endpoint) if you already have those services.
 - [Author YAML with onboarding](onboard.md) if you want to configure your own deployment without applying it yet.
 
