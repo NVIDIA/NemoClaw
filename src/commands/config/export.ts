@@ -15,7 +15,9 @@ export default class ConfigExportCommand extends NemoClawCommand {
   static summary = "Export a sandbox to a NemoClaw configuration file";
   static description =
     "Export a secret-free v1alpha1 configuration from the registered sandbox and its current state. The command does not change the sandbox.";
-  static usage = ["config export <sandbox> --output <path|-> [--name <name>] [--force] [--json]"];
+  static usage = [
+    "config export <sandbox> --output <path|-> [--name <name>] [--version <tag>] [--force] [--json]",
+  ];
   static examples = [
     "<%= config.bin %> config export alpha --output nemoclaw.yaml",
     "<%= config.bin %> config export alpha --output -",
@@ -31,6 +33,10 @@ export default class ConfigExportCommand extends NemoClawCommand {
       description:
         "Set metadata.name (lowercase, starts with a letter, up to 40 letters, digits, or hyphens)",
     }),
+    version: Flags.string({
+      description:
+        "Use the published agent image from this Agent Configs release. Defaults to the latest supported stable release.",
+    }),
     force: Flags.boolean({
       description: "Replace an existing regular file; refuse symlinks and other file types",
       default: false,
@@ -40,7 +46,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     {
       usage: "nemoclaw config export <sandbox>",
       description: "Export a sandbox to a NemoClaw configuration file",
-      flags: "--output <path|-> [--name <name>] [--force] [--json]",
+      flags: "--output <path|-> [--name <name>] [--version <tag>] [--force] [--json]",
       group: "Sandbox Management",
       scope: "global",
       order: 11.5,
@@ -80,11 +86,13 @@ export default class ConfigExportCommand extends NemoClawCommand {
       { runConfigExport },
       { observeStableExportSource },
       { createLiveExportSnapshotReader },
+      { lookupV1ImagePin },
       { publishExportFile },
     ] = await Promise.all([
       import("../../lib/actions/config/export"),
       import("../../lib/actions/config/observe-export-source"),
       import("../../lib/adapters/config/live-export-source"),
+      import("../../lib/adapters/config/v1-release-pins"),
       import("../../lib/adapters/fs/config-export-file"),
     ]);
     const snapshotReader = createLiveExportSnapshotReader();
@@ -93,9 +101,11 @@ export default class ConfigExportCommand extends NemoClawCommand {
         sandboxName: args.sandboxName,
         documentName,
         target,
+        v1Release: flags.version,
       },
       {
         observe: (sandboxName) => observeStableExportSource(sandboxName, snapshotReader),
+        lookupV1ImagePin,
         createDocumentUid: () => parseNemoClawConfigDocumentUid(randomUUID()),
         publish: publishExportFile,
         writeStdout: (yaml) =>

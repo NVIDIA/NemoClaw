@@ -80,7 +80,7 @@ describe("config export parses on current v1 (#14580)", () => {
       const declared = consumer.exampleHarnessKinds(example);
       expect(declared).toHaveLength(1);
       expect(sandboxes[0]!.harness.kind).toBe(declared[0]);
-      // No V0 agent image ships Fabric and v1 publishes none, so every export carries the placeholder.
+      // This fixture supplies no release pins, so the export carries the placeholder.
       expect(sandboxes[0]!.image.ref).toBe(V1_IMAGE_REF_PLACEHOLDER);
     },
   );

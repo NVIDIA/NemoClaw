@@ -16,6 +16,10 @@ export async function exportSnapshots(
   target: ConfigExportTarget = { kind: "stdout" },
   publisher: ConfigExportDependencies["publish"] = () =>
     ({ ok: true, outputPath: "/tmp/alpha.yaml" }) as const,
+  releaseLookup?: {
+    v1Release?: string;
+    lookupV1ImagePin: NonNullable<ConfigExportDependencies["lookupV1ImagePin"]>;
+  },
 ) {
   let index = 0;
   const read = vi.fn(async () => sequence[Math.min(index++, sequence.length - 1)]!);
@@ -26,12 +30,14 @@ export async function exportSnapshots(
       sandboxName: "alpha",
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target,
+      v1Release: releaseLookup?.v1Release,
     },
     {
       observe: (name) => observeStableExportSource(name, { read }),
       createDocumentUid: () => parseNemoClawConfigDocumentUid(sandboxId),
       writeStdout,
       publish,
+      lookupV1ImagePin: releaseLookup?.lookupV1ImagePin,
     },
   );
   return { outcome, read, writeStdout, publish };
