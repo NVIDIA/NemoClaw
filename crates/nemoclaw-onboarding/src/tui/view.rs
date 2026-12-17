@@ -191,7 +191,7 @@ impl JourneyWizard {
         title.extend([
             Span::raw("  "),
             Span::styled(
-                format!("⟦ {} ⟧", self.history.len() + 1),
+                format!("Step {}", self.history.len() + 1),
                 Style::new().fg(DIM),
             ),
         ]);
@@ -257,18 +257,12 @@ impl JourneyWizard {
                 Style::new().fg(MUTED),
             )));
         }
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{}  ·  {}",
-                if question.required() {
-                    "Required"
-                } else {
-                    "Optional"
-                },
-                terminal_text(question.id())
-            ),
-            Style::new().fg(DIM),
-        )));
+        if question.omittable() {
+            lines.push(Line::from(Span::styled(
+                "Optional · Ctrl+O to skip",
+                Style::new().fg(DIM),
+            )));
+        }
         if let Some(cause) = question.reopened_because() {
             lines.push(Line::from(Span::styled(
                 format!(
@@ -559,23 +553,37 @@ impl JourneyWizard {
 
     /// The review, with the open configuration file wrapped to `width`.
     pub(super) fn review_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let mut lines = vec![
-            Line::from(Span::styled(
-                "Review your deployment",
-                Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(""),
-        ];
         let resolution = match self.resolution() {
             Ok(resolution) => resolution,
             Err(error) => {
-                lines.push(Line::from(Span::styled(
-                    terminal_text(&error.to_string()),
-                    Style::new().fg(WARNING),
-                )));
-                return lines;
+                return vec![
+                    Line::from(Span::styled(
+                        "Ready to set up your agent",
+                        Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(""),
+                    Line::from(Span::styled(
+                        terminal_text(&error.to_string()),
+                        Style::new().fg(WARNING),
+                    )),
+                ];
             }
         };
+        let heading = resolution
+            .materialized_document()
+            .map(|doc| format!("Ready to set up {}", terminal_text(&doc.metadata.name)))
+            .unwrap_or_else(|| "Ready to set up your agent".to_owned());
+        let mut lines = vec![
+            Line::from(Span::styled(
+                heading,
+                Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(Span::styled(
+                "Check these settings. Nothing is installed or started yet.",
+                Style::new().fg(MUTED),
+            )),
+            Line::from(""),
+        ];
         let assessment = resolution.target_assessment();
         // A target that blocks saving without a conflict is one the journey
         // requires compatible evidence from.
@@ -620,9 +628,9 @@ impl JourneyWizard {
             return lines;
         };
         let facts = Facts {
+            capabilities: &self.capabilities,
             observations: self.observations(),
             target: assessment.map(|assessment| assessment.status),
-            output: self.output.as_deref(),
         };
         lines.extend(
             summary::rows(document, &facts)
@@ -630,6 +638,22 @@ impl JourneyWizard {
                 .flat_map(|row| summary_lines(row, width.into())),
         );
         lines.push(Line::from(""));
+        let next_steps = summary::next_steps(document, &facts);
+        if !next_steps.is_empty() {
+            for step in &next_steps {
+                lines.push(Line::from(Span::styled(
+                    terminal_text(&step.headline),
+                    Style::new().fg(WHITE),
+                )));
+                if let Some(detail) = &step.detail {
+                    lines.push(Line::from(Span::styled(
+                        terminal_text(detail),
+                        Style::new().fg(MUTED),
+                    )));
+                }
+            }
+            lines.push(Line::from(""));
+        }
         if let Some(assessment) = assessment.filter(|_| !blocked)
             && !assessment.reasons.is_empty()
         {
@@ -647,10 +671,14 @@ impl JourneyWizard {
         }
         lines.extend(template_value_lines(resolution.kept()));
         if self.saveable() {
+            let cta = match &self.output {
+                Some(path) => format!("Press Enter to save to {}.", path.display()),
+                None => "Press Enter to save.".to_owned(),
+            };
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
-                "Press Enter to save.",
-                Style::new().fg(MUTED),
+                terminal_text(&cta),
+                Style::new().fg(BRIGHT_GREEN).add_modifier(Modifier::BOLD),
             )));
         }
         lines
@@ -659,16 +687,15 @@ impl JourneyWizard {
     /// The saved YAML as a box under the summary: one line while collapsed,
     /// the complete file behind a rule while open.
     fn configuration_lines(&self, yaml: &str, width: u16) -> Vec<Line<'static>> {
-        let count = yaml.lines().count();
         let (marker, hint) = if self.show_configuration {
-            ("▾", "Tab hides it".to_owned())
+            ("▾", "Tab hides it")
         } else {
-            ("▸", format!("{count} lines · Tab shows it"))
+            ("▸", "Tab shows it")
         };
         let mut lines = vec![Line::from(vec![
             Span::styled(format!("{marker} "), Style::new().fg(BRIGHT_GREEN)),
             Span::styled(
-                "Configuration file",
+                "Show YAML",
                 Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
             ),
             Span::styled(format!("  {hint}"), Style::new().fg(DIM)),
@@ -695,13 +722,13 @@ impl JourneyWizard {
         let rows = Layout::vertical([Constraint::Length(1); 2]).split(area);
         let controls = if !self.started {
             if matches!(self.express, Some(ExpressChoice::Offered { .. })) {
-                "Enter  Express     G  guided questions     Esc  exit".to_owned()
+                "Enter  Express     G  choose step by step     Esc  quit".to_owned()
             } else {
-                "Enter  begin     Esc  exit".to_owned()
+                "Enter  start     Esc  quit".to_owned()
             }
         } else if reviewing {
             format!(
-                "{}↑/↓  scroll     Tab  file     ←  back     Esc  exit",
+                "{}↑/↓  scroll     Tab  YAML     ←  back     Esc  quit",
                 if self.saveable() {
                     "Enter  save     "
                 } else {
@@ -709,7 +736,7 @@ impl JourneyWizard {
                 }
             )
         } else {
-            format!("{entry}     Enter  continue     ←  back     Esc  exit")
+            format!("{entry}     Enter  continue     ←  back     Esc  quit")
         };
         let (controls, color) = match &self.error {
             Some(error) => (terminal_text(error), WARNING),
@@ -723,8 +750,8 @@ impl JourneyWizard {
         if asking {
             frame.render_widget(
                 Paragraph::new(format!(
-                    "{}Ctrl+D  choose remaining settings and review",
-                    if optional { "Ctrl+O  omit     " } else { "" }
+                    "{}Ctrl+D  use defaults for the rest and review",
+                    if optional { "Ctrl+O  skip     " } else { "" }
                 ))
                 .style(Style::new().fg(MUTED)),
                 rows[1],
@@ -796,7 +823,7 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        muted("Create desired state for an isolated sandbox.".into()),
+        muted("Set up an AI agent in an isolated sandbox on this machine.".into()),
         Line::from(""),
     ];
     match express {
@@ -811,13 +838,12 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
                     Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
                 )),
                 muted(format!(
-                    "Express writes the OpenClaw deployment that CI runs on {platform}: managed vLLM serves {} on this GPU.",
+                    "Express sets up OpenClaw with {} running locally on this GPU — no API key needed.",
                     terminal_text(&express.model)
                 )),
-                muted("Images come from this Docker engine or the release; review shows the file before saving.".into()),
-                muted("Nothing is installed or started yet. Apply downloads the model weights.".into()),
+                muted("You'll review everything before saving. Nothing is installed or started yet.".into()),
                 Line::from(""),
-                muted("Press Enter for Express, or G for the guided questions.".into()),
+                muted("Press Enter for Express, or G to choose step by step.".into()),
             ]);
         }
         Some(ExpressChoice::Unavailable { platform, reason }) => {
@@ -828,17 +854,20 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
                     terminal_text(reason)
                 )),
                 Line::from(""),
-                muted("Review deployment settings and author deployment YAML.".into()),
-                muted("Nothing is installed or started yet.".into()),
+                muted("Answer a few quick questions: which agent, which model, and what it may reach.".into()),
+                muted("Nothing is installed or started until you run it.".into()),
                 Line::from(""),
-                muted("Press Enter to begin.".into()),
+                muted("Press Enter to start.".into()),
             ]);
         }
         None => lines.extend([
-            muted("Review deployment settings and author deployment YAML.".into()),
-            muted("Nothing is installed or started yet.".into()),
+            muted(
+                "Answer a few quick questions: which agent, which model, and what it may reach."
+                    .into(),
+            ),
+            muted("Nothing is installed or started until you run it.".into()),
             Line::from(""),
-            muted("Press Enter to begin.".into()),
+            muted("Press Enter to start.".into()),
         ]),
     }
     lines
@@ -854,7 +883,7 @@ enum ImageGroup {
 
 /// Strip any `@sha256:...` digest and registry/organization URL prefixes so an
 /// image reads as a short, friendly name (for example `openclaw:local`).
-fn friendly_image_name(raw: &str) -> String {
+pub(super) fn friendly_image_name(raw: &str) -> String {
     let without_digest = raw.split_once("@sha256:").map_or(raw, |(name, _)| name);
     without_digest
         .rsplit_once('/')
@@ -1179,8 +1208,17 @@ fn texture_line(width: usize) -> Line<'static> {
 /// The target's status and every reason. A reason that blocks saving is an
 /// error; one that only leaves the target unverified is a warning.
 fn target_lines(assessment: &DiscoveryAssessment, blocked: bool) -> Vec<Line<'static>> {
+    let headline = match (blocked, assessment.status) {
+        (true, _) | (_, CompatibilityStatus::Conflict) => {
+            "This setup can't run on this machine yet:"
+        }
+        (_, CompatibilityStatus::Unverified) => {
+            "Couldn't check this machine yet — NemoClaw will check again when you start the agent."
+        }
+        (_, CompatibilityStatus::Compatible) => "This machine is ready for this setup.",
+    };
     let mut lines = vec![Line::from(Span::styled(
-        format!("Target: {:?}", assessment.status),
+        headline,
         Style::new()
             .fg(target_color(assessment, blocked))
             .add_modifier(Modifier::BOLD),
