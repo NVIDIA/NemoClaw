@@ -14,26 +14,37 @@ impl Secrets for Key {
 }
 #[tokio::test]
 async fn search_preserves_credentials_on_unchanged_ensure_and_removes_owned_registrations() {
-    for (provider_type, credential_env) in
-        [("brave", "BRAVE_API_KEY"), ("tavily", "TAVILY_API_KEY")]
-    {
-        search_credential_lifecycle(provider_type, credential_env).await;
+    let brave = serde_json::json!({
+        "kind": "api", "endpoints": ["https://api.search.brave.com"],
+        "credential": {"env": "SEARCH_KEY"}, "sandboxEnv": "BRAVE_API_KEY",
+        "authStyle": "header", "headerName": "X-Subscription-Token",
+        "rules": [{"allow": {"method": "GET", "path": "/res/v1/web/search"}}]
+    });
+    let tavily = serde_json::json!({
+        "kind": "api", "endpoints": ["https://api.tavily.com"],
+        "credential": {"env": "SEARCH_KEY"}, "sandboxEnv": "TAVILY_API_KEY",
+        "rules": [
+            {"allow": {"method": "POST", "path": "/search"}},
+            {"allow": {"method": "POST", "path": "/extract"}}
+        ]
+    });
+    for (search, credential_env) in [(brave, "BRAVE_API_KEY"), (tavily, "TAVILY_API_KEY")] {
+        search_credential_lifecycle(search, credential_env).await;
     }
 }
 
-/// The profile and registration the `openshell_api` resource a web search
-/// compiles to owns, exercised through the OpenShell client directly.
-async fn search_credential_lifecycle(provider_type: &str, credential_env: &str) {
+/// The profile and registration the `openshell_api` resource a search API
+/// compiles to owns, with its REST policy, exercised through the OpenShell
+/// client directly.
+async fn search_credential_lifecycle(search: serde_json::Value, credential_env: &str) {
     let fixture = Fixture::start().await;
     let mut doc = Document::parse(
         include_str!("../../../../examples/agents/fabric-openclaw.yaml").as_bytes(),
     )
     .unwrap();
     nemoclaw_e2e::point_gateway_at(&mut doc, &fixture.endpoint);
-    doc.spec.integrations = serde_json::from_value(serde_json::json!({
-        "search":{"kind":"webSearch","provider":provider_type,"credential":{"env":"SEARCH_KEY"}}
-    }))
-    .unwrap();
+    doc.spec.integrations =
+        serde_json::from_value(serde_json::json!({ "search": search })).unwrap();
     doc.spec
         .sandboxes
         .get_mut("assistant")
@@ -56,13 +67,7 @@ async fn search_credential_lifecycle(provider_type: &str, credential_env: &str) 
             .error()
             .is_none()
     );
-    let search = &targets
-        .iter()
-        .find(|t| {
-            t.kind == "api" && t.values["name"].starts_with(&format!("{provider_type}-search-"))
-        })
-        .unwrap()
-        .values;
+    let search = &targets.iter().find(|t| t.kind == "api").unwrap().values;
     let (profile, target) = nemoclaw_openshell::pairs::api_rows(search);
     let profile = &profile;
     fixture.state.lock().unwrap().lose_create = true;
@@ -168,22 +173,29 @@ async fn separate_search_credentials_reach_only_their_selected_sandbox_attachmen
     nemoclaw_e2e::point_gateway_at(&mut doc, &fixture.endpoint);
     let other = doc.spec.sandboxes["assistant"].clone();
     doc.spec.sandboxes.insert("other".into(), other);
-    for (sandbox, reference) in doc
+    // An `api` registration is named for its definition, so each sandbox's
+    // own key takes a definition of its own name.
+    for (sandbox, (name, reference)) in doc
         .spec
         .sandboxes
         .values_mut()
-        .zip(["SEARCH_A", "SEARCH_B"])
+        .zip([("search-a", "SEARCH_A"), ("search-b", "SEARCH_B")])
     {
-        sandbox.integrations = serde_json::from_value(serde_json::json!({"search":{"kind":"webSearch","provider":"brave","credential":{"env":reference}}})).unwrap();
-        sandbox.agent.integration_refs = vec!["search".into()];
+        sandbox.integrations = serde_json::from_value(serde_json::json!({name: {
+            "kind": "api", "endpoints": ["https://api.search.brave.com"],
+            "credential": {"env": reference}, "sandboxEnv": "BRAVE_API_KEY",
+            "authStyle": "header", "headerName": "X-Subscription-Token",
+            "rules": [{"allow": {"method": "GET", "path": "/res/v1/web/search"}}]
+        }}))
+        .unwrap();
+        sandbox.agent.integration_refs = vec![name.into()];
     }
     let generations: Generations = ["workspace", "provider", "sandbox"]
         .map(|k| (k.into(), "a".repeat(32)))
         .into();
     let targets = targets(&doc, &generations).unwrap();
     let client = OpenShell::connect(&doc.spec.gateway.connection(), Arc::new(Keys)).unwrap();
-    // API targets, web search included, expand to the profile and
-    // registration they own.
+    // API targets expand to the profile and registration they own.
     for kind in [
         "workspace",
         "provider_profile",
@@ -224,7 +236,7 @@ async fn separate_search_credentials_reach_only_their_selected_sandbox_attachmen
         assert_eq!(
             attached
                 .iter()
-                .filter(|name| name.starts_with("brave-search-"))
+                .filter(|name| name.starts_with("search-"))
                 .collect::<Vec<_>>(),
             vec![&registration]
         );

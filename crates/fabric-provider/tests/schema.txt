@@ -280,6 +280,10 @@ resource fabric_agent (version 0)
           > Extra ATIF metadata.
         filename_template: string, optional
           > ATIF file name template.
+        include_llm_requests: bool, optional
+          > Include model request payloads in ATIF steps (Relay 0.11+).
+        include_observed_events: bool, optional
+          > Include raw observed events in the ATIF extension (Relay 0.11+).
         model_name: string, optional
           > Optional model name override written into ATIF.
         output_directory: string, optional

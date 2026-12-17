@@ -2,11 +2,41 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-pub(super) fn settled(bindings: &BTreeMap<String, StateBinding>) -> Result<(), Error> {
+/// Refuse `bindings` unless they bind exactly the resources in `targets`,
+/// settled, with the typed settings the targets declare.
+pub(super) fn bindings_match(
+    targets: &[Target],
+    bindings: &BTreeMap<String, StateBinding>,
+) -> Result<(), Error> {
     if bindings.values().any(|binding| !binding.deposed.is_empty()) {
         return Err(Error::Conflict(
             "replacement cleanup is unfinished; apply again before exporting",
         ));
+    }
+    let targets: Vec<_> = targets
+        .iter()
+        .filter(|target| !target.address.starts_with("data."))
+        .collect();
+    if bindings.len() != targets.len() {
+        return Err(Error::Conflict(
+            "export requires all declared resource bindings",
+        ));
+    }
+    for target in &targets {
+        let binding = bindings.get(&target.address).ok_or(Error::Conflict(
+            "export requires established resource identity",
+        ))?;
+        if !plan::disposable(&target.address)
+            && (target.values.contains_key("spec")
+                // Gateways, their storage, and Kubernetes resources are typed.
+                || target.values.contains_key("compute_driver")
+                || crate::services::resource_behavior(&target.kind).retained_storage)
+            && binding.differs(&target.values)
+        {
+            return Err(Error::Conflict(
+                "resource state differs from intent; nothing exported",
+            ));
+        }
     }
     Ok(())
 }
@@ -51,32 +81,11 @@ impl Deployment {
             .await?;
         let schema_environment = crate::state::schema_environment(&stage.directory);
         let bindings = stage.bindings(&bundle.tofu(), cancel).await?;
-        settled(&bindings)?;
+        bindings_match(&targets, &bindings)?;
         let targets: Vec<_> = targets
             .iter()
             .filter(|target| !target.address.starts_with("data."))
             .collect();
-        if bindings.len() != targets.len() {
-            return Err(Error::Conflict(
-                "export requires all declared resource bindings",
-            ));
-        }
-        for target in &targets {
-            let binding = bindings.get(&target.address).ok_or(Error::Conflict(
-                "export requires established resource identity",
-            ))?;
-            if !plan::disposable(&target.address)
-                && (target.values.contains_key("spec")
-                    // Gateways, their storage, and Kubernetes resources are typed.
-                    || target.values.contains_key("compute_driver")
-                    || crate::services::resource_behavior(&target.kind).retained_storage)
-                && binding.differs(&target.values)
-            {
-                return Err(Error::Conflict(
-                    "resource state differs from intent; no YAML exported",
-                ));
-            }
-        }
         let environment = self.provider_environment(&record.document, &stage.directory, true)?;
         crate::process::run(
             &stage.directory,
@@ -343,7 +352,7 @@ fn consistent_provider_credentials(
     Ok(())
 }
 
-/// API credentials, web search included, come from selected integrations:
+/// API credentials come from selected integrations:
 /// export keeps their authored definitions unchanged, and refuses when the
 /// deployed resource drifted from them. Projection validation already
 /// compared the typed inputs that rows carry as JSON.
@@ -713,18 +722,34 @@ mod tests {
     }
 
     #[test]
-    fn export_rejects_a_search_registration_that_drifted() {
-        for provider in ["tavily", "brave"] {
+    fn export_rejects_an_api_registration_that_drifted() {
+        // Search APIs whose rules admit only their search requests.
+        for (provider, endpoint, auth_style, rules) in [
+            (
+                "tavily",
+                "https://api.tavily.com",
+                "bearer",
+                json!([{"allow":{"method":"POST","path":"/search"}}]),
+            ),
+            (
+                "brave",
+                "https://api.search.brave.com",
+                "header",
+                json!([{"allow":{"method":"GET","path":"/res/v1/web/search"}}]),
+            ),
+        ] {
             for scope in ["deployment", "sandbox", "agent"] {
                 let mut document = Document::parse(
                     include_str!("../../tests/fixtures/config/local.yaml").as_bytes(),
                 )
                 .unwrap();
-                let definitions = serde_json::from_value(json!({
-                    "search":{"kind":"webSearch", "provider":provider,
-                        "credential":{"env":"SEARCH_KEY"}}
-                }))
-                .unwrap();
+                let mut search = json!({"kind":"api", "endpoints":[endpoint],
+                    "credential":{"env":"SEARCH_KEY"}, "sandboxEnv":"SEARCH_KEY",
+                    "authStyle":auth_style, "rules":rules});
+                if auth_style == "header" {
+                    search["headerName"] = json!("X-Subscription-Token");
+                }
+                let definitions = serde_json::from_value(json!({ "search": search })).unwrap();
                 let sandbox = document.spec.sandboxes.get_mut("assistant").unwrap();
                 sandbox.agent.integration_refs = vec!["search".into()];
                 match scope {
@@ -739,10 +764,7 @@ mod tests {
                 let target = compile::targets(&document, &record.generations)
                     .unwrap()
                     .into_iter()
-                    .find(|target| {
-                        target.kind == "api"
-                            && target.values["name"].starts_with(&format!("{provider}-search-"))
-                    })
+                    .find(|target| target.kind == "api")
                     .unwrap();
                 // Typed inputs are compared as the JSON rows carry.
                 let observed = observation(&target);

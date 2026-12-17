@@ -90,6 +90,7 @@ fn omitted_optional_sdk_field_stays_absent_even_when_its_scope_is_asked() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -279,6 +280,7 @@ fn omit_guidance_keeps_valid_supplied_adapter_settings_and_asks_the_rest() {
             "adapter:nvidia.fabric.openclaw:/plugins",
             "adapter:nvidia.fabric.openclaw:/tools",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
         ])
         .omit([JourneyScope::ActiveAdapterSettings])
         .start(&capabilities)
@@ -1655,6 +1657,7 @@ fn invalid_complete_native_settings_cannot_reach_review() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
         ])
         .start(&capabilities)
@@ -1683,6 +1686,7 @@ fn invalid_native_settings_block_review_without_native_prompt_guidance() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
         ])
         .start(&capabilities)
@@ -2538,6 +2542,7 @@ fn sparse_journey_visits_each_route_and_keeps_its_model_answers_separate() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -3162,6 +3167,7 @@ fn existing_onboarding_fields_resolve_and_materialize_without_a_draft() {
         "adapter:nvidia.fabric.openclaw:/openclaw_command",
         "adapter:nvidia.fabric.openclaw:/port_range",
         "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+        "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
         "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
         "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
         "adapter:nvidia.fabric.openclaw:/agents",
@@ -3262,6 +3268,7 @@ fn inference_preset_updates_sparse_values_and_reopens_dependent_answers() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -3627,6 +3634,7 @@ fn optional_sdk_question_can_be_deliberately_omitted() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -3824,6 +3832,7 @@ fn fully_supplied_express_definition_has_no_current_questions() {
         "adapter:nvidia.fabric.openclaw:/openclaw_command",
         "adapter:nvidia.fabric.openclaw:/port_range",
         "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+        "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
         "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
         "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
         "adapter:nvidia.fabric.openclaw:/agents",
@@ -3880,6 +3889,7 @@ fn supplied_template_can_finish_a_guided_journey_through_one_resolver() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -4017,6 +4027,7 @@ fn external_gateway_choice_reveals_its_required_endpoint() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -4219,6 +4230,7 @@ fn switching_gateway_management_drops_fields_from_the_previous_branch() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",
@@ -4444,6 +4456,7 @@ fn minimally_supplied_inline_envelope_materializes_through_one_resolver() {
             "adapter:nvidia.fabric.openclaw:/openclaw_command",
             "adapter:nvidia.fabric.openclaw:/port_range",
             "adapter:nvidia.fabric.openclaw:/read_timeout_seconds",
+            "adapter:nvidia.fabric.openclaw:/relay_plugin_path",
             "adapter:nvidia.fabric.openclaw:/shutdown_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/startup_timeout_seconds",
             "adapter:nvidia.fabric.openclaw:/agents",

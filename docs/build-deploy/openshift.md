@@ -166,7 +166,8 @@ Before the first plan, follow these steps:
 After the first plan, adding or removing `expose`, switching between a Service and a Route, or changing `expose.endpoint` needs a new deployment, and plan refuses it with `state is bound to a different gateway exposure` or `state is bound to a different gateway endpoint`.
 
 Other clients dial the endpoint through the router, so to add the gateway to the OpenShell CLI, follow [Reaching the Gateway From the OpenShell CLI](kubernetes.md#reaching-the-gateway-from-the-openshell-cli) without its port forward, at `expose.endpoint`.
-As with a NodePort Service, NemoClaw's own plan, apply, and destroy still reach the gateway through port forwards, so they still need `pods/portforward` ([#14422](https://github.com/NVIDIA/NemoClaw/issues/14422)).
+With `kubeconfig`, NemoClaw's plan, apply, and destroy use port forwards and need `pods/portforward` ([#14422](https://github.com/NVIDIA/NemoClaw/issues/14422)).
+Without `kubeconfig`, they connect directly to the gateway's Service, even when a Route publishes the gateway.
 The notes on service URLs and on retained certificate Secrets in [Publishing the Gateway Outside the Cluster](kubernetes.md#publishing-the-gateway-outside-the-cluster) apply to a Route too.
 
 ## Deploying With an External Gateway on OpenShift

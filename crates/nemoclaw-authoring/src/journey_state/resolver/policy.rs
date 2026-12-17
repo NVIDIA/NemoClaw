@@ -18,7 +18,7 @@ pub(super) struct QuestionPolicy<'a> {
 }
 
 impl<'a> QuestionPolicy<'a> {
-    pub(super) fn new(resolver: &QuestionResolver<'a>) -> Self {
+    pub(super) fn new(resolver: &'a QuestionResolver<'a>) -> Self {
         let provider = resolver.provider_path();
         let preset_pending = resolver.definition.ask.contains(INFERENCE_PRESET)
             && provider.is_some()
@@ -35,7 +35,7 @@ impl<'a> QuestionPolicy<'a> {
             .map(|path| format!("{path}/endpoint"))
             .filter(|path| !resolver.decisions.accepted.contains(path));
         Self {
-            definition: resolver.definition,
+            definition: &resolver.definition,
             decisions: resolver.decisions,
             provider,
             model: resolver.route_model_path(),
@@ -182,6 +182,20 @@ impl<'a> QuestionPolicy<'a> {
         {
             let question = work.questions.remove(api);
             work.questions.insert(model, question);
+        }
+        // A route's other overrides, such as its token limits, describe its
+        // model, so they follow the model question.
+        if let Some(model) = self.model.as_deref()
+            && let Some(overrides) = model.strip_suffix("/model")
+            && work.questions.iter().any(|question| question.id() == model)
+        {
+            let prefix = format!("{overrides}/");
+            work.setting_dependencies.extend(
+                work.questions
+                    .iter()
+                    .filter(|question| question.id() != model && question.id().starts_with(&prefix))
+                    .map(|question| (model.to_owned(), question.id().to_owned())),
+            );
         }
         // Keep exact guidance order among independent questions, but a setting
         // must follow its condition's inputs even when guidance names it first.

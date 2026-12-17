@@ -425,7 +425,7 @@ async fn shell_restriction_and_restore_replace_only_the_target_sandbox() {
 }
 
 /// One document carries the authored settings that export must reproduce:
-/// web search and API integrations, an authored inference API, native harness
+/// a search API with REST rules and an MCP API, an authored inference API, native harness
 /// settings, network grants, service exposures, and a second sandbox's tool
 /// limit and middleware binding. The bundle's CLI exports what the SDK
 /// applied, and reapplying the export changes nothing. Each kind of observed
@@ -439,7 +439,10 @@ async fn authored_settings_survive_cli_export_and_drift_stops_plan_and_export() 
     )
     .unwrap();
     document.spec.integrations = serde_json::from_value(serde_json::json!({
-        "search": {"kind":"webSearch", "provider":"tavily", "credential":{"env":"SEARCH_KEY"}},
+        "search": {"kind":"api", "endpoints":["https://api.tavily.com"],
+            "credential":{"env":"SEARCH_KEY"}, "sandboxEnv":"TAVILY_API_KEY",
+            "rules":[{"allow":{"method":"POST","path":"/search"}},
+                {"allow":{"method":"POST","path":"/extract"}}]},
         "bookings": {"kind":"api", "endpoints":["https://bookings.example.com/mcp"],
             "credential":{"env":"BOOKINGS_API_KEY"}}
     }))
@@ -901,12 +904,9 @@ impl Lifecycle {
         type Drift = fn(&mut nemoclaw_e2e::openshell::State, &str);
         let drifts: [(&str, Drift); 4] = [
             ("search profile without endpoints", |state, _| {
-                // A web search registers an API profile named after it.
+                // An API registers a profile named after its definition.
                 for profile in state.profiles.values_mut() {
-                    if ["nemoclaw-api-brave-search-", "nemoclaw-api-tavily-search-"]
-                        .iter()
-                        .any(|prefix| profile.id.starts_with(prefix))
-                    {
+                    if profile.id.starts_with("nemoclaw-api-search-") {
                         profile.endpoints.clear();
                     }
                 }

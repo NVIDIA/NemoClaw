@@ -231,9 +231,12 @@ fn brave_web_search_should_work() {
     let yaml = include_bytes!("../../../examples/features/web-search.yaml");
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
+    let search = &desired["spec"]["integrations"]["search"];
+    assert_eq!(search["kind"], "api");
+    assert_eq!(search["endpoints"], json!(["https://api.search.brave.com"]));
     assert_eq!(
-        desired["spec"]["integrations"]["search"]["kind"],
-        "webSearch"
+        search["rules"],
+        json!([{"allow": {"method": "GET", "path": "/res/v1/web/search"}}])
     );
     assert_eq!(
         desired["spec"]["integrations"]["search"]["credential"]["env"],
@@ -429,16 +432,22 @@ fn trusted_private_hosts_are_not_supported_yet() {
 }
 
 #[test]
-fn tavily_search_preserves_the_selected_provider_and_credential_reference() {
+fn tavily_search_preserves_its_rules_and_credential_reference() {
+    // The agent guide's Tavily definition in place of the example's Brave one.
     let desired =
         DesiredState::from_yaml(include_bytes!("../../../examples/features/web-search.yaml"))
-            .search_provider("tavily", "TAVILY_API_KEY");
+            .tavily_search();
     let document = Document::parse(desired.yaml().as_bytes()).expect("Tavily intent must parse");
-    assert!(document.credential_names().contains(&"TAVILY_API_KEY"));
+    assert_eq!(document.credential_names(), ["TAVILY_API_KEY"]);
     let normalized = serde_json::to_value(&document).unwrap();
+    let search = &normalized["spec"]["integrations"]["search"];
+    assert_eq!(search["endpoints"], json!(["https://api.tavily.com"]));
     assert_eq!(
-        normalized["spec"]["integrations"]["search"]["provider"],
-        "tavily"
+        search["rules"],
+        json!([
+            {"allow": {"method": "POST", "path": "/search"}},
+            {"allow": {"method": "POST", "path": "/extract"}}
+        ])
     );
     assert_eq!(
         Document::parse(document.yaml().unwrap().as_bytes()).unwrap(),
@@ -566,9 +575,17 @@ impl DesiredState {
         self
     }
 
-    fn search_provider(mut self, provider: &str, credential: &str) -> Self {
-        self.value["spec"]["integrations"]["search"]["provider"] = json!(provider);
-        self.value["spec"]["integrations"]["search"]["credential"]["env"] = json!(credential);
+    fn tavily_search(mut self) -> Self {
+        self.value["spec"]["integrations"]["search"] = json!({
+            "kind": "api",
+            "endpoints": ["https://api.tavily.com"],
+            "credential": {"env": "TAVILY_API_KEY"},
+            "sandboxEnv": "TAVILY_API_KEY",
+            "rules": [
+                {"allow": {"method": "POST", "path": "/search"}},
+                {"allow": {"method": "POST", "path": "/extract"}}
+            ]
+        });
         self
     }
 

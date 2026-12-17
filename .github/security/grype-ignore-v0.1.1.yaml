@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Approved residual risk for v0.1.1 on the tested rc.6 image digests.
+# Expires December 18, 2026 at 11:59 p.m. Pacific time.
+# Remediation and reassessment: https://github.com/NVIDIA/NemoClaw/issues/15392
+# Findings: https://github.com/NVIDIA/NemoClaw/actions/runs/49865764330/job/153966219692
+# https://security-tracker.debian.org/tracker/CVE-2026-150246
+  - { vulnerability: CVE-2026-150246, package: { name: "login.defs", version: "1:4.17.4-2" } }
+  - { vulnerability: CVE-2026-150246, package: { name: "passwd", version: "1:4.17.4-2" } }
+# https://pkg.go.dev/vuln/GO-2026-7037
+  - { vulnerability: GO-2026-7037, package: { name: "stdlib", version: "go1.26.10" } }
+  - { vulnerability: GO-2026-7037, package: { name: "stdlib", version: "go1.26.11" } }
+# https://pkg.go.dev/vuln/GO-2026-7051
+  - { vulnerability: GO-2026-7051, package: { name: "stdlib", version: "go1.26.10" } }
+  - { vulnerability: GO-2026-7051, package: { name: "stdlib", version: "go1.26.11" } }
+  - { vulnerability: GO-2026-7051, package: { name: "golang.org/x/net", version: "v0.60.0" } }
+  - { vulnerability: GO-2026-7051, package: { name: "golang.org/x/net", version: "v0.63.0" } }
+# https://pkg.go.dev/vuln/GO-2026-7052
+  - { vulnerability: GO-2026-7052, package: { name: "stdlib", version: "go1.26.10" } }
+  - { vulnerability: GO-2026-7052, package: { name: "stdlib", version: "go1.26.11" } }
+  - { vulnerability: GO-2026-7052, package: { name: "golang.org/x/net", version: "v0.60.0" } }
+  - { vulnerability: GO-2026-7052, package: { name: "golang.org/x/net", version: "v0.63.0" } }
