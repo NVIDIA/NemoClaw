@@ -196,7 +196,8 @@ An author agent works in an isolated sandbox without repository credentials, and
 The approved patch must pass the same documentation build as a pull request.
 The workflow then opens or refreshes one cumulative draft pull request that names the next release.
 It never merges or publishes: maintainers review the draft, and marking it ready for review hands its branch to them.
-Before the final release tag, maintainers merge the release's [release notes](../changelog/overview.md) entry; the tag can't publish without it.
+Maintainers merge the [release notes](../changelog/overview.md) entry before cutting the candidate intended for publication.
+The final tag points to that candidate's commit, so a later edit requires a new candidate.
 
 ## Governing What Agents May Publish
 

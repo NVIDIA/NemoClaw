@@ -33,6 +33,13 @@ pub enum SandboxPhase {
     Ready,
 }
 
+/// The identity the gateway acknowledged and, for a registration, the
+/// digest of the credential in the request. OpenShell never returns its value.
+pub(super) struct Created {
+    pub id: String,
+    pub credential_digest: Option<String>,
+}
+
 #[async_trait]
 /// Domain operations required by reconciliation.
 ///
@@ -46,14 +53,13 @@ pub(super) trait OpenShellGateway: Send + Sync {
         name: &str,
         removing: bool,
     ) -> Result<Option<Row>, ObservationError>;
-    async fn create(&self, kind: &str, want: &Row) -> Result<String, ObservationError>;
-    async fn update_provider(&self, want: &Row, live: &Row) -> Result<(), ObservationError>;
-    /// The digest of the credential value a registration takes from the
-    /// variable `want` names, resolved as registering it resolves it.
-    async fn credential_digest(&self, want: &Row) -> Result<String, ObservationError> {
-        let _ = want;
-        Err(ObservationError::Authentication)
-    }
+    async fn create(&self, kind: &str, want: &Row) -> Result<Created, ObservationError>;
+    /// If this update registered a credential, return the digest of the value sent.
+    async fn update_provider(
+        &self,
+        want: &Row,
+        live: &Row,
+    ) -> Result<Option<String>, ObservationError>;
     async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError>;
     /// Ask OpenShell to update the bound sandbox's configuration without a
     /// policy, so its policy authority issues the policy again.
@@ -323,26 +329,26 @@ impl OpenShellGateway for ConnectedOpenShellGateway {
         ConnectedOpenShellGateway::observe(self, kind, workspace, name, removing).await
     }
 
-    async fn create(&self, kind: &str, want: &Row) -> Result<String, ObservationError> {
-        match kind {
+    async fn create(&self, kind: &str, want: &Row) -> Result<Created, ObservationError> {
+        let id = match kind {
             "workspace" => self.create_workspace(want).await,
-            "provider" => self.create_provider(want).await,
+            "provider" => return self.create_provider(want).await,
             "provider_profile" => self.create_profile(want).await,
             "sandbox" => self.create_sandbox(want).await,
             _ => Err(ObservationError::Query),
-        }
+        }?;
+        Ok(Created {
+            id,
+            credential_digest: None,
+        })
     }
 
-    async fn update_provider(&self, want: &Row, live: &Row) -> Result<(), ObservationError> {
+    async fn update_provider(
+        &self,
+        want: &Row,
+        live: &Row,
+    ) -> Result<Option<String>, ObservationError> {
         ConnectedOpenShellGateway::update_provider(self, want, live).await
-    }
-
-    async fn credential_digest(&self, want: &Row) -> Result<String, ObservationError> {
-        let variable = want
-            .get("credential_env")
-            .map(String::as_str)
-            .unwrap_or_default();
-        crate::credential::digest(&self.secrets.resolve(variable)?)
     }
 
     async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError> {
@@ -627,15 +633,22 @@ mod tests {
             Ok(self.observed.lock().unwrap().clone())
         }
 
-        async fn create(&self, _kind: &str, want: &Row) -> Result<String, ObservationError> {
+        async fn create(&self, _kind: &str, want: &Row) -> Result<Created, ObservationError> {
             self.creations.fetch_add(1, Ordering::Relaxed);
             let mut row = want.clone();
             row.insert("id".into(), "physical".into());
             *self.observed.lock().unwrap() = Some(row);
-            Ok("physical".into())
+            Ok(Created {
+                id: "physical".into(),
+                credential_digest: None,
+            })
         }
 
-        async fn update_provider(&self, _want: &Row, _live: &Row) -> Result<(), ObservationError> {
+        async fn update_provider(
+            &self,
+            _want: &Row,
+            _live: &Row,
+        ) -> Result<Option<String>, ObservationError> {
             unreachable!()
         }
 

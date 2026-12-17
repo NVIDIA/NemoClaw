@@ -13,7 +13,9 @@ ARG SOURCE_DATE_EPOCH
 WORKDIR /repository
 COPY Cargo.toml Cargo.lock rust-toolchain.toml LICENSE ./
 COPY crates/ crates/
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+# Cargo locks its package cache outside these mounts, so steps that run at the
+# same time get separate caches instead of unpacking the same crates together.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     set -eu; \
     cargo package --locked --no-verify --allow-dirty -p nemoclaw-runtime --target-dir /tmp/package; \
     mkdir -p /source/crates/nemoclaw-runtime /out; \

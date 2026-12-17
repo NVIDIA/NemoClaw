@@ -5,7 +5,8 @@
 
 These notes track unreleased changes and release candidates on `v1`.
 For published release history, refer to the [release notes](../../docs/changelog/overview.md) and [GitHub Releases](https://github.com/NVIDIA/NemoClaw/releases).
-Release candidates are tagged `v<major>.<minor>.<patch>-rc.<N>` so that their versions sort in release order.
+To cut or qualify a `v0.1.N-rc.M`, follow [Staging From a Tag](releases.md#staging-from-a-tag).
+Before [publishing](releases.md#publishing), rescan the approved candidate and use its exact commit for the final tag.
 For `v0.1.0` and earlier release candidates (`v0.1.0-rc1` through `v0.1.0-rc12` and `v0.1.0-rc.1` through `v0.1.0-rc.7`), refer to git history and [GitHub Releases](https://github.com/NVIDIA/NemoClaw/releases).
 
 ## Product Changes

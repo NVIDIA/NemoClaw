@@ -20,12 +20,14 @@ Because `serving.modelName` is omitted, vLLM advertises the model as `nvidia/Qwe
 
 | Setting | Value |
 |---|---|
-| Context length | 32,768 tokens |
+| Context length | 65,536 tokens for Hermes; 32,768 for OpenClaw and Deep Agents |
 | Concurrency | 1 sequence, 1,024 max batched tokens |
 | Parsers | `qwen3_coder` tool parser with auto tool choice; `qwen3` reasoning parser |
 | Execution | Eager mode (`enforceEager: true`), no speculative decoding, 1,800 s startup timeout |
 | Memory budget | 32 GiB GPU budget, 28 GiB host reserve, 4 GiB KV cache |
 | Output limit | 8,192 max tokens, 300 s agent timeout |
+
+Hermes requires at least 64,000 context tokens, so its server exposes 65,536 while keeping the same GPU and KV-cache budgets.
 
 This configuration follows V0's Qwen3.6 35B-A3B NVFP4 model choice using only settings V1's managed vLLM schema supports.
 It does not select backend-specific flags from V0's vLLM recipes that V1 does not expose, including FP8 KV-cache dtype, explicit FlashInfer/Marlin backend flags, prefix caching, async scheduling, lazy loading, or `fastsafetensors`.
@@ -44,8 +46,7 @@ Check GPU identity, compute capability (at least 12.1), and driver major version
 nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv,noheader
 ```
 
-The 32 GiB GPU budget and 28 GiB host reserve require at least 60 GiB total memory observable inside WSL2; startup additionally checks for at least 52 GiB available memory.
-Whether memory observed inside WSL2 accounts for GPU allocations made through the Windows driver is untested; measure both inside WSL2 and in Windows while the model loads.
+The 32 GiB serving budget must fit the dedicated GPU carveout reported by `nvidia-smi`, with at least 32 GiB free before startup. WSL2 must separately expose at least 28 GiB total guest RAM for the host reserve and 20 GiB available for startup. The runtime uses CUDA total memory, including the shared GPU budget, to calculate vLLM's utilization fraction; it does not use guest RAM or the smaller NVML total as that denominator. Missing GPU or CUDA counters stop startup. These checks do not establish peak model-loading memory or successful inference.
 See [hardware admission and memory checks](../../../../../docs/agents-inference/models.md#choosing-a-hardware-profile) and [platform limits](../../../../../docs/resources/limits.md#platforms-models-and-placement).
 
 Build the Linux ARM64 bundle, runtime image, and harness images inside WSL2 from the repository root:
@@ -71,4 +72,8 @@ Follow [the deployment workflow](../../../../../docs/build-deploy/usage.md) for 
 ## Verification Status
 
 All three configurations receive schema, round-trip, compiler, and OpenTofu integration plan checks.
-V0 parity establishes the model choice only; live deployment, WSL2 memory accounting during model loading, and agent responses remain unverified on RTX Spark hardware.
+OpenClaw and Hermes passed local-model inference and owned deployment cleanup
+at canonical V1 commit `3bb3422e8e9de3dd5ea1d8f6ba623469a70c5a2e` with the settings
+documented here. Deep Agents remains unqualified on RTX hardware. These
+bounded results do not establish peak memory capacity, arbitrary workloads,
+or model-cache reuse and recovery through WSL or Windows restarts.

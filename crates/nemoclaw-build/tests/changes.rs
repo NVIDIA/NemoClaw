@@ -564,6 +564,7 @@ fn installer_inputs_select_the_installer_checks_and_a_fresh_bundle() {
         "tools/release/macos-installer/welcome.html",
         "tools/release/windows-installer.rs",
         "tools/release/windows-installer/NemoClaw.wxs",
+        "tools/release/curl-installer/install.sh",
         "crates/nemoclaw-cli/src/deployment.rs",
     ] {
         let repo = Repo::new();
@@ -1359,7 +1360,7 @@ fn the_selection_names_where_each_selected_case_runs() {
     let (_, selection) = repo.selected(&base, &[]);
     assert_eq!(
         selection["runners"],
-        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "hosted": [], "live-docker": [], "live-kind": [], "openshift": []}),
+        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "rtx-spark": [], "hosted": [], "live-docker": [], "live-kind": [], "openshift": []}),
         "{selection}"
     );
     assert_eq!(
@@ -1392,7 +1393,7 @@ fn all_selects_every_case_without_analysis() {
     );
     assert_eq!(
         selection["runners"],
-        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "hosted": [], "live-docker": [], "live-kind": ["kind-two"], "openshift": []}),
+        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "rtx-spark": [], "hosted": [], "live-docker": [], "live-kind": ["kind-two"], "openshift": []}),
         "{selection}"
     );
 }

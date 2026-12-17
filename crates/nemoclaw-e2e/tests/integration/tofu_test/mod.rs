@@ -11,7 +11,7 @@
 //! bundle's NVIDIA provider versions pinned. It then runs each test file with
 //! fixtures reset and checks what teardown leaves, which no run block sees.
 //!
-//! A scenario whose documents `nemoclaw compile` writes also runs against the
+//! A scenario whose documents `nemoclaw export --format hcl` writes also runs against the
 //! HCL projects rendered from its graphs, in a second work copy; each run is
 //! dealt to a shard on its own. `rendered` checks that each project
 //! configures what its graph configures.
@@ -71,7 +71,7 @@ struct Prepared {
     /// The variable holding the external gateway's token.
     gateway_credential: Option<String>,
     engine_socket: bool,
-    /// A document `nemoclaw compile` writes, with the graph the scenario
+    /// A document `nemoclaw export --format hcl` writes, with the graph the scenario
     /// applies and the providers it required before test adaptation.
     rendered: Option<(Document, Value, Value)>,
 }
@@ -216,7 +216,7 @@ fn a_scenario_with_a_long_gateway_delay_runs_in_a_shard_of_its_own() {
 }
 
 /// Whether every module a test file applies is a document that
-/// `nemoclaw compile` writes, so the scenario also runs against its HCL.
+/// `nemoclaw export --format hcl` writes, so the scenario also runs against its HCL.
 fn renders(text: &str) -> bool {
     let modules = references(text);
     !modules.is_empty()
@@ -672,7 +672,7 @@ async fn run_shard(shard: usize) {
 }
 
 /// Replace each rendered document's graph in `root` with its HCL project, as
-/// `nemoclaw compile` renders it from the graph the scenario applies.
+/// `nemoclaw export --format hcl` renders it from the graph the scenario applies.
 async fn render_projects(bundle: &Bundle, prepared: &BTreeMap<String, Prepared>, root: &Path) {
     let rendered: Vec<(&String, &(Document, Value, Value))> = prepared
         .iter()

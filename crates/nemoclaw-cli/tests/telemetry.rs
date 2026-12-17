@@ -265,6 +265,7 @@ fn an_apply_stopped_by_sigterm_records_cancelled() {
         .into_iter()
         .map(|wait| {
             let mut child = sending(&fixture, &guard, &["apply", "-"], &receiver.url)
+                .env("XDG_STATE_HOME", &fixture.root)
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
@@ -288,6 +289,16 @@ fn an_apply_stopped_by_sigterm_records_cancelled() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_ne!(output.status.code(), Some(0), "{context}");
+    let archive = fixture.root.join("interrupted.tar");
+    let collected = fixture
+        .command(&guard, &["diagnostics"], "state")
+        .arg("--output")
+        .arg(&archive)
+        .env("XDG_STATE_HOME", &fixture.root)
+        .output()
+        .unwrap();
+    assert!(collected.status.success(), "{collected:?}");
+    assert!(String::from_utf8_lossy(&std::fs::read(archive).unwrap()).contains("interrupted"));
     guard.assert_no_connection("sigterm");
     let records = receiver.take();
     assert_eq!(records.len(), 1, "{context}");

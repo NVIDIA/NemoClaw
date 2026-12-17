@@ -449,7 +449,7 @@ fn an_unsupported_interface_name_is_never_echoed_unsafely() {
     assert_eq!(rejected, ["harness.settings.interfaces"]);
 }
 
-/// The bundled OpenClaw and Hermes adapters declare their P0 interfaces.
+/// The bundled OpenClaw, Hermes, and Pi adapters accept only the interfaces they declare.
 #[test]
 fn the_bundled_adapters_accept_their_p0_interfaces_only() {
     let catalog = FabricCatalog::bundled();
@@ -484,8 +484,8 @@ fn the_bundled_adapters_accept_their_p0_interfaces_only() {
         ["harness.settings.interfaces.dashboard.public_origins"]
     );
     assert_eq!(
-        rejected_interfaces(&catalog, "nvidia.fabric.pi", json!({"terminal": {}})),
-        ["harness.settings.interfaces"]
+        rejected_interfaces(&catalog, "nvidia.fabric.pi", json!({"api": {}})),
+        ["harness.settings.interfaces.api"]
     );
     // Each HTTP interface needs its exact port, within the adapter's range.
     for (adapter, interfaces, rejected) in [

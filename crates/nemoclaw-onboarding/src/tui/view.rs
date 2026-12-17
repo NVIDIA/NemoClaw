@@ -87,6 +87,10 @@ impl JourneyWizard {
         .split(body);
         self.render_logo(frame, rows[0], brand.filter(|_| body.width >= 80), compact);
         let asking = self.started && matches!(&current, Ok(Some(_)));
+        // The line of the active choice, which must stay on screen, and the
+        // question's title line, which stays above it when the list scrolls.
+        let mut focus = None;
+        let mut title = None;
         let mut lines = if !self.started {
             welcome()
         } else if let Err(error) = &current {
@@ -102,7 +106,10 @@ impl JourneyWizard {
                 )),
             ]
         } else if let Ok(Some(question)) = current.as_ref() {
-            self.question_lines(question, rows[2].width)
+            let (lines, active) = self.question_lines(question, rows[2].width);
+            focus = active;
+            title = Some(0);
+            lines
         } else {
             self.review_lines(review_text_area(rows[2]).width)
         };
@@ -112,17 +119,28 @@ impl JourneyWizard {
             && let Ok(resolution) = self.resolution()
         {
             let mut information = information_lines(&resolution);
+            focus = focus.map(|line| line + information.len());
+            title = title.map(|line| line + information.len());
             information.append(&mut lines);
             lines = information;
         }
-        let content = Paragraph::new(lines).wrap(Wrap { trim: false });
         if reviewing {
-            self.render_review(frame, rows[2], content);
+            self.render_review(
+                frame,
+                rows[2],
+                Paragraph::new(lines).wrap(Wrap { trim: false }),
+            );
         } else {
-            frame.render_widget(content, rows[2]);
+            render_question(frame, rows[2], lines, focus, title);
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
+            Ok(Some(question))
+                if question.kind()
+                    == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection =>
+            {
+                "↑/↓  Space  toggle"
+            }
             Ok(Some(question)) if !question.choices().is_empty() && !self.custom_answer => {
                 "↑/↓  choose"
             }
@@ -146,23 +164,17 @@ impl JourneyWizard {
         let offset = self.review_scroll.min(limit);
         frame.render_widget(content.scroll((offset, 0)), text);
         if limit > 0 {
-            let mut scrollbar = ScrollbarState::new(usize::from(limit))
-                .position(usize::from(offset))
-                .viewport_content_length(usize::from(text.height));
-            frame.render_stateful_widget(
-                Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                    .begin_symbol(None)
-                    .end_symbol(None)
-                    .track_symbol(Some("│"))
-                    .thumb_symbol("┃")
-                    .style(Style::new().fg(DIM)),
-                area,
-                &mut scrollbar,
-            );
+            render_scrollbar(frame, area, limit, offset);
         }
     }
 
-    fn question_lines(&self, question: &JourneyQuestion, width: u16) -> Vec<Line<'static>> {
+    /// The question's lines, and the index of the active choice's line when
+    /// the question offers choices.
+    fn question_lines(
+        &self,
+        question: &JourneyQuestion,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Option<usize>) {
         let mut title = vec![Span::styled(
             terminal_text(&labels::title(question)),
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
@@ -233,6 +245,7 @@ impl JourneyWizard {
             )));
         }
         lines.push(Line::from(""));
+        let mut focus = None;
         if question.choices().is_empty() || self.custom_answer {
             let cursor = Span::styled("▌", Style::new().fg(BRIGHT_GREEN));
             let suggested = self.placeholder(question);
@@ -279,6 +292,21 @@ impl JourneyWizard {
                 .iter()
                 .map(|value| {
                     let label = labels::choice(question, value);
+                    if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+                    {
+                        let marker = if !question.choice_enabled(value) {
+                            "-"
+                        } else if self.checked(question).contains(value) {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let description = nemoclaw_authoring::network_presets()
+                            .iter()
+                            .find(|preset| value.as_str() == Some(preset.name.as_str()))
+                            .map_or("", |preset| preset.description.as_str());
+                        return format!("[{marker}] {label} · {description}");
+                    }
                     match images {
                         Some(images) => {
                             let tags = value
@@ -287,7 +315,12 @@ impl JourneyWizard {
                                 .map(|details| details.tags.join(", "))
                                 .filter(|tags| !tags.is_empty())
                                 .unwrap_or_else(|| "tags not advertised".into());
-                            format!("{tags} · {label}")
+                            // The digest leads, so a row whose tags fill the
+                            // screen still shows which image it is.
+                            match value.as_str().and_then(short_digest) {
+                                Some(digest) => format!("{digest} · {tags} · {label}"),
+                                None => format!("{tags} · {label}"),
+                            }
                         }
                         None => label,
                     }
@@ -299,6 +332,7 @@ impl JourneyWizard {
             if question.omittable() {
                 choices.push("Omit".into());
             }
+            focus = Some(lines.len() + selected);
             lines.extend(
                 choices
                     .iter()
@@ -332,7 +366,7 @@ impl JourneyWizard {
                 )));
             }
         }
-        lines
+        (lines, focus)
     }
 
     /// The review, with the open configuration file wrapped to `width`.
@@ -579,6 +613,13 @@ fn welcome() -> Vec<Line<'static>> {
     ]
 }
 
+/// The algorithm and first 12 hex digits of `reference`'s digest, as Docker
+/// abbreviates image IDs, or `None` when it names no digest.
+fn short_digest(reference: &str) -> Option<String> {
+    let (_, hex) = reference.rsplit_once("@sha256:")?;
+    Some(format!("sha256:{}", hex.get(..12)?))
+}
+
 fn choice_line(value: &str, active: bool) -> Line<'static> {
     Line::from(vec![
         Span::styled(
@@ -594,6 +635,90 @@ fn choice_line(value: &str, active: bool) -> Line<'static> {
             },
         ),
     ])
+}
+
+/// Draw a question's `lines` in `area`. When they don't fit, scroll just far
+/// enough to show the whole active choice at `focus`, or its first row when it
+/// alone is taller than the area, so the row marked active is always the one
+/// Enter accepts. The offset comes from the current size on every draw, so a
+/// resize can't leave the choice offscreen. When that scrolls the `title`
+/// line away, it is pinned above the rest instead.
+fn render_question(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    lines: Vec<Line<'static>>,
+    focus: Option<usize>,
+    title: Option<usize>,
+) {
+    let wrapped = |lines: &[Line<'static>], width| {
+        Paragraph::new(lines.to_vec())
+            .wrap(Wrap { trim: false })
+            .line_count(width)
+    };
+    let focus = focus.filter(|&line| {
+        line < lines.len() && wrapped(&lines, area.width) > usize::from(area.height)
+    });
+    let Some(focus) = focus else {
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+        return;
+    };
+    let mut text = review_text_area(area);
+    let start = wrapped(&lines[..focus], text.width);
+    let end = start + wrapped(&lines[focus..=focus], text.width);
+    let offset_in = |height: u16| end.saturating_sub(usize::from(height)).min(start);
+    let mut offset = offset_in(text.height);
+    if let Some(title) = title.filter(|&title| title < focus)
+        && offset > wrapped(&lines[..title], text.width)
+    {
+        let rows = u16::try_from(wrapped(&lines[title..=title], text.width))
+            .unwrap_or(u16::MAX)
+            .min(text.height.saturating_sub(1));
+        let pinned = Rect {
+            height: rows,
+            ..text
+        };
+        frame.render_widget(
+            Paragraph::new(lines[title].clone()).wrap(Wrap { trim: false }),
+            pinned,
+        );
+        text.y += rows;
+        text.height -= rows;
+        offset = offset_in(text.height);
+    }
+    let limit = wrapped(&lines, text.width).saturating_sub(usize::from(text.height));
+    let offset = u16::try_from(offset).unwrap_or(u16::MAX);
+    let limit = u16::try_from(limit).unwrap_or(u16::MAX);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .scroll((offset, 0)),
+        text,
+    );
+    if limit > 0 {
+        let scrolled = Rect {
+            width: area.width,
+            ..text
+        };
+        render_scrollbar(frame, scrolled, limit, offset);
+    }
+}
+
+/// Draw a vertical scrollbar in `area`'s last column for content scrolled to
+/// `offset` of `limit`.
+fn render_scrollbar(frame: &mut Frame<'_>, area: Rect, limit: u16, offset: u16) {
+    let mut scrollbar = ScrollbarState::new(usize::from(limit))
+        .position(usize::from(offset))
+        .viewport_content_length(usize::from(area.height));
+    frame.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("│"))
+            .thumb_symbol("┃")
+            .style(Style::new().fg(DIM)),
+        area,
+        &mut scrollbar,
+    );
 }
 
 /// The review's scrollbar takes the last column, so its text is one short.

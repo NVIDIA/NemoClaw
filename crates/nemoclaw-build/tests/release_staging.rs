@@ -699,14 +699,60 @@ fn release_candidate_stages_internally_without_touching_public_stable_packages()
 }
 
 #[test]
+fn only_a_passing_rescan_allows_final_signing() {
+    let fx = StagingFixture::new();
+    for result in ["0", "2", "3", "", "1"] {
+        let gate = fx.run_step(
+            "rescan",
+            "Require a passing candidate scan",
+            "v0.1.0",
+            &[("RESULT", result), ("RC", "v0.1.0-rc.1")],
+        );
+        assert_eq!(gate.status.success(), result == "0", "{result:?}: {gate:?}");
+    }
+}
+
+#[test]
+fn a_missing_candidate_index_stops_final_staging_before_any_push() {
+    let fx = StagingFixture::new();
+    let join = fx.run_step(
+        "stage",
+        "Join each image's platforms",
+        "v0.1.0",
+        &[("RC", "v0.1.0-rc.1")],
+    );
+    assert!(!join.status.success(), "final staging rebuilt a missing RC");
+    assert!(fx.pushes().is_empty(), "staged an untested index");
+}
+
+#[test]
 fn final_release_stages_internally_and_promotes_the_same_verified_digests_after_assessment() {
     let fx = StagingFixture::new();
     // Staging renders the notes from this checkout, which has the final
     // release's docs/changelog entry only for released versions.
     let tag = "v0.1.0";
 
-    // Stage pushes only to internal CI_PACKAGE, even for a final tag.
-    let join = fx.run_step("stage", "Join each image's platforms", tag, &[]);
+    let rc = "v0.1.0-rc.1";
+    let candidate = fx.run_step("stage", "Join each image's platforms", rc, &[]);
+    assert!(candidate.status.success(), "{candidate:?}");
+    // Only the candidate indexes survive pruning of the per-commit images.
+    fs::rename(
+        fx.root.path().join("bundles"),
+        fx.root.path().join("rc-bundles"),
+    )
+    .unwrap();
+    fs::remove_file(fx.root.path().join("fixture/hermes.index.json")).unwrap();
+    let scanned = sha256_hex(&fs::read(fx.root.path().join("inventory.json")).unwrap());
+    for checksum in [scanned.as_str(), "incorrect"] {
+        let verify = fx.run_step(
+            "preflight",
+            "Join each selected image's platforms without pushing",
+            tag,
+            &[("RC", rc), ("SCANNED_INVENTORY", checksum)],
+        );
+        assert_eq!(verify.status.success(), checksum == scanned, "{verify:?}");
+    }
+    let join = fx.run_step("stage", "Join each image's platforms", tag, &[("RC", rc)]);
     assert!(
         join.status.success(),
         "join failed: {}{}",
@@ -720,6 +766,8 @@ fn final_release_stages_internally_and_promotes_the_same_verified_digests_after_
         String::from_utf8_lossy(&draft.stdout),
         String::from_utf8_lossy(&draft.stderr)
     );
+    let staged = sha256_hex(&fs::read(fx.root.path().join("inventory.json")).unwrap());
+    assert_eq!(staged, scanned, "final staging changed the RC inventory");
     assert!(
         !fx.pushes().contains("ghcr.io/nvidia/nemoclaw/v1/"),
         "final release staging must not push to v1/* before assessment passes: {}",
