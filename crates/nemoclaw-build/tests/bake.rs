@@ -13,9 +13,10 @@ use std::{collections::BTreeSet, path::Path, process::Command};
 fn buildx_available() -> bool {
     // Agent images are Linux images, built on Linux hosts; planning them
     // elsewhere adds no coverage, and buildx is slow on Windows runners.
-    if !cfg!(target_os = "linux") {
-        return false;
-    }
+    cfg!(target_os = "linux") && has_buildx()
+}
+
+fn has_buildx() -> bool {
     Command::new("docker")
         .args(["buildx", "version"])
         .output()
@@ -149,4 +150,42 @@ fn image_builds_copy_remote_files_only_from_their_pinned_sources() {
         pins.keys().cloned().collect(),
         "every image with pinned sources copies them"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn reviewed_scans_can_require_local_builds_when_the_candidate_skips_them() {
+    if !has_buildx() || Command::new("jq").arg("--version").output().is_err() {
+        eprintln!("skipping: image selection needs Docker Buildx and jq");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (reviewed, build) in [
+        (r#"["release-agents","ollama-proxy","runtimes"]"#, true),
+        (r#"["release-agents"]"#, true),
+        (r#"["ollama-proxy"]"#, true),
+        (r#"["runtimes"]"#, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let outputs = dir.path().join("outputs");
+        let status = Command::new("bash")
+            .current_dir(&root)
+            .arg(".github/scripts/select-pr-images.sh")
+            .env("RUNNER_TEMP", dir.path())
+            .env("GITHUB_OUTPUT", &outputs)
+            .env("AGENT_PLATFORM", "linux/amd64")
+            .env("PLAN", "success")
+            .env("BUILD", "false")
+            .env("PROPOSED", r#"["runtimes"]"#)
+            .env("REVIEWED", reviewed)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let plan = std::fs::read_to_string(outputs).unwrap();
+        assert!(
+            plan.lines()
+                .any(|line| line == format!("build_agents={build}")),
+            "{reviewed}: {plan}"
+        );
+    }
 }
