@@ -96,12 +96,10 @@ const ExportAgentSchema = Type.Object(
     auth: Type.Optional(
       Type.Object({ method: Type.Literal("api-key") }, { additionalProperties: false }),
     ),
-    integrationRefs: Type.Optional(
-      Type.Array(Type.Union([Type.Literal("brave-search"), Type.Literal("tavily-search")]), {
-        minItems: 1,
-        maxItems: 1,
-      }),
-    ),
+    integrationRefs: Type.Optional(Type.Array(LocalNameSchema, { minItems: 1 })),
+    tools: Type.Optional(UnknownRecordSchema),
+    skills: Type.Optional(UnknownRecordSchema),
+    mcp: Type.Optional(UnknownRecordSchema),
   },
   { additionalProperties: false },
 );
@@ -109,6 +107,7 @@ const ExportHarnessFields = {
   runtime: Type.Optional(
     Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
   ),
+  settings: Type.Optional(UnknownRecordSchema),
 };
 const ExportSandboxFields = {
   image: Type.Object(
@@ -120,34 +119,38 @@ const ExportSandboxFields = {
     { additionalProperties: false },
   ),
 };
-const ExportIntegrationsSchema = Type.Union([
-  Type.Object(
-    {
-      "brave-search": Type.Object(
-        {
-          kind: Type.Literal("webSearch"),
-          provider: Type.Literal("brave"),
-          credential: CredentialSchema,
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
+const ExportApiIntegrationSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1 }),
+    credential: CredentialSchema,
+    sandboxEnv: Type.Optional(NonEmptyStringSchema),
+    authStyle: Type.Optional(Type.Union([Type.Literal("bearer"), Type.Literal("header")])),
+    headerName: Type.Optional(NonEmptyStringSchema),
+  },
+  { additionalProperties: false },
+);
+const ExportWebSearchIntegrationSchema = Type.Object(
+  {
+    kind: Type.Literal("webSearch"),
+    provider: Type.Union([Type.Literal("brave"), Type.Literal("tavily")]),
+    credential: CredentialSchema,
+  },
+  { additionalProperties: false },
+);
+const ExportIntegrationsSchema = Type.Refine(
+  Type.Record(
+    LocalNameSchema,
+    Type.Union([ExportWebSearchIntegrationSchema, ExportApiIntegrationSchema]),
+    { minProperties: 1 },
   ),
-  Type.Object(
-    {
-      "tavily-search": Type.Object(
-        {
-          kind: Type.Literal("webSearch"),
-          provider: Type.Literal("tavily"),
-          credential: CredentialSchema,
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-]);
+  (value) =>
+    Object.entries(value).every(([name, entry]) =>
+      entry.kind === "webSearch"
+        ? name === `${entry.provider}-search`
+        : name !== "brave-search" && name !== "tavily-search",
+    ),
+);
 const ExportSandboxSchema = Type.Object(
   {
     ...ExportSandboxFields,

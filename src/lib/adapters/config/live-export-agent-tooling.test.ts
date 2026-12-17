@@ -1,0 +1,395 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  buildAgentToolingInspectCommand,
+  emptyObservedAgentTooling,
+  parseAgentToolingInspectOutput,
+} from "./live-export-agent-tooling-scripts";
+import { observeLiveAgentTooling } from "./live-export-agent-tooling";
+import * as sandboxCommandSdk from "../openshell/sandbox-command-sdk";
+import * as sanitizedCapture from "../openshell/sanitized-capture";
+
+const tempDirs: string[] = [];
+
+function makeSandboxRoot(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-tooling-inspect-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => {
+  it("inspects OpenClaw skills, MCP transports, tool settings, and plugins without leaking secrets", () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    const skillDir = path.join(openclawDir, "workspace", "skills", "summarize");
+    const disabledDir = path.join(openclawDir, "workspace", "skills", "draft");
+    const extraSkillDir = path.join(root, "shared-skills");
+    const localScript = path.join(root, "mcp-local.mjs");
+    fs.mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
+    fs.mkdirSync(disabledDir, { recursive: true });
+    fs.mkdirSync(extraSkillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: summarize-docs\ndescription: Summarize files\n---\nSecret content: sk-secret-file-body-1234567890abcdef\n",
+    );
+    fs.writeFileSync(path.join(skillDir, "scripts", "run.mjs"), "console.log('ok');\n");
+    fs.writeFileSync(path.join(disabledDir, "SKILL.md"), "---\nname: draft\n---\n");
+    fs.writeFileSync(localScript, "console.log('mcp');\n");
+
+    const secretToken = "sk-openclaw-secret-canary-0123456789abcdef";
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({
+        skills: {
+          allowBundled: ["github"],
+          entries: { draft: { enabled: false } },
+          load: { extraDirs: [extraSkillDir, `${root}/missing-dir`, "~/relative-skills"] },
+        },
+        mcp: {
+          servers: {
+            bookings: {
+              transport: "streamable-http",
+              url: "https://bookings.example.com/mcp",
+              headers: {
+                Authorization: "Bearer openshell:resolve:env:v2_BOOKINGS_API_KEY",
+                "X-Trace": "enabled",
+              },
+            },
+            literalAuth: {
+              transport: "sse",
+              url: "https://sse.example.com/events",
+              headers: {
+                Authorization: `Bearer ${secretToken}`,
+              },
+            },
+            embeddedUrl: {
+              transport: "streamable-http",
+              url: `https://user:${secretToken}@leak.example.com/mcp?api_key=${secretToken}`,
+            },
+            localStdio: {
+              transport: "stdio",
+              command: process.execPath,
+              args: [localScript, `${root}/missing.db`],
+              env: {
+                SAFE_MODE: "1",
+                MCP_API_KEY: secretToken,
+              },
+            },
+          },
+        },
+        tools: {
+          alsoAllow: ["bundle-mcp"],
+          toolSearch: false,
+          codeMode: true,
+          exec: { notifyOnExit: false },
+          allow: ["read"],
+          deny: ["browser"],
+          experimentalCustom: true,
+        },
+        plugins: {
+          entries: {
+            bonjour: { enabled: false },
+            nemoclaw: { enabled: true },
+            "diagnostics-otel": { enabled: false },
+            "memory-core": { config: { dreaming: { enabled: false } } },
+            "custom-ext": { enabled: true },
+          },
+          installs: {
+            brave: {},
+            "installed-ext": {},
+          },
+          load: { paths: [`${root}/ext-folder`] },
+        },
+      }),
+    );
+
+    const command = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    expect(stdout).not.toContain(secretToken);
+    expect(stdout).not.toContain("sk-secret-file-body");
+
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.skills).toEqual({
+      enabledSkills: [
+        {
+          name: "summarize-docs",
+          path: skillDir,
+          files: ["SKILL.md", "scripts/run.mjs"],
+        },
+      ],
+      configuredFolders: [extraSkillDir],
+      unresolvedDirectories: [
+        {
+          field: "skills.load.extraDirs",
+          path: `${root}/missing-dir`,
+          reason: "directory is missing or a symbolic link in the source sandbox",
+        },
+        {
+          field: "skills.load.extraDirs",
+          path: "~/relative-skills",
+          reason: "Fabric requires an absolute sandbox path without ~ or variable expansion",
+        },
+      ],
+      disabledSkills: [{ field: "skills.entries.draft", name: "draft" }],
+      bundled: { include: ["github"] },
+    });
+
+    const bookings = parsed.mcpServers.find((s) => s.name === "bookings");
+    expect(bookings).toMatchObject({
+      kind: "remote",
+      credentialEnv: "BOOKINGS_API_KEY",
+      credentialOrigin: "openshell-placeholder",
+      authStyle: "bearer",
+      headerName: "Authorization",
+      safeCustomHeaders: { "X-Trace": "enabled" },
+    });
+
+    const literalAuth = parsed.mcpServers.find((s) => s.name === "literalAuth");
+    expect(literalAuth).toMatchObject({
+      kind: "remote",
+      literalSecretHeaderCount: 1,
+      safeCustomHeaders: {},
+    });
+
+    const embeddedUrl = parsed.mcpServers.find((s) => s.name === "embeddedUrl");
+    expect(embeddedUrl).toMatchObject({
+      kind: "remote",
+      url: "https://leak.example.com/mcp",
+      embeddedCredentials: true,
+    });
+
+    const localStdio = parsed.mcpServers.find((s) => s.name === "localStdio");
+    expect(localStdio).toMatchObject({
+      kind: "stdio",
+      command: process.execPath,
+      args: [localScript, `${root}/missing.db`],
+      safeEnv: { SAFE_MODE: "1" },
+      secretEnvCount: 1,
+      missingFiles: [`${root}/missing.db`],
+    });
+
+    expect(parsed.toolSettings).toMatchObject({
+      enabledTools: ["read"],
+      blockedTools: ["browser"],
+      openclawCodeMode: true,
+      openclawNotifyOnExit: false,
+      memoryCoreDreaming: false,
+      omittedToolSettings: [
+        {
+          field: "tools.experimentalCustom",
+          reason: "the selected Fabric adapter schema does not accept this native tool setting.",
+        },
+      ],
+    });
+    expect(parsed.toolSettings.omittedPlugins.map((p) => p.id)).toEqual([
+      "custom-ext",
+      "installed-ext",
+      `${root}/ext-folder`,
+    ]);
+  });
+
+  it("inspects Hermes skills (excluding bundled copies), MCP servers, and plugins via uv python", () => {
+    const root = makeSandboxRoot();
+    const hermesDir = path.join(root, ".hermes");
+    const bundledSkill = path.join(hermesDir, "skills", "hermes-agent");
+    const bundledExcluded = path.join(hermesDir, "skills", "apple-notes");
+    const userSkill = path.join(hermesDir, "skills", "custom-research");
+    const pluginDir = path.join(hermesDir, "plugins", "my-hermes-plugin");
+    fs.mkdirSync(bundledSkill, { recursive: true });
+    fs.mkdirSync(bundledExcluded, { recursive: true });
+    fs.mkdirSync(userSkill, { recursive: true });
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(path.join(bundledSkill, "SKILL.md"), "---\nname: hermes-agent\n---\n");
+    fs.writeFileSync(path.join(bundledExcluded, "SKILL.md"), "---\nname: apple-notes\n---\n");
+    fs.writeFileSync(path.join(userSkill, "SKILL.md"), "---\nname: custom-research\n---\n");
+    fs.writeFileSync(
+      path.join(hermesDir, "skills", ".bundled_manifest"),
+      JSON.stringify({
+        "hermes-agent/SKILL.md": "abc",
+        "apple-notes/SKILL.md": "def",
+      }),
+    );
+    fs.writeFileSync(
+      path.join(hermesDir, "config.yaml"),
+      [
+        "agent:",
+        "  disabled_toolsets:",
+        "    - vision",
+        "skills:",
+        "  disabled:",
+        "    - apple-notes",
+        "plugins:",
+        "  enabled:",
+        "    - nemoclaw",
+        "    - security-guidance",
+        "  isolation: host",
+        "  load_timeout_seconds: 20",
+        "mcp_servers:",
+        "  docs:",
+        "    url: https://docs.example.com/mcp",
+        "    headers:",
+        "      Authorization: Bearer ${DOCS_MCP_KEY}",
+      ].join("\n"),
+    );
+
+    const command = buildAgentToolingInspectCommand("hermes", root);
+    const pythonCode = command[4]!;
+    const stdout = execFileSync(
+      "uv",
+      ["run", "--with", "pyyaml", "python3", "-I", "-c", pythonCode],
+      { encoding: "utf8" },
+    );
+    const parsed = parseAgentToolingInspectOutput("hermes", stdout);
+
+    expect(parsed.skills.enabledSkills).toEqual([
+      { name: "custom-research", path: userSkill, files: ["SKILL.md"] },
+    ]);
+    expect(parsed.skills.bundled).toEqual({ exclude: ["apple-notes"] });
+    expect(parsed.mcpServers).toEqual([
+      {
+        kind: "remote",
+        name: "docs",
+        sourceField: "mcp_servers.docs",
+        sourceKind: "native",
+        enabled: true,
+        transport: "",
+        url: "https://docs.example.com/mcp",
+        credentialEnv: "DOCS_MCP_KEY",
+        credentialOrigin: "env-template",
+        authStyle: "bearer",
+        headerName: "Authorization",
+        safeCustomHeaders: {},
+        literalSecretHeaderCount: 0,
+        oauthConfigured: false,
+      },
+    ]);
+    expect(parsed.toolSettings.blockedTools).toEqual(["vision"]);
+    expect(parsed.toolSettings.hermesPluginControls).toEqual({
+      isolation: "host",
+      load_timeout_seconds: 20,
+    });
+    expect(parsed.toolSettings.omittedPlugins.map((p) => p.id)).toEqual([
+      "my-hermes-plugin",
+      "security-guidance",
+    ]);
+  });
+
+  it("inspects Deep Agents skills and detects native vs legacy MCP conflicts via uv python", () => {
+    const root = makeSandboxRoot();
+    const dcodeDir = path.join(root, ".deepagents");
+    const skillDir = path.join(dcodeDir, "agent", "skills", "code-audit");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: code-audit\n---\n");
+    fs.writeFileSync(
+      path.join(dcodeDir, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          kb: {
+            type: "http",
+            url: "https://kb.example.com/mcp",
+            headers: { Authorization: "Bearer openshell:resolve:env:KB_API_KEY" },
+          },
+        },
+      }),
+    );
+    fs.writeFileSync(
+      path.join(dcodeDir, ".nemoclaw-mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          kb: {
+            type: "http",
+            url: "https://old-kb.example.com/mcp",
+          },
+        },
+      }),
+    );
+
+    const command = buildAgentToolingInspectCommand("langchain-deepagents-code", root);
+    const pythonCode = command[4]!;
+    const stdout = execFileSync("uv", ["run", "python3", "-I", "-c", pythonCode], {
+      encoding: "utf8",
+    });
+    const parsed = parseAgentToolingInspectOutput("langchain-deepagents-code", stdout);
+
+    expect(parsed.skills.enabledSkills).toEqual([
+      { name: "code-audit", path: skillDir, files: ["SKILL.md"] },
+    ]);
+    expect(parsed.legacyMcpConflict).toBe("kb");
+    expect(parsed.mcpServers).toHaveLength(1);
+    expect(parsed.mcpServers[0]).toMatchObject({
+      kind: "remote",
+      name: "kb",
+      credentialEnv: "KB_API_KEY",
+      credentialOrigin: "openshell-placeholder",
+    });
+  });
+
+  it("executes SDK streaming inspection and falls back to CLI when SDK is unavailable", async () => {
+    const emptyJson = JSON.stringify({
+      skills: {
+        enabledSkills: [],
+        configuredFolders: [],
+        unresolvedDirectories: [],
+        disabledSkills: [],
+      },
+      mcpServers: [],
+      rawTools: { blockedTools: [], extraToolKeys: [] },
+      rawPlugins: {},
+    });
+
+    const release = vi.fn();
+    const sdkSpy = vi
+      .spyOn(sandboxCommandSdk, "createSdkOpenShellSandboxCommandExecutor")
+      .mockImplementationOnce((deps) => ({
+        runStreaming: async () => {
+          deps?.stdout?.(Buffer.from(emptyJson, "utf8"));
+          return { outcome: { kind: "completed", exitCode: 0 }, release };
+        },
+      }))
+      .mockImplementationOnce(() => ({
+        runStreaming: async () => ({
+          outcome: { kind: "failed", error: { kind: "unavailable", message: "missing sdk" } },
+          release,
+        }),
+      }));
+    const cliSpy = vi
+      .spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell")
+      .mockReturnValue({ status: 0, output: emptyJson, stdout: emptyJson, stderr: "" });
+
+    try {
+      const first = await observeLiveAgentTooling({
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw",
+        agent: "openclaw",
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect(first).toEqual(emptyObservedAgentTooling());
+      expect(cliSpy).not.toHaveBeenCalled();
+
+      const second = await observeLiveAgentTooling({
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw",
+        agent: "hermes",
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect(second).toEqual(emptyObservedAgentTooling());
+      expect(cliSpy).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledTimes(2);
+    } finally {
+      sdkSpy.mockRestore();
+      cliSpy.mockRestore();
+    }
+  });
+});

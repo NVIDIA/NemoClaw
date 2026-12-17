@@ -50,6 +50,7 @@ import {
   exportNativeInferenceReceipt,
 } from "./export-evidence";
 import { inspectAgentInterfaces } from "./verify-agent-interfaces";
+import { normalizedHermesToolGateways, verifyAgentTooling } from "./verify-agent-tooling";
 import type {
   CanonicalExportPolicy,
   ExportFinding,
@@ -126,6 +127,7 @@ function isSupportedExportAgent(value: unknown): value is SupportedExportAgent {
 type VerifiedExportSourceData = Pick<
   VerifiedExportSource,
   | "agent"
+  | "agentTooling"
   | "execution"
   | "auth"
   | "gateway"
@@ -211,12 +213,6 @@ export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boole
 function classifyHermesExcludedCapabilities(entry: ObservedExportRegistry): ExportFinding[] {
   const excluded: Array<[string, unknown, string]> = [
     [
-      "spec.sandboxes[].agent.tools.disclosure",
-      entry.agent === "hermes" && entry.toolDisclosure === "direct",
-      "direct tool disclosure for Hermes",
-    ],
-    ["spec.sandboxes[].agent.tools", entry.hermesToolGateways, "enabled Hermes tool gateways"],
-    [
       "spec.sandboxes[].harness.interfaces.dashboard",
       entry.agent !== "hermes" &&
         [
@@ -232,7 +228,9 @@ function classifyHermesExcludedCapabilities(entry: ObservedExportRegistry): Expo
   ];
   const present = excluded.filter(([, value]) => hasEntries(value));
   if (entry.agent !== "hermes") {
-    return present.length > 0 || hasEntries(entry.hermesAuthMethod)
+    return present.length > 0 ||
+      hasEntries(entry.hermesAuthMethod) ||
+      hasEntries(entry.hermesToolGateways)
       ? [
           finding(
             "source.registry",
@@ -242,9 +240,12 @@ function classifyHermesExcludedCapabilities(entry: ObservedExportRegistry): Expo
         ]
       : [];
   }
-  const findings = present.map(([field, , capability]) =>
-    finding(field, "unsupported", "V1 export does not support " + capability + "."),
-  );
+  const findings = [
+    ...normalizedHermesToolGateways(entry).findings,
+    ...present.map(([field, , capability]) =>
+      finding(field, "unsupported", "V1 export does not support " + capability + "."),
+    ),
+  ];
   if (entry.hermesAuthMethod === "oauth")
     findings.push(
       finding(
@@ -318,15 +319,6 @@ function classifyDeepAgentsBaseline(entry: ObservedExportRegistry): ExportFindin
     ...deepAgentsApprovalFinding(entry),
     ...deepAgentsObservabilityFinding(entry),
     ...deepAgentsInferenceFinding(entry),
-    ...(entry.toolDisclosure !== undefined && entry.toolDisclosure !== "progressive"
-      ? [
-          finding(
-            "spec.sandboxes[].agent.tools",
-            "unsupported",
-            "Deep Agents export does not support retained tool disclosure settings.",
-          ),
-        ]
-      : []),
     ...(entry.webSearchEnabled !== false || entry.webSearchProvider !== null
       ? [
           finding(
@@ -554,7 +546,11 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
 function registeredToolDisclosure(
   entry: ObservedExportRegistry,
 ): ManagedStartupProfileBuilderInput["toolDisclosure"] {
-  return entry.agent === "openclaw" ? (entry.toolDisclosure ?? "progressive") : "progressive";
+  return entry.toolDisclosure ?? "progressive";
+}
+
+function registeredHermesToolGateways(entry: ObservedExportRegistry): string[] {
+  return entry.agent === "hermes" ? [...normalizedHermesToolGateways(entry).gateways] : [];
 }
 
 function deepAgentsUpstreamEndpoint(
@@ -629,7 +625,7 @@ function expectedManagedStartupProfile(entry: ObservedExportRegistry): ManagedSt
     dashboard: projection.dashboard,
     webSearch: search ? { fetchEnabled: true, provider: search.provider } : null,
     toolDisclosure: registeredToolDisclosure(entry),
-    hermesToolGateways: [],
+    hermesToolGateways: registeredHermesToolGateways(entry),
     messagingPlan: null,
     dcodeAutoApprovalMode: deepAgentsApprovalMode(agent),
     observabilityEnabled: deepAgentsObservability(agent),
@@ -698,16 +694,26 @@ function classifyToolDisclosureAgreement(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
 ): ExportFinding[] {
-  if (entry.agent !== "openclaw" || profile.tools.disclosure === expected.tools.disclosure) {
-    return [];
+  const findings: ExportFinding[] = [];
+  if (profile.tools.disclosure !== expected.tools.disclosure) {
+    findings.push(
+      finding(
+        "spec.sandboxes[].agent.tools.disclosure",
+        entry.toolDisclosure === undefined ? "missing-provenance" : "drifted",
+        "The retained tool disclosure and the registry selection do not agree.",
+      ),
+    );
   }
-  return [
-    finding(
-      "spec.sandboxes[].agent.tools.disclosure",
-      entry.toolDisclosure === undefined ? "missing-provenance" : "drifted",
-      "The retained tool disclosure and the registry selection do not agree.",
-    ),
-  ];
+  if (!isDeepStrictEqual(profile.tools.enabledGateways, expected.tools.enabledGateways)) {
+    findings.push(
+      finding(
+        "spec.sandboxes[].agent.tools",
+        !entry.hermesToolGateways?.length ? "missing-provenance" : "drifted",
+        "Registered Hermes tool gateways and the managed startup profile differ.",
+      ),
+    );
+  }
+  return findings;
 }
 
 function supportedAgentSettingsProfile(
@@ -1066,14 +1072,22 @@ function validateSandboxIdentity(
   return findings;
 }
 
-function sandboxProviderAttachmentsMatch(snapshot: QualifiedExportSnapshot): boolean {
+function sandboxProviderAttachmentsMatch(
+  snapshot: QualifiedExportSnapshot,
+  expectedExtraProviders: readonly string[],
+): boolean {
   const { registry: entry, sandbox, inference } = snapshot;
   const nativeReceipt = nativeExportReceipt(entry);
   if (nativeReceipt === null) return false;
   const inferenceAttachment = nativeReceipt?.providerName ?? inference.provider;
-  const additionalProviders = sandbox.providerNames.filter((name) => name !== inferenceAttachment);
+  const additionalProviders = [...sandbox.providerNames]
+    .filter((name) => name !== inferenceAttachment)
+    .sort();
   const webSearch = exportWebSearchBinding(entry);
-  const expectedAdditionalProviders = webSearch ? [webSearch.name] : [];
+  const expectedAdditionalProviders = [
+    ...(webSearch ? [webSearch.name] : []),
+    ...expectedExtraProviders,
+  ].sort();
   return (
     !(nativeReceipt && !sandbox.providerNames.includes(nativeReceipt.providerName)) &&
     isDeepStrictEqual(additionalProviders, expectedAdditionalProviders) &&
@@ -1081,7 +1095,10 @@ function sandboxProviderAttachmentsMatch(snapshot: QualifiedExportSnapshot): boo
   );
 }
 
-function validateSandboxConfiguration(snapshot: QualifiedExportSnapshot): ExportFinding[] {
+function validateSandboxConfiguration(
+  snapshot: QualifiedExportSnapshot,
+  expectedExtraProviders: readonly string[],
+): ExportFinding[] {
   const { registry: entry, sandbox } = snapshot;
   const findings: ExportFinding[] = [];
   if (sandbox.workspace !== "default")
@@ -1108,7 +1125,7 @@ function validateSandboxConfiguration(snapshot: QualifiedExportSnapshot): Export
         "Registry and live sandbox images differ.",
       ),
     );
-  if (!sandboxProviderAttachmentsMatch(snapshot))
+  if (!sandboxProviderAttachmentsMatch(snapshot, expectedExtraProviders))
     findings.push(
       finding(
         "source.sandbox.providers",
@@ -1517,11 +1534,12 @@ function validatePolicyIdentity(snapshot: QualifiedExportSnapshot): ExportFindin
 function validateAgreement(
   requestedSandboxName: string,
   snapshot: QualifiedExportSnapshot,
+  expectedExtraProviders: readonly string[],
 ): ExportFinding[] {
   return [
     ...classifyExportRegistry(snapshot.registry),
     ...validateSandboxIdentity(requestedSandboxName, snapshot),
-    ...validateSandboxConfiguration(snapshot),
+    ...validateSandboxConfiguration(snapshot, expectedExtraProviders),
     ...validateWebSearchProvider(snapshot),
     ...validateGateway(snapshot),
     ...validateInferenceSelection(snapshot),
@@ -1608,11 +1626,17 @@ function projectVerifiedWebSearch(entry: ObservedExportRegistry) {
 }
 
 function projectVerifiedTools(
-  entry: ObservedExportRegistry,
+  _entry: ObservedExportRegistry,
   authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
 ) {
-  if (entry.agent !== "openclaw" || authority === null) return {};
-  return { tools: { disclosure: authority.profile.tools.disclosure } };
+  if (authority === null) return {};
+  const enabledGateways = authority.profile.tools.enabledGateways;
+  return {
+    tools: {
+      disclosure: authority.profile.tools.disclosure,
+      ...(enabledGateways.length > 0 ? { enabledGateways } : {}),
+    },
+  };
 }
 
 function verifiedHermesAuth(entry: ObservedExportRegistry) {
@@ -1641,6 +1665,7 @@ function completeVerifiedSource(
   snapshot: QualifiedExportSnapshot,
   authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
   policy: CanonicalExportPolicy,
+  agentTooling: VerifiedExportSource["agentTooling"],
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
   const observability = authority ? exportedObservability(authority.profile) : undefined;
@@ -1648,6 +1673,7 @@ function completeVerifiedSource(
   const settings = authority ? projectAgentSettings(authority.profile) : {};
   const values = {
     ...(observability ? { observability } : {}),
+    ...(agentTooling ? { agentTooling } : {}),
     sandboxName: requestedSandboxName,
     agent: entry.agent,
     ...projectVerifiedExecution(settings),
@@ -1680,9 +1706,23 @@ export function verifyExportSource(
   snapshot: QualifiedExportSnapshot,
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
-  const findings = validateAgreement(requestedSandboxName, snapshot);
+  const tooling = verifyAgentTooling(snapshot);
+  const findings = validateAgreement(
+    requestedSandboxName,
+    snapshot,
+    tooling.expectedExtraProviders,
+  );
   const { authority, findings: workloadFindings } = inspectWorkload(entry);
   findings.push(...workloadFindings);
+  for (const toolingFinding of tooling.findings) {
+    const duplicate = findings.some(
+      (existing) =>
+        existing.field === toolingFinding.field &&
+        existing.category === toolingFinding.category &&
+        existing.diagnostic === toolingFinding.diagnostic,
+    );
+    if (!duplicate) findings.push(toolingFinding);
+  }
   const policy = snapshot.policy.kind === "verified" ? snapshot.policy.canonical : undefined;
   if (snapshot.policy.kind === "not-representable") {
     findings.push(
@@ -1695,5 +1735,11 @@ export function verifyExportSource(
   }
   if (findings.length > 0 || !policy) return { kind: "rejected", findings: nonEmpty(findings) };
 
-  return completeVerifiedSource(requestedSandboxName, snapshot, authority, policy);
+  return completeVerifiedSource(
+    requestedSandboxName,
+    snapshot,
+    authority,
+    policy,
+    tooling.verified,
+  );
 }

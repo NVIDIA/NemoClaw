@@ -4,12 +4,19 @@
 import { createHash } from "node:crypto";
 import type { NemoClawConfigDocumentName, NemoClawConfigDocumentUid } from "../../config/model";
 import type {
+  V1Alpha1ApiIntegration,
   V1Alpha1Export,
   V1Alpha1ExportAgent,
+  V1Alpha1ExportIntegration,
+  V1Alpha1ExportMcpServer,
   V1Alpha1ExportSandbox,
+  V1Alpha1ExportSkills,
+  V1Alpha1ExportTools,
   V1Alpha1FabricHarnessKind,
+  V1Alpha1SkillDirectoryEntry,
 } from "../../config/v1alpha1-export";
 import type { VerifiedExportSource } from "./export-evidence";
+import type { VerifiedRemoteMcpServer, VerifiedStdioMcpServer } from "./export-tooling-evidence";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -158,12 +165,62 @@ export function exportFabricAdapter(
   return FABRIC_HARNESS_KIND[agent];
 }
 
+function openclawToolsSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
+  const toolSettings = source.agentTooling?.toolSettings;
+  const tools: Record<string, unknown> = {};
+  if (source.tools !== undefined) tools.toolSearch = source.tools.disclosure === "progressive";
+  if (toolSettings?.openclawCodeMode !== undefined) tools.codeMode = toolSettings.openclawCodeMode;
+  if (toolSettings?.openclawNotifyOnExit !== undefined) {
+    tools.exec = { notifyOnExit: toolSettings.openclawNotifyOnExit };
+  }
+  return Object.keys(tools).length > 0 ? tools : undefined;
+}
+
+function openclawHarnessSettings(
+  source: VerifiedExportSource,
+): Record<string, unknown> | undefined {
+  const tools = openclawToolsSettings(source);
+  const dreaming = source.agentTooling?.toolSettings.memoryCoreDreaming;
+  const settings: Record<string, unknown> = {};
+  if (tools) settings.tools = tools;
+  if (dreaming !== undefined) {
+    settings.plugins = {
+      bundled: {
+        entries: {
+          "memory-core": { config: { dreaming: { enabled: dreaming } } },
+        },
+      },
+    };
+  }
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+function hermesHarnessSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
+  const settings: Record<string, unknown> = {};
+  if (source.tools !== undefined) {
+    settings.tools = { tool_search: { enabled: source.tools.disclosure === "progressive" } };
+  }
+  const controls = source.agentTooling?.toolSettings.hermesPluginControls;
+  if (controls && Object.keys(controls).length > 0) {
+    settings.plugins = { ...controls };
+  }
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+function exportHarnessSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
+  if (source.agent === "openclaw") return openclawHarnessSettings(source);
+  if (source.agent === "hermes") return hermesHarnessSettings(source);
+  return undefined;
+}
+
 function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
+  const settings = exportHarnessSettings(source);
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
       ? {}
       : { runtime: { timeout_seconds: source.execution.timeoutSeconds } }),
+    ...(settings ? { settings } : {}),
   };
 }
 
@@ -179,14 +236,98 @@ function routeOverrides(source: VerifiedExportSource) {
   };
 }
 
+function exportAgentTools(source: VerifiedExportSource): V1Alpha1ExportTools | undefined {
+  const settings = source.agentTooling?.toolSettings;
+  if (!settings) return undefined;
+  const hasEnabled = settings.enabledTools !== undefined;
+  const hasBlocked = settings.blockedTools.length > 0;
+  if (!hasEnabled && !hasBlocked) return undefined;
+  return {
+    ...(hasEnabled ? { enabled: settings.enabledTools } : {}),
+    ...(hasBlocked ? { blocked: settings.blockedTools } : {}),
+  };
+}
+
+function exportSkillDirectories(source: VerifiedExportSource): V1Alpha1SkillDirectoryEntry[] {
+  const skills = source.agentTooling?.skills;
+  if (!skills) return [];
+  const entries: V1Alpha1SkillDirectoryEntry[] = skills.enabledSkills.map((entry) => ({
+    skill: entry.path,
+  }));
+  for (const folder of skills.configuredFolders) {
+    const coveredBySkill = skills.enabledSkills.some((entry) =>
+      entry.path.startsWith(`${folder}/`),
+    );
+    if (!coveredBySkill) entries.push({ folder });
+  }
+  return entries;
+}
+
+function exportAgentSkills(source: VerifiedExportSource): V1Alpha1ExportSkills | undefined {
+  const skills = source.agentTooling?.skills;
+  if (!skills) return undefined;
+  const directories = exportSkillDirectories(source);
+  const bundled = skills.bundled;
+  if (directories.length === 0 && !bundled) return undefined;
+  return {
+    ...(directories.length > 0 ? { directories, duplicates: "reject" as const } : {}),
+    ...(bundled ? { bundled } : {}),
+  };
+}
+
+function projectMcpServer(
+  server: VerifiedRemoteMcpServer | VerifiedStdioMcpServer,
+): V1Alpha1ExportMcpServer {
+  if (server.kind === "stdio") {
+    return {
+      transport: "stdio",
+      url: server.command,
+      ...(server.args.length > 0 ? { args: server.args } : {}),
+      ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
+      exposure: "harness_native",
+    };
+  }
+  return {
+    transport: server.transport,
+    url: server.url,
+    exposure: "harness_native",
+    ...(Object.keys(server.customHeaders).length > 0
+      ? { custom_headers: server.customHeaders }
+      : {}),
+  };
+}
+
+function exportAgentMcp(source: VerifiedExportSource): V1Alpha1ExportAgent["mcp"] | undefined {
+  const servers = source.agentTooling?.mcp.servers;
+  if (!servers || servers.length === 0) return undefined;
+  return {
+    servers: Object.fromEntries(servers.map((server) => [server.name, projectMcpServer(server)])),
+  };
+}
+
+function exportAgentIntegrationRefs(source: VerifiedExportSource): readonly string[] | undefined {
+  const refs: string[] = [];
+  if (source.webSearch !== undefined) refs.push(`${source.webSearch.provider}-search`);
+  for (const server of source.agentTooling?.mcp.servers ?? []) {
+    if (server.kind === "remote" && server.credential) {
+      refs.push(server.credential.integrationName);
+    }
+  }
+  return refs.length > 0 ? refs : undefined;
+}
+
 function exportAgent(source: VerifiedExportSource, providerName: string): V1Alpha1ExportAgent {
-  // v0's tool `disclosure` is an adapter-native control with no v1 home, so it is not exported.
+  const integrationRefs = exportAgentIntegrationRefs(source);
+  const tools = exportAgentTools(source);
+  const skills = exportAgentSkills(source);
+  const mcp = exportAgentMcp(source);
   return {
     name: "primary",
-    ...(source.webSearch === undefined
-      ? {}
-      : { integrationRefs: [`${source.webSearch.provider}-search` as const] }),
+    ...(integrationRefs ? { integrationRefs } : {}),
     ...(source.auth !== undefined ? { auth: { method: source.auth.method } } : {}),
+    ...(tools ? { tools } : {}),
+    ...(skills ? { skills } : {}),
+    ...(mcp ? { mcp } : {}),
     inference: {
       routes: [{ name: "primary", providerRef: providerName, overrides: routeOverrides(source) }],
     },
@@ -195,6 +336,8 @@ function exportAgent(source: VerifiedExportSource, providerName: string): V1Alph
 
 function targetEndpoint(endpoint: Record<string, unknown>): void {
   delete endpoint.provider_credentialed;
+  // Classic MCP rules bind OpenShell providers inline; v1 binds endpoint credentials via kind: api.
+  delete endpoint.credential_binding;
   // v1 names a raw TLS tunnel `skip`; OpenShell called the same behavior `passthrough`.
   if (endpoint.tls === "passthrough") endpoint.tls = "skip";
   // Omitting `tls` is v1's automatic TLS detection and termination, which `terminate` named.
@@ -234,17 +377,39 @@ function exportSandbox(
   };
 }
 
+function buildMcpApiIntegration(server: VerifiedRemoteMcpServer): V1Alpha1ApiIntegration {
+  const cred = server.credential!;
+  const customBearerHeader =
+    cred.authStyle === "bearer" && cred.headerName.toLowerCase() !== "authorization";
+  return {
+    kind: "api",
+    endpoints: [server.url],
+    credential: { env: cred.env },
+    sandboxEnv: cred.sandboxEnv,
+    ...(cred.authStyle === "header"
+      ? { authStyle: "header" as const, headerName: cred.headerName }
+      : {}),
+    ...(customBearerHeader ? { authStyle: "bearer" as const, headerName: cred.headerName } : {}),
+  };
+}
+
 function exportIntegrations(
   source: VerifiedExportSource,
 ): V1Alpha1Export["spec"]["integrations"] | undefined {
-  if (source.webSearch === undefined) return undefined;
-  return {
-    [`${source.webSearch.provider}-search`]: {
+  const integrations: Record<string, V1Alpha1ExportIntegration> = {};
+  if (source.webSearch !== undefined) {
+    integrations[`${source.webSearch.provider}-search`] = {
       kind: "webSearch",
       provider: source.webSearch.provider,
       credential: source.webSearch.credential,
-    },
-  } as V1Alpha1Export["spec"]["integrations"];
+    };
+  }
+  for (const server of source.agentTooling?.mcp.servers ?? []) {
+    if (server.kind === "remote" && server.credential) {
+      integrations[server.credential.integrationName] = buildMcpApiIntegration(server);
+    }
+  }
+  return Object.keys(integrations).length > 0 ? integrations : undefined;
 }
 
 export interface ExportConfigBuildIdentity {

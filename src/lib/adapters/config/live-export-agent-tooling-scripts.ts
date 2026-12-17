@@ -1,0 +1,835 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import type {
+  ObservedExportAgentTooling,
+  ObservedMcpServer,
+  ObservedRemoteMcpServer,
+  ObservedSkillEntry,
+  ObservedStdioMcpServer,
+} from "../../domain/config/export-tooling-evidence";
+
+const HOST_CRED_KEY_RE =
+  /(?:^|[_.-])(?:api[_-]?key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key)s?$/iu;
+const HOST_PUB_KEY_RE = /(?:^|[_.-])public[_-]?keys?$/iu;
+const HOST_SECRET_VAL_RE =
+  /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\.|Bearer\s+[A-Za-z0-9_.+/=-]{8,}|openshell:resolve:env:)/u;
+
+function isSensitiveHostKey(key: string): boolean {
+  return !HOST_PUB_KEY_RE.test(key) && HOST_CRED_KEY_RE.test(key);
+}
+
+function isSensitiveHostValue(value: string): boolean {
+  return HOST_SECRET_VAL_RE.test(value);
+}
+
+export const AGENT_TOOLING_OUTPUT_MAX_BYTES = 262_144;
+
+const OPENCLAW_BASELINE_PLUGINS = new Set([
+  "bonjour",
+  "nemoclaw",
+  "diagnostics-otel",
+  "brave",
+  "tavily",
+  "telegram",
+  "discord",
+  "openclaw-weixin",
+  "slack",
+  "whatsapp",
+  "msteams",
+  "googlechat",
+  "a2a",
+  "reef",
+  "x",
+]);
+
+const OPENCLAW_KNOWN_TOOL_KEYS = new Set([
+  "alsoAllow",
+  "toolSearch",
+  "web",
+  "codeMode",
+  "exec",
+  "allow",
+  "deny",
+]);
+
+const HERMES_PLUGIN_CONTROL_KEYS = new Set([
+  "auto_apply",
+  "auto_update_check_hours",
+  "clone_timeout_seconds",
+  "hook_callback_timeout",
+  "isolation",
+  "load_timeout_seconds",
+]);
+
+export function emptyObservedAgentTooling(): ObservedExportAgentTooling {
+  return {
+    skills: {
+      enabledSkills: [],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+    },
+    mcpServers: [],
+    toolSettings: {
+      blockedTools: [],
+      omittedToolSettings: [],
+      omittedPlugins: [],
+    },
+  };
+}
+
+const NODE_IO_HELPERS = [
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  "let JSON5 = null;",
+  'try { JSON5 = require("/usr/local/lib/node_modules/openclaw/node_modules/json5"); } catch {}',
+  "const MAX_BYTES = 524288;",
+  "const CRED_KEY_RE = /(?:^|[_.-])(?:api[_-]?key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key)s?$/i;",
+  "const SECRET_VAL_RE = /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\\.|Bearer\\s+[A-Za-z0-9_.+/=-]{8,})/;",
+  "function isSecretKey(k) { return !/(?:^|[_.-])public[_-]?keys?$/i.test(k) && CRED_KEY_RE.test(k); }",
+  "function isSecretVal(v) { return typeof v === 'string' && (SECRET_VAL_RE.test(v) || v.includes('openshell:resolve:env:')); }",
+  "function readNoFollow(p) {",
+  "  let fd; try { fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return null; }",
+  "  try { const st = fs.fstatSync(fd); if (!st.isFile() || st.size > MAX_BYTES) return null; const buf = Buffer.alloc(st.size); fs.readSync(fd, buf, 0, st.size, 0); return buf.toString('utf8'); } finally { fs.closeSync(fd); }",
+  "}",
+  "function parseJsonFile(p, allowJson5) {",
+  "  const raw = readNoFollow(p); if (!raw || !raw.trim()) return null;",
+  "  try { return allowJson5 && JSON5 ? JSON5.parse(raw) : JSON.parse(raw); } catch { return JSON.parse(raw); }",
+  "}",
+  "function frontmatterName(md, fallback) {",
+  "  const lines = md.split(/\\r?\\n/); if (lines[0]?.trim() !== '---') return fallback;",
+  "  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---'); if (end < 0) return fallback;",
+  "  for (const line of lines.slice(1, end)) { const m = /^name\\s*:\\s*['\"]?([A-Za-z0-9._-]+)['\"]?\\s*$/.exec(line.trim()); if (m) return m[1]; }",
+  "  return fallback;",
+  "}",
+  "function listSkillFiles(dir) {",
+  "  const out = [];",
+  "  function walk(cur, rel) {",
+  "    let entries; try { entries = fs.readdirSync(cur).sort(); } catch { return; }",
+  "    for (const name of entries) {",
+  "      if (name.startsWith('.') || out.length >= 256) continue;",
+  "      const full = path.posix.join(cur, name); const nextRel = rel ? `${rel}/${name}` : name;",
+  "      let st; try { st = fs.lstatSync(full); } catch { continue; }",
+  "      if (st.isSymbolicLink()) continue;",
+  "      if (st.isDirectory()) walk(full, nextRel);",
+  "      else if (st.isFile()) out.push(nextRel);",
+  "    }",
+  "  }",
+  "  walk(dir, ''); return out;",
+  "}",
+];
+
+const NODE_MCP_HELPERS = [
+  "function sanitizeUrl(raw) {",
+  "  try { const u = new URL(raw); const embedded = Boolean(u.username || u.password || [...u.searchParams.keys()].some(isSecretKey)); const clean = `${u.protocol}//${u.host}${u.pathname === '/' && !raw.endsWith('/') ? '' : u.pathname}`; return { url: clean, embedded }; } catch { return { url: '<invalid-url>', embedded: false }; }",
+  "}",
+  "function parseHeaderCred(headers) {",
+  "  const safe = {}; let cred = null; let literalCount = 0;",
+  "  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return { safe, cred, literalCount };",
+  "  for (const [k, v] of Object.entries(headers)) {",
+  "    if (typeof v !== 'string') continue;",
+  "    const mOs = /^(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})$/i.exec(v.trim());",
+  "    const mEnv = /^(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}$/i.exec(v.trim());",
+  "    if (mOs && !cred) { cred = { env: mOs[2], origin: 'openshell-placeholder', authStyle: mOs[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    else if (mEnv && !cred) { cred = { env: mEnv[2], origin: 'env-template', authStyle: mEnv[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    else if (isSecretKey(k) || isSecretVal(v)) { literalCount += 1; }",
+  "    else { safe[k] = v; }",
+  "  }",
+  "  return { safe, cred, literalCount };",
+  "}",
+  "function inspectStdio(name, sourceField, sourceKind, enabled, cmd, rawArgs, rawEnv) {",
+  "  const args = Array.isArray(rawArgs) ? rawArgs.filter((a) => typeof a === 'string') : [];",
+  "  const embeddedSecretArg = args.some((a) => isSecretVal(a) || (a.includes('=') && isSecretKey(a.split('=')[0].replace(/^-+/, ''))));",
+  "  const safeArgs = embeddedSecretArg ? [] : args;",
+  "  const safeEnv = {}; let secretEnvCount = 0;",
+  "  if (rawEnv && typeof rawEnv === 'object' && !Array.isArray(rawEnv)) {",
+  "    for (const [k, v] of Object.entries(rawEnv)) {",
+  "      if (typeof v !== 'string') continue;",
+  "      if (isSecretKey(k) || isSecretVal(v)) secretEnvCount += 1;",
+  "      else safeEnv[k] = v;",
+  "    }",
+  "  }",
+  "  const candidates = [cmd, ...safeArgs].filter((s) => typeof s === 'string' && s.startsWith('/'));",
+  "  const requiredFiles = [...new Set(candidates)].sort();",
+  "  const missingFiles = requiredFiles.filter((f) => { try { return !fs.existsSync(f); } catch { return true; } });",
+  "  return { kind: 'stdio', name, sourceField, sourceKind, enabled, command: cmd, args: safeArgs, embeddedSecretArg, safeEnv, secretEnvCount, requiredFiles, missingFiles };",
+  "}",
+  "function inspectServer(name, val, sourceField, sourceKind) {",
+  "  if (!val || typeof val !== 'object' || Array.isArray(val)) return null;",
+  "  const enabled = val.enabled !== false;",
+  "  const rawUrl = typeof val.url === 'string' ? val.url : (typeof val.baseUrl === 'string' ? val.baseUrl : null);",
+  "  const cmd = typeof val.command === 'string' ? val.command : null;",
+  "  const transport = typeof val.transport === 'string' ? val.transport : (typeof val.type === 'string' ? val.type : '');",
+  "  if (cmd || transport === 'stdio' || transport === 'command' || transport === 'process') {",
+  "    return inspectStdio(name, sourceField, sourceKind, enabled, cmd || rawUrl || '', val.args, val.env);",
+  "  }",
+  "  if (!rawUrl) return null;",
+  "  const { url, embedded } = sanitizeUrl(rawUrl);",
+  "  const { safe, cred, literalCount } = parseHeaderCred(val.headers);",
+  "  return { kind: 'remote', name, sourceField, sourceKind, enabled, transport, url, embeddedCredentials: embedded, ...(cred ? { credentialEnv: cred.env, credentialOrigin: cred.origin, authStyle: cred.authStyle, headerName: cred.headerName } : {}), safeCustomHeaders: safe, literalSecretHeaderCount: literalCount, oauthConfigured: Boolean(val.auth === 'oauth' || val.oauth || val.authentication) };",
+  "}",
+];
+
+const NODE_OPENCLAW_COLLECTOR = [
+  "const cfgDir = path.posix.join(ROOT, '.openclaw');",
+  "const cfg = parseJsonFile(path.posix.join(cfgDir, 'openclaw.json'), true) || {};",
+  "const disabledSkillNames = new Set(); const disabledSkills = [];",
+  "if (cfg.skills && cfg.skills.entries && typeof cfg.skills.entries === 'object') {",
+  "  for (const [k, v] of Object.entries(cfg.skills.entries)) { if (v && typeof v === 'object' && v.enabled === false) { disabledSkillNames.add(k); disabledSkills.push({ field: `skills.entries.${k}`, name: k }); } }",
+  "}",
+  "let bundled; let unsupportedBundledReason;",
+  "if (cfg.skills && Object.hasOwn(cfg.skills, 'allowBundled')) {",
+  "  const ab = cfg.skills.allowBundled;",
+  "  if (ab === false) bundled = { enabled: false };",
+  "  else if (Array.isArray(ab) && ab.every((s) => typeof s === 'string')) bundled = { include: [...ab].sort() };",
+  "  else if (ab !== true) unsupportedBundledReason = 'skills.allowBundled has an unsupported form';",
+  "}",
+  "const defaultRoots = [path.posix.join(cfgDir, 'workspace/skills'), path.posix.join(cfgDir, 'workspace/.agents/skills'), path.posix.join(cfgDir, 'skills')];",
+  "const extraDirs = Array.isArray(cfg.skills?.load?.extraDirs) ? cfg.skills.load.extraDirs.filter((d) => typeof d === 'string') : [];",
+  "const configuredFolders = []; const unresolvedDirectories = [];",
+  "for (const d of extraDirs) {",
+  "  if (!d.startsWith('/') || d.includes('${') || d.startsWith('~')) { unresolvedDirectories.push({ field: 'skills.load.extraDirs', path: d, reason: 'Fabric requires an absolute sandbox path without ~ or variable expansion' }); continue; }",
+  "  let st; try { st = fs.lstatSync(d); } catch { st = null; }",
+  "  if (!st || !st.isDirectory() || st.isSymbolicLink()) { unresolvedDirectories.push({ field: 'skills.load.extraDirs', path: d, reason: 'directory is missing or a symbolic link in the source sandbox' }); continue; }",
+  "  configuredFolders.push(d);",
+  "}",
+  "const enabledSkills = []; const seenPaths = new Set();",
+  "for (const root of [...defaultRoots, ...configuredFolders]) {",
+  "  let entries; try { entries = fs.readdirSync(root).sort(); } catch { continue; }",
+  "  for (const entryName of entries) {",
+  "    if (entryName.startsWith('.')) continue;",
+  "    const skillDir = path.posix.join(root, entryName);",
+  "    if (seenPaths.has(skillDir)) continue;",
+  "    let st; try { st = fs.lstatSync(skillDir); } catch { continue; }",
+  "    if (!st.isDirectory() || st.isSymbolicLink()) continue;",
+  "    const md = readNoFollow(path.posix.join(skillDir, 'SKILL.md')); if (md === null) continue;",
+  "    const skillName = frontmatterName(md, entryName);",
+  "    if (disabledSkillNames.has(skillName)) continue;",
+  "    seenPaths.add(skillDir);",
+  "    enabledSkills.push({ name: skillName, path: skillDir, files: listSkillFiles(skillDir) });",
+  "  }",
+  "}",
+  "const mcpServers = []; const nativeNames = new Set(); let legacyMcpConflict;",
+  "if (cfg.mcp?.servers && typeof cfg.mcp.servers === 'object' && !Array.isArray(cfg.mcp.servers)) {",
+  "  for (const [k, v] of Object.entries(cfg.mcp.servers).sort(([a], [b]) => a.localeCompare(b))) {",
+  "    const s = inspectServer(k, v, `mcp.servers.${k}`, 'native'); if (s) { mcpServers.push(s); nativeNames.add(k); }",
+  "  }",
+  "}",
+  "for (const [lp, prefix] of [[path.posix.join(cfgDir, 'workspace/config/mcporter.json'), 'mcporter.mcpServers'], [path.posix.join(cfgDir, '.mcp.json'), '.mcp.mcpServers']]) {",
+  "  const lcfg = parseJsonFile(lp, false);",
+  "  if (lcfg?.mcpServers && typeof lcfg.mcpServers === 'object' && !Array.isArray(lcfg.mcpServers)) {",
+  "    for (const [k, v] of Object.entries(lcfg.mcpServers).sort(([a], [b]) => a.localeCompare(b))) {",
+  "      if (nativeNames.has(k)) { legacyMcpConflict = k; continue; }",
+  "      const s = inspectServer(k, v, `${prefix}.${k}`, 'legacy'); if (s) mcpServers.push(s);",
+  "    }",
+  "  }",
+  "}",
+  "const toolsObj = cfg.tools && typeof cfg.tools === 'object' && !Array.isArray(cfg.tools) ? cfg.tools : {};",
+  "const enabledTools = Array.isArray(toolsObj.allow) && toolsObj.allow.every((t) => typeof t === 'string') ? [...toolsObj.allow] : undefined;",
+  "const blockedTools = Array.isArray(toolsObj.deny) && toolsObj.deny.every((t) => typeof t === 'string') ? [...toolsObj.deny] : [];",
+  "const openclawCodeMode = typeof toolsObj.codeMode === 'boolean' ? toolsObj.codeMode : undefined;",
+  "const openclawNotifyOnExit = typeof toolsObj.exec?.notifyOnExit === 'boolean' ? toolsObj.exec.notifyOnExit : undefined;",
+  "const extraToolKeys = Object.keys(toolsObj).sort();",
+  "const pluginsObj = cfg.plugins && typeof cfg.plugins === 'object' && !Array.isArray(cfg.plugins) ? cfg.plugins : {};",
+  "const memoryCoreDreaming = typeof pluginsObj.entries?.['memory-core']?.config?.dreaming?.enabled === 'boolean' ? pluginsObj.entries['memory-core'].config.dreaming.enabled : undefined;",
+  "const pluginEntries = [];",
+  "if (pluginsObj.entries && typeof pluginsObj.entries === 'object') {",
+  "  for (const [id, pv] of Object.entries(pluginsObj.entries).sort(([a], [b]) => a.localeCompare(b))) {",
+  "    if (id === 'memory-core' && pv && typeof pv === 'object' && pv.enabled === undefined) continue;",
+  "    pluginEntries.push({ id, enabled: Boolean(pv && typeof pv === 'object' && pv.enabled !== false) });",
+  "  }",
+  "}",
+  "const pluginLoadPaths = Array.isArray(pluginsObj.load?.paths) ? pluginsObj.load.paths.filter((p) => typeof p === 'string') : [];",
+  "const pluginInstalls = pluginsObj.installs && typeof pluginsObj.installs === 'object' ? Object.keys(pluginsObj.installs).sort() : [];",
+  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, mcpServers, ...(legacyMcpConflict ? { legacyMcpConflict } : {}), rawTools: { enabledTools, blockedTools, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls } }));",
+];
+
+function buildOpenClawInspectNodeScript(sandboxRoot = "/sandbox"): string {
+  return [
+    `const ROOT = ${JSON.stringify(sandboxRoot)};`,
+    ...NODE_IO_HELPERS,
+    ...NODE_MCP_HELPERS,
+    ...NODE_OPENCLAW_COLLECTOR,
+  ].join("\n");
+}
+
+const PYTHON_IO_HELPERS = [
+  "MAX_BYTES = 524288",
+  "CRED_KEY_RE = re.compile(r'(?:^|[_.-])(?:api[_-]?key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key)s?$', re.I)",
+  "PUB_KEY_RE = re.compile(r'(?:^|[_.-])public[_-]?keys?$', re.I)",
+  "SECRET_VAL_RE = re.compile(r'(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\\.|Bearer\\s+[A-Za-z0-9_.+/=-]{8,})')",
+  "OS_ENV_RE = re.compile(r'^(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})$', re.I)",
+  "TPL_ENV_RE = re.compile(r'^(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}$', re.I)",
+  "def is_secret_key(k): return isinstance(k, str) and not PUB_KEY_RE.search(k) and bool(CRED_KEY_RE.search(k))",
+  "def is_secret_val(v): return isinstance(v, str) and (bool(SECRET_VAL_RE.search(v)) or 'openshell:resolve:env:' in v)",
+  "def read_no_follow(p):",
+  "    try: fd = os.open(str(p), os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOFOLLOW)",
+  "    except OSError: return None",
+  "    try:",
+  "        st = os.fstat(fd)",
+  "        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES: return None",
+  "        return os.read(fd, st.st_size).decode('utf-8', errors='replace')",
+  "    finally: os.close(fd)",
+  "def frontmatter_name(md, fallback):",
+  "    lines = md.splitlines()",
+  "    if not lines or lines[0].strip() != '---': return fallback",
+  "    end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), -1)",
+  "    if end < 0: return fallback",
+  "    for line in lines[1:end]:",
+  "        m = re.match(r'^name\\s*:\\s*[\\x27\"]?([A-Za-z0-9._-]+)[\\x27\"]?\\s*$', line.strip())",
+  "        if m: return m.group(1)",
+  "    return fallback",
+  "def list_skill_files(d):",
+  "    out = []",
+  "    def walk(cur, rel):",
+  "        try: names = sorted(os.listdir(cur))",
+  "        except OSError: return",
+  "        for n in names:",
+  "            if n.startswith('.') or len(out) >= 256: continue",
+  "            full = cur / n; nr = f'{rel}/{n}' if rel else n",
+  "            try: st = os.lstat(full)",
+  "            except OSError: continue",
+  "            if stat.S_ISLNK(st.st_mode): continue",
+  "            if stat.S_ISDIR(st.st_mode): walk(full, nr)",
+  "            elif stat.S_ISREG(st.st_mode): out.append(nr)",
+  "    walk(d, ''); return out",
+];
+
+const PYTHON_MCP_HELPERS = [
+  "def sanitize_url(raw):",
+  "    try:",
+  "        u = urllib.parse.urlsplit(raw)",
+  "        if not u.scheme or not u.hostname: return ('<invalid-url>', False)",
+  "        q_keys = [k for k, _ in urllib.parse.parse_qsl(u.query, keep_blank_values=True)]",
+  "        embedded = bool(u.username or u.password or any(is_secret_key(k) for k in q_keys))",
+  "        host = f'{u.hostname}:{u.port}' if u.port else u.hostname",
+  "        p = '' if (u.path == '/' and not raw.endswith('/')) else u.path",
+  "        return (f'{u.scheme}://{host}{p}', embedded)",
+  "    except Exception: return ('<invalid-url>', False)",
+  "def parse_headers(headers):",
+  "    safe = {}; cred = None; lit = 0",
+  "    if not isinstance(headers, dict): return (safe, cred, lit)",
+  "    for k, v in headers.items():",
+  "        if not isinstance(k, str) or not isinstance(v, str): continue",
+  "        mos = OS_ENV_RE.match(v.strip()); mtpl = TPL_ENV_RE.match(v.strip())",
+  "        if mos and cred is None: cred = {'env': mos.group(2), 'origin': 'openshell-placeholder', 'authStyle': 'bearer' if mos.group(1) else 'header', 'headerName': k}",
+  "        elif mtpl and cred is None: cred = {'env': mtpl.group(2), 'origin': 'env-template', 'authStyle': 'bearer' if mtpl.group(1) else 'header', 'headerName': k}",
+  "        elif is_secret_key(k) or is_secret_val(v): lit += 1",
+  "        else: safe[k] = v",
+  "    return (safe, cred, lit)",
+  "def inspect_stdio(name, sf, sk, enabled, cmd, raw_args, raw_env):",
+  "    args = [a for a in raw_args if isinstance(a, str)] if isinstance(raw_args, list) else []",
+  "    emb = any(is_secret_val(a) or ('=' in a and is_secret_key(a.split('=', 1)[0].lstrip('-'))) for a in args)",
+  "    safe_args = [] if emb else args",
+  "    safe_env = {}; sec_cnt = 0",
+  "    if isinstance(raw_env, dict):",
+  "        for k, v in raw_env.items():",
+  "            if not isinstance(k, str) or not isinstance(v, str): continue",
+  "            if is_secret_key(k) or is_secret_val(v): sec_cnt += 1",
+  "            else: safe_env[k] = v",
+  "    req = sorted({s for s in [cmd, *safe_args] if isinstance(s, str) and s.startswith('/')})",
+  "    miss = [f for f in req if not os.path.exists(f)]",
+  "    return {'kind': 'stdio', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'command': cmd, 'args': safe_args, 'embeddedSecretArg': emb, 'safeEnv': safe_env, 'secretEnvCount': sec_cnt, 'requiredFiles': req, 'missingFiles': miss}",
+  "def inspect_server(name, val, sf, sk):",
+  "    if not isinstance(val, dict): return None",
+  "    enabled = val.get('enabled') is not False",
+  "    raw_url = val.get('url') if isinstance(val.get('url'), str) else None",
+  "    cmd = val.get('command') if isinstance(val.get('command'), str) else None",
+  "    tr = val.get('transport') if isinstance(val.get('transport'), str) else (val.get('type') if isinstance(val.get('type'), str) else '')",
+  "    if cmd is not None or tr in ('stdio', 'command', 'process'):",
+  "        return inspect_stdio(name, sf, sk, enabled, cmd or raw_url or '', val.get('args'), val.get('env'))",
+  "    if not raw_url: return None",
+  "    url, emb = sanitize_url(raw_url); safe, cred, lit = parse_headers(val.get('headers'))",
+  "    out = {'kind': 'remote', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'transport': tr, 'url': url, 'embeddedCredentials': emb, 'safeCustomHeaders': safe, 'literalSecretHeaderCount': lit, 'oauthConfigured': bool(val.get('auth') == 'oauth' or val.get('oauth') or val.get('authentication'))}",
+  "    if cred: out.update({'credentialEnv': cred['env'], 'credentialOrigin': cred['origin'], 'authStyle': cred['authStyle'], 'headerName': cred['headerName']})",
+  "    return out",
+];
+
+function buildPythonHelpers(sandboxRoot: string): string[] {
+  return [
+    "import json, os, pathlib, re, stat, sys, urllib.parse",
+    `ROOT = pathlib.Path(${JSON.stringify(sandboxRoot)})`,
+    ...PYTHON_IO_HELPERS,
+    ...PYTHON_MCP_HELPERS,
+  ];
+}
+
+const PYTHON_HERMES_SKILLS_SECTION = [
+  "import yaml",
+  "hdir = ROOT / '.hermes'",
+  "raw_cfg = read_no_follow(hdir / 'config.yaml')",
+  "cfg = yaml.safe_load(raw_cfg) if raw_cfg else {}",
+  "if not isinstance(cfg, dict): cfg = {}",
+  "bman_raw = read_no_follow(hdir / 'skills' / '.bundled_manifest')",
+  "bundled_paths = set()",
+  "if bman_raw:",
+  "    try:",
+  "        bm = json.loads(bman_raw)",
+  "        if isinstance(bm, dict): bundled_paths = {k.split('/')[0] for k in bm.keys() if isinstance(k, str)}",
+  "    except Exception: pass",
+  "skills_cfg = cfg.get('skills') if isinstance(cfg.get('skills'), dict) else {}",
+  "disabled_list = [s for s in (skills_cfg.get('disabled') or []) if isinstance(s, str)] if isinstance(skills_cfg.get('disabled'), list) else []",
+  "disabled_set = set(disabled_list)",
+  "disabled_skills = [{'field': 'skills.disabled', 'name': s} for s in sorted(disabled_set) if s not in bundled_paths]",
+  "bundled = None; unsupported_bundled = None",
+  "bundled_excluded = sorted([s for s in disabled_set if s in bundled_paths])",
+  "if 'hermes-agent' in disabled_set: unsupported_bundled = 'Hermes requires bundled skill hermes-agent and rejects excluding it'",
+  "elif bundled_excluded: bundled = {'exclude': bundled_excluded}",
+  "ext_dirs = [d for d in (skills_cfg.get('external_dirs') or []) if isinstance(d, str)] if isinstance(skills_cfg.get('external_dirs'), list) else []",
+  "configured_folders = []; unresolved = []",
+  "for d in ext_dirs:",
+  "    if not d.startswith('/') or '${' in d or d.startswith('~'): unresolved.append({'field': 'skills.external_dirs', 'path': d, 'reason': 'Fabric requires an absolute sandbox path without ~ or variable expansion'}); continue",
+  "    try: st = os.lstat(d)",
+  "    except OSError: st = None",
+  "    if not st or not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode): unresolved.append({'field': 'skills.external_dirs', 'path': d, 'reason': 'directory is missing or a symbolic link in the source sandbox'}); continue",
+  "    configured_folders.append(d)",
+  "enabled_skills = []; seen = set()",
+  "for r_idx, root in enumerate([hdir / 'skills', *[pathlib.Path(d) for d in configured_folders]]):",
+  "    try: names = sorted(os.listdir(root))",
+  "    except OSError: continue",
+  "    for n in names:",
+  "        if n.startswith('.'): continue",
+  "        if r_idx == 0 and n in bundled_paths: continue",
+  "        sd = root / n; sds = str(sd)",
+  "        if sds in seen: continue",
+  "        try: st = os.lstat(sd)",
+  "        except OSError: continue",
+  "        if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode): continue",
+  "        md = read_no_follow(sd / 'SKILL.md')",
+  "        if md is None: continue",
+  "        sname = frontmatter_name(md, n)",
+  "        if sname in disabled_set: continue",
+  "        seen.add(sds); enabled_skills.append({'name': sname, 'path': sds, 'files': list_skill_files(sd)})",
+];
+
+const PYTHON_HERMES_MCP_AND_PLUGINS_SECTION = [
+  "mcp_servers = []",
+  "raw_mcp = cfg.get('mcp_servers') if isinstance(cfg.get('mcp_servers'), dict) else {}",
+  "for k in sorted(raw_mcp.keys()):",
+  "    if isinstance(k, str):",
+  "        s = inspect_server(k, raw_mcp[k], f'mcp_servers.{k}', 'native')",
+  "        if s: mcp_servers.append(s)",
+  "agent_cfg = cfg.get('agent') if isinstance(cfg.get('agent'), dict) else {}",
+  "blocked = [t for t in (agent_cfg.get('disabled_toolsets') or []) if isinstance(t, str)] if isinstance(agent_cfg.get('disabled_toolsets'), list) else []",
+  "tools_cfg = cfg.get('tools') if isinstance(cfg.get('tools'), dict) else {}",
+  "extra_tool_keys = sorted([k for k in tools_cfg.keys() if k != 'tool_search' and isinstance(k, str)])",
+  "plugins_cfg = cfg.get('plugins') if isinstance(cfg.get('plugins'), dict) else {}",
+  "enabled_plugins = [p for p in (plugins_cfg.get('enabled') or []) if isinstance(p, str) and p != 'nemoclaw'] if isinstance(plugins_cfg.get('enabled'), list) else []",
+  "plugin_entries = sorted([k for k in (plugins_cfg.get('entries') or {}).keys() if isinstance(k, str)]) if isinstance(plugins_cfg.get('entries'), dict) else []",
+  "plugin_dirs = []",
+  "for sub in ('plugins', 'installs'):",
+  "    pdir = hdir / sub",
+  "    try:",
+  "        for n in sorted(os.listdir(pdir)):",
+  "            if not n.startswith('.') and n != 'nemoclaw': plugin_dirs.append({'id': n, 'path': str(pdir / n), 'field': f'.hermes/{sub}'})",
+  "    except OSError: pass",
+  "controls = {}",
+  "for ck in ('auto_apply', 'auto_update_check_hours', 'clone_timeout_seconds', 'hook_callback_timeout', 'isolation', 'load_timeout_seconds'):",
+  "    if ck in plugins_cfg and isinstance(plugins_cfg[ck], (bool, int, float, str)): controls[ck] = plugins_cfg[ck]",
+  "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': configured_folders, 'unresolvedDirectories': unresolved, 'disabledSkills': disabled_skills}, 'mcpServers': mcp_servers, 'rawTools': {'blockedTools': blocked, 'extraToolKeys': extra_tool_keys}, 'rawPlugins': {'enabledPlugins': enabled_plugins, 'pluginEntries': plugin_entries, 'pluginDirs': plugin_dirs, 'controls': controls}}",
+  "if bundled: out['skills']['bundled'] = bundled",
+  "if unsupported_bundled: out['skills']['unsupportedBundledReason'] = unsupported_bundled",
+  "sys.stdout.write(json.dumps(out))",
+];
+
+function buildHermesInspectPythonScript(sandboxRoot = "/sandbox"): string {
+  return [
+    ...buildPythonHelpers(sandboxRoot),
+    ...PYTHON_HERMES_SKILLS_SECTION,
+    ...PYTHON_HERMES_MCP_AND_PLUGINS_SECTION,
+  ].join("\n");
+}
+
+function buildDeepAgentsInspectPythonScript(sandboxRoot = "/sandbox"): string {
+  return [
+    ...buildPythonHelpers(sandboxRoot),
+    "ddir = ROOT / '.deepagents'",
+    "enabled_skills = []",
+    "sroot = ddir / 'agent' / 'skills'",
+    "try: names = sorted(os.listdir(sroot))",
+    "except OSError: names = []",
+    "for n in names:",
+    "    if n.startswith('.'): continue",
+    "    sd = sroot / n",
+    "    try: st = os.lstat(sd)",
+    "    except OSError: continue",
+    "    if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode): continue",
+    "    md = read_no_follow(sd / 'SKILL.md')",
+    "    if md is None: continue",
+    "    enabled_skills.append({'name': frontmatter_name(md, n), 'path': str(sd), 'files': list_skill_files(sd)})",
+    "mcp_servers = []; native_names = set(); conflict = None",
+    "for sk, fn, pfx in [('native', '.mcp.json', 'mcpServers'), ('legacy', '.nemoclaw-mcp.json', 'legacy.mcpServers')]:",
+    "    raw = read_no_follow(ddir / fn)",
+    "    if not raw: continue",
+    "    try: data = json.loads(raw)",
+    "    except Exception: continue",
+    "    srvs = data.get('mcpServers') if isinstance(data, dict) else None",
+    "    if not isinstance(srvs, dict): continue",
+    "    for k in sorted(srvs.keys()):",
+    "        if not isinstance(k, str): continue",
+    "        if sk == 'legacy' and k in native_names: conflict = k; continue",
+    "        s = inspect_server(k, srvs[k], f'{pfx}.{k}', sk)",
+    "        if s:",
+    "            mcp_servers.append(s)",
+    "            if sk == 'native': native_names.add(k)",
+    "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': [], 'unresolvedDirectories': [], 'disabledSkills': []}, 'mcpServers': mcp_servers, 'rawTools': {'blockedTools': [], 'extraToolKeys': []}, 'rawPlugins': {}}",
+    "if conflict: out['legacyMcpConflict'] = conflict",
+    "sys.stdout.write(json.dumps(out))",
+  ].join("\n");
+}
+
+export function buildAgentToolingInspectCommand(
+  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  sandboxRoot = "/sandbox",
+): readonly string[] {
+  switch (agent) {
+    case "openclaw":
+      return ["node", "-e", buildOpenClawInspectNodeScript(sandboxRoot)];
+    case "hermes":
+      return [
+        "/bin/sh",
+        "-c",
+        `if [ -x /opt/hermes/.venv/bin/python ]; then exec /opt/hermes/.venv/bin/python -I -c "$1"; fi; exec python3 -I -c "$1"`,
+        "sh",
+        buildHermesInspectPythonScript(sandboxRoot),
+      ];
+    case "langchain-deepagents-code":
+      return [
+        "/bin/sh",
+        "-c",
+        `if [ -x /opt/venv/bin/python3 ]; then exec /opt/venv/bin/python3 -I -c "$1"; fi; exec python3 -I -c "$1"`,
+        "sh",
+        buildDeepAgentsInspectPythonScript(sandboxRoot),
+      ];
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function sanitizeSafeRecord(raw: unknown): Readonly<Record<string, string>> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") continue;
+    if (isSensitiveHostKey(key) || isSensitiveHostValue(value)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+function parseObservedSkill(raw: unknown): ObservedSkillEntry | null {
+  if (!isRecord(raw) || typeof raw.name !== "string" || typeof raw.path !== "string") return null;
+  return { name: raw.name, path: raw.path, files: stringList(raw.files) };
+}
+
+function parseCredentialOrigin(
+  value: unknown,
+): "openshell-placeholder" | "env-template" | undefined {
+  return value === "openshell-placeholder" || value === "env-template" ? value : undefined;
+}
+
+function parseRemoteCredentialFields(
+  raw: Record<string, unknown>,
+): Partial<
+  Pick<ObservedRemoteMcpServer, "credentialEnv" | "credentialOrigin" | "authStyle" | "headerName">
+> {
+  if (typeof raw.credentialEnv !== "string") return {};
+  const origin = parseCredentialOrigin(raw.credentialOrigin);
+  return {
+    credentialEnv: raw.credentialEnv,
+    ...(origin ? { credentialOrigin: origin } : {}),
+    authStyle: raw.authStyle === "header" ? "header" : "bearer",
+    ...(typeof raw.headerName === "string" ? { headerName: raw.headerName } : {}),
+  };
+}
+
+function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServer | null {
+  if (
+    typeof raw.name !== "string" ||
+    typeof raw.sourceField !== "string" ||
+    typeof raw.url !== "string"
+  ) {
+    return null;
+  }
+  const literalCount =
+    typeof raw.literalSecretHeaderCount === "number" ? raw.literalSecretHeaderCount : 0;
+  return {
+    kind: "remote",
+    name: raw.name,
+    sourceField: raw.sourceField,
+    sourceKind: raw.sourceKind === "legacy" ? "legacy" : "native",
+    enabled: raw.enabled !== false,
+    transport: typeof raw.transport === "string" ? raw.transport : "",
+    url: raw.url,
+    ...(raw.embeddedCredentials === true ? { embeddedCredentials: true } : {}),
+    ...parseRemoteCredentialFields(raw),
+    safeCustomHeaders: sanitizeSafeRecord(raw.safeCustomHeaders),
+    literalSecretHeaderCount: literalCount,
+    oauthConfigured: raw.oauthConfigured === true,
+  };
+}
+
+function parseStdioServer(raw: Record<string, unknown>): ObservedStdioMcpServer | null {
+  if (
+    typeof raw.name !== "string" ||
+    typeof raw.sourceField !== "string" ||
+    typeof raw.command !== "string"
+  ) {
+    return null;
+  }
+  return {
+    kind: "stdio",
+    name: raw.name,
+    sourceField: raw.sourceField,
+    sourceKind: raw.sourceKind === "legacy" ? "legacy" : "native",
+    enabled: raw.enabled !== false,
+    command: raw.command,
+    args: stringList(raw.args),
+    ...(raw.embeddedSecretArg === true ? { embeddedSecretArg: true } : {}),
+    safeEnv: sanitizeSafeRecord(raw.safeEnv),
+    secretEnvCount: typeof raw.secretEnvCount === "number" ? raw.secretEnvCount : 0,
+    requiredFiles: stringList(raw.requiredFiles),
+    missingFiles: stringList(raw.missingFiles),
+  };
+}
+
+function parseMcpServer(raw: unknown): ObservedMcpServer | null {
+  if (!isRecord(raw)) return null;
+  if (raw.kind === "remote") return parseRemoteServer(raw);
+  if (raw.kind === "stdio") return parseStdioServer(raw);
+  return null;
+}
+
+type OmittedPluginItem = { id: string; sourceField: string; path?: string; reason: string };
+
+function collectOpenClawEnabledEntries(
+  rawEntries: unknown,
+  seen: Set<string>,
+): OmittedPluginItem[] {
+  if (!Array.isArray(rawEntries)) return [];
+  const omitted: OmittedPluginItem[] = [];
+  for (const item of rawEntries) {
+    if (!isRecord(item) || typeof item.id !== "string" || item.enabled !== true) continue;
+    if (OPENCLAW_BASELINE_PLUGINS.has(item.id)) continue;
+    seen.add(item.id);
+    omitted.push({
+      id: item.id,
+      sourceField: `plugins.entries.${item.id}`,
+      reason:
+        "external or user-enabled OpenClaw plugins require a prepared volume or bundled entry under harness.settings.plugins.",
+    });
+  }
+  return omitted;
+}
+
+function collectOpenClawOmittedPlugins(rawPlugins: Record<string, unknown>): OmittedPluginItem[] {
+  const seen = new Set<string>();
+  const omitted = collectOpenClawEnabledEntries(rawPlugins.pluginEntries, seen);
+  for (const id of stringList(rawPlugins.pluginInstalls)) {
+    if (OPENCLAW_BASELINE_PLUGINS.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    omitted.push({
+      id,
+      sourceField: `plugins.installs.${id}`,
+      reason:
+        "installed OpenClaw plugin packages are not copied by export; prepare a plugin volume and configure harness.settings.plugins.external.",
+    });
+  }
+  for (const loadPath of stringList(rawPlugins.pluginLoadPaths)) {
+    omitted.push({
+      id: loadPath,
+      sourceField: "plugins.load.paths",
+      path: loadPath,
+      reason:
+        "plugin load paths require a mounted volume and matching harness.settings.plugins.external entries.",
+    });
+  }
+  return omitted;
+}
+
+function collectHermesPluginDirs(rawDirs: unknown, seen: Set<string>): OmittedPluginItem[] {
+  if (!Array.isArray(rawDirs)) return [];
+  const omitted: OmittedPluginItem[] = [];
+  for (const item of rawDirs) {
+    if (!isRecord(item) || typeof item.id !== "string" || typeof item.field !== "string") continue;
+    seen.add(item.id);
+    omitted.push({
+      id: item.id,
+      sourceField: `${item.field}/${item.id}`,
+      ...(typeof item.path === "string" ? { path: item.path } : {}),
+      reason:
+        "Hermes plugin directories require a mounted volume with plugin.yaml and importable dependencies under harness.settings.plugins.external.",
+    });
+  }
+  return omitted;
+}
+
+function collectHermesOmittedPlugins(rawPlugins: Record<string, unknown>): OmittedPluginItem[] {
+  const seen = new Set<string>();
+  const omitted = collectHermesPluginDirs(rawPlugins.pluginDirs, seen);
+  const sources = [
+    [stringList(rawPlugins.enabledPlugins), "plugins.enabled"],
+    [stringList(rawPlugins.pluginEntries), "plugins.entries"],
+  ] as const;
+  for (const [ids, prefix] of sources) {
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      omitted.push({
+        id,
+        sourceField: `${prefix}.${id}`,
+        reason:
+          "verify whether the plugin ships with the v1 Hermes image (harness.settings.plugins.bundled) or provide its folder via harness.settings.plugins.external.",
+      });
+    }
+  }
+  return omitted;
+}
+
+function extractHermesControls(
+  rawPlugins: Record<string, unknown>,
+): ObservedExportAgentTooling["toolSettings"]["hermesPluginControls"] {
+  if (!isRecord(rawPlugins.controls)) return undefined;
+  const controls: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rawPlugins.controls)) {
+    if (!HERMES_PLUGIN_CONTROL_KEYS.has(key)) continue;
+    if (key === "isolation" && value !== "in_process" && value !== "host") continue;
+    controls[key] = value;
+  }
+  return Object.keys(controls).length > 0
+    ? (controls as ObservedExportAgentTooling["toolSettings"]["hermesPluginControls"])
+    : undefined;
+}
+
+function parseUnresolvedDirs(
+  raw: unknown,
+): ReadonlyArray<{ field: string; path: string; reason: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((d) =>
+    isRecord(d) &&
+    typeof d.field === "string" &&
+    typeof d.path === "string" &&
+    typeof d.reason === "string"
+      ? [{ field: d.field, path: d.path, reason: d.reason }]
+      : [],
+  );
+}
+
+function parseDisabledSkillItems(raw: unknown): ReadonlyArray<{ field: string; name: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((d) =>
+    isRecord(d) && typeof d.field === "string" && typeof d.name === "string"
+      ? [{ field: d.field, name: d.name }]
+      : [],
+  );
+}
+
+function parseBundledSelection(
+  raw: unknown,
+): ObservedExportAgentTooling["skills"]["bundled"] | undefined {
+  if (!isRecord(raw)) return undefined;
+  const include = Array.isArray(raw.include) ? stringList(raw.include) : undefined;
+  const exclude = Array.isArray(raw.exclude) ? stringList(raw.exclude) : undefined;
+  const bundled = {
+    ...(typeof raw.enabled === "boolean" ? { enabled: raw.enabled } : {}),
+    ...(include ? { include } : {}),
+    ...(exclude ? { exclude } : {}),
+  };
+  return Object.keys(bundled).length > 0 ? bundled : undefined;
+}
+
+function parseSkillsSection(
+  rawSkills: Record<string, unknown>,
+): ObservedExportAgentTooling["skills"] {
+  const enabledSkills = Array.isArray(rawSkills.enabledSkills)
+    ? rawSkills.enabledSkills.flatMap((s) => {
+        const parsed = parseObservedSkill(s);
+        return parsed ? [parsed] : [];
+      })
+    : [];
+  const bundled = parseBundledSelection(rawSkills.bundled);
+  return {
+    enabledSkills,
+    configuredFolders: stringList(rawSkills.configuredFolders),
+    unresolvedDirectories: parseUnresolvedDirs(rawSkills.unresolvedDirectories),
+    disabledSkills: parseDisabledSkillItems(rawSkills.disabledSkills),
+    ...(bundled ? { bundled } : {}),
+    ...(typeof rawSkills.unsupportedBundledReason === "string"
+      ? { unsupportedBundledReason: rawSkills.unsupportedBundledReason }
+      : {}),
+  };
+}
+
+function parseToolSettingsSection(
+  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  rawTools: Record<string, unknown>,
+  rawPlugins: Record<string, unknown>,
+): ObservedExportAgentTooling["toolSettings"] {
+  const omittedToolSettings = stringList(rawTools.extraToolKeys)
+    .filter((k) => !(agent === "openclaw" && OPENCLAW_KNOWN_TOOL_KEYS.has(k)))
+    .map((k) => ({
+      field: `tools.${k}`,
+      reason: "the selected Fabric adapter schema does not accept this native tool setting.",
+    }));
+  const omittedPlugins =
+    agent === "openclaw"
+      ? collectOpenClawOmittedPlugins(rawPlugins)
+      : collectHermesOmittedPlugins(rawPlugins);
+  const hermesControls = agent === "hermes" ? extractHermesControls(rawPlugins) : undefined;
+  return {
+    ...(Array.isArray(rawTools.enabledTools)
+      ? { enabledTools: stringList(rawTools.enabledTools) }
+      : {}),
+    blockedTools: stringList(rawTools.blockedTools),
+    ...(typeof rawTools.openclawCodeMode === "boolean"
+      ? { openclawCodeMode: rawTools.openclawCodeMode }
+      : {}),
+    ...(typeof rawTools.openclawNotifyOnExit === "boolean"
+      ? { openclawNotifyOnExit: rawTools.openclawNotifyOnExit }
+      : {}),
+    ...(typeof rawPlugins.memoryCoreDreaming === "boolean"
+      ? { memoryCoreDreaming: rawPlugins.memoryCoreDreaming }
+      : {}),
+    ...(hermesControls ? { hermesPluginControls: hermesControls } : {}),
+    omittedToolSettings,
+    omittedPlugins,
+  };
+}
+
+export function parseAgentToolingInspectOutput(
+  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  stdout: string,
+): ObservedExportAgentTooling {
+  if (Buffer.byteLength(stdout, "utf8") > AGENT_TOOLING_OUTPUT_MAX_BYTES) {
+    throw new Error("Agent tooling inspection output exceeded the size limit.");
+  }
+  const parsed: unknown = JSON.parse(stdout);
+  if (!isRecord(parsed) || !isRecord(parsed.skills)) {
+    throw new Error("Agent tooling inspection output is malformed.");
+  }
+  const mcpServers = Array.isArray(parsed.mcpServers)
+    ? parsed.mcpServers.flatMap((s) => {
+        const server = parseMcpServer(s);
+        return server ? [server] : [];
+      })
+    : [];
+  const rawTools = isRecord(parsed.rawTools) ? parsed.rawTools : {};
+  const rawPlugins = isRecord(parsed.rawPlugins) ? parsed.rawPlugins : {};
+  return {
+    skills: parseSkillsSection(parsed.skills),
+    mcpServers,
+    ...(typeof parsed.legacyMcpConflict === "string"
+      ? { legacyMcpConflict: parsed.legacyMcpConflict }
+      : {}),
+    toolSettings: parseToolSettingsSection(agent, rawTools, rawPlugins),
+  };
+}

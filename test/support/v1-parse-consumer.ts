@@ -170,7 +170,15 @@ export function createV1ParseConsumer() {
 export interface V1ParseSummary {
   revision: typeof V1ALPHA1_CHECKED_REVISION;
   sandboxes: Record<string, { harnessKind: string; imageRef: string; integrationRefs: string[] }>;
-  integrations: Record<string, { provider: string; credentialReference: string }>;
+  integrations: Record<
+    string,
+    {
+      provider?: string;
+      kind?: string;
+      endpoints?: string[];
+      credentialReference: string;
+    }
+  >;
 }
 
 /** Reduce a parsed document to the facts a parse-only check asserts. */
@@ -191,7 +199,12 @@ export function summarizeV1Parse(evidence: V1ParseEvidence): V1ParseSummary {
     integrations: Object.fromEntries(
       Object.entries<Record<string, any>>(spec.integrations ?? {}).map(([name, integration]) => [
         name,
-        { provider: integration.provider, credentialReference: integration.credential?.env },
+        {
+          ...(integration.provider !== undefined
+            ? { provider: integration.provider }
+            : { kind: integration.kind, endpoints: integration.endpoints }),
+          credentialReference: integration.credential?.env,
+        },
       ]),
     ),
   };

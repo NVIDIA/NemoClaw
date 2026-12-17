@@ -1,0 +1,901 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterAll, describe, expect, it } from "vitest";
+import YAML from "yaml";
+import { exportSnapshots } from "../../actions/config/export-test-fixture";
+import { asExportedConfig } from "../../../../test/support/config-export-document";
+import {
+  createV1ParseConsumer,
+  summarizeV1Parse,
+} from "../../../../test/support/v1-parse-consumer";
+import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
+import { formatConfigExportFailure } from "../../cli/config-export-diagnostics";
+import type { ObservedExportAgentTooling } from "./export-tooling-evidence";
+import {
+  braveSnapshot,
+  dcodeSnapshot,
+  entry,
+  hermesImageRef,
+  hermesProfileInput,
+  hermesSnapshot,
+  managedWorkload,
+  policy,
+  profileInput,
+  snapshot,
+} from "./export-source-test-fixture";
+
+const consumer = createV1ParseConsumer();
+afterAll(consumer.dispose);
+
+const SECRET_CANARY = "sk-live-secret-canary-value-0123456789abcdef";
+
+function headerLines(raw: string): string {
+  return raw
+    .split("\n")
+    .filter((line) => line.startsWith("#"))
+    .join("\n");
+}
+
+function emptyTooling(
+  overrides: Partial<ObservedExportAgentTooling> = {},
+): ObservedExportAgentTooling {
+  return {
+    skills: {
+      enabledSkills: [],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+    },
+    mcpServers: [],
+    toolSettings: {
+      blockedTools: [],
+      omittedToolSettings: [],
+      omittedPlugins: [],
+    },
+    ...overrides,
+  };
+}
+
+function mcpPolicyWithBridge(server = "bookings", denyTools: readonly string[] = []): string {
+  const parsed = YAML.parse(policy) as Record<string, any>;
+  parsed.network_policies[`mcp_bridge_${server}`] = {
+    name: `mcp_bridge_${server}`,
+    endpoints: [
+      {
+        host: "bookings.example.com",
+        port: 443,
+        path: "/mcp",
+        protocol: "mcp",
+        enforcement: "enforce",
+        allowed_ips: ["93.184.216.34"],
+        credential_binding: { provider: `alpha-mcp-${server}` },
+        mcp: {
+          max_body_bytes: 131_072,
+          strict_tool_names: true,
+          allow_all_known_mcp_methods: false,
+        },
+        rules: [
+          { allow: { method: "initialize" } },
+          { allow: { method: "tools/list" } },
+          { allow: { method: "tools/call" } },
+        ],
+        ...(denyTools.length > 0
+          ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
+          : {}),
+      },
+    ],
+    binaries: [{ path: "/usr/local/bin/openclaw" }, { path: "/usr/local/bin/node" }],
+  };
+  return YAML.stringify(parsed);
+}
+
+describe("Classic skills, MCP, and tool settings export (#15306)", () => {
+  it("exports OpenClaw skills, managed remote MCP, stdio MCP, and adapter tool settings", async () => {
+    const base = snapshot({
+      registry: entry({
+        toolDisclosure: "direct",
+        workload: managedWorkload(
+          profileInput({
+            toolDisclosure: "direct",
+            environment: { NEMOCLAW_TOOL_DISCLOSURE: "direct" },
+          }),
+        ),
+      }),
+    });
+    const observed = {
+      ...base,
+      sandbox: { ...base.sandbox, providerNames: ["alpha-mcp-bookings"] },
+      mcpProviders: [
+        {
+          gatewayName: "nemoclaw",
+          workspace: "default",
+          name: "alpha-mcp-bookings",
+          id: "mcp-provider-1",
+          resourceVersion: "2",
+          type: "nemoclaw-mcp-v1",
+          credentialKeys: ["BOOKINGS_API_KEY"],
+          configKeys: [],
+        },
+      ],
+      policy: { ...base.policy, document: mcpPolicyWithBridge("bookings", ["cancel_booking"]) },
+      agentTooling: emptyTooling({
+        skills: {
+          enabledSkills: [
+            {
+              name: "summarize",
+              path: "/sandbox/.openclaw/workspace/skills/summarize",
+              files: ["SKILL.md", "scripts/summarize.mjs"],
+            },
+          ],
+          configuredFolders: ["/sandbox/team-skills"],
+          unresolvedDirectories: [
+            {
+              field: "skills.load.extraDirs",
+              path: "/sandbox/missing-skills",
+              reason: "directory is missing or a symbolic link in the source sandbox",
+            },
+          ],
+          disabledSkills: [{ field: "skills.entries.draft", name: "draft" }],
+          bundled: { include: ["github"] },
+        },
+        mcpServers: [
+          {
+            kind: "remote",
+            name: "bookings",
+            sourceField: "mcp.servers.bookings",
+            sourceKind: "native",
+            enabled: true,
+            transport: "streamable-http",
+            url: "https://bookings.example.com/mcp",
+            credentialEnv: "BOOKINGS_API_KEY",
+            credentialOrigin: "openshell-placeholder",
+            authStyle: "bearer",
+            headerName: "Authorization",
+            safeCustomHeaders: { "X-Client": "nemoclaw" },
+            literalSecretHeaderCount: 0,
+            oauthConfigured: false,
+          },
+          {
+            kind: "stdio",
+            name: "local-notes",
+            sourceField: "mcp.servers.local-notes",
+            sourceKind: "native",
+            enabled: true,
+            command: "/sandbox/tools/notes-mcp",
+            args: ["--db", "/sandbox/notes.sqlite"],
+            safeEnv: { LOG_LEVEL: "info" },
+            secretEnvCount: 1,
+            requiredFiles: ["/sandbox/notes.sqlite", "/sandbox/tools/notes-mcp"],
+            missingFiles: ["/sandbox/notes.sqlite"],
+          },
+          {
+            kind: "remote",
+            name: "ws-events",
+            sourceField: "mcp.servers.ws-events",
+            sourceKind: "native",
+            enabled: true,
+            transport: "websocket",
+            url: "https://events.example.com/ws",
+            safeCustomHeaders: {},
+            literalSecretHeaderCount: 0,
+            oauthConfigured: false,
+          },
+        ],
+        toolSettings: {
+          enabledTools: ["read", "exec"],
+          blockedTools: ["browser"],
+          openclawCodeMode: false,
+          openclawNotifyOnExit: false,
+          memoryCoreDreaming: false,
+          omittedToolSettings: [
+            {
+              field: "tools.customExperimental",
+              reason:
+                "the selected Fabric adapter schema does not accept this native tool setting.",
+            },
+          ],
+          omittedPlugins: [
+            {
+              id: "acme-helper",
+              sourceField: "plugins.entries.acme-helper",
+              reason:
+                "external or user-enabled OpenClaw plugins require a prepared volume or bundled entry under harness.settings.plugins.",
+            },
+          ],
+        },
+      }),
+    };
+
+    const exported = await exportSnapshots([observed]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    const header = headerLines(raw);
+    const document = asExportedConfig(YAML.parse(raw));
+    const sandbox = document.spec.sandboxes.alpha!;
+
+    expect(document.spec.integrations).toEqual({
+      "mcp-bookings": {
+        kind: "api",
+        endpoints: ["https://bookings.example.com/mcp"],
+        credential: { env: "BOOKINGS_API_KEY" },
+        sandboxEnv: "BOOKINGS_API_KEY",
+      },
+    });
+    expect(sandbox.agent.integrationRefs).toEqual(["mcp-bookings"]);
+    expect(sandbox.harness.settings).toEqual({
+      tools: {
+        toolSearch: false,
+        codeMode: false,
+        exec: { notifyOnExit: false },
+      },
+      plugins: {
+        bundled: {
+          entries: {
+            "memory-core": { config: { dreaming: { enabled: false } } },
+          },
+        },
+      },
+    });
+    expect(sandbox.agent.tools).toEqual({
+      enabled: ["read", "exec"],
+      blocked: ["browser"],
+    });
+    expect(sandbox.agent.skills).toEqual({
+      directories: [
+        { skill: "/sandbox/.openclaw/workspace/skills/summarize" },
+        { folder: "/sandbox/team-skills" },
+      ],
+      duplicates: "reject",
+      bundled: { include: ["github"] },
+    });
+    expect(sandbox.agent.mcp).toEqual({
+      servers: {
+        bookings: {
+          transport: "streamable-http",
+          url: "https://bookings.example.com/mcp",
+          exposure: "harness_native",
+          custom_headers: {
+            "X-Client": "nemoclaw",
+            Authorization: "Bearer ${BOOKINGS_API_KEY}",
+          },
+        },
+        "local-notes": {
+          transport: "stdio",
+          url: "/sandbox/tools/notes-mcp",
+          args: ["--db", "/sandbox/notes.sqlite"],
+          env: { LOG_LEVEL: "info" },
+          exposure: "harness_native",
+        },
+      },
+    });
+    // Static credential_binding was stripped from ExplicitPolicy and reported.
+    const bridgePolicy = (sandbox.network.policy.explicit.network_policies as Record<string, any>)
+      .mcp_bridge_bookings;
+    expect(bridgePolicy.endpoints[0]).not.toHaveProperty("credential_binding");
+    expect(bridgePolicy.endpoints[0].deny_rules).toEqual([
+      { method: "tools/call", tool: "cancel_booking" },
+    ]);
+
+    expect(header).toContain("# review skills.directories ");
+    expect(header).toContain('# omitted skills.load.extraDirs value="/sandbox/missing-skills": ');
+    expect(header).toContain('# omitted skills.entries.draft value="draft": ');
+    expect(header).toContain("# review mcp.servers.bookings ");
+    expect(header).toContain('# review mcp.servers.bookings.denyTools value=["cancel_booking"]: ');
+    expect(header).toContain("# review mcp.servers.local-notes ");
+    expect(header).toContain('"missingFiles":["/sandbox/notes.sqlite"]');
+    expect(header).toContain('# omitted mcp.servers.local-notes.env value={"omittedCount":1}: ');
+    expect(header).toContain("# omitted mcp.servers.ws-events ");
+    expect(header).toContain("# omitted tools.customExperimental: ");
+    expect(header).toContain("# omitted plugins.entries.acme-helper ");
+    expect(header).toContain(
+      '# changed network_policies[].endpoints[].credential_binding before="provider" after=omitted: ',
+    );
+    expect(header).not.toMatch(
+      /API_KEY|TOKEN|SECRET|password|canary|credentialEnv|:\/\/[^/\s"]*@|\?/i,
+    );
+  });
+
+  it("disambiguates MCP sandboxEnv when a credential env is already claimed by web search", async () => {
+    const base = braveSnapshot();
+    const observed = {
+      ...base,
+      agentTooling: emptyTooling({
+        mcpServers: [
+          {
+            kind: "remote",
+            name: "search-mcp",
+            sourceField: "mcp.servers.search-mcp",
+            sourceKind: "native",
+            enabled: true,
+            transport: "sse",
+            url: "https://mcp.search.example.com/sse",
+            credentialEnv: "BRAVE_API_KEY",
+            credentialOrigin: "env-template",
+            authStyle: "header",
+            headerName: "X-Subscription-Key",
+            safeCustomHeaders: {},
+            literalSecretHeaderCount: 0,
+            oauthConfigured: false,
+          },
+        ],
+      }),
+    };
+
+    const exported = await exportSnapshots([observed]);
+    expect(exported.outcome.ok).toBe(true);
+    const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
+    expect(document.spec.integrations).toEqual({
+      "brave-search": {
+        kind: "webSearch",
+        provider: "brave",
+        credential: { env: "BRAVE_API_KEY" },
+      },
+      "mcp-search-mcp": {
+        kind: "api",
+        endpoints: ["https://mcp.search.example.com/sse"],
+        credential: { env: "BRAVE_API_KEY" },
+        sandboxEnv: "MCP_SEARCH_MCP_KEY",
+        authStyle: "header",
+        headerName: "X-Subscription-Key",
+      },
+    });
+    expect(document.spec.sandboxes.alpha!.agent.mcp?.servers["search-mcp"]).toEqual({
+      transport: "sse",
+      url: "https://mcp.search.example.com/sse",
+      exposure: "harness_native",
+      custom_headers: { "X-Subscription-Key": "${MCP_SEARCH_MCP_KEY}" },
+    });
+  });
+
+  it("exports Hermes tool gateways, blocked toolsets, and plugin controls with report entries", async () => {
+    const workload = managedWorkload(
+      {
+        ...hermesProfileInput(),
+        toolDisclosure: "direct",
+        hermesToolGateways: ["nous-web", "nous-code"],
+      },
+      hermesImageRef,
+    );
+    const base = hermesSnapshot({
+      toolDisclosure: "direct",
+      hermesToolGateways: ["nous-code", "nous-web"],
+      workload,
+    });
+    const observed = {
+      ...base,
+      sandbox: { ...base.sandbox, providerNames: ["alpha-hermes-tool-gateway"] },
+      mcpProviders: [
+        {
+          gatewayName: "nemoclaw",
+          workspace: "default",
+          name: "alpha-hermes-tool-gateway",
+          id: "hermes-gw-id",
+          resourceVersion: "1",
+          type: "nemoclaw-hermes-tool-gateway-v1",
+          credentialKeys: ["NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN"],
+          configKeys: [],
+        },
+      ],
+      agentTooling: emptyTooling({
+        skills: {
+          enabledSkills: [],
+          configuredFolders: [],
+          unresolvedDirectories: [],
+          disabledSkills: [],
+          bundled: { exclude: ["apple-notes"] },
+        },
+        mcpServers: [
+          {
+            kind: "remote",
+            name: "docs",
+            sourceField: "mcp_servers.docs",
+            sourceKind: "native",
+            enabled: true,
+            transport: "streamable-http",
+            url: "https://docs.example.com/mcp",
+            safeCustomHeaders: {},
+            literalSecretHeaderCount: 1,
+            oauthConfigured: true,
+          },
+        ],
+        toolSettings: {
+          blockedTools: ["vision"],
+          hermesPluginControls: {
+            isolation: "host",
+            load_timeout_seconds: 25,
+          },
+          omittedToolSettings: [],
+          omittedPlugins: [
+            {
+              id: "custom-plugin",
+              sourceField: ".hermes/plugins/custom-plugin",
+              path: "/sandbox/.hermes/plugins/custom-plugin",
+              reason:
+                "Hermes plugin directories require a mounted volume with plugin.yaml and importable dependencies under harness.settings.plugins.external.",
+            },
+          ],
+        },
+      }),
+    };
+
+    const exported = await exportSnapshots([observed]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    const header = headerLines(raw);
+    const sandbox = asExportedConfig(YAML.parse(raw)).spec.sandboxes.alpha!;
+
+    expect(sandbox.harness.settings).toEqual({
+      tools: { tool_search: { enabled: false } },
+      plugins: { isolation: "host", load_timeout_seconds: 25 },
+    });
+    expect(sandbox.agent.tools).toEqual({ blocked: ["vision"] });
+    expect(sandbox.agent.skills).toEqual({ bundled: { exclude: ["apple-notes"] } });
+    expect(sandbox.agent.mcp).toEqual({
+      servers: {
+        docs: {
+          transport: "streamable-http",
+          url: "https://docs.example.com/mcp",
+          exposure: "harness_native",
+        },
+      },
+    });
+    expect(header).toContain('# omitted tools.enabledGateways value=["nous-code","nous-web"]: ');
+    expect(header).toContain('"networkGranted":false');
+    expect(header).toContain('# omitted mcp_servers.docs.headers value={"omittedCount":1}: ');
+    expect(header).toContain("# omitted mcp_servers.docs.oauth: ");
+    expect(header).toContain("# omitted .hermes/plugins/custom-plugin ");
+    expect(header).not.toMatch(/API_KEY|TOKEN|SECRET|password|canary|credentialEnv/i);
+  });
+
+  it("reports Deep Agents progressive tool disclosure as omitted and exports skills and MCP", async () => {
+    const base = dcodeSnapshot();
+    const observed = {
+      ...base,
+      agentTooling: emptyTooling({
+        skills: {
+          enabledSkills: [
+            {
+              name: "repo-audit",
+              path: "/sandbox/.deepagents/agent/skills/repo-audit",
+              files: ["SKILL.md"],
+            },
+          ],
+          configuredFolders: [],
+          unresolvedDirectories: [],
+          disabledSkills: [],
+        },
+        mcpServers: [
+          {
+            kind: "remote",
+            name: "kb",
+            sourceField: "mcpServers.kb",
+            sourceKind: "native",
+            enabled: true,
+            transport: "http",
+            url: "https://api.example.com/mcp",
+            safeCustomHeaders: {},
+            literalSecretHeaderCount: 0,
+            oauthConfigured: false,
+          },
+        ],
+      }),
+    };
+
+    const exported = await exportSnapshots([observed]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    const header = headerLines(raw);
+    const sandbox = asExportedConfig(YAML.parse(raw)).spec.sandboxes.alpha!;
+
+    expect(sandbox.harness).toEqual({ kind: "nvidia.fabric.langchain.deepagents" });
+    expect(sandbox.agent.skills).toEqual({
+      directories: [{ skill: "/sandbox/.deepagents/agent/skills/repo-audit" }],
+      duplicates: "reject",
+    });
+    expect(sandbox.agent.mcp).toEqual({
+      servers: {
+        kb: {
+          transport: "streamable-http",
+          url: "https://api.example.com/mcp",
+          exposure: "harness_native",
+        },
+      },
+    });
+    expect(header).toContain('# omitted tools.disclosure value="progressive": ');
+    expect(header).toContain('"networkGranted":true');
+  });
+
+  it.each([
+    {
+      label: "embedded URL credentials",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote" as const,
+              name: "leaky",
+              sourceField: "mcp.servers.leaky",
+              sourceKind: "native" as const,
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://mcp.example.com/mcp",
+              embeddedCredentials: true,
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "stdio secret argument",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "stdio" as const,
+              name: "local",
+              sourceField: "mcp.servers.local",
+              sourceKind: "native" as const,
+              enabled: true,
+              command: "/usr/bin/node",
+              args: [],
+              embeddedSecretArg: true,
+              safeEnv: {},
+              secretEnvCount: 0,
+              requiredFiles: ["/usr/bin/node"],
+              missingFiles: [],
+            },
+          ],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "missing managed MCP provider attachment",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote" as const,
+              name: "bookings",
+              sourceField: "mcp.servers.bookings",
+              sourceKind: "native" as const,
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://bookings.example.com/mcp",
+              credentialEnv: "BOOKINGS_API_KEY",
+              credentialOrigin: "openshell-placeholder" as const,
+              authStyle: "bearer" as const,
+              headerName: "Authorization",
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "drifted",
+    },
+    {
+      label: "mismatched MCP policy endpoint",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: { ...base.sandbox, providerNames: ["alpha-mcp-bookings"] },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "id-1",
+              resourceVersion: "1",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: { ...base.policy, document: mcpPolicyWithBridge("bookings") },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://other.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder" as const,
+                authStyle: "bearer" as const,
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "drifted",
+    },
+    {
+      label: "orphaned MCP provider attachment",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: { ...base.sandbox, providerNames: ["alpha-mcp-orphan"] },
+          agentTooling: emptyTooling(),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "drifted",
+    },
+    {
+      label: "legacy and native MCP conflict",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({ legacyMcpConflict: "bookings" }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "drifted",
+    },
+    {
+      label: "Hermes tool gateway drift against startup profile",
+      mutate: () => hermesSnapshot({ hermesToolGateways: ["nous-web"] }),
+      field: "spec.sandboxes[].agent.tools",
+      category: "drifted",
+    },
+  ])(
+    "refuses $label without writing YAML or leaking secrets",
+    async ({ mutate, field, category }) => {
+      const exported = await exportSnapshots([mutate()], {
+        kind: "file",
+        outputPath: "/tmp/refused.yaml",
+        force: true,
+      });
+      expect(exported.outcome.ok).toBe(false);
+      expect(exported.writeStdout).not.toHaveBeenCalled();
+      expect(exported.publish).not.toHaveBeenCalled();
+      const failure = (exported.outcome as Extract<typeof exported.outcome, { ok: false }>).failure;
+      const formatted = formatConfigExportFailure(failure);
+      expect(formatted).toContain(`${field} (${category}):`);
+      expect(formatted).not.toContain(SECRET_CANARY);
+    },
+  );
+
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
+    "parses OpenClaw, Hermes, and Deep Agents skills, MCP, and tool exports with the pinned v1 SDK",
+    testTimeoutOptions(15 * 60_000),
+    async () => {
+      const openclawBase = snapshot({
+        registry: entry({
+          toolDisclosure: "direct",
+          workload: managedWorkload(
+            profileInput({
+              toolDisclosure: "direct",
+              environment: { NEMOCLAW_TOOL_DISCLOSURE: "direct" },
+            }),
+          ),
+        }),
+      });
+      const openclawExport = await exportSnapshots([
+        {
+          ...openclawBase,
+          sandbox: { ...openclawBase.sandbox, providerNames: ["alpha-mcp-bookings"] },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "mcp-provider-1",
+              resourceVersion: "2",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: {
+            ...openclawBase.policy,
+            document: mcpPolicyWithBridge("bookings", ["drop_db"]),
+          },
+          agentTooling: emptyTooling({
+            skills: {
+              enabledSkills: [
+                {
+                  name: "summarize",
+                  path: "/sandbox/.openclaw/workspace/skills/summarize",
+                  files: ["SKILL.md"],
+                },
+              ],
+              configuredFolders: ["/sandbox/team-skills"],
+              unresolvedDirectories: [],
+              disabledSkills: [],
+            },
+            mcpServers: [
+              {
+                kind: "remote",
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native",
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder",
+                authStyle: "bearer",
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+              {
+                kind: "stdio",
+                name: "local-mcp",
+                sourceField: "mcp.servers.local-mcp",
+                sourceKind: "native",
+                enabled: true,
+                command: "/sandbox/bin/local-mcp",
+                args: ["--serve"],
+                safeEnv: { MODE: "strict" },
+                secretEnvCount: 0,
+                requiredFiles: ["/sandbox/bin/local-mcp"],
+                missingFiles: [],
+              },
+            ],
+            toolSettings: {
+              enabledTools: ["read"],
+              blockedTools: ["browser"],
+              openclawCodeMode: false,
+              openclawNotifyOnExit: false,
+              memoryCoreDreaming: false,
+              omittedToolSettings: [],
+              omittedPlugins: [],
+            },
+          }),
+        },
+      ]);
+      expect(openclawExport.outcome.ok).toBe(true);
+      const parsedOpenClaw = consumer.parse(openclawExport.writeStdout.mock.calls[0]![0]);
+      const summary = summarizeV1Parse(parsedOpenClaw);
+      expect(summary.integrations).toEqual({
+        "mcp-bookings": {
+          kind: "api",
+          endpoints: ["https://bookings.example.com/mcp"],
+          credentialReference: "BOOKINGS_API_KEY",
+        },
+      });
+      expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["mcp-bookings"]);
+      expect(parsedOpenClaw.document.spec.sandboxes.alpha.harness.settings).toEqual({
+        tools: { toolSearch: false, codeMode: false, exec: { notifyOnExit: false } },
+        plugins: {
+          bundled: { entries: { "memory-core": { config: { dreaming: { enabled: false } } } } },
+        },
+      });
+      expect(parsedOpenClaw.document.spec.sandboxes.alpha.agent.mcp.servers.bookings).toEqual({
+        transport: "streamable-http",
+        url: "https://bookings.example.com/mcp",
+        exposure: "harness_native",
+        custom_headers: { Authorization: "Bearer ${BOOKINGS_API_KEY}" },
+      });
+
+      const hermesExport = await exportSnapshots([
+        {
+          ...hermesSnapshot({
+            toolDisclosure: "direct",
+            hermesToolGateways: ["nous-web"],
+            workload: managedWorkload(
+              {
+                ...hermesProfileInput(),
+                toolDisclosure: "direct",
+                hermesToolGateways: ["nous-web"],
+              },
+              hermesImageRef,
+            ),
+          }),
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote",
+                name: "events",
+                sourceField: "mcp_servers.events",
+                sourceKind: "native",
+                enabled: true,
+                transport: "sse",
+                url: "https://events.example.com/sse",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+            toolSettings: {
+              blockedTools: ["vision"],
+              hermesPluginControls: { isolation: "host", load_timeout_seconds: 15 },
+              omittedToolSettings: [],
+              omittedPlugins: [],
+            },
+          }),
+        },
+      ]);
+      expect(hermesExport.outcome.ok).toBe(true);
+      const parsedHermes = consumer.parse(hermesExport.writeStdout.mock.calls[0]![0]);
+      expect(parsedHermes.document.spec.sandboxes.alpha.harness.settings).toEqual({
+        tools: { tool_search: { enabled: false } },
+        plugins: { isolation: "host", load_timeout_seconds: 15 },
+      });
+    },
+  );
+
+  it("accepts and omits endpointless _provider_* entries composed by OpenShell for nemoclaw-mcp-v1", async () => {
+    const base = snapshot();
+    const policyObj = YAML.parse(mcpPolicyWithBridge("bookings", ["cancel_booking"])) as Record<
+      string,
+      any
+    >;
+    policyObj.network_policies._provider_alpha_mcp_bookings = {
+      name: "_provider_alpha_mcp_bookings",
+    };
+    policyObj.network_policies.mcp_bridge_bookings.endpoints[0].provider_credentialed = true;
+
+    const result = await exportSnapshots([
+      {
+        ...base,
+        sandbox: { ...base.sandbox, providerNames: ["alpha-mcp-bookings"] },
+        mcpProviders: [
+          {
+            gatewayName: "nemoclaw",
+            workspace: "default",
+            name: "alpha-mcp-bookings",
+            id: "mcp-provider-1",
+            resourceVersion: "2",
+            type: "nemoclaw-mcp-v1",
+            credentialKeys: ["BOOKINGS_API_KEY"],
+            configKeys: [],
+          },
+        ],
+        policy: { ...base.policy, document: YAML.stringify(policyObj) },
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote",
+              name: "bookings",
+              sourceField: "mcp.servers.bookings",
+              sourceKind: "native",
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://bookings.example.com/mcp",
+              credentialEnv: "BOOKINGS_API_KEY",
+              credentialOrigin: "openshell-placeholder",
+              authStyle: "bearer",
+              headerName: "Authorization",
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      },
+    ]);
+
+    expect(result.outcome.ok).toBe(true);
+    const raw = result.writeStdout.mock.calls[0]![0];
+    expect(raw).toContain("# omitted network_policies._provider_alpha_mcp_bookings:");
+    const doc = asExportedConfig(YAML.parse(raw));
+    expect(doc.spec.sandboxes.alpha!.network.policy.explicit.network_policies).not.toHaveProperty(
+      "_provider_alpha_mcp_bookings",
+    );
+  });
+});
