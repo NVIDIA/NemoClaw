@@ -635,12 +635,14 @@ fn at_120x40_the_review_shows_the_agent_model_and_image_without_scrolling() {
     let screen = screen(&wizard, 120, 40);
     let text = flat(&screen);
     for row in [
-        "Ready to set up hermes",
         "Agent Hermes",
-        "Model NVIDIA Endpoints · nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "Runs on Docker on this machine",
+        "Name hermes",
+        "Runtime Docker on this machine",
+        "Provider NVIDIA Endpoints",
+        "Model nvidia/nemotron-3.5-super-vl-120b-a12b",
         "Image nc-fabric",
         "Internet Isolated — only the model endpoint",
+        "Ready to set up hermes",
         "Next: when you run apply, we'll ask for NVIDIA_API_KEY",
         "Show YAML",
         "Press Enter to save to deployment.yaml.",
@@ -2190,7 +2192,7 @@ fn review_names_the_full_inference_url_before_a_request_is_attempted() {
     );
     assert!(
         rows.iter()
-            .any(|row| row.label == "Model" && row.value.contains("NVIDIA Endpoints"))
+            .any(|row| row.label == "Provider" && row.value.contains("NVIDIA Endpoints"))
     );
 }
 
@@ -3371,7 +3373,7 @@ fn foreground_of(wizard: &JourneyWizard, needle: &str) -> ratatui::style::Color 
 #[test]
 fn review_opens_with_the_unverified_target_and_every_reason_above_the_yaml() {
     let wizard = reviewing_wizard(unverified_engine());
-    for (width, height) in [(72, 24), (80, 24), (140, 40)] {
+    for (width, height) in [(72, 30), (80, 30), (140, 40)] {
         let screen = screen(&wizard, width, height);
         let text = flat(&screen);
         for expected in [
@@ -5204,7 +5206,7 @@ fn a_new_title_resolves_from_braille_noise_into_text() {
     assert!(!start.contains(&title), "{start}");
     let line = start
         .lines()
-        .find(|line| line.contains("Step 1"))
+        .find(|line| line.contains('●'))
         .expect("the title line");
     assert!(
         line.chars()

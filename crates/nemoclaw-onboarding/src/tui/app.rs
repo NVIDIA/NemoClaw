@@ -289,9 +289,14 @@ impl JourneyWizard {
             // back asks for the harness instead.
             if source == AgentImageSource::Local {
                 self.history.push((before, None));
+                let agent = self.sandbox_harness_label(None);
                 self.rail.push(image.as_deref().map(|reference| RailStep {
-                    label: "Agent image".into(),
-                    value: super::view::friendly_image_name(reference),
+                    label: super::labels::step_for_id("/spec/sandboxes/*/image/ref"),
+                    value: super::summary::format_image_value(
+                        reference,
+                        agent.as_deref(),
+                        &self.capabilities,
+                    ),
                 }));
             }
             self.automatic_image = image.map(|reference| AutomaticImage {
@@ -396,7 +401,7 @@ impl JourneyWizard {
             .question()?
             .expect("submit requires an active question");
         let previous = self.state.clone();
-        let step = rail_step(&question, answer.as_ref());
+        let step = self.rail_step(&question, answer.as_ref());
         let answered = self.state.answer(&self.capabilities, question.id(), answer);
         if answered.is_err() {
             // A rejected answer leaves the state as it was; choosing the
@@ -959,26 +964,72 @@ pub(super) fn numbered(question: &JourneyQuestion) -> bool {
 
 /// The rail's record of answering `question` with `answer`. A value the
 /// schema marks as secret is never shown.
-fn rail_step(question: &JourneyQuestion, answer: Option<&Value>) -> RailStep {
-    let label = super::labels::step(question);
-    let secret = question.schema()["writeOnly"] == Value::Bool(true)
-        || question.schema()["format"] == "password";
-    let value = match answer {
-        None => "Default".to_owned(),
-        Some(_) if secret => "••••••".to_owned(),
-        Some(Value::Array(items)) if items.is_empty() => "None".to_owned(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| super::labels::choice(question, item))
-            .collect::<Vec<_>>()
-            .join(", "),
-        Some(value)
-            if question.kind() == JourneyQuestionKind::Image
-                || question.id().ends_with("/image/ref") =>
-        {
-            super::view::friendly_image_name(&display_value(value))
-        }
-        Some(value) => super::labels::choice(question, value),
-    };
-    RailStep { label, value }
+impl JourneyWizard {
+    /// The rail's record of answering `question` with `answer`, using the exact
+    /// same label and value formatters as the review summary so the transition
+    /// into review is seamless.
+    fn rail_step(&self, question: &JourneyQuestion, answer: Option<&Value>) -> RailStep {
+        let label = super::labels::step(question);
+        let secret = question.schema()["writeOnly"] == Value::Bool(true)
+            || question.schema()["format"] == "password";
+        let value = match answer {
+            None => "Default".to_owned(),
+            Some(_) if secret => "••••••".to_owned(),
+            Some(Value::Array(items)) if question.id() == "network:presets" => {
+                let grants = items
+                    .iter()
+                    .map(|item| super::labels::choice(question, item))
+                    .collect::<Vec<_>>();
+                super::summary::format_internet_grants(&grants, false)
+            }
+            Some(Value::Array(items)) if items.is_empty() => "None".to_owned(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| super::labels::choice(question, item))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Some(Value::String(choice)) if question.id() == "/spec/gateway/target" => {
+                super::summary::format_runtime_choice(choice)
+            }
+            Some(value)
+                if question.kind() == JourneyQuestionKind::Image
+                    || question.id().ends_with("/image/ref") =>
+            {
+                let agent = self.sandbox_harness_label(Some(question.id()));
+                super::summary::format_image_value(
+                    &display_value(value),
+                    agent.as_deref(),
+                    &self.capabilities,
+                )
+            }
+            Some(value) => super::labels::choice(question, value),
+        };
+        RailStep { label, value }
+    }
+
+    /// Friendly harness label (e.g. "OpenClaw", "Hermes") for the sandbox
+    /// owning `question_id`, or for the first sandbox when `question_id` is
+    /// `None`.
+    pub(super) fn sandbox_harness_label(&self, question_id: Option<&str>) -> Option<String> {
+        let kind = match question_id.and_then(|id| id.strip_suffix("/image/ref")) {
+            Some(sandbox) => self
+                .state
+                .values()
+                .pointer(&format!("{sandbox}/harness/kind")),
+            None => self
+                .state
+                .values()
+                .pointer("/spec/sandboxes")
+                .and_then(Value::as_object)
+                .and_then(|sandboxes| {
+                    sandboxes
+                        .values()
+                        .find_map(|sandbox| sandbox.pointer("/harness/kind"))
+                }),
+        }?;
+        Some(super::labels::field_value(
+            "/spec/sandboxes/*/harness/kind",
+            kind,
+        ))
+    }
 }

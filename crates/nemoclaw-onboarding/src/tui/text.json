@@ -81,7 +81,7 @@
     },
     "/spec/sandboxes/*/image/ref": {
       "title": "Sandbox image",
-      "step": "Agent image"
+      "step": "Image"
     },
     "/spec/sandboxes/*/network/policy": {
       "title": "Network policy"
@@ -253,12 +253,12 @@
     "inference:preset": {
       "title": "Which model provider should your agent use?",
       "description": "You'll enter an API key during apply (never saved to disk).",
-      "step": "Inference"
+      "step": "Provider"
     },
     "network:presets": {
       "title": "What else may your agent reach on the internet?",
       "description": "By default it can reach only its model provider. Press Space to add access, then Enter to continue.",
-      "step": "Network access"
+      "step": "Internet"
     },
     "model:/max_tokens": {
       "title": "Maximum response tokens"

@@ -3,13 +3,22 @@
 
 use super::{
     app::{AutomaticImageKind, ExpressChoice, JourneyWizard, RailStep, filterable, numbered},
+    choices::{
+        CheckState, ChoiceItem, ImageGroup, checkbox_line, choice_line_with_badge, is_real_tag,
+        short_digest,
+    },
     hero,
     labels::{self, terminal_text},
     logo::BrandImage,
     motion::Scene,
-    prism::{LIME, mix, ramp, rgb},
+    prism::{LIME, rgb},
+    rail::{
+        MUTED_VALUE, decode_line, decode_spans, focus_bar, loading_lines, rail_label_width,
+        rail_lines, rail_row_prefix, rule_line, wave,
+    },
     summary::{self, Facts},
 };
+pub(super) use super::{choices::friendly_image_name, rail::render_loading};
 use nemoclaw_authoring::{
     AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
     JourneyQuestionKind,
@@ -30,12 +39,11 @@ use serde_json::Value;
 /// Terminals shorter than this get the compact header, so questions, the
 /// rail of answers, and the review keep their room.
 const FULL_WORDMARK_HEIGHT: u16 = 42;
-/// The surface tint behind the highlighted choice.
-const NVIDIA_GREEN: Color = Color::Rgb(118, 185, 0);
+pub(super) const NVIDIA_GREEN: Color = Color::Rgb(118, 185, 0);
 const BRIGHT_GREEN: Color = Color::Rgb(163, 230, 53);
-const DIM: Color = Color::Rgb(82, 121, 84);
+pub(super) const DIM: Color = Color::Rgb(82, 121, 84);
 pub(super) const MUTED: Color = Color::Rgb(126, 145, 128);
-const WHITE: Color = Color::Rgb(238, 245, 238);
+pub(super) const WHITE: Color = Color::Rgb(238, 245, 238);
 pub(super) const WARNING: Color = Color::Rgb(255, 170, 70);
 pub(super) const ERROR: Color = Color::Rgb(255, 95, 95);
 
@@ -138,7 +146,7 @@ impl JourneyWizard {
             title = Some(0);
             lines
         } else {
-            self.review_lines(review_text_area(rows[2]).width)
+            self.review_lines_with_scene(review_text_area(rows[2]).width, scene)
         };
         // Review lists them after the target, so the verdict opens the screen.
         if self.started
@@ -212,20 +220,11 @@ impl JourneyWizard {
         width: u16,
         scene: &Scene,
     ) -> (Vec<Line<'static>>, Option<usize>) {
-        let mut title = decode_spans(
+        let title = decode_spans(
             &terminal_text(&labels::title(question)),
             scene,
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
         );
-        // The resolver reveals later questions as answers arrive, so there is
-        // no stable total to show.
-        title.extend([
-            Span::raw("  "),
-            Span::styled(
-                format!("Step {}", self.history.len() + 1),
-                Style::new().fg(DIM),
-            ),
-        ]);
         let mut lines = vec![Line::from(title)];
         if let Some(image) = &self.automatic_image {
             // The release's image comes with the harness; a local or runtime
@@ -516,25 +515,7 @@ impl JourneyWizard {
                 if row_decode < 1.0
                     && let Some(line) = lines.last_mut()
                 {
-                    let row_scene = Scene {
-                        decode: row_decode,
-                        seed: scene.seed.wrapping_add(index as u32 * 0x045d_9f3b),
-                        ..scene.clone()
-                    };
-                    let decoded_spans: Vec<Span<'static>> = line
-                        .spans
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(si, span)| {
-                            // Keep leading hotkey/dot/chevron glyphs crisp; decode the label text.
-                            if si < 3 || span.content.trim().is_empty() {
-                                vec![span.clone()]
-                            } else {
-                                decode_spans(&span.content, &row_scene, span.style)
-                            }
-                        })
-                        .collect();
-                    *line = Line::from(decoded_spans);
+                    *line = decode_line(line, scene, row_decode, index, 3);
                 }
             }
             if let Some(images) = images {
@@ -603,20 +584,6 @@ impl JourneyWizard {
         }
     }
 
-    /// Friendly harness label (e.g. "OpenClaw", "Hermes") for the sandbox
-    /// owning `question_id`, when available.
-    fn sandbox_harness_label(&self, question_id: &str) -> Option<String> {
-        let sandbox = question_id.strip_suffix("/image/ref")?;
-        let harness = self
-            .state()
-            .values()
-            .pointer(&format!("{sandbox}/harness/kind"))?;
-        Some(labels::field_value(
-            "/spec/sandboxes/*/harness/kind",
-            harness,
-        ))
-    }
-
     /// Readable primary label for an image choice, with its short digest as a
     /// right-aligned secondary badge so long tags never push the digest away
     /// and the SHA never appears twice.
@@ -635,12 +602,10 @@ impl JourneyWizard {
             .and_then(|images| images.details.get(reference))
             .map(|details| details.tags.as_slice())
             .unwrap_or(&[]);
-        let agent = self
-            .sandbox_harness_label(question_id)
-            .unwrap_or_else(|| "agent".to_owned());
-        if let Some(release) = self.capabilities.image_release(reference) {
+        let agent = self.sandbox_harness_label(Some(question_id));
+        if self.capabilities.image_release(reference).is_some() {
             return (
-                format!("Official {agent} image · {release}"),
+                summary::format_image_value(reference, agent.as_deref(), &self.capabilities),
                 digest,
                 ImageGroup::Official,
             );
@@ -650,9 +615,10 @@ impl JourneyWizard {
                 .iter()
                 .find_map(|tag| tag.rsplit_once(':').map(|(_, version)| version))
                 .filter(|version| is_real_tag(version));
+            let base = summary::format_image_value(reference, agent.as_deref(), &self.capabilities);
             let label = match version {
-                Some(version) => format!("Official {agent} image · {version}"),
-                None => format!("Official {agent} image"),
+                Some(version) => format!("{base} · {version}"),
+                None => base,
             };
             return (label, digest, ImageGroup::Official);
         }
@@ -670,7 +636,12 @@ impl JourneyWizard {
     }
 
     /// The review, with the open configuration file wrapped to `width`.
+    #[cfg(test)]
     pub(super) fn review_lines(&self, width: u16) -> Vec<Line<'static>> {
+        self.review_lines_with_scene(width, &Scene::settled())
+    }
+
+    fn review_lines_with_scene(&self, width: u16, scene: &Scene) -> Vec<Line<'static>> {
         let resolution = match self.resolution() {
             Ok(resolution) => resolution,
             Err(error) => {
@@ -691,17 +662,7 @@ impl JourneyWizard {
             .materialized_document()
             .map(|doc| format!("Ready to set up {}", terminal_text(&doc.metadata.name)))
             .unwrap_or_else(|| "Ready to set up your agent".to_owned());
-        let mut lines = vec![
-            Line::from(Span::styled(
-                heading,
-                Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(Span::styled(
-                "Check these settings. Nothing is installed or started yet.",
-                Style::new().fg(MUTED),
-            )),
-            Line::from(""),
-        ];
+        let mut lines = Vec::new();
         let assessment = resolution.target_assessment();
         // A target that blocks saving without a conflict is one the journey
         // requires compatible evidence from.
@@ -750,11 +711,23 @@ impl JourneyWizard {
             observations: self.observations(),
             target: assessment.map(|assessment| assessment.status),
         };
+        let rows = summary::rows(document, &facts);
+        let label_width = rail_label_width(rows.iter().map(|row| row.label.as_str()));
         lines.extend(
-            summary::rows(document, &facts)
-                .iter()
-                .flat_map(|row| summary_lines(row, width.into())),
+            rows.iter()
+                .flat_map(|row| summary_lines(row, label_width, width.into())),
         );
+        // Connect the completed ◇ stack directly into the Ready checkpoint with
+        // the same │ -> ● rail geometry so nothing jumps when entering review.
+        let checkpoint_start = lines.len();
+        lines.push(Line::from(Span::styled("│", Style::new().fg(DIM))));
+        lines.push(Line::from(vec![
+            Span::styled(
+                "● ",
+                Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(heading, Style::new().fg(WHITE).add_modifier(Modifier::BOLD)),
+        ]));
         lines.push(Line::from(""));
         let next_steps = summary::next_steps(document, &facts);
         if !next_steps.is_empty() {
@@ -779,6 +752,30 @@ impl JourneyWizard {
             lines.push(Line::from(""));
         }
         lines.extend(information_lines(&resolution));
+        if self.saveable() {
+            let mut cta = vec![
+                Span::styled("Press ", Style::new().fg(WHITE)),
+                Span::styled(
+                    "Enter",
+                    Style::new().fg(BRIGHT_GREEN).add_modifier(Modifier::BOLD),
+                ),
+            ];
+            match &self.output {
+                Some(path) => {
+                    cta.push(Span::styled(" to save to ", Style::new().fg(WHITE)));
+                    cta.push(Span::styled(
+                        terminal_text(&path.display().to_string()),
+                        Style::new().fg(MUTED),
+                    ));
+                    cta.push(Span::styled(".", Style::new().fg(MUTED)));
+                }
+                None => {
+                    cta.push(Span::styled(" to save.", Style::new().fg(WHITE)));
+                }
+            }
+            lines.push(Line::from(cta));
+            lines.push(Line::from(""));
+        }
         match self.configuration() {
             Some(Ok(yaml)) => lines.extend(self.configuration_lines(&yaml, width)),
             Some(Err(reason)) => lines.push(Line::from(Span::styled(
@@ -788,16 +785,21 @@ impl JourneyWizard {
             None => {}
         }
         lines.extend(template_value_lines(resolution.kept()));
-        if self.saveable() {
-            let cta = match &self.output {
-                Some(path) => format!("Press Enter to save to {}.", path.display()),
-                None => "Press Enter to save.".to_owned(),
-            };
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                terminal_text(&cta),
-                Style::new().fg(BRIGHT_GREEN).add_modifier(Modifier::BOLD),
-            )));
+        if scene.decode < 1.0 && checkpoint_start < lines.len() {
+            let mut revealed = lines[..checkpoint_start].to_vec();
+            for (offset, line) in lines[checkpoint_start..].iter().enumerate() {
+                let row_start = (offset as f32 * 0.06).min(0.58);
+                if scene.decode <= row_start {
+                    break;
+                }
+                let row_decode = ((scene.decode - row_start) / 0.42).clamp(0.0, 1.0);
+                if row_decode >= 1.0 || line.spans.is_empty() {
+                    revealed.push(line.clone());
+                } else {
+                    revealed.push(decode_line(line, scene, row_decode, offset, 0));
+                }
+            }
+            return revealed;
         }
         lines
     }
@@ -940,146 +942,6 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
         ]),
     }
     lines
-}
-
-/// The algorithm and first 12 hex digits of `reference`'s digest, as Docker
-/// abbreviates image IDs, or `None` when it names no digest.
-struct ChoiceItem {
-    label: String,
-    badge: Option<(String, Color)>,
-    group: Option<ImageGroup>,
-}
-
-impl ChoiceItem {
-    fn plain(label: String) -> Self {
-        Self {
-            label,
-            badge: None,
-            group: None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ImageGroup {
-    Official,
-    Local,
-}
-
-/// Strip any `@sha256:...` digest and registry/organization URL prefixes so an
-/// image reads as a short, friendly name (for example `openclaw:local`).
-pub(super) fn friendly_image_name(raw: &str) -> String {
-    let without_digest = raw.split_once("@sha256:").map_or(raw, |(name, _)| name);
-    without_digest
-        .rsplit_once('/')
-        .map_or(without_digest, |(_, leaf)| leaf)
-        .to_owned()
-}
-
-/// Whether a Docker tag looks like a human-readable version or name rather
-/// than an untagged placeholder or raw hex commit hash.
-fn is_real_tag(tag: &str) -> bool {
-    !tag.is_empty()
-        && tag != "<none>"
-        && !(tag.len() >= 7 && tag.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
-fn short_digest(reference: &str) -> Option<String> {
-    let (_, hex) = reference.rsplit_once("@sha256:")?;
-    Some(format!("sha256:{}", hex.get(..12)?))
-}
-
-fn choice_line_with_badge(
-    value: &str,
-    badge: Option<(&str, Color)>,
-    active: bool,
-    width: usize,
-    hotkey: Option<usize>,
-    settle: f32,
-) -> Line<'static> {
-    // The marker grows into place as the selection arrives on a row; the
-    // filled and hollow circles tell the rows apart without colour.
-    let marker = match (active, settle) {
-        (false, _) => "○",
-        (true, settle) if settle < 0.34 => "∙",
-        (true, settle) if settle < 0.67 => "•",
-        (true, _) => "●",
-    };
-    // Subtle liquid color bloom as selection lands on a row (electric lime -> crisp white).
-    let bloom = if active {
-        let t = (1.0 - settle).clamp(0.0, 1.0);
-        t * t
-    } else {
-        0.0
-    };
-    let hotkey_color = if active {
-        rgb(mix((82, 121, 84), LIME, bloom * 0.9))
-    } else {
-        DIM
-    };
-    let marker_color = if active {
-        rgb(mix((163, 230, 53), (235, 255, 175), bloom * 0.85))
-    } else {
-        MUTED
-    };
-    let active_fg = rgb(mix((238, 245, 238), LIME, bloom * 0.9));
-    let mut spans = vec![
-        Span::styled(
-            hotkey.map_or_else(|| " ".to_owned(), |digit| digit.to_string()),
-            Style::new().fg(hotkey_color),
-        ),
-        Span::raw(" "),
-        Span::styled(marker, Style::new().fg(marker_color)),
-        Span::raw("  "),
-    ];
-    let prefix_w = 5;
-    let label = terminal_text(value);
-    let label_style = if active {
-        Style::new().fg(active_fg).add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().fg(MUTED)
-    };
-    let Some((badge_text, badge_color)) = badge else {
-        spans.push(Span::styled(label, label_style));
-        return Line::from(spans);
-    };
-    let badge_clean = terminal_text(badge_text);
-    let badge_w = Span::raw(badge_clean.as_str()).width();
-    let max_label_w = width.saturating_sub(prefix_w + badge_w + 2);
-    let shown = truncate_cells(&label, max_label_w);
-    let shown_w = Span::raw(shown.as_str()).width();
-    let gap = width.saturating_sub(prefix_w + shown_w + badge_w).max(2);
-    spans.extend([
-        Span::styled(shown, label_style),
-        Span::raw(" ".repeat(gap)),
-        Span::styled(badge_clean, Style::new().fg(badge_color)),
-    ]);
-    Line::from(spans)
-}
-
-/// Truncate text to at most max_cells terminal columns, ending with an ellipsis
-/// when shortened.
-fn truncate_cells(text: &str, max_cells: usize) -> String {
-    if Span::raw(text).width() <= max_cells {
-        return text.to_owned();
-    }
-    if max_cells == 0 {
-        return String::new();
-    }
-    let limit = max_cells.saturating_sub(1);
-    let mut out = String::new();
-    let mut used = 0;
-    for ch in text.chars() {
-        let mut buf = [0u8; 4];
-        let w = Span::raw(&*ch.encode_utf8(&mut buf)).width();
-        if used + w > limit {
-            break;
-        }
-        out.push(ch);
-        used += w;
-    }
-    out.push('…');
-    out
 }
 
 /// Draw a question's `lines` in `area`. When they don't fit, scroll just far
@@ -1343,12 +1205,11 @@ fn target_color(assessment: &DiscoveryAssessment, blocked: bool) -> Color {
 }
 
 /// A summary row: the label in a column, the value, then its status.
-fn summary_lines(row: &summary::Row, width: usize) -> Vec<Line<'static>> {
-    const LABEL_WIDTH: usize = 10;
-    let hang = [Span::raw(" ".repeat(2 + LABEL_WIDTH + 1))];
+fn summary_lines(row: &summary::Row, label_width: usize, width: usize) -> Vec<Line<'static>> {
+    let hang = [Span::raw(" ".repeat(2 + label_width + 2))];
     let mut content = vec![Span::styled(
         terminal_text(&row.value),
-        Style::new().fg(WHITE),
+        Style::new().fg(MUTED_VALUE),
     )];
     if let Some(status) = &row.status {
         content.push(Span::styled(" · ", Style::new().fg(MUTED)));
@@ -1357,13 +1218,7 @@ fn summary_lines(row: &summary::Row, width: usize) -> Vec<Line<'static>> {
             Style::new().fg(if status.attention { WARNING } else { MUTED }),
         ));
     }
-    let label = vec![
-        Span::styled("◇ ", Style::new().fg(NVIDIA_GREEN)),
-        Span::styled(
-            format!("{:<LABEL_WIDTH$} ", row.label),
-            Style::new().fg(MUTED),
-        ),
-    ];
+    let label = rail_row_prefix(&row.label, label_width, NVIDIA_GREEN);
     let mut lines = hanging_lines(label, &hang, content, width);
     if let Some(detail) = &row.detail {
         lines.extend(hanging_lines(
@@ -1503,323 +1358,4 @@ impl JourneyWizard {
             ),
         ])
     }
-}
-
-/// The latest `rows` completed steps as an aligned rail; when they don't
-/// all fit, the first row counts the earlier ones.
-fn rail_lines(steps: &[&RailStep], rows: usize, width: u16, scene: &Scene) -> Vec<Line<'static>> {
-    let label_width = steps
-        .iter()
-        .map(|step| Span::raw(step.label.as_str()).width())
-        .max()
-        .unwrap_or(0)
-        .min(24);
-    let hidden = steps.len().saturating_sub(rows);
-    let mut lines = Vec::new();
-    let shown = if hidden > 0 {
-        lines.push(Line::from(Span::styled(
-            format!("◇ {} earlier steps", hidden + 1),
-            Style::new().fg(DIM),
-        )));
-        &steps[(hidden + 1).min(steps.len())..]
-    } else {
-        steps
-    };
-    let last = shown.len().saturating_sub(1);
-    for (index, step) in shown.iter().enumerate() {
-        let latest = index == last;
-        let (marker, marker_color) = if latest {
-            (
-                "◇",
-                rgb(mix((118, 185, 0), LIME, 0.35 + scene.pose.flash * 0.65)),
-            )
-        } else {
-            ("◇", NVIDIA_GREEN)
-        };
-        let label = truncate_cells(&terminal_text(&step.label), label_width);
-        let pad = label_width.saturating_sub(Span::raw(label.as_str()).width());
-        let used = 2 + label_width + 2;
-        let value = truncate_cells(
-            &terminal_text(&step.value),
-            usize::from(width).saturating_sub(used),
-        );
-        lines.push(Line::from(vec![
-            Span::styled(format!("{marker} "), Style::new().fg(marker_color)),
-            Span::styled(
-                format!("{label}{}  ", " ".repeat(pad)),
-                Style::new().fg(MUTED),
-            ),
-            Span::styled(
-                value,
-                Style::new().fg(if latest { WHITE } else { MUTED_VALUE }),
-            ),
-        ]));
-    }
-    // Vertical connector stem joining the last completed ◇ directly into the
-    // active question's ● node.
-    if !lines.is_empty() {
-        let stem_color = rgb(mix((82, 121, 84), LIME, scene.pose.flash * 0.85));
-        lines.push(Line::from(Span::styled("│", Style::new().fg(stem_color))));
-    }
-    lines
-}
-
-/// Earlier answers on the rail, quieter than the latest.
-const MUTED_VALUE: Color = Color::Rgb(196, 214, 196);
-
-/// `text` resolving from Braille noise into `style` as `scene.decode` runs
-/// from 0 to 1, sweeping left to right with a little scatter.
-fn decode_spans(text: &str, scene: &Scene, style: Style) -> Vec<Span<'static>> {
-    if scene.decode >= 1.0 {
-        return vec![Span::styled(text.to_owned(), style)];
-    }
-    let characters: Vec<char> = text.chars().collect();
-    let length = characters.len().max(1) as f32;
-    let frame = (scene.pose.time * 40.0) as u32;
-    characters
-        .iter()
-        .enumerate()
-        .map(|(index, &character)| {
-            let scatter = hash(index as u32 ^ scene.seed) as f32 / u32::MAX as f32;
-            let threshold = index as f32 / length * 0.65 + scatter * 0.35;
-            let narrow = Span::raw(character.to_string()).width() == 1;
-            if character == ' ' || !narrow || scene.decode >= threshold {
-                Span::styled(character.to_string(), style)
-            } else {
-                let noise = hash(index as u32 ^ scene.seed ^ frame.wrapping_mul(2_654_435_761));
-                let symbol = char::from_u32(0x2800 + (noise & 0xff).max(1)).unwrap_or('⠿');
-                Span::styled(
-                    symbol.to_string(),
-                    Style::new().fg(rgb(ramp(0.35 + scene.decode * 0.6))),
-                )
-            }
-        })
-        .collect()
-}
-
-fn hash(mut value: u32) -> u32 {
-    value ^= value >> 16;
-    value = value.wrapping_mul(0x7feb_352d);
-    value ^= value >> 15;
-    value = value.wrapping_mul(0x846c_a68b);
-    value ^ (value >> 16)
-}
-
-/// The rule under a text answer, lit at the cursor end and fading out.
-fn rule_line(width: u16, scene: &Scene) -> Line<'static> {
-    let width = usize::from(width);
-    let time = scene.shimmer.unwrap_or(0.0);
-    Line::from(
-        (0..width)
-            .map(|column| {
-                let fade = 1.0 - column as f32 / width.max(1) as f32;
-                let pulse = if scene.shimmer.is_some() {
-                    let position = (time * 0.6).rem_euclid(1.0) * width as f32;
-                    let distance = (column as f32 - position) / 6.0;
-                    (-distance * distance).exp()
-                } else {
-                    0.0
-                };
-                let color = mix(ramp(0.35 + fade * 0.4), LIME, pulse * 0.7);
-                Span::styled("─", Style::new().fg(rgb(color)))
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-
-/// The luminous bar beside the active question: lime at the title, fading
-/// down, with a slow pulse of light running along it.
-fn focus_bar(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
-    const FAR: (u8, u8, u8) = (13, 38, 18);
-    const SPECULAR: (u8, u8, u8) = (240, 255, 200);
-    if area.height == 0 {
-        return;
-    }
-    let node_color = mix(LIME, SPECULAR, 0.25 + scene.pose.flash * 0.75);
-    if let Some(cell) = buffer.cell_mut((area.x, area.y)) {
-        cell.set_char('●').set_style(
-            Style::new()
-                .fg(rgb(node_color))
-                .add_modifier(Modifier::BOLD),
-        );
-    }
-    let bar = area.height.saturating_sub(1);
-    for row in 1..=bar {
-        let fade = f32::from(row) / f32::from(bar.max(1));
-        let pulse = scene.shimmer.map_or(0.0, |time| {
-            let position = (time * 0.5).rem_euclid(1.0) * (f32::from(bar) + 6.0) - 3.0;
-            let distance = (f32::from(row) - position) / 1.8;
-            (-distance * distance).exp()
-        });
-        let base = mix(LIME, FAR, fade * 0.9);
-        let color = mix(
-            base,
-            SPECULAR,
-            (pulse * 0.35 + scene.pose.flash * 0.3) * (1.0 - fade * 0.6),
-        );
-        if let Some(cell) = buffer.cell_mut((area.x, area.y + row)) {
-            cell.set_char('┃').set_style(Style::new().fg(rgb(color)));
-        }
-    }
-}
-
-/// The celebratory wave: a band of lime light running down `area`.
-fn wave(frame: &mut Frame<'_>, area: Rect, progress: f32) {
-    let front = progress * (f32::from(area.height) + 8.0) - 4.0;
-    let buffer = frame.buffer_mut();
-    for y in area.y..area.y + area.height {
-        let distance = (f32::from(y - area.y) - front) / 2.4;
-        let light = (-distance * distance).exp();
-        if light < 0.04 {
-            continue;
-        }
-        for x in area.x..area.x + area.width {
-            let Some(cell) = buffer.cell_mut((x, y)) else {
-                continue;
-            };
-            if cell.symbol().trim().is_empty() {
-                continue;
-            }
-            let base = match cell.fg {
-                Color::Rgb(r, g, b) => (r, g, b),
-                _ => (238, 245, 238),
-            };
-            cell.set_fg(rgb(mix(base, LIME, light * 0.9)));
-        }
-    }
-}
-
-/// Inline animated loading shimmer shown right where choices will appear while
-/// discovery fetches local images or remote model catalogs.
-pub(super) fn render_loading(buffer: &mut ratatui::buffer::Buffer, area: Rect, scene: &Scene) {
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            if let Some(cell) = buffer.cell_mut((x, y)) {
-                cell.reset();
-            }
-        }
-    }
-    for (row, line) in loading_lines(scene, usize::from(area.width))
-        .into_iter()
-        .enumerate()
-    {
-        let y = area.y + row as u16;
-        if y >= area.bottom() {
-            break;
-        }
-        buffer.set_line(area.x, y, &line, area.width);
-    }
-}
-
-fn loading_lines(scene: &Scene, _width: usize) -> Vec<Line<'static>> {
-    const SPINNER: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
-    const DOTS: [char; 6] = ['⠁', '⠂', '⠄', '⡀', '⢀', '⠐'];
-    let time = scene.pose.time;
-    let frame = (time * 12.0) as usize;
-    let status = scene.status.unwrap_or("Loading…");
-    let mut spans = vec![
-        Span::styled(
-            format!("  {}  ", SPINNER[frame % SPINNER.len()]),
-            Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(status, Style::new().fg(MUTED)),
-        Span::raw("  "),
-    ];
-    for i in 0..5 {
-        let phase = (time * 8.0 - i as f32 * 0.7).sin() * 0.5 + 0.5;
-        let glyph = DOTS[(frame + i) % DOTS.len()];
-        spans.push(Span::styled(
-            glyph.to_string(),
-            Style::new().fg(rgb(ramp(0.25 + phase * 0.65))),
-        ));
-    }
-    vec![Line::from(spans)]
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CheckState {
-    Checked,
-    Unchecked,
-    Disabled,
-}
-
-fn checkbox_line(
-    label: &str,
-    description: &str,
-    state: CheckState,
-    active: bool,
-    label_col: usize,
-    hotkey: Option<usize>,
-    settle: f32,
-) -> Line<'static> {
-    let bloom = if active {
-        let t = (1.0 - settle).clamp(0.0, 1.0);
-        t * t
-    } else {
-        0.0
-    };
-    let hotkey_color = if active {
-        rgb(mix((82, 121, 84), LIME, bloom * 0.9))
-    } else {
-        DIM
-    };
-    let chevron = if active { "›" } else { " " };
-    let chevron_color = rgb(mix((163, 230, 53), LIME, bloom));
-    let (box_glyph, box_color) = match state {
-        CheckState::Checked => (
-            "■",
-            if active {
-                rgb(mix(LIME, (240, 255, 195), bloom * 0.85))
-            } else {
-                rgb(LIME)
-            },
-        ),
-        CheckState::Unchecked => (
-            "□",
-            if active {
-                rgb(mix((163, 230, 53), LIME, bloom * 0.85))
-            } else {
-                MUTED
-            },
-        ),
-        CheckState::Disabled => ("⊘", DIM),
-    };
-    let clean_label = terminal_text(label);
-    let pad = label_col.saturating_sub(Span::raw(clean_label.as_str()).width()) + 3;
-    let label_style = if active {
-        Style::new()
-            .fg(rgb(mix((238, 245, 238), LIME, bloom * 0.9)))
-            .add_modifier(Modifier::BOLD)
-    } else if state == CheckState::Checked {
-        Style::new()
-            .fg(rgb((212, 255, 130)))
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().fg(MUTED)
-    };
-    let desc_style = if active || state == CheckState::Checked {
-        Style::new().fg(MUTED)
-    } else {
-        Style::new().fg(DIM)
-    };
-    let mut spans = vec![
-        Span::styled(
-            hotkey.map_or_else(|| " ".to_owned(), |digit| digit.to_string()),
-            Style::new().fg(hotkey_color),
-        ),
-        Span::raw(" "),
-        Span::styled(
-            chevron,
-            Style::new().fg(chevron_color).add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(" "),
-        Span::styled(box_glyph, Style::new().fg(box_color)),
-        Span::raw("  "),
-        Span::styled(clean_label, label_style),
-    ];
-    if !description.is_empty() {
-        spans.push(Span::raw(" ".repeat(pad)));
-        spans.push(Span::styled(terminal_text(description), desc_style));
-    }
-    Line::from(spans)
 }

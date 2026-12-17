@@ -4,11 +4,13 @@
 //! Terminal frontend over the single sparse journey resolver.
 
 mod app;
+mod choices;
 mod hero;
 mod labels;
 mod logo;
 mod motion;
 mod prism;
+mod rail;
 mod receipt;
 mod saved;
 mod summary;

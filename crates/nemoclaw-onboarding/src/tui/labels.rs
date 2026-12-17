@@ -103,6 +103,15 @@ pub(super) fn step(question: &JourneyQuestion) -> String {
     }
 }
 
+/// Canonical short step label for a configuration or journey question ID,
+/// read from `text.json` so the progressive rail and review summary share
+/// one source of truth.
+pub(super) fn step_for_id(id: &str) -> String {
+    question_text(id)
+        .and_then(|text| text.step.clone())
+        .unwrap_or_else(|| readable(id))
+}
+
 /// Map text first, then the schema's description.
 pub(super) fn description(question: &JourneyQuestion) -> Option<String> {
     if keys(question.id())[1] == "/spec/sandboxes/*/image/ref" {
