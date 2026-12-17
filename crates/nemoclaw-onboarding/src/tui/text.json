@@ -12,7 +12,7 @@
     },
     "/spec/gateway/target": {
       "title": "Where should the sandbox run?",
-      "description": "Pick the container engine on this machine, or an existing cluster."
+      "description": "Pick the container engine on this machine."
     },
     "/spec/gateway/target/docker/engine": {
       "title": "Where is your Docker engine?",

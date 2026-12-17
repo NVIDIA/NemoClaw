@@ -148,6 +148,9 @@ fn load_journey(
             "nvidia.fabric.hermes",
             "nvidia.fabric.pi",
         ])
+        // Offer local container engines by default; a template that names a
+        // cluster target still keeps it.
+        .offer_targets(["docker", "podman"])
         // A person works with Pi through its terminal UI, which runs only
         // without Pi's embedded SDK session.
         // A person works with Pi through its terminal UI, which runs only

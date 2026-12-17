@@ -63,13 +63,16 @@ fn a_short_terminal_and_the_review_show_a_one_line_wordmark() {
         "NEMOCLAW",
         "{question}"
     );
-    let review = reviewing_wizard(unverified_engine());
+    let mut review = reviewing_wizard(unverified_engine());
     let tall = screen(&review, 120, 80);
-    assert!(!tall.contains("███╗"), "{tall}");
+    assert!(tall.contains("███╗"), "{tall}");
+    review.toggle_configuration();
+    let expanded = screen(&review, 120, 80);
+    assert!(!expanded.contains("███╗"), "{expanded}");
     assert_eq!(
-        tall.lines().next().unwrap().trim_matches('"').trim(),
+        expanded.lines().next().unwrap().trim_matches('"').trim(),
         "NEMOCLAW",
-        "{tall}"
+        "{expanded}"
     );
 }
 
@@ -773,10 +776,12 @@ fn the_runtime_menu_names_each_runtime_and_offers_no_omit() {
     let question = wizard.question().unwrap().unwrap();
     assert_eq!(question.id(), "/spec/gateway/target");
     let screen = screen(&wizard, 140, 40);
-    for label in ["Docker", "Podman", "Kubernetes", "OpenShift"] {
+    for label in ["Docker", "Podman"] {
         assert!(screen.contains(label), "{label}: {screen}");
     }
-    assert!(!screen.contains("kubernetes"), "{screen}");
+    for hidden in ["Kubernetes", "OpenShift", "kubernetes"] {
+        assert!(!screen.contains(hidden), "{hidden}: {screen}");
+    }
     assert!(!screen.contains("Omit"), "{screen}");
     assert!(
         !screen.contains("Ctrl+O"),

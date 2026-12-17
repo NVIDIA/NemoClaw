@@ -83,8 +83,9 @@ impl JourneyWizard {
         );
         let current = self.question();
         let reviewing = self.reviewing();
-        // The review leads with what it saves, so it always takes the room.
-        let compact = reviewing || area.height < FULL_WORDMARK_HEIGHT;
+        // Keep the wordmark steady on the summary; compact only when the
+        // terminal is short or the full YAML drawer is expanded.
+        let compact = (reviewing && self.show_configuration) || area.height < FULL_WORDMARK_HEIGHT;
         let rows = Layout::vertical([
             Constraint::Length(if compact { 2 } else { 8 }),
             Constraint::Length(1),
