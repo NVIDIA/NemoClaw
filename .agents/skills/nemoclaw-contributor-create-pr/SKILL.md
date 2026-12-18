@@ -80,6 +80,7 @@ For example:
 
 Write the Harness value as `<name> <version>`, with the name spelled exactly as one of: `Codex CLI`, `Codex Desktop`, `Claude Code`, `Pi`, `Cursor`, `OpenCode`, `Devin`, `Other`.
 The version starts with a digit and holds only letters, digits, `.`, `+` and `-`. If the harness updated during the session, list each version in order, separated by `; `, as in `Claude Code 2.1.300; 2.1.305`. If the record does not show the version, write the name alone and mark the row `partial`.
+Codex run from the VS Code extension, or shown as Codex TUI, is `Codex CLI <version>`; note VS Code in the evidence cell.
 For a harness not on the list, write `Other` and give the tool's own name in the evidence cell.
 
 Write each model as the provider's own model id, separated by `; ` in the order first used, with no spaces in an id.
