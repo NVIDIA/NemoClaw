@@ -72,7 +72,38 @@ pub(super) fn protoc_matches(command: &Path, version: &str) -> bool {
         })
 }
 
+/// Direct path to the pinned `cargo-nextest` executable under `.tools` when it
+/// is directly runnable at `version`, so archive-only runners avoid `cargo`
+/// (whose `rustup` proxy would otherwise download the pinned Rust toolchain on
+/// every shard).
+fn runnable_installed_nextest(version: &str) -> Option<PathBuf> {
+    let binary = nextest_directory(version).join(nemoclaw_build_executable("cargo-nextest"));
+    if !binary.is_file() {
+        return None;
+    }
+    let ok = Command::new(&binary)
+        .args(["nextest", "--version"])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .starts_with(&format!("cargo-nextest {version}"))
+        });
+    ok.then_some(binary)
+}
+
+fn nextest_command(version: &str) -> Command {
+    match runnable_installed_nextest(version) {
+        Some(binary) => Command::new(binary),
+        None => cargo(),
+    }
+}
+
 fn nextest_matches(path: &OsString, version: &str) -> bool {
+    if runnable_installed_nextest(version).is_some() {
+        return true;
+    }
     cargo()
         .args(["nextest", "--version"])
         .env("PATH", path)
@@ -288,7 +319,7 @@ fn run_step(
             continue;
         }
         let mut command = match archive_file {
-            Some(archive) => archived(step, archive, &configure)?,
+            Some(archive) => archived(step, archive, tools.nextest, &configure)?,
             None => {
                 let mut command = cargo();
                 configure(&mut command);
@@ -349,12 +380,17 @@ fn first(partition: &str) -> bool {
 
 /// Run a test step's executables from a nextest `archive` against this
 /// checkout, without compiling them.
-fn archived(step: Step, archive: &Path, configure: &dyn Fn(&mut Command)) -> Result<Command> {
+fn archived(
+    step: Step,
+    archive: &Path,
+    nextest_version: &str,
+    configure: &dyn Fn(&mut Command),
+) -> Result<Command> {
     let (profile, _) = step
         .junit()
         .ok_or_else(|| format!("{} runs no tests", step.name()))?;
     fs::create_dir_all(".build/ci/extracted")?;
-    let mut command = cargo();
+    let mut command = nextest_command(nextest_version);
     configure(&mut command);
     command
         .args([

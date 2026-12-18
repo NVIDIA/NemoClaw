@@ -1429,3 +1429,43 @@ fn live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_remo
         .unwrap();
     }
 }
+
+#[test]
+fn archived_lifecycle_runs_installed_nextest_without_invoking_cargo() {
+    let fixture = Fixture::new();
+    let tools = fixture.0.path().join(".tools/nextest-0.9.152");
+    fs::create_dir_all(&tools).unwrap();
+    let nextest = tools.join("cargo-nextest");
+    fs::write(
+        &nextest,
+        "#!/bin/sh\nif [ \"$1 $2\" = 'nextest --version' ]; then printf 'cargo-nextest 0.9.152\\n'; exit 0; fi\nprintf '%s\\n' \"$@\" > nextest-arguments\n",
+    )
+    .unwrap();
+    fs::set_permissions(&nextest, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Replace cargo with a stub that fails if anything invokes it.
+    let cargo = fixture.0.path().join("bin/cargo");
+    fs::write(
+        &cargo,
+        "#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = fixture.run(&[
+        "integration",
+        "--partition",
+        "slice:1/3",
+        "--archive-file",
+        "tests.tar.zst",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let args = fs::read_to_string(fixture.0.path().join("nextest-arguments")).unwrap();
+    assert!(args.starts_with("nextest\nrun\n"), "{args}");
+    assert!(args.contains("--archive-file\ntests.tar.zst\n"), "{args}");
+    assert!(args.contains("--partition\nslice:1/3\n"), "{args}");
+}
