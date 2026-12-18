@@ -14,6 +14,8 @@ pub struct Outcome {
     pub status: Option<ExitStatus>,
     pub started: bool,
     pub stopped: bool,
+    /// All owned processes exited, even when forced shutdown could not save state.
+    pub terminated: bool,
     pub interrupted: bool,
 }
 
@@ -31,6 +33,7 @@ pub async fn run(
             status: None,
             started: false,
             stopped: true,
+            terminated: true,
             interrupted: true,
         });
     }
@@ -75,20 +78,29 @@ pub async fn run(
             Ok(result) => result?,
             Err(_) => {
                 // Forced termination cannot establish that an escaped command
-                // saved its state. Keep cleanup disabled and preserve recovery.
+                // saved its state. State-based destroy stays disabled; only
+                // confirmed termination permits label-scoped container recovery.
                 group.signal(Signal::SIGKILL)?;
-                let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
-                let _ = tokio::time::timeout(Duration::from_secs(1), async {
-                    while descendants.alive(Some(Signal::SIGKILL))? {
+                let terminated = tokio::time::timeout(Duration::from_secs(1), async {
+                    if status.is_none() {
+                        status = Some(child.wait().await?);
+                    }
+                    loop {
+                        let group_alive = group.alive()?;
+                        let orphaned = descendants.alive(Some(Signal::SIGKILL))?;
+                        if !group_alive && !orphaned {
+                            return Ok::<_, io::Error>(true);
+                        }
                         tokio::time::sleep(Duration::from_millis(10)).await;
                     }
-                    Ok::<_, io::Error>(())
                 })
-                .await;
+                .await
+                .is_ok_and(|result| result.unwrap_or(false));
                 return Ok(Outcome {
                     status,
                     started: true,
                     stopped: false,
+                    terminated,
                     interrupted,
                 });
             }
@@ -99,6 +111,7 @@ pub async fn run(
         status,
         started: true,
         stopped: true,
+        terminated: true,
         interrupted,
     })
 }
@@ -423,6 +436,10 @@ mod tests {
             "forced orphan shutdown cannot establish a saved deployment state"
         );
         assert!(outcome.interrupted);
+        assert!(
+            outcome.terminated,
+            "all adopted workers must have exited before owned cleanup"
+        );
         let worker: i32 = fs::read_to_string(root.join("worker"))
             .unwrap()
             .parse()
@@ -477,8 +494,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forced_shutdown_does_not_authorize_deployment_cleanup() {
-        if isolated("forced_shutdown_does_not_authorize_deployment_cleanup") {
+    async fn forced_shutdown_confirms_exit_without_trusting_deployment_state() {
+        if isolated("forced_shutdown_confirms_exit_without_trusting_deployment_state") {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
@@ -509,6 +526,10 @@ mod tests {
             "forced termination cannot prove saved state"
         );
         assert!(outcome.interrupted);
+        assert!(
+            outcome.terminated,
+            "confirmed process exit must permit owned container recovery without trusting saved state"
+        );
         assert!(
             cancelled.get().unwrap().elapsed() < Duration::from_millis(750),
             "forced shutdown must not wait out the one-second child-reaping bound"
