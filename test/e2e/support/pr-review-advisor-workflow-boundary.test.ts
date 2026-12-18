@@ -9,7 +9,10 @@ import YAML from "yaml";
 
 import { expect, it } from "vitest";
 
-import { validatePrReviewAdvisorWorkflow } from "../../../tools/pr-review-advisor/workflow-boundary.mts";
+import {
+  validatePrAdvisorDispatchWorkflow,
+  validatePrReviewAdvisorWorkflow,
+} from "../../../tools/pr-review-advisor/workflow-boundary.mts";
 
 const run = "${{ github.run_id }}";
 const attempt = "${{ github.run_attempt }}";
@@ -321,7 +324,7 @@ it.each([
   ],
   [
     "coordinator required-check evidence",
-    "COORDINATOR_REQUIRED_CHECKS: ${{ github.event_name == 'workflow_run' && 'pass' || 'pending' }}",
+    "COORDINATOR_REQUIRED_CHECKS: ${{ (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && 'pass' || 'pending' }}",
     "COORDINATOR_REQUIRED_CHECKS: pass",
     "Unified advisor coordinator shadow must consume exact-attempt trusted evidence",
   ],
@@ -363,9 +366,21 @@ it.each([
   ],
   [
     "publisher always condition",
-    "if: ${{ always() && github.event_name == 'workflow_run' && needs.review-specialists.result == 'success' }}",
-    "if: ${{ github.event_name == 'workflow_run' && needs.review-specialists.result == 'success' }}",
+    "if: ${{ always() && (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && needs.review-specialists.result == 'success' }}",
+    "if: ${{ (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && needs.review-specialists.result == 'success' }}",
     "Unified advisor publisher must run after a red blocker gate",
+  ],
+  [
+    "unverified manual publish bypass",
+    "if: ${{ always() && (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && needs.review-specialists.result == 'success' }}",
+    "if: ${{ always() && (github.event_name == 'workflow_run' || inputs.publish_comment) && needs.review-specialists.result == 'success' }}",
+    "Unified advisor publisher must run after a red blocker gate",
+  ],
+  [
+    "manual publish checks verification",
+    '.name == "checks" and .status == "completed" and .conclusion == "success"',
+    '.name == "checks"',
+    "Unified advisor manual dispatch must retain",
   ],
 ])("rejects an unsafe Advisor %s mutation", (_case, before, after, error) => {
   const directory = mkdtempSync(join(tmpdir(), "nemoclaw-pr-review-advisor-"));
@@ -377,6 +392,55 @@ it.each([
     );
     writeFileSync(advisorPath, source.replace(before, after));
     expect(validatePrReviewAdvisorWorkflow(advisorPath)).toEqual(
+      expect.arrayContaining([expect.stringContaining(error)]),
+    );
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+it("accepts the checked-in v0 PR advisor dispatch job", () => {
+  expect(validatePrAdvisorDispatchWorkflow()).toEqual([]);
+});
+
+it.each([
+  [
+    "missing checks dependency",
+    "needs: [checks]",
+    "needs: [changes]",
+    "v0 advisor dispatch must depend only on the green checks gate",
+  ],
+  [
+    "fork PR restriction",
+    "github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw'",
+    "true",
+    "v0 advisor dispatch must restrict execution with",
+  ],
+  [
+    "v0 base branch restriction",
+    "github.event.pull_request.base.ref == 'v0'",
+    "github.event.pull_request.base.ref == 'main'",
+    "v0 advisor dispatch must restrict execution with",
+  ],
+  [
+    "green checks result gate",
+    "needs.checks.result == 'success'",
+    "true",
+    "v0 advisor dispatch must restrict execution with",
+  ],
+  [
+    "untrusted branch dispatch",
+    "--ref v0",
+    "--ref HEAD",
+    "v0 advisor dispatch must invoke trusted pr-review-advisor.yaml on ref v0",
+  ],
+])("rejects an unsafe v0 PR advisor dispatch %s mutation", (_case, before, after, error) => {
+  const directory = mkdtempSync(join(tmpdir(), "nemoclaw-pr-advisor-dispatch-"));
+  const prPath = join(directory, "pr.yaml");
+  try {
+    const source = readFileSync(join(process.cwd(), ".github/workflows/pr.yaml"), "utf8");
+    writeFileSync(prPath, source.replace(before, after));
+    expect(validatePrAdvisorDispatchWorkflow(prPath)).toEqual(
       expect.arrayContaining([expect.stringContaining(error)]),
     );
   } finally {

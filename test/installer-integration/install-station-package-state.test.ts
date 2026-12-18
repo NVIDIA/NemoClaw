@@ -114,6 +114,79 @@ ${body}
 }
 
 describe("DGX Station package state", () => {
+  const factoryBaseosServices = {
+    CLOUD_INIT: "25.3-0ubuntu1~24.04.1",
+    FLUENT_BIT: "4.2.1",
+    SSSD_COMMON: "2.9.4-1.1ubuntu6.4",
+  };
+  const updatedBaseosServices = {
+    CLOUD_INIT: "26.2-0ubuntu1~24.04.2",
+    FLUENT_BIT: "5.1.5",
+    SSSD_COMMON: "2.9.4-1.1ubuntu6.9",
+  };
+
+  it.each([
+    {
+      scenario: "the factory service versions",
+      services: factoryBaseosServices,
+      docker: "",
+      status: 0,
+      diagnostic: "baseos_packages=exact",
+    },
+    {
+      scenario: "the updated service versions",
+      services: updatedBaseosServices,
+      docker: "",
+      status: 0,
+      diagnostic: "baseos_packages=exact",
+    },
+    {
+      scenario: "mixed service versions",
+      services: { ...updatedBaseosServices, FLUENT_BIT: factoryBaseosServices.FLUENT_BIT },
+      docker: "",
+      status: 1,
+      diagnostic: "updated service packages: fluent-bit=5.1.5 (mismatch)",
+    },
+    {
+      scenario: "an unqualified service version",
+      services: { ...updatedBaseosServices, CLOUD_INIT: "27.0" },
+      docker: "",
+      status: 1,
+      diagnostic: "updated service packages: cloud-init=26.2-0ubuntu1~24.04.2 (mismatch)",
+    },
+    {
+      scenario: "Docker version drift",
+      services: updatedBaseosServices,
+      docker: "5:30.0.0-1~ubuntu.24.04~noble",
+      status: 1,
+      diagnostic: "docker-ce=5:29.2.1-1~ubuntu.24.04~noble (mismatch)",
+    },
+  ])("checks the Colossus BaseOS package inventory with $scenario", (testCase) => {
+    const { result, output } = runSourced(
+      `
+installed_package_record() {
+  if [[ "$1" == docker-ce && -n "$BASEOS_TEST_DOCKER_VERSION" ]]; then
+    printf 'ii |arm64|%s' "$BASEOS_TEST_DOCKER_VERSION"
+    return
+  fi
+  local spec
+  for spec in "\${BASEOS_SHARED_PACKAGE_SPECS[@]}" \
+    "cloud-init=$CLOUD_INIT" "fluent-bit=$FLUENT_BIT" "sssd-common=$SSSD_COMMON"; do
+    if [[ "\${spec%%=*}" == "$1" ]]; then
+      printf 'ii |arm64|%s' "\${spec#*=}"
+      return
+    fi
+  done
+  return 1
+}
+verify_baseos_packages
+`,
+      { ...testCase.services, BASEOS_TEST_DOCKER_VERSION: testCase.docker },
+    );
+    expect(result.status, output).toBe(testCase.status);
+    expect(output).toContain(testCase.diagnostic);
+  });
+
   it.each([
     { label: "missing", queryStatus: "1", record: "", expected: "missing" },
     {
