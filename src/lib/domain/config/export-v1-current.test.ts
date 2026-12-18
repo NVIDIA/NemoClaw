@@ -19,6 +19,7 @@ import {
   tavilySnapshot,
   tunedSnapshot,
 } from "./export-source-test-fixture";
+import { toolingSnapshot } from "../../../../test/e2e/support/config-export-tooling-fixture";
 
 const consumer = createV1ParseConsumer();
 afterAll(consumer.dispose);
@@ -44,9 +45,24 @@ const cases = [
   { name: "hermes tavily", source: () => tavilySnapshot("hermes"), example: V1_EXAMPLE.hermes },
   { name: "openclaw proxy", source: proxySnapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
+  {
+    name: "openclaw skills, MCP, and tool settings",
+    source: () => toolingSnapshot("openclaw"),
+    example: V1_EXAMPLE.openclaw,
+  },
+  {
+    name: "hermes skills, MCP, and tool settings",
+    source: () => toolingSnapshot("hermes"),
+    example: V1_EXAMPLE.hermes,
+  },
+  {
+    name: "deepagents skills and MCP",
+    source: () => toolingSnapshot("langchain-deepagents-code"),
+    example: V1_EXAMPLE.deepagents,
+  },
 ];
 
-describe("parsed web-search shape (#14580)", () => {
+describe("parsed web-search and MCP integration shape (#14580, #15306)", () => {
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
     "exposes the Brave integration and the agent's reference to it",
     testTimeoutOptions(15 * 60_000),
@@ -57,6 +73,36 @@ describe("parsed web-search shape (#14580)", () => {
         "brave-search": { provider: "brave", credentialReference: "BRAVE_API_KEY" },
       });
       expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["brave-search"]);
+    },
+  );
+
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
+    "exposes skills, MCP servers, and collision-free MCP API integrations in the parsed v1 document",
+    testTimeoutOptions(15 * 60_000),
+    async () => {
+      const exported = await exportSnapshots([toolingSnapshot("openclaw")]);
+      const summary = summarizeV1Parse(consumer.parse(exported.writeStdout.mock.calls[0]![0]));
+      expect(summary.sandboxes.alpha).toMatchObject({
+        integrationRefs: ["mcp-bookings", "mcp-alerts"],
+        skillDirectories: [
+          { skill: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture" },
+        ],
+        mcpServers: ["alerts", "bookings", "local-notes"],
+      });
+      expect(summary.integrations).toEqual({
+        "mcp-bookings": {
+          kind: "api",
+          endpoints: ["https://api.githubcopilot.com/mcp"],
+          credentialReference: "BOOKINGS_API_KEY",
+          sandboxEnv: "BOOKINGS_API_KEY",
+        },
+        "mcp-alerts": {
+          kind: "api",
+          endpoints: ["https://alerts.example.com/sse"],
+          credentialReference: "BOOKINGS_API_KEY",
+          sandboxEnv: "MCP_ALERTS_KEY",
+        },
+      });
     },
   );
 });

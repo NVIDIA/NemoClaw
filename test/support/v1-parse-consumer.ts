@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { V1ALPHA1_CHECKED_REVISION } from "../../src/lib/domain/config/v1alpha1-checked-revision";
+import { V1ALPHA1_CHECKED_REVISION } from "../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const CONSUMER_SOURCE = path.join(
@@ -27,12 +27,27 @@ const PASSTHROUGH_ENV = [
   "TMPDIR",
 ] as const;
 
+function protocOnPath(): string | undefined {
+  for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!directory) continue;
+    const candidate = path.join(directory, "protoc");
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Keep searching PATH.
+    }
+  }
+  return undefined;
+}
+
 function consumerEnvironment(values: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   for (const key of PASSTHROUGH_ENV) {
     if (process.env[key] !== undefined) environment[key] = process.env[key];
   }
-  return { ...environment, ...values };
+  const protoc = protocOnPath();
+  return { ...environment, ...(protoc ? { PROTOC: protoc } : {}), ...values };
 }
 
 export interface V1ParseEvidence {
@@ -169,7 +184,16 @@ export function createV1ParseConsumer() {
 
 export interface V1ParseSummary {
   revision: typeof V1ALPHA1_CHECKED_REVISION;
-  sandboxes: Record<string, { harnessKind: string; imageRef: string; integrationRefs: string[] }>;
+  sandboxes: Record<
+    string,
+    {
+      harnessKind: string;
+      imageRef: string;
+      integrationRefs: string[];
+      skillDirectories?: Array<{ folder?: string; skill?: string }>;
+      mcpServers?: string[];
+    }
+  >;
   integrations: Record<
     string,
     {
@@ -177,6 +201,7 @@ export interface V1ParseSummary {
       kind?: string;
       endpoints?: string[];
       credentialReference: string;
+      sandboxEnv?: string;
     }
   >;
 }
@@ -187,25 +212,38 @@ export function summarizeV1Parse(evidence: V1ParseEvidence): V1ParseSummary {
   return {
     revision: evidence.revision,
     sandboxes: Object.fromEntries(
-      Object.entries<Record<string, any>>(spec.sandboxes ?? {}).map(([name, sandbox]) => [
-        name,
-        {
-          harnessKind: sandbox.harness.kind,
-          imageRef: sandbox.image?.ref,
-          integrationRefs: sandbox.agent.integration_refs ?? sandbox.agent.integrationRefs ?? [],
-        },
-      ]),
+      Object.entries<Record<string, any>>(spec.sandboxes ?? {}).map(([name, sandbox]) => {
+        const directories = sandbox.agent?.skills?.directories as
+          | Array<{ folder?: string; skill?: string }>
+          | undefined;
+        const servers = sandbox.agent?.mcp?.servers as Record<string, unknown> | undefined;
+        const mcpServerNames = servers ? Object.keys(servers).sort() : [];
+        return [
+          name,
+          {
+            harnessKind: sandbox.harness.kind,
+            imageRef: sandbox.image?.ref,
+            integrationRefs: sandbox.agent.integration_refs ?? sandbox.agent.integrationRefs ?? [],
+            ...(directories && directories.length > 0 ? { skillDirectories: directories } : {}),
+            ...(mcpServerNames.length > 0 ? { mcpServers: mcpServerNames } : {}),
+          },
+        ];
+      }),
     ),
     integrations: Object.fromEntries(
-      Object.entries<Record<string, any>>(spec.integrations ?? {}).map(([name, integration]) => [
-        name,
-        {
-          ...(integration.provider !== undefined
-            ? { provider: integration.provider }
-            : { kind: integration.kind, endpoints: integration.endpoints }),
-          credentialReference: integration.credential?.env,
-        },
-      ]),
+      Object.entries<Record<string, any>>(spec.integrations ?? {}).map(([name, integration]) => {
+        const sandboxEnv = integration.sandboxEnv ?? integration.sandbox_env;
+        return [
+          name,
+          {
+            ...(integration.provider !== undefined
+              ? { provider: integration.provider }
+              : { kind: integration.kind, endpoints: integration.endpoints }),
+            credentialReference: integration.credential?.env,
+            ...(typeof sandboxEnv === "string" ? { sandboxEnv } : {}),
+          },
+        ];
+      }),
     ),
   };
 }

@@ -86,6 +86,65 @@ const ExportRouteSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const ExportToolsSchema = Type.Object(
+  {
+    enabled: Type.Optional(Type.Array(NonEmptyStringSchema)),
+    blocked: Type.Optional(Type.Array(NonEmptyStringSchema, { minItems: 1 })),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+const ExportSkillDirectoryEntrySchema = Type.Union([
+  Type.Object({ folder: NonEmptyStringSchema }, { additionalProperties: false }),
+  Type.Object({ skill: NonEmptyStringSchema }, { additionalProperties: false }),
+]);
+const ExportSkillsSchema = Type.Object(
+  {
+    directories: Type.Optional(Type.Array(ExportSkillDirectoryEntrySchema, { minItems: 1 })),
+    duplicates: Type.Optional(Type.Literal("reject")),
+    bundled: Type.Optional(
+      Type.Object(
+        {
+          enabled: Type.Optional(Type.Boolean()),
+          include: Type.Optional(Type.Array(NonEmptyStringSchema)),
+          exclude: Type.Optional(Type.Array(NonEmptyStringSchema)),
+        },
+        { additionalProperties: false, minProperties: 1 },
+      ),
+    ),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+const ExportStdioMcpServerSchema = Type.Object(
+  {
+    transport: Type.Literal("stdio"),
+    url: NonEmptyStringSchema,
+    args: Type.Optional(Type.Array(Type.String(), { minItems: 1 })),
+    env: Type.Optional(Type.Record(NonEmptyStringSchema, Type.String(), { minProperties: 1 })),
+    exposure: Type.Literal("harness_native"),
+  },
+  { additionalProperties: false },
+);
+const ExportRemoteMcpServerSchema = Type.Object(
+  {
+    transport: Type.Union([Type.Literal("streamable-http"), Type.Literal("sse")]),
+    url: NonEmptyStringSchema,
+    exposure: Type.Literal("harness_native"),
+    custom_headers: Type.Optional(
+      Type.Record(NonEmptyStringSchema, Type.String(), { minProperties: 1 }),
+    ),
+  },
+  { additionalProperties: false },
+);
+const ExportMcpSchema = Type.Object(
+  {
+    servers: Type.Record(
+      NonEmptyStringSchema,
+      Type.Union([ExportStdioMcpServerSchema, ExportRemoteMcpServerSchema]),
+      { minProperties: 1 },
+    ),
+  },
+  { additionalProperties: false },
+);
 const ExportAgentSchema = Type.Object(
   {
     name: LocalNameSchema,
@@ -96,19 +155,78 @@ const ExportAgentSchema = Type.Object(
     auth: Type.Optional(
       Type.Object({ method: Type.Literal("api-key") }, { additionalProperties: false }),
     ),
-    integrationRefs: Type.Optional(Type.Array(LocalNameSchema, { minItems: 1 })),
-    tools: Type.Optional(UnknownRecordSchema),
-    skills: Type.Optional(UnknownRecordSchema),
-    mcp: Type.Optional(UnknownRecordSchema),
+    integrationRefs: Type.Optional(Type.Array(LocalNameSchema, { minItems: 1, uniqueItems: true })),
+    tools: Type.Optional(ExportToolsSchema),
+    skills: Type.Optional(ExportSkillsSchema),
+    mcp: Type.Optional(ExportMcpSchema),
   },
   { additionalProperties: false },
 );
-const ExportHarnessFields = {
-  runtime: Type.Optional(
-    Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
-  ),
-  settings: Type.Optional(UnknownRecordSchema),
-};
+const OpenClawHarnessSettingsSchema = Type.Object(
+  {
+    tools: Type.Optional(
+      Type.Object(
+        {
+          toolSearch: Type.Optional(Type.Boolean()),
+          codeMode: Type.Optional(Type.Boolean()),
+          exec: Type.Optional(
+            Type.Object({ notifyOnExit: Type.Boolean() }, { additionalProperties: false }),
+          ),
+        },
+        { additionalProperties: false, minProperties: 1 },
+      ),
+    ),
+    plugins: Type.Optional(
+      Type.Object(
+        {
+          bundled: Type.Object(
+            {
+              entries: Type.Object(
+                {
+                  "memory-core": Type.Object(
+                    {
+                      config: Type.Object(
+                        {
+                          dreaming: Type.Object(
+                            { enabled: Type.Boolean() },
+                            { additionalProperties: false },
+                          ),
+                        },
+                        { additionalProperties: false },
+                      ),
+                    },
+                    { additionalProperties: false },
+                  ),
+                },
+                { additionalProperties: false },
+              ),
+            },
+            { additionalProperties: false },
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+const HermesHarnessSettingsSchema = Type.Object(
+  {
+    tools: Type.Optional(
+      Type.Object(
+        {
+          tool_search: Type.Object({ enabled: Type.Boolean() }, { additionalProperties: false }),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+    plugins: Type.Optional(Type.Record(NonEmptyStringSchema, Type.Unknown(), { minProperties: 1 })),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+const ExportHarnessRuntimeSchema = Type.Optional(
+  Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
+);
 const ExportSandboxFields = {
   image: Type.Object(
     { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
@@ -148,23 +266,40 @@ const ExportIntegrationsSchema = Type.Refine(
     Object.entries(value).every(([name, entry]) =>
       entry.kind === "webSearch"
         ? name === `${entry.provider}-search`
-        : name !== "brave-search" && name !== "tavily-search",
+        : name !== "brave-search" &&
+          name !== "tavily-search" &&
+          (entry.authStyle !== "header" || entry.headerName !== undefined),
     ),
 );
+const ExportHarnessSchema = Type.Union([
+  Type.Object(
+    {
+      kind: Type.Literal("nvidia.fabric.openclaw"),
+      runtime: ExportHarnessRuntimeSchema,
+      settings: Type.Optional(OpenClawHarnessSettingsSchema),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("nvidia.fabric.hermes"),
+      runtime: ExportHarnessRuntimeSchema,
+      settings: Type.Optional(HermesHarnessSettingsSchema),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("nvidia.fabric.langchain.deepagents"),
+      runtime: ExportHarnessRuntimeSchema,
+    },
+    { additionalProperties: false },
+  ),
+]);
 const ExportSandboxSchema = Type.Object(
   {
     ...ExportSandboxFields,
-    harness: Type.Object(
-      {
-        kind: Type.Union([
-          Type.Literal("nvidia.fabric.langchain.deepagents"),
-          Type.Literal("nvidia.fabric.hermes"),
-          Type.Literal("nvidia.fabric.openclaw"),
-        ]),
-        ...ExportHarnessFields,
-      },
-      { additionalProperties: false },
-    ),
+    harness: ExportHarnessSchema,
     agent: ExportAgentSchema,
   },
   { additionalProperties: false },

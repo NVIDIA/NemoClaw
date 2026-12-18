@@ -1317,6 +1317,11 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       ...SKILL_LIFECYCLE_OWNING_PATHS,
       "agents/openclaw/manifest.yaml",
       "scripts/patch-openclaw-device-self-approval.mts",
+      "src/lib/adapters/config/live-export-agent-tooling-scripts.ts",
+      "src/lib/adapters/config/live-export-agent-tooling.ts",
+      "src/lib/domain/config/export-tooling-evidence.ts",
+      "src/lib/domain/config/verify-agent-tooling.ts",
+      "test/e2e/fixtures/openclaw-tooling-config-export-live.ts",
     ],
     environment: {
       ...hostedInference,

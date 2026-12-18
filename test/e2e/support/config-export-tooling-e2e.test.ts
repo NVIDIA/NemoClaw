@@ -1,0 +1,352 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import fs from "node:fs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
+import { summarizeV1Parse } from "../../support/v1-parse-consumer.ts";
+import { document } from "./config-export-consumer-evidence-fixture.ts";
+import {
+  passingOpenClawToolingEvidence,
+  renderToolingExport,
+  runMockedOpenClawToolingLiveFixture,
+  toolingSnapshot,
+} from "./config-export-tooling-fixture.ts";
+
+const mocks = vi.hoisted(() => ({
+  command: vi.fn(),
+  load: vi.fn(),
+  readSandboxPolicy: vi.fn(),
+  save: vi.fn(),
+  writeJson: vi.fn(),
+  writeText: vi.fn(),
+}));
+
+vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
+  load: mocks.load,
+  save: mocks.save,
+}));
+
+vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
+  namedOpenShellGateway: (name: string) => ({ kind: "named", name }),
+  cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
+}));
+
+import { verifyHermesConfigExportLive } from "../fixtures/hermes-config-export-live.ts";
+import {
+  OPENCLAW_TOOLING_MCP_ENV,
+  OPENCLAW_TOOLING_MCP_SECRET,
+  OPENCLAW_TOOLING_MCP_SERVER,
+  OPENCLAW_TOOLING_MCP_URL,
+  passesOpenClawToolingConfigExportLiveEvidence,
+} from "../fixtures/openclaw-tooling-config-export-live.ts";
+import {
+  inspectConfigExportArtifactSafety,
+  parseConfigExport,
+} from "../fixtures/phases/config-export-validation.ts";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("E2E config export tooling schema and live fixture contracts (#15306)", () => {
+  it.each(["openclaw", "hermes", "langchain-deepagents-code"] as const)(
+    "validates the real %s skills, MCP, and tool settings export against the E2E v1alpha1 schema",
+    async (agent) => {
+      const raw = await renderToolingExport(agent);
+      const parsed = parseConfigExport(raw);
+      const safety = inspectConfigExportArtifactSafety(raw, [OPENCLAW_TOOLING_MCP_SECRET], parsed);
+
+      expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
+      expect(parsed.spec.integrations?.[`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]).toMatchObject({
+        kind: "api",
+        endpoints: [OPENCLAW_TOOLING_MCP_URL],
+        credential: { env: OPENCLAW_TOOLING_MCP_ENV },
+        sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
+      });
+      expect(parsed.spec.sandboxes.alpha?.agent.mcp?.servers).toHaveProperty(
+        OPENCLAW_TOOLING_MCP_SERVER,
+      );
+      expect(parsed.spec.sandboxes.alpha?.agent.skills?.directories).toHaveLength(1);
+    },
+  );
+
+  it("preserves secondary SSE MCP collision-free sandboxEnv and static custom headers in E2E parse", async () => {
+    const raw = await renderToolingExport("openclaw");
+    const parsed = parseConfigExport(raw);
+
+    expect(parsed.spec.integrations?.["mcp-alerts"]).toEqual({
+      kind: "api",
+      endpoints: ["https://alerts.example.com/sse"],
+      credential: { env: OPENCLAW_TOOLING_MCP_ENV },
+      sandboxEnv: "MCP_ALERTS_KEY",
+      authStyle: "header",
+      headerName: "X-Api-Key",
+    });
+    expect(parsed.spec.sandboxes.alpha?.agent.mcp?.servers.alerts).toEqual({
+      transport: "sse",
+      url: "https://alerts.example.com/sse",
+      exposure: "harness_native",
+      custom_headers: {
+        "X-Api-Key": "${MCP_ALERTS_KEY}",
+        "X-Client": "nemoclaw",
+      },
+    });
+    expect(raw).toContain("# review mcp.servers.alerts");
+  });
+
+  it.each([
+    {
+      label: "Deep Agents harness.settings",
+      mutate: () => {
+        const candidate = document();
+        Object.assign(candidate.spec.sandboxes.sandbox!, {
+          harness: {
+            kind: "nvidia.fabric.langchain.deepagents",
+            settings: { tools: { toolSearch: true } },
+          },
+        });
+        return candidate;
+      },
+    },
+    {
+      label: "OpenClaw harness.settings with Hermes tool_search key",
+      mutate: () => {
+        const candidate = document({ agent: "openclaw" });
+        Object.assign(candidate.spec.sandboxes.sandbox!.harness, {
+          settings: { tools: { tool_search: { enabled: true } } },
+        });
+        return candidate;
+      },
+    },
+    {
+      label: "Hermes harness.settings with OpenClaw toolSearch key",
+      mutate: () => {
+        const candidate = document({ agent: "hermes" });
+        Object.assign(candidate.spec.sandboxes.sandbox!.harness, {
+          settings: { tools: { toolSearch: true } },
+        });
+        return candidate;
+      },
+    },
+    {
+      label: "header API integration missing headerName",
+      mutate: () => {
+        const candidate = document({ agent: "openclaw" });
+        Object.assign(candidate.spec, {
+          integrations: {
+            "mcp-bookings": {
+              kind: "api",
+              endpoints: [OPENCLAW_TOOLING_MCP_URL],
+              credential: { env: OPENCLAW_TOOLING_MCP_ENV },
+              authStyle: "header",
+            },
+          },
+        });
+        return candidate;
+      },
+    },
+    {
+      label: "MCP server with non-harness_native exposure",
+      mutate: () => {
+        const candidate = document({ agent: "openclaw" });
+        Object.assign(candidate.spec.sandboxes.sandbox!.agent, {
+          mcp: {
+            servers: {
+              bookings: {
+                transport: "streamable-http",
+                url: OPENCLAW_TOOLING_MCP_URL,
+                exposure: "gateway",
+              },
+            },
+          },
+        });
+        return candidate;
+      },
+    },
+  ])("rejects invalid E2E export contract for $label", ({ mutate }) => {
+    expect(() => parseConfigExport(JSON.stringify(mutate()))).toThrow(
+      "complete v1alpha1 export contract",
+    );
+  });
+
+  it.each([
+    {
+      label: "matches expected Hermes tooling and report lines",
+      mcpServers: [OPENCLAW_TOOLING_MCP_SERVER],
+      passed: true,
+    },
+    {
+      label: "expects no MCP servers when bookings is exported",
+      mcpServers: [],
+      passed: false,
+    },
+  ])("verifies Hermes live export evidence when caller $label", async ({ mcpServers, passed }) => {
+    const source = toolingSnapshot("hermes");
+    const raw = await renderToolingExport("hermes");
+    mocks.load.mockReturnValue({ sandboxes: { alpha: source.registry } });
+    mocks.readSandboxPolicy.mockReturnValue({
+      ok: true,
+      value: { document: source.policy.document },
+    });
+    const writeExport = async (_cmd: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({
+        exitCode: 2,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: "Config export failed (drifted).",
+      });
+    const disposables: Array<() => void> = [];
+    const parsedSummary = summarizeV1Parse({
+      revision: V1ALPHA1_CHECKED_REVISION,
+      document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
+    });
+
+    const outcome = await verifyHermesConfigExportLive({
+      artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
+      cleanup: {
+        trackDisposable: (_name: string, fn: () => void) => disposables.push(fn),
+      } as never,
+      enabled: true,
+      env: {},
+      host: { command: mocks.command } as never,
+      publishedTooling: {
+        skillDirectories: [{ skill: "/sandbox/.hermes/skills/user-audit" }],
+        mcpServers,
+        mcpIntegrations: {
+          [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
+            endpoints: [OPENCLAW_TOOLING_MCP_URL],
+            credentialReference: OPENCLAW_TOOLING_MCP_ENV,
+            sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
+          },
+        },
+        reportSubstrings: [
+          "# review skills.directories",
+          `# review mcp_servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
+          "# omitted tools.enabledGateways",
+        ],
+      },
+      redactionValues: [OPENCLAW_TOOLING_MCP_SECRET],
+      sandboxName: "alpha",
+      validateWithPinnedV1: () => parsedSummary,
+    });
+    disposables.map((fn) => fn());
+
+    expect(outcome).toEqual({ checked: true, passed });
+    expect(mocks.writeJson).toHaveBeenCalledWith(
+      "hermes-config-export-live-evidence.json",
+      expect.objectContaining({
+        toolDisclosureMatches: true,
+        toolingMatches: passed,
+        policyMatches: true,
+        credentialValuesOmitted: true,
+      }),
+    );
+  });
+
+  it("verifies OpenClaw live tooling export, drifted refusal, and cleanup restoration", async () => {
+    mocks.load.mockImplementation(() => ({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "https://inference.example/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    }));
+    const run = await runMockedOpenClawToolingLiveFixture({});
+
+    expect(run.result).toEqual({ passed: true });
+    expect(run.writtenJson[0]?.payload).toEqual(passingOpenClawToolingEvidence());
+    expect(run.writtenText).toHaveLength(1);
+    expect(run.hostCalls.map((args) => args.slice(1, 4))).toEqual([
+      ["alpha", "mcp", "add"],
+      ["config", "export", "alpha"],
+      ["config", "export", "alpha"],
+      ["alpha", "mcp", "remove"],
+    ]);
+    expect(run.sandboxShellCalls).toHaveLength(3);
+  });
+
+  it("fails OpenClaw live tooling evidence when drifted MCP state unexpectedly publishes", async () => {
+    mocks.load.mockImplementation(() => ({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "https://inference.example/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    }));
+    const run = await runMockedOpenClawToolingLiveFixture({ driftedSucceeds: true });
+
+    expect(run.result).toEqual({ passed: false });
+    expect(run.writtenText).toHaveLength(0);
+    expect(run.writtenJson[0]?.payload).toMatchObject({
+      driftedMcpPreventedPublication: false,
+      driftedMcpReported: false,
+    });
+  });
+
+  it("records expected HTTP credential refusal for OpenClaw live tooling export in mock HTTP mode", async () => {
+    mocks.load.mockImplementation(() => ({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "http://host.openshell.internal:18080/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    }));
+    const run = await runMockedOpenClawToolingLiveFixture({
+      endpointUrl: "http://host.openshell.internal:18080/v1",
+    });
+
+    expect(run.result).toEqual({ passed: true });
+    expect(run.writtenJson[0]?.payload).toEqual({
+      outcome: "expected-http-credential-refusal",
+      credentialValuesOmitted: true,
+      outputFileAbsent: true,
+      refusalReported: true,
+    });
+  });
+
+  it.each([
+    "agentMatches",
+    "consumerPassed",
+    "credentialValuesOmitted",
+    "driftedMcpPreventedPublication",
+    "driftedMcpReported",
+    "harnessToolSettingsMatch",
+    "mcpIntegrationMatches",
+    "mcpPolicyStrippedCredentialBinding",
+    "mcpProviderRulesOmitted",
+    "mcpServersMatch",
+    "reportLinesMatch",
+    "skillsMatch",
+  ] as const)("rejects OpenClaw live tooling evidence when %s is false", (field) => {
+    expect(
+      passesOpenClawToolingConfigExportLiveEvidence({
+        ...passingOpenClawToolingEvidence(),
+        [field]: false,
+      }),
+    ).toBe(false);
+  });
+});
