@@ -431,11 +431,8 @@ impl JourneyWizard {
                 ));
             }
             if let Some(images) = images {
-                let detail = question
-                    .choices()
-                    .get(selected)
-                    .and_then(Value::as_str)
-                    .and_then(|reference| images.details.get(reference));
+                let selected_ref = question.choices().get(selected).and_then(Value::as_str);
+                let detail = selected_ref.and_then(|reference| images.details.get(reference));
                 let created = detail
                     .and_then(|detail| detail.created)
                     .and_then(|created| time::OffsetDateTime::from_unix_timestamp(created).ok())
@@ -446,6 +443,9 @@ impl JourneyWizard {
                     });
                 let revision = detail.and_then(|detail| detail.revision.as_deref());
                 let mut parts = Vec::new();
+                if let Some(digest) = selected_ref.and_then(short_digest) {
+                    parts.push(digest);
+                }
                 if let Some(created) = created {
                     parts.push(format!("created {created}"));
                 }
