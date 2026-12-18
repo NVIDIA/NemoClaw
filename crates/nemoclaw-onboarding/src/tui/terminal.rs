@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{app::JourneyWizard, hero, logo::BrandImage, motion::Motion, receipt::Receipt};
+use super::{
+    app::JourneyWizard,
+    hero,
+    logo::BrandImage,
+    motion::{Motion, Scene, reduced_motion_enabled},
+    receipt::Receipt,
+};
 use crate::express::{self, ExpressMode, Host, Offer};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use nemoclaw_authoring::{
@@ -26,6 +32,39 @@ use std::{
 
 /// One frame every ~33 ms: about 30 frames a second.
 const FRAME: Duration = Duration::from_millis(33);
+/// With reduced motion, how long to wait for input before checking for
+/// cancellation again. Nothing is drawn when the wait ends.
+const IDLE_WAIT: Duration = Duration::from_millis(250);
+
+/// When frames are due: about 30 a second, or none at rest with reduced motion.
+struct Pace {
+    drawn: Instant,
+    reduced: bool,
+}
+
+impl Pace {
+    fn new(now: Instant, reduced: bool) -> Self {
+        Self {
+            drawn: now,
+            reduced,
+        }
+    }
+
+    /// Whether the next idle frame is due; with reduced motion, never.
+    fn due(&self, now: Instant) -> bool {
+        !self.reduced && now.saturating_duration_since(self.drawn) >= FRAME
+    }
+
+    /// How long to wait for input before the next idle frame.
+    fn until_due(&self, now: Instant) -> Duration {
+        if self.reduced {
+            return IDLE_WAIT;
+        }
+        FRAME
+            .saturating_sub(now.saturating_duration_since(self.drawn))
+            .max(Duration::from_millis(1))
+    }
+}
 
 /// What the questionnaire saved, and the receipt to leave in the scrollback
 /// once the file is written.
@@ -89,20 +128,20 @@ struct Stage {
     snapshot: Option<Buffer>,
     hero: Option<(Rect, bool)>,
     loading: Option<Rect>,
-    drawn: Instant,
+    pace: Pace,
+    /// The scene last drawn, so reduced motion repaints only what changed.
+    shown: Option<Scene>,
 }
 
 impl Stage {
     /// Whether the next frame is due.
     fn due(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.drawn) >= FRAME
+        self.pace.due(now)
     }
 
     /// How long until the next frame.
     fn until_due(&self, now: Instant) -> Duration {
-        FRAME
-            .saturating_sub(now.saturating_duration_since(self.drawn))
-            .max(Duration::from_millis(1))
+        self.pace.until_due(now)
     }
 
     /// Draw the whole questionnaire for this moment.
@@ -117,7 +156,8 @@ impl Stage {
         self.snapshot = Some(completed.buffer.clone());
         self.hero = wizard.hero.get();
         self.loading = wizard.loading.get();
-        self.drawn = now;
+        self.pace.drawn = now;
+        self.shown = Some(scene);
         Ok(())
     }
 
@@ -133,10 +173,12 @@ impl Stage {
     }
 
     /// While a read holds the questionnaire, keep the header alive: repaint
-    /// it over the last full frame when a frame is due.
+    /// it over the last full frame when a frame is due. With reduced motion,
+    /// repaint only when the scene changed, as when the read's status shows.
     fn tick(&mut self) -> io::Result<()> {
         let now = Instant::now();
-        if !self.due(now) {
+        let reduced = self.pace.reduced;
+        if !reduced && !self.due(now) {
             return Ok(());
         }
         let (Some(snapshot), Some((area, compact))) = (&self.snapshot, self.hero) else {
@@ -147,6 +189,9 @@ impl Stage {
             return Ok(());
         }
         let scene = self.motion.scene(now);
+        if reduced && self.shown.as_ref() == Some(&scene) {
+            return Ok(());
+        }
         let brand = self.brand;
         self.terminal.draw(|frame| {
             let buffer = frame.buffer_mut();
@@ -169,7 +214,8 @@ impl Stage {
                 }
             }
         })?;
-        self.drawn = now;
+        self.pace.drawn = now;
+        self.shown = Some(scene);
         Ok(())
     }
 }
@@ -210,14 +256,16 @@ pub(crate) async fn run(
         },
     )?;
     let now = Instant::now();
+    let reduced = reduced_motion_enabled();
     let stage = RefCell::new(Stage {
         terminal,
-        motion: Motion::new(now, color_enabled()),
+        motion: Motion::new(now, color_enabled()).with_reduced_motion(reduced),
         brand,
         snapshot: None,
         hero: None,
         loading: None,
-        drawn: now,
+        pace: Pace::new(now, reduced),
+        shown: None,
     });
     let mut wizard = JourneyWizard::new(capabilities, state)
         .with_local_engine_candidates(nemoclaw_discovery::local_engine_candidates())
@@ -379,7 +427,7 @@ pub(crate) async fn run(
 }
 
 /// Run the celebratory wave down the completed steps. Any key ends it at
-/// once; Ctrl+C still cancels.
+/// once; Ctrl+C still cancels. With reduced motion there is no wave.
 fn celebrate(stage: &RefCell<Stage>, wizard: &JourneyWizard) -> Result<(), Error> {
     let terminal_error = |_| Error::State("terminal output could not be drawn");
     stage.borrow_mut().motion.celebrate(Instant::now());
@@ -926,5 +974,25 @@ mod tests {
         assert!(matches!(result, Ok(None)));
         assert!(discovery_cancel.is_cancelled());
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn reduced_motion_never_schedules_an_idle_frame() {
+        let start = Instant::now();
+        let pace = Pace::new(start, true);
+        for ms in [0, 33, 100, 10_000] {
+            let now = start + Duration::from_millis(ms);
+            assert!(!pace.due(now), "due at {ms} ms");
+            assert!(pace.until_due(now) >= IDLE_WAIT, "at {ms} ms");
+        }
+    }
+
+    #[test]
+    fn full_motion_draws_about_thirty_frames_a_second() {
+        let start = Instant::now();
+        let pace = Pace::new(start, false);
+        assert!(!pace.due(start));
+        assert!(pace.until_due(start) <= FRAME);
+        assert!(pace.due(start + FRAME));
     }
 }
