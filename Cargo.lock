@@ -3089,6 +3089,7 @@ dependencies = [
  "tokio-tungstenite 0.29.0",
  "tonic",
  "url",
+ "vt100",
 ]
 
 [[package]]
