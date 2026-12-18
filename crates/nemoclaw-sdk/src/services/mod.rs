@@ -25,7 +25,7 @@ pub use installers::ollama::{
     ExternalOllama, ExternalOllamaModel, ManagedOllama, OllamaMemory, OllamaModel, OllamaProxy,
     OllamaServing,
 };
-pub(crate) use registry::InstallPlans;
+pub(crate) use registry::{InstallPlans, RELEASE_OR_BUILT_IMAGE};
 pub use registry::{
     ResourceBehavior, ResourceSchema, ServiceDefinition, resource_behavior, resource_schemas,
 };
