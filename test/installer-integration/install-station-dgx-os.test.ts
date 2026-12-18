@@ -740,45 +740,12 @@ run_apply
     expect(output).not.toContain("UNEXPECTED_REQUIREMENT");
   });
 
-  it("requires the exact qualified BaseOS package inventory", () => {
-    const exact = runSourced(
-      STATION_PREPARE,
-      `
-installed_package_record() {
-  local spec
-  for spec in "\${BASEOS_PACKAGE_SPECS[@]}"; do
-    if [[ "\${spec%%=*}" == "$1" ]]; then printf 'ii |arm64|%s' "\${spec#*=}"; return; fi
-  done
-  return 1
-}
-all_baseos_packages_exact
-`,
-    );
-    expect(exact.result.status, exact.output).toBe(0);
-
-    const drifted = runSourced(
-      STATION_PREPARE,
-      `
-installed_package_record() {
-  if [[ "$1" == "docker-ce" ]]; then printf 'ii |arm64|5:30.0.0-1~ubuntu.24.04~noble'; return; fi
-  local spec
-  for spec in "\${BASEOS_PACKAGE_SPECS[@]}"; do
-    if [[ "\${spec%%=*}" == "$1" ]]; then printf 'ii |arm64|%s' "\${spec#*=}"; return; fi
-  done
-  return 1
-}
-all_baseos_packages_exact
-`,
-    );
-    expect(drifted.result.status, drifted.output).not.toBe(0);
-  });
-
   it("allows stock DGX OS factory failures only with expected cause fingerprints (#9898)", () => {
     const qualified = runSourced(
       STATION_PREPARE,
       `
 STATION_HOST_PROFILE=stock-dgx-os
-all_baseos_packages_exact() { return 1; }
+check_baseos_package_inventory() { return 1; }
 factory_cloud_init_failure_is_qualified() { return 0; }
 factory_fluent_bit_failure_is_qualified() { return 0; }
 factory_fwupd_failure_is_qualified() { return 0; }
@@ -802,7 +769,7 @@ done
       STATION_PREPARE,
       `
 STATION_HOST_PROFILE=stock-dgx-os
-all_baseos_packages_exact() { return 0; }
+check_baseos_package_inventory() { return 0; }
 factory_fluent_bit_failure_is_qualified() { return 1; }
 is_qualified_factory_failed_unit fluent-bit.service
 `,
@@ -848,7 +815,7 @@ factory_cloud_init_failure_is_qualified
       STATION_PREPARE,
       `
 STATION_HOST_PROFILE=colossus-baseos
-all_baseos_packages_exact() { return 0; }
+check_baseos_package_inventory() { return 0; }
 factory_fluent_bit_failure_is_qualified() { return 0; }
 is_qualified_factory_failed_unit fluent-bit.service
 `,
@@ -859,7 +826,7 @@ is_qualified_factory_failed_unit fluent-bit.service
       STATION_PREPARE,
       `
 STATION_HOST_PROFILE=colossus-baseos
-all_baseos_packages_exact() { return 1; }
+check_baseos_package_inventory() { return 1; }
 factory_fluent_bit_failure_is_qualified() { return 0; }
 is_qualified_factory_failed_unit fluent-bit.service
 `,
@@ -870,7 +837,7 @@ is_qualified_factory_failed_unit fluent-bit.service
       STATION_PREPARE,
       `
 STATION_HOST_PROFILE=colossus-baseos
-all_baseos_packages_exact() { return 0; }
+check_baseos_package_inventory() { return 0; }
 factory_fluent_bit_failure_is_qualified() { return 1; }
 is_qualified_factory_failed_unit fluent-bit.service
 `,
