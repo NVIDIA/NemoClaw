@@ -95,7 +95,7 @@ pub(super) struct Motion {
     waved: Option<Instant>,
     seed: u32,
     moment: Option<Moment>,
-    pub(super) status: Option<&'static str>,
+    status: Option<(&'static str, Instant)>,
     color: bool,
 }
 
@@ -178,6 +178,17 @@ impl Motion {
         self.waved = Some(now);
     }
 
+    /// Record an in-flight discovery read; its inline label stays hidden for
+    /// 150 ms so fast local reads never flash across the screen.
+    pub(super) fn begin_scan(&mut self, status: &'static str, now: Instant) {
+        self.status = Some((status, now));
+    }
+
+    /// Clear any active discovery read, returning whether one was active.
+    pub(super) fn clear_scan(&mut self) -> bool {
+        self.status.take().is_some()
+    }
+
     /// Whether the wave is still running.
     pub(super) fn celebrating(&self, now: Instant) -> bool {
         self.waved
@@ -222,7 +233,10 @@ impl Motion {
             wave: since(self.waved)
                 .filter(|elapsed| *elapsed < WAVE)
                 .map(|elapsed| elapsed.as_secs_f32() / WAVE.as_secs_f32()),
-            status: self.status,
+            status: self.status.and_then(|(text, started)| {
+                (now.saturating_duration_since(started) >= Duration::from_millis(150))
+                    .then_some(text)
+            }),
             color: self.color,
         }
     }

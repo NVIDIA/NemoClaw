@@ -124,7 +124,7 @@ impl Stage {
     /// Draw the questionnaire while the target answers `status`.
     fn scan(&mut self, wizard: &JourneyWizard, status: &'static str) -> io::Result<()> {
         let now = Instant::now();
-        self.motion.status = Some(status);
+        self.motion.begin_scan(status, now);
         // Settle title decode immediately so the heading never freezes as
         // braille dots while a network or engine read runs.
         self.motion.observe(wizard, now);
@@ -256,7 +256,7 @@ pub(crate) async fn run(
         }
         {
             let mut stage = stage.borrow_mut();
-            if stage.motion.status.take().is_some() {
+            if stage.motion.clear_scan() {
                 stage.motion.trigger_reveal(Instant::now());
             }
             if needs_render || stage.due(Instant::now()) {
@@ -357,7 +357,7 @@ pub(crate) async fn run(
             KeyCode::Enter if discover && wizard.reviewing() => {
                 stage
                     .borrow_mut()
-                    .scan(&wizard, "Verifying this machine…")?;
+                    .scan(&wizard, "Checking your environment…")?;
                 match accept_review(
                     &mut wizard,
                     read_target,

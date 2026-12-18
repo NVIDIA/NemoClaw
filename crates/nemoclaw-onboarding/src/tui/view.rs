@@ -310,7 +310,7 @@ impl JourneyWizard {
         }
         lines.push(Line::from(""));
         let mut focus = None;
-        let loading_options = scene.status.is_some()
+        let loading_options = (scene.pose.scanning || scene.status.is_some())
             && (question.id().ends_with("/image/ref")
                 || question.kind() == JourneyQuestionKind::Image
                 || question.kind() == JourneyQuestionKind::InferenceModel);
@@ -752,7 +752,10 @@ impl JourneyWizard {
             lines.push(Line::from(""));
         }
         lines.extend(information_lines(&resolution));
-        if self.saveable() {
+        if scene.status.is_some() {
+            lines.extend(loading_lines(scene, usize::from(width)));
+            lines.push(Line::from(""));
+        } else if self.saveable() {
             let mut cta = vec![
                 Span::styled("Press ", Style::new().fg(WHITE)),
                 Span::styled(
@@ -1298,7 +1301,7 @@ impl JourneyWizard {
             ..question
         };
         render_question(frame, text, lines, focus, title);
-        if scene.status.is_some() && needed >= 1 {
+        if (scene.pose.scanning || scene.status.is_some()) && needed >= 1 {
             let start_y = text.y + u16::try_from(needed.saturating_sub(1)).unwrap_or(0);
             if start_y < text.bottom() {
                 self.loading

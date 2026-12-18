@@ -44,7 +44,6 @@ const FACE: [(u8, u8, u8); 6] = [
 const SIDE: (u8, u8, u8) = (38, 92, 34);
 const SHINE: (u8, u8, u8) = (240, 255, 200);
 const HAIRLINE_DIM: (u8, u8, u8) = (34, 66, 36);
-const SPINNER: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
 const EMBLEM_WIDTH: u16 = 28;
 const COMPACT_EMBLEM_WIDTH: u16 = 8;
 
@@ -144,7 +143,8 @@ fn render_full(buffer: &mut Buffer, area: Rect, scene: &Scene, brand: Option<Bra
     if area.height >= FULL_HEIGHT {
         let line_width = rest.saturating_sub(x).min(WORDMARK_WIDTH + brand_width);
         let line_area = Rect::new(x, area.y + 7, line_width, 1);
-        status_or_texture(buffer, line_area, scene);
+        let line = texture_line(scene, usize::from(line_area.width));
+        buffer.set_line(line_area.x, line_area.y, &line, line_area.width);
     }
 }
 
@@ -186,45 +186,9 @@ fn render_compact(buffer: &mut Buffer, area: Rect, scene: &Scene, brand: Option<
     if area.height > 1 {
         let line_width = rest.saturating_sub(x).min(36);
         let line_area = Rect::new(x, area.y + 1, line_width, 1);
-        status_or_texture(buffer, line_area, scene);
+        let line = texture_line(scene, usize::from(line_area.width));
+        buffer.set_line(line_area.x, line_area.y, &line, line_area.width);
     }
-}
-
-/// The live status while the target is read; otherwise the sleek hairline.
-fn status_or_texture(buffer: &mut Buffer, area: Rect, scene: &Scene) {
-    let line = match scene.status {
-        Some(status) => status_line(scene, status),
-        None => texture_line(scene, usize::from(area.width)),
-    };
-    buffer.set_line(area.x, area.y, &line, area.width);
-}
-
-/// A pulsing spinner, the label, and a sleek gliding hairline pulse.
-fn status_line(scene: &Scene, status: &'static str) -> Line<'static> {
-    let time = scene.pose.time;
-    let frame = (time * 12.0) as usize;
-    let mut spans = vec![
-        Span::styled(
-            format!("{} ", SPINNER[frame % SPINNER.len()]),
-            Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            status,
-            Style::new()
-                .fg(rgb((238, 245, 238)))
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("  "),
-    ];
-    let pulse = (time * 14.0).rem_euclid(24.0) - 4.0;
-    for index in 0..16 {
-        let d = (index as f32 - pulse) / 2.6;
-        let glow = (-d * d).exp();
-        let ch = if glow > 0.55 { "━" } else { "─" };
-        let color = mix(HAIRLINE_DIM, LIME, glow);
-        spans.push(Span::styled(ch, Style::new().fg(rgb(color))));
-    }
-    Line::from(spans)
 }
 
 /// A whisper-quiet hairline tucked under the wordmark that fades softly at

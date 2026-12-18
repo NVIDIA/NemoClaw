@@ -5217,10 +5217,10 @@ fn a_new_title_resolves_from_braille_noise_into_text() {
 }
 
 #[test]
-fn discovery_shows_a_live_status_in_the_header() {
-    let wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+fn discovery_shows_a_live_status_inline_without_replacing_the_hairline() {
+    let wizard = at_the_image_question("nvidia.fabric.hermes");
     let mut scene = super::motion::Scene::settled();
-    scene.status = Some("Scanning local engines…");
+    scene.status = Some("Listing local images…");
     scene.pose.scanning = true;
     for height in [30, 50] {
         let mut terminal = Terminal::new(TestBackend::new(120, height)).unwrap();
@@ -5228,7 +5228,12 @@ fn discovery_shows_a_live_status_in_the_header() {
             .draw(|frame| wizard.render_scene(frame, None, &scene))
             .unwrap();
         let shown = terminal.backend().to_string();
-        assert!(shown.contains("Scanning local engines…"), "{shown}");
+        assert!(shown.contains("Listing local images…"), "{shown}");
+        assert!(
+            shown.contains("─"),
+            "wordmark hairline should stay intact:
+{shown}"
+        );
     }
 }
 

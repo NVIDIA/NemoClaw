@@ -283,7 +283,9 @@ pub(super) fn loading_lines(scene: &Scene, _width: usize) -> Vec<Line<'static>> 
     const DOTS: [char; 6] = ['⠁', '⠂', '⠄', '⡀', '⢀', '⠐'];
     let time = scene.pose.time;
     let frame = (time * 12.0) as usize;
-    let status = scene.status.unwrap_or("Loading…");
+    let Some(status) = scene.status else {
+        return vec![Line::from("")];
+    };
     let mut spans = vec![
         Span::styled(
             format!("  {}  ", SPINNER[frame % SPINNER.len()]),
