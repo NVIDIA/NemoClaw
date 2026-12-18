@@ -50,8 +50,9 @@ tar.workspace = true
 tonic.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-# hcl_live::terminal opens a terminal UI in a pseudo-terminal.
+# hcl_live::terminal and author_express drive terminal UIs in a pseudo-terminal.
 nix.workspace = true
+vt100 = "0.16.2"
 
 [lints]
 workspace = true
