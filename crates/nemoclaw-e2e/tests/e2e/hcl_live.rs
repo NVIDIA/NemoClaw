@@ -542,11 +542,13 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                 let mut guard = screen.lock().unwrap();
                 guard.0.process(&buffer[..read]);
                 let contents = guard.0.screen().contents();
-                if !contents.trim().is_empty() {
+                // Track text changes (not pure color-shimmer redraws) so an
+                // animated TUI settles once the visible screen stops changing.
+                if !contents.trim().is_empty() && contents != guard.1 {
                     guard.1 = contents;
+                    guard.2 = Instant::now();
+                    guard.3 += 1;
                 }
-                guard.2 = Instant::now();
-                guard.3 += 1;
             }
         })
     };
