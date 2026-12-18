@@ -513,10 +513,12 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
 
-  # The macOS installer tests in tools/release/macos-installer.rs: its unit
-  # tests, then a build from this run's bundle that is installed, upgraded with
-  # a second build, and uninstalled, as root on this disposable runner. They
-  # run beside the contract and integration tests.
+  # The macOS installer tests in tools/release/macos-installer.rs (unit tests,
+  # then a build from this run's bundle that is installed, upgraded with a
+  # second build, and uninstalled as root on this disposable runner) followed by
+  # the curl installer tests in tools/release/curl-installer/tests.rs against
+  # the same extracted bundle. Sharing one macOS runner avoids a second macOS
+  # queue slot beside the contract and integration tests.
   installer:
     name: Installer
     needs: bundle
@@ -539,6 +541,13 @@ jobs:
         run: |
           rustc --edition=2021 -D warnings --test tools/release/macos-installer.rs -o "$RUNNER_TEMP/installer-tests"
           "$RUNNER_TEMP/installer-tests" --include-ignored --test-threads 1 --skip an_unsupported_mac --nocapture
+      - name: Run the curl installer's tests
+        env:
+          NEMOCLAW_TEST_BUNDLE: ${{ github.workspace }}/dist/darwin_arm64
+        run: |
+          rustfmt --edition 2021 --check tools/release/curl-installer/tests.rs
+          rustc --edition=2021 -D warnings --test tools/release/curl-installer/tests.rs -o "$RUNNER_TEMP/curl-installer-tests"
+          "$RUNNER_TEMP/curl-installer-tests" --include-ignored
 
   # An Intel Mac and a Mac older than the installer's minimum macOS must refuse
   # it with its reason. Hosted runners with Apple silicon start at macOS 15, so
@@ -566,14 +575,14 @@ jobs:
           rustc --edition=2021 -D warnings --test tools/release/macos-installer.rs -o "$RUNNER_TEMP/installer-tests"
           "$RUNNER_TEMP/installer-tests" --ignored --exact tests::an_unsupported_mac_refuses_the_installer_and_says_why --nocapture
 
-  # The curl installer's tests in tools/release/curl-installer/tests.rs: the
-  # script runs as `curl | sh` runs it against stand-in releases, then
+  # The Linux curl installer's tests in tools/release/curl-installer/tests.rs:
+  # the script runs as `curl | sh` runs it against stand-in releases, then
   # installs this run's bundle, whose CLI a new shell must find with its
-  # bundle. They run beside the contract and integration tests.
+  # bundle. On darwin_arm64 these tests run inside the Installer job above.
   curl-installer:
     name: Curl installer
     needs: bundle
-    if: ${{ !cancelled() && inputs.installer && inputs.platform != 'windows_amd64' && needs.bundle.result == 'success' }}
+    if: ${{ !cancelled() && inputs.installer && startsWith(inputs.platform, 'linux_') && needs.bundle.result == 'success' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     steps:
