@@ -454,19 +454,10 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         };
         let fresh = &shown[cursor_pos.min(shown.len())..];
         let wants_down = |segment: &str, expected: Option<&str>, steps: usize| -> bool {
-            let Some(expected) = expected else {
-                return false;
-            };
-            if steps >= 64 {
-                return false;
-            }
-            let by_digest = short_digest(expected).is_some_and(|digest| segment.contains(&digest));
-            let repo = expected
-                .split_once("@sha256:")
-                .map_or(expected, |(repo, _)| repo);
-            let leaf = repo.rsplit_once('/').map_or(repo, |(_, leaf)| leaf);
-            let by_name = !leaf.is_empty() && segment.contains(leaf);
-            !(by_digest || by_name)
+            steps < 64
+                && expected
+                    .and_then(short_digest)
+                    .is_some_and(|digest| !segment.contains(&digest))
         };
         // Match the review heading and footer ("save") rather than diff-prone
         // multi-word strings that Ratatui's incremental renderer can abbreviate.
