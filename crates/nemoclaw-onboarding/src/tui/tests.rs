@@ -803,11 +803,9 @@ fn default_journey_saves_the_reviewed_deployment_without_unasked_sdk_defaults() 
         .unwrap();
     assert!(!docker.contains_key("port"), "{yaml}");
     assert!(!docker.contains_key("networkCIDR"), "{yaml}");
-    assert!(
-        saved
-            .pointer("/spec/sandboxes/assistant/harness/settings")
-            .and_then(Value::as_object)
-            .is_none_or(serde_json::Map::is_empty),
+    assert_eq!(
+        saved.pointer("/spec/sandboxes/assistant/harness/settings"),
+        Some(&serde_json::json!({"interfaces": {"dashboard": {"port": 18789}}})),
         "{yaml}"
     );
     assert_eq!(

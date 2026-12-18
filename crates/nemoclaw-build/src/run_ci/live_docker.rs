@@ -523,7 +523,7 @@ pub(super) fn run_live_docker(
     let mut reports = Vec::new();
     let mut nextest = |filter: &str, extra: &[(&str, String)]| -> Result<()> {
         let mut command = match archive {
-            Some(archive) => archived(Step::LiveDocker, archive, configure)?,
+            Some(archive) => archived(Step::LiveDocker, archive, &pins.nextest, configure)?,
             None => {
                 let mut command = cargo();
                 configure(&mut command);

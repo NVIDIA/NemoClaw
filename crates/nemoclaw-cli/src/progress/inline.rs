@@ -30,18 +30,26 @@ pub(super) struct Inline {
     terminal: Terminal<OutputBackend>,
     palette: Palette,
     next_frame: Instant,
+    indent: &'static str,
 }
 
 impl Inline {
-    pub(super) fn new(header: &str) -> io::Result<Self> {
+    pub(super) fn new(header: Option<&str>) -> io::Result<Self> {
         let palette = Palette::detect(true);
-        let image_brand = logo::write_brand(&mut io::stderr(), palette).unwrap_or(false);
+        let image_brand = if header.is_some() {
+            logo::write_brand(&mut io::stderr(), palette).unwrap_or(false)
+        } else {
+            false
+        };
         let mut display = Self {
             terminal: new_terminal(1)?,
             palette,
             next_frame: Instant::now(),
+            indent: if header.is_some() { "" } else { "  " },
         };
-        insert_header(&mut display.terminal, header, palette, image_brand)?;
+        if let Some(header) = header {
+            insert_header(&mut display.terminal, header, palette, image_brand)?;
+        }
         Ok(display)
     }
 
@@ -60,8 +68,9 @@ impl Inline {
     }
 
     pub(super) fn insert(&mut self, milestone: &Milestone) -> io::Result<()> {
-        insert_line(
+        insert_line_indented(
             &mut self.terminal,
+            self.indent,
             &milestone.text,
             self.palette,
             milestone.tone,
@@ -74,8 +83,9 @@ impl Inline {
         now: Instant,
         elapsed: Duration,
     ) -> io::Result<()> {
-        draw_due(
+        draw_due_indented(
             &mut self.terminal,
+            self.indent,
             lines,
             self.palette,
             now,
@@ -127,8 +137,19 @@ pub(super) fn panel_height(lines: &[String], width: u16, height: u16) -> u16 {
         .max(1)
 }
 
+#[cfg(test)]
 pub(super) fn insert_line<B: Backend>(
     terminal: &mut Terminal<B>,
+    line: &str,
+    palette: Palette,
+    tone: Tone,
+) -> Result<(), B::Error> {
+    insert_line_indented(terminal, "", line, palette, tone)
+}
+
+fn insert_line_indented<B: Backend>(
+    terminal: &mut Terminal<B>,
+    indent: &str,
     line: &str,
     palette: Palette,
     tone: Tone,
@@ -140,6 +161,7 @@ pub(super) fn insert_line<B: Backend>(
         _ => "· ",
     };
     let paragraph = Paragraph::new(Line::from(vec![
+        Span::raw(indent),
         Span::styled(marker, palette.style(tone)),
         Span::raw(line),
     ]));
@@ -183,8 +205,21 @@ fn insert_paragraph<B: Backend>(
     terminal.backend_mut().flush()
 }
 
+#[cfg(test)]
 pub(super) fn draw_due<B: Backend>(
     terminal: &mut Terminal<B>,
+    lines: &[String],
+    palette: Palette,
+    now: Instant,
+    elapsed: Duration,
+    next_frame: &mut Instant,
+) -> Result<(), B::Error> {
+    draw_due_indented(terminal, "", lines, palette, now, elapsed, next_frame)
+}
+
+fn draw_due_indented<B: Backend>(
+    terminal: &mut Terminal<B>,
+    indent: &str,
     lines: &[String],
     palette: Palette,
     now: Instant,
@@ -195,11 +230,22 @@ pub(super) fn draw_due<B: Backend>(
         return Ok(());
     }
     *next_frame = now + FRAME_INTERVAL;
-    draw(terminal, lines, palette, elapsed)
+    draw_indented(terminal, indent, lines, palette, elapsed)
 }
 
+#[cfg(test)]
 pub(super) fn draw<B: Backend>(
     terminal: &mut Terminal<B>,
+    lines: &[String],
+    palette: Palette,
+    elapsed: Duration,
+) -> Result<(), B::Error> {
+    draw_indented(terminal, "", lines, palette, elapsed)
+}
+
+fn draw_indented<B: Backend>(
+    terminal: &mut Terminal<B>,
+    indent: &str,
     lines: &[String],
     palette: Palette,
     elapsed: Duration,
@@ -215,6 +261,7 @@ pub(super) fn draw<B: Backend>(
             let mut y = area.y;
             for (index, line) in lines.iter().enumerate() {
                 let paragraph = Paragraph::new(Line::from(vec![
+                    Span::raw(indent),
                     Span::styled("› ", palette.style(Tone::Accent)),
                     Span::raw(line.as_str()),
                 ]))
@@ -227,7 +274,7 @@ pub(super) fn draw<B: Backend>(
                     if remaining > 0 {
                         frame.render_widget(
                             Paragraph::new(format!(
-                                "{} more active; see milestones above",
+                                "{indent}{} more active; see milestones above",
                                 lines.len() - index
                             )),
                             ratatui::layout::Rect::new(area.x, y, area.width, 1),
@@ -244,7 +291,7 @@ pub(super) fn draw<B: Backend>(
             }
             if area.height > 0 {
                 frame.render_widget(
-                    Paragraph::new(format!("Elapsed: {}", duration(elapsed)))
+                    Paragraph::new(format!("{indent}Elapsed: {}", duration(elapsed)))
                         .style(palette.style(Tone::Muted)),
                     ratatui::layout::Rect::new(area.x, area.bottom() - 1, area.width, 1),
                 );
