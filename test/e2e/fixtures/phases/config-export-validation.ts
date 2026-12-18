@@ -482,7 +482,7 @@ const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
   openFileNoFollow: (filePath) =>
     fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW),
   parseConfig: parseConfigExport,
-  producer: readConfigExportProducer,
+  producer: readProducer,
   readOpenFile: (file, limitBytes) => {
     const buffer = Buffer.alloc(limitBytes + 1);
     let offset = 0;
@@ -593,7 +593,7 @@ function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string
   };
 }
 
-export function readConfigExportProducer(): ConfigExportProducer {
+function readProducer(): ConfigExportProducer {
   const buildIdentity = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, "dist", "build-identity.json"), "utf8"),
   ) as { nemoclawVersion?: unknown; sourceRevision?: unknown };

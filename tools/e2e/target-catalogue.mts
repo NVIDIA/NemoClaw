@@ -1135,13 +1135,12 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     environmentOrInferenceEndpoint: "Ubuntu Docker; native OpenRouter",
     profile: "hosted-inference",
     shard: "openrouter",
-    // Three serial cases share one parser build. Reserve time for runner setup and cleanup.
     timeoutMinutes: 185,
   }),
   dockerOnlyTarget("config-export-hosted-shared", {
     ...hostedConfigExport,
     selector: "^config-export-hosted-shared:",
-    displayName: "Config export: external HTTPS and shared-route drift",
+    displayName: "Config export: external HTTPS",
     agentRuntime: "openclaw",
     environmentOrInferenceEndpoint: "Ubuntu Docker; test-owned HTTPS endpoint",
     profile: "standard",

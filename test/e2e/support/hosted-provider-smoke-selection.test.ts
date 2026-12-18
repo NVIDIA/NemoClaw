@@ -81,34 +81,6 @@ describe("OpenRouter qualification selection", () => {
   });
 });
 
-it("selects the three hosted export jobs with their own execution profiles", () => {
-  const plan = buildE2eWorkflowPlan({ targets: "config-export-hosted" });
-  expect(validateE2eWorkflowPlan(plan)).toBeDefined();
-  expect(
-    Object.fromEntries(
-      Object.entries(plan.catalogueMatrices).map(([profile, rows]) => [
-        profile,
-        rows.map(({ id }) => id),
-      ]),
-    ),
-  ).toEqual({
-    standard: ["config-export-hosted-shared"],
-    "nvidia-api": ["config-export-hosted-nvidia"],
-    "nvidia-inference": [],
-    "hosted-inference": ["config-export-hosted-openrouter"],
-    "github-read": [],
-  });
-  expect(plan.catalogueMatrices["hosted-inference"][0]?.model_env).toBe(OPENROUTER_SMOKE.modelEnv);
-  expect(
-    Object.values(buildE2eWorkflowPlan({}).catalogueMatrices)
-      .flat()
-      .map(({ target_id }) => target_id),
-  ).not.toContain("config-export-hosted");
-  expect(catalogueTargetsForChangedFiles(["test/e2e/live/config-export-hosted.test.ts"])).toEqual(
-    [],
-  );
-});
-
 it.each(["openai", "anthropic", "gemini", "hermes"])(
   "does not register or route the retired %s credentialed target",
   (provider) => {

@@ -93,21 +93,9 @@ const LIVE_READ_SOURCE_LABELS = {
   "managed-serving": "managed serving runtime",
   "ollama-serving": "live Ollama daemon and proxy mapping",
   "effective-policy": "effective OpenShell policy",
-} satisfies Readonly<Record<Exclude<ExportSnapshotReadStage, "inference-route-mismatch">, string>>;
+} satisfies Readonly<Record<ExportSnapshotReadStage, string>>;
 
 function failedLiveRead(stage: ExportSnapshotReadStage): ObservationAttempt {
-  if (stage === "inference-route-mismatch") {
-    return {
-      kind: "rejected",
-      findings: [
-        finding(
-          "spec.inferenceProviders",
-          "drifted",
-          "The recorded provider or model differs from the live gateway inference route.",
-        ),
-      ],
-    };
-  }
   return {
     kind: "rejected",
     findings: [

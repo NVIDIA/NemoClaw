@@ -252,7 +252,6 @@ export type ExportSnapshotReadStage =
   | "sandbox-inventory"
   | "sandbox-identity"
   | "inference-route"
-  | "inference-route-mismatch"
   | "provider-metadata"
   | "web-search-provider"
   | "managed-serving"

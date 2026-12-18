@@ -50,8 +50,6 @@ import type { SandboxEntry } from "../../state/registry/types";
 
 const CAPTURE_TIMEOUT_MS = 30_000;
 
-class InferenceRouteMismatch extends Error {}
-
 function registryEvidence(entry: Readonly<SandboxEntry>): ObservedExportRegistry {
   return {
     name: entry.name,
@@ -121,11 +119,15 @@ async function readInferenceRoute(entry: Readonly<SandboxEntry>, gatewayName: st
     target: namedOpenShellGateway(gatewayName),
     timeoutMs: CAPTURE_TIMEOUT_MS,
   });
-  if (selected.kind !== "configured" || !result.ok || result.value.state !== "configured")
+  if (!result.ok || result.value.state !== "configured")
     throw new Error("The live gateway inference route could not be read.");
   const live = result.value.route;
-  if (live.provider !== selected.provider || live.model !== selected.model)
-    throw new InferenceRouteMismatch();
+  if (
+    selected.kind !== "configured" ||
+    live.provider !== selected.provider ||
+    live.model !== selected.model
+  )
+    throw new Error("The live gateway inference route does not match the registry.");
   return live;
 }
 
@@ -346,7 +348,9 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
   let stage: ExportSnapshotReadStage = "registry";
   try {
     const entry = loadRegistry().sandboxes[sandboxName] ?? null;
-    if (!entry) return { kind: "not-found", sandboxName };
+    if (!entry) {
+      return { kind: "not-found", sandboxName };
+    }
     stage = "gateway-binding";
     const gateway = gatewayFor(entry);
     stage = "sandbox-inventory";
@@ -394,11 +398,8 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
       policy,
       configuration,
     };
-  } catch (error) {
-    return {
-      kind: "read-failed",
-      stage: error instanceof InferenceRouteMismatch ? "inference-route-mismatch" : stage,
-    };
+  } catch {
+    return { kind: "read-failed", stage };
   }
 }
 

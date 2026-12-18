@@ -440,7 +440,6 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
   const expectedStepNames = [
     "Validate catalogue execution plan",
     "Provision trusted Hermes E2E swap",
-    "Set up the hosted export parser toolchain",
     "Set up the pinned v1 protoc",
     "Require managed public fixture preparation for this row",
     "Reject stale public fixture preparation on partial reruns",
@@ -463,7 +462,6 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "Configure managed public HTTPS fixtures",
     "Run catalogue E2E target",
     "Finalize runner comparison telemetry",
-    "Summarize hosted config export",
     "Write E2E evidence manifest",
     "Upload skill-agent artifacts",
     "Upload E2E artifacts",
@@ -562,32 +560,21 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     checkoutWith.ref !== "${{ inputs.candidate_sha }}" ||
     checkoutWith["fetch-depth"] !== 0 ||
     checkoutWith["persist-credentials"] !== false ||
-    workflowSteps.indexOf(checkout ?? {}) !== 8
+    workflowSteps.indexOf(checkout ?? {}) !== 7
   ) {
     errors.push("standard E2E profile must check out checkout_sha without credentials");
   }
 
-  const rust = requireStep(errors, workflowSteps, "Set up the hosted export parser toolchain");
-  if (
-    !isDeepStrictEqual(rust, {
-      name: "Set up the hosted export parser toolchain",
-      if: "${{ inputs.target_id == 'config-export-hosted' }}",
-      uses: "actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659",
-      with: { toolchain: "1.98.1", cache: false, rustflags: "" },
-    })
-  ) {
-    errors.push("hosted config export must use the pinned v1 parser Rust toolchain");
-  }
   const protoc = requireStep(errors, workflowSteps, "Set up the pinned v1 protoc");
   if (
     !isDeepStrictEqual(protoc, {
       name: "Set up the pinned v1 protoc",
-      if: "${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.target_id == 'config-export-hosted' }}",
+      if: "${{ inputs.catalogue_id == 'security-posture-hermes' }}",
       uses: "NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62",
     })
   ) {
     errors.push(
-      "standard E2E profile must install pinned protoc from its reviewed trusted action for Hermes security and hosted export",
+      "standard E2E profile must install pinned protoc from its reviewed trusted action for Hermes security",
     );
   }
 
