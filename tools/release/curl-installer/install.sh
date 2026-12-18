@@ -409,14 +409,19 @@ start_onboarding() {
   download_dir=
   staging_dir=
   say ""
-  say "Starting onboarding. It saves deployment.yaml in $(pwd); it doesn't plan or apply a deployment."
+  say "Starting onboarding in $(pwd). It saves deployment.yaml, previews the plan, and asks before applying."
   trap : INT
   status=0
   "$cli" onboard <&2 || status=$?
   trap 'exit 130' INT
   if [ "$status" -ne 0 ]; then
-    printf 'Onboarding exited with status %s. NemoClaw %s stays installed; rerun onboarding with: %s onboard\n' \
-      "$status" "$tag" "$run" >&2
+    if [ -e "$(pwd)/deployment.yaml" ]; then
+      printf 'Onboarding exited with status %s. NemoClaw %s stays installed, and deployment.yaml was saved in %s.\n' \
+        "$status" "$tag" "$(pwd)" >&2
+    else
+      printf 'Onboarding exited with status %s. NemoClaw %s stays installed; rerun onboarding with: %s onboard\n' \
+        "$status" "$tag" "$run" >&2
+    fi
   fi
   return "$status"
 }

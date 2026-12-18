@@ -16,8 +16,8 @@ impl fmt::Display for FulfillmentError {
 }
 impl std::error::Error for FulfillmentError {}
 
-#[derive(Debug, Default)]
-struct TransientSecrets(BTreeMap<String, String>);
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TransientSecrets(BTreeMap<String, String>);
 impl TransientSecrets {
     /// Adds the unresolved references that `environment` sets, without
     /// asking for the others.
@@ -142,6 +142,51 @@ impl EchoGuard {
     }
 }
 
+/// Resolves the `required` references from `secrets`, the environment, or by
+/// asking, and adds the document's other references that the environment sets.
+/// Reusing `secrets` across `plan` and `apply` avoids prompting twice for the
+/// same variable.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares transient secrets and prompt writer across plan and apply"
+)]
+pub(crate) async fn fulfill_into<R: AsyncBufRead + Unpin>(
+    secrets: &mut TransientSecrets,
+    document: &Document,
+    required: Vec<&str>,
+    non_interactive: bool,
+    can_prompt: bool,
+    prompt_prefix: &str,
+    lines: &mut Lines<R>,
+    prompts: &mut impl Write,
+    cancel: &CancellationToken,
+) -> Result<Arc<dyn Secrets>, Box<dyn std::error::Error>> {
+    use std::io::IsTerminal;
+    let prompt_mode = if !can_prompt {
+        PromptMode::Unavailable
+    } else if std::io::stdin().is_terminal() {
+        PromptMode::Hidden
+    } else {
+        PromptMode::Visible
+    };
+    fulfill_references_into(
+        secrets,
+        required,
+        non_interactive,
+        |name| nemoclaw_sdk::EnvironmentSecrets.resolve(name).ok(),
+        prompt_mode,
+        prompt_prefix,
+        lines,
+        prompts,
+        cancel,
+    )
+    .await?;
+    secrets.add_available(document.credential_names(), |name| {
+        nemoclaw_sdk::EnvironmentSecrets.resolve(name).ok()
+    });
+    Ok(Arc::new(secrets.clone()))
+}
+
 /// Resolves the `required` references from the environment or by asking, and
 /// the document's other references that the environment sets. The SDK
 /// reports a missing one that the operation doesn't read as deferred.
@@ -153,29 +198,20 @@ pub(crate) async fn fulfill<R: AsyncBufRead + Unpin>(
     lines: &mut Lines<R>,
     cancel: &CancellationToken,
 ) -> Result<Arc<dyn Secrets>, Box<dyn std::error::Error>> {
-    use std::io::IsTerminal;
+    let mut secrets = TransientSecrets::default();
     let mut stderr = std::io::stderr().lock();
-    let prompt_mode = if !can_prompt {
-        PromptMode::Unavailable
-    } else if std::io::stdin().is_terminal() {
-        PromptMode::Hidden
-    } else {
-        PromptMode::Visible
-    };
-    let mut secrets = fulfill_references(
+    fulfill_into(
+        &mut secrets,
+        document,
         required,
         non_interactive,
-        |name| nemoclaw_sdk::EnvironmentSecrets.resolve(name).ok(),
-        prompt_mode,
+        can_prompt,
+        "",
         lines,
         &mut stderr,
         cancel,
     )
-    .await?;
-    secrets.add_available(document.credential_names(), |name| {
-        nemoclaw_sdk::EnvironmentSecrets.resolve(name).ok()
-    });
-    Ok(Arc::new(secrets))
+    .await
 }
 
 pub(crate) async fn attach<R: AsyncBufRead + Unpin>(
@@ -200,10 +236,11 @@ pub(crate) async fn attach<R: AsyncBufRead + Unpin>(
     ))
 }
 
+#[cfg(test)]
 async fn fulfill_references<'a, R, I, E>(
     references: I,
     non_interactive: bool,
-    mut environment: E,
+    environment: E,
     prompt_mode: PromptMode,
     lines: &mut Lines<R>,
     prompts: &mut impl Write,
@@ -214,12 +251,50 @@ where
     I: IntoIterator<Item = &'a str>,
     E: FnMut(&str) -> Option<String>,
 {
+    let mut secrets = TransientSecrets::default();
+    fulfill_references_into(
+        &mut secrets,
+        references,
+        non_interactive,
+        environment,
+        prompt_mode,
+        "",
+        lines,
+        prompts,
+        cancel,
+    )
+    .await?;
+    Ok(secrets)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper taking injectable environment and prompt I/O for unit tests"
+)]
+async fn fulfill_references_into<'a, R, I, E>(
+    secrets: &mut TransientSecrets,
+    references: I,
+    non_interactive: bool,
+    mut environment: E,
+    prompt_mode: PromptMode,
+    prompt_prefix: &str,
+    lines: &mut Lines<R>,
+    prompts: &mut impl Write,
+    cancel: &CancellationToken,
+) -> Result<(), Box<dyn std::error::Error>>
+where
+    R: AsyncBufRead + Unpin,
+    I: IntoIterator<Item = &'a str>,
+    E: FnMut(&str) -> Option<String>,
+{
     let references: std::collections::BTreeSet<_> = references.into_iter().collect();
-    let mut values = BTreeMap::new();
     let mut missing = Vec::new();
     for reference in references {
+        if secrets.0.contains_key(reference) {
+            continue;
+        }
         if let Some(value) = environment(reference).filter(|value| !value.is_empty()) {
-            values.insert(reference.to_owned(), value);
+            secrets.0.insert(reference.to_owned(), value);
         } else {
             missing.push(reference);
         }
@@ -242,18 +317,20 @@ where
         let echo = matches!(prompt_mode, PromptMode::Hidden)
             .then(EchoGuard::stdin)
             .transpose()?;
-        let value = read_credential(reference, lines, prompts, cancel, echo).await?;
+        let value =
+            read_credential(prompt_prefix, reference, lines, prompts, cancel, echo).await?;
         if value.is_empty() {
             return Err(
                 FulfillmentError(format!("credential {reference} must not be empty")).into(),
             );
         }
-        values.insert(reference.to_owned(), value);
+        secrets.0.insert(reference.to_owned(), value);
     }
-    Ok(TransientSecrets(values))
+    Ok(())
 }
 
 async fn read_credential<R: AsyncBufRead + Unpin>(
+    prefix: &str,
     reference: &str,
     lines: &mut Lines<R>,
     prompts: &mut impl Write,
@@ -261,7 +338,7 @@ async fn read_credential<R: AsyncBufRead + Unpin>(
     mut echo: Option<EchoGuard>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let input: Result<Option<String>, Box<dyn std::error::Error>> = if let Err(error) =
-        write!(prompts, "Credential for {reference}: ").and_then(|()| prompts.flush())
+        write!(prompts, "{prefix}Credential for {reference}: ").and_then(|()| prompts.flush())
     {
         Err(error.into())
     } else {
@@ -401,6 +478,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reusing_transient_secrets_avoids_duplicate_prompts_across_plan_and_apply() {
+        let mut secrets = TransientSecrets::default();
+        let mut prompts = Vec::new();
+        let mut input =
+            tokio::io::BufReader::new(&b"gateway-secret\ninference-secret\n"[..]).lines();
+        fulfill_references_into(
+            &mut secrets,
+            ["GATEWAY_KEY"],
+            false,
+            |_| None,
+            PromptMode::Visible,
+            "",
+            &mut input,
+            &mut prompts,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        fulfill_references_into(
+            &mut secrets,
+            ["GATEWAY_KEY", "INFERENCE_KEY"],
+            false,
+            |_| None,
+            PromptMode::Visible,
+            "",
+            &mut input,
+            &mut prompts,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            String::from_utf8(prompts).unwrap(),
+            "Credential for GATEWAY_KEY: Credential for INFERENCE_KEY: "
+        );
+        assert_eq!(secrets.resolve("GATEWAY_KEY").unwrap(), "gateway-secret");
+        assert_eq!(
+            secrets.resolve("INFERENCE_KEY").unwrap(),
+            "inference-secret"
+        );
+    }
+
+    #[tokio::test]
     async fn references_the_command_does_not_read_come_only_from_the_environment() {
         let mut prompts = Vec::new();
         let mut input = tokio::io::BufReader::new(&b"gateway-secret\n"[..]).lines();
@@ -455,7 +576,7 @@ mod tests {
         cancel.cancel();
         let mut prompts = Vec::new();
         let mut input = tokio::io::BufReader::new(&b""[..]).lines();
-        let error = read_credential("API_KEY", &mut input, &mut prompts, &cancel, Some(echo))
+        let error = read_credential("", "API_KEY", &mut input, &mut prompts, &cancel, Some(echo))
             .await
             .unwrap_err();
 
@@ -509,7 +630,7 @@ mod tests {
         cancel.cancel();
         let mut prompts = Vec::new();
         let mut input = tokio::io::BufReader::new(&b""[..]).lines();
-        let error = read_credential("API_KEY", &mut input, &mut prompts, &cancel, Some(echo))
+        let error = read_credential("", "API_KEY", &mut input, &mut prompts, &cancel, Some(echo))
             .await
             .unwrap_err();
 

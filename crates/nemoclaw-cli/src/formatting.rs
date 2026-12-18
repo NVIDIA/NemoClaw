@@ -19,9 +19,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Output detail level shared across plan, apply, and error rendering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Detail {
+    /// Rail-aligned, high-level output used by `nemoclaw onboard`.
+    Concise,
+    /// Standard operator output used by `plan`, `apply`, and `destroy`.
+    Standard,
+    /// Full diagnostic output (`--verbose`).
+    Verbose,
+}
+
 /// Presentation context and mutation facts reported by the SDK.
 pub(crate) struct RenderContext {
     operation: &'static str,
+    detail: Detail,
+    deployment_name: Option<String>,
     mutation_started: Arc<AtomicBool>,
     warnings: Arc<Mutex<BTreeSet<String>>>,
     state_dir: PathBuf,
@@ -52,8 +65,51 @@ impl RenderContext {
             Command::Diagnostics { .. } => ("Diagnostics", None),
             Command::OpenShell { .. } => ("OpenShell", None),
         };
+        Self::for_operation(cli, operation, input)
+    }
+
+    pub(crate) fn for_operation(
+        cli: &Cli,
+        operation: &'static str,
+        input: Option<PathBuf>,
+    ) -> Self {
+        let detail = if cli.verbose {
+            Detail::Verbose
+        } else {
+            Detail::Standard
+        };
+        Self::with_detail(cli, operation, input, detail, None)
+    }
+
+    pub(crate) fn for_onboard(
+        cli: &Cli,
+        operation: &'static str,
+        input: PathBuf,
+        deployment_name: String,
+    ) -> Self {
+        let detail = if cli.verbose {
+            Detail::Verbose
+        } else {
+            Detail::Concise
+        };
+        Self::with_detail(cli, operation, Some(input), detail, Some(deployment_name))
+    }
+
+    pub(crate) fn is_concise(&self) -> bool {
+        self.detail == Detail::Concise
+    }
+
+    fn with_detail(
+        cli: &Cli,
+        operation: &'static str,
+        input: Option<PathBuf>,
+        detail: Detail,
+        deployment_name: Option<String>,
+    ) -> Self {
         Self {
             operation,
+            detail,
+            deployment_name,
             mutation_started: Arc::new(AtomicBool::new(false)),
             warnings: Arc::new(Mutex::new(BTreeSet::new())),
             input,
@@ -135,7 +191,11 @@ impl RenderContext {
 
     /// `nemoclaw OPERATION` with this deployment's state and bundle, on a
     /// file or, for `None`, on standard input, which the commands name `-`.
-    fn follow_up_command(&self, operation: &str, input: Option<&std::path::Path>) -> String {
+    pub(crate) fn follow_up_command(
+        &self,
+        operation: &str,
+        input: Option<&std::path::Path>,
+    ) -> String {
         let mut command = self.nemoclaw(operation);
         command.push(' ');
         match input {
@@ -178,6 +238,24 @@ pub(crate) fn render(
             .unwrap_or_default()),
         CommandResult::Operation(result) => match format {
             OutputFormat::Text => {
+                if context.detail == Detail::Concise
+                    && let Some(path) = context.input.as_deref()
+                {
+                    return Ok(match result.outcome {
+                        Outcome::Planned => render_onboard_plan(&result, path, context),
+                        Outcome::Succeeded => render_onboard_apply(
+                            context.deployment_name.as_deref().unwrap_or("your agent"),
+                            &result,
+                            path,
+                            context,
+                        ),
+                        Outcome::Destroyed => {
+                            let mut output = operation(&result, context);
+                            context.append_warnings(&mut output);
+                            output
+                        }
+                    });
+                }
                 let mut output = operation(&result, context);
                 context.append_warnings(&mut output);
                 Ok(output)
@@ -707,6 +785,232 @@ fn operation(result: &OperationResult, context: &RenderContext) -> String {
     output
 }
 
+/// Concise, rail-aligned plan summary for `nemoclaw onboard` (non-verbose).
+/// Mentions the saved configuration and state directory without exposing
+/// OpenTofu internals or repeating the credential note from the receipt.
+pub(crate) fn render_onboard_plan(
+    result: &OperationResult,
+    output_path: &std::path::Path,
+    context: &RenderContext,
+) -> String {
+    let palette = context.output_palette;
+    let rail = palette.paint("│", Tone::Muted);
+    let diamond = palette.paint("◇", Tone::Accent);
+    let label = |text: &str| palette.paint(&format!("{text:<9}"), Tone::Muted);
+    let summary = if result.changes.is_empty() {
+        "No changes needed".to_owned()
+    } else {
+        let mut parts = Vec::new();
+        if result.changes.iter().any(|change| {
+            matches!(
+                change.resource.as_str(),
+                "docker_container.managed_gateway_runtime" | "openshell_podman_gateway.runtime"
+            )
+        }) {
+            parts.push("gateway");
+        }
+        if result
+            .changes
+            .iter()
+            .any(|change| change.resource.starts_with("openshell_sandbox."))
+        {
+            parts.push("sandbox");
+        }
+        if result
+            .changes
+            .iter()
+            .any(|change| change.resource.starts_with("fabric_agent."))
+        {
+            parts.push("agent");
+        }
+        if result.changes.iter().any(|change| {
+            change.resource.starts_with("docker_container.inference_service_")
+                || change.resource.starts_with("docker_container.ollama_service_")
+        }) {
+            parts.push("local model service");
+        }
+        let count = result.changes.len();
+        let plural = if count == 1 { "" } else { "s" };
+        if parts.is_empty() {
+            format!("Ready to apply ({count} resource{plural})")
+        } else {
+            let joined = match parts.as_slice() {
+                [only] => (*only).to_owned(),
+                [first, second] => format!("{first} and {second}"),
+                many => format!(
+                    "{}, and {}",
+                    many[..many.len() - 1].join(", "),
+                    many[many.len() - 1]
+                ),
+            };
+            format!("Will start {joined} ({count} resource{plural})")
+        }
+    };
+    let mut output = format!(
+        "  {rail}\n  {diamond} {} {summary}\n  {diamond} {} {} (state: {})\n",
+        label("Plan"),
+        label("Config"),
+        terminal_text(&output_path.display().to_string()),
+        terminal_text(&context.state_dir.display().to_string()),
+    );
+    context.append_warnings(&mut output);
+    output
+}
+
+/// Concise, rail-aligned apply status for `nemoclaw onboard` (non-verbose),
+/// without repeating the access commands when an interactive selector follows.
+pub(crate) fn render_onboard_apply_summary(
+    name: &str,
+    result: &OperationResult,
+    output_path: &std::path::Path,
+    context: &RenderContext,
+) -> String {
+    let palette = context.output_palette;
+    let rail = palette.paint("│", Tone::Muted);
+    let dot = palette.paint("●", Tone::Success);
+    let diamond = palette.paint("◇", Tone::Accent);
+    let label = |text: &str| palette.paint(&format!("{text:<9}"), Tone::Muted);
+    let name = terminal_text(name);
+    let elapsed = duration(context.started.elapsed());
+    let mut output = format!(
+        "  {rail}\n  {dot} {name} is running ({elapsed})\n  {diamond} {} {} (state: {})\n",
+        label("Config"),
+        terminal_text(&output_path.display().to_string()),
+        terminal_text(&context.state_dir.display().to_string()),
+    );
+    if let Some(connection) = &result.connection {
+        let gateway = connection
+            .gateway_endpoint
+            .as_deref()
+            .map(terminal_text)
+            .unwrap_or_else(|| "not published (use port forward)".into());
+        output.push_str(&format!(
+            "  {diamond} {} {gateway} · workspace {}\n",
+            label("Gateway"),
+            terminal_text(&connection.workspace),
+        ));
+    }
+    context.append_warnings(&mut output);
+    output
+}
+
+/// Interactive access commands (`Terminal`, `Dashboard`, `Shell`, or fallback
+/// `Invoke`) printed when the user chooses to exit and connect later.
+pub(crate) fn render_onboard_access_commands(
+    name: &str,
+    result: &OperationResult,
+    context: &RenderContext,
+) -> String {
+    use nemoclaw_sdk::SignIn;
+    let palette = context.output_palette;
+    let name = terminal_text(name);
+    let osh = terminal_text(&format!("{} --", context.nemoclaw("osh")));
+    let unavailable = result
+        .connection
+        .as_ref()
+        .and_then(|connection| connection.openshell_cli_unavailable.as_deref());
+    let mut output = String::new();
+    if let Some(reason) = unavailable {
+        output.push_str(&format!(
+            "\n  Bundled OpenShell access unavailable: {}.\n  For standalone access, see {}.\n",
+            terminal_text(reason),
+            documentation_url(
+                "docs/agents-inference/interfaces.md#selecting-a-standalone-cli-for-bearer-token-gateways"
+            ),
+        ));
+    } else if !result.interfaces.is_empty() {
+        output.push_str(&format!("\n  Start using {name}:\n"));
+        // Show direct terminal UIs first (no port forward or token needed),
+        // then browser dashboards / HTTP interfaces, then sandbox shell.
+        for access in result
+            .interfaces
+            .iter()
+            .filter(|access| access.terminal.is_some())
+        {
+            let sandbox = terminal_text(&access.sandbox);
+            let interface = terminal_text(&access.interface);
+            if let Some(command) = &access.terminal {
+                let token_note = if access.sign_in == SignIn::TerminalCommand {
+                    ""
+                } else {
+                    " (replace TOKEN with the token below)"
+                };
+                output.push_str(&format!(
+                    "    Terminal ({sandbox}/{interface}):\n      {}{token_note}\n",
+                    palette.paint(
+                        &format!(
+                            "{osh} sandbox exec -n {sandbox} --tty -- {}",
+                            terminal_text(command)
+                        ),
+                        Tone::Accent
+                    ),
+                ));
+            }
+        }
+        for access in result.interfaces.iter().filter(|access| {
+            access.port.is_some() && (access.interface != "terminal" || access.terminal.is_none())
+        }) {
+            let sandbox = terminal_text(&access.sandbox);
+            let interface = terminal_text(&access.interface);
+            if let Some(port) = access.port {
+                output.push_str(&format!(
+                    "    Dashboard ({sandbox}/{interface} on port {port}):\n      Forward:  {}\n",
+                    palette.paint(
+                        &format!(
+                            "{osh} forward service {sandbox} --target-port {port} --local 127.0.0.1:{port}"
+                        ),
+                        Tone::Accent
+                    ),
+                ));
+                if let Some(path) = &access.token_path {
+                    output.push_str(&format!(
+                        "      Token:    {osh} sandbox exec -n {sandbox} --no-tty -- cat {}\n",
+                        terminal_text(path),
+                    ));
+                }
+                match access.sign_in {
+                    SignIn::TokenInUrlFragment => output.push_str(&format!(
+                        "      Open:     http://127.0.0.1:{port}/#token=TOKEN (replace TOKEN with the token)\n"
+                    )),
+                    SignIn::BearerToken => output.push_str(
+                        "      Auth:     send Authorization: Bearer TOKEN\n",
+                    ),
+                    SignIn::None => {
+                        output.push_str(&format!("      Open:     http://127.0.0.1:{port}\n"))
+                    }
+                    SignIn::TerminalCommand | SignIn::AdapterDocumented => {}
+                }
+            }
+        }
+        if let Some(sandbox) = result.agents.keys().next() {
+            let sandbox = terminal_text(sandbox);
+            output.push_str(&format!(
+                "    Shell:\n      {}\n",
+                palette.paint(
+                    &format!("{osh} sandbox connect {}", shell_argument(&sandbox)),
+                    Tone::Accent
+                ),
+            ));
+        }
+    } else if !result.agents.is_empty() {
+        output.push_str(&agent_invocation(result, false, &osh));
+    }
+    output
+}
+
+/// Concise, rail-aligned apply summary for `nemoclaw onboard` (non-verbose),
+/// leading with interactive ways to start using the deployed agent.
+pub(crate) fn render_onboard_apply(
+    name: &str,
+    result: &OperationResult,
+    output_path: &std::path::Path,
+    context: &RenderContext,
+) -> String {
+    let mut output = render_onboard_apply_summary(name, result, output_path, context);
+    output.push_str(&render_onboard_access_commands(name, result, context));
+    output
+}
+
 /// The `osh` command that invokes each agent whose runtime the state records. A
 /// plan lists the runtimes the last apply left, which its changes may replace,
 /// and prints nothing when the state records none, such as before any apply.
@@ -915,6 +1219,9 @@ pub(crate) fn render_error(
             "{}\n",
             serde_json::to_string_pretty(&details).expect("JSON values serialize")
         ),
+        OutputFormat::Text if context.detail == Detail::Concise => {
+            render_concise_error(&message, interrupted, remaining, help.as_deref(), context)
+        }
         OutputFormat::Text => {
             let mut output = format!(
                 "{} {} · {}\n",
@@ -949,6 +1256,105 @@ pub(crate) fn render_error(
             context.append_warnings(&mut output);
             output
         }
+    }
+}
+
+/// Rail-aligned error output for `Detail::Concise` (`nemoclaw onboard`),
+/// stripping internal OpenTofu wrapper headers while preserving the cause,
+/// remaining-state guidance, saved file path, and retry command.
+fn render_concise_error(
+    message: &str,
+    interrupted: bool,
+    remaining: &str,
+    help: Option<&str>,
+    context: &RenderContext,
+) -> String {
+    let palette = context.error_palette;
+    let rail = palette.paint("│", Tone::Muted);
+    let diamond = palette.paint("◇", Tone::Accent);
+    let label = |text: &str| palette.paint(&format!("{text:<9}"), Tone::Muted);
+    let name = context
+        .deployment_name
+        .as_deref()
+        .map(terminal_text)
+        .unwrap_or_else(|| "your agent".into());
+    let elapsed = duration(context.started.elapsed());
+    let (marker, heading) = if interrupted {
+        (
+            palette.paint("!", Tone::Warning),
+            format!("{} interrupted ({elapsed})", context.operation),
+        )
+    } else {
+        let action = match context.operation {
+            "Plan" => "prepare",
+            "Apply" => "start",
+            _ => "run",
+        };
+        (
+            palette.paint("✗", Tone::Error),
+            format!("Couldn't {action} {name} ({elapsed})"),
+        )
+    };
+    let mut output = format!("  {rail}\n  {marker} {heading}\n");
+    let summary = concise_error_message(message);
+    if !summary.is_empty() {
+        for line in summary.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                output.push_str(&format!("    {trimmed}\n"));
+            }
+        }
+    }
+    if !remaining.is_empty() {
+        output.push_str(&format!(
+            "    {}\n",
+            palette.paint(remaining, Tone::Warning)
+        ));
+    }
+    if let Some(help) = help {
+        output.push_str(&format!("    {}\n", terminal_text(help)));
+    }
+    if let Some(input) = &context.input {
+        let retry_op = match context.operation {
+            "Plan" => "plan",
+            "Apply" => "apply",
+            _ => "apply",
+        };
+        output.push_str(&format!(
+            "  {diamond} {} {} (saved; state: {})\n  {diamond} {} {}\n",
+            label("Config"),
+            terminal_text(&input.display().to_string()),
+            terminal_text(&context.state_dir.display().to_string()),
+            label("Retry"),
+            palette.paint(
+                &context.follow_up_command(retry_op, Some(input)),
+                Tone::Accent
+            ),
+        ));
+    }
+    context.append_warnings(&mut output);
+    output
+}
+
+/// Drops internal OpenTofu wrapper headers when a human-readable detail line
+/// follows, and trims redundant prerequisite prefixes.
+fn concise_error_message(message: &str) -> String {
+    let body = if let Some((first, rest)) = message.split_once('\n')
+        && (first.starts_with("OpenTofu plan failed:")
+            || first.starts_with("OpenTofu apply failed:"))
+        && !rest.trim().is_empty()
+    {
+        rest.trim()
+    } else {
+        message.trim()
+    };
+    let body = body
+        .strip_prefix("The selected engine does not meet gateway prerequisites: ")
+        .unwrap_or(body);
+    let mut chars = body.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
     }
 }
 

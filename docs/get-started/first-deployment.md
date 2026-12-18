@@ -60,9 +60,10 @@ Confirm each item before you start. A missing one stops the tutorial partway thr
 
    Run the rest of the tutorial from this directory. Stop if either command fails.
 
-## Writing the Deployment With Onboarding
+## Writing and Launching the Deployment With Onboarding
 
-Onboarding asks questions and saves YAML. It does not plan, apply, or pull images.
+Onboarding asks questions, saves YAML, previews the plan, and asks before applying.
+To save the YAML first and run `plan` and `apply` separately as shown below, pass `--write-only` (or decline the launch prompt after previewing).
 
 1. Start onboarding.
 
