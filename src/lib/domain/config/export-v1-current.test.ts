@@ -44,7 +44,7 @@ const cases = [
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
   ...(["openclaw", "hermes"] as const).map((agent) => ({
     name: `${agent} Telegram, Discord, and Slack`,
-    // OpenClaw's Slack is left out; Hermes's adds two integrations on one host.
+    // Slack adds two integrations on one host, and on OpenClaw a body-rewrite policy endpoint.
     source: () =>
       messagingSnapshot(agent, [{ id: "telegram" }, { id: "discord" }, { id: "slack" }]),
     example: V1_EXAMPLE[agent],

@@ -128,7 +128,7 @@ export type V1Alpha1ExportMessagingSettings = Readonly<{
 }>;
 
 /** An OpenClaw plugin the v1 image lacks, which the sandbox loads from a prepared volume. */
-export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord";
+export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord" | "slack";
 
 /**
  * Native harness settings, which the Fabric adapter passes to the harness unchanged: OpenClaw's

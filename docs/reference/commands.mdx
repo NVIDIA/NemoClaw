@@ -411,20 +411,21 @@ v1 allows every method beneath `/api` and no other path on `discord.com`, so the
 v1 names the one gateway host, so it denies a session that Discord resumes on another `*.discord.gg` host.
 v1's OpenClaw image has no Discord plugin, so an OpenClaw export loads it from the `openclaw-channel-plugins` volume, which the operator prepares before apply as the report describes.
 Hermes with Discord is left out when the source lets every Discord user message the bot, because no v1 setting is confirmed to do that.
-A Hermes sandbox with Slack exports the channel's native settings and one integration for each of Slack's two tokens.
+A sandbox with Slack exports the channel's native settings and one integration for each of Slack's two tokens.
 The `slack` integration names `https://slack.com`, `https://api.slack.com`, and `https://hooks.slack.com` with the `SLACK_BOT_TOKEN` reference.
 The `slack-app` integration names the Socket Mode request and its two WebSocket hosts with the `SLACK_APP_TOKEN` reference.
-The source's Slack allowlist admits a sender in direct messages and in channels, so the export writes it as both `slack.allow_from` and `slack.group_allow_from`.
-v1 allows every method on the three Slack hosts, so the method limits of the source's Slack policy are not carried over.
-OpenClaw with Slack is left out, because OpenClaw's Slack plugin sends the bot token in request bodies, where a v1 `kind: api` integration does not replace it.
-Microsoft Teams is left out for the same reason: it sends its client secret in request bodies.
-v1 replaces a credential in a request body through a policy endpoint for the same host that sets `request_body_credential_rewrite` and names a path below the integration's.
-This export does not write that endpoint yet.
+For Hermes, the source's Slack allowlist admits a sender in direct messages and in channels, so the export writes it as both `slack.allow_from` and `slack.group_allow_from`.
+The two integrations allow every method on their hosts, where the source's Slack policy allowed `GET` and `POST`.
+OpenClaw's Slack plugin sends the bot token in request bodies, where a v1 `kind: api` integration does not replace it.
+An OpenClaw export therefore adds one policy endpoint for `slack.com` under `/api`, which sets `request_body_credential_rewrite` and keeps the source's `GET` and `POST` limit on those paths.
+The export needs the source policy's Slack entry to hold that endpoint, and leaves Slack on OpenClaw out when the entry is missing.
+v1's OpenClaw image has no Slack plugin, so an OpenClaw export loads it from the `openclaw-channel-plugins` volume, as it does for Discord.
+Microsoft Teams is left out: it sends its client secret in request bodies, and this export does not write such an endpoint for Teams yet.
 For OpenClaw, the report lists the account's proxy and health-monitor settings and the Telegram plugin entry, which serve the source sandbox and are not carried over.
 For Hermes with Discord, the report lists the reactions setting and the recorded server ID, which are not carried over.
 For Hermes with Slack, the report lists the `rich_blocks` setting, which is not carried over.
 Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again on v1.
-The export leaves out Slack on OpenClaw, Microsoft Teams, WhatsApp, WeChat, Google Chat, and any channel that is not running.
+The export leaves out Microsoft Teams, WhatsApp, WeChat, Google Chat, and any channel that is not running.
 For each one, the report gives the reason, the channel's non-secret settings, and the names of its credential variables.
 The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
 An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.

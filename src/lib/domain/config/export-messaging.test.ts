@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
+import { readMessagingPlan, verifiedMessagingChannels } from "./export-messaging";
+import { exportMessaging as exportChannels } from "./export-messaging-document";
 import type { ExportOmission } from "./export-omissions";
 import {
   CREDENTIAL_HASH,
@@ -139,15 +141,23 @@ describe("messaging export (#15389)", () => {
   it("writes OpenClaw channels bound to the default agent and loads plugins from prepared volumes", async () => {
     const { text, document, sandbox, omissions } = await exportMessaging(
       "openclaw",
-      TELEGRAM_AND_DISCORD,
+      [...TELEGRAM_AND_DISCORD, { id: "slack" }],
       { tavily: true },
     );
 
     expect(sandbox.harness.settings).toEqual({
       plugins: {
         external: {
-          paths: ["/sandbox/plugins/tavily", "/sandbox/channel-plugins/discord"],
-          entries: { tavily: { enabled: true }, discord: { enabled: true } },
+          paths: [
+            "/sandbox/plugins/tavily",
+            "/sandbox/channel-plugins/discord",
+            "/sandbox/channel-plugins/slack",
+          ],
+          entries: {
+            tavily: { enabled: true },
+            discord: { enabled: true },
+            slack: { enabled: true },
+          },
         },
       },
       channel_config: {
@@ -170,12 +180,45 @@ describe("messaging export (#15389)", () => {
               "1491590992753590594": { requireMention: true, users: ["1005536447329222676"] },
             },
           },
+          slack: {
+            enabled: true,
+            botToken: secretRef("SLACK_BOT_TOKEN"),
+            appToken: secretRef("SLACK_APP_TOKEN"),
+            dmPolicy: "allowlist",
+            allowFrom: ["U0123456789"],
+            groupPolicy: "allowlist",
+            channels: {
+              C0123456789: { enabled: true, requireMention: true, users: ["U0123456789"] },
+            },
+          },
         },
         bindings: [
           { agentId: "default", match: { channel: "telegram" } },
           { agentId: "default", match: { channel: "discord" } },
+          { agentId: "default", match: { channel: "slack" } },
         ],
       },
+    });
+    // The Slack entry keeps its Socket Mode endpoints, which bind no provider. OpenClaw's Slack
+    // plugin sends the bot token in request bodies, so the entry also takes one endpoint that
+    // rewrites them, on a path below the integration's.
+    const slackEndpoints = sandbox.network.policy.explicit.network_policies.slack!.endpoints;
+    expect(slackEndpoints.map(({ host }) => host)).toEqual([
+      "wss-primary.slack.com",
+      "wss-backup.slack.com",
+      "slack.com",
+    ]);
+    expect(slackEndpoints.at(-1)).toEqual({
+      host: "slack.com",
+      port: 443,
+      path: "/api/**",
+      protocol: "rest",
+      enforcement: "enforce",
+      request_body_credential_rewrite: true,
+      rules: [
+        { allow: { method: "GET", path: "/**" } },
+        { allow: { method: "POST", path: "/**" } },
+      ],
     });
     expect(sandbox.driverConfig?.docker.mounts.map(({ source }) => source)).toEqual([
       "openclaw-search-plugins",
@@ -187,8 +230,16 @@ describe("messaging export (#15389)", () => {
     expect(document.spec.integrations).toMatchObject({
       telegram: TELEGRAM_API,
       discord: DISCORD_API,
+      slack: SLACK_API,
+      "slack-app": SLACK_APP_API,
     });
-    expect(sandbox.agent.integrationRefs).toEqual(["tavily-search", "telegram", "discord"]);
+    expect(sandbox.agent.integrationRefs).toEqual([
+      "tavily-search",
+      "telegram",
+      "discord",
+      "slack",
+      "slack-app",
+    ]);
     expect(text).not.toMatch(new RegExp(`credential_binding|${CREDENTIAL_HASH}`));
     // The report carries what the YAML cannot: operator steps and source-only settings.
     expect(omissions.map(({ kind, field }) => `${kind} ${field}`)).toEqual(
@@ -199,12 +250,14 @@ describe("messaging export (#15389)", () => {
         "review messaging.channels.discord",
         "review messaging.channels.discord.plugin",
         "review network_policies.discord",
+        "review messaging.channels.slack",
+        "review messaging.channels.slack.plugin",
+        "review network_policies.slack",
       ]),
     );
   });
 
   it.each([
-    ["openclaw", { id: "slack" }, "request bodies"],
     ["hermes", { id: "teams" }, "request bodies"],
     ["openclaw", { id: "whatsapp" }, "v1 does not support"],
     ["hermes", { id: "telegram", stopped: true }, "not running in the source sandbox"],
@@ -228,5 +281,24 @@ describe("messaging export (#15389)", () => {
     );
     // The report repeats non-secret settings and variable names, never credential material.
     expect(text + JSON.stringify(omissions)).not.toContain(CREDENTIAL_HASH);
+  });
+
+  it("leaves OpenClaw Slack out when the source policy has no entry for its body-rewrite endpoint", () => {
+    const { registry } = messagingSnapshot("openclaw", [{ id: "slack" }]);
+    const channels = verifiedMessagingChannels(readMessagingPlan(registry)!);
+    const exported = exportChannels({
+      agent: "openclaw",
+      messaging: { channels },
+      policy: { network_policies: {} },
+    });
+
+    expect(exported.integrations).toEqual({});
+    expect(exported.notes).toEqual([
+      expect.objectContaining({
+        field: "messaging.channels.slack",
+        kind: "omitted",
+        message: expect.stringContaining("has no entry for it"),
+      }),
+    ]);
   });
 });

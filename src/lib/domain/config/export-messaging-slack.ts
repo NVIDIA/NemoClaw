@@ -6,13 +6,16 @@ import {
   type Channel,
   type ChannelExport,
   type ChannelMapper,
+  enablesAt,
   envSettings,
   fragment,
   isRecord,
   listedIds,
   MISSING_CREDENTIAL,
-  NEEDS_BODY_REWRITE,
+  OPENCLAW_AGENT_ID,
+  openClawAccount,
   rendersOnly,
+  secretRef,
   UNKNOWN_SETTING,
 } from "./export-messaging-mapping";
 
@@ -40,17 +43,81 @@ const SLACK_APP_API = {
   sandboxEnv: SLACK_APP_TOKEN,
 } as const satisfies ChannelExport["integration"];
 
-const SLACK_POLICY_NOTE =
+/**
+ * The source presets' slack.com endpoint, without its provider binding and with a path. OpenClaw's
+ * Slack plugin sends the bot token in request bodies, where an integration does not replace it.
+ * This endpoint keeps the source's body rewriting for the Web API. OpenShell applies the most
+ * specific path, so the path sits below the integration's host-wide grant.
+ */
+const SLACK_WEB_API_BODY_REWRITE = {
+  host: "slack.com",
+  port: 443,
+  path: "/api/**",
+  protocol: "rest",
+  enforcement: "enforce",
+  request_body_credential_rewrite: true,
+  rules: [{ allow: { method: "GET", path: "/**" } }, { allow: { method: "POST", path: "/**" } }],
+} as const;
+
+const SLACK_INTEGRATIONS_NOTE =
   "the slack and slack-app integrations grant the bot's API requests and its Socket Mode " +
-  "connection instead. v1 allows every method on slack.com, api.slack.com, and hooks.slack.com, " +
-  "where the source allowed GET and POST. The integrations replace a token in the Authorization " +
-  "header and in WebSocket text messages. The source also replaced it in request bodies, which " +
-  "the export does not carry over.";
+  "connection instead.";
+
+const HERMES_SLACK_POLICY_NOTE =
+  `${SLACK_INTEGRATIONS_NOTE} v1 allows every method on slack.com, api.slack.com, and ` +
+  "hooks.slack.com, where the source allowed GET and POST. The integrations replace a token in " +
+  "the Authorization header and in WebSocket text messages. The source also replaced it in " +
+  "request bodies, which the export does not carry over.";
+
+const OPENCLAW_SLACK_POLICY_NOTE =
+  `${SLACK_INTEGRATIONS_NOTE} The export adds one endpoint to the entry, slack.com/api/**, ` +
+  "which keeps the source's GET and POST limit and its replacement of the bot token in request " +
+  "bodies. The source also replaced a token in the bodies sent to api.slack.com, to " +
+  "hooks.slack.com, and to the request that opens Socket Mode, which the export does not carry " +
+  "over. v1 allows every method on the other paths of slack.com and on api.slack.com and " +
+  "hooks.slack.com, where the source allowed GET and POST.";
 
 const SLACK_OPERATOR_NOTE =
   "Stop the channel in the source sandbox before apply, because Slack delivers each event to only one of the connections that share an app token.";
 
-const OPENCLAW_SENDS_TOKEN_IN_BODY = `OpenClaw's Slack plugin sends the bot token in request bodies. ${NEEDS_BODY_REWRITE}`;
+/** The fragments the source writes for Slack on OpenClaw. */
+const OPENCLAW_SLACK_PATHS = ["channels.slack", "plugins.entries.slack"];
+
+/**
+ * OpenClaw's Slack settings. v1's OpenClaw image has no Slack plugin, so the export loads it
+ * from a volume that the operator prepares.
+ */
+function openClawSlack(channel: Channel): ChannelExport | string {
+  const root = fragment(channel, "channels.slack") ?? {};
+  const account =
+    carried(root, [], ["enabled", "accounts"]) &&
+    openClawAccount("slack", root, ["dmPolicy", "allowFrom", "groupPolicy", "channels"]);
+  const known = rendersOnly(channel, OPENCLAW_SLACK_PATHS) && channel.envLines.length === 0;
+  // The export enables the plugin it loads from the volume, as the source enables its own.
+  if (!account || !known || !enablesAt(channel, "plugins.entries.slack")) return UNKNOWN_SETTING;
+  return {
+    settings: {
+      channel_config: {
+        channels: {
+          slack: {
+            enabled: true,
+            botToken: secretRef(SLACK_BOT_TOKEN),
+            appToken: secretRef(SLACK_APP_TOKEN),
+            ...account.access,
+          },
+        },
+        bindings: [{ agentId: OPENCLAW_AGENT_ID, match: { channel: "slack" } }],
+      },
+    },
+    integration: SLACK_API,
+    appIntegration: SLACK_APP_API,
+    policyEndpoints: [SLACK_WEB_API_BODY_REWRITE],
+    policyNote: OPENCLAW_SLACK_POLICY_NOTE,
+    operatorNote: SLACK_OPERATOR_NOTE,
+    sourceOnly: account.sourceOnly,
+    plugin: { id: "slack", package: "@openclaw/slack" },
+  };
+}
 
 /** Settings under `platforms.slack.extra` that v1's Hermes adapter does not accept. */
 const HERMES_SLACK_EXTRA_SOURCE_ONLY = ["rich_blocks"];
@@ -86,7 +153,10 @@ function hermesSlackRules(env: Record<string, string>): Record<string, unknown> 
   };
 }
 
-/** Hermes's Slack settings, and one integration for each of Slack's two tokens. */
+/**
+ * Hermes's Slack settings. Hermes sends each token in `Authorization`, so it needs no endpoint
+ * that rewrites request bodies.
+ */
 function hermesSlack(channel: Channel): ChannelExport | string {
   const extra = hermesSlackExtra(channel);
   const env = envSettings(channel, ["SLACK_ALLOWED_USERS", "SLACK_ALLOWED_CHANNELS"]);
@@ -99,7 +169,7 @@ function hermesSlack(channel: Channel): ChannelExport | string {
     },
     integration: SLACK_API,
     appIntegration: SLACK_APP_API,
-    policyNote: SLACK_POLICY_NOTE,
+    policyNote: HERMES_SLACK_POLICY_NOTE,
     operatorNote: SLACK_OPERATOR_NOTE,
     sourceOnly: Object.fromEntries(
       Object.entries(extra).map(([key, value]) => [`platforms.slack.extra.${key}`, value]),
@@ -107,9 +177,9 @@ function hermesSlack(channel: Channel): ChannelExport | string {
   };
 }
 
+/** Slack has two tokens, and the export writes one integration for each. */
 export const mapSlack: ChannelMapper = (channel, agent) => {
-  if (agent === "openclaw") return OPENCLAW_SENDS_TOKEN_IN_BODY;
   const credentials = [...channel.credentialEnvs].sort().join();
   if (credentials !== `${SLACK_APP_TOKEN},${SLACK_BOT_TOKEN}`) return MISSING_CREDENTIAL;
-  return hermesSlack(channel);
+  return agent === "openclaw" ? openClawSlack(channel) : hermesSlack(channel);
 };

@@ -16,7 +16,7 @@ import {
   type ChannelMapper,
   isProviderBoundEndpoint,
   type MessagingAgent,
-  NEEDS_BODY_REWRITE,
+  type PolicyEndpoint,
 } from "./export-messaging-mapping";
 import { mapSlack } from "./export-messaging-slack";
 import { mapTelegram } from "./export-messaging-telegram";
@@ -25,11 +25,14 @@ import type { ExportOmission, ExportOmissionValue } from "./export-omissions";
 const NOT_RUNNING =
   "it is not running in the source sandbox. Start it there and export again, or configure it on v1.";
 const UNSUPPORTED = "v1 does not support this channel.";
+const NO_POLICY_ENTRY =
+  "the source sandbox's policy has no entry for it, and the export writes the endpoint that replaces its token in request bodies into that entry. Add the channel's policy preset to the source sandbox and export again.";
 
 /** Why the export leaves out each channel that it does not write. */
 const OMITTED_CHANNELS: Readonly<Record<string, string>> = {
   wechat: "this export does not map WeChat yet.",
-  teams: `Teams sends its client secret in request bodies. ${NEEDS_BODY_REWRITE}`,
+  teams:
+    "Teams sends its client secret in request bodies. A v1 kind: api integration does not replace a credential there. v1 does so through a policy endpoint beside the integration that sets request_body_credential_rewrite, which this export does not write for Teams yet.",
 };
 
 const CHANNEL_MAPPERS: Readonly<Record<V1Alpha1ExportMessagingChannel, ChannelMapper>> = {
@@ -72,10 +75,12 @@ export function messagingChannelField(channelId: string): string {
 
 /** A channel's policy entries that the source has: those the export keeps in part, and the rest. */
 interface ChannelPolicies {
-  /** Entries with an endpoint that binds no source provider. The export keeps those endpoints. */
+  /** Entries the export keeps without their endpoints that bind a source provider. */
   readonly kept: readonly string[];
   /** Entries the exported policy leaves out whole. */
   readonly dropped: readonly string[];
+  /** The kept entry that takes the endpoints the export writes for the channel, when it has any. */
+  readonly rewritten?: string;
 }
 
 function exportedChannelNotes(
@@ -106,7 +111,7 @@ function exportedChannelNotes(
     ...policies.kept.map((key): ExportOmission => ({
       field: `network_policies.${key}`,
       kind: "review",
-      message: `network_policies.${key} keeps only its endpoints that bind no provider of the source sandbox: ${exported.policyNote}`,
+      message: `network_policies.${key} loses its endpoints that bind a provider of the source sandbox: ${exported.policyNote}`,
     })),
   ];
 }
@@ -139,8 +144,11 @@ export interface MessagingExport {
   readonly notes: readonly ExportOmission[];
   /** Channel policy entries the exported policy leaves out whole. */
   readonly droppedPolicies: ReadonlySet<string>;
-  /** Channel policy entries the exported policy keeps without their provider-bound endpoints. */
-  readonly unboundPolicies: ReadonlySet<string>;
+  /**
+   * Channel policy entries the exported policy keeps without their provider-bound endpoints, each
+   * with the endpoints the export writes in their place.
+   */
+  readonly unboundPolicies: ReadonlyMap<string, readonly PolicyEndpoint[]>;
 }
 
 type SourceNetworks = Readonly<Record<string, { readonly endpoints?: unknown } | undefined>>;
@@ -154,13 +162,19 @@ type MessagingSource = Pick<VerifiedExportSource, "agent" | "messaging"> & {
  * Sort the channel's policy entries that the source has. The source applies no entry for a
  * channel that is not running, so the report names only the entries the source has.
  */
-function channelPolicies(channel: Channel, networks: SourceNetworks, exported: boolean) {
+function channelPolicies(
+  channel: Channel,
+  networks: SourceNetworks,
+  exported?: ChannelExport,
+): ChannelPolicies {
   const present = channel.policyKeys.filter((key) => key in networks);
+  const rewritten = exported?.policyEndpoints?.length ? present[0] : undefined;
   const kept = present.filter((key) => {
     const endpoints = networks[key]?.endpoints;
-    return exported && Array.isArray(endpoints) && !endpoints.every(isProviderBoundEndpoint);
+    const keepsOwn = Array.isArray(endpoints) && !endpoints.every(isProviderBoundEndpoint);
+    return exported !== undefined && (keepsOwn || key === rewritten);
   });
-  return { kept, dropped: present.filter((key) => !kept.includes(key)) };
+  return { kept, dropped: present.filter((key) => !kept.includes(key)), rewritten };
 }
 
 /** Two channels of one agent share the shape of their settings, so their maps and lists join. */
@@ -211,14 +225,26 @@ function withChannel(
     plugins: exported.plugin ? [...result.plugins, exported.plugin] : result.plugins,
     notes: [...result.notes, ...exportedChannelNotes(channel, exported, policies)],
     droppedPolicies: new Set([...result.droppedPolicies, ...policies.dropped]),
-    unboundPolicies: new Set([...result.unboundPolicies, ...policies.kept]),
+    unboundPolicies: new Map([
+      ...result.unboundPolicies,
+      ...policies.kept.map(
+        (key) => [key, key === policies.rewritten ? (exported.policyEndpoints ?? []) : []] as const,
+      ),
+    ]),
   };
+}
+
+/** True for an export that names policy endpoints when the source has no entry to hold them. */
+function lacksPolicyEntry(outcome: ChannelExport | string, policies: ChannelPolicies): boolean {
+  const names = typeof outcome !== "string" && (outcome.policyEndpoints?.length ?? 0) > 0;
+  return names && policies.rewritten === undefined;
 }
 
 /**
  * Map each verified channel whole or leave it out with the reason. Channel policy endpoints bind
  * source-sandbox providers, which a v1 policy cannot name. An exported channel's integration
- * replaces them, and its entry keeps only the endpoints that bind no provider.
+ * replaces them. Its entry loses them, keeps its other endpoints, and takes the endpoints the
+ * channel export names.
  */
 export function exportMessaging(source: MessagingSource): MessagingExport {
   const agent = source.agent === "hermes" ? "hermes" : "openclaw";
@@ -229,11 +255,16 @@ export function exportMessaging(source: MessagingSource): MessagingExport {
     plugins: [],
     notes: [],
     droppedPolicies: new Set(),
-    unboundPolicies: new Set(),
+    unboundPolicies: new Map(),
   };
   return (source.messaging?.channels ?? []).reduce((result, channel) => {
-    const outcome = channelOutcome(channel, agent);
-    const policies = channelPolicies(channel, networks, typeof outcome !== "string");
+    const mapped = channelOutcome(channel, agent);
+    const policies = channelPolicies(
+      channel,
+      networks,
+      typeof mapped === "string" ? undefined : mapped,
+    );
+    const outcome = lacksPolicyEntry(mapped, policies) ? NO_POLICY_ENTRY : mapped;
     if (typeof outcome !== "string") return withChannel(result, channel, outcome, policies);
     return {
       ...result,

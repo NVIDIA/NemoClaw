@@ -15,7 +15,7 @@ import type {
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
 import { exportMessaging, type MessagingExport } from "./export-messaging-document";
-import { isProviderBoundEndpoint } from "./export-messaging-mapping";
+import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -323,11 +323,18 @@ type PolicyNetwork = { endpoints?: Record<string, unknown>[] };
 
 /**
  * One exported policy entry. An exported channel's integration replaces the endpoints that bind
- * a provider of the source sandbox, so an entry named in `unbound` keeps only its other endpoints.
+ * a provider of the source sandbox. With `replacements`, the entry loses those endpoints, keeps
+ * its others, and takes the replacements.
  */
-function exportedNetwork(network: PolicyNetwork, unbound: boolean): PolicyNetwork {
-  const endpoints = unbound
-    ? network.endpoints?.filter((endpoint) => !isProviderBoundEndpoint(endpoint))
+function exportedNetwork(
+  network: PolicyNetwork,
+  replacements?: readonly PolicyEndpoint[],
+): PolicyNetwork {
+  const endpoints = replacements
+    ? [
+        ...(network.endpoints ?? []).filter((endpoint) => !isProviderBoundEndpoint(endpoint)),
+        ...(structuredClone(replacements) as Record<string, unknown>[]),
+      ]
     : network.endpoints;
   endpoints?.forEach(targetEndpoint);
   return endpoints ? { ...network, endpoints } : network;
@@ -340,7 +347,7 @@ function exportedNetwork(network: PolicyNetwork, unbound: boolean): PolicyNetwor
 export function exportedExplicitPolicy(
   sourcePolicy: unknown,
   leftOut: ReadonlySet<string> = new Set(),
-  unbound: ReadonlySet<string> = new Set(),
+  unbound: ReadonlyMap<string, readonly PolicyEndpoint[]> = new Map(),
 ): Record<string, unknown> {
   const policy = structuredClone(sourcePolicy) as Record<string, unknown>;
   const composed = policy.network_policies as Record<string, PolicyNetwork> | undefined;
@@ -348,7 +355,7 @@ export function exportedExplicitPolicy(
     policy.network_policies = Object.fromEntries(
       Object.entries(composed)
         .filter(([name]) => !isOpenShellProviderRule(name) && !leftOut.has(name))
-        .map(([name, network]) => [name, exportedNetwork(network, unbound.has(name))]),
+        .map(([name, network]) => [name, exportedNetwork(network, unbound.get(name))]),
     );
   }
   // These sections describe the V0 image (its run_as identity and writable paths). The v1 image

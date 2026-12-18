@@ -11,6 +11,8 @@ import type {
 import type { VerifiedExportMessagingChannel } from "./export-evidence";
 
 export type Channel = VerifiedExportMessagingChannel;
+/** One endpoint of an OpenShell network policy entry. */
+export type PolicyEndpoint = Readonly<Record<string, unknown>>;
 export type MessagingAgent = "openclaw" | "hermes";
 
 /** One channel written to the YAML: its native settings, its key, and what the operator checks. */
@@ -19,6 +21,8 @@ export interface ChannelExport {
   readonly integration: Omit<V1Alpha1ExportIntegration, "credential">;
   /** Slack's app-level token, which v1 holds as an integration of its own. */
   readonly appIntegration?: Omit<V1Alpha1ExportIntegration, "credential">;
+  /** Endpoints the export writes in the channel's policy entry, beside the integration. */
+  readonly policyEndpoints?: readonly PolicyEndpoint[];
   /** What the integration grants in place of the channel's provider-bound policy endpoints. */
   readonly policyNote: string;
   /** A step the operator takes before apply that the YAML cannot carry. */
@@ -34,11 +38,6 @@ export type ChannelMapper = (channel: Channel, agent: MessagingAgent) => Channel
 
 export const UNKNOWN_SETTING = "it has a setting with no confirmed v1 equivalent.";
 export const MISSING_CREDENTIAL = "its credential is not available in the source sandbox.";
-/** Completes the reason for a channel that sends a credential in request bodies. */
-export const NEEDS_BODY_REWRITE =
-  "A v1 kind: api integration does not replace a credential there. v1 does so through a policy " +
-  "endpoint beside the integration that sets request_body_credential_rewrite, which this export " +
-  "does not write yet.";
 
 /** OpenClaw's native agent ID in a v1 deployment, which every channel binding must name. */
 export const OPENCLAW_AGENT_ID = "default";
