@@ -1239,12 +1239,17 @@ reviewed cloudflared quick tunnels. Their public URLs use system-trusted HTTPS. 
 origins, cloudflared verifies the fixture CA and certificate hostname; it never disables TLS verification.
 Native POST, SSE, credential, policy-denial, and lifecycle assertions are unchanged.
 The public fixture plan emits an empty managed lane list, which skips Brev provisioning, handoff,
-and cleanup without skipping any product test. Older comparison revisions use the same existing fallback.
+and cleanup without skipping any product test. The shared tunnel helper no longer selects managed
+Brev forwarding, including when legacy configuration is present. An older trusted controller's
+candidate-capability check sees that the managed helper call is absent and also emits an empty plan.
+The selected Docker MCP, credential-window, and Anthropic jobs remain selected, and their pinned
+consumer workflows install cloudflared when no managed fixture artifact exists.
 Anonymous registration remains an external dependency: earlier runs observed HTTP 429 before a
 tunnel ID was allocated. A single sequential registration diagnostic must establish availability
 before a qualification rerun; an explicit 429 stops that diagnostic without retrying.
 
-The retained managed-relay workflow and helper controls below apply when managed fixtures are selected.
+The retained managed-relay workflow and helper controls below describe older comparison revisions
+that still select managed fixtures. The current shared tunnel helper does not use this transport.
 Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
 The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
 Separate fresh GitHub-hosted jobs prepare and remove the relays. Only those jobs receive the Brev API key.
@@ -1302,7 +1307,7 @@ If the runner is lost, rerun the cleanup job with the retained preparation outpu
 If preparation could not upload its state, the cleanup job recovers authenticated run-named VMs without the artifact.
 Unrelated catalogue rows and Podman rows remain runnable when managed preparation fails; affected Docker rows fail before candidate checkout.
 Comparison revisions without the managed tunnel helper retain verified cloudflared and do not provision unused relays.
-Standalone runs without managed configuration retain the reviewed cloudflared prerequisite.
+Current standalone runs use the reviewed cloudflared prerequisite even with legacy managed configuration.
 Temporary registration instrumentation from #15276 has been removed after observing HTTP 429 setup rejections.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.
 The local HTTP hop stays on the runner; host and sandbox probes use the same public endpoint without private-host trust overrides.

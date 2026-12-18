@@ -343,13 +343,15 @@ describe("cloudflared verified origin and rate denial", () => {
     expect(buildCloudflaredQuickTunnelArgs(43123)).not.toContain("--no-tls-verify");
   });
 
-  it("passes the fixture CA privately to cloudflared and removes it during cleanup", async () => {
+  it("uses cloudflared despite legacy configuration and removes its private origin CA", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-ca-test-"));
     const cloudflared = path.join(directory, "cloudflared");
     const curl = path.join(directory, "curl");
     const receipt = path.join(directory, "receipt");
     const cleanup = new CleanupRegistry();
-    const progress = startTestProgress("public tunnel", ["connect"], { logLine: () => {} });
+    const progress = startTestProgress("public tunnel", ["connect", "remove origin CA"], {
+      logLine: () => {},
+    });
     fs.writeFileSync(
       cloudflared,
       `#!/usr/bin/env node
@@ -369,6 +371,7 @@ setInterval(() => {}, 1000);
     fs.writeFileSync(curl, "#!/bin/sh\nprintf 405\n", { mode: 0o755 });
     let caPath: string | undefined;
     try {
+      vi.stubEnv("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG", path.join(directory, "unused.json"));
       await startPublicMcpHttpsTunnel({
         cloudflaredBin: cloudflared,
         curlBin: curl,
@@ -385,6 +388,7 @@ setInterval(() => {}, 1000);
       expect(fs.existsSync(caPath)).toBe(true);
     } finally {
       await cleanup.runAll();
+      vi.unstubAllEnvs();
       progress.stop();
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -399,7 +403,9 @@ setInterval(() => {}, 1000);
       const cloudflared = path.join(directory, "cloudflared");
       const curl = path.join(directory, "curl");
       const started = path.join(directory, "started");
-      const progress = startTestProgress("public tunnel", ["connect"], { logLine: () => {} });
+      const progress = startTestProgress("public tunnel", ["connect", "verify no retry"], {
+        logLine: () => {},
+      });
       const output =
         phase === "registration"
           ? 'Error unmarshaling QuickTunnel response status_code="429 Too Many Requests"'

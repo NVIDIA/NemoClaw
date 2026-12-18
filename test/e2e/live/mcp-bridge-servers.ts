@@ -9,8 +9,6 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 
-import { prepareBrevPublicTunnel, type PublicFixtureTls } from "../fixtures/brev-public-tunnel.ts";
-
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
   closeServer,
@@ -27,7 +25,7 @@ export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
 
 export interface StartedHttpServer {
   port: number;
-  originTls?: PublicFixtureTls;
+  originTls?: { ca: Buffer; servername?: string };
   close(): Promise<void>;
 }
 
@@ -393,8 +391,8 @@ export function buildCloudflaredQuickTunnelArgs(
 }
 
 /**
- * Publishes a local HTTP or HTTPS fixture through managed Brev HTTPS when
- * configured, or the reviewed cloudflared quick-tunnel route used in CI and local runs.
+ * Publishes a local HTTP or HTTPS fixture through the reviewed cloudflared
+ * quick-tunnel route used in CI and local runs.
  * MCP and inference fixtures share discovery, readiness and cleanup.
  * Each caller selects the local path and status that establish readiness.
  */
@@ -412,14 +410,8 @@ export async function startPublicMcpHttpsTunnel(options: {
 }): Promise<StartedPublicMcpTunnel> {
   const readinessPath = options.readinessPath ?? "/mcp";
   const readinessStatus = options.readinessStatus ?? 405;
-  const managed = await prepareBrevPublicTunnel({
-    cleanup: options.cleanup,
-    serverPort: options.server.port,
-    originProtocol: options.originProtocol ?? "https",
-    originTls: options.server.originTls,
-  });
   let originTls: { caCertPath: string; servername?: string } | undefined;
-  if (!managed && options.originProtocol !== "http" && options.server.originTls) {
+  if (options.originProtocol !== "http" && options.server.originTls) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-ca-"));
     options.cleanup.add("remove cloudflared origin CA", () => {
       fs.rmSync(directory, { recursive: true, force: true });
@@ -428,12 +420,14 @@ export async function startPublicMcpHttpsTunnel(options: {
     fs.writeFileSync(caCertPath, options.server.originTls.ca, { mode: 0o600 });
     originTls = { caCertPath, servername: options.server.originTls.servername };
   }
-  const args =
-    managed?.args ??
-    buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol, originTls);
-  const binary = managed ? "ssh" : (options.cloudflaredBin ?? "cloudflared");
-  const clientName = managed ? "SSH forwarding client" : "cloudflared";
-  const tunnelName = managed ? "managed public fixture" : "cloudflared quick tunnel";
+  const args = buildCloudflaredQuickTunnelArgs(
+    options.server.port,
+    options.originProtocol,
+    originTls,
+  );
+  const binary = options.cloudflaredBin ?? "cloudflared";
+  const clientName = "cloudflared";
+  const tunnelName = "cloudflared quick tunnel";
   const failures: string[] = [];
   let stoppedForRateLimit = false;
 
@@ -444,12 +438,10 @@ export async function startPublicMcpHttpsTunnel(options: {
     } catch {
       // Progress diagnostics must never change tunnel setup.
     }
-    let lastFailure = managed
-      ? "managed public fixture did not become ready"
-      : "cloudflared did not publish a quick-tunnel URL";
+    let lastFailure = "cloudflared did not publish a quick-tunnel URL";
     let lastReadinessFailure: string | undefined;
     let rateLimited = false;
-    let origin: string | null = managed?.origin ?? null;
+    let origin: string | null = null;
     const stdoutDiagnostics = createQuickTunnelDiagnostics();
     const stderrDiagnostics = createQuickTunnelDiagnostics();
     let consecutiveReadyProbes = 0;
@@ -618,9 +610,7 @@ export async function startPublicMcpHttpsTunnel(options: {
             `${QUICK_TUNNEL_CONSECUTIVE_READY_PROBES} consecutive readiness probes`;
         } else {
           consecutiveReadyProbes = 0;
-          lastFailure = managed
-            ? `managed public fixture ${probe.diagnostic}`
-            : `cloudflared published a quick-tunnel URL but ${probe.diagnostic}`;
+          lastFailure = `cloudflared published a quick-tunnel URL but ${probe.diagnostic}`;
           lastReadinessFailure = lastFailure;
           if (probeStatus === 429) {
             rateLimited = true;
@@ -663,8 +653,7 @@ export async function startPublicMcpHttpsTunnel(options: {
     // make diagnostic memory unbounded. The bounded carries above are used
     // only for origin discovery and fixed categories; they are never surfaced.
     if (childOutputSeen) {
-      failures[failures.length - 1] +=
-        `\n${managed ? "public tunnel child output omitted" : OMITTED_CLOUDFLARED_OUTPUT_DIAGNOSTIC}`;
+      failures[failures.length - 1] += `\n${OMITTED_CLOUDFLARED_OUTPUT_DIAGNOSTIC}`;
     }
     if (rateLimited || categories.includes("registration-rate-limited")) {
       stoppedForRateLimit = true;
