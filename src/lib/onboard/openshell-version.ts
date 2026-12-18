@@ -8,7 +8,7 @@ import { cliOpenShellInstalledVersionObserver } from "../adapters/openshell/inst
 import { parseOpenShellVersionFromText } from "../adapters/openshell/version-text";
 import { ROOT } from "../runner";
 
-export const SUPPORTED_OPENSHELL_FALLBACK_VERSION = "0.1.12";
+export const SUPPORTED_OPENSHELL_FALLBACK_VERSION = "0.1.13";
 
 export function usesOpenShellNativeProjection(version: string): boolean {
   return (
@@ -18,7 +18,8 @@ export function usesOpenShellNativeProjection(version: string): boolean {
     version === "0.1.9" ||
     version === "0.1.10" ||
     version === "0.1.11" ||
-    version === "0.1.12"
+    version === "0.1.12" ||
+    version === "0.1.13"
   );
 }
 

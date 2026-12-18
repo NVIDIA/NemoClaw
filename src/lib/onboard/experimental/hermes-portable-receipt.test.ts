@@ -152,7 +152,7 @@ function socketAuthority(): PodmanSocketAuthority {
 
 function openshellExecutableAuthority(): HermesPortableOpenShellExecutableAuthority {
   return {
-    version: "0.1.12",
+    version: "0.1.13",
     executable: {
       executablePath: "/usr/bin/openshell",
       device: "1",

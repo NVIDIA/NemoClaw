@@ -469,11 +469,11 @@ export function hasNativeCustomProviderWebConflict(sandboxName: string): boolean
   }
 }
 
-// OpenShell rejects Personal's hostless web rule beside an attached provider's
-// web endpoint (NVIDIA/OpenShell#4662). Refuse before submitting the policy.
+// Retain the Personal restriction while hostless allowed_ips rules cannot
+// authorize arbitrary hostname traffic (ai-openshell/openshell#3856).
 function refusePersonalBesideNativeCustomProvider(): never {
   console.error(
-    "  The Personal tier cannot be applied because this sandbox's attached custom provider overlaps ports 80 or 443, or its endpoint cannot be verified. OpenShell 0.1.12 requires a compatible runtime policy for overlapping endpoints. Choose another tier.",
+    "  The Personal tier is unavailable for this sandbox's attached custom provider. OpenShell 0.1.13 accepts overlapping rules, but Personal hostname traffic remains blocked by OpenShell #3856. Choose another tier.",
   );
   process.exit(1);
 }

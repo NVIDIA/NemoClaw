@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createLinuxArm64DownloadFixture } from "../support/openshell-arm64-download";
 import { writeExecutable } from "../support/openshell-installed-version";
 
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.13.json";
 
 const REQUIRED_OPENSHELL_VERSION = credentialBoundaryManifest.openshellVersion;
 const SCRIPT = path.join(import.meta.dirname, "../..", "scripts", "install-openshell.sh");

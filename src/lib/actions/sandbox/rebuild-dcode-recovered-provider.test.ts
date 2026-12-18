@@ -88,7 +88,7 @@ describe("rebuildSandbox DCode recovered provider", () => {
       const recoveryManifest = {
         ...makePreparedRecoveryManifest(),
         agentType: "langchain-deepagents-code",
-        agentVersion: "0.1.12",
+        agentVersion: "0.1.13",
         dir: "/sandbox/.deepagents",
       };
 

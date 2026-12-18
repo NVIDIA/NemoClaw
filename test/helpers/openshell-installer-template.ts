@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { bundledDriverInstallerTemplate } from "./openshell-split-drivers-template";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -143,6 +144,8 @@ const MACOS_METHOD_START = `MACOS_INSTALL_METHOD="\${_NEMOCLAW_OPENSHELL_INSTALL
 const MACOS_METHOD_END = "esac\n";
 
 export function installerReleaseTemplate(source: string, version: string): string {
+  if (version === "0.1.13") return source;
+  source = bundledDriverInstallerTemplate(source);
   if (version === "0.1.12") return source;
   {
     const start = source.indexOf("installed_driver_component_path() {");

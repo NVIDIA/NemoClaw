@@ -1304,7 +1304,7 @@ function prepareGatewayConfig(
     externalComponent,
     options.corporateCa,
   );
-  // OpenShell 0.1.12 auto-loads adjacent drop-ins; only this generated config is managed.
+  // OpenShell 0.1.13 auto-loads adjacent drop-ins; only this generated config is managed.
   gatewayEnv.OPENSHELL_GATEWAY_CONFIG_DIR = "";
   // An explicit absence lets the existing runtime comparison detect removal.
   gatewayEnv[NEMOCLAW_EXTERNAL_COMPONENT_GATEWAY_IDENTITY_ENV] = observedComponentIdentity;

@@ -463,6 +463,11 @@ function validateName(name: string, label = "name"): string {
   return name;
 }
 
+Object.defineProperty(runCapture, Symbol.for("nemoclaw.runner.runCaptureEx"), {
+  value: runCaptureEx,
+  enumerable: false,
+});
+
 export {
   ROOT,
   windowsInteropWorkingDirectory,

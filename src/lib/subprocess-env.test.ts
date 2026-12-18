@@ -237,6 +237,15 @@ describe("buildSubprocessEnv NO_PROXY injection", () => {
     expect(env.MY_TOKEN).toBe("abc123");
     expect(env.NO_PROXY).toBe(LOCAL_NO_PROXY);
   });
+
+  it("forwards WSL_INTEROP so Windows interop subprocesses work in SSH-to-WSL sessions", async () => {
+    process.env.WSL_INTEROP = "/run/WSL/1234_interop";
+
+    const { buildSubprocessEnv, buildMinimalCredentialAdapterEnv } =
+      await import("./subprocess-env");
+    expect(buildSubprocessEnv().WSL_INTEROP).toBe("/run/WSL/1234_interop");
+    expect(buildMinimalCredentialAdapterEnv().WSL_INTEROP).toBeUndefined();
+  });
 });
 
 describe("buildMinimalCredentialAdapterEnv", () => {

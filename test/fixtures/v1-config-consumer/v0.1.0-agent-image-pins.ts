@@ -1,0 +1,24 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Agent images in https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/version-pins.json.
+export const V1_RELEASE_PINS = {
+  release: "v0.1.0",
+  agentImages: [
+    {
+      adapters: ["nvidia.fabric.hermes"],
+      reference:
+        "ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:afc4eef5866e2d717fd9a2e7d2d28368b8adde107770af030f9863140a1a2359",
+    },
+    {
+      adapters: ["nvidia.fabric.openclaw"],
+      reference:
+        "ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:7f075e75b59e49120cc3fbb4cefbb8c6b4d70bf2d71f8693bbce4006119b4b6a",
+    },
+    {
+      adapters: ["nvidia.fabric.langchain.deepagents"],
+      reference:
+        "ghcr.io/nvidia/nemoclaw/v1/deepagents@sha256:f05516e38a296c1e2f7d81ee0eec90cb4cfbe193b57bc4ec688edece97bcbec3",
+    },
+  ],
+};

@@ -123,7 +123,7 @@ describe("Deep Agents managed MCP runtime capability", () => {
   it.each([
     { status: 2, stdout: "", stderr: "unknown option" },
     { status: 0, stdout: "NEMOCLAW_DEEPAGENTS_MCP_CAPABILITY=1\n", stderr: "" },
-    { status: 0, stdout: "deepagents-code 0.1.12\n", stderr: "" },
+    { status: 0, stdout: "deepagents-code 0.1.13\n", stderr: "" },
   ])("requires a rebuild before MCP side effects on stale images [case %#]", async (result) => {
     const probe = await runDeepAgentsProbe(result);
     expect(probe.calls).toHaveLength(1);

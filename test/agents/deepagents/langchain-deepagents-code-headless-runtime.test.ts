@@ -202,7 +202,7 @@ describe("LangChain Deep Agents Code headless runtime contracts", () => {
     expect(classify("0", "OpenAI provider unavailable\nDCODE_EXIT:0")).toBe(
       "fail:actionable-inference-error",
     );
-    expect(classify("0", "dcode version 0.1.12\nOpenAI provider unavailable\nDCODE_EXIT:0")).toBe(
+    expect(classify("0", "dcode version 0.1.13\nOpenAI provider unavailable\nDCODE_EXIT:0")).toBe(
       "fail:actionable-inference-error",
     );
     expect(classify("124", "still waiting\nDCODE_EXIT:124")).toBe("fail:timeout");
@@ -217,7 +217,7 @@ describe("LangChain Deep Agents Code headless runtime contracts", () => {
       "fail:wrapper-missing",
     );
     expect(classify("0", `${envelope()}\nDCODE_EXIT:0`)).toBe("pass:json-pong");
-    expect(classify("0", `dcode version 0.1.12\n${envelope()}\nDCODE_EXIT:0`)).toBe(
+    expect(classify("0", `dcode version 0.1.13\n${envelope()}\nDCODE_EXIT:0`)).toBe(
       "fail:invalid-json-envelope",
     );
     expect(classify("0", `${envelope()}\ntrailing banner\nDCODE_EXIT:0`)).toBe(

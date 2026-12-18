@@ -209,10 +209,10 @@ info "Detected $OS_LABEL ($ARCH_LABEL)"
 # round-trippable base policies: WebSocket text frames, provider-shaped
 # aliases, REST request bodies, MCP/JSON-RPC L7 enforcement, and
 # `policy get --base` for MCP/JSON-RPC-safe read-modify-write operations.
-MIN_VERSION="0.1.12"
+MIN_VERSION="0.1.13"
 # Maximum version validated for this NemoClaw release. Newer OpenShell builds
 # may change sandbox semantics; upgrade NemoClaw before upgrading past this.
-MAX_VERSION="0.1.12"
+MAX_VERSION="0.1.13"
 # Pin fresh installs to this version. The TS installer normally overrides this
 # via NEMOCLAW_OPENSHELL_PIN_VERSION after resolving the highest published
 # OpenShell release that satisfies the blueprint's max_openshell_version
@@ -220,7 +220,7 @@ MAX_VERSION="0.1.12"
 PIN_VERSION="$MAX_VERSION"
 # Keep the base-trusted template selector aligned with the immutable release;
 # the dev channel is rejected below and cannot consume it.
-DEV_MIN_VERSION="0.1.12"
+DEV_MIN_VERSION="0.1.13"
 
 CHANNEL="${NEMOCLAW_OPENSHELL_CHANNEL:-auto}"
 case "$CHANNEL" in
@@ -536,6 +536,42 @@ try {
 openshell_pinned_sha256() {
   local release_tag="$1" asset="$2"
   case "${release_tag}:${asset}" in
+    v0.1.13:openshell-x86_64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "7ecfbee3b9f2014673ba5efe8ac3be9d702d1b030bdff99573bbf29148d9c26d"
+      ;;
+    v0.1.13:openshell-aarch64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "9efb180e0dc7df990c52410b0ca0264b941aa258efbac960289778173d77bb29"
+      ;;
+    v0.1.13:openshell-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "59fcd2d6c13460fef7a58323ff83a5df26d0aa3a94c7b8a170594630f7c139c0"
+      ;;
+    v0.1.13:openshell-gateway-x86_64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "db42ffe84f9e8fd83232e6b83aea72d160522a4e10cffbe75425034e921af2e9"
+      ;;
+    v0.1.13:openshell-gateway-aarch64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "05caa64bc1880c2974aecc2b1f6202f46f5c21fa56b45bc32e1aaff12e0ac080"
+      ;;
+    v0.1.13:openshell-gateway-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "7352803489ee67e0aa20b076cf309bad1a4257d66105c3896643cc19e2b98681"
+      ;;
+    v0.1.13:openshell-sandbox-x86_64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "188a7a124536f1424db254461b5e8da4a02502653468822a170e184b1de8d974"
+      ;;
+    v0.1.13:openshell-sandbox-aarch64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "f8c484ec04a31e670bac1162ae9000891a7e23c0b9fff3ba293c2eb3c3dbd1d4"
+      ;;
+    v0.1.13:openshell-checksums-sha256.txt)
+      printf '%s\n' "55eccc3b1da7225d1199cad33a77fa92e62c6adf4e3456db45e4f2399097cdc7"
+      ;;
+    v0.1.13:openshell-gateway-checksums-sha256.txt)
+      printf '%s\n' "dd56e188460fcb2c83ac9b1437a33532d5e1d7e029bd2477cabb330c9d5c3afc"
+      ;;
+    v0.1.13:openshell-sandbox-checksums-sha256.txt)
+      printf '%s\n' "8bdd34e5eb7408fe9986a1be5625ba80cb2afd3d1f316752bf73f864913df2f2"
+      ;;
+    v0.1.13:openshell.rb)
+      printf '%s\n' "c26df7577f378d9c279a139e315d3fe9c00597278c3155a23a2c57e5d027fac9"
+      ;;
     v0.1.12:openshell-x86_64-unknown-linux-musl.tar.gz)
       printf '%s\n' "c7a405a031cd2900d04a6489980a01653b6adac003b821dba0d5cc0e46240b5d"
       ;;
@@ -708,6 +744,10 @@ file_sha256() {
 pinned_sandbox_build_version() {
   local digest="$1"
   case "$digest" in
+    # OpenShell v0.1.13 standalone sandbox binaries.
+    cfed25ebeb6162ac770a467fbb996d567a41ba520b635e9eae6c6b43a338a1c5 | c041cd69b54f7ea534265d54b2c027ffee0bcda7ba046e83a7a46b246a906be0)
+      printf '%s\n' "0.1.13"
+      ;;
     # OpenShell v0.1.12 standalone sandbox binaries.
     4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f | d258b6f8dda66b40d9a83daeae84c6f86634e61f6d11a45951ffde5ea74d1f86)
       printf '%s\n' "0.1.12"
@@ -829,6 +869,14 @@ component_matches_cli_build() {
   local openshell_version component_version
   openshell_version="$(component_build_version "$openshell_bin" cli)"
   component_version="$(component_build_version "$component_bin" "$component_role")"
+  # Core 0.1.13 moved the compute drivers to a separate repository. Pair it
+  # with the last official standalone driver release, never a moving dev build.
+  case "$component_role:$openshell_version" in
+    driver-docker:0.1.13 | driver-podman:0.1.13 | driver-vm:0.1.13)
+      [ "$component_version" = "0.1.12" ]
+      return
+      ;;
+  esac
   [ -n "$openshell_version" ] && [ -n "$component_version" ] \
     && component_build_versions_match "$openshell_version" "$component_version"
 }
@@ -1014,7 +1062,7 @@ openshell_has_required_messaging_features() {
     sandbox_version="$(pinned_sandbox_build_version "$sandbox_digest")" || return 1
     openshell_version="$(component_build_version "$openshell_bin" cli)" || return 1
     case "$sandbox_version" in
-      0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9 | 0.1.10 | 0.1.12)
+      0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9 | 0.1.10 | 0.1.12 | 0.1.13)
         [ "$sandbox_version" = "$openshell_version" ] && return 0
         ;;
     esac
@@ -1177,6 +1225,118 @@ cleanup_macos_homebrew_formula() {
   exit "$status"
 }
 
+select_sha_cmd() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    SHA_CMD="sha256sum"
+  elif command -v shasum >/dev/null 2>&1; then
+    SHA_CMD="shasum -a 256"
+  else
+    fail "No SHA-256 tool available (sha256sum/shasum)"
+  fi
+}
+
+# Keep the upstream filenames intact while storing the driver manifest separately.
+openshell_asset_release() {
+  case "$1" in
+    openshell-driver-*) printf '%s\n' 'v0.1.12' ;;
+    *) printf '%s\n' "$RELEASE_TAG" ;;
+  esac
+}
+
+openshell_asset_upstream_name() {
+  case "$1" in
+    openshell-driver-checksums-sha256.txt) printf '%s\n' 'openshell-checksums-sha256.txt' ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+download_with_curl() {
+  local name
+  local -a curl_progress
+  # Show a live progress bar on a terminal so the (often slow) release download
+  # is not a silent gap; stay quiet (errors only) when non-interactive. (#4431)
+  if [ -t 1 ] || [ -t 2 ]; then
+    curl_progress=(--progress-bar)
+  else
+    curl_progress=(-sS)
+  fi
+  for name in "${ASSETS[@]}" "${CHECKSUM_FILES[@]}"; do
+    curl -fL "${curl_progress[@]}" --connect-timeout 10 --retry 3 --retry-delay 2 \
+      --speed-limit 1024 --speed-time 60 \
+      "https://github.com/ai-openshell/openshell/releases/download/$(openshell_asset_release "$name")/$(openshell_asset_upstream_name "$name")" \
+      -o "$tmpdir/$name"
+  done
+}
+
+download_and_extract_openshell_assets() {
+  local asset_name checksum_file checksum_line expected_sha release_sha expected_member
+  local gh_ok name download_dir
+  info "Downloading OpenShell release assets (this may take a minute)..."
+  if command -v gh >/dev/null 2>&1; then
+    gh_ok=1
+    for name in "${ASSETS[@]}" "${CHECKSUM_FILES[@]}"; do
+      download_dir="$tmpdir"
+      if [ "$name" = "openshell-driver-checksums-sha256.txt" ]; then
+        download_dir="$tmpdir/drivers"
+        mkdir -p "$download_dir"
+      fi
+      if ! GH_PROMPT_DISABLED=1 GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}" gh release download "$(openshell_asset_release "$name")" --repo ai-openshell/openshell \
+        --pattern "$(openshell_asset_upstream_name "$name")" --dir "$download_dir" --clobber 2>/dev/null; then
+        gh_ok=0
+        break
+      fi
+      if [ "$name" = "openshell-driver-checksums-sha256.txt" ]; then
+        mv "$download_dir/openshell-checksums-sha256.txt" "$tmpdir/$name"
+      fi
+    done
+    if [ "$gh_ok" = "1" ]; then
+      : # gh succeeded
+    else
+      warn "gh CLI download failed (auth may not be configured) — falling back to curl"
+      download_with_curl
+    fi
+  else
+    download_with_curl
+  fi
+
+  info "Verifying SHA-256 checksum..."
+  select_sha_cmd
+  for asset_name in "${ASSETS[@]}"; do
+    case "$asset_name" in
+      openshell-driver-*) checksum_file="openshell-driver-checksums-sha256.txt" ;;
+      openshell-gateway-*) checksum_file="openshell-gateway-checksums-sha256.txt" ;;
+      openshell-sandbox-*) checksum_file="openshell-sandbox-checksums-sha256.txt" ;;
+      *) checksum_file="openshell-checksums-sha256.txt" ;;
+    esac
+    checksum_line="$(openshell_checksum_line "$tmpdir/$checksum_file" "$asset_name")" \
+      || fail "OpenShell checksum file $checksum_file does not list $asset_name"
+    expected_sha="$(openshell_pinned_sha256 "$(openshell_asset_release "$asset_name")" "$asset_name")" \
+      || fail "No NemoClaw-pinned SHA-256 for OpenShell $RELEASE_TAG asset $asset_name"
+    release_sha="$(printf '%s\n' "$checksum_line" | awk '{print $1}')"
+    [ "$release_sha" = "$expected_sha" ] \
+      || fail "OpenShell release checksum for $asset_name does not match NemoClaw-pinned $RELEASE_TAG digest"
+    (cd "$tmpdir" && printf '%s\n' "$checksum_line" | $SHA_CMD -c -) \
+      || fail "SHA-256 checksum verification failed for $asset_name"
+  done
+
+  for asset_name in "${ASSETS[@]}"; do
+    case "$asset_name" in
+      openshell-driver-docker-*) expected_member="openshell-driver-docker" ;;
+      openshell-driver-podman-*) expected_member="openshell-driver-podman" ;;
+      openshell-driver-vm-*) expected_member="openshell-driver-vm" ;;
+      openshell-gateway-*) expected_member="openshell-gateway" ;;
+      openshell-sandbox-*) expected_member="openshell-sandbox" ;;
+      openshell-*) expected_member="openshell" ;;
+      *) fail "No expected archive member is defined for $asset_name" ;;
+    esac
+    validate_openshell_archive "$tmpdir/$asset_name" "$expected_member"
+  done
+
+  for asset_name in "${ASSETS[@]}"; do
+    tar xzf "$tmpdir/$asset_name" -C "$tmpdir"
+  done
+}
+
 install_macos_homebrew_formula() {
   local tmpdir formula_file tap_formula_file formula_ref expected_sha actual_sha brew_prefix openshell_bin
   local formula_operation_pin homebrew_operation_status install_action
@@ -1240,6 +1400,26 @@ install_macos_homebrew_formula() {
   if [ -z "$openshell_bin" ] || [ ! -x "$openshell_bin" ]; then
     fail "Homebrew completed but the openshell binary was not found on PATH."
   fi
+  # The core formula no longer includes compute drivers. Keep the separately
+  # pinned official drivers beside the real CLI, inside its owned Cellar directory.
+  local driver driver_dir
+  local -a ASSETS=() CHECKSUM_FILES=("openshell-driver-checksums-sha256.txt")
+  for driver in docker podman vm; do
+    ASSETS+=("openshell-driver-${driver}-aarch64-apple-darwin.tar.gz")
+  done
+  download_and_extract_openshell_assets
+  driver_dir="$(dirname "$(canonical_file_path "$openshell_bin")")"
+  user_local_executable_directory_safe "$driver_dir" \
+    || fail "Unsafe OpenShell Homebrew driver directory $driver_dir"
+  verify_legacy_openshell_state
+  for driver in docker podman vm; do
+    [ ! -L "$driver_dir/openshell-driver-$driver" ] \
+      || fail "Refusing to replace a symlinked OpenShell driver in $driver_dir"
+    install -m 755 "$tmpdir/openshell-driver-$driver" "$driver_dir/openshell-driver-$driver"
+  done
+  sign_macos_vm_driver "$driver_dir/openshell-driver-vm" 0
+  required_driver_bins_present "$openshell_bin" \
+    || fail "OpenShell Homebrew installation lacks the pinned official compute drivers"
   require_openshell_messaging_features "$openshell_bin"
   info "$("$openshell_bin" --version 2>&1 || echo openshell) installed"
   info "OpenShell Homebrew service staged; onboarding will start it after gateway validation."
@@ -1306,7 +1486,7 @@ case "$OS" in
 esac
 
 declare -a ASSETS=("$ASSET")
-declare -a CHECKSUM_FILES=("openshell-checksums-sha256.txt")
+declare -a CHECKSUM_FILES=("openshell-checksums-sha256.txt" "openshell-driver-checksums-sha256.txt")
 case "$OS" in
   Darwin)
     case "$ARCH_LABEL" in
@@ -1347,90 +1527,7 @@ done
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 
-select_sha_cmd() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    SHA_CMD="sha256sum"
-  elif command -v shasum >/dev/null 2>&1; then
-    SHA_CMD="shasum -a 256"
-  else
-    fail "No SHA-256 tool available (sha256sum/shasum)"
-  fi
-}
-
-download_with_curl() {
-  local name
-  local -a curl_progress
-  # Show a live progress bar on a terminal so the (often slow) release download
-  # is not a silent gap; stay quiet (errors only) when non-interactive. (#4431)
-  if [ -t 1 ] || [ -t 2 ]; then
-    curl_progress=(--progress-bar)
-  else
-    curl_progress=(-sS)
-  fi
-  for name in "${ASSETS[@]}" "${CHECKSUM_FILES[@]}"; do
-    curl -fL "${curl_progress[@]}" --connect-timeout 10 --retry 3 --retry-delay 2 \
-      --speed-limit 1024 --speed-time 60 \
-      "https://github.com/ai-openshell/openshell/releases/download/${RELEASE_TAG}/$name" \
-      -o "$tmpdir/$name"
-  done
-}
-
-info "Downloading OpenShell release assets (this may take a minute)..."
-if command -v gh >/dev/null 2>&1; then
-  gh_ok=1
-  for name in "${ASSETS[@]}" "${CHECKSUM_FILES[@]}"; do
-    if ! GH_PROMPT_DISABLED=1 GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}" gh release download "$RELEASE_TAG" --repo ai-openshell/openshell \
-      --pattern "$name" --dir "$tmpdir" --clobber 2>/dev/null; then
-      gh_ok=0
-      break
-    fi
-  done
-  if [ "$gh_ok" = "1" ]; then
-    : # gh succeeded
-  else
-    warn "gh CLI download failed (auth may not be configured) — falling back to curl"
-    rm -f "$tmpdir"/*
-    download_with_curl
-  fi
-else
-  download_with_curl
-fi
-
-info "Verifying SHA-256 checksum..."
-select_sha_cmd
-for asset_name in "${ASSETS[@]}"; do
-  case "$asset_name" in
-    openshell-gateway-*) checksum_file="openshell-gateway-checksums-sha256.txt" ;;
-    openshell-sandbox-*) checksum_file="openshell-sandbox-checksums-sha256.txt" ;;
-    *) checksum_file="openshell-checksums-sha256.txt" ;;
-  esac
-  checksum_line="$(openshell_checksum_line "$tmpdir/$checksum_file" "$asset_name")" \
-    || fail "OpenShell checksum file $checksum_file does not list $asset_name"
-  expected_sha="$(openshell_pinned_sha256 "$RELEASE_TAG" "$asset_name")" \
-    || fail "No NemoClaw-pinned SHA-256 for OpenShell $RELEASE_TAG asset $asset_name"
-  release_sha="$(printf '%s\n' "$checksum_line" | awk '{print $1}')"
-  [ "$release_sha" = "$expected_sha" ] \
-    || fail "OpenShell release checksum for $asset_name does not match NemoClaw-pinned $RELEASE_TAG digest"
-  (cd "$tmpdir" && printf '%s\n' "$checksum_line" | $SHA_CMD -c -) \
-    || fail "SHA-256 checksum verification failed for $asset_name"
-done
-
-for asset_name in "${ASSETS[@]}"; do
-  case "$asset_name" in
-    openshell-driver-docker-*) expected_member="openshell-driver-docker" ;;
-    openshell-driver-podman-*) expected_member="openshell-driver-podman" ;;
-    openshell-driver-vm-*) expected_member="openshell-driver-vm" ;;
-    openshell-gateway-*) expected_member="openshell-gateway" ;;
-    openshell-sandbox-*) expected_member="openshell-sandbox" ;;
-    openshell-*) expected_member="openshell" ;;
-    *) fail "No expected archive member is defined for $asset_name" ;;
-  esac
-  validate_openshell_archive "$tmpdir/$asset_name" "$expected_member"
-done
-
-for asset_name in "${ASSETS[@]}"; do
-  tar xzf "$tmpdir/$asset_name" -C "$tmpdir"
-done
+download_and_extract_openshell_assets
 
 install_bins() {
   local dir="$1"

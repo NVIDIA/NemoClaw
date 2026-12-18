@@ -633,6 +633,20 @@ A successful reconciliation reports `Cleared absent replacement recovery for '<n
 If the gateway or Docker daemon cannot confirm absence, the runtime binding changed, or the recovery records disagree, the command exits nonzero and keeps the recovery state.
 Correct the reported condition and rerun the same rebuild command; keep the recovery files and backup in place.
 
+<AgentOnly variant="openclaw,hermes">
+If `destroy` or `rebuild` reports `retained recovery is unavailable for Podman gateways`, retrying cannot resolve that record.
+The command removes no sandbox resources and leaves the recovery record unresolved.
+Preserve the retained sandbox, recovery files, and any backups.
+To create another sandbox on Podman, use a different name:
+
+```bash
+NEMOCLAW_GATEWAY_RUNTIME=podman $$nemoclaw onboard --name <new-sandbox-name>
+```
+
+Verify the new sandbox with `$$nemoclaw <new-sandbox-name> status`.
+Creating it does not recover the retained sandbox's data or clear its recovery record.
+</AgentOnly>
+
 If the original sandbox still exists, its retained backup can exclude conversations, files, or MCP changes made after the interrupted attempt.
 The rerun stops before MCP preparation or sandbox deletion and preserves the backup and recovery files.
 This refusal also applies when the retained backup has no MCP handoff.

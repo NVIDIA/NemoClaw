@@ -33,7 +33,7 @@ import {
 } from "../../tools/candidate-compat.mts";
 
 const SHA = "a".repeat(40);
-const VERSION = "0.1.12";
+const VERSION = "0.1.13";
 const E2E_SOURCES = readFileSync(resolve(".github/workflows/e2e.yaml"), "utf8");
 const ASSETS = [
   { name: "openshell-x86_64-unknown-linux-musl.tar.gz", role: "cli" as const },
@@ -68,11 +68,13 @@ function releaseMetadata(
   selectedAssets: Array<{ name: string; role: string }> = ASSETS,
 ) {
   return {
-    assets: selectedAssets.map(({ name }, index) => ({
-      browser_download_url: `https://github.com/ai-openshell/openshell/releases/download/v${version}/${name}`,
-      digest: `sha256:${String(index + 1).repeat(64)}`,
-      name,
-    })),
+    assets: selectedAssets
+      .filter(({ role }) => version !== "0.1.13" || !role.startsWith("driver-"))
+      .map(({ name }, index) => ({
+        browser_download_url: `https://github.com/ai-openshell/openshell/releases/download/v${version}/${name}`,
+        digest: `sha256:${String(index + 1).repeat(64)}`,
+        name,
+      })),
     draft: false,
     id: 82,
     tag_name: `v${version}`,
@@ -87,7 +89,7 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
       kind: "archive" as const,
       name,
       role,
-      url: `https://github.com/ai-openshell/openshell/releases/download/v${VERSION}/${name}`,
+      url: `https://github.com/ai-openshell/openshell/releases/download/v${role.startsWith("driver-") ? "0.1.12" : VERSION}/${name}`,
     })),
     component: "openshell" as const,
     nemoclawSha: SHA,
@@ -101,11 +103,12 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
 }
 
 describe("OpenShell candidate compatibility contract", () => {
-  it("requires all released external drivers when resolving OpenShell 0.1.12", async () => {
-    const fetcher = async () => response(releaseMetadata("0.1.12", ASSETS));
+  it("requires all released external drivers when resolving OpenShell 0.1.13", async () => {
+    const fetcher = async (url: string) =>
+      response(releaseMetadata(url.split("/v").at(-1)!, ASSETS));
     const result = await resolveCandidate({
       component: "openshell",
-      candidate: "0.1.12",
+      candidate: "0.1.13",
       nemoclawSha: SHA,
       fetcher,
     });
@@ -116,9 +119,10 @@ describe("OpenShell candidate compatibility contract", () => {
     await expect(
       resolveCandidate({
         component: "openshell",
-        candidate: "0.1.12",
+        candidate: "0.1.13",
         nemoclawSha: SHA,
-        fetcher: async () => response(releaseMetadata("0.1.12", ASSETS.slice(0, 3))),
+        fetcher: async (url) =>
+          response(releaseMetadata(url.split("/v").at(-1)!, ASSETS.slice(0, 3))),
       }),
     ).rejects.toThrow("missing openshell-driver-docker");
   });
@@ -289,7 +293,7 @@ describe("OpenShell candidate compatibility contract", () => {
   });
 
   it("binds all required Linux runtime assets to official release digests (#6691)", async () => {
-    const fetcher = async () => response(releaseMetadata());
+    const fetcher = async (url: string) => response(releaseMetadata(url.split("/v").at(-1)!));
     const first = await resolveCandidate({
       candidate: `v${VERSION}`,
       component: "openshell",
@@ -320,13 +324,15 @@ describe("OpenShell candidate compatibility contract", () => {
   });
 
   it.each(ASSETS)("fails closed when required asset $name is absent (#6691)", async ({ name }) => {
-    const missingAsset = releaseMetadata();
-    missingAsset.assets = missingAsset.assets.filter((asset) => asset.name !== name);
     await expect(
       resolveCandidate({
         candidate: VERSION,
         component: "openshell",
-        fetcher: async () => response(missingAsset),
+        fetcher: async (url) => {
+          const missingAsset = releaseMetadata(url.split("/v").at(-1)!);
+          missingAsset.assets = missingAsset.assets.filter((asset) => asset.name !== name);
+          return response(missingAsset);
+        },
         nemoclawSha: SHA,
       }),
     ).rejects.toThrow(`missing ${name}`);
@@ -389,8 +395,8 @@ describe("OpenShell candidate compatibility contract", () => {
   });
 
   it.each([
-    "https://github.com/unrelated/openshell/releases/download/v0.1.12/asset.tar.gz",
-    "https://github.com/ai-openshell/openshell-evil/releases/download/v0.1.12/asset.tar.gz",
+    "https://github.com/unrelated/openshell/releases/download/v0.1.13/asset.tar.gz",
+    "https://github.com/ai-openshell/openshell-evil/releases/download/v0.1.13/asset.tar.gz",
     "https://github.com/ai-openshell/openshell/releases/download/v9.9.9/asset.tar.gz",
   ])("rejects an artifact outside the canonical release path %s", async (url) => {
     const metadata = releaseMetadata();
@@ -463,7 +469,7 @@ describe("OpenShell candidate compatibility contract", () => {
               : "";
         writeFileSync(
           source,
-          `#!/bin/sh\n${features}\nprintf '%s\\n' '${binaryName} ${VERSION}'\n`,
+          `#!/bin/sh\n${features}\nprintf '%s\\n' '${binaryName} ${artifact.role.startsWith("driver-") ? "0.1.12" : VERSION}'\n`,
         );
         chmodSync(source, 0o700);
         const archive = join(directory, `${artifact.role}-exact.tar.gz`);
@@ -479,7 +485,15 @@ describe("OpenShell candidate compatibility contract", () => {
       const candidateReceipt = await resolveCandidate({
         candidate: `v${VERSION}`,
         component: "openshell",
-        fetcher: async () => response({ assets, draft: false, id: 82, tag_name: `v${VERSION}` }),
+        fetcher: async (url) =>
+          response({
+            assets: assets.filter((a) =>
+              a.browser_download_url.includes(`/v${url.split("/v").at(-1)}/`),
+            ),
+            draft: false,
+            id: 82,
+            tag_name: `v${url.split("/v").at(-1)}`,
+          }),
         nemoclawSha: SHA,
       });
       const observed = await materializeCandidate(
@@ -619,7 +633,7 @@ describe("OpenShell candidate compatibility contract", () => {
       const candidateReceipt = await resolveCandidate({
         candidate: `v${VERSION}`,
         component: "openshell",
-        fetcher: async () => response(releaseMetadata()),
+        fetcher: async (url: string) => response(releaseMetadata(url.split("/v").at(-1)!)),
         nemoclawSha: SHA,
       });
       const receiptPath = join(directory, "receipt.json");
@@ -710,6 +724,15 @@ describe("OpenShell candidate compatibility contract", () => {
     ).toThrow("sha256 mismatch");
     expect(() => verifyObservedVersion(receipt(), "openshell 0.0.81")).toThrow(
       `does not match ${VERSION}`,
+    );
+    expect(
+      verifyObservedVersion(receipt(), "openshell-driver-docker 0.1.12", "driver-docker"),
+    ).toBe("0.1.12");
+    expect(() =>
+      verifyObservedVersion(receipt(), "openshell-driver-docker 0.1.13", "driver-docker"),
+    ).toThrow("does not match 0.1.12");
+    expect(() => verifyObservedVersion(receipt(), "openshell-gateway 0.1.12", "gateway")).toThrow(
+      "does not match 0.1.13",
     );
   });
 });

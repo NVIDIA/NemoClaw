@@ -118,15 +118,15 @@ const sdkName = "@nvidia/openshell-sdk";
 const sdkLocation = `node_modules/${sdkName}`;
 function sdkFixture() {
   const config = JSON.parse(read("ci/reviewed-npm-audit.json"));
-  // Keep legacy graph tests on their reviewed 0.1.9 input as the current SDK advances.
+  // Exercise the legacy projection independently of the currently selected wrapper.
   config.sourceRegistryPackageReplacement = {
-    artifactName: "nvidia-openshell-sdk-0.1.9.tgz",
-    label: "OpenShell TypeScript SDK 0.1.9",
-    packageSpec: "@nvidia/openshell-sdk@0.1.9",
+    artifactName: "nvidia-openshell-sdk-0.1.5.tgz",
+    label: "OpenShell TypeScript SDK 0.1.5",
+    packageSpec: "@nvidia/openshell-sdk@0.1.5",
     integrity:
-      "sha512-UYv+9YuA+s/JCjg3nzK1EIgxMj/iw1/Unw8J5pGhGYLjO+jXxUqiJdtfiIxS4LOyr1Xhn+3DRUhrf61jXE06yQ==",
+      "sha512-pqeumlEkIoFko9kL8EmemULuEPGf7dbFz1DXac9mB5H5e0+vGs24T1S+jT/UOtjhYEdmBSR3WjMojBBAyh6lSQ==",
     tarballUrl:
-      "https://npm.pkg.github.com/download/@nvidia/openshell-sdk/0.1.9/99882402cf986d8fe061b852b8262ac55622e5a7",
+      "https://npm.pkg.github.com/download/@nvidia/openshell-sdk/0.1.5/141f111b92761575225e0ae977e1cf86d2c6515e",
   };
   const auditSource = JSON.stringify(config);
   const baseline = config.sourceRegistryPackage;
@@ -293,7 +293,7 @@ describe("protected OpenShell SDK projection", () => {
   });
 });
 
-function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12") {
+function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.13") {
   const graph = structuredClone(sdk0110Evidence.packages);
   const publicSdk = graph["node_modules/@ai-openshell/sdk"];
   const releases = {
@@ -312,12 +312,19 @@ function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12") {
       integrity:
         "sha512-WQSq/D+umNt6SXFNmia5WC/OkUml101XO7E7pui6sRHT7ekU2oXQseLBeIweFlhym84zjW39IdtTmudYzFyzWg==",
     },
+    "0.1.13": {
+      ...publicSdk,
+      version: "0.1.13",
+      resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.13.tgz",
+      integrity:
+        "sha512-aKltyIJrc3liULsIPA3yk5BmjebgV3gYFGRnBDcTokaxkBja22coUFiGKk5YqHSk8mAKG/+0hqmoD6Tz/mSOsg==",
+    },
   };
   graph["node_modules/@ai-openshell/sdk"] = releases[releaseVersion];
   return graph;
 }
 
-function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12") {
+function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.13") {
   const f = sdkFixture();
   const manifest = JSON.parse(f.trusted.packageSource);
   manifest.bundleDependencies = [sdkName, "unrelated"];
@@ -353,7 +360,7 @@ function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12") {
   };
 }
 
-describe.each(["0.1.10", "0.1.11", "0.1.12"] as const)(
+describe.each(["0.1.10", "0.1.11", "0.1.12", "0.1.13"] as const)(
   "protected OpenShell %s SDK graph",
   (releaseVersion) => {
     it("projects the reviewed bridge, public SDK, and peers while retaining trusted host configuration", () => {

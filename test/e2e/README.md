@@ -1115,7 +1115,7 @@ successful-export checks.
 The `security-posture-hermes` target owns the corresponding live Hermes export evidence for #11286.
 After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
 and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
-the Hermes agent type, null managed-image placeholder, hosted route, effective policy, and omission
+the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
@@ -1340,6 +1340,8 @@ Its mock rejects a missing or incorrect credential, and the existing sandbox req
 The config probe validates the scoped Anthropic credential reference inside the sandbox before redaction.
 The native NVIDIA variant uses its existing public credential before and after switching from the custom provider to NVIDIA Endpoints.
 The interactive policy-preset sequencing fixture uses the same public HTTPS transport and retains its Personal native-provider assertions.
+
+OpenShell 0.1.13 includes the overlapping-rule validation fix in [#5088](https://github.com/ai-openshell/openshell/pull/5088). Personal arbitrary-hostname traffic remains blocked by [#3856](https://github.com/ai-openshell/openshell/issues/3856): hostless `allowed_ips` rules are excluded from policy DNS eligibility. Keep these live assertions and report their failures separately; policy validation alone does not qualify Personal mode.
 Route assertions use JSON fields so terminal column alignment does not affect the result.
 Hermes inference-switch installation uses an authenticated local fixture before its model-only switch.
 The baseline model expectation comes from the environment passed to installation.
@@ -1491,14 +1493,14 @@ When `shard` is not `default`, the standard layout adds the shard directory.
 The security-posture matrix uses the reviewed flat-shard layout to preserve its existing artifact names.
 Its native OpenClaw configuration probe requires loading the proxy environment, validating the configuration, and reading `gateway.mode` to succeed in sequence.
 The returned mode must be `local`; a failure in any step fails the probe.
-For OpenShell 0.1.12, its process report identifies the non-root workload boundary at PID 1 separately from the `nemoclaw-start` children.
+For OpenShell 0.1.13, its process report identifies the non-root workload boundary at PID 1 separately from the `nemoclaw-start` children.
 The probe runs as the managed image's declared sandbox owner and requires zero capabilities and `NoNewPrivs=1`.
 It records denied PID-1 executable-link access as `null`; it does not infer an executable path from the command line.
 Child executable links must remain readable and identify system Bash. Missing processes and denied child inspection fail the probe.
 The report's `processScope: workload-container` identifies the process census; it does not attest the PID-1 executable binary.
 Separate `containerPair` evidence binds engine launch metadata to that workload and its uniquely labelled supervisor before and after the census.
 It checks running identities, entrypoints, non-root users, capability drops, no-new-privileges, and provider-specific network settings.
-The supervisor must use the pinned 0.1.12 image and pass its native health command. Docker also requires its read-only root filesystem.
+The supervisor must use the pinned 0.1.13 image and pass its native health command. Docker also requires its read-only root filesystem.
 The inspection selects metadata fields and excludes environments, supervisor arguments, credentials, and health logs.
 The `gpu-double-onboard`, `gpu-e2e`, and `llama-cpp-generic-gpu` targets keep the standard layout and select `linux-amd64-gpu-rtxpro6000-latest-1` through the catalogue.
 The llama.cpp target compares the selected model's authenticated `/v1/models` `meta.n_ctx`

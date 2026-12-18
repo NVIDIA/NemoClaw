@@ -11,7 +11,7 @@ export function makeDcodeSandboxEntry(native = true): Record<string, unknown> {
   return {
     name: "alpha",
     agent: "langchain-deepagents-code",
-    agentVersion: "0.1.12",
+    agentVersion: "0.1.13",
     nemoclawVersion: "0.0.72",
     provider: "compatible-endpoint",
     model: "nvidia/nemotron-3-super-120b-a12b",

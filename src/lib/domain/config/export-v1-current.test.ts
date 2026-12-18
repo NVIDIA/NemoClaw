@@ -3,11 +3,8 @@
 
 import { afterAll, describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
-import { V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
-import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-} from "../../../../test/support/v1-parse-consumer";
+import { SEARCH_API_DEFINITIONS, V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
+import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import {
   braveSnapshot,
@@ -15,6 +12,7 @@ import {
   hermesManagedAuthSnapshot,
   hermesSnapshot,
   proxySnapshot,
+  sandboxId,
   snapshot,
   tavilySnapshot,
   tunedSnapshot,
@@ -25,9 +23,9 @@ afterAll(consumer.dispose);
 
 // The v1 example at the pinned revision that declares each agent's Fabric adapter.
 const V1_EXAMPLE = {
-  openclaw: "examples/fabric-openclaw.yaml",
-  hermes: "examples/fabric-hermes.yaml",
-  deepagents: "examples/fabric.yaml",
+  openclaw: "examples/agents/fabric-openclaw.yaml",
+  hermes: "examples/agents/fabric-hermes.yaml",
+  deepagents: "examples/agents/fabric.yaml",
 } as const;
 
 const cases = [
@@ -46,17 +44,53 @@ const cases = [
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
 ];
 
-describe("parsed web-search shape (#14580)", () => {
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "exposes the Brave integration and the agent's reference to it",
+describe("parsed web-search shape (#14580, #15388)", () => {
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
+    { name: "openclaw brave", source: braveSnapshot, provider: "brave" },
+    { name: "openclaw tavily", source: () => tavilySnapshot("openclaw"), provider: "tavily" },
+    { name: "hermes tavily", source: () => tavilySnapshot("hermes"), provider: "tavily" },
+  ] as const)(
+    "$name keeps every search API field through Document::parse",
     testTimeoutOptions(15 * 60_000),
-    async () => {
-      const exported = await exportSnapshots([braveSnapshot()]);
-      const summary = summarizeV1Parse(consumer.parse(exported.writeStdout.mock.calls[0]![0]));
-      expect(summary.integrations).toEqual({
-        "brave-search": { provider: "brave", credentialReference: "BRAVE_API_KEY" },
+    async ({ source, provider }) => {
+      const exported = await exportSnapshots([source()]);
+      const { document } = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
+      const name = `${provider}-search`;
+      expect(document.spec.integrations).toEqual({
+        [name]: {
+          ...SEARCH_API_DEFINITIONS[provider],
+          credential: { env: provider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY" },
+        },
       });
-      expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["brave-search"]);
+      expect(document.spec.sandboxes.alpha.agent.integrationRefs).toEqual([name]);
+    },
+  );
+
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
+    { provider: "brave", source: braveSnapshot },
+    { provider: "tavily", source: () => tavilySnapshot("openclaw") },
+  ] as const)(
+    "OpenClaw $provider keeps its plugin, volume, and driver setting through Document::parse",
+    testTimeoutOptions(15 * 60_000),
+    async ({ source, provider }) => {
+      const exported = await exportSnapshots([source()]);
+      const { document } = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
+      const sandbox = document.spec.sandboxes.alpha;
+      expect(sandbox.harness.settings.plugins.external).toEqual({
+        paths: [`/sandbox/plugins/${provider}`],
+        entries: { [provider]: { enabled: true } },
+      });
+      expect(sandbox.driverConfig.docker.mounts).toEqual([
+        {
+          type: "volume",
+          source: `openclaw-search-plugins-${sandboxId}`,
+          target: "/sandbox/plugins",
+          read_only: true,
+        },
+      ]);
+      expect(document.spec.gateway.config).toEqual({
+        "openshell.drivers.docker": { allow_driver_config: true },
+      });
     },
   );
 });
@@ -80,7 +114,7 @@ describe("config export parses on current v1 (#14580)", () => {
       const declared = consumer.exampleHarnessKinds(example);
       expect(declared).toHaveLength(1);
       expect(sandboxes[0]!.harness.kind).toBe(declared[0]);
-      // No V0 agent image ships Fabric and v1 publishes none, so every export carries the placeholder.
+      // This fixture supplies no release pins, so the export carries the placeholder.
       expect(sandboxes[0]!.image.ref).toBe(V1_IMAGE_REF_PLACEHOLDER);
     },
   );

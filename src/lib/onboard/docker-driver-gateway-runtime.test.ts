@@ -44,7 +44,7 @@ function makeHelpers(overrides: Partial<DockerDriverGatewayRuntimeDeps> = {}): {
     loadDockerDriverGatewayEnv: createGatewayEnvLoader(dockerDriverGatewayEnv),
     runCapture,
     shouldUseOpenshellDevChannel: () => false,
-    supportedOpenshellFallbackVersion: "0.1.12",
+    supportedOpenshellFallbackVersion: "0.1.13",
     ...overrides,
   };
   return {
@@ -178,7 +178,7 @@ describe("docker-driver gateway runtime helpers", () => {
         },
         () => {
           const { helpers } = makeHelpers({
-            supportedOpenshellFallbackVersion: "0.1.12",
+            supportedOpenshellFallbackVersion: "0.1.13",
           });
 
           expect(helpers.getDockerDriverGatewayStateDir()).toBe(path.resolve(stateDir));
@@ -192,7 +192,7 @@ describe("docker-driver gateway runtime helpers", () => {
           expect(env.OPENSHELL_DOCKER_NETWORK_NAME).toBe("custom-openshell-docker");
           expect(env.OPENSHELL_DOCKER_SUPERVISOR_BIN).toBe(path.resolve(sandboxBin));
           expect(env.OPENSHELL_DOCKER_SUPERVISOR_IMAGE).toBe(
-            "quay.io/ai-openshell/supervisor@sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f",
+            "quay.io/ai-openshell/supervisor@sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433",
           );
           expect(env.OPENSHELL_GATEWAY_CONFIG).toBe(
             path.join(path.resolve(stateDir), "openshell-gateway.toml"),
@@ -282,7 +282,7 @@ describe("docker-driver gateway runtime helpers", () => {
     withTemporaryGatewayState(() => {
       const explicit = makeHelpers({ shouldUseOpenshellDevChannel: () => true });
       expect(() => explicit.helpers.getDockerDriverGatewayEnv("openshell 0.0.72", "linux")).toThrow(
-        "exact stable OpenShell 0.1.12",
+        "exact stable OpenShell 0.1.13",
       );
 
       const detected = makeHelpers({
@@ -290,25 +290,25 @@ describe("docker-driver gateway runtime helpers", () => {
       });
       expect(() =>
         detected.helpers.getDockerDriverGatewayEnv("openshell 0.0.72-dev.8+g7bce1223", "linux"),
-      ).toThrow("exact stable OpenShell 0.1.12");
+      ).toThrow("exact stable OpenShell 0.1.13");
     });
   });
 
-  it("pins the stable 0.1.12 supervisor and rejects a foreign override", () => {
+  it("pins the stable 0.1.13 supervisor and rejects a foreign override", () => {
     const image = (fallback: string) =>
       makeHelpers({
-        getBlueprintMaxOpenshellVersion: () => "0.1.12",
+        getBlueprintMaxOpenshellVersion: () => "0.1.13",
         supportedOpenshellFallbackVersion: fallback,
       }).helpers.getDockerDriverGatewayEnv(null, "linux").OPENSHELL_DOCKER_SUPERVISOR_IMAGE;
     const stable = withTemporaryGatewayState(() =>
-      withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: undefined }, () => image("0.1.12")),
+      withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: undefined }, () => image("0.1.13")),
     );
     const qualified =
-      "quay.io/ai-openshell/supervisor@sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f";
+      "quay.io/ai-openshell/supervisor@sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433";
     expect(stable).toBe(qualified);
     expect(
       withTemporaryGatewayState(() =>
-        withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: qualified }, () => image("0.1.12")),
+        withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: qualified }, () => image("0.1.13")),
       ),
     ).toBe(qualified);
     expect(() =>
@@ -317,7 +317,7 @@ describe("docker-driver gateway runtime helpers", () => {
           {
             OPENSHELL_DOCKER_SUPERVISOR_IMAGE: "registry.example.test/supervisor@sha256:override",
           },
-          () => image("0.1.12"),
+          () => image("0.1.13"),
         ),
       ),
     ).toThrow("requires the reviewed Docker supervisor image");
@@ -327,7 +327,7 @@ describe("docker-driver gateway runtime helpers", () => {
     const { helpers } = makeHelpers();
 
     expect(() => helpers.getDockerDriverGatewayEnv("openshell 0.0.106", "linux")).toThrow(
-      "requires exact stable OpenShell 0.1.12; found 0.0.106",
+      "requires exact stable OpenShell 0.1.13; found 0.0.106",
     );
   });
 

@@ -9,11 +9,15 @@ import {
   type NemoClawConfigDocumentUid,
 } from "../../config/model";
 import { renderCanonicalNemoClawConfig } from "../../config/canonical";
-import type { NonEmptyExportFindings } from "../../domain/config/export-evidence";
-import type { V1Alpha1Export } from "../../config/v1alpha1-export";
-import { buildExportConfig } from "../../domain/config/export-document";
+import type {
+  NonEmptyExportFindings,
+  VerifiedExportSource,
+} from "../../domain/config/export-evidence";
+import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
+import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
+import type { V1ImagePin } from "../../adapters/config/v1-release-pins";
 import type {
   YamlExportFailure,
   YamlExportPublication,
@@ -23,6 +27,11 @@ import type { ExportObservationResult } from "./observe-export-source";
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const CONFIG_EXPORT_RESULT_VERSION = 1 as const;
+// Add a release after its parser accepts the exported configuration. List the latest first.
+const SUPPORTED_V1_RELEASES = ["v0.1.0"] as const;
+// Web search exports write `kind: api` integrations with REST `rules`, which v1 added in
+// NVIDIA/NemoClaw#15365. List each supported release whose parser reads them.
+const V1_RELEASES_WITH_API_RULES: readonly string[] = [];
 
 export type ConfigExportTarget =
   | { readonly kind: "stdout" }
@@ -32,6 +41,7 @@ export interface ConfigExportRequest {
   readonly sandboxName: string;
   readonly documentName: NemoClawConfigDocumentName;
   readonly target: ConfigExportTarget;
+  readonly v1Release?: string;
 }
 
 const DigestSchema = Type.String({ pattern: "^sha256:[0-9a-f]{64}$(?![\\s\\S])" });
@@ -52,6 +62,10 @@ export type ConfigExportResult = Readonly<
 
 export interface ConfigExportDependencies {
   readonly observe: (sandboxName: string) => Promise<ExportObservationResult>;
+  readonly lookupV1ImagePin?: (
+    release: string,
+    adapter: V1Alpha1FabricHarnessKind,
+  ) => Promise<V1ImagePin>;
   readonly createDocumentUid: () => NemoClawConfigDocumentUid;
   readonly publish: (path: string, contents: string, force: boolean) => YamlExportPublication;
   readonly writeStdout: (contents: string) => Promise<void>;
@@ -67,6 +81,13 @@ export type ConfigExportFailure =
       readonly findings: NonEmptyExportFindings;
       readonly attempts: 1 | 2;
     }
+  | {
+      readonly kind: "release-image";
+      readonly release: string;
+      readonly adapter: V1Alpha1FabricHarnessKind;
+      readonly category: Exclude<V1ImagePin["kind"], "pinned"> | "unsupported-release";
+    }
+  | { readonly kind: "release-integration"; readonly release: string; readonly field: string }
   | { readonly kind: "output"; readonly target: "stdout"; readonly category: "unsafe-output" }
   | ({ readonly kind: "output"; readonly target: "file" } & YamlExportFailure);
 
@@ -79,16 +100,75 @@ export type ConfigExportOutcome =
     }
   | { readonly ok: false; readonly failure: ConfigExportFailure };
 
+async function resolveV1ExportImage(
+  agent: VerifiedExportSource["agent"],
+  requestedRelease: string | undefined,
+  lookup: ConfigExportDependencies["lookupV1ImagePin"],
+): Promise<
+  | { readonly kind: "pinned"; readonly release: string; readonly reference: string }
+  | Extract<ConfigExportFailure, { kind: "release-image" }>
+  | undefined
+> {
+  if (lookup === undefined && requestedRelease === undefined) return undefined;
+
+  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  const adapter = exportFabricAdapter(agent);
+  if (!SUPPORTED_V1_RELEASES.some((supported) => supported === release)) {
+    return { kind: "release-image", release, adapter, category: "unsupported-release" };
+  }
+
+  const pin = (await lookup?.(release, adapter)) ?? { kind: "asset-unavailable" as const };
+  if (pin.kind === "pinned") return { ...pin, release };
+  if (requestedRelease === undefined) return undefined;
+  return { kind: "release-image", release, adapter, category: pin.kind };
+}
+
 /**
- * The report is comments only, so specDigest is unchanged. documentDigest covers the bytes written,
- * header included, so it matches a digest of the file.
+ * A release whose parser predates `kind: api` rules rejects a web search export. The export
+ * targets the requested release, or the default one when it looks up release image pins.
  */
-function withReportHeader(
-  config: V1Alpha1Export,
-  omissions: readonly ExportOmission[],
+function webSearchReleaseFailure(
+  source: VerifiedExportSource,
+  requestedRelease: string | undefined,
+  lookup: ConfigExportDependencies["lookupV1ImagePin"],
+): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
+  if (source.webSearch === undefined) return undefined;
+  if (lookup === undefined && requestedRelease === undefined) return undefined;
+  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
+  return { kind: "release-integration", release, field: "source.webSearch" };
+}
+
+async function writeExport(
+  request: ConfigExportRequest,
+  dependencies: ConfigExportDependencies,
   yaml: string,
-): string {
-  return renderExportReportHeader(omissions, config.spec.gateway.target.docker.port) + yaml;
+  specDigest: string,
+): Promise<ConfigExportCompletion | Extract<ConfigExportFailure, { kind: "output" }>> {
+  if (request.target.kind === "stdout") {
+    try {
+      await dependencies.writeStdout(yaml);
+      return { kind: "stdout" };
+    } catch {
+      return { kind: "output", target: "stdout", category: "unsafe-output" };
+    }
+  }
+
+  const { outputPath, force } = request.target;
+  const published = dependencies.publish(outputPath, yaml, force);
+  if (!published.ok) return { kind: "output", target: "file", ...published.failure };
+
+  return {
+    kind: "file",
+    result: {
+      version: CONFIG_EXPORT_RESULT_VERSION,
+      status: "succeeded",
+      sourceSandbox: request.sandboxName,
+      outputPath: published.outputPath,
+      documentDigest: "sha256:" + createHash("sha256").update(yaml, "utf8").digest("hex"),
+      specDigest,
+    },
+  };
 }
 
 export async function runConfigExport(
@@ -106,48 +186,36 @@ export async function runConfigExport(
       },
     };
   }
+  const image = await resolveV1ExportImage(
+    observation.source.agent,
+    request.v1Release,
+    dependencies.lookupV1ImagePin,
+  );
+  if (image?.kind === "release-image") return { ok: false, failure: image };
+  const unreadable = webSearchReleaseFailure(
+    observation.source,
+    request.v1Release,
+    dependencies.lookupV1ImagePin,
+  );
+  if (unreadable) return { ok: false, failure: unreadable };
+  const documentUid = dependencies.createDocumentUid();
   const config = buildExportConfig(observation.source, {
     documentName: request.documentName,
-    documentUid: dependencies.createDocumentUid(),
+    documentUid,
+    ...(image === undefined ? {} : { agentImageRef: image.reference }),
   });
   const rendered = renderCanonicalNemoClawConfig(config);
-  const omissions = exportOmissions(observation.source);
-  const omittedCa = {
-    ...(observation.corporateCaOmitted ? { corporateCaOmitted: true as const } : {}),
-    omissions,
-  };
-  const yaml = withReportHeader(config, omissions, rendered.yaml);
-
-  if (request.target.kind === "stdout") {
-    try {
-      await dependencies.writeStdout(yaml);
-      return { ok: true, completion: { kind: "stdout" }, ...omittedCa };
-    } catch {
-      return {
-        ok: false,
-        failure: { kind: "output", target: "stdout", category: "unsafe-output" },
-      };
-    }
-  }
-
-  const { outputPath, force } = request.target;
-  const published = dependencies.publish(outputPath, yaml, force);
-  if (!published.ok) {
-    return { ok: false, failure: { kind: "output", target: "file", ...published.failure } };
-  }
+  const omissions = exportOmissions(observation.source, documentUid, image !== undefined);
+  // Only documentDigest covers the report comments. specDigest covers the configuration.
+  const yaml =
+    renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image?.release) +
+    rendered.yaml;
+  const output = await writeExport(request, dependencies, yaml, rendered.specDigest);
+  if (output.kind === "output") return { ok: false, failure: output };
   return {
     ok: true,
-    ...omittedCa,
-    completion: {
-      kind: "file",
-      result: {
-        version: CONFIG_EXPORT_RESULT_VERSION,
-        status: "succeeded",
-        sourceSandbox: request.sandboxName,
-        outputPath: published.outputPath,
-        documentDigest: "sha256:" + createHash("sha256").update(yaml, "utf8").digest("hex"),
-        specDigest: rendered.specDigest,
-      },
-    },
+    ...(observation.corporateCaOmitted ? { corporateCaOmitted: true } : {}),
+    omissions,
+    completion: output,
   };
 }

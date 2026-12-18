@@ -48,8 +48,9 @@ export type { DockerDriverGatewayPortListenerOptions } from "./docker-driver-gat
 import * as vmDriverProcess from "./vm-driver-process";
 
 const OPENSHELL_SUPERVISOR_MANIFEST_DIGESTS: Readonly<Record<string, string>> = {
-  "0.1.11": "sha256:32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820",
   "0.1.12": "sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f",
+  "0.1.11": "sha256:32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820",
+  "0.1.13": "sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433",
   "0.1.10": "sha256:3bfb2f5a145a9e93495870682bf5fda242df76e0f3017a9279355e7606fbf3f2",
   "0.0.72": "sha256:80ed9cda5bf672fefdb9dcd4604b40a8b09c0891b6eb9d03e10227c7e3dfb49d",
   "0.0.99": "sha256:ea3632b6e9528e2309103af5b6949606fcdc83ca1f69e8db81482a25bea84bb6",
@@ -61,7 +62,7 @@ const OPENSHELL_SUPERVISOR_MANIFEST_DIGESTS: Readonly<Record<string, string>> = 
   "0.1.7": "sha256:a07864bd0c546716039c2000a919f50ce8f7f1f67ba37dda350cf64d3a7cfb06",
   "0.1.9": "sha256:f1ec231b5dbe5b6a40c33acb2ac847995aabb959a56134ef6d7d7aa4f43199d3",
 };
-const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.1.12";
+const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.1.13";
 
 /** Resolve the canonical gateway name without bypassing the binding owner. */
 export function resolveDockerDriverGatewayName(gatewayPort: number): string {
@@ -244,7 +245,7 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
   ): string | null {
     const gateway = resolveOpenShellGatewayBinary();
     if (!gateway) return null;
-    // OpenShell 0.1.12 launcher.rs searches libexec before the gateway's sibling.
+    // OpenShell 0.1.13 launcher.rs searches libexec before the gateway's sibling.
     // Resolve symlinks as current_exe does, including Homebrew installations.
     let gatewayPath: string;
     try {

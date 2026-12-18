@@ -28,10 +28,13 @@ import { detectWindowsHostOllama } from "./windows-host-ollama";
 describe("windowsProcessListensOnlyOnLoopback", () => {
   const probe = { processName: "ollama", port: 11434, timeoutMs: 5_000 };
 
-  it("accepts only Ollama-owned IPv4 and IPv6 loopback listeners", () => {
-    const capture = vi.fn(() => "127.0.0.1\r\n::1\r\n");
+  it("accepts only Ollama-owned IPv4 and IPv6 loopback listeners without relying on -State Listen", () => {
+    const capture = vi.fn((_command: readonly string[]) => "PIDS:7312\r\n127.0.0.1\r\n::1\r\n");
 
     expect(windowsProcessListensOnlyOnLoopback(capture, probe)).toBe(true);
+    const script = String(capture.mock.calls[0]?.[0]?.[4] ?? "");
+    expect(script).not.toContain("-State Listen");
+    expect(script).toContain("$_.RemotePort -eq 0");
     expect(capture).toHaveBeenCalledWith(
       [
         "powershell.exe",
@@ -194,6 +197,56 @@ describe("windowsProcessListensOnlyOnLoopback", () => {
     ).toEqual(["127.0.0.1"]);
   });
 
+  it("retries netstat fallback within the deadline when TIME_WAIT omits the listener row transiently", () => {
+    let clockMs = 10_000;
+    let netstatCalls = 0;
+    const sleeps: number[] = [];
+    const netstatResponses = [
+      "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+      "  TCP    127.0.0.1:11434        0.0.0.0:0              CLOSED          7312\r\n",
+    ];
+    const capture = vi.fn((command: readonly string[]) => {
+      clockMs += 100;
+      return command[0] === "tasklist.exe"
+        ? '"ollama.exe","7312","Services","0","36,060 K"\r\n'
+        : command[0] === "netstat.exe"
+          ? (netstatResponses[netstatCalls++] ?? "")
+          : "";
+    });
+
+    expect(
+      windowsProcessListensOnlyOnLoopback(capture, {
+        ...probe,
+        nowMs: () => clockMs,
+        sleepMs: (ms) => {
+          sleeps.push(ms);
+          clockMs += ms;
+        },
+      }),
+    ).toBe(true);
+    expect(netstatCalls).toBe(2);
+    expect(sleeps).toEqual([100]);
+  });
+
+  it("does not retry netstat after observing a non-loopback listener", () => {
+    let netstatCalls = 0;
+    const sleepMs = vi.fn();
+    const capture = vi.fn((command: readonly string[]) => {
+      const responses: Record<string, () => string> = {
+        "tasklist.exe": () => '"ollama.exe","7312","Services","0","36,060 K"\r\n',
+        "netstat.exe": () => {
+          netstatCalls += 1;
+          return "  TCP    0.0.0.0:11434          0.0.0.0:0              LISTENING       7312\r\n";
+        },
+      };
+      return responses[command[0]]?.() ?? "";
+    });
+
+    expect(windowsProcessListensOnlyOnLoopback(capture, { ...probe, sleepMs })).toBe(false);
+    expect(netstatCalls).toBe(1);
+    expect(sleepMs).not.toHaveBeenCalled();
+  });
+
   it.each(["0.0.0.0", "192.168.1.10", "127.0.0.1\n0.0.0.0", ""])(
     "rejects unsafe or absent Windows listener output: %j",
     (addresses) => {
@@ -239,6 +292,7 @@ describe("detectWindowsHostOllama", () => {
       installed: true,
       installedPath: knownPath,
       loopbackOnly: false,
+      loopbackObservation: { status: "failed", pids: [] },
     });
   });
 
@@ -278,6 +332,7 @@ describe("detectWindowsHostOllama", () => {
       installed: true,
       installedPath,
       loopbackOnly: false,
+      loopbackObservation: { status: "failed", pids: [] },
     });
     expect(runCapture).toHaveBeenCalledTimes(3);
     expect(runCapture.mock.calls[0]?.[1]).toEqual({ ignoreError: true, timeout: 5_000 });
@@ -303,6 +358,7 @@ describe("detectWindowsHostOllama", () => {
       installed: true,
       installedPath,
       loopbackOnly: true,
+      loopbackObservation: { status: "loopback", pids: [] },
     });
     const listenerCommand = runCapture.mock.calls.find(([command]) =>
       command.join(" ").includes("Get-NetTCPConnection"),

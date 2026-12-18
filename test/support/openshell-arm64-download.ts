@@ -5,11 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.13.json";
 import {
   OPENSHELL_FEATURE_MARKERS,
   OPENSHELL_MCP_FEATURE_MARKER,
-  PINNED_OPEN_SHELL_V0112_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0113_SHA256 as PINNED_OPEN_SHELL_SHA256,
 } from "../helpers/openshell-release-fixtures";
 
 import { prepareInstallerBin } from "./openshell-installed-version";
@@ -53,7 +53,7 @@ while [ "$#" -gt 0 ]; do
   shift || true
 done
 case "\${out##*/}" in
-openshell-checksums-sha256.txt)
+openshell-checksums-sha256.txt | openshell-driver-checksums-sha256.txt)
   printf '%s\n' '${PINNED_OPEN_SHELL_SHA256.cliLinuxArm64}  openshell-aarch64-unknown-linux-musl.tar.gz' > "$out"
   printf '%s\n' '${PINNED_OPEN_SHELL_SHA256.driverDockerLinuxArm64}  openshell-driver-docker-aarch64-unknown-linux-gnu.tar.gz' >> "$out"
   printf '%s\n' '${PINNED_OPEN_SHELL_SHA256.driverPodmanLinuxArm64}  openshell-driver-podman-aarch64-unknown-linux-gnu.tar.gz' >> "$out"
@@ -122,7 +122,10 @@ openshell)
 openshell-sandbox)
   printf '#!/usr/bin/env bash\nif [ "$1" = "--version" ]; then echo "openshell-sandbox ${REQUIRED_OPENSHELL_VERSION}"; exit 0; fi\n# ${OPENSHELL_MCP_FEATURE_MARKER}\nexit 0\n' > "$dest"
   ;;
-openshell-driver-* | openshell-gateway)
+openshell-driver-*)
+  printf '#!/usr/bin/env bash\nif [ "$1" = "--version" ]; then echo "openshell-driver 0.1.12"; exit 0; fi\nexit 0\n' > "$dest"
+  ;;
+openshell-gateway)
   printf '#!/usr/bin/env bash\nif [ "$1" = "--version" ]; then echo "openshell-gateway ${REQUIRED_OPENSHELL_VERSION}"; exit 0; fi\nexit 0\n' > "$dest"
   ;;
 *)

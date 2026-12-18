@@ -25,62 +25,68 @@ export const PINNED_OPEN_SHELL_SHA256 = {
   sandboxBinaryLinuxX64: "6c3afd40f40922c9c84be19460779c951b61c6c542aaa95e4c2c8a4b0e7f48c4",
 } as const;
 
-export const PINNED_OPEN_SHELL_V0112_SHA256 = {
+export const PINNED_OPEN_SHELL_V0113_SHA256 = {
   driverDockerLinuxArm64: "4e9e7d5cf543296038d632f5d9b785417246a631b7d93c766fc61215632632de",
   driverPodmanLinuxArm64: "51856d4912095fcad4e53daf86d9c9a2a0025040bb09e447266a5bead6d4266b",
   driverVmLinuxArm64: "be0f8bf2e8372c045631424a1254cd7f22259cb6dc2a7f4c768cd0dd2ddf9e13",
-  cliDarwinArm64: "d0d13a5a7b8e7b6d9d2a51ea626325c5fbb4f061b01b822d45310346c2677041",
-  cliLinuxArm64: "8eb74835466f39ca82d053462441680704b858410eacc42a9d5d9b735ea9f6bd",
-  cliLinuxX64: "c7a405a031cd2900d04a6489980a01653b6adac003b821dba0d5cc0e46240b5d",
-  formula: "d602ed1e8642345bb9723700d2fb35ad4f2761d04c4c7dc53b807076eede28a6",
-  gatewayDarwinArm64: "5b38d9f77a8ed0eee448dea8d2266dae0f4bbc880f6769e7604bf595c93ef6cc",
-  gatewayLinuxArm64: "bff0f1361bcf15a30f87785aff6ae8882ed9a087662b0a57edb7fd008fdc1599",
-  gatewayLinuxX64: "7bc66d05fce1f374f5d1b3a03b85ffb3feeb89a90c3caec60fed597b7577b6b5",
-  sandboxLinuxArm64: "07843e91676a078374b538fea167e7b2617215a7fb13426b10b3329718d43314",
-  sandboxLinuxX64: "7e6c96f67a13edbbc6f2c7e15ba449301e8279757e22c9c0bc8c94735d3a994e",
+  cliDarwinArm64: "59fcd2d6c13460fef7a58323ff83a5df26d0aa3a94c7b8a170594630f7c139c0",
+  cliLinuxArm64: "9efb180e0dc7df990c52410b0ca0264b941aa258efbac960289778173d77bb29",
+  cliLinuxX64: "7ecfbee3b9f2014673ba5efe8ac3be9d702d1b030bdff99573bbf29148d9c26d",
+  formula: "c26df7577f378d9c279a139e315d3fe9c00597278c3155a23a2c57e5d027fac9",
+  gatewayDarwinArm64: "7352803489ee67e0aa20b076cf309bad1a4257d66105c3896643cc19e2b98681",
+  gatewayLinuxArm64: "05caa64bc1880c2974aecc2b1f6202f46f5c21fa56b45bc32e1aaff12e0ac080",
+  gatewayLinuxX64: "db42ffe84f9e8fd83232e6b83aea72d160522a4e10cffbe75425034e921af2e9",
+  sandboxLinuxArm64: "f8c484ec04a31e670bac1162ae9000891a7e23c0b9fff3ba293c2eb3c3dbd1d4",
+  sandboxLinuxX64: "188a7a124536f1424db254461b5e8da4a02502653468822a170e184b1de8d974",
   driverDockerLinuxX64: "ac78851c1913aebde0fa952266f8cdd77515b67941ed3abaa165e81fd4733efc",
   driverPodmanLinuxX64: "e962ca10ab26b733dbbee164295d65f454513e2b256a0695e31b01300a873766",
   driverVmLinuxX64: "df6795e74153642dfcb41b4ea385029c9eff74f82f0acfc24cdd0f340a72fa46",
-  sandboxBinaryLinuxX64: "4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f",
+  sandboxBinaryLinuxX64: "cfed25ebeb6162ac770a467fbb996d567a41ba520b635e9eae6c6b43a338a1c5",
   driverDockerDarwinArm64: "30d916b71fd0aac722815693044cd97f6a4ed624d4dd8e75bc9c26d401ea5ca7",
   driverPodmanDarwinArm64: "b8611d0a0f9d00010eeadbe6a39670dfa96cea39d28227534ddc179ca20165dc",
   driverVmDarwinArm64: "f1c11371e44e00e1597b40b822dfb88ef1939ec04836a08e0e515d2700f22788",
 } as const;
 
 /** Checksum lines for archives consumed by the current installer download fixtures. */
-export const V0112_INSTALLER_CHECKSUM_MANIFESTS = new Map([
+export const V0113_INSTALLER_CHECKSUM_MANIFESTS = new Map([
   [
     "openshell-checksums-sha256.txt",
     [
-      `${PINNED_OPEN_SHELL_V0112_SHA256.cliLinuxX64}  openshell-x86_64-unknown-linux-musl.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.cliLinuxArm64}  openshell-aarch64-unknown-linux-musl.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.cliDarwinArm64}  openshell-aarch64-apple-darwin.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverDockerLinuxX64}  openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverDockerLinuxArm64}  openshell-driver-docker-aarch64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverDockerDarwinArm64}  openshell-driver-docker-aarch64-apple-darwin.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverPodmanLinuxX64}  openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverPodmanLinuxArm64}  openshell-driver-podman-aarch64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverPodmanDarwinArm64}  openshell-driver-podman-aarch64-apple-darwin.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverVmLinuxX64}  openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverVmLinuxArm64}  openshell-driver-vm-aarch64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.driverVmDarwinArm64}  openshell-driver-vm-aarch64-apple-darwin.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.cliLinuxX64}  openshell-x86_64-unknown-linux-musl.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.cliLinuxArm64}  openshell-aarch64-unknown-linux-musl.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.cliDarwinArm64}  openshell-aarch64-apple-darwin.tar.gz`,
+      "",
+    ].join("\n"),
+  ],
+  [
+    "openshell-driver-checksums-sha256.txt",
+    [
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverDockerLinuxX64}  openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverDockerLinuxArm64}  openshell-driver-docker-aarch64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverDockerDarwinArm64}  openshell-driver-docker-aarch64-apple-darwin.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverPodmanLinuxX64}  openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverPodmanLinuxArm64}  openshell-driver-podman-aarch64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverPodmanDarwinArm64}  openshell-driver-podman-aarch64-apple-darwin.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverVmLinuxX64}  openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverVmLinuxArm64}  openshell-driver-vm-aarch64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.driverVmDarwinArm64}  openshell-driver-vm-aarch64-apple-darwin.tar.gz`,
       "",
     ].join("\n"),
   ],
   [
     "openshell-gateway-checksums-sha256.txt",
     [
-      `${PINNED_OPEN_SHELL_V0112_SHA256.gatewayLinuxX64}  openshell-gateway-x86_64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.gatewayLinuxArm64}  openshell-gateway-aarch64-unknown-linux-gnu.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.gatewayDarwinArm64}  openshell-gateway-aarch64-apple-darwin.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.gatewayLinuxX64}  openshell-gateway-x86_64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.gatewayLinuxArm64}  openshell-gateway-aarch64-unknown-linux-gnu.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.gatewayDarwinArm64}  openshell-gateway-aarch64-apple-darwin.tar.gz`,
       "",
     ].join("\n"),
   ],
   [
     "openshell-sandbox-checksums-sha256.txt",
     [
-      `${PINNED_OPEN_SHELL_V0112_SHA256.sandboxLinuxX64}  openshell-sandbox-x86_64-unknown-linux-musl.tar.gz`,
-      `${PINNED_OPEN_SHELL_V0112_SHA256.sandboxLinuxArm64}  openshell-sandbox-aarch64-unknown-linux-musl.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.sandboxLinuxX64}  openshell-sandbox-x86_64-unknown-linux-musl.tar.gz`,
+      `${PINNED_OPEN_SHELL_V0113_SHA256.sandboxLinuxArm64}  openshell-sandbox-aarch64-unknown-linux-musl.tar.gz`,
       "",
     ].join("\n"),
   ],
@@ -216,6 +222,7 @@ export const INSTALLER_HASH_SUPERVISOR_MANIFEST_DIGESTS = new Map([
   ["0.1.9", "sha256:f1ec231b5dbe5b6a40c33acb2ac847995aabb959a56134ef6d7d7aa4f43199d3"],
   ["0.1.10", "sha256:3bfb2f5a145a9e93495870682bf5fda242df76e0f3017a9279355e7606fbf3f2"],
   ["0.1.12", "sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f"],
+  ["0.1.13", "sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433"],
   ["9.9.9", `sha256:${"c".repeat(64)}`],
 ]);
 
@@ -685,3 +692,88 @@ export const V012_TRUST_MUTATIONS = [
     "operational template",
   ],
 ] as const;
+
+// Immutable official 0.1.11 archive pins retained for historical controller fixtures.
+export const OPENSHELL_V0111_ASSET_DIGESTS = new Map<string, string>([
+  [
+    "openshell-x86_64-unknown-linux-musl.tar.gz",
+    "2e967c253b3dcd1a2e8a46d1fba87204e47959c3afa4bea5bd53d48e57481c00",
+  ],
+  [
+    "openshell-aarch64-unknown-linux-musl.tar.gz",
+    "d1aa7dc4c729ca40eece0491405120c545bc3e23150623a76c53ac3711e007b8",
+  ],
+  [
+    "openshell-aarch64-apple-darwin.tar.gz",
+    "084df6eccc025af3ff73e9cb8adad6f8e0af87d2e5fb27756fe8595b70a0fcb8",
+  ],
+  [
+    "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz",
+    "c8b298875cbcdaaf35227e081194db21ad65944e5da2814f31c1583d563a9b2a",
+  ],
+  [
+    "openshell-gateway-aarch64-unknown-linux-gnu.tar.gz",
+    "924892e157eda4a886b1eacb5587872218f1118d9fb8ff1aee38b88edaa7fca1",
+  ],
+  [
+    "openshell-gateway-aarch64-apple-darwin.tar.gz",
+    "2c3652b46acc7a6b57938dcc72344677225cf91b8c1ce17bcee1870f3fe2b05a",
+  ],
+  [
+    "openshell-sandbox-x86_64-unknown-linux-musl.tar.gz",
+    "74205a8435b64313ccb9aae22822d2536763f6d4ff894a712c40a3c79e915279",
+  ],
+  [
+    "openshell-sandbox-aarch64-unknown-linux-musl.tar.gz",
+    "add9c6de47a099e9b963a8bfd4a467e03dd0528d393d27d34beca62f81770d56",
+  ],
+  [
+    "openshell-checksums-sha256.txt",
+    "3bcc9c77aaf6f600d48a774bb8ae1eb93fa54a1079ed995b2b8cfdc1222c6efb",
+  ],
+  [
+    "openshell-gateway-checksums-sha256.txt",
+    "a33a3dd9ff76ef82787226097a5f96e085a8eeb3d8eb1f8c92d44b8f570877bb",
+  ],
+  [
+    "openshell-sandbox-checksums-sha256.txt",
+    "a997ec0fb162041a88039413ce2a0e7826fbf859c459448c7e0ed6ce205a7861",
+  ],
+  ["openshell.rb", "d6b40a5d99ad09ef5204d2094ef1f2caa82939ba77ad7c972246864fbfab875e"],
+  [
+    "openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz",
+    "41b1c9097b5010d5936858514244eb094109e8bf2f14bb32531b4cbbe2168ba0",
+  ],
+  [
+    "openshell-driver-docker-aarch64-unknown-linux-gnu.tar.gz",
+    "434370a807c61f4eb61135d14fc6ea5200ce80c1fa783ccc8f95ab0e325964e0",
+  ],
+  [
+    "openshell-driver-docker-aarch64-apple-darwin.tar.gz",
+    "e4bc0e36cae9766ca24ba08430ccbda00136938ac2dc230004a148ecb2869344",
+  ],
+  [
+    "openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz",
+    "a03a30fff93c214bd032d9f198c9b2da508ceb3930867121bbf9b8a22e25ea87",
+  ],
+  [
+    "openshell-driver-podman-aarch64-unknown-linux-gnu.tar.gz",
+    "cb0fe4b009c055104d847877a5e2ad0d0e1bf3b13e69c4ab1d2c53950d0ed6a9",
+  ],
+  [
+    "openshell-driver-podman-aarch64-apple-darwin.tar.gz",
+    "48754fe4398db8760fa29de30acc3f3e41e7c31f199462b65a4fcf5f3d029961",
+  ],
+  [
+    "openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz",
+    "397a9b6dacec67be66b4397017e4d7eed71f3e6e5887be3cc7635d49b3b6e28d",
+  ],
+  [
+    "openshell-driver-vm-aarch64-unknown-linux-gnu.tar.gz",
+    "e1a04b78645c1fbd7b8c18cf2767ad339f770f423b242309761ee1ee44322c40",
+  ],
+  [
+    "openshell-driver-vm-aarch64-apple-darwin.tar.gz",
+    "9b0f39817a8367201cc088741bed606e8b25783b596fc095739f2243b083bc04",
+  ],
+]);

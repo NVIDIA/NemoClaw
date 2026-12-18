@@ -437,7 +437,7 @@ ${script}`,
     ).resolves.toBe("selected=true");
     await expect(
       selectHermesRootEntrypoint([
-        "src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json",
+        "src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.13.json",
       ]),
     ).resolves.toBe("selected=true");
   });

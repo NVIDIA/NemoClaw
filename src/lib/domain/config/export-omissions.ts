@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
 import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
+  OPENCLAW_SEARCH_PLUGIN_MOUNT,
+  openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 
@@ -83,7 +86,10 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
   return found;
 }
 
-function fabricImageOmissions(source: VerifiedExportSource): ExportOmission[] {
+function fabricImageOmissions(
+  source: VerifiedExportSource,
+  hasAgentImage: boolean,
+): ExportOmission[] {
   const found: ExportOmission[] = [];
   if (source.agent !== "langchain-deepagents-code") {
     found.push(
@@ -103,13 +109,40 @@ function fabricImageOmissions(source: VerifiedExportSource): ExportOmission[] {
       message: `${field} is a placeholder: v0 has no v1 ${backend === "ollama" ? "Ollama proxy" : "vLLM"} service image. Replace it with a v1 service image digest.`,
     });
   }
-  found.push({
-    field: "image.ref",
-    kind: "placeholder",
-    message:
-      "image.ref is a placeholder: v0 agent images do not ship Fabric or its adapter. Replace it with a v1 agent image digest.",
-  });
+  if (!hasAgentImage) {
+    found.push({
+      field: "image.ref",
+      kind: "placeholder",
+      message:
+        "Automatic lookup found no Agent Configs image pin for image.ref. Replace the placeholder with the full image reference and digest for your adapter from the release's version-pins.json.",
+    });
+  }
   return found;
+}
+
+/**
+ * OpenClaw search needs operator work that the YAML cannot do, and v1 cannot pin its provider.
+ * Hermes needs neither: its image has the Tavily client, and Tavily comes first in its own order.
+ */
+function openClawSearchReview(
+  source: VerifiedExportSource,
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission[] {
+  if (source.agent !== "openclaw" || source.webSearch === undefined) return [];
+  const { provider } = source.webSearch;
+  const label = provider === "brave" ? "Brave" : "Tavily";
+  return [
+    {
+      field: "webSearch",
+      kind: "review",
+      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawSearchPluginVolume(documentUid)} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
+    },
+    {
+      field: "webSearch.provider",
+      kind: "review",
+      message: `v1 cannot pin the search provider: Fabric's OpenClaw adapter doesn't accept tools.web.search.provider, so OpenClaw searches with the first provider whose key it finds. Keep ${label} the agent's only search key${provider === "tavily" ? "; a Gemini, xAI, or MiniMax key would come first" : ""}.`,
+    },
+  ];
 }
 
 function endpointTls(source: VerifiedExportSource): Set<unknown> {
@@ -207,11 +240,16 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
  * warning per entry, and a structured report can read the same list. `changed` entries are
  * values the export rewrote to their v1 spelling.
  */
-export function exportOmissions(source: VerifiedExportSource): readonly ExportOmission[] {
+export function exportOmissions(
+  source: VerifiedExportSource,
+  documentUid: NemoClawConfigDocumentUid,
+  hasAgentImage = false,
+): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
     ...tuningOmissions(source),
-    ...fabricImageOmissions(source),
+    ...fabricImageOmissions(source, hasAgentImage),
+    ...openClawSearchReview(source, documentUid),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
     ...binaryReview(source),

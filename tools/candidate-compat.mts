@@ -183,7 +183,7 @@ function openShellAssets(version: string): Array<{ name: string; role: Artifact[
     { name: "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz", role: "gateway" },
     { name: `openshell-sandbox-x86_64-unknown-linux-${sandboxLibc}.tar.gz`, role: "sandbox" },
   ];
-  if (version !== "0.1.11" && version !== "0.1.12") return core;
+  if (!["0.1.11", "0.1.12", "0.1.13"].includes(version)) return core;
   return [
     ...core,
     ...(["driver-docker", "driver-podman", "driver-vm"] as const).map((role) => ({
@@ -193,47 +193,64 @@ function openShellAssets(version: string): Array<{ name: string; role: Artifact[
   ];
 }
 
+function openShellAssetVersion(version: string, role: Artifact["role"]): string {
+  return version === "0.1.13" && role.startsWith("driver-") ? "0.1.12" : version;
+}
+
 async function resolveOpenShell(
   candidate: string,
   fetcher: FetchLike,
   token?: string,
 ): Promise<Omit<CandidateReceipt, "nemoclawSha" | "resolutionId" | "schemaVersion">> {
   const version = candidate.replace(/^v/u, "");
-  const tag = `v${version}`;
-  const metadata = record(
-    await fetchJson(
-      fetcher,
-      `https://api.github.com/repos/ai-openshell/openshell/releases/tags/${tag}`,
-      token,
-    ),
-    "OpenShell release",
-  );
-  if (metadata.draft === true) throw new Error("OpenShell candidate release is a draft");
-  if (stringField(metadata, "tag_name", "OpenShell release") !== tag) {
-    throw new Error("OpenShell release tag does not match the requested candidate");
+  const releases = new Map<string, Record<string, unknown>>();
+  async function release(releaseVersion: string) {
+    const cached = releases.get(releaseVersion);
+    if (cached) return cached;
+    const tag = `v${releaseVersion}`;
+    const metadata = record(
+      await fetchJson(
+        fetcher,
+        `https://api.github.com/repos/ai-openshell/openshell/releases/tags/${tag}`,
+        token,
+      ),
+      "OpenShell release",
+    );
+    if (metadata.draft === true) throw new Error("OpenShell candidate release is a draft");
+    if (stringField(metadata, "tag_name", "OpenShell release") !== tag)
+      throw new Error("OpenShell release tag does not match the requested candidate");
+    if (!Array.isArray(metadata.assets))
+      throw new Error("OpenShell release assets must be an array");
+    releases.set(releaseVersion, metadata);
+    return metadata;
   }
-  if (!Array.isArray(metadata.assets)) throw new Error("OpenShell release assets must be an array");
-  const requiredAssets = openShellAssets(version);
-  const releaseAssets = metadata.assets.map((item) => record(item, "OpenShell asset"));
-  const artifacts = requiredAssets.map(({ name, role }) => {
+  const metadata = await release(version);
+  const artifacts: Artifact[] = [];
+  for (const { name, role } of openShellAssets(version)) {
+    const assetVersion = openShellAssetVersion(version, role);
+    const selected = await release(assetVersion);
+    const releaseAssets = (selected.assets as unknown[]).map((item) =>
+      record(item, "OpenShell asset"),
+    );
     const assetMetadata = releaseAssets.find((item) => item.name === name);
     if (!assetMetadata) throw new Error(`OpenShell release is missing ${name}`);
     const digest = stringField(assetMetadata, "digest", `OpenShell asset ${name}`);
-    if (!digest.startsWith("sha256:")) {
+    if (!digest.startsWith("sha256:"))
       throw new Error(`OpenShell asset ${name} is missing SHA-256 provenance`);
-    }
-    return artifact(
-      {
-        digest: digest.slice("sha256:".length),
-        digestAlgorithm: "sha256",
-        kind: "archive",
-        name,
-        role,
-        url: stringField(assetMetadata, "browser_download_url", `OpenShell asset ${name}`),
-      },
-      `/ai-openshell/openshell/releases/download/${tag}/`,
+    artifacts.push(
+      artifact(
+        {
+          digest: digest.slice("sha256:".length),
+          digestAlgorithm: "sha256",
+          kind: "archive",
+          name,
+          role,
+          url: stringField(assetMetadata, "browser_download_url", `OpenShell asset ${name}`),
+        },
+        `/ai-openshell/openshell/releases/download/v${assetVersion}/`,
+      ),
     );
-  });
+  }
   return {
     artifacts,
     component: "openshell",
@@ -299,7 +316,7 @@ function parseArtifact(
       role: expected.role,
       url: stringField(input, "url", `candidate artifact ${index}`),
     },
-    `/${sourceRepository}/releases/download/v${resolvedCandidate}/`,
+    `/${sourceRepository}/releases/download/v${openShellAssetVersion(resolvedCandidate, expected.role)}/`,
   );
 }
 
@@ -475,14 +492,22 @@ export function verifyDigest(bytes: Uint8Array, artifactValue: Artifact): void {
   }
 }
 
-export function verifyObservedVersion(receipt: CandidateReceipt, output: string): string {
-  const escaped = receipt.resolvedCandidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function verifyObservedVersion(
+  receipt: CandidateReceipt,
+  output: string,
+  role?: Artifact["role"],
+): string {
+  const expectedVersion =
+    receipt.component === "openshell" && role
+      ? openShellAssetVersion(receipt.resolvedCandidate, role)
+      : receipt.resolvedCandidate;
+  const escaped = expectedVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(^|[^0-9A-Za-z.])v?${escaped}([^0-9A-Za-z.]|$)`, "u").test(output.trim())) {
     throw new Error(
-      `observed ${receipt.component} version does not match ${receipt.resolvedCandidate}: ${output.trim()}`,
+      `observed ${receipt.component} version does not match ${expectedVersion}: ${output.trim()}`,
     );
   }
-  return receipt.resolvedCandidate;
+  return expectedVersion;
 }
 
 export function finalizeEvidence(input: {
@@ -722,7 +747,7 @@ export async function materializeCandidate(
     const binary = extractCandidateBinary(archive, artifactValue, runtimeDirectory);
     await chmod(binary, 0o700);
     const output = run(binary, ["--version"]);
-    const version = verifyObservedVersion(receipt, output);
+    const version = verifyObservedVersion(receipt, output, artifactValue.role);
     const wrapper = join(binDirectory, ROLE_BINARY[artifactValue.role]);
     const installerFeatureMarkers = INSTALLER_FEATURE_MARKERS.filter((marker) =>
       binaryContains(binary, marker),

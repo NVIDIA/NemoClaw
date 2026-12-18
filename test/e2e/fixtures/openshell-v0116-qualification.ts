@@ -63,3 +63,12 @@ export const OPENSHELL_V0112_QUALIFICATION = Object.freeze({
     "quay.io/ai-openshell/supervisor@sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f",
   version: "0.1.12",
 });
+
+export const OPENSHELL_V0113_QUALIFICATION = Object.freeze({
+  sourceRevision: "18fae6bd0f145b6dcff94069478f2f5163e4f3de",
+  driverSourceRevision: OPENSHELL_V0112_QUALIFICATION.sourceRevision,
+  driverVersion: "0.1.12",
+  supervisorImage:
+    "quay.io/ai-openshell/supervisor@sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433",
+  version: "0.1.13",
+});

@@ -5,6 +5,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { detectInferenceProviderHostState } from "../onboard/provider-host-state";
+import { detectWindowsHostOllama } from "../onboard/windows-host-ollama";
 
 import {
   applyOllamaRuntimeContextWindow,
@@ -721,6 +723,378 @@ describe("Windows-host Ollama transport", () => {
     );
 
     expect(getOllamaModelOptions(capture)).toEqual(["qwen3:0.6b"]);
+  });
+
+  it("preserves verified loopback continuity for the same Ollama PID set when TCP tables omit the listener row", () => {
+    let omitListenerRow = false;
+    let activePid = "7312";
+    let hostValidationStatus = "403";
+    const capture = vi.fn((command: readonly string[]) => {
+      const interopResponses: Record<string, string> = {
+        "powershell.exe": omitListenerRow ? "" : `PIDS:${activePid}\r\n127.0.0.1\r\n`,
+        "tasklist.exe": `"ollama.exe","${activePid}","Services","0","36,060 K"\r\n`,
+        "netstat.exe": omitListenerRow
+          ? "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n"
+          : `  TCP    127.0.0.1:11434        0.0.0.0:0              CLOSED          ${activePid}\r\n`,
+      };
+      return command.includes("Host: rebinding.invalid")
+        ? hostValidationStatus
+        : command.some((argument) => argument.endsWith("/api/tags"))
+          ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+          : (interopResponses[command[0]] ?? "");
+    });
+
+    const probeOptions = {
+      runtime: "docker-desktop" as const,
+      wslDetection: { isWsl: true },
+      prepareDockerEnvironment: isolatedDockerEnvironment,
+    };
+
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: true,
+      reachable: true,
+      hostValidationEnabled: true,
+      protected: true,
+    });
+
+    // Build 28000.3501 omits the listener row after TIME_WAIT traffic, but PID 7312 is unchanged.
+    omitListenerRow = true;
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: true,
+      reachable: true,
+      hostValidationEnabled: true,
+      protected: true,
+    });
+
+    // Host validation is still re-checked live and fails closed immediately.
+    hostValidationStatus = "200";
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: true,
+      reachable: true,
+      hostValidationEnabled: false,
+      protected: false,
+    });
+
+    // A restarted daemon (new PID) cannot inherit the old PID's loopback verification.
+    hostValidationStatus = "403";
+    activePid = "8888";
+    expect(probeWindowsHostOllamaRouteProtection(capture, probeOptions)).toEqual({
+      loopbackOnly: false,
+      reachable: true,
+      hostValidationEnabled: true,
+      protected: false,
+    });
+  });
+
+  it.each([
+    {
+      label: "non-zero netstat exit code",
+      netstatResult: {
+        stdout: "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+        exitCode: 1,
+        timedOut: false,
+      },
+      stepDurationsMs: { "powershell.exe": 100, "tasklist.exe": 100, "netstat.exe": 100 },
+    },
+    {
+      label: "timed-out netstat subprocess",
+      netstatResult: {
+        stdout: "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+        exitCode: null,
+        timedOut: true,
+      },
+      stepDurationsMs: { "powershell.exe": 100, "tasklist.exe": 100, "netstat.exe": 100 },
+    },
+    {
+      label: "empty netstat stdout",
+      netstatResult: {
+        stdout: "",
+        exitCode: 0,
+        timedOut: false,
+      },
+      stepDurationsMs: { "powershell.exe": 100, "tasklist.exe": 100, "netstat.exe": 100 },
+    },
+    {
+      label: "exhausted probe deadline after tasklist",
+      netstatResult: {
+        stdout: "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+        exitCode: 0,
+        timedOut: false,
+      },
+      stepDurationsMs: { "powershell.exe": 3_500, "tasklist.exe": 1_500, "netstat.exe": 100 },
+    },
+  ])(
+    "rejects failed or deadline-exhausted listener probes even with unchanged PIDs and HTTP 403 ($label)",
+    ({ netstatResult, stepDurationsMs }) => {
+      let clockMs = 10_000;
+      const dockerCapture = vi.fn((command: readonly string[]) =>
+        command.includes("Host: rebinding.invalid")
+          ? "403"
+          : command.some((argument) => argument.endsWith("/api/tags"))
+            ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+            : "",
+      );
+      const initialCaptureEx = vi.fn((command: string[]) => ({
+        stdout: command[0] === "powershell.exe" ? "PIDS:7312\r\n127.0.0.1\r\n" : "",
+        exitCode: 0,
+        timedOut: false,
+      }));
+      const failingCaptureEx = vi.fn((command: string[]) => {
+        clockMs += (stepDurationsMs as Record<string, number>)[command[0]] ?? 0;
+        const responses: Record<
+          string,
+          { stdout: string; exitCode: number | null; timedOut: boolean }
+        > = {
+          "powershell.exe": { stdout: "", exitCode: 1, timedOut: false },
+          "tasklist.exe": {
+            stdout: '"ollama.exe","7312","Services","0","36,060 K"\r\n',
+            exitCode: 0,
+            timedOut: false,
+          },
+          "netstat.exe": netstatResult,
+        };
+        return responses[command[0]] ?? { stdout: "", exitCode: 1, timedOut: false };
+      });
+
+      const baseOptions = {
+        runtime: "docker-desktop" as const,
+        wslDetection: { isWsl: true },
+        prepareDockerEnvironment: isolatedDockerEnvironment,
+        sleepMs: () => {},
+      };
+
+      expect(
+        probeWindowsHostOllamaRouteProtection(dockerCapture, {
+          ...baseOptions,
+          runCaptureEx: initialCaptureEx,
+        }),
+      ).toEqual({
+        loopbackOnly: true,
+        reachable: true,
+        hostValidationEnabled: true,
+        protected: true,
+      });
+
+      expect(
+        probeWindowsHostOllamaRouteProtection(dockerCapture, {
+          ...baseOptions,
+          runCaptureEx: failingCaptureEx,
+          nowMs: () => clockMs,
+        }),
+      ).toEqual({
+        loopbackOnly: false,
+        reachable: true,
+        hostValidationEnabled: true,
+        protected: false,
+      });
+    },
+  );
+
+  it("carries a single pre-HTTP loopback observation from cold discovery through the first model API call", () => {
+    const stateRoot = mkdtempSync(join(tmpdir(), "nemoclaw-ollama-cold-pre-http-"));
+    try {
+      resetOllamaHostCache();
+      let listenerProbeCalls = 0;
+      const capture = vi.fn<RunCaptureFn>((command) => {
+        const rendered = command.join(" ");
+        const isInstalledPathQuery = rendered.includes("Get-Command ollama.exe");
+        const isListenerQuery = rendered.includes("Get-NetTCPConnection");
+        const psResponse = isInstalledPathQuery
+          ? "C:\\Users\\tester\\AppData\\Local\\Programs\\Ollama\\ollama.exe"
+          : isListenerQuery && listenerProbeCalls++ === 0
+            ? "PIDS:7312\r\n127.0.0.1\r\n"
+            : "";
+        const interopResponses: Record<string, string> = {
+          "powershell.exe": psResponse,
+          "tasklist.exe": '"ollama.exe","7312","Services","0","36,060 K"\r\n',
+          "netstat.exe":
+            "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+        };
+        return command.includes("Host: rebinding.invalid")
+          ? "403"
+          : command.some((argument) => argument.includes("host.docker.internal:11434/api/tags"))
+            ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+            : (interopResponses[command[0]] ?? "");
+      });
+
+      const hostState = detectInferenceProviderHostState({
+        gpu: null,
+        experimental: false,
+        platform: "linux",
+        probeVllm: false,
+        deps: {
+          runCapture: capture,
+          isWsl: () => true,
+          hostCommandExists: (command) => command === "docker",
+          getContainerRuntime: () => "docker-desktop",
+          detectWindowsHostOllama: () =>
+            detectWindowsHostOllama({ isWsl: () => true, runCapture: capture }),
+          findReachableOllamaHost: () =>
+            findReachableOllamaHost(capture, { isWsl: true }, stateRoot, {
+              runtime: "docker-desktop",
+              prepareDockerEnvironment: isolatedDockerEnvironment,
+            }),
+          prepareDockerEnvironment: isolatedDockerEnvironment,
+        },
+      });
+
+      expect(hostState.ollamaHost).toBe(OLLAMA_HOST_DOCKER_INTERNAL);
+      expect(hostState.isWindowsHostOllama).toBe(true);
+      expect(getResolvedOllamaHost()).toBe(OLLAMA_HOST_DOCKER_INTERNAL);
+      expect(getOllamaModelOptions(capture, () => {})).toEqual(["qwen3:0.6b"]);
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("honors a newer non-loopback denial after a positive pre-HTTP observation and requires fresh loopback proof", () => {
+    const stateRoot = mkdtempSync(join(tmpdir(), "nemoclaw-ollama-newer-denial-"));
+    try {
+      resetOllamaHostCache();
+      // Probe 0 (pre-HTTP detectWindowsHostOllama): positive loopback for PID 7312
+      // Probe 1 (findReachableOllamaHost): newer non-loopback listener for PID 7312
+      // Probe 2+ (provider selection + model probe): omitted listener row (TIME_WAIT only) for PID 7312
+      const psListenerResponses = ["PIDS:7312\r\n127.0.0.1\r\n", "PIDS:7312\r\n0.0.0.0\r\n"];
+      let listenerProbeCalls = 0;
+      const capture = vi.fn<RunCaptureFn>((command) => {
+        const rendered = command.join(" ");
+        const psResponse = rendered.includes("Get-Command ollama.exe")
+          ? "C:\\Users\\tester\\AppData\\Local\\Programs\\Ollama\\ollama.exe"
+          : rendered.includes("Get-NetTCPConnection")
+            ? (psListenerResponses[listenerProbeCalls++] ?? "")
+            : "";
+        const interopResponses: Record<string, string> = {
+          "powershell.exe": psResponse,
+          "tasklist.exe": '"ollama.exe","7312","Services","0","36,060 K"\r\n',
+          "netstat.exe":
+            "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+        };
+        return command.includes("Host: rebinding.invalid")
+          ? "403"
+          : command.some((argument) => argument.includes("host.docker.internal:11434/api/tags"))
+            ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+            : (interopResponses[command[0]] ?? "");
+      });
+
+      const hostState = detectInferenceProviderHostState({
+        gpu: null,
+        experimental: false,
+        platform: "linux",
+        probeVllm: false,
+        deps: {
+          runCapture: capture,
+          isWsl: () => true,
+          hostCommandExists: (command) => command === "docker",
+          getContainerRuntime: () => "docker-desktop",
+          detectWindowsHostOllama: () =>
+            detectWindowsHostOllama({ isWsl: () => true, runCapture: capture }),
+          findReachableOllamaHost: () =>
+            findReachableOllamaHost(capture, { isWsl: true }, stateRoot, {
+              runtime: "docker-desktop",
+              prepareDockerEnvironment: isolatedDockerEnvironment,
+            }),
+          prepareDockerEnvironment: isolatedDockerEnvironment,
+        },
+      });
+
+      expect(hostState.ollamaHost).toBeNull();
+      expect(hostState.isWindowsHostOllama).toBe(false);
+      expect(hostState.winOllamaLoopbackOnly).toBe(false);
+
+      // Omitted listener rows with the same PID and HTTP 403 stay denied until fresh loopback proof.
+      const omittedProbe = probeWindowsHostOllamaRouteProtection(capture, {
+        runtime: "docker-desktop",
+        wslDetection: { isWsl: true },
+        prepareDockerEnvironment: isolatedDockerEnvironment,
+        sleepMs: () => {},
+      });
+      expect(omittedProbe).toEqual({
+        loopbackOnly: false,
+        reachable: true,
+        hostValidationEnabled: true,
+        protected: false,
+      });
+
+      // A fresh positive loopback observation restores route protection.
+      psListenerResponses[listenerProbeCalls] = "PIDS:7312\r\n127.0.0.1\r\n";
+      const freshPositive = probeWindowsHostOllamaRouteProtection(capture, {
+        runtime: "docker-desktop",
+        wslDetection: { isWsl: true },
+        prepareDockerEnvironment: isolatedDockerEnvironment,
+        sleepMs: () => {},
+      });
+      expect(freshPositive).toEqual({
+        loopbackOnly: true,
+        reachable: true,
+        hostValidationEnabled: true,
+        protected: true,
+      });
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("recovers from an initial failed probe without PIDs after discovery observes a fresh loopback listener", () => {
+    const stateRoot = mkdtempSync(join(tmpdir(), "nemoclaw-ollama-initial-fail-recovery-"));
+    try {
+      resetOllamaHostCache();
+      // Probe 0 (pre-HTTP detectWindowsHostOllama): failed without PIDs (empty PS + empty tasklist)
+      // Probe 1 (findReachableOllamaHost): fresh positive loopback observation for PID 7312
+      // Probe 2+ (final route protection + first model API call): omitted TIME_WAIT row for PID 7312
+      const psListenerResponses = ["", "PIDS:7312\r\n127.0.0.1\r\n"];
+      const tasklistResponses = ["", '"ollama.exe","7312","Services","0","36,060 K"\r\n'];
+      let listenerProbeCalls = 0;
+      let tasklistCalls = 0;
+      const capture = vi.fn<RunCaptureFn>((command) => {
+        const rendered = command.join(" ");
+        const psResponse = rendered.includes("Get-Command ollama.exe")
+          ? "C:\\Users\\tester\\AppData\\Local\\Programs\\Ollama\\ollama.exe"
+          : rendered.includes("Get-NetTCPConnection")
+            ? (psListenerResponses[listenerProbeCalls++] ?? "")
+            : "";
+        const interopResponses: Record<string, () => string> = {
+          "powershell.exe": () => psResponse,
+          "tasklist.exe": () =>
+            tasklistResponses[Math.min(tasklistCalls++, tasklistResponses.length - 1)] ?? "",
+          "netstat.exe": () =>
+            "  TCP    127.0.0.1:11434        127.0.0.1:58246        TIME_WAIT       0\r\n",
+        };
+        return command.includes("Host: rebinding.invalid")
+          ? "403"
+          : command.some((argument) => argument.includes("host.docker.internal:11434/api/tags"))
+            ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+            : (interopResponses[command[0]]?.() ?? "");
+      });
+
+      const hostState = detectInferenceProviderHostState({
+        gpu: null,
+        experimental: false,
+        platform: "linux",
+        probeVllm: false,
+        deps: {
+          runCapture: capture,
+          isWsl: () => true,
+          hostCommandExists: (command) => command === "docker",
+          getContainerRuntime: () => "docker-desktop",
+          detectWindowsHostOllama: () =>
+            detectWindowsHostOllama({ isWsl: () => true, runCapture: capture }),
+          findReachableOllamaHost: () =>
+            findReachableOllamaHost(capture, { isWsl: true }, stateRoot, {
+              runtime: "docker-desktop",
+              prepareDockerEnvironment: isolatedDockerEnvironment,
+            }),
+          prepareDockerEnvironment: isolatedDockerEnvironment,
+        },
+      });
+
+      expect(hostState.ollamaHost).toBe(OLLAMA_HOST_DOCKER_INTERNAL);
+      expect(hostState.isWindowsHostOllama).toBe(true);
+      expect(hostState.winOllamaLoopbackOnly).toBe(true);
+      expect(getResolvedOllamaHost()).toBe(OLLAMA_HOST_DOCKER_INTERNAL);
+      expect(getOllamaModelOptions(capture, () => {})).toEqual(["qwen3:0.6b"]);
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
   });
 
   it("reports the failing route-protection check when Windows-host model discovery is blocked", () => {

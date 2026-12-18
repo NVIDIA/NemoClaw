@@ -10,6 +10,7 @@ import YAML from "yaml";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DEFAULT_WORKFLOW_PATH = join(REPO_ROOT, ".github", "workflows", "pr-review-advisor.yaml");
+const DEFAULT_PR_WORKFLOW_PATH = join(REPO_ROOT, ".github", "workflows", "pr.yaml");
 const EXPECTED_GATE_CONDITION =
   "${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.path == '.github/workflows/pr.yaml' && endsWith(github.event.workflow_run.display_title, ' gate true'))) }}";
 const EXPECTED_ENTRY_CONDITION = "${{ github.repository == 'NVIDIA/NemoClaw' }}";
@@ -122,6 +123,7 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
   }
   if (
     !isDeepStrictEqual(permissionMap(gate.permissions), {
+      actions: "read",
       contents: "read",
       "pull-requests": "read",
     }) ||
@@ -135,6 +137,8 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
       pr_number: "${{ steps.target.outputs.pr_number || steps.manual-target.outputs.pr_number }}",
       head_sha: "${{ steps.target.outputs.head_sha || steps.manual-target.outputs.head_sha }}",
       base_sha: "${{ steps.target.outputs.base_sha || steps.manual-target.outputs.base_sha }}",
+      publish_verified:
+        "${{ steps.target.outputs.publish_verified || steps.manual-target.outputs.publish_verified }}",
     })
   ) {
     errors.push("Unified advisor green checks gate must expose the checked PR revision");
@@ -151,7 +155,7 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
     'if length == 1 then .[0] else error("CI run must identify one open PR") end',
     'run_base_sha="${RUN_BASE_SHA:-}"',
     "sed -En 's/^.* base ([0-9a-f]{40}) gate true$/\\1/p'",
-    '"pr_number=\\(.number)\\nhead_sha=\\(.head.sha)\\nbase_sha=\\($base_sha)"',
+    '"pr_number=\\(.number)\\nhead_sha=\\(.head.sha)\\nbase_sha=\\($base_sha)\\npublish_verified=true"',
   ]) {
     if (!String(targetStep?.run ?? "").includes(fragment)) {
       errors.push(`Unified advisor green checks gate must retain ${fragment}`);
@@ -175,6 +179,7 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
     manualTarget?.env?.GH_TOKEN !== "${{ github.token }}" ||
     manualTarget.env?.INPUT_BASE_REF !== "${{ inputs.base_ref }}" ||
     manualTarget.env?.INPUT_HEAD_REF !== "${{ inputs.head_ref }}" ||
+    manualTarget.env?.PUBLISH_COMMENT !== "${{ inputs.publish_comment }}" ||
     manualTarget.env?.TARGET_BASE !== "${{ inputs.target_base }}" ||
     manualTarget.env?.TARGET_PR !== "${{ inputs.target_pr }}" ||
     manualTarget.env?.TARGET_REPO !== "${{ inputs.target_repo }}" ||
@@ -191,7 +196,12 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
     '-f "sha=${INPUT_HEAD_REF#origin/}" -f per_page=1',
     '-f "sha=${INPUT_BASE_REF#origin/}" -f per_page=1',
     '[[ "$head_sha" =~ ^[0-9a-f]{40}$ && "$base_sha" =~ ^[0-9a-f]{40}$ ]]',
-    "pr_number=%s\\nhead_sha=%s\\nbase_sha=%s\\n",
+    '[[ "$TARGET_REPO" == "$GITHUB_REPOSITORY" && -n "$pr_number" ]]',
+    'expected_title="CI PR #${pr_number} head ${head_sha} base ${base_sha} gate true"',
+    "repos/$GITHUB_REPOSITORY/actions/workflows/pr.yaml/runs",
+    '.name == "checks" and .status == "completed" and .conclusion == "success"',
+    '[[ "$publish_verified" == "true" ]]',
+    "pr_number=%s\\nhead_sha=%s\\nbase_sha=%s\\npublish_verified=%s\\n",
   ]) {
     if (!String(manualTarget?.run ?? "").includes(fragment)) {
       errors.push(`Unified advisor manual dispatch must retain ${fragment}`);
@@ -349,7 +359,7 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
     coordinator.env?.EXPECTED_HEAD_SHA !== "${{ needs.require-green-checks.outputs.head_sha }}" ||
     coordinator.env?.EXPECTED_BASE_SHA !== "${{ needs.require-green-checks.outputs.base_sha }}" ||
     coordinator.env?.COORDINATOR_REQUIRED_CHECKS !==
-      "${{ github.event_name == 'workflow_run' && 'pass' || 'pending' }}" ||
+      "${{ (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && 'pass' || 'pending' }}" ||
     coordinator.env?.PR_NUMBER !== "${{ needs.require-green-checks.outputs.pr_number }}"
   ) {
     errors.push("Unified advisor coordinator shadow must consume exact-attempt trusted evidence");
@@ -368,9 +378,64 @@ export function validatePrReviewAdvisorWorkflow(workflowPath = DEFAULT_WORKFLOW_
     !needs(publisher).includes("advisor-blockers") ||
     !needs(publisher).includes("coordinator-shadow") ||
     publisher.if !==
-      "${{ always() && github.event_name == 'workflow_run' && needs.review-specialists.result == 'success' }}"
+      "${{ always() && (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && needs.review-specialists.result == 'success' }}"
   ) {
     errors.push("Unified advisor publisher must run after a red blocker gate");
+  }
+  return errors;
+}
+
+export function validatePrAdvisorDispatchWorkflow(
+  workflowPath = DEFAULT_PR_WORKFLOW_PATH,
+): string[] {
+  const errors: string[] = [];
+  const source = readFileSync(workflowPath, "utf8");
+  const workflow = YAML.parse(source) as AdvisorWorkflow;
+  const job = workflow.jobs?.["dispatch-pr-advisor"];
+  if (!job) {
+    errors.push("PR workflow must define dispatch-pr-advisor for v0 PRs");
+    return errors;
+  }
+  if (!sameMembers(needs(job), ["checks"])) {
+    errors.push("v0 advisor dispatch must depend only on the green checks gate");
+  }
+  if (!isDeepStrictEqual(permissionMap(job.permissions), { actions: "write" })) {
+    errors.push("v0 advisor dispatch must hold only actions: write");
+  }
+  if (
+    (job as Record<string, unknown>)["continue-on-error"] !== true ||
+    (job.steps?.[0] as Record<string, unknown> | undefined)?.["continue-on-error"] !== true
+  ) {
+    errors.push("v0 advisor dispatch must remain advisory with continue-on-error: true");
+  }
+  for (const fragment of [
+    "!cancelled()",
+    "needs.checks.result == 'success'",
+    "github.repository == 'NVIDIA/NemoClaw'",
+    "github.event_name == 'pull_request'",
+    "github.event.pull_request.base.ref == 'v0'",
+    "github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw'",
+  ]) {
+    if (!String(job.if ?? "").includes(fragment)) {
+      errors.push(`v0 advisor dispatch must restrict execution with ${fragment}`);
+    }
+  }
+  if (/secrets\./u.test(JSON.stringify(job))) {
+    errors.push("v0 advisor dispatch must not reference workflow secrets");
+  }
+  const steps = job.steps ?? [];
+  const step = steps[0];
+  if (
+    steps.length !== 1 ||
+    step?.uses !== undefined ||
+    step.env?.GH_TOKEN !== "${{ github.token }}" ||
+    step.env?.PR_NUMBER !== "${{ github.event.pull_request.number }}" ||
+    !String(step.run ?? "").includes("gh workflow run pr-review-advisor.yaml") ||
+    !String(step.run ?? "").includes("--ref v0") ||
+    !String(step.run ?? "").includes("-f target_base=v0") ||
+    !String(step.run ?? "").includes("-f publish_comment=true")
+  ) {
+    errors.push("v0 advisor dispatch must invoke trusted pr-review-advisor.yaml on ref v0");
   }
   return errors;
 }

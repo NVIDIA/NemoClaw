@@ -6,4 +6,4 @@
  * exporter keeps no table of them: it passes observed v0 values through and reports what v1
  * cannot hold.
  */
-export const V1ALPHA1_CHECKED_REVISION = "1636069b91f402242a35714fde1011042c3f1f70" as const;
+export const V1ALPHA1_CHECKED_REVISION = "88144d9e0c59045b2590d4987563453873ae442c" as const;

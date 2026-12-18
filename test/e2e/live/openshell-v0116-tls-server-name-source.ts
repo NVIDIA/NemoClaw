@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 
-import { OPENSHELL_V0112_QUALIFICATION } from "../fixtures/openshell-v0116-qualification.ts";
+import { OPENSHELL_V0113_QUALIFICATION } from "../fixtures/openshell-v0116-qualification.ts";
 
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const TLS_SERVER_NAME_REMOVE = "remove(openshell_core::sandbox_env::GATEWAY_TLS_SERVER_NAME);";
@@ -296,6 +296,9 @@ export const OPENSHELL_V0112_TLS_SERVER_NAME_SOURCES: readonly OpenShellTlsServe
     },
   ]);
 
+// Core 0.1.13 uses the separately pinned official 0.1.12 compute drivers.
+export const OPENSHELL_V0113_TLS_SERVER_NAME_SOURCES = OPENSHELL_V0112_TLS_SERVER_NAME_SOURCES;
+
 function gitBlobSha(source: string): string {
   const content = Buffer.from(source, "utf8");
   const header = Buffer.from(`blob ${String(content.byteLength)}\0`, "utf8");
@@ -353,26 +356,29 @@ type VerificationResult = {
 
 export async function verifyOpenShellTlsServerNameSourceBoundary(
   fetchSource: typeof fetch = fetch,
-  reviewedSources: readonly OpenShellTlsServerNameSource[] = OPENSHELL_V0112_TLS_SERVER_NAME_SOURCES,
+  reviewedSources: readonly OpenShellTlsServerNameSource[] = OPENSHELL_V0113_TLS_SERVER_NAME_SOURCES,
   qualification: Readonly<{
     sourceRevision: string;
+    driverSourceRevision?: string;
     version: string;
-  }> = OPENSHELL_V0112_QUALIFICATION,
+  }> = OPENSHELL_V0113_QUALIFICATION,
 ): Promise<{
   drivers: VerificationResult[];
   regressions: VerificationResult[];
   sourceRevision: string;
+  driverSourceRevision: string;
   version: string;
 }> {
+  const driverSourceRevision = qualification.driverSourceRevision ?? qualification.sourceRevision;
   const drivers: VerificationResult[] = [];
   const regressions: VerificationResult[] = [];
   for (const reviewedSource of reviewedSources) {
-    const repository = ["0.1.10", "0.1.12"].includes(qualification.version)
+    const repository = ["0.1.10", "0.1.12", "0.1.13"].includes(qualification.version)
       ? "ai-openshell/openshell"
       : "NVIDIA/OpenShell";
     const url =
       `https://raw.githubusercontent.com/${repository}/` +
-      `${qualification.sourceRevision}/${reviewedSource.path}`;
+      `${driverSourceRevision}/${reviewedSource.path}`;
     const response = await fetchSource(url, {
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
@@ -398,6 +404,7 @@ export async function verifyOpenShellTlsServerNameSourceBoundary(
     drivers,
     regressions,
     sourceRevision: qualification.sourceRevision,
+    driverSourceRevision,
     version: qualification.version,
   };
 }

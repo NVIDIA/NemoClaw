@@ -5,9 +5,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.13.json";
 import {
   prepareInstallerBin,
   runCommandWithInstalledVersion,
@@ -20,16 +20,27 @@ import {
   CANDIDATE_RUNTIME_ENABLED,
   OPENSHELL_FEATURE_MARKERS,
   OPENSHELL_MCP_FEATURE_MARKER,
-  PINNED_OPEN_SHELL_V0112_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0113_SHA256 as PINNED_OPEN_SHELL_SHA256,
   trustedFormulaBoundaryEvents,
   ZERO_SHA256,
 } from "../helpers/openshell-release-fixtures";
+
+import { createMacosHomebrewFixture } from "../helpers/openshell-homebrew-fixture";
 
 const SCRIPT = path.join(import.meta.dirname, "../..", "scripts", "install-openshell.sh");
 const REQUIRED_OPENSHELL_VERSION = credentialBoundaryManifest.openshellVersion;
 const LEGACY_OPENSHELL_VERSION = "0.0.44";
 
 describe("install-openshell.sh version check", { timeout: 15_000 }, () => {
+  it.each(["0.1.13", "0.1.12-dev", "0.1.11"])(
+    "repairs an unqualified compute driver %s beside official core 0.1.13",
+    (computeDriverVersion) => {
+      const result = runCommandWithInstalledVersion("0.1.13", {}, { computeDriverVersion });
+      expect(result.downloads).not.toBe("");
+      expect(result.stdout + result.stderr).toContain("reinstalling pinned OpenShell 0.1.13");
+    },
+  );
+
   it("starts a fresh OpenShell install without Node.js when no gateway state exists", () => {
     const result = runCommandWithInstalledVersion(
       "",
@@ -702,150 +713,37 @@ exit 0`,
     }
   });
 
-  it("revokes verified macOS Homebrew formula trust after install and reinstall outcomes (#7451)", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openshell-macos-formula-"));
-    try {
-      const fakeBin = path.join(tmp, "bin");
-      const homebrewPrefix = path.join(tmp, "homebrew");
-      const tapRepo = path.join(tmp, "tap");
-      const downloadLog = path.join(tmp, "downloads.log");
-      const brewLog = path.join(tmp, "brew.log");
-      const formulaTmpDir = path.join(tmp, "formula-tmp");
-      const untrustCount = path.join(tmp, "untrust-count");
-      prepareInstallerBin(fakeBin);
-      fs.mkdirSync(path.join(homebrewPrefix, "bin"), { recursive: true });
+  describe("verified macOS Homebrew formula trust (#7451)", () => {
+    let tmp: string;
+    let fixture: ReturnType<typeof createMacosHomebrewFixture>;
 
-      writeExecutable(
-        path.join(fakeBin, "uname"),
-        `#!/usr/bin/env bash
-if [ "\${1:-}" = "-m" ]; then echo "arm64"; else echo "Darwin"; fi`,
-      );
-      writeExecutable(
-        path.join(fakeBin, "openshell"),
-        `#!/usr/bin/env bash
-if [ "\${1:-}" = "--version" ]; then echo "openshell 0.0.36"; exit 0; fi
-exit 99`,
-      );
-      writeExecutable(path.join(fakeBin, "gh"), "#!/usr/bin/env bash\nexit 1\n");
-      writeExecutable(
-        path.join(fakeBin, "mktemp"),
-        `#!/usr/bin/env bash
-mkdir -p ${JSON.stringify(formulaTmpDir)}
-printf '%s\\n' ${JSON.stringify(formulaTmpDir)}`,
-      );
-      writeExecutable(
-        path.join(fakeBin, "curl"),
-        `#!/usr/bin/env bash
-echo "$@" >> ${JSON.stringify(downloadLog)}
-out=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-o" ]; then
-    shift; out="$1"
-  fi
-  shift || true
-done
-[ -n "$out" ] || exit 1
-cat > "$out" <<'EOF'
-class Openshell < Formula
-  def post_install
-    entitlements.write <<~XML
-      <plist/>
-    XML
-  end
-end
-EOF
-exit 0`,
-      );
-      writeExecutable(
-        path.join(fakeBin, "sha256sum"),
-        `#!/usr/bin/env bash
-printf '%s  %s\\n' '${PINNED_OPEN_SHELL_SHA256.formula}' "$1"`,
-      );
-      writeExecutable(
-        path.join(fakeBin, "brew"),
-        `#!/usr/bin/env bash
-printf '%s\\n' "$*" >> ${JSON.stringify(brewLog)}
-case "$*" in
-  "tap-info nvidia/openshell")
-    exit 1
-    ;;
-  "tap-new --no-git nvidia/openshell")
-    mkdir -p ${JSON.stringify(path.join(tapRepo, "Formula"))}
-    exit 0
-    ;;
-  "--repository nvidia/openshell")
-    printf '%s\\n' ${JSON.stringify(tapRepo)}
-    exit 0
-    ;;
-  "help trust")
-    exit "\${NEMOCLAW_TEST_BREW_TRUST_HELP_STATUS:-0}"
-    ;;
-  "help untrust")
-    exit "\${NEMOCLAW_TEST_BREW_UNTRUST_HELP_STATUS:-0}"
-    ;;
-  "trust --formula nvidia/openshell/openshell")
-    exit "\${NEMOCLAW_TEST_BREW_TRUST_STATUS:-0}"
-    ;;
-  "untrust --formula nvidia/openshell/openshell")
-    count=0
-    if [ -f ${JSON.stringify(untrustCount)} ]; then
-      count="$(cat ${JSON.stringify(untrustCount)})"
-    fi
-    count=$((count + 1))
-    printf '%s\\n' "$count" > ${JSON.stringify(untrustCount)}
-    if [ "$count" -gt 1 ]; then
-      exit "\${NEMOCLAW_TEST_BREW_UNTRUST_CLEANUP_STATUS:-\${NEMOCLAW_TEST_BREW_UNTRUST_STATUS:-0}}"
-    fi
-    exit "\${NEMOCLAW_TEST_BREW_UNTRUST_STATUS:-0}"
-    ;;
-  "list --formula openshell")
-    exit "\${NEMOCLAW_TEST_BREW_LIST_STATUS:-1}"
-    ;;
-  "install --formula nvidia/openshell/openshell"|"reinstall --formula nvidia/openshell/openshell")
-    if [ "\${NEMOCLAW_TEST_BREW_INSTALL_STATUS:-0}" -ne 0 ]; then
-      exit "$NEMOCLAW_TEST_BREW_INSTALL_STATUS"
-    fi
-    cat > ${JSON.stringify(path.join(homebrewPrefix, "bin", "openshell"))} <<'EOF'
-#!/usr/bin/env bash
-if [ "\${1:-}" = "--version" ]; then echo "openshell \${NEMOCLAW_TEST_INSTALLED_VERSION:-${REQUIRED_OPENSHELL_VERSION}}"; exit 0; fi
-# ${OPENSHELL_FEATURE_MARKERS}
-exit 0
-EOF
-    cat > ${JSON.stringify(path.join(homebrewPrefix, "bin", "openshell-gateway"))} <<'EOF'
-#!/usr/bin/env bash
-if [ "\${1:-}" = "--version" ]; then echo "openshell-gateway \${NEMOCLAW_TEST_INSTALLED_VERSION:-${REQUIRED_OPENSHELL_VERSION}}"; exit 0; fi
-exit 0
-EOF
-    chmod 755 ${JSON.stringify(path.join(homebrewPrefix, "bin", "openshell"))} ${JSON.stringify(path.join(homebrewPrefix, "bin", "openshell-gateway"))}
-    exit 0
-    ;;
-  "--prefix")
-    printf '%s\\n' ${JSON.stringify(homebrewPrefix)}
-    exit 0
-    ;;
-esac
-exit 1`,
-      );
+    beforeEach(() => {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openshell-macos-formula-"));
+      fixture = createMacosHomebrewFixture(tmp);
+    });
+    afterEach(() => {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
 
-      const runStable = (overrides: NodeJS.ProcessEnv = {}) =>
-        spawnSync("bash", [SCRIPT], {
-          env: {
-            ...process.env,
-            HOME: tmp,
-            XDG_CONFIG_HOME: path.join(tmp, "config"),
-            OPENSHELL_SYSTEM_GATEWAY_DIR: path.join(tmp, "system-openshell"),
-            XDG_BIN_HOME: path.join(tmp, "local-bin"),
-            NEMOCLAW_OPENSHELL_CHANNEL: "stable",
-            PATH: `${fakeBin}:/usr/bin:/bin`,
-            ...overrides,
-          },
-          encoding: "utf8",
-        });
+    it("installs the verified formula and pinned compute drivers", () => {
+      const { runStable, downloadLog, homebrewPrefix, brewLog, tapRepo } = fixture;
       const result = runStable();
 
       expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
       const downloads = fs.readFileSync(downloadLog, "utf-8");
       expect(downloads).toContain("openshell.rb");
+      for (const driver of ["docker", "podman", "vm"]) {
+        expect(downloads).toContain(
+          `v0.1.12/openshell-driver-${driver}-aarch64-apple-darwin.tar.gz`,
+        );
+        const installed = spawnSync(
+          path.join(homebrewPrefix, "bin", `openshell-driver-${driver}`),
+          ["--version"],
+          { encoding: "utf8" },
+        );
+        expect(installed.status).toBe(0);
+        expect(installed.stdout.trim()).toBe(`openshell-driver-${driver} 0.1.12`);
+      }
       expect(downloads).not.toContain("openshell-aarch64-apple-darwin.tar.gz");
       const brewEvents = fs.readFileSync(brewLog, "utf-8").trim().split("\n");
       expect(brewEvents).toEqual([
@@ -861,8 +759,12 @@ exit 1`,
       );
       const stagedFormula = fs.readFileSync(path.join(tapRepo, "Formula", "openshell.rb"), "utf-8");
       expect(stagedFormula).toContain("entitlements.write <<~XML");
+    });
 
-      for (const [listStatus, actionStatus, action, expectedStatus] of BREW_OUTCOMES) {
+    it.each(BREW_OUTCOMES)(
+      "revokes trust after list=%s action=%s %s",
+      (listStatus, actionStatus, action, expectedStatus) => {
+        const { runStable, brewLog, untrustCount, formulaTmpDir } = fixture;
         fs.writeFileSync(brewLog, "");
         fs.writeFileSync(untrustCount, "0");
         const attempt = runStable({
@@ -880,23 +782,12 @@ exit 1`,
         ]);
         expect(fs.readFileSync(untrustCount, "utf-8").trim()).toBe("4");
         expect(fs.existsSync(formulaTmpDir)).toBe(false);
-      }
+      },
+    );
 
-      fs.writeFileSync(brewLog, "");
-      const refusedTrust = spawnSync("bash", [SCRIPT], {
-        env: {
-          ...process.env,
-          HOME: tmp,
-          XDG_CONFIG_HOME: path.join(tmp, "config"),
-          OPENSHELL_SYSTEM_GATEWAY_DIR: path.join(tmp, "system-openshell"),
-          XDG_BIN_HOME: path.join(tmp, "local-bin"),
-          NEMOCLAW_OPENSHELL_CHANNEL: "stable",
-          NEMOCLAW_TEST_BREW_TRUST_STATUS: "1",
-          PATH: `${fakeBin}:/usr/bin:/bin`,
-        },
-        encoding: "utf8",
-      });
-
+    it("rejects refused formula trust before installation", () => {
+      const { runStable, brewLog } = fixture;
+      const refusedTrust = runStable({ NEMOCLAW_TEST_BREW_TRUST_STATUS: "1" });
       expect(refusedTrust.status, `${refusedTrust.stdout}\n${refusedTrust.stderr}`).toBeGreaterThan(
         0,
       );
@@ -908,22 +799,11 @@ exit 1`,
       expect(refusedTrustEvents).toContain("trust --formula nvidia/openshell/openshell");
       expect(refusedTrustEvents).not.toContain("install --formula nvidia/openshell/openshell");
       expect(refusedTrustEvents).not.toContain("reinstall --formula nvidia/openshell/openshell");
+    });
 
-      fs.writeFileSync(brewLog, "");
-      const unsupportedTrust = spawnSync("bash", [SCRIPT], {
-        env: {
-          ...process.env,
-          HOME: tmp,
-          XDG_CONFIG_HOME: path.join(tmp, "config"),
-          OPENSHELL_SYSTEM_GATEWAY_DIR: path.join(tmp, "system-openshell"),
-          XDG_BIN_HOME: path.join(tmp, "local-bin"),
-          NEMOCLAW_OPENSHELL_CHANNEL: "stable",
-          NEMOCLAW_TEST_BREW_TRUST_HELP_STATUS: "1",
-          PATH: `${fakeBin}:/usr/bin:/bin`,
-        },
-        encoding: "utf8",
-      });
-
+    it("rejects unsupported formula trust before installation", () => {
+      const { runStable, brewLog } = fixture;
+      const unsupportedTrust = runStable({ NEMOCLAW_TEST_BREW_TRUST_HELP_STATUS: "1" });
       expect(
         unsupportedTrust.status,
         `${unsupportedTrust.stdout}\n${unsupportedTrust.stderr}`,
@@ -935,9 +815,7 @@ exit 1`,
       expect(unsupportedTrustEvents).toContain("help trust");
       expect(unsupportedTrustEvents).not.toContain("trust --formula nvidia/openshell/openshell");
       expect(unsupportedTrustEvents).not.toContain("install --formula nvidia/openshell/openshell");
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    });
   });
 
   it("bounds stalled Linux arm64 release downloads and verifies every asset (#11281)", () => {
@@ -967,7 +845,7 @@ exit 1`,
           "(?=.*--speed-time[ \\t]+60(?:[ \\t]|$)).*$",
         "gm",
       );
-      expect(downloads.match(boundedInvocation)).toHaveLength(9);
+      expect(downloads.match(boundedInvocation)).toHaveLength(10);
       expect(downloads).toContain("openshell-aarch64-unknown-linux-musl.tar.gz");
       expect(downloads).toContain("openshell-gateway-aarch64-unknown-linux-gnu.tar.gz");
       expect(downloads).toContain("openshell-sandbox-aarch64-unknown-linux-musl.tar.gz");
@@ -1025,7 +903,7 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -n "$out" ]; then
   case "$(basename "$out")" in
-  openshell-checksums-sha256.txt)
+  openshell-checksums-sha256.txt | openshell-driver-checksums-sha256.txt)
     printf '%s\n' '${PINNED_OPEN_SHELL_SHA256.cliLinuxX64}  openshell-x86_64-unknown-linux-musl.tar.gz' > "$out"
     printf '%s\n' '${PINNED_OPEN_SHELL_SHA256.driverDockerLinuxX64}  openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz' >> "$out"
     printf '%s\n' '${PINNED_OPEN_SHELL_SHA256.driverPodmanLinuxX64}  openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz' >> "$out"
@@ -1168,7 +1046,7 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -n "$out" ]; then
   case "$(basename "$out")" in
-  openshell-checksums-sha256.txt)
+  openshell-checksums-sha256.txt | openshell-driver-checksums-sha256.txt)
     printf '%s\n' '${ZERO_SHA256}  openshell-x86_64-unknown-linux-musl.tar.gz' > "$out"
     ;;
   openshell-gateway-checksums-sha256.txt)
@@ -1264,8 +1142,8 @@ exit 0`,
     expect(result.stdout).toMatch(/below minimum.*upgrading/);
   });
 
-  it("reinstalls the pinned release when openshell 0.1.13 is above MAX_VERSION", () => {
-    const result = runCommandWithInstalledVersion("0.1.13");
+  it("reinstalls the pinned release when openshell 0.1.14 is above MAX_VERSION", () => {
+    const result = runCommandWithInstalledVersion("0.1.14");
     expect(result.status).not.toBe(0);
     expect(result.stdout).toContain(
       `above the maximum (${REQUIRED_OPENSHELL_VERSION}) supported by this NemoClaw release`,

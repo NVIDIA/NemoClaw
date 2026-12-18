@@ -10,7 +10,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { redact, run, runCapture, runCaptureEx, shellQuote } from "../../src/lib/runner";
-import { V0112_INSTALLER_CHECKSUM_MANIFESTS } from "../helpers/openshell-release-fixtures";
+import { V0113_INSTALLER_CHECKSUM_MANIFESTS } from "../helpers/openshell-release-fixtures";
 import { prepareInstallerBin } from "../support/openshell-installed-version";
 
 const require = createRequire(import.meta.url);
@@ -1113,13 +1113,16 @@ describe("regression guards", () => {
           if [ -n "$out" ]; then
             case "$(basename "$out")" in
             openshell-checksums-sha256.txt)
-              printf '%s' ${shellQuote(V0112_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-checksums-sha256.txt")!)} > "$out"
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-checksums-sha256.txt")!)} > "$out"
+              ;;
+            openshell-driver-checksums-sha256.txt)
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-driver-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-gateway-checksums-sha256.txt)
-              printf '%s' ${shellQuote(V0112_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-gateway-checksums-sha256.txt")!)} > "$out"
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-gateway-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-sandbox-checksums-sha256.txt)
-              printf '%s' ${shellQuote(V0112_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-sandbox-checksums-sha256.txt")!)} > "$out"
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-sandbox-checksums-sha256.txt")!)} > "$out"
               ;;
             *)
               : > "$out"
@@ -1162,7 +1165,9 @@ describe("regression guards", () => {
               shift || true
             done
             [ -n "$destination" ] || return 2
-            printf '%s\n' '#!/bin/sh' 'echo "0.1.12"' > "$destination/$expected"
+            local version="0.1.13"
+            case "$expected" in openshell-driver-*) version="0.1.12" ;; esac
+            printf '%s\n' '#!/bin/sh' "echo $version" > "$destination/$expected"
             chmod +x "$destination/$expected"
             ;;
           *) return 2 ;;
@@ -1226,13 +1231,16 @@ describe("regression guards", () => {
           if [ -n "$out" ]; then
             case "$(basename "$out")" in
             openshell-checksums-sha256.txt)
-              printf '%s' ${shellQuote(V0112_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-checksums-sha256.txt")!)} > "$out"
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-checksums-sha256.txt")!)} > "$out"
+              ;;
+            openshell-driver-checksums-sha256.txt)
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-driver-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-gateway-checksums-sha256.txt)
-              printf '%s' ${shellQuote(V0112_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-gateway-checksums-sha256.txt")!)} > "$out"
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-gateway-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-sandbox-checksums-sha256.txt)
-              printf '%s' ${shellQuote(V0112_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-sandbox-checksums-sha256.txt")!)} > "$out"
+              printf '%s' ${shellQuote(V0113_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-sandbox-checksums-sha256.txt")!)} > "$out"
               ;;
             *)
               : > "$out"
@@ -1275,7 +1283,9 @@ describe("regression guards", () => {
               shift || true
             done
             [ -n "$destination" ] || return 2
-            printf '%s\n' '#!/bin/sh' 'echo "0.1.12"' > "$destination/$expected"
+            local version="0.1.13"
+            case "$expected" in openshell-driver-*) version="0.1.12" ;; esac
+            printf '%s\n' '#!/bin/sh' "echo $version" > "$destination/$expected"
             chmod +x "$destination/$expected"
             ;;
           *) return 2 ;;
