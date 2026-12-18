@@ -16,6 +16,7 @@ import {
   type ChannelMapper,
   isProviderBoundEndpoint,
   type MessagingAgent,
+  NEEDS_BODY_REWRITE,
 } from "./export-messaging-mapping";
 import { mapSlack } from "./export-messaging-slack";
 import { mapTelegram } from "./export-messaging-telegram";
@@ -28,8 +29,7 @@ const UNSUPPORTED = "v1 does not support this channel.";
 /** Why the export leaves out each channel that it does not write. */
 const OMITTED_CHANNELS: Readonly<Record<string, string>> = {
   wechat: "this export does not map WeChat yet.",
-  teams:
-    "v1's kind: api integration cannot rewrite credentials in request bodies, which the source's Teams policy enables for the client-secret exchange.",
+  teams: `Teams sends its client secret in request bodies. ${NEEDS_BODY_REWRITE}`,
 };
 
 const CHANNEL_MAPPERS: Readonly<Record<V1Alpha1ExportMessagingChannel, ChannelMapper>> = {

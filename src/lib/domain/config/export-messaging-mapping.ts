@@ -34,6 +34,11 @@ export type ChannelMapper = (channel: Channel, agent: MessagingAgent) => Channel
 
 export const UNKNOWN_SETTING = "it has a setting with no confirmed v1 equivalent.";
 export const MISSING_CREDENTIAL = "its credential is not available in the source sandbox.";
+/** Completes the reason for a channel that sends a credential in request bodies. */
+export const NEEDS_BODY_REWRITE =
+  "A v1 kind: api integration does not replace a credential there. v1 does so through a policy " +
+  "endpoint beside the integration that sets request_body_credential_rewrite, which this export " +
+  "does not write yet.";
 
 /** OpenClaw's native agent ID in a v1 deployment, which every channel binding must name. */
 export const OPENCLAW_AGENT_ID = "default";

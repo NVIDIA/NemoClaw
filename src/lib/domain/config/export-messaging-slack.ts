@@ -11,6 +11,7 @@ import {
   isRecord,
   listedIds,
   MISSING_CREDENTIAL,
+  NEEDS_BODY_REWRITE,
   rendersOnly,
   UNKNOWN_SETTING,
 } from "./export-messaging-mapping";
@@ -42,14 +43,14 @@ const SLACK_APP_API = {
 const SLACK_POLICY_NOTE =
   "the slack and slack-app integrations grant the bot's API requests and its Socket Mode " +
   "connection instead. v1 allows every method on slack.com, api.slack.com, and hooks.slack.com, " +
-  "where the source allowed GET and POST. v1 replaces a token in the Authorization header and in " +
-  "WebSocket text messages, but not in a request body, where the source also replaced it.";
+  "where the source allowed GET and POST. The integrations replace a token in the Authorization " +
+  "header and in WebSocket text messages. The source also replaced it in request bodies, which " +
+  "the export does not carry over.";
 
 const SLACK_OPERATOR_NOTE =
   "Stop the channel in the source sandbox before apply, because Slack delivers each event to only one of the connections that share an app token.";
 
-const OPENCLAW_SENDS_TOKEN_IN_BODY =
-  "OpenClaw's Slack plugin sends the bot token in request bodies, where v1's kind: api integration does not replace it.";
+const OPENCLAW_SENDS_TOKEN_IN_BODY = `OpenClaw's Slack plugin sends the bot token in request bodies. ${NEEDS_BODY_REWRITE}`;
 
 /** Settings under `platforms.slack.extra` that v1's Hermes adapter does not accept. */
 const HERMES_SLACK_EXTRA_SOURCE_ONLY = ["rich_blocks"];
