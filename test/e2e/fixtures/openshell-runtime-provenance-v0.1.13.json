@@ -53,7 +53,7 @@
     "archiveChecksumsMatchedReleaseManifests": true,
     "archiveBytesAndExtractedMemberHashesVerified": true,
     "supervisorDigestMatchedRegistryManifest": true,
-    "ociSignaturesIndependentlyVerified": false,
+    "ociSignaturesIndependentlyVerified": true,
     "reproducibleBinaryRebuild": false,
     "runtimeQualification": false
   },

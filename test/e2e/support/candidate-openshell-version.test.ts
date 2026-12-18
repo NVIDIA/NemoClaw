@@ -316,6 +316,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
     ["0.1.10", evidence0110],
     ["0.1.11", evidence0111],
     ["0.1.12", evidence0112],
+    ["0.1.13", evidence0113],
   ] as const)(
     "binds OpenShell %s to the reviewed upstream release evidence",
     (version, release) => {
@@ -351,6 +352,12 @@ describe("reviewed candidate MCP runtime evidence", () => {
       ["0.1.11", "mcp-bridge", "mcp-bridge-deepagents"],
       [
         "0.1.11",
+        "openshell-credential-generation-window",
+        "openshell-credential-generation-window",
+      ],
+      ["0.1.13", "mcp-bridge", "mcp-bridge-deepagents"],
+      [
+        "0.1.13",
         "openshell-credential-generation-window",
         "openshell-credential-generation-window",
       ],
@@ -406,6 +413,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
       [binary, job, artifact, "0.1.9", role],
       [binary, job, artifact, "0.1.10", role],
       [binary, job, artifact, "0.1.11", role],
+      [binary, job, artifact, "0.1.13", role],
     ]),
   )(
     "rejects an altered %s binary in %s before writing %s provenance for OpenShell %s (%s)",
