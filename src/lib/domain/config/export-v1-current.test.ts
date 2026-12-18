@@ -43,8 +43,10 @@ const cases = [
   { name: "openclaw proxy", source: proxySnapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
   ...(["openclaw", "hermes"] as const).map((agent) => ({
-    name: `${agent} Telegram and Discord`,
-    source: () => messagingSnapshot(agent, [{ id: "telegram" }, { id: "discord" }]),
+    name: `${agent} Telegram, Discord, and Slack`,
+    // OpenClaw's Slack is left out; Hermes's adds two integrations on one host.
+    source: () =>
+      messagingSnapshot(agent, [{ id: "telegram" }, { id: "discord" }, { id: "slack" }]),
     example: V1_EXAMPLE[agent],
   })),
 ];

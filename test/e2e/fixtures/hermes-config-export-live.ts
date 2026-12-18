@@ -56,8 +56,9 @@ interface HermesConfigExportLiveInput {
   readonly redactionValues: readonly string[];
   readonly sandboxName: string;
   /**
-   * The channels the caller expects the export to publish. The expected integrations come from
-   * the exporter's own projection, so without this a channel left out by mistake still passes.
+   * The channels the caller expects the export to publish, by integration name: Slack is `slack`
+   * and `slack-app`. The expected integrations come from the exporter's own projection, so
+   * without this a channel left out by mistake still passes.
    */
   readonly publishedChannels?: readonly string[];
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;

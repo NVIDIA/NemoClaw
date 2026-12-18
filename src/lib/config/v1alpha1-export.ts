@@ -95,12 +95,15 @@ export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.openclaw";
 
 /** A messaging channel whose key OpenShell holds, named after the channel. */
-export type V1Alpha1ExportMessagingChannel = "telegram" | "discord";
+export type V1Alpha1ExportMessagingChannel = "telegram" | "discord" | "slack";
+
+/** A channel's integrations: one named after the channel, and one for Slack's app-level token. */
+export type V1Alpha1ExportMessagingIntegration = V1Alpha1ExportMessagingChannel | "slack-app";
 
 /** The integrations an export can write: a search provider's or a messaging channel's API. */
 export type V1Alpha1ExportIntegrationName =
   | `${WebSearchProvider}-search`
-  | V1Alpha1ExportMessagingChannel;
+  | V1Alpha1ExportMessagingIntegration;
 
 /** OpenClaw's reference to a channel credential: the variable name, never the value. */
 export type V1Alpha1ExportChannelSecretRef = Readonly<{
@@ -121,6 +124,7 @@ export type V1Alpha1ExportMessagingSettings = Readonly<{
   platforms?: Readonly<Record<string, Readonly<{ enabled: true }>>>;
   telegram?: Readonly<Record<string, unknown>>;
   discord?: Readonly<Record<string, unknown>>;
+  slack?: Readonly<Record<string, unknown>>;
 }>;
 
 /** An OpenClaw plugin the v1 image lacks, which the sandbox loads from a prepared volume. */

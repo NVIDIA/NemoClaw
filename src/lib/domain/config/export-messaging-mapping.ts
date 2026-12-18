@@ -17,6 +17,8 @@ export type MessagingAgent = "openclaw" | "hermes";
 export interface ChannelExport {
   readonly settings: V1Alpha1ExportMessagingSettings;
   readonly integration: Omit<V1Alpha1ExportIntegration, "credential">;
+  /** Slack's app-level token, which v1 holds as an integration of its own. */
+  readonly appIntegration?: Omit<V1Alpha1ExportIntegration, "credential">;
   /** What the integration grants in place of the channel's provider-bound policy endpoints. */
   readonly policyNote: string;
   /** A step the operator takes before apply that the YAML cannot carry. */

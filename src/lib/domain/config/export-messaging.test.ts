@@ -47,6 +47,22 @@ async function exportMessaging(
 }
 
 const TELEGRAM_AND_DISCORD = [{ id: "telegram" }, { id: "discord" }] as const;
+const SLACK_API = {
+  kind: "api",
+  endpoints: ["https://slack.com", "https://api.slack.com", "https://hooks.slack.com"],
+  credential: { env: "SLACK_BOT_TOKEN" },
+  sandboxEnv: "SLACK_BOT_TOKEN",
+};
+const SLACK_APP_API = {
+  kind: "api",
+  endpoints: [
+    "https://slack.com/api/apps.connections.open",
+    "wss://wss-primary.slack.com",
+    "wss://wss-backup.slack.com",
+  ],
+  credential: { env: "SLACK_APP_TOKEN" },
+  sandboxEnv: "SLACK_APP_TOKEN",
+};
 const TELEGRAM_API = {
   kind: "api",
   endpoints: ["https://api.telegram.org"],
@@ -70,22 +86,54 @@ const DISCORD_API = {
 const secretRef = (id: string) => ({ source: "env", provider: "default", id });
 
 describe("messaging export (#15389)", () => {
-  it("writes Hermes platform settings and one API integration for each channel", async () => {
-    const { text, document, sandbox } = await exportMessaging("hermes", TELEGRAM_AND_DISCORD);
+  it("writes Hermes platform settings and an API integration for each channel token", async () => {
+    const { text, document, sandbox, omissions } = await exportMessaging("hermes", [
+      ...TELEGRAM_AND_DISCORD,
+      { id: "slack" },
+    ]);
     const networks = sandbox.network.policy.explicit.network_policies;
 
     expect(sandbox.harness.settings).toEqual({
-      platforms: { telegram: { enabled: true }, discord: { enabled: true } },
+      platforms: {
+        telegram: { enabled: true },
+        discord: { enabled: true },
+        slack: { enabled: true },
+      },
       telegram: { require_mention: true, allow_from: ["123456789", "987654321"] },
       discord: { require_mention: true, auto_thread: true, allow_from: ["1005536447329222676"] },
+      // Hermes applies Slack's `allow_from` to direct messages only, so channels get their own list.
+      slack: {
+        allow_from: ["U0123456789"],
+        group_allow_from: ["U0123456789"],
+        allowed_channels: ["C0123456789"],
+      },
     });
-    expect(document.spec.integrations).toEqual({ telegram: TELEGRAM_API, discord: DISCORD_API });
-    expect(sandbox.agent.integrationRefs).toEqual(["telegram", "discord"]);
+    expect(document.spec.integrations).toEqual({
+      telegram: TELEGRAM_API,
+      discord: DISCORD_API,
+      slack: SLACK_API,
+      "slack-app": SLACK_APP_API,
+    });
+    expect(sandbox.agent.integrationRefs).toEqual(["telegram", "discord", "slack", "slack-app"]);
     expect(sandbox.driverConfig).toBeUndefined();
     // Only the endpoints that bind no source provider stay: Discord's CDN.
     expect(Object.keys(networks)).toEqual(["api", "discord"]);
     expect(networks.discord!.endpoints.map(({ host }) => host)).toEqual(["cdn.discordapp.com"]);
     expect(text).not.toMatch(new RegExp(`credential_binding|${CREDENTIAL_HASH}`));
+    // Slack's report names both tokens, the setting v1 does not take, and the entry it replaces.
+    expect(omissions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "messaging.channels.slack",
+          message: expect.stringContaining("SLACK_APP_TOKEN and SLACK_BOT_TOKEN"),
+        }),
+        expect.objectContaining({
+          field: "messaging.channels.slack.sourceSettings",
+          value: { "platforms.slack.extra.rich_blocks": true },
+        }),
+        expect.objectContaining({ field: "network_policies.slack", kind: "omitted" }),
+      ]),
+    );
   });
 
   it("writes OpenClaw channels bound to the default agent and loads plugins from prepared volumes", async () => {

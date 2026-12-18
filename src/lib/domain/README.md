@@ -34,7 +34,8 @@ Deep Agents keeps its explicitly disabled export baseline. Missing or mismatched
 must prevent publication. Export does not read provider credential values.
 
 Messaging export verifies the persisted plan against the built plan and the attached providers.
-It writes Telegram and Discord for OpenClaw and Hermes, and reports every other channel with the reason it is left out.
+It writes Telegram and Discord for OpenClaw and Hermes, and Slack for Hermes only.
+It reports every other channel with the reason it is left out.
 
 V1alpha1 configuration export omits corporate CA material and its digest. An otherwise supported
 managed sandbox with an imported CA remains exportable after its retained bundle and startup-profile

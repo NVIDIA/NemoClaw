@@ -99,11 +99,11 @@ const ExportAgentSchema = Type.Object(
     integrationRefs: Type.Optional(
       Type.Array(
         Type.Union(
-          (["brave-search", "tavily-search", "telegram", "discord"] as const).map((name) =>
-            Type.Literal(name),
-          ),
+          (
+            ["brave-search", "tavily-search", "telegram", "discord", "slack", "slack-app"] as const
+          ).map((name) => Type.Literal(name)),
         ),
-        { minItems: 1, maxItems: 3, uniqueItems: true },
+        { minItems: 1, maxItems: 5, uniqueItems: true },
       ),
     ),
   },
@@ -151,6 +151,7 @@ const MessagingSettingsSchema = Type.Union([
       platforms: UnknownRecordSchema,
       telegram: Type.Optional(UnknownRecordSchema),
       discord: Type.Optional(UnknownRecordSchema),
+      slack: Type.Optional(UnknownRecordSchema),
     },
     { additionalProperties: false },
   ),
@@ -225,9 +226,21 @@ const MessagingApiSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+// Slack's bot token and app-level token are bearer tokens, v1's default style, so they name none.
+const SlackApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 3 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+  },
+  { additionalProperties: false },
+);
 const MessagingIntegrationFields = {
   telegram: Type.Optional(MessagingApiSchema),
   discord: Type.Optional(MessagingApiSchema),
+  slack: Type.Optional(SlackApiSchema),
+  "slack-app": Type.Optional(SlackApiSchema),
 };
 const ExportIntegrationsSchema = Type.Union([
   Type.Object(MessagingIntegrationFields, { additionalProperties: false, minProperties: 1 }),

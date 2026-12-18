@@ -227,19 +227,19 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
   });
 
-  it.each(["openclaw", "hermes"] as const)(
-    "reads the document the exporter writes for %s with Telegram, Discord, and search (#15389)",
-    async (agent) => {
+  it.each([
+    // The export leaves OpenClaw's Slack out and writes Hermes's as two integrations.
+    ["openclaw", ["discord", "tavily-search", "telegram"]],
+    ["hermes", ["discord", "slack", "slack-app", "tavily-search", "telegram"]],
+  ] as const)(
+    "reads the document the exporter writes for %s with Telegram, Discord, Slack, and search (#15389)",
+    async (agent, integrations) => {
       const channels = [{ id: "telegram" }, { id: "discord" }, { id: "slack" }] as const;
       const source = messagingSnapshot(agent, channels, { tavily: true });
       const { writeStdout } = await exportSnapshots([source]);
       const document = parseConfigExport(writeStdout.mock.calls[0]![0]);
 
-      expect(Object.keys(document.spec.integrations ?? {})).toEqual([
-        "discord",
-        "tavily-search",
-        "telegram",
-      ]);
+      expect(Object.keys(document.spec.integrations ?? {})).toEqual(integrations);
     },
   );
 

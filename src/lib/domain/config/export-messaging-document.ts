@@ -4,6 +4,7 @@
 import type {
   V1Alpha1ExportIntegration,
   V1Alpha1ExportMessagingChannel,
+  V1Alpha1ExportMessagingIntegration,
   V1Alpha1ExportMessagingSettings,
 } from "../../config/v1alpha1-export";
 import type { ObservedExportRegistry, VerifiedExportSource } from "./export-evidence";
@@ -16,25 +17,25 @@ import {
   isProviderBoundEndpoint,
   type MessagingAgent,
 } from "./export-messaging-mapping";
+import { mapSlack } from "./export-messaging-slack";
 import { mapTelegram } from "./export-messaging-telegram";
 import type { ExportOmission, ExportOmissionValue } from "./export-omissions";
 
 const NOT_RUNNING =
   "it is not running in the source sandbox. Start it there and export again, or configure it on v1.";
 const UNSUPPORTED = "v1 does not support this channel.";
-const BODY_REWRITE =
-  "v1's kind: api integration cannot rewrite credentials in request bodies, which the source's";
 
 /** Why the export leaves out each channel that it does not write. */
 const OMITTED_CHANNELS: Readonly<Record<string, string>> = {
   wechat: "this export does not map WeChat yet.",
-  slack: `${BODY_REWRITE} Slack policy enables for Slack's API.`,
-  teams: `${BODY_REWRITE} Teams policy enables for the client-secret exchange.`,
+  teams:
+    "v1's kind: api integration cannot rewrite credentials in request bodies, which the source's Teams policy enables for the client-secret exchange.",
 };
 
 const CHANNEL_MAPPERS: Readonly<Record<V1Alpha1ExportMessagingChannel, ChannelMapper>> = {
   telegram: mapTelegram,
   discord: mapDiscord,
+  slack: mapSlack,
 };
 
 function isMappedChannel(id: string): id is V1Alpha1ExportMessagingChannel {
@@ -83,13 +84,14 @@ function exportedChannelNotes(
   policies: ChannelPolicies,
 ): ExportOmission[] {
   const field = messagingChannelField(channel.id);
-  const credentials = channel.credentialEnvs.join(", ");
+  const names = channel.credentialEnvs;
+  const held = names.length > 1 ? "their names" : "the name";
   const sourceOnly = exported.sourceOnly ?? {};
   return [
     {
       field,
       kind: "review",
-      message: `${field}: set ${credentials} on the host that runs apply; the YAML holds only the name. ${exported.operatorNote} v1 waits for the channel to connect, so apply fails when the credential is rejected or the service is unreachable. Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies.`,
+      message: `${field}: set ${names.join(" and ")} on the host that runs apply; the YAML holds only ${held}. ${exported.operatorNote} v1 waits for the channel to connect, so apply fails when a credential is rejected or the service is unreachable. Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies.`,
     },
     ...(Object.keys(sourceOnly).length > 0
       ? [
@@ -130,7 +132,7 @@ export interface MessagingExport {
   /** Native harness settings for the exported channels. */
   readonly settings?: V1Alpha1ExportMessagingSettings;
   readonly integrations: Readonly<
-    Partial<Record<V1Alpha1ExportMessagingChannel, V1Alpha1ExportIntegration>>
+    Partial<Record<V1Alpha1ExportMessagingIntegration, V1Alpha1ExportIntegration>>
   >;
   /** OpenClaw channel plugins that v1's image lacks. The operator prepares them in a volume. */
   readonly plugins: readonly NonNullable<ChannelExport["plugin"]>[];
@@ -185,6 +187,11 @@ function mergeSettings(
   };
 }
 
+/** The operator sets the key in the variable that the harness reads its placeholder from. */
+function withCredential(integration: ChannelExport["integration"]): V1Alpha1ExportIntegration {
+  return { ...integration, credential: { env: integration.sandboxEnv } };
+}
+
 function withChannel(
   result: MessagingExport,
   channel: Channel,
@@ -198,7 +205,8 @@ function withChannel(
       : exported.settings,
     integrations: {
       ...result.integrations,
-      [channel.id]: { ...exported.integration, credential: { env: channel.credentialEnvs[0]! } },
+      [channel.id]: withCredential(exported.integration),
+      ...(exported.appIntegration ? { "slack-app": withCredential(exported.appIntegration) } : {}),
     },
     plugins: exported.plugin ? [...result.plugins, exported.plugin] : result.plugins,
     notes: [...result.notes, ...exportedChannelNotes(channel, exported, policies)],
