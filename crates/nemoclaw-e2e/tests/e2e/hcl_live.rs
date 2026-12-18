@@ -248,7 +248,7 @@ async fn case() {
         None
     };
     let context = json!({
-        "config": fs::canonicalize(config).unwrap(),
+        "config": fs::canonicalize(&config).unwrap(),
         "state_dir": run.join("deployment"),
         "cli": bundle.root().join("bin").join(nemoclaw_sdk::bundle::executable("nemoclaw")),
         "probe_executable": std::env::current_exe().unwrap(),
@@ -345,6 +345,21 @@ async fn case() {
         )
         .unwrap();
     }
+    // The job's cleanup removes a failed case's service containers, so keep
+    // the end of their logs in the run's private state first.
+    if persistent
+        && !succeeded
+        && let Ok(file) = fs::File::open(&config)
+        && let Ok(parsed) = Document::parse(file)
+    {
+        nemoclaw_build::ci::service_logs::retain(
+            local_docker,
+            &document,
+            &parsed.workspace(),
+            &run.join("deployment"),
+        )
+        .await;
+    }
     assert!(tested.unwrap().success(), "tofu test failed");
     // tofu test exits successfully even when it cannot destroy the state its
     // run blocks created; it then writes that state here
@@ -365,6 +380,100 @@ fn expected_express_profile(case: &str) -> Option<&'static str> {
         "dgx-spark-express" => Some("dgx-spark"),
         "dgx-station-express" => Some("dgx-station"),
         _ => None,
+    }
+}
+
+/// The 64-hex SHA-256 digest of a digest-pinned image reference.
+#[cfg(unix)]
+fn image_digest(reference: &str) -> Option<&str> {
+    let (_, hex) = reference.rsplit_once("@sha256:")?;
+    (hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// The `sha256:<12 hex>` abbreviation `nemoclaw onboard` leads agent image
+/// choices with, and that also appears in full runtime image references.
+#[cfg(unix)]
+fn short_digest(reference: &str) -> Option<String> {
+    Some(format!("sha256:{}", image_digest(reference)?.get(..12)?))
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpressAction {
+    Down,
+    Enter,
+    Save,
+    NotFound,
+}
+
+/// Decides the next key to send to `nemoclaw onboard --express` from the
+/// rendered 40-by-120 terminal screen.
+#[cfg(unix)]
+struct ExpressDriver {
+    expected_agent: Option<String>,
+    expected_runtime: Option<String>,
+    answered_agent: bool,
+    answered_runtime: bool,
+    agent_steps: usize,
+    runtime_steps: usize,
+}
+
+#[cfg(unix)]
+impl ExpressDriver {
+    fn new(expected_agent: Option<String>, expected_runtime: Option<String>) -> Self {
+        Self {
+            expected_agent,
+            expected_runtime,
+            answered_agent: false,
+            answered_runtime: false,
+            agent_steps: 0,
+            runtime_steps: 0,
+        }
+    }
+
+    fn next_action(&mut self, screen: &str) -> Option<ExpressAction> {
+        // Match the fixed footer ("Enter  save") rather than the scrollable
+        // body so long review reasons cannot clip it off a 40-row terminal.
+        if screen.contains("Ready to set up") && screen.contains("Enter  save") {
+            return Some(ExpressAction::Save);
+        }
+        let active = screen.lines().find(|line| {
+            line.contains('●') && !line.contains("Sandbox image") && !line.contains("Service image")
+        })?;
+        let choose = |expected: Option<&str>, steps: &mut usize, answered: &mut bool| {
+            let Some(digest) = expected.and_then(short_digest) else {
+                *answered = true;
+                return ExpressAction::Enter;
+            };
+            let selected_matches = active.contains(&digest)
+                || screen
+                    .lines()
+                    .any(|line| line.contains("Selected image:") && line.contains(&digest));
+            if selected_matches {
+                *answered = true;
+                ExpressAction::Enter
+            } else if active.contains("Type another image") || *steps >= 128 {
+                ExpressAction::NotFound
+            } else {
+                *steps += 1;
+                ExpressAction::Down
+            }
+        };
+        if !self.answered_runtime && screen.contains("Service image") {
+            Some(choose(
+                self.expected_runtime.as_deref(),
+                &mut self.runtime_steps,
+                &mut self.answered_runtime,
+            ))
+        } else if !self.answered_agent && screen.contains("Sandbox image") {
+            Some(choose(
+                self.expected_agent.as_deref(),
+                &mut self.agent_steps,
+                &mut self.answered_agent,
+            ))
+        } else {
+            None
+        }
     }
 }
 
@@ -390,13 +499,6 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
     };
     let expected_agent = expected_image("/spec/sandboxes/assistant/image/ref");
     let expected_runtime = expected_image("/spec/services/super/image");
-    let short_digest = |reference: &str| -> Option<String> {
-        let (_, hex) = reference.rsplit_once("@sha256:")?;
-        // Match the 12-char hex prefix without "sha256:" because Ratatui's
-        // incremental diff skips the unchanged "sha256:" prefix when moving
-        // between two images.
-        Some(hex.get(..12)?.to_owned())
-    };
 
     let output_path = work.join("express.yaml");
     let _ = fs::remove_file(&output_path);
@@ -423,7 +525,14 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
     drop(command);
     drop(pty.slave);
 
-    let screen = Arc::new(Mutex::new((Vec::new(), Instant::now())));
+    // Emulate the 40-by-120 screen so ratatui's cursor-positioned differential
+    // updates assemble into complete rows instead of partial cell diffs.
+    let screen = Arc::new(Mutex::new((
+        vt100::Parser::new(size.ws_row, size.ws_col, 0),
+        String::new(),
+        Instant::now(),
+        0u64,
+    )));
     let reader = {
         let screen = Arc::clone(&screen);
         let mut master = fs::File::from(pty.master.try_clone().unwrap());
@@ -431,17 +540,25 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let mut buffer = [0; 8192];
             while let Ok(read @ 1..) = master.read(&mut buffer) {
                 let mut guard = screen.lock().unwrap();
-                guard.0.extend_from_slice(&buffer[..read]);
-                guard.1 = Instant::now();
+                guard.0.process(&buffer[..read]);
+                let contents = guard.0.screen().contents();
+                if !contents.trim().is_empty() {
+                    guard.1 = contents;
+                }
+                guard.2 = Instant::now();
+                guard.3 += 1;
             }
         })
     };
     let mut master = fs::File::from(pty.master);
     let deadline = Instant::now() + Duration::from_secs(120);
-    let (mut answered_1, mut answered_2, mut last_review_enter) = (false, false, None::<Instant>);
-    let (mut steps_1, mut steps_2) = (0usize, 0usize);
-    let mut last_step_at = None::<Instant>;
-    let mut cursor_pos = 0usize;
+    let mut driver = ExpressDriver::new(expected_agent.clone(), expected_runtime.clone());
+    let (mut last_step_at, mut last_step_seq, mut last_review_enter) =
+        (None::<Instant>, None::<u64>, None::<Instant>);
+    let mut trace = vec![format!(
+        "expected_agent={expected_agent:?} expected_runtime={expected_runtime:?}"
+    )];
+    let mut not_found = false;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);
@@ -451,59 +568,67 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let _ = child.wait();
             break None;
         }
-        let (shown, quiet) = {
+        let (shown, quiet, seq) = {
             let guard = screen.lock().unwrap();
-            (visible(&guard.0), guard.1.elapsed())
+            (guard.0.screen().contents(), guard.2.elapsed(), guard.3)
         };
-        let fresh = &shown[cursor_pos.min(shown.len())..];
-        let frame_complete = quiet >= Duration::from_millis(250) || fresh.contains("↑/↓");
-        let wants_down = |segment: &str, expected: Option<&str>, steps: usize| -> bool {
-            steps < 64
-                && expected
-                    .and_then(short_digest)
-                    .is_some_and(|digest| !segment.contains(&digest))
+        // Wait for each frame to settle so discovery finishes before a key
+        // is sent.
+        if quiet < Duration::from_millis(300) {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        // Never send another navigation key until the TUI emits at least one
+        // frame after the previous key (or 5s elapse), so a slow redraw cannot
+        // queue duplicate Down keys and skip past the candidate image.
+        let ready_for_step = match (last_step_seq, last_step_at) {
+            (Some(prev_seq), Some(at)) => seq > prev_seq || at.elapsed() > Duration::from_secs(5),
+            _ => true,
         };
-        // Match the review heading and footer ("save") rather than diff-prone
-        // multi-word strings that Ratatui's incremental renderer can abbreviate.
-        if (fresh.contains("Ready to set up") || shown.contains("Ready to set up"))
-            && shown.contains("save")
-            && last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3))
-        {
-            last_review_enter = Some(Instant::now());
-            cursor_pos = shown.len();
-            let _ = master.write_all(b"\r");
-        } else if !answered_1
-            && fresh.contains('●')
-            && frame_complete
-            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(400))
-        {
-            if wants_down(fresh, expected_agent.as_deref(), steps_1) {
-                steps_1 += 1;
-                last_step_at = Some(Instant::now());
-                cursor_pos = shown.len();
-                let _ = master.write_all(b"\x1b[B");
-            } else {
-                answered_1 = true;
-                last_step_at = Some(Instant::now());
-                cursor_pos = shown.len();
+        let ready_for_save =
+            last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3));
+        if shown.contains("Ready to set up") && shown.contains("Enter  save") {
+            if ready_for_save {
+                trace.push("action=Save".to_owned());
+                last_review_enter = Some(Instant::now());
                 let _ = master.write_all(b"\r");
+            } else {
+                std::thread::sleep(Duration::from_millis(100));
             }
-        } else if answered_1
-            && !answered_2
-            && fresh.contains('●')
-            && frame_complete
-            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(400))
-        {
-            if wants_down(fresh, expected_runtime.as_deref(), steps_2) {
-                steps_2 += 1;
-                last_step_at = Some(Instant::now());
-                cursor_pos = shown.len();
-                let _ = master.write_all(b"\x1b[B");
-            } else {
-                answered_2 = true;
-                last_step_at = Some(Instant::now());
-                cursor_pos = shown.len();
-                let _ = master.write_all(b"\r");
+        } else if ready_for_step {
+            let active_preview = shown
+                .lines()
+                .find(|line| line.contains('●'))
+                .map(str::trim)
+                .unwrap_or("<none>");
+            match driver.next_action(&shown) {
+                Some(ExpressAction::Down) => {
+                    trace.push(format!("action=Down active={active_preview}"));
+                    last_step_at = Some(Instant::now());
+                    last_step_seq = Some(seq);
+                    let _ = master.write_all(b"\x1b[B");
+                }
+                Some(ExpressAction::Enter) => {
+                    trace.push(format!("action=Enter active={active_preview}"));
+                    last_step_at = Some(Instant::now());
+                    last_step_seq = Some(seq);
+                    let _ = master.write_all(b"\r");
+                }
+                Some(ExpressAction::Save) => {
+                    if ready_for_save {
+                        trace.push("action=Save".to_owned());
+                        last_review_enter = Some(Instant::now());
+                        let _ = master.write_all(b"\r");
+                    }
+                }
+                Some(ExpressAction::NotFound) => {
+                    trace.push(format!("action=NotFound active={active_preview}"));
+                    not_found = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                None => std::thread::sleep(Duration::from_millis(100)),
             }
         } else {
             std::thread::sleep(Duration::from_millis(100));
@@ -511,11 +636,24 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
     };
     drop(master);
     let _ = reader.join();
-    let transcript = visible(&screen.lock().unwrap().0);
-    fs::write(work.join("onboard-express.txt"), &transcript).unwrap();
+    let transcript = {
+        let guard = screen.lock().unwrap();
+        let current = guard.0.screen().contents();
+        if current.trim().is_empty() {
+            guard.1.clone()
+        } else {
+            current
+        }
+    };
+    let report = format!("{}\n---\n{transcript}", trace.join("\n"));
+    fs::write(work.join("onboard-express.txt"), &report).unwrap();
+    assert!(
+        !not_found,
+        "candidate image digest was not offered by nemoclaw onboard --express:\n{report}"
+    );
     assert!(
         status.is_some_and(|status| status.success()),
-        "nemoclaw onboard --express failed ({status:?}):\n{transcript}"
+        "nemoclaw onboard --express failed ({status:?}):\n{report}"
     );
     let yaml = fs::read_to_string(&output_path).expect("nemoclaw onboard --express wrote no file");
     Document::parse(yaml.as_bytes()).expect("Express wrote an invalid document");
@@ -552,8 +690,10 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         );
         if let Some(expected) = expected {
             assert_eq!(
-                image, expected,
-                "Express did not select this run's candidate image for {pointer}"
+                image_digest(image),
+                image_digest(&expected),
+                "Express did not select this run's candidate image digest for {pointer}: \
+                 got {image}, expected {expected}"
             );
         }
     }
@@ -1769,4 +1909,107 @@ fn page_globals_read_the_string_a_script_assigns() {
     );
     assert_eq!(page_global(page, "__HERMES_AUTH_REQUIRED__"), None);
     assert_eq!(page_global(page, "__HERMES_BASE_PATH__"), None);
+}
+
+/// Ratatui renders differential cursor-positioned cell updates without
+/// newlines: unchanged characters from earlier frames are not resent, and
+/// moving selection only flips `●`/`○` in place. Emulating the 40-by-120
+/// screen lets `ExpressDriver` step to the candidate image and save on review.
+#[cfg(unix)]
+#[test]
+fn express_driver_reads_differential_ratatui_frames_through_vt100() {
+    let stale = "f925239ed27767ba68613d4ff1966f11df79748b121ec9f0e67c8a6ed42fdd5f";
+    let candidate_agent = "e3f565edb694425583ab822fb798ef224ecd7dad2817c44c0f17d79f02a412aa";
+    let candidate_runtime = "bbce8af2639beccc3efb9bba74a38fc681615ef045235a88ae53e44fcae854e9";
+    let mut driver = ExpressDriver::new(
+        Some(format!("nc-fabric@sha256:{candidate_agent}")),
+        Some(format!("nc-prototype-vllm@sha256:{candidate_runtime}")),
+    );
+    let mut parser = vt100::Parser::new(40, 120, 0);
+
+    // Frame 1: Sandbox image with stale image first and candidate second,
+    // positioned via CSI H with no newlines (as ratatui emits).
+    parser.process(
+        format!(
+            "\x1b[?1049h\x1b[4;5HSandbox image  ⟦ 1 ⟧\
+             \x1b[8;5H  ●  sha256:{} · ghcr.io/nvidia/nemoclaw/v1-ci:openclaw-old\
+             \x1b[9;5H  ○  sha256:{} · nc-fabric:openclaw, nc-live-images:openclaw\
+             \x1b[39;5H↑/↓  choose     Enter  continue     ←  back     Esc  exit",
+            &stale[..12],
+            &candidate_agent[..12],
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Down)
+    );
+
+    // Frame 2: Down only flips the bullets in place without resending digests.
+    parser.process(b"\x1b[8;7H\xe2\x97\x8b\x1b[9;7H\xe2\x97\x8f");
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Enter)
+    );
+
+    // Frame 3: Service image before runtime discovery settles (no choices yet),
+    // updating only changed characters (e.g. '1' -> '2' inside ⟦ 2 ⟧).
+    parser.process(
+        "\x1b[4;5HService\x1b[4;22H2\x1b[8;1H\x1b[2K\x1b[9;1H\x1b[2K\
+         \x1b[39;5HType to answer     Enter  continue     ←  back     Esc  exit"
+            .as_bytes(),
+    );
+    assert_eq!(driver.next_action(&parser.screen().contents()), None);
+
+    // Frame 4: Service image once multiple runtime images arrive, with a stale
+    // runtime first and the candidate runtime second.
+    parser.process(
+        format!(
+            "\x1b[8;5H  ●  nc-prototype-vllm@sha256:{stale}\
+             \x1b[9;5H  ○  nc-prototype-vllm@sha256:{candidate_runtime}"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Down)
+    );
+    parser.process("\x1b[8;7H○\x1b[9;7H●".as_bytes());
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Enter)
+    );
+
+    // Frame 5: Review screen reusing unchanged 'e' in "Review" and 'e'/'a' in
+    // "Enter  save" (the exact diff pattern that broke stream stripping).
+    parser.process(
+        "\x1b[4;5HR\x1b[4;7Hady to set up openclaw\x1b[K\
+         \x1b[39;5HEnt\x1b[39;9Hr  s\x1b[39;14Hve     ↑/↓  scroll\x1b[K"
+            .as_bytes(),
+    );
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Save)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn express_driver_reports_not_found_instead_of_entering_custom_image_input() {
+    let candidate = "e3f565edb694425583ab822fb798ef224ecd7dad2817c44c0f17d79f02a412aa";
+    let mut driver = ExpressDriver::new(Some(format!("nc-fabric@sha256:{candidate}")), None);
+    let screen = "Sandbox image  ⟦ 1 ⟧\n  ○  sha256:f925239ed277\n  ●  Type another image\n";
+    assert_eq!(driver.next_action(screen), Some(ExpressAction::NotFound));
+}
+
+#[cfg(unix)]
+#[test]
+fn image_digest_compares_candidate_digests_across_repository_aliases() {
+    let digest = "e3f565edb694425583ab822fb798ef224ecd7dad2817c44c0f17d79f02a412aa";
+    assert_eq!(
+        image_digest(&format!("nc-live-images@sha256:{digest}")),
+        image_digest(&format!("nc-fabric@sha256:{digest}"))
+    );
+    assert_eq!(image_digest("nc-fabric:openclaw"), None);
+    assert_eq!(image_digest("nc-fabric@sha256:short"), None);
 }

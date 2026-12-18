@@ -10,13 +10,17 @@ pub(crate) async fn prepare(
     model: &GgufModel,
     cancel: &CancellationToken,
 ) -> Result<PathBuf, Error> {
-    prepare_from(root, model, "https://huggingface.co", cancel).await
+    prepare_from(root, model, "https://huggingface.co", cancel, |message| {
+        crate::execution::report("downloading", message, 0)
+    })
+    .await
 }
 async fn prepare_from(
     root: &Path,
     model: &GgufModel,
     origin: &str,
     cancel: &CancellationToken,
+    warn: impl FnOnce(&str) -> Result<(), Error>,
 ) -> Result<PathBuf, Error> {
     use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
@@ -53,7 +57,12 @@ async fn prepare_from(
             crate::snapshot::record(&directory, &cached)?;
             return Ok(path);
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(record) = crate::snapshot::ModelManifest::read(&directory)? {
+                record.validate_for(&cached)?;
+                warn("Warning: cached GGUF is missing; downloading the pinned weights again")?;
+            }
+        }
         Err(_) => return Err(Error::State("GGUF cache is unobservable")),
     }
     let work = async {
@@ -127,6 +136,9 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    fn no_warning(message: &str) -> Result<(), Error> {
+        panic!("unexpected warning: {message}")
+    }
     fn model(bytes: &[u8]) -> GgufModel {
         GgufModel {
             repository: "owner/model".into(),
@@ -155,12 +167,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let m = model(b"GGUF model");
         let cancel = CancellationToken::new();
-        let path = prepare_from(root.path(), &m, &server.endpoint, &cancel)
+        let path = prepare_from(root.path(), &m, &server.endpoint, &cancel, no_warning)
             .await
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"GGUF model");
         assert_eq!(
-            prepare_from(root.path(), &m, &server.endpoint, &cancel)
+            prepare_from(root.path(), &m, &server.endpoint, &cancel, no_warning)
                 .await
                 .unwrap(),
             path
@@ -168,7 +180,7 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         std::fs::write(&path, b"evil model").unwrap();
         assert!(
-            prepare_from(root.path(), &m, &server.endpoint, &cancel)
+            prepare_from(root.path(), &m, &server.endpoint, &cancel, no_warning)
                 .await
                 .is_err()
         );
@@ -179,6 +191,107 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn missing_verified_weights_warn_before_refetch_and_require_pinned_bytes() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let warnings = Arc::new(AtomicUsize::new(0));
+        let seen = warnings.clone();
+        let server = crate::http_fixture::Fixture::start_tcp(move |_| {
+            let request = count.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(seen.load(Ordering::SeqCst), request, "warn before fetching");
+            Some((
+                200,
+                match request {
+                    0 | 1 => b"GGUF".to_vec(),
+                    2 => b"bad!".to_vec(),
+                    _ => b"bad".to_vec(),
+                },
+            ))
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let model = model(b"GGUF");
+        let cancel = CancellationToken::new();
+        let prepare = || {
+            prepare_from(root.path(), &model, &server.endpoint, &cancel, |message| {
+                assert!(
+                    message.contains("missing") && message.contains("downloading"),
+                    "{message}"
+                );
+                warnings.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        };
+        let path = prepare().await.unwrap();
+        assert_eq!(warnings.load(Ordering::SeqCst), 0);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(prepare().await.unwrap(), path);
+        assert_eq!(std::fs::read(&path).unwrap(), b"GGUF");
+        assert_eq!(warnings.load(Ordering::SeqCst), 1);
+        assert_eq!(prepare().await.unwrap(), path);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        let marker = path.with_file_name(crate::snapshot::MANIFEST_FILE);
+        let original = std::fs::read(&marker).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        for expected in ["checksum differs", "length differs"] {
+            let error = prepare().await.unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+            assert!(!path.exists());
+            assert_eq!(std::fs::read(&marker).unwrap(), original);
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
+        assert_eq!(warnings.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_conflicting_record_does_not_authorize_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let requested = model(b"GGUF");
+        let directory = root.path().join("gguf").join(requested.manifest().key());
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut other = model(b"oops").manifest();
+        other.files[0].name = "model.gguf".into();
+        let marker = directory.join(crate::snapshot::MANIFEST_FILE);
+        let record = crate::snapshot::ModelManifest::new(&other);
+        crate::files::save_json(&marker, &record).unwrap();
+        let error = prepare_from(
+            root.path(),
+            &requested,
+            "offline",
+            &CancellationToken::new(),
+            no_warning,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("conflicts with pinned snapshot"));
+        assert_eq!(
+            crate::snapshot::ModelManifest::read(&directory).unwrap(),
+            Some(record)
+        );
+    }
+
+    #[tokio::test]
+    async fn retained_weights_without_a_manifest_still_require_the_pinned_checksum() {
+        let root = tempfile::tempdir().unwrap();
+        let model = model(b"GGUF");
+        let directory = root.path().join("gguf").join(model.manifest().key());
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("model.gguf");
+        let marker = directory.join(crate::snapshot::MANIFEST_FILE);
+        let cancel = CancellationToken::new();
+        let prepare = || prepare_from(root.path(), &model, "offline", &cancel, no_warning);
+
+        std::fs::write(&path, b"oops").unwrap();
+        assert!(prepare().await.is_err());
+        assert!(!marker.exists());
+
+        std::fs::write(&path, b"GGUF").unwrap();
+        assert_eq!(prepare().await.unwrap(), path);
+        assert!(marker.is_file());
+    }
+
+    #[tokio::test]
     #[cfg(unix)]
     async fn warm_start_observes_verified_metadata_without_reading_weights() {
         use std::os::unix::fs::PermissionsExt;
@@ -187,11 +300,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let model = model(b"GGUF");
         let cancel = CancellationToken::new();
-        let path = prepare_from(root.path(), &model, &server.endpoint, &cancel)
+        let path = prepare_from(root.path(), &model, &server.endpoint, &cancel, no_warning)
             .await
             .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let observed = prepare_from(root.path(), &model, &server.endpoint, &cancel).await;
+        let observed =
+            prepare_from(root.path(), &model, &server.endpoint, &cancel, no_warning).await;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(observed.unwrap(), path);
     }
@@ -215,12 +329,12 @@ mod tests {
         let cancel = CancellationToken::new();
         for _ in 0..2 {
             assert!(
-                prepare_from(root.path(), &m, &server.endpoint, &cancel)
+                prepare_from(root.path(), &m, &server.endpoint, &cancel, no_warning)
                     .await
                     .is_err()
             );
         }
-        let path = prepare_from(root.path(), &m, &server.endpoint, &cancel)
+        let path = prepare_from(root.path(), &m, &server.endpoint, &cancel, no_warning)
             .await
             .unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"GGUF");

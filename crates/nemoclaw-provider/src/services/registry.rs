@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::installers;
 use crate::{
-    ObservationError,
+    Error, ObservationError,
     backend::{Backend, Row},
 };
 /// Resolves a provider resource row to its package-owned backend.
@@ -29,16 +29,18 @@ impl<'a> BackendRegistry<'a> {
             } else {
                 installers::ollama::STORAGE_KIND
             };
+            let endpoint = crate::managed::connection_endpoint(kind, row)?;
             let engine = crate::managed::runtime_engine(self.connections, kind, row)
-                .map_err(|_| ObservationError::Backend("engine connection unavailable"))?;
+                .map_err(|error| connection_error(&endpoint, error))?;
             return Ok(Some(Box::new(crate::managed::ManagedBackend::storage(
                 engine,
                 storage_kind,
             ))));
         }
         if crate::managed::ManagedBackend::supports(kind) {
+            let endpoint = crate::managed::connection_endpoint(kind, row)?;
             let engine = crate::managed::runtime_engine(self.connections, kind, row)
-                .map_err(|_| ObservationError::Backend("engine connection unavailable"))?;
+                .map_err(|error| connection_error(&endpoint, error))?;
             return Ok(Some(Box::new(crate::managed::ManagedBackend::new(engine))));
         }
         if crate::kubernetes::KubernetesBackend::supports(kind) {
@@ -52,11 +54,26 @@ impl<'a> BackendRegistry<'a> {
             let engine = self
                 .connections
                 .resolve(endpoint)
-                .map_err(|_| ObservationError::Backend("engine connection unavailable"))?;
+                .map_err(|error| connection_error(endpoint, error))?;
             return Ok(Some(Box::new(installers::ollama::ProxyBackend::new(
                 engine,
             ))));
         }
         Ok(None)
+    }
+}
+
+/// Why a backend has no client for the engine at `endpoint`. Connecting validates
+/// the endpoint before any other failure, so a cause can name it; an invalid one,
+/// which might hold a password, reports only its validation error.
+fn connection_error(endpoint: &str, error: Error) -> ObservationError {
+    match error {
+        Error::Observation(error) => error,
+        Error::Configuration(error) => ObservationError::Configuration(error),
+        Error::State(cause) | Error::Conflict(cause) => ObservationError::EngineUnavailable {
+            endpoint: endpoint.into(),
+            cause: Some(cause),
+        },
+        _ => ObservationError::Backend("engine connection unavailable"),
     }
 }

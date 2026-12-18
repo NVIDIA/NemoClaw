@@ -368,7 +368,7 @@ To continue the most recent conversation, including one from an earlier runtime,
 Press Ctrl+D to quit; quitting leaves the runtime running.
 Stopping the runtime closes every open terminal UI within about 5 seconds.
 OpenShell doesn't let the runtime signal a terminal UI's process group, so processes that its tools start in the background can outlive the runtime.
-The [pinned launcher implementation](https://github.com/NVIDIA/NeMo-Fabric/blob/da2b846e3b8421acf074b51fd848958bd71df8b0/adapters/typescript/pi/src/terminal.ts) defines the rest.
+See [Fabric's Pi terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/docs/integrations/harness/pi/pi-tui.mdx).
 
 ### Hermes's Browser Chat
 
