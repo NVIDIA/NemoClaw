@@ -76,9 +76,34 @@ pub(super) fn protoc_matches(command: &Path, version: &str) -> bool {
 /// is directly runnable at `version`, so archive-only runners avoid `cargo`
 /// (whose `rustup` proxy would otherwise download the pinned Rust toolchain on
 /// every shard).
+/// Whether `path` starts with a native executable header or a `#!` shebang,
+/// avoiding POSIX `ENOEXEC` `/bin/sh` fallback on non-executable fixture files.
+fn has_executable_header(path: &Path) -> bool {
+    use std::io::Read as _;
+    let mut header = [0u8; 4];
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(read) = file.read(&mut header) else {
+        return false;
+    };
+    (read >= 2 && matches!(&header[..2], b"#!" | b"MZ"))
+        || (read == 4
+            && matches!(
+                &header,
+                b"\x7fELF"
+                    | [0xca, 0xfe, 0xba, 0xbe]
+                    | [0xbe, 0xba, 0xfe, 0xca]
+                    | [0xcf, 0xfa, 0xed, 0xfe]
+                    | [0xfe, 0xed, 0xfa, 0xcf]
+                    | [0xce, 0xfa, 0xed, 0xfe]
+                    | [0xfe, 0xed, 0xfa, 0xce]
+            ))
+}
+
 fn runnable_installed_nextest(version: &str) -> Option<PathBuf> {
     let binary = nextest_directory(version).join(nemoclaw_build_executable("cargo-nextest"));
-    if !binary.is_file() {
+    if !binary.is_file() || !has_executable_header(&binary) {
         return None;
     }
     let ok = Command::new(&binary)
