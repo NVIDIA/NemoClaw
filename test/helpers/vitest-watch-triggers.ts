@@ -392,6 +392,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/agents/hermes/hermes-agent-home-patch.test.ts"),
   },
   {
+    pattern:
+      /(?:^|\/)agents\/hermes\/(?:patch-dashboard-action-polling\.py|(?:build-)?dashboard-restart-observer\.(?:ts|bundle))$/,
+    testsToRun: runTests("test/agents/hermes/hermes-dashboard-action-polling.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/patch-cron-restore-drain\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-cron-restore-drain-patch.test.ts"),
   },

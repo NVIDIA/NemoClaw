@@ -124,6 +124,7 @@ def main():
                 try:
                     os.kill(row["pid"], signal.SIGTERM)
                 except ProcessLookupError:
+                    # The tracked child can exit between the identity check and cleanup signal.
                     pass
 
 
