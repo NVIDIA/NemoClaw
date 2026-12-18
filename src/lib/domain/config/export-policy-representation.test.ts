@@ -38,6 +38,10 @@ function omissions(result: Awaited<ReturnType<typeof exportPolicy>>) {
 const REST = { protocol: "rest", enforcement: "enforce" } as const;
 const SEARCH = { host: "search.example.com", port: 443, ...REST, access: "read-only" };
 const APPROVED = { host: "docs.example.com", port: 443, ...REST, access: "read-only" };
+const NODE = [{ path: "/usr/bin/node" }];
+const DOCS = { host: "docs.example.com", port: 443, ...REST };
+const DOCS_ALLOW = { ...DOCS, rules: [{ allow: { method: "GET", path: "/**" } }] };
+const ADVISOR_DENY = { advisor_proposed: true, deny_rules: [{ method: "GET", path: "/admin/**" }] };
 
 /**
  * A source where an operator approved two policy-advisor proposals: one added an endpoint to an
@@ -152,6 +156,47 @@ describe("approved policy-advisor proposals (#15308)", () => {
       }),
     );
   });
+
+  // OpenShell blocks a request that any deny rule for the same binary and destination matches,
+  // so the authored GET /** below never reaches /admin/** in V0.
+  it.each([
+    {
+      shape: "its own entry",
+      networks: {
+        docs: { name: "docs", endpoints: [DOCS_ALLOW], binaries: NODE },
+        allow_docs_example_com_443: {
+          name: "allow_docs_example_com_443",
+          endpoints: [
+            { ...DOCS, rules: [{ allow: { method: "GET", path: "/api/**" } }], ...ADVISOR_DENY },
+          ],
+          binaries: NODE,
+        },
+      },
+      field: "network_policies.allow_docs_example_com_443.endpoints[].deny_rules",
+    },
+    {
+      shape: "an authored endpoint that OpenShell merged it into",
+      networks: {
+        docs: { name: "docs", endpoints: [{ ...DOCS_ALLOW, ...ADVISOR_DENY }], binaries: NODE },
+        docs_reader: { name: "docs_reader", endpoints: [DOCS_ALLOW], binaries: NODE },
+      },
+      field: "network_policies.docs.endpoints[].deny_rules",
+    },
+  ])(
+    "refuses an approved deny that overlaps an authored allow ($shape)",
+    async ({ networks, field }) => {
+      const result = await exportPolicy(policyDocument(networks));
+
+      expect(result.outcome).toMatchObject({
+        ok: false,
+        failure: {
+          kind: "observation",
+          findings: [expect.objectContaining({ field, category: "policy-not-representable" })],
+        },
+      });
+      expect(result.writeStdout).not.toHaveBeenCalled();
+    },
+  );
 
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
     "parses an export without the approved proposals with the pinned v1 SDK",

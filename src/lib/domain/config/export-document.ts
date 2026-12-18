@@ -26,9 +26,10 @@ export function isOpenShellProviderRule(name: string): boolean {
 }
 
 /**
- * OpenShell marks an endpoint that an approved policy-advisor proposal added `advisor_proposed`,
- * and such an endpoint never satisfies exact-host SSRF trust. v1 has no marker for that, so the
- * export leaves these endpoints out rather than write them as authored rules.
+ * OpenShell marks an endpoint `advisor_proposed` when an approved policy-advisor proposal adds it
+ * or merges into an authored endpoint for the same host and port, and such an endpoint never
+ * satisfies exact-host SSRF trust. v1 has no marker for that, so the export leaves these
+ * endpoints out rather than write them as authored rules.
  */
 export function isAdvisorProposedEndpoint(endpoint: unknown): boolean {
   return (

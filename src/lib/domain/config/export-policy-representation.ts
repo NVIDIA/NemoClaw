@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { exportedExplicitPolicy } from "./export-document";
+import {
+  exportedExplicitPolicy,
+  isAdvisorProposedEndpoint,
+  isOpenShellProviderRule,
+} from "./export-document";
 import type { CanonicalExportPolicy, ExportFinding } from "./export-evidence";
 
 /**
@@ -35,27 +39,62 @@ function isMapping(value: unknown): value is Mapping {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function endpointsOf(entry: unknown): readonly unknown[] {
+  return isMapping(entry) && Array.isArray(entry.endpoints) ? entry.endpoints : [];
+}
+
 /**
- * Find endpoint fields that the exported v1 policy can't carry. Each one stops the export,
- * because v1 rejects the field and leaving it out could change what the rule allows.
+ * Deny rules on approved endpoints, which the export leaves out. OpenShell blocks a request that
+ * a deny rule matches on any rule for the same binary and destination, even when another rule
+ * allows it, so leaving the deny out could let an exported rule allow that request.
+ */
+function approvedDenyFields(policy: CanonicalExportPolicy): string[] {
+  const networks = policy.network_policies;
+  if (!isMapping(networks)) return [];
+  return Object.entries(networks)
+    .filter(
+      ([name, entry]) =>
+        !isOpenShellProviderRule(name) &&
+        endpointsOf(entry).some(
+          (endpoint) =>
+            isAdvisorProposedEndpoint(endpoint) &&
+            isMapping(endpoint) &&
+            Array.isArray(endpoint.deny_rules) &&
+            endpoint.deny_rules.length > 0,
+        ),
+    )
+    .map(([name]) => `network_policies.${name}.endpoints[].deny_rules`);
+}
+
+/**
+ * Find policy content that the exported v1 policy can't carry. Each one stops the export,
+ * because v1 rejects the field or leaving it out could change what the policy allows.
  */
 export function policyRepresentationFindings(policy: CanonicalExportPolicy): ExportFinding[] {
   const networks = exportedExplicitPolicy(policy).network_policies;
-  if (!isMapping(networks)) return [];
-  const fields = Object.entries(networks).flatMap(([name, entry]) => {
-    const endpoints = isMapping(entry) && Array.isArray(entry.endpoints) ? entry.endpoints : [];
-    return endpoints.flatMap((endpoint) =>
-      isMapping(endpoint)
-        ? Object.keys(endpoint)
-            .filter((key) => !V1_POLICY_ENDPOINT_FIELDS.has(key))
-            .map((key) => `network_policies.${name}.endpoints[].${key}`)
-        : [],
-    );
-  });
-  return [...new Set(fields)].map((field) => ({
-    field,
-    category: "policy-not-representable",
-    diagnostic:
-      "v1 doesn't accept this policy field, and leaving it out could change what the rule allows.",
-  }));
+  const fields = isMapping(networks)
+    ? Object.entries(networks).flatMap(([name, entry]) =>
+        endpointsOf(entry).flatMap((endpoint) =>
+          isMapping(endpoint)
+            ? Object.keys(endpoint)
+                .filter((key) => !V1_POLICY_ENDPOINT_FIELDS.has(key))
+                .map((key) => `network_policies.${name}.endpoints[].${key}`)
+            : [],
+        ),
+      )
+    : [];
+  return [
+    ...[...new Set(fields)].map((field) => ({
+      field,
+      category: "policy-not-representable" as const,
+      diagnostic:
+        "v1 doesn't accept this policy field, and leaving it out could change what the rule allows.",
+    })),
+    ...approvedDenyFields(policy).map((field) => ({
+      field,
+      category: "policy-not-representable" as const,
+      diagnostic:
+        "The export leaves out approved policy-advisor endpoints. OpenShell applies these deny rules to every rule for the same binary and destination, so leaving them out could let another rule allow a request that V0 blocks.",
+    })),
+  ];
 }
