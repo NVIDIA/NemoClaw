@@ -72,29 +72,33 @@ async function expectResponsePrefix(
   }
 }
 
-describe("managed public fixtures", () => {
+describe("public fixture tunnels", () => {
   it.each(["http", "https"] as const)(
-    "uses managed HTTPS for a local %s fixture even with an explicit cloudflared binary",
+    "uses cloudflared for a local %s fixture despite managed tunnel configuration",
     async (originProtocol) => {
       const { config, file } = configuration();
       const tls = createMcpFixtureTls();
       const root = path.dirname(file);
       fs.writeFileSync(
         path.join(root, "ssh"),
-        [
-          "#!/bin/sh",
-          '[ -z "${BREV_API_KEY:-}" ] || exit 91',
-          "trap 'exit 0' TERM INT",
-          "while :; do sleep 1; done",
-          "",
-        ].join("\n"),
+        `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(path.join(root, "ssh-was-used"))}, '1');
+process.exit(92);
+`,
         { mode: 0o755 },
       );
       fs.writeFileSync(path.join(root, "curl"), "#!/bin/sh\nprintf 405\n", { mode: 0o755 });
-      const unused = path.join(root, "unused-cloudflared");
-      fs.writeFileSync(unused, `#!/bin/sh\ntouch '${root}/cloudflared-was-used'\nexit 1\n`, {
-        mode: 0o755,
-      });
+      const cloudflared = path.join(root, "cloudflared");
+      fs.writeFileSync(
+        cloudflared,
+        `#!/usr/bin/env node
+if (process.env.BREV_API_KEY) process.exit(91);
+require('node:fs').writeFileSync(${JSON.stringify(path.join(root, "cloudflared-args"))}, JSON.stringify(process.argv.slice(2)));
+process.stderr.write('https://fixture-selection.trycloudflare.com\\n');
+setInterval(()=>{},1000);
+`,
+        { mode: 0o755 },
+      );
       vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
       vi.stubEnv("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG", file);
       vi.stubEnv("BREV_API_KEY", "HOST_ONLY_API_SECRET");
@@ -107,14 +111,17 @@ describe("managed public fixtures", () => {
         const tunnel = await startPublicMcpHttpsTunnel({
           cleanup,
           progress,
-          cloudflaredBin: unused,
+          cloudflaredBin: cloudflared,
           label: "inference fixture",
           server: { port: 43123, close: async () => {}, originTls: { ca: tls.tls.cert } },
           originProtocol,
         });
-        expect(tunnel.origin).toBe(config.endpoints[0].origin);
-        expect(tunnel.url).toBe(config.endpoints[0].origin + "/mcp");
-        expect(fs.existsSync(path.join(root, "cloudflared-was-used"))).toBe(false);
+        expect(tunnel.origin).toBe("https://fixture-selection.trycloudflare.com");
+        expect(tunnel.url).toBe("https://fixture-selection.trycloudflare.com/mcp");
+        const args = JSON.parse(fs.readFileSync(path.join(root, "cloudflared-args"), "utf8"));
+        expect(args[args.indexOf("--url") + 1]).toBe(`${originProtocol}://127.0.0.1:43123`);
+        expect(args).not.toContain("--no-tls-verify");
+        expect(fs.existsSync(path.join(root, "ssh-was-used"))).toBe(false);
         expect(lines.join("\n")).not.toContain("HOST_ONLY_API_SECRET");
         expect(lines.join("\n")).not.toContain(config.identityFile);
         expect(lines.join("\n")).not.toContain(config.endpoints[0].origin);
@@ -427,16 +434,17 @@ try {
 );
 
 it(
-  "rejects an SSH child that exits during the final successful readiness probe",
+  "rejects a cloudflared child that exits during the final successful readiness probe",
   testTimeoutOptions(15_000),
   async () => {
     const { file } = configuration();
     const root = path.dirname(file);
     fs.writeFileSync(
-      path.join(root, "ssh"),
+      path.join(root, "cloudflared"),
       `#!/usr/bin/env node
 const fs = require('node:fs');const path = require('node:path');
-fs.writeFileSync(path.join(__dirname,'ssh.pid'), String(process.pid));
+fs.writeFileSync(path.join(__dirname,'cloudflared.pid'), String(process.pid));
+process.stderr.write('https://fixture-exit.trycloudflare.com\\n');
 process.on('SIGTERM',()=>process.exit(17));setInterval(()=>{},1000);
 `,
       { mode: 0o755 },
@@ -446,7 +454,7 @@ process.on('SIGTERM',()=>process.exit(17));setInterval(()=>{},1000);
       `#!/usr/bin/env node
 const fs = require('node:fs');const path = require('node:path');
 const file=path.join(__dirname,'probes');const count=fs.existsSync(file)?Number(fs.readFileSync(file))+1:1;fs.writeFileSync(file,String(count));
-(async()=>{if(count%3===0){const pid=Number(fs.readFileSync(path.join(__dirname,'ssh.pid')));process.kill(pid,'SIGTERM');
+(async()=>{if(count%3===0){const pid=Number(fs.readFileSync(path.join(__dirname,'cloudflared.pid')));process.kill(pid,'SIGTERM');
 for(let i=0;i<100;i++){try{process.kill(pid,0);}catch{break;}await new Promise(resolve=>setTimeout(resolve,10));}}
 process.stdout.write('405');})();
 `,
@@ -467,7 +475,7 @@ process.stdout.write('405');})();
           server: { port: 1234, close: async () => {} },
           originProtocol: "http",
         }),
-      ).rejects.toThrow("SSH forwarding client exited before readiness");
+      ).rejects.toThrow("cloudflared exited before readiness");
       expect(Number(fs.readFileSync(path.join(root, "probes"), "utf8"))).toBe(9);
     } finally {
       expect((await cleanup.runAll()).failures).toEqual([]);
