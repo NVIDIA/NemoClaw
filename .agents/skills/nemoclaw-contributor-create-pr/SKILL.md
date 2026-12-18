@@ -130,7 +130,7 @@ Find the session id in the authoring record (see the record locations under [Ses
 - **Claude Code:** the file name, `<session-id>.jsonl`. A forked record's first lines can carry the parent's `sessionId`.
 - **Pi:** the `id` in the record's first `session` line; the file name ends with `_<session-id>.jsonl`.
 
-The key is the only session identifier in the report. Never write the raw id, a longer piece of the hash, or a path or file name of a session record; the evidence names the harness only. The check rejects any UUID-shaped text in a v1.2 report.
+The key is the only session identifier in the report. Never write the raw id, a longer piece of the hash, or a path or file name of a session record; the evidence names the harness only.
 If the harness does not show its session id to the agent, mark the row `unavailable` and say so. Never mark it `partial`.
 
 ### Session window

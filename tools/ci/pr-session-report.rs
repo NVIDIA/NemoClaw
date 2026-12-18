@@ -22,11 +22,11 @@ fn validate(body: &str) -> Result<(), &'static str> {
     {
         return Err("wrap the comment in <details> without an open attribute");
     }
-    let starts = [START, START_V1_1, START_V1_2];
-    let version = (0..3)
-        .find(|&v| body.matches(starts[v]).count() == 1)
-        .unwrap_or(1);
-    let (v1_1, v1_2, start) = (version >= 1, version == 2, starts[version]);
+    let start = [START, START_V1_1, START_V1_2]
+        .into_iter()
+        .find(|s| body.matches(s).count() == 1)
+        .unwrap_or(START_V1_1);
+    let (v1_1, v1_2) = (start != START, start == START_V1_2);
     if body.matches(start).count() != 1
         || body.matches(END).count() != 1
         || (v1_1 && body.matches("<!-- agent-session-report:").count() != 1)
