@@ -354,6 +354,16 @@ const ExportWebSearchSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** A retained read-only host mount. The YAML leaves it out, and only the export report repeats it. */
+const ExportHostMountSchema = Type.Object(
+  {
+    source: Type.String({ pattern: "^/" }),
+    target: Type.String({ pattern: "^/sandbox/" }),
+    readOnly: Type.Literal(true),
+  },
+  { additionalProperties: false },
+);
+
 /** Representable values only; provenance and policy qualification remain separate. */
 const exportSourceFields = {
   sandboxName: Type.Refine(SandboxNameSchema, isValidNemoClawSandboxName),
@@ -369,6 +379,7 @@ const exportSourceFields = {
   inference: ExportInferenceSchema,
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
+  hostMounts: Type.Optional(Type.Array(ExportHostMountSchema, { minItems: 1 })),
 };
 
 export const ExportSourceValuesSchema = Type.Refine(
@@ -406,6 +417,7 @@ export const ExportSourceValuesSchema = Type.Refine(
 type ExportSourceValues = DeepReadonly<TypeBoxModule.Type.Static<typeof ExportSourceValuesSchema>>;
 export type VerifiedExportGateway = ExportSourceValues["gateway"];
 export type VerifiedExportInference = ExportSourceValues["inference"];
+export type VerifiedExportHostMount = NonNullable<ExportSourceValues["hostMounts"]>[number];
 
 declare const VERIFIED_EXPORT_SOURCE: unique symbol;
 

@@ -407,6 +407,9 @@ Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
 The export leaves out settings that have no confirmed v1 equivalent and lists each one in the export report.
 These are the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, and the OpenClaw and Hermes interface settings.
+The export also leaves out read-only host mounts from `--host-mount` and lists them on one `omitted hostMounts` line with each host directory, sandbox target, and `readOnly: true`.
+By default, OpenShell mounts only approved volumes or PVCs into a v1 sandbox, so ask the platform operator for storage that holds those files at the same targets.
+The export never reads files from the mounted directories, and it stops without output when the retained mount declarations are invalid.
 For hosted inference, each route keeps its model and maximum-token setting.
 A retained agent timeout is exported as `harness.runtime.timeout_seconds`.
 The command rejects a managed OpenClaw sandbox with secondary agents and produces no document.

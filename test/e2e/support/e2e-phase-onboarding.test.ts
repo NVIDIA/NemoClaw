@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS } from "../../../tools/e2e/onboard-timeout-contract.mts";
 import { ArtifactSink } from "../fixtures/artifacts.ts";
@@ -134,12 +134,26 @@ function ready(overrides: Partial<EnvironmentReady> = {}): EnvironmentReady {
   };
 }
 
+const HOST_MOUNT_ARGUMENT = /^\/.+\/e2e-host-mount-[^/]+:\/sandbox\/e2e-host-mount$/;
+
 describe("onboarding phase fixture", () => {
+  // Docker OpenClaw onboarding creates a host directory for its read-only mount under TMPDIR.
+  let temporaryRoot = "";
+  beforeEach(() => {
+    temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-onboarding-tmp-"));
+    vi.stubEnv("TMPDIR", temporaryRoot);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  });
+
   it("runs cloud OpenClaw onboarding with explicit non-interactive inputs", async () => {
     const runner = new FakeRunner();
     runner.enqueue(shellResult(0, "onboarded\n"));
     const secrets = new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" });
-    const onboard = new OnboardingPhaseFixture(new HostCliClient(runner), secrets);
+    const cleanup = new FakeCleanup();
+    const onboard = new OnboardingPhaseFixture(new HostCliClient(runner), secrets, cleanup);
 
     const instance = await withProcessEnvironment(
       { [DCODE_BASE_IMAGE_ENV]: DCODE_BASE_IMAGE_REF },
@@ -158,7 +172,14 @@ describe("onboarding phase fixture", () => {
     expect(runner.calls).toEqual([
       {
         command: "nemoclaw",
-        args: ["onboard", "--non-interactive", "--yes", "--yes-i-accept-third-party-software"],
+        args: [
+          "onboard",
+          "--non-interactive",
+          "--yes",
+          "--yes-i-accept-third-party-software",
+          "--host-mount",
+          expect.stringMatching(HOST_MOUNT_ARGUMENT),
+        ],
         options: {
           artifactName: "onboard-cloud-openclaw",
           env: expect.objectContaining({
@@ -174,6 +195,54 @@ describe("onboarding phase fixture", () => {
       },
     ]);
     expect(runner.calls[0]?.options?.env?.[DCODE_BASE_IMAGE_ENV]).toBeUndefined();
+    const mount = instance.hostMount!;
+    expect(runner.calls[0]?.args.at(-1)).toBe(`${mount.source}:${mount.target}`);
+    expect(mount.source.startsWith(temporaryRoot)).toBe(true);
+    expect(fs.readFileSync(path.join(mount.source, "sentinel.txt"), "utf8")).toBe(
+      `${mount.sentinel}\n`,
+    );
+    expect(mount.sentinel).toMatch(/^e2e-host-mount-[0-9a-f-]{36}$/);
+    expect(cleanup.calls.map(({ name }) => name)).toEqual([
+      `remove host mount directory ${mount.source}`,
+      "destroy NemoClaw sandbox e2e-cloud-oc",
+    ]);
+    await cleanup.calls[0]?.run();
+    expect(fs.existsSync(mount.source)).toBe(false);
+  });
+
+  it("onboards Podman OpenClaw without a host mount, which Podman refuses", async () => {
+    const runner = new FakeRunner();
+    runner.enqueue(shellResult(0, "onboarded\n"));
+    const cleanup = new FakeCleanup();
+    const onboard = new OnboardingPhaseFixture(
+      new HostCliClient(runner),
+      new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" }),
+      cleanup,
+    );
+
+    const instance = await onboard.from(
+      ready({
+        runtimeProvider: {
+          id: "managed-runtime-running",
+          expectation: "required",
+          providerId: "podman",
+          available: true,
+          result: shellResult(0),
+        },
+      }),
+      { sandboxName: "e2e-podman-oc" },
+    );
+
+    expect(runner.calls[0]?.args).toEqual([
+      "onboard",
+      "--non-interactive",
+      "--yes",
+      "--yes-i-accept-third-party-software",
+    ]);
+    expect(instance).not.toHaveProperty("hostMount");
+    expect(cleanup.calls.map(({ name }) => name)).toEqual([
+      "destroy NemoClaw sandbox e2e-podman-oc",
+    ]);
   });
 
   it("passes a caller-selected final-handoff timeout to the public command (#9622)", async () => {
@@ -397,10 +466,12 @@ describe("onboarding phase fixture", () => {
       /cloud-openclaw onboarding failed: provider rejected/,
     );
 
-    expect(cleanup.calls).toHaveLength(1);
-    expect(cleanup.calls[0]?.name).toBe("destroy NemoClaw sandbox e2e-partial-onboard");
+    expect(cleanup.calls.map(({ name }) => name)).toEqual([
+      expect.stringMatching(/^remove host mount directory /),
+      "destroy NemoClaw sandbox e2e-partial-onboard",
+    ]);
     runner.enqueue(shellResult(1, "Error: sandbox e2e-partial-onboard not found"));
-    await cleanup.calls[0]?.run();
+    await cleanup.calls[1]?.run();
     expect(runner.calls[1]).toMatchObject({
       command: "nemoclaw",
       args: ["e2e-partial-onboard", "destroy", "--yes"],
@@ -468,10 +539,12 @@ describe("onboarding phase fixture", () => {
 
     await onboard.from(ready(), { sandboxName: "e2e-cleanup" });
 
-    expect(cleanup.calls).toHaveLength(1);
-    expect(cleanup.calls[0]?.name).toBe("destroy NemoClaw sandbox e2e-cleanup");
+    expect(cleanup.calls.map(({ name }) => name)).toEqual([
+      expect.stringMatching(/^remove host mount directory /),
+      "destroy NemoClaw sandbox e2e-cleanup",
+    ]);
     runner.enqueue(shellResult(0, "destroyed\n"));
-    await cleanup.calls[0]?.run();
+    await cleanup.calls[1]?.run();
     expect(runner.calls[1]).toMatchObject({
       command: "nemoclaw",
       args: ["e2e-cleanup", "destroy", "--yes"],

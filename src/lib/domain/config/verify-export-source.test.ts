@@ -730,7 +730,6 @@ describe("config export source verification (#10938)", () => {
         agent: "unsupported-agent",
         fromDockerfile: "/tmp/Dockerfile",
         sandboxGpuEnabled: true,
-        hostMounts: [{ source: "/host", target: "/sandbox", readOnly: true }],
         observabilityEnabled: true,
         webSearchEnabled: true,
         messaging: { configured: {} } as never,
@@ -744,7 +743,6 @@ describe("config export source verification (#10938)", () => {
       expect.arrayContaining([
         "spec.sandboxes[].runtime.customImage",
         "spec.sandboxes[].runtime.gpu",
-        "spec.sandboxes[].mounts",
         "spec.sandboxes[].observability",
         "source.webSearch",
         "spec.sandboxes[].integrations.messaging",
