@@ -1,13 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The receipt left in the scrollback once the terminal is restored: what
-//! the saved configuration sets up, from the same summary the review showed.
+//! The receipt left in the scrollback once the terminal is restored: mirrors
+//! the final review screen (settled hero, ◇ stack, ● Saved checkpoint, and
+//! Next: API key note) without the YAML block.
 
 use super::{
     app::JourneyWizard,
+    hero,
     labels::terminal_text,
+    motion::Scene,
+    prism::Pose,
     summary::{self, Facts},
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier},
 };
 use std::io::{self, Write};
 
@@ -15,7 +24,9 @@ use std::io::{self, Write};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Receipt {
     name: Option<String>,
+    output: Option<String>,
     rows: Vec<(String, String)>,
+    next_steps: Vec<(String, Option<String>)>,
 }
 
 impl Receipt {
@@ -36,9 +47,17 @@ impl Receipt {
         };
         Self {
             name: Some(document.metadata.name.clone()),
+            output: wizard
+                .output
+                .as_ref()
+                .map(|path| path.display().to_string()),
             rows: summary::rows(document, &facts)
                 .into_iter()
-                .map(|row| (row.label.to_owned(), row.value))
+                .map(|row| (row.label, row.value))
+                .collect(),
+            next_steps: summary::next_steps(document, &facts)
+                .into_iter()
+                .map(|step| (step.headline, step.detail))
                 .collect(),
         }
     }
@@ -53,17 +72,33 @@ impl Receipt {
                 text.to_owned()
             }
         };
-        let name = self
-            .name
-            .as_deref()
-            .map_or_else(|| "Your agent".to_owned(), terminal_text);
-        writeln!(
-            output,
-            "{} {}  {}",
-            paint("1;38;2;212;255;94", "◆"),
-            paint("1;38;2;118;185;0", "NEMOCLAW"),
-            paint("1", &format!("{name} is configured")),
-        )?;
+
+        // Render the settled NVIDIA Eye + NEMOCLAW wordmark + hairline from
+        // the exact same hero renderer as the TUI so the scrollback mirrors
+        // the final review screen.
+        let hero_area = Rect::new(0, 0, 104, hero::FULL_HEIGHT);
+        let mut buffer = Buffer::empty(hero_area);
+        let settled = Scene {
+            pose: Pose {
+                time: 0.0,
+                angle: 0.65,
+                flash: 0.0,
+                scanning: false,
+            },
+            shimmer: None,
+            decode: 1.0,
+            choices_reveal: 1.0,
+            seed: 0,
+            selection: 1.0,
+            wave: None,
+            status: None,
+            color,
+        };
+        hero::render(&mut buffer, hero_area, &settled, None, false);
+        writeln!(output)?;
+        write_buffer_lines(output, &buffer, color)?;
+        writeln!(output)?;
+
         let width = self
             .rows
             .iter()
@@ -77,11 +112,101 @@ impl Receipt {
                 "  {} {}  {}",
                 paint("38;2;118;185;0", "◇"),
                 paint("38;2;126;145;128", &format!("{label:<width$}")),
-                terminal_text(value),
+                paint("38;2;196;214;196", &terminal_text(value)),
             )?;
         }
+
+        let name = self
+            .name
+            .as_deref()
+            .map_or_else(|| "your agent".to_owned(), terminal_text);
+        let saved_heading = match &self.output {
+            Some(path) => format!(
+                "{} {}",
+                paint("1;38;2;238;245;238", &format!("Saved {name} to")),
+                paint("38;2;126;145;128", &terminal_text(path)),
+            ),
+            None => paint("1;38;2;238;245;238", &format!("Saved {name}")),
+        };
+        writeln!(output, "  {}", paint("38;2;82;121;84", "│"))?;
+        writeln!(
+            output,
+            "  {} {}",
+            paint("1;38;2;212;255;94", "●"),
+            saved_heading,
+        )?;
+
+        if !self.next_steps.is_empty() {
+            writeln!(output)?;
+            for (headline, detail) in &self.next_steps {
+                writeln!(
+                    output,
+                    "  {}",
+                    paint("38;2;238;245;238", &terminal_text(headline))
+                )?;
+                if let Some(detail) = detail {
+                    writeln!(
+                        output,
+                        "  {}",
+                        paint("38;2;126;145;128", &terminal_text(detail))
+                    )?;
+                }
+            }
+        }
+        writeln!(output)?;
         Ok(())
     }
+}
+
+fn write_buffer_lines(output: &mut impl Write, buffer: &Buffer, color: bool) -> io::Result<()> {
+    let area = buffer.area;
+    for y in area.y..area.y + area.height {
+        let mut last_non_space = None;
+        for x in area.x..area.x + area.width {
+            if let Some(cell) = buffer.cell((x, y))
+                && cell.symbol() != " "
+            {
+                last_non_space = Some(x);
+            }
+        }
+        let Some(end_x) = last_non_space else {
+            writeln!(output)?;
+            continue;
+        };
+        let mut line = String::from("  ");
+        let mut last_style: Option<(Color, bool)> = None;
+        for x in area.x..=end_x {
+            let Some(cell) = buffer.cell((x, y)) else {
+                continue;
+            };
+            let sym = cell.symbol();
+            if color {
+                let style = (cell.fg, cell.modifier.contains(Modifier::BOLD));
+                if last_style != Some(style) {
+                    if last_style.is_some() {
+                        line.push_str("\x1b[0m");
+                    }
+                    match style {
+                        (Color::Rgb(r, g, b), true) => {
+                            line.push_str(&format!("\x1b[1;38;2;{r};{g};{b}m"));
+                        }
+                        (Color::Rgb(r, g, b), false) => {
+                            line.push_str(&format!("\x1b[38;2;{r};{g};{b}m"));
+                        }
+                        (_, true) => line.push_str("\x1b[1m"),
+                        _ => {}
+                    }
+                    last_style = Some(style);
+                }
+            }
+            line.push_str(sym);
+        }
+        if color && last_style.is_some() {
+            line.push_str("\x1b[0m");
+        }
+        writeln!(output, "{line}")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -92,13 +217,22 @@ mod tests {
     fn the_receipt_escapes_values_and_has_no_colour_when_asked() {
         let receipt = Receipt {
             name: Some("demo\u{1b}[2J".into()),
+            output: Some("deployment.yaml".into()),
             rows: vec![("Agent".into(), "Open\u{1b}]0;x\u{7}Claw".into())],
+            next_steps: vec![(
+                "Next: when you run apply, we'll ask for NVIDIA_API_KEY.".into(),
+                None,
+            )],
         };
         let mut plain = Vec::new();
         receipt.write(&mut plain, false).unwrap();
         let plain = String::from_utf8(plain).unwrap();
         assert!(!plain.contains('\u{1b}'), "{plain}");
         assert!(plain.contains("Agent"), "{plain}");
+        assert!(
+            plain.contains("Saved demo") && plain.contains("to deployment.yaml"),
+            "{plain}"
+        );
         let mut colored = Vec::new();
         receipt.write(&mut colored, true).unwrap();
         let colored = String::from_utf8(colored).unwrap();

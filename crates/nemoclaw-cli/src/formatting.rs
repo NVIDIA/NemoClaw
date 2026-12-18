@@ -173,18 +173,8 @@ pub(crate) fn render(
         CommandResult::Export(document) => Ok(document.yaml()?),
         CommandResult::Compiled { output, files } => Ok(compiled(&output, &files)),
         CommandResult::HandedOver { output, files } => Ok(handed_over(&output, &files, context)),
-        CommandResult::Authored { path, missing_credentials } => Ok(path
-            .map(|path| {
-                let mut text = authored(&path, context);
-                if !missing_credentials.is_empty() {
-                    text.push_str("\nCredential values are not saved in the deployment file. Missing in this environment:\n");
-                    for (name, stage) in missing_credentials {
-                        text.push_str(&format!("  {}: not set; {stage} will ask (hidden input on a terminal).\n", terminal_text(&name)));
-                    }
-                    text.push_str("Non-interactive runs require these environment variables. A set value is not proof that the endpoint accepts it.\n");
-                }
-                text
-            })
+        CommandResult::Authored { path } => Ok(path
+            .map(|path| authored(&path, context))
             .unwrap_or_default()),
         CommandResult::Operation(result) => match format {
             OutputFormat::Text => {
@@ -227,11 +217,6 @@ fn handed_over(output: &std::path::Path, files: &[String], context: &RenderConte
 /// The save confirmation, with commands that run as printed.
 fn authored(path: &std::path::Path, context: &RenderContext) -> String {
     let palette = context.output_palette;
-    let heading = format!(
-        "{} {}",
-        "Authored desired state:",
-        palette.paint(&terminal_text(&path.display().to_string()), Tone::Success)
-    );
     let plan = palette.paint(&context.follow_up_command("plan", Some(path)), Tone::Accent);
     let apply = palette.paint(
         &context.follow_up_command("apply", Some(path)),
@@ -239,7 +224,7 @@ fn authored(path: &std::path::Path, context: &RenderContext) -> String {
     );
     let note = palette.paint("Apply pulls images and starts containers.", Tone::Muted);
     format!(
-        "{heading}\n\nPreview the changes with plan, then apply them:\n\n  {plan}\n  {apply}\n\n{note}\n"
+        "  Preview the changes with plan, then apply them:\n\n    {plan}\n    {apply}\n\n  {note}\n"
     )
 }
 
@@ -988,7 +973,6 @@ mod tests {
         super::render(
             CommandResult::Authored {
                 path: Some(path.into()),
-                missing_credentials: Vec::new(),
             },
             OutputFormat::Text,
             &RenderContext::new(&cli),
@@ -1000,11 +984,11 @@ mod tests {
     fn saving_names_the_exact_plan_and_apply_commands() {
         let text = authored("deployment.yaml");
         assert!(
-            text.contains("\n  nemoclaw plan deployment.yaml\n"),
+            text.contains("\n    nemoclaw plan deployment.yaml\n"),
             "{text}"
         );
         assert!(
-            text.contains("\n  nemoclaw apply deployment.yaml\n"),
+            text.contains("\n    nemoclaw apply deployment.yaml\n"),
             "{text}"
         );
         assert!(
@@ -1022,16 +1006,12 @@ mod tests {
         let styled = super::render(
             CommandResult::Authored {
                 path: Some("deployment.yaml".into()),
-                missing_credentials: Vec::new(),
             },
             OutputFormat::Text,
             &context,
         )
         .unwrap();
         assert!(styled.contains('\x1b'), "{styled:?}");
-        assert!(
-            styled.contains("Authored desired state: \x1b[38;2;118;185;0mdeployment.yaml\x1b[0m\n")
-        );
         assert!(styled.contains("\x1b[38;2;118;185;0mnemoclaw plan deployment.yaml\x1b[0m"));
         assert!(styled.contains("\x1b[2mApply pulls images"));
         let stripped = styled
@@ -1671,7 +1651,6 @@ mod tests {
             let result = if operation == "onboard" {
                 CommandResult::Authored {
                     path: Some("deployment.yaml".into()),
-                    missing_credentials: Vec::new(),
                 }
             } else {
                 CommandResult::Operation(Box::new(
