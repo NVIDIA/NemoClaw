@@ -8,7 +8,7 @@ use crate::{
     CancellationToken, Error, Secrets,
     bundle::Bundle,
     config::{ComputeDriver, Document},
-    state::{Store, atomic_write, save_json},
+    state::{Store, WriteRole, json_bytes},
 };
 use serde_json::Value;
 use std::{
@@ -77,19 +77,21 @@ impl Deployment {
                 ));
             }
         }
-        save_json(&store.directory.join("main.tf.json"), graph)?;
+        WriteRole::OpenTofuConfig
+            .write(&store.directory.join("main.tf.json"), &json_bytes(graph)?)?;
         let mirror = bundle
             .directory
             .join("providers")
             .to_string_lossy()
             .replace('\\', "/");
         let quoted = serde_json::to_string(&mirror).expect("string path");
-        atomic_write(
-            &store.directory.join("providers.tfrc"),
-            format!("provider_installation {{\n filesystem_mirror {{ path = {quoted} }}\n}}\n")
-                .as_bytes(),
-        )
-        .map_err(Into::into)
+        WriteRole::ProviderConfig
+            .write(
+                &store.directory.join("providers.tfrc"),
+                format!("provider_installation {{\n filesystem_mirror {{ path = {quoted} }}\n}}\n")
+                    .as_bytes(),
+            )
+            .map_err(Into::into)
     }
     pub(super) async fn tofu(
         &self,

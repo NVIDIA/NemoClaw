@@ -20,7 +20,7 @@ Confirm each item before you start. A missing one stops the tutorial partway thr
 |---|---|
 | A shell | Linux or Apple silicon macOS with `curl` and `jq`. On Windows, [prepare Ubuntu under WSL2](prerequisites.md#preparing-windows-with-wsl2) and run every command there. |
 | A running Docker engine | Docker Engine on Linux or inside WSL2, or [Docker Desktop](https://docs.docker.com/desktop/) on Apple silicon. The tutorial's gateway and sandbox run on it. |
-| Access to GitHub | Onboarding reads the release's image pins from GitHub. The release images are public, and apply pulls the one you choose. |
+| Access to GitHub | Onboarding reads the release's image pins from GitHub. The release images are public, and apply pulls the one onboarding selects. |
 | A model endpoint | A hosted provider, such as NVIDIA Endpoints or OpenRouter, or a server with an OpenAI-compatible API that the sandbox can reach. |
 | An API key, if the endpoint requires one | For example, an [NVIDIA Endpoints key](https://build.nvidia.com/settings/api-keys) or an [OpenRouter key](https://openrouter.ai/workspaces/default/keys). |
 | For Hermes, enough model context | Hermes requires a context window of at least 64,000 tokens. Refer to [sizing the context for Hermes](../agents-inference/inference.md#sizing-the-context-for-hermes). |
@@ -71,6 +71,7 @@ Onboarding asks questions and saves YAML. It does not plan, apply, or pull image
    ```
 
 2. Select **OpenClaw** or **Hermes** as the harness.
+   Onboarding selects the image that the CLI's release publishes for that harness and names it on the next screen.
 3. Enter a name for the deployment.
 4. Select **Docker** as the gateway target. Onboarding creates a managed gateway on it.
 5. Choose the inference provider for your endpoint.
@@ -83,16 +84,15 @@ Onboarding asks questions and saves YAML. It does not plan, apply, or pull image
 
    A local server's URL must be reachable from the sandbox, so a loopback address such as `localhost` does not work.
    Prefer HTTPS when the endpoint takes a key. Refer to [preparing an external endpoint](../agents-inference/inference.md#preparing-an-external-endpoint).
-6. Choose the image whose full reference matches the **Reference** for your harness, `openclaw` or `hermes`, in the **Images** table of the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0), including its `@sha256:` digest.
-   When the engine has no usable image for the harness, onboarding suggests the release-pinned image, which apply pulls.
-   When the engine already has usable images for the harness, onboarding lists only those, and the release image appears only if the engine already has it.
-   If no listed image matches, choose any listed image as a placeholder and replace it in step 10.
-   If onboarding lists no images, enter the release reference.
-7. Choose a model that the endpoint serves. For Hermes, choose one with a context window of at least 64,000 tokens.
-8. If onboarding asks for the Docker engine, select the one you checked. When only one Docker engine answers on this machine, onboarding selects it without asking.
-9. On the review screen, confirm the harness, image, engine, provider, and model. Press **Tab** to inspect the YAML, then **Enter** to save.
-10. If you chose a placeholder image in step 6, open `deployment.yaml` and replace the value of `spec.sandboxes.assistant.image.ref` with the release reference.
-    Keep the full `@sha256:` digest.
+6. Choose a model that the endpoint serves. For Hermes, choose one with a context window of at least 64,000 tokens.
+7. If onboarding asks for the Docker engine, select the one you checked. When only one Docker engine answers on this machine, onboarding selects it without asking.
+8. On the review screen, confirm the harness, image, engine, provider, and model.
+   The image must match the full **Reference** for your harness, `openclaw` or `hermes`, in the **Images** table of the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0), including its `@sha256:` digest.
+   Press **Tab** to inspect the YAML, then **Enter** to save.
+
+If onboarding asks for a sandbox image instead of selecting one, it could not use the release's image pins, for example because GitHub was unreachable.
+Choose the image that matches the release **Reference**, or enter it if onboarding lists no images.
+If onboarding lists only other images, choose any one, and after saving replace the value of `spec.sandboxes.assistant.image.ref` in `deployment.yaml` with the release reference, keeping the full `@sha256:` digest.
 
 The YAML names the credential variable, not its value.
 Supply the key through a protected environment facility, or enter it at the hidden prompt during interactive apply.

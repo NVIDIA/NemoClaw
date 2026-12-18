@@ -11,6 +11,7 @@ use nemoclaw_sdk::config::{
 };
 use nemoclaw_sdk::discovery::{
     AgentImagesRequest, DiscoveryObservations, DiscoveryRequest, ObservationStatus,
+    RuntimeImagesRequest,
 };
 use nemoclaw_sdk::inference_discovery::AuthenticationStatus;
 use nemoclaw_sdk::json_schema::schema_accepts;
@@ -22,8 +23,8 @@ use crate::{
     diagnostics::diagnostic,
     identity::new_deployment_uid,
     journey_definition::{
-        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, adapter_field, adapter_schema,
-        harness_question, is_harness_question, native_field, sandbox_path,
+        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, NETWORK_PRESETS, adapter_field,
+        adapter_schema, harness_question, is_harness_question, native_field, sandbox_path,
     },
     sdk_schema::{
         finite_choices, sdk_discriminator, sdk_exclusive_required_fields, sdk_field_possible,
@@ -49,7 +50,20 @@ pub enum JourneyQuestionReason {
 pub enum JourneyQuestionKind {
     Field,
     InferenceModel,
+    Image,
     StructuralForm,
+    MultipleSelection,
+}
+
+/// Where the journey found the sandbox image it chose without asking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentImageSource {
+    /// The one image this CLI's release publishes for the chosen harness. It
+    /// comes with the harness, so changing it means choosing another harness.
+    Release,
+    /// The one usable image the engine offered for the harness. It is a
+    /// default the user didn't confirm, so going back asks for it.
+    Local,
 }
 
 /// The operation represented by a question. IDs remain stable UI keys; this
@@ -57,6 +71,7 @@ pub enum JourneyQuestionKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum QuestionTarget {
     DeploymentName,
+    NetworkPresets,
     Harness,
     SdkField { path: String, role: SdkFieldRole },
     StructuralForm { path: String },
@@ -162,12 +177,21 @@ impl JourneyQuestion {
     pub fn choices(&self) -> &[Value] {
         &self.choices
     }
+    /// Whether a checklist item is admitted by the current question's schema.
+    pub fn choice_enabled(&self, value: &Value) -> bool {
+        self.kind != JourneyQuestionKind::MultipleSelection
+            || schema_accepts(&self.schema["items"], value) == Some(true)
+    }
     pub fn kind(&self) -> JourneyQuestionKind {
         self.kind
     }
-    /// Suggested model choices do not restrict an otherwise schema-valid answer.
+    /// Suggested model or image choices do not restrict an otherwise
+    /// schema-valid answer.
     pub fn allows_custom_answer(&self) -> bool {
-        self.kind == JourneyQuestionKind::InferenceModel
+        matches!(
+            self.kind,
+            JourneyQuestionKind::InferenceModel | JourneyQuestionKind::Image
+        )
     }
     pub fn suggestion(&self) -> Option<&Value> {
         self.suggestion.as_ref()
@@ -345,6 +369,43 @@ impl JourneyState {
         })
     }
 
+    /// For the question with ID `question`, when it asks for the image of a
+    /// managed service that runs on a managed Docker gateway's engine, the
+    /// read of that engine's runtime images for the service's backend.
+    pub fn runtime_images_request(&self, question: &str) -> Option<RuntimeImagesRequest> {
+        let name = question
+            .strip_prefix("/spec/services/")?
+            .strip_suffix("/image")?;
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
+        let values = &self.authored.values;
+        let service = values.pointer(&format!("/spec/services/{name}"))?;
+        // A placed service runs on its own host, which onboarding doesn't read.
+        if service.get("placement").is_some()
+            || values
+                .pointer("/spec/gateway/management")
+                .and_then(Value::as_str)
+                != Some("managed")
+        {
+            return None;
+        }
+        let backend = runtime_backend(service.get("kind")?.as_str()?)?;
+        let (target, engine) = gateway_engine(values)?;
+        let engine = values.pointer(&engine)?.as_str()?;
+        let authenticated = service
+            .get("authentication")
+            .is_some_and(|authentication| !authentication.is_null());
+        (target == "docker" && !engine.is_empty()).then(|| RuntimeImagesRequest {
+            engine: engine.to_owned(),
+            backend: backend.to_owned(),
+            labels: nemoclaw_sdk::services::installers::runtime_image_labels(
+                backend,
+                authenticated,
+            ),
+        })
+    }
+
     pub fn values(&self) -> &Value {
         &self.authored.values
     }
@@ -418,11 +479,24 @@ impl JourneyState {
     }
 }
 
+/// The backend label that the runtime image of a managed service `kind` sets,
+/// which also names the image among a release's pins.
+pub(crate) fn runtime_backend(kind: &str) -> Option<&'static str> {
+    match kind {
+        "vllm" => Some("vllm"),
+        "ollama" => Some("ollama"),
+        "llamaCpp" => Some("llama-cpp"),
+        "nim" => Some("nim"),
+        _ => None,
+    }
+}
+
 mod answer;
 mod authored_values;
 mod decision_record;
 mod journey_position;
 mod mutation;
+mod network;
 mod observations;
 mod paths;
 mod resolver;

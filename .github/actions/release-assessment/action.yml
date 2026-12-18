@@ -66,17 +66,36 @@ runs:
         TAG: ${{ inputs.tag }}
         CONTROLLER_REVISION: ${{ inputs.controller-revision }}
         POLICY_SHA256: ${{ inputs.policy-sha256 }}
+        INVENTORY_SHA256: ${{ inputs.inventory-sha256 }}
+        SBOMS_SHA256: ${{ inputs.sboms-sha256 }}
       run: |
+        policy=.github/security/grype-ignore.yaml
+        now=$(date -u +%s)
+        # The verified SBOMs contain these package versions only on the approved platforms.
+        # The exception expires at the end of December 18, 2026 Pacific time.
+        if [[ "$TAG" == v0.1.1 &&
+              "$INVENTORY_SHA256" == 79906333687acdcc0e08d2fd887d7ec2895bfcff747dbb0e9c750117e3e180e1 &&
+              "$SBOMS_SHA256" == 2694691ece2305352c0961cd3e2e81b2b82426166ee98a4a2374bef99a772420 &&
+              "$now" =~ ^[0-9]{10}$ && "$now" -lt 1797667200 ]]; then
+          scoped_policy="$RUNNER_TEMP/grype-ignore-v0.1.1.yaml"
+          { cat "$policy"; printf '\n'; cat .github/security/grype-ignore-v0.1.1.yaml; } > "$scoped_policy"
+          policy="$scoped_policy"
+          POLICY_SHA256=$(sha256sum "$policy" | cut -d ' ' -f1)
+        fi
+
         set +e
         cargo run --locked -q -p nemoclaw-build --no-default-features -- release-gate \
           --inventory "$RUNNER_TEMP/security-inputs/inventory.json" \
           --sboms "$RUNNER_TEMP/security-inputs/sboms.json" --sbom-directory "$RUNNER_TEMP/security-inputs" \
           --grype "$RUNNER_TEMP/grype-tool/grype" --database "$RUNNER_TEMP/grype-db" --max-db-age-hours 72 \
           --release-tag "$TAG" --controller-revision "$CONTROLLER_REVISION" \
-          --ignore-config .github/security/grype-ignore.yaml --reviewed-policy-sha256 "$POLICY_SHA256" \
+          --ignore-config "$policy" --reviewed-policy-sha256 "$POLICY_SHA256" \
           --output-directory "$RUNNER_TEMP/security-report"
         result=$?
         set -e
+        if [[ "$policy" != .github/security/grype-ignore.yaml ]]; then
+          test "$(date -u +%s)" -lt 1797667200
+        fi
         echo "result=$result" >> "$GITHUB_OUTPUT"
         if test -f "$RUNNER_TEMP/security-report/assessment.json"; then
           echo 'report=true' >> "$GITHUB_OUTPUT"

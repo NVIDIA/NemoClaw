@@ -158,10 +158,8 @@ impl Document {
                 .integration_bindings(&self.spec.integrations)
                 .expect("validated integration references")
             {
-                match binding.definition {
-                    Integration::WebSearch(search) => names.push(&search.credential.env),
-                    Integration::Api(api) => names.push(&api.credential.env),
-                }
+                let Integration::Api(api) = binding.definition;
+                names.push(&api.credential.env);
             }
         }
         names.sort_unstable();

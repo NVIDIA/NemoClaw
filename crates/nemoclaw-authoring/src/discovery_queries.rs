@@ -65,7 +65,8 @@ pub fn discovery_queries(
             DiscoveryQuery::Fabric(request) => !request.engine.is_empty(),
             DiscoveryQuery::Gateway(_)
             | DiscoveryQuery::Credential(_)
-            | DiscoveryQuery::AgentImages(_) => true,
+            | DiscoveryQuery::AgentImages(_)
+            | DiscoveryQuery::RuntimeImages(_) => true,
         })
         .collect();
     queries.extend(credential_queries(document));

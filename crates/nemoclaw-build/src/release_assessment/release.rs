@@ -446,8 +446,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_final_release_matches_candidate_images_and_the_tagged_runner_source() {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    fn only_the_tagged_runner_may_differ_from_the_rescanned_candidate() {
+        use std::{fs, process::Command};
         let workflow: Value =
             serde_saphyr::from_str(include_str!("../../../../.github/workflows/release.yml"))
                 .unwrap();
@@ -455,110 +455,58 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|v| v["name"] == "Require a tested release candidate")
+            .find(|v| v["name"] == "Require the inventory scanned before signing")
             .unwrap()["run"]
             .as_str()
             .unwrap();
-        let inventory = |images: &[(&str, &[&str])], runner: Option<&str>| {
-            let mut images: Vec<Value> = images
-                .iter()
-                .map(|(name, platforms)| {
-                    json!({
-                        "name": name,
-                        "repository": format!("ghcr.io/nvidia/nemoclaw/v1/{name}"),
-                        "index_digest": "sha256:index",
-                        "manifests": {"manifests": platforms.iter().map(|d| json!({"digest": d})).collect::<Vec<_>>()},
-                    })
-                })
-                .collect();
-            if let Some(version) = runner {
-                let manifests = ["amd64", "arm64"].map(|arch| {
-                    json!({
-                        "platform": {"os": "linux", "architecture": arch},
-                        "digest": format!("sha256:{version}-{arch}")
-                    })
-                });
-                images.push(json!({
-                    "name": "cli",
-                    "manifests": {"manifests": manifests}
-                }));
-            }
-            serde_json::to_vec(&images).unwrap()
+        let image = |name: &str, version: &str| {
+            let manifests = ["amd64", "arm64"].map(|arch| {
+                json!({"platform": {"os": "linux", "architecture": arch},
+                    "digest": format!("sha256:{version}-{arch}")})
+            });
+            json!({"name": name, "repository": format!("ghcr.io/nvidia/nemoclaw/v1/{name}"),
+                "index_digest": format!("sha256:{version}"), "manifests": {"manifests": manifests}})
         };
-        let agents = [
-            ("pi", &["sha256:a", "sha256:b"][..]),
-            ("proxy", &["sha256:c"][..]),
-        ];
-        let tested = inventory(&agents, Some("final"));
-        let reordered = inventory(
-            &[("proxy", &["sha256:c"]), ("pi", &["sha256:b", "sha256:a"])],
-            Some("rc"),
-        );
-        let changed = inventory(
-            &[("pi", &["sha256:a", "sha256:d"]), ("proxy", &["sha256:c"])],
-            Some("rc"),
-        );
-        for (candidate, bytes, final_checksum, revision, allowed) in [
-            (
-                "v0.1.1-rc.2",
-                reordered.clone(),
-                hash(&tested),
-                "same",
-                true,
-            ),
-            ("v0.1.1-rc.2", reordered, hash(&tested), "other", false),
-            (
-                "v0.1.1-rc.1",
-                inventory(&agents, None),
-                hash(&tested),
-                "same",
-                false,
-            ),
-            ("v0.1.1-rc.1", changed, hash(&tested), "same", false),
-            ("v0.1.10-rc.1", tested.clone(), hash(&tested), "same", false),
-            ("v0.1.1-rc.2", tested.clone(), hash(b"other"), "same", false),
+        let agent = image("hermes", "agent");
+        let runner = image("cli", "final");
+        let candidate = json!([agent, image("cli", "rc")]).to_string();
+        let release = json!([agent, runner]);
+        let mut incomplete = release.clone();
+        incomplete[1]["manifests"]["manifests"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        let mut changed = release.clone();
+        changed[0]["manifests"]["manifests"][0]["digest"] = json!("sha256:other");
+        let mut renamed = release.clone();
+        renamed[1]["repository"] = json!("ghcr.io/nvidia/nemoclaw/v1/other");
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("pins")).unwrap();
+        fs::write(root.path().join("rc-inventory.json"), &candidate).unwrap();
+        let scanned = hash(candidate.as_bytes());
+        let rc = "v0.1.1-rc.2";
+        for (tag, checksum, staged, allowed) in [
+            (rc, &scanned, release.clone(), true),
+            (rc, &scanned, json!([runner, agent]), false),
+            (rc, &scanned, changed, false),
+            (rc, &scanned, renamed, false),
+            (rc, &scanned, incomplete, false),
+            (rc, &scanned, json!([agent]), false),
+            ("v0.1.10-rc.1", &scanned, release.clone(), false),
+            (rc, &hash(b"other"), release.clone(), false),
+            (rc, &String::new(), release, false),
         ] {
-            let root = tempfile::tempdir().unwrap();
-            let fixture = root.path().join("fixture");
-            let bin = root.path().join("bin");
-            fs::create_dir(&fixture).unwrap();
-            fs::create_dir(&bin).unwrap();
-            fs::write(fixture.join("v0.1.1.json"), &tested).unwrap();
-            fs::write(fixture.join(format!("{candidate}.json")), bytes).unwrap();
-            fs::write(fixture.join("tags"), format!("v0.1.1\n{candidate}\n")).unwrap();
-            let git = bin.join("git");
-            fs::write(
-                &git,
-                "#!/bin/sh\ntest \"$1\" = rev-parse || exit 2\necho \"$RC_REVISION\"\n",
-            )
-            .unwrap();
-            fs::set_permissions(git, fs::Permissions::from_mode(0o700)).unwrap();
-            let gh = bin.join("gh");
-            fs::write(&gh, "#!/bin/sh\ncase \"$1 $2\" in\n'release list') /bin/cat \"$FIXTURE/tags\" ;;\n'release download') tag=$3; out=; while [ $# -gt 0 ]; do [ \"$1\" = --output ] && out=$2; shift; done; [ -f \"$FIXTURE/$tag.json\" ] || exit 1; /bin/cat \"$FIXTURE/$tag.json\" > \"$out\" ;;\n*) exit 2 ;;\nesac\n").unwrap();
-            fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
-            if !["/usr/bin/sha256sum", "/bin/sha256sum"]
-                .iter()
-                .any(|p| std::path::Path::new(p).exists())
-            {
-                let shim = bin.join("sha256sum");
-                fs::write(&shim, "#!/bin/sh\nexec /usr/bin/shasum -a 256 \"$@\"\n").unwrap();
-                fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
-            }
+            fs::write(root.path().join("pins/inventory.json"), staged.to_string()).unwrap();
             let output = Command::new("/bin/bash")
                 .args(["-euo", "pipefail", "-c", script])
                 .env_clear()
-                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-                .env("FIXTURE", &fixture)
                 .env("RUNNER_TEMP", root.path())
-                .env("GITHUB_STEP_SUMMARY", root.path().join("summary"))
-                .env("GITHUB_REPOSITORY", "fixture/repository")
-                .env("GITHUB_SHA", "same")
-                .env("RC_REVISION", revision)
                 .env("TAG", "v0.1.1")
-                .env("INVENTORY_SHA256", &final_checksum)
+                .env("RC", tag)
+                .env("SCANNED_INVENTORY", checksum)
                 .output()
                 .unwrap();
-            assert_eq!(output.status.success(), allowed);
+            assert_eq!(output.status.success(), allowed, "{output:?}");
         }
     }
 }

@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::labels::display_value;
+use crate::express::{Express, Platform};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nemoclaw_authoring::{
-    Capabilities, Diagnostics, JourneyQuestion, JourneyResolution, JourneyState,
+    AgentImageSource, Capabilities, Diagnostics, JourneyQuestion, JourneyQuestionKind,
+    JourneyResolution, JourneyState,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
 use nemoclaw_sdk::{config::Document, discovery::DiscoveryRequest};
@@ -14,14 +16,41 @@ use std::{
     path::PathBuf,
 };
 
+/// Where an automatically selected image came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AutomaticImageKind {
+    Agent(AgentImageSource),
+    Runtime,
+}
+
+/// An image the journey chose automatically, shown on the following question.
+pub(super) struct AutomaticImage {
+    pub(super) reference: String,
+    pub(super) kind: AutomaticImageKind,
+}
+
+/// What the welcome screen offers this machine.
+pub(super) enum ExpressChoice {
+    /// Express for this machine and the journey it starts. The guided journey
+    /// stays available.
+    Offered {
+        express: Express,
+        state: Box<JourneyState>,
+        guided: Box<JourneyState>,
+    },
+    /// A DGX Spark or DGX Station that doesn't qualify, and why.
+    Unavailable { platform: Platform, reason: String },
+}
+
 pub(crate) struct JourneyWizard {
     pub(super) capabilities: Capabilities,
     /// Private, with `observations`, so every change clears `resolution`.
     state: JourneyState,
-    pub(super) history: Vec<JourneyState>,
+    pub(super) history: Vec<(JourneyState, Option<Vec<Value>>)>,
     pub(super) selected: usize,
     pub(super) selection_changed: bool,
     pub(super) custom_answer: bool,
+    pub(super) checked: Option<Vec<Value>>,
     observations: DiscoveryObservations,
     /// The last resolution of `state` with `observations`. Resolving
     /// validates and parses the whole document, and the view, the next
@@ -35,8 +64,13 @@ pub(crate) struct JourneyWizard {
     /// The engines this machine's environment names, read before the first question.
     pub(super) local_engine_candidates: Vec<DiscoveryRequest>,
     pub(super) input: String,
-    /// The image selected by discovery, shown on the following question.
-    pub(super) automatic_image: Option<String>,
+    /// The image the journey selected and where it came from, shown on the
+    /// following question.
+    pub(super) automatic_image: Option<AutomaticImage>,
+    /// The user went back and hasn't answered since. A read that lands
+    /// meanwhile doesn't answer an image question, so it can't replace the
+    /// question going back reached.
+    returned: bool,
     pub(super) error: Option<String>,
     pub(super) started: bool,
     pub(super) accepted: bool,
@@ -48,6 +82,10 @@ pub(crate) struct JourneyWizard {
     pub(super) output: Option<PathBuf>,
     /// Whether the review shows the saved YAML under its summary.
     pub(super) show_configuration: bool,
+    /// Express on this machine, once it has been read.
+    pub(super) express: Option<ExpressChoice>,
+    /// Whether this machine has been read for Express.
+    pub(super) express_checked: bool,
 }
 
 impl JourneyWizard {
@@ -59,6 +97,7 @@ impl JourneyWizard {
             selected: 0,
             selection_changed: false,
             custom_answer: false,
+            checked: None,
             observations: DiscoveryObservations::new(),
             resolution: RefCell::new(None),
             resolutions: Cell::new(0),
@@ -67,6 +106,7 @@ impl JourneyWizard {
             local_engine_candidates: Vec::new(),
             input: String::new(),
             automatic_image: None,
+            returned: false,
             error: None,
             started: false,
             accepted: false,
@@ -74,7 +114,42 @@ impl JourneyWizard {
             review_scroll_limit: Cell::new(0),
             output: None,
             show_configuration: false,
+            express: None,
+            express_checked: false,
         }
+    }
+
+    /// Offer `express`, which starts `state`, beside the guided journey.
+    pub(super) fn offer_express(&mut self, express: Express, state: JourneyState) {
+        self.express = Some(ExpressChoice::Offered {
+            express,
+            state: Box::new(state),
+            guided: Box::new(self.state.clone()),
+        });
+    }
+
+    /// Say why this DGX Spark or DGX Station doesn't qualify for Express.
+    pub(super) fn express_unavailable(&mut self, platform: Platform, reason: String) {
+        self.express = Some(ExpressChoice::Unavailable { platform, reason });
+    }
+
+    /// Leave the welcome screen: for Express when `express` and it is
+    /// offered, otherwise for the guided questions.
+    pub(super) fn begin(&mut self, express: bool) {
+        if let Some(ExpressChoice::Offered { state, guided, .. }) = &self.express {
+            self.state = if express { state } else { guided }.as_ref().clone();
+            self.history.clear();
+            self.automatic_image = None;
+            self.returned = false;
+            self.changed();
+        }
+        self.selected = 0;
+        self.selection_changed = false;
+        self.custom_answer = false;
+        self.checked = None;
+        self.input.clear();
+        self.error = None;
+        self.started = true;
     }
 
     /// Name `output` on the review as the file saving writes.
@@ -158,15 +233,21 @@ impl JourneyWizard {
         // An image chosen for the user that the review's read rejects is asked
         // for again, with why.
         self.state.withdraw_rejected_images(&self.observations);
+        if !self.returned {
+            self.answer_single_images();
+        }
+        self.invalidate();
+    }
+
+    /// Answer an agent or runtime image question that has one image to offer,
+    /// and name the image on the following question.
+    fn answer_single_images(&mut self) {
         let before = self.state.clone();
-        if self
+        if let Some(source) = self
             .state
             .answer_single_agent_images(&self.capabilities, &self.observations)
         {
-            // The chosen image is a default the user didn't confirm: going
-            // back from the next question asks for it.
-            self.history.push(before);
-            self.automatic_image = self
+            let image = self
                 .state
                 .values()
                 .pointer("/spec/sandboxes")
@@ -177,8 +258,29 @@ impl JourneyWizard {
                         .find_map(|sandbox| sandbox.pointer("/image/ref").and_then(Value::as_str))
                 })
                 .map(str::to_owned);
+            // A local image is a default the user didn't confirm: going back
+            // from the next question asks for it, even when the release also
+            // lists it. The release's image comes with the harness, so going
+            // back asks for the harness instead.
+            if source == AgentImageSource::Local {
+                self.history.push((before, None));
+            }
+            self.automatic_image = image.map(|reference| AutomaticImage {
+                reference,
+                kind: AutomaticImageKind::Agent(source),
+            });
         }
-        self.invalidate();
+        let before = self.state.clone();
+        if let Some(reference) = self
+            .state
+            .answer_single_runtime_images(&self.capabilities, &self.observations)
+        {
+            self.history.push((before, None));
+            self.automatic_image = Some(AutomaticImage {
+                reference,
+                kind: AutomaticImageKind::Runtime,
+            });
+        }
     }
 
     fn invalidate(&mut self) {
@@ -205,8 +307,38 @@ impl JourneyWizard {
         self.started && matches!(self.question(), Ok(None))
     }
 
+    pub(super) fn checked<'a>(&'a self, question: &'a JourneyQuestion) -> &'a [Value] {
+        self.checked
+            .as_deref()
+            .or_else(|| question.suggestion()?.as_array().map(Vec::as_slice))
+            .unwrap_or_default()
+    }
+
+    fn toggle_choice(&mut self) {
+        let Ok(Some(question)) = self.question() else {
+            return;
+        };
+        let Some(choice) = question.choices().get(self.choice_index(&question)) else {
+            return;
+        };
+        if !question.choice_enabled(choice) {
+            self.error = Some("This preset conflicts with a grant supplied by the template. Rename that grant or edit network access manually.".into());
+            return;
+        }
+        let mut checked = self.checked(&question).to_vec();
+        if checked.contains(choice) {
+            checked.retain(|value| value != choice);
+        } else {
+            checked.push(choice.clone());
+        }
+        self.checked = Some(checked);
+        self.error = None;
+    }
+
     pub(super) fn choice_index(&self, question: &JourneyQuestion) -> usize {
-        if self.selection_changed {
+        if self.selection_changed
+            || question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+        {
             return self.selected;
         }
         question
@@ -239,14 +371,23 @@ impl JourneyWizard {
         }
         answered?;
         self.automatic_image = None;
-        self.history.push(previous);
+        self.history.push((previous, self.checked.take()));
+        self.returned = false;
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
         self.custom_answer = false;
+        self.checked = None;
         self.input.clear();
         self.error = None;
         Ok(())
+    }
+
+    pub(super) fn can_delegate(&self) -> bool {
+        self.input.is_empty()
+            && !self.selection_changed
+            && !self.custom_answer
+            && self.checked.is_none()
     }
 
     pub(super) fn delegate(&mut self) {
@@ -255,8 +396,9 @@ impl JourneyWizard {
             .delegate_remaining(&self.capabilities, &self.observations)
         {
             Ok(delegated) => {
-                self.history.push(self.state.clone());
+                self.history.push((self.state.clone(), self.checked.take()));
                 self.state = delegated;
+                self.returned = false;
                 self.changed();
                 self.error = None;
             }
@@ -276,14 +418,16 @@ impl JourneyWizard {
 
     pub(super) fn back(&mut self) {
         self.automatic_image = None;
-        if let Some(previous) = self.history.pop() {
+        if let Some((previous, checked)) = self.history.pop() {
             self.state = previous;
             // Answering the image again would skip the question going back
-            // just reached.
+            // just reached, now or when a read lands before the next answer.
+            self.returned = true;
             self.invalidate();
             self.selected = 0;
             self.selection_changed = false;
             self.custom_answer = false;
+            self.checked = checked;
             self.input.clear();
             self.error = None;
         } else {
@@ -324,7 +468,8 @@ impl JourneyWizard {
                     .min(self.review_scroll_limit.get());
             }
             Ok(Some(question)) if !question.choices().is_empty() => {
-                // The choices, then "Type another model" or "Omit" where offered.
+                // The choices, then a custom entry ("Type another ...") or
+                // "Omit" where offered.
                 let last = (question.choices().len()
                     + usize::from(question.allows_custom_answer())
                     + usize::from(question.omittable()))
@@ -337,8 +482,8 @@ impl JourneyWizard {
     }
 
     /// The suggestion a text question shows while its answer is empty, and
-    /// accepts on Enter. The text a model menu opens for another identifier
-    /// has none: Enter there needs a typed identifier.
+    /// accepts on Enter. The text a choice menu opens for a custom answer has
+    /// none: Enter there needs a typed value.
     pub(super) fn placeholder(&self, question: &JourneyQuestion) -> Option<String> {
         if !question.choices().is_empty() {
             return None;
@@ -353,10 +498,17 @@ impl JourneyWizard {
         &self,
         question: &JourneyQuestion,
     ) -> Result<Option<Value>, String> {
+        if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection {
+            return Ok(Some(Value::Array(self.checked(question).to_vec())));
+        }
         if !question.choices().is_empty() {
             if question.allows_custom_answer() && self.custom_answer {
                 return if self.input.trim().is_empty() {
-                    Err("Enter a model identifier.".into())
+                    let message = match question.kind() {
+                        JourneyQuestionKind::Image => "Enter an image reference.",
+                        _ => "Enter a model identifier.",
+                    };
+                    Err(message.into())
                 } else {
                     Ok(Some(Value::String(self.input.clone())))
                 };
@@ -390,7 +542,7 @@ impl JourneyWizard {
 
     pub(super) fn advance(&mut self) {
         if !self.started {
-            self.started = true;
+            self.begin(true);
             return;
         }
         let resolution = match self.resolution() {
@@ -430,10 +582,18 @@ impl JourneyWizard {
     pub(super) fn press(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            KeyCode::Char('g' | 'G') if !self.started => self.begin(false),
             KeyCode::Char('o') if control => self.omit(),
             KeyCode::Char('a') if control => self.input.clear(),
             KeyCode::Tab if self.reviewing() => self.toggle_configuration(),
             KeyCode::Tab => self.edit_suggestion(),
+            KeyCode::Char(' ')
+                if self.question().ok().flatten().is_some_and(|q| {
+                    q.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
+                }) =>
+            {
+                self.toggle_choice()
+            }
             KeyCode::Enter => self.advance(),
             KeyCode::Left => self.back(),
             KeyCode::Up => self.previous(),

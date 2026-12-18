@@ -288,37 +288,41 @@ produces a failed `reports/cleanup.json` with `state: unavailable`; it cannot
 establish successful cleanup. These checks preserve the original scenario
 failure and never remove another run's deployment to make a host available.
 
-For persistent Nemotron vLLM cases, host provisioning can install the root-owned
+For prioritized local vLLM cases, host provisioning installs the root-owned
 `/usr/local/libexec/colorunner-model-cache` helper. A successful cold run publishes
-its verified model files. Subsequent runs mount those files read-only into a
-fresh model volume; status, credentials, and deployment state stay
-per run. Managed and external DGX setup install the helper. E2E cache eligibility
-is limited to pinned `nvidia/NVIDIA-Nemotron-*` repositories in the `super` service
-on `unix:///var/run/docker.sock`. Qwen, other models and engines, remote Docker,
-and multiple vLLM services keep their original paths. The RTX PRO 6000 lane is
-unchanged. The workflow does not configure host storage. Hosts without the
-helper keep the original acquisition path. The cache survives image replacement
-on an intact host, but does not provide cross-host persistence.
+verified model files. Subsequent runs mount those files read-only into a fresh
+model volume; status, credentials and deployment state stay per run. Eligibility
+covers pinned `nvidia/NVIDIA-Nemotron-*` repositories in the `super` service and
+`nvidia/Qwen3.6-35B-A3B-NVFP4` in the `qwen` service with hardware profile
+`rtx-spark`. Both require one vLLM service and local Docker at
+`unix:///var/run/docker.sock`. Other models, profiles, engines, remote Docker and
+multiple vLLM services keep their original acquisition paths. The RTX PRO 6000
+lane is unchanged. Hosts without the helper keep the original acquisition path.
+The public E2E workflow does not install privileged host software.
 
-Those cases also reuse the model server's engine caches: the kernels that vLLM
+The Nemotron cases also reuse the model server's engine caches: the kernels that vLLM
 compiles and its autotune results, in `/data/vllm-cache`. Before apply, the case
 copies what earlier successful cases kept in the `nemoclaw-ci-engine-cache` Docker
-volume into the model volume that the helper created. After a successful
-scenario, it adds the files that this run compiled and never replaces a kept
-file. `reports/engine-cache.json` records both steps. The volume has one directory
-for each model revision and belongs to the runner's Docker engine, so a host
-without the helper, a new model revision, and a new vLLM image each start cold
-once.
+volume into the `super` model volume that the helper created. After a
+successful scenario, it adds the files that this run compiled and never replaces
+a kept file. `reports/engine-cache.json` records both steps. The volume has one
+directory for each model revision and belongs to the runner's Docker engine.
 
-RTX Spark is the separate ARM64 Windows/WSL target. Its Qwen3.6
-[example](../../examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
-uses the `qwen` service and keeps the original acquisition path rather than the `super`/Nemotron cache helper. When cache reuse is extended to RTX Spark, install the trusted helper
-inside its owned Linux guest with its Docker daemon. Windows/WSL host preparation
-and the RTX E2E lane are established separately from cache reuse. Track the
-remaining cache qualification in
-[#13936](https://github.com/NVIDIA/NemoClaw/issues/13936). Qualify cache reuse and
-cleanup through WSL stop/start and Windows reboot before claiming cache
-readiness. A passing uncached application run does not establish those outcomes.
+On RTX Spark, Colorunner installs the trusted helper inside the owned Ubuntu
+WSL2 guest after runtime verification. The model cache and recovery journal stay
+on that guest's Linux filesystem. Each deployment retains its own `qwen` volume,
+state and writable engine storage; only verified model files are mounted
+read-only. RTX Qwen does not reuse compiled kernels or autotune results between
+deployments. The cache survives replacement of containers and images on an intact
+guest filesystem. It does not provide cross-host persistence; replacing or
+reimaging the guest starts cold.
+
+Track RTX cache qualification in
+[#13936](https://github.com/NVIDIA/NemoClaw/issues/13936). Cache eligibility and
+helper installation do not establish live cache readiness. Qualify miss/hit,
+cancellation cleanup, WSL stop/start and Windows reboot with subsequent
+inference and cleanup before claiming those outcomes. Earlier RTX runs whose
+cache state was `unused` remain uncached application evidence.
 
 The case records cache availability and publication or release outcomes in
 `reports/model-cache.json`. Invalid entries fall back to acquisition before
@@ -563,7 +567,7 @@ The stub also names a marker in the changed instructions, so each changed agent'
 In each new sandbox, the workspace and artifacts markers and the skills' hashes must be as before, and for Hermes, its kept native home, `/sandbox/artifacts/.fabric/state/nvidia.fabric.hermes/hermes`, must still hold the request that its first runtime answered and the prompt typed in its terminal UI, which shows that the terminal UI's turn ran on the runtime's Hermes home.
 `openshell sandbox list --ids` must list each new sandbox and not the old one, whose runtime ran in it.
 `tofu test` removes the caller's volumes after the case; `docker-dummy` checks that destroy keeps a caller's volume.
-Conversation continuity after a replacement is out of scope ([#14495](https://github.com/NVIDIA/NemoClaw/issues/14495)), and Fabric's [Hermes E2E test](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/tests/e2e/test_hermes_e2e.py#L450), not this case, checks that the next runtime loads a skill Hermes created with its own tools ([#14289](https://github.com/NVIDIA/NemoClaw/issues/14289)).
+Conversation continuity after a replacement is out of scope ([#14495](https://github.com/NVIDIA/NemoClaw/issues/14495)), and Fabric's [Hermes E2E test](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/tests/e2e/test_hermes_e2e.py#L450), not this case, checks that the next runtime loads a skill Hermes created with its own tools ([#14289](https://github.com/NVIDIA/NemoClaw/issues/14289)).
 The SDK, contract, and integration suites own the rest: which changes replace a sandbox, plan and apply agreement, the order in which the old runtime stops and the new one starts, and an unchanged apply after a replacement ([#14290](https://github.com/NVIDIA/NemoClaw/issues/14290)).
 
 ## Docker Gateway Isolation

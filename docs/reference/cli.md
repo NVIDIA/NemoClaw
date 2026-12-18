@@ -20,11 +20,32 @@ Each command takes the following input and has the following result:
 | `nemoclaw plan FILE` | YAML path or `-` for stdin | Text preview. Observes resources without mutating runtime resources. |
 | `nemoclaw plan --destroy` | Retained state, without YAML | Text preview of workload deletion and retention. |
 | `nemoclaw apply FILE` | YAML path or `-` for stdin | Text result. Computes a checked plan and applies it. |
+| `nemoclaw diagnostics --output FILE` | Saved setup failure | New local tar archive for review. |
 | `nemoclaw export` | Retained state, without YAML | Observed YAML after configuration and ownership checks. |
 | `nemoclaw export FILE --format hcl --output DIR` | YAML path or `-` for stdin | A new OpenTofu project in HCL, written once to `DIR`, which must be new or empty. Reads no state and no target. |
 | `nemoclaw export --format hcl --output DIR` | Retained state, without YAML | The deployment's OpenTofu project in HCL, written once to `DIR`, which must be new or empty, with a copy of the deployment's OpenTofu state. |
 | `nemoclaw destroy` | Retained state, without YAML | Text result. Removes owned workloads under the retention rules. |
 | `nemoclaw openshell [--] ARGS` (alias `osh`) | Retained state and any referenced TLS files | Runs the bundle's pinned OpenShell CLI against the saved gateway and workspace. Supports gateways with no authentication, mTLS, or OIDC. |
+
+### Collecting Setup Diagnostics
+
+After a failed or interrupted plan or apply, run the following command with the same user account and state directory:
+
+```console
+nemoclaw diagnostics --output setup.tar
+tar -xOf setup.tar setup.json
+```
+
+Review the JSON before attaching the archive to a support request.
+It contains the operation, time, versions, a hash of the state directory path, recent steps, and a sanitized failure summary.
+The summary can still name resources or include sensitive text that the CLI cannot recognize.
+The command excludes raw configuration, state, and Fabric messages. It never contacts the deployment or uploads the archive.
+Choose a new output path. The command refuses to overwrite files.
+
+The CLI keeps one failure per state directory in `nemoclaw-setup` under an absolute `XDG_STATE_HOME` or, by default, under NemoClaw's user configuration directory.
+A successful retry leaves the failure available. Check its timestamp before sharing.
+The CLI keeps up to 32 recent steps and includes recognized fields from a referenced Fabric startup report.
+An unavailable report appears as `unavailable`. If the CLI cannot save the failure, setup still returns its original error and an earlier record may remain.
 
 ### Running OpenShell Against a Deployment
 
@@ -182,7 +203,10 @@ Each option applies to the commands in its scope:
 | `--bundle DIR` | All commands | Explicit verified bundle for lifecycle commands. Defaults to the bundle containing the CLI. |
 | `--verbose`, `-v` | All commands | Include internal resource addresses and completed-step timings. |
 | `--progress MODE` | All commands | `auto` (default) selects inline terminal progress or plain redirected output. `plain` disables animation. `off` suppresses progress. |
+| `--output FILE`, `-o FILE` | `diagnostics` | Create a new tar archive. |
 | `--output FILE`, `-o FILE` | `export`, `onboard` | Write YAML to a file. Onboarding requires a new file. |
+| `--express` | `onboard` | Start [Express](../get-started/onboard.md#using-express-on-dgx-spark-and-dgx-station) without the offer, or fail with the reason this machine doesn't qualify. Cannot be combined with a template or `--no-express`. |
+| `--no-express` | `onboard` | Don't read this machine for Express or offer it. Cannot be combined with a template. |
 | `--output FORMAT`, `-o FORMAT` | `plan`, `apply`, `destroy` | Select `text` (default) or `json`, including destroy previews. |
 | `--non-interactive` | `plan`, `apply` | Resolve credentials from `NAME` or the file that `NAME_FILE` names. Fail instead of prompting for unresolved required references. |
 | `--destroy` | `plan` | Preview destroy. Cannot be combined with a YAML input. |

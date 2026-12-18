@@ -1000,7 +1000,8 @@ fn gateway_observation_resolves_only_gateway_credentials() {
     });
     let sandbox = document.spec.sandboxes.get_mut("assistant").unwrap();
     sandbox.integrations = serde_json::from_value(json!({
-        "search": {"kind": "webSearch", "provider": "brave", "credential": {"env": "SEARCH_KEY"}}
+        "search": {"kind": "api", "endpoints": ["https://api.search.brave.com"],
+            "credential": {"env": "SEARCH_KEY"}}
     }))
     .unwrap();
     sandbox.agent.integration_refs = vec!["search".into()];
