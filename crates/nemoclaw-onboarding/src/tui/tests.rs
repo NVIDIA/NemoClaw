@@ -5258,3 +5258,88 @@ fn while_text_is_typed_the_footer_names_shift_tab_for_back() {
     let shown = screen(&wizard, 72, 24);
     assert!(shown.contains("⇧Tab  back     Esc  quit"), "{shown}");
 }
+
+#[test]
+fn service_image_choices_and_rail_label_the_runtime_not_the_sandbox_harness() {
+    let local = "ghcr.io/nvidia/nemoclaw/vllm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = at_the_service_image_question(with_release_vllm_image(RELEASE_VLLM_IMAGE));
+    let query = runtime_images_probe(&wizard).expect("service image probe");
+    wizard.record(query, runtime_images(&[RELEASE_VLLM_IMAGE, local]));
+
+    let shown = screen(&wizard, 120, 44);
+    assert!(
+        !shown.contains("Official OpenClaw image"),
+        "service image must not be labelled as the sandbox harness:\n{shown}"
+    );
+    assert!(
+        shown.contains("Official vLLM image · v0.1.0-rc.5"),
+        "expected Official vLLM release label:\n{shown}"
+    );
+
+    // Selecting the official runtime image should also label the rail as vLLM, not OpenClaw.
+    wizard.press(key(KeyCode::Enter));
+    let rail_values: Vec<&str> = wizard
+        .rail
+        .iter()
+        .flatten()
+        .map(|step| step.value.as_str())
+        .collect();
+    assert!(
+        rail_values
+            .iter()
+            .any(|value| value.contains("Official vLLM image")),
+        "expected vLLM runtime image on the rail: {rail_values:?}"
+    );
+    assert!(
+        !rail_values
+            .iter()
+            .any(|value| value.contains("Official OpenClaw image")),
+        "rail must not label the service image as OpenClaw: {rail_values:?}"
+    );
+}
+
+#[test]
+fn service_image_menu_shows_the_selected_digest_even_when_repo_names_differ() {
+    let first =
+        "nc-live-images@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let second =
+        "nc-prototype-vllm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).expect("service image probe");
+    wizard.record(query, runtime_images(&[first, second]));
+
+    let shown = screen(&wizard, 120, 40);
+    assert!(
+        shown.contains("Selected image: sha256:aaaaaaaaaaaa"),
+        "active runtime image digest must be visible:\n{shown}"
+    );
+
+    wizard.press(key(KeyCode::Down));
+    let shown = screen(&wizard, 120, 40);
+    assert!(
+        shown.contains("Selected image: sha256:bbbbbbbbbbbb"),
+        "second runtime image digest must be visible after Down:\n{shown}"
+    );
+}
+
+#[test]
+fn letter_keys_on_a_choice_menu_do_not_corrupt_input_or_block_delegation() {
+    let mut wizard = wizard_at("/spec/gateway/target");
+    assert!(wizard.can_delegate());
+    wizard.press(key(KeyCode::Char('a')));
+    wizard.press(key(KeyCode::Char('q')));
+    assert!(
+        wizard.input.is_empty(),
+        "menu must ignore character typing: {:?}",
+        wizard.input
+    );
+    assert!(
+        wizard.can_delegate(),
+        "stray letter keys on a menu must not block Ctrl+D delegation"
+    );
+    let shown = screen(&wizard, 72, 24);
+    assert!(
+        shown.contains("←  back"),
+        "footer must keep ← back on a menu:\n{shown}"
+    );
+}
