@@ -181,6 +181,10 @@ if [ "$1" = --version ]; then
 fi
 if [ -t 0 ]; then input=terminal; else input=other; fi
 echo "{version} $* stdin=$input cwd=$(pwd)" >> "$HOME/nemoclaw.log"
+if [ -n "${{NEMOCLAW_TEST_WRITE_DEPLOYMENT:-}}" ]; then
+  printf 'saved\n' > deployment.yaml
+fi
+exit "${{NEMOCLAW_TEST_ONBOARD_EXIT:-0}}"
 "#
     )
 }
@@ -558,6 +562,43 @@ fn an_interactive_terminal_continues_into_onboarding_in_the_current_directory() 
         log.trim_end()
             .ends_with(&format!("cwd={}", fixture.home.display())),
         "onboarding saves its YAML where the user ran the command: {log:?}"
+    );
+}
+
+#[test]
+fn failed_onboarding_does_not_suggest_rerunning_onboard_when_deployment_yaml_was_saved() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+
+    let saved = fixture
+        .terminal(&[])
+        .env("NEMOCLAW_TEST_WRITE_DEPLOYMENT", "1")
+        .env("NEMOCLAW_TEST_ONBOARD_EXIT", "1")
+        .output()
+        .unwrap();
+    assert!(!saved.status.success());
+    let saved_text = text(&saved);
+    assert!(
+        saved_text.contains("deployment.yaml was saved"),
+        "saved failure must keep the file named:\n{saved_text}"
+    );
+    assert!(
+        !saved_text.contains("rerun onboarding with:"),
+        "saved failure must not suggest rerunning onboard:\n{saved_text}"
+    );
+
+    let _ = fs::remove_file(fixture.home.join("deployment.yaml"));
+    let unsaved = fixture
+        .terminal(&[])
+        .env("NEMOCLAW_TEST_ONBOARD_EXIT", "1")
+        .output()
+        .unwrap();
+    assert!(!unsaved.status.success());
+    let unsaved_text = text(&unsaved);
+    assert!(
+        unsaved_text.contains("rerun onboarding with:"),
+        "unsaved failure must suggest rerunning onboard:\n{unsaved_text}"
     );
 }
 

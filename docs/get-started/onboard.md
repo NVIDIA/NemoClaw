@@ -1,17 +1,17 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Authoring Deployment YAML With Onboarding
+# Authoring and Launching a Deployment With Onboarding
 
-Use `nemoclaw onboard` to write YAML for a separate deployment.
+Use `nemoclaw onboard` to author deployment YAML, preview the plan, and optionally launch the deployment in one flow.
 Onboarding assigns a fresh `metadata.uid`, even when you start from a template.
-It does not plan, apply, pull images, or create deployment state.
+Pass `--write-only` to save YAML without running `plan` or `apply`, loading a runtime bundle, or creating deployment state.
 
 ## Starting Onboarding
 
 After you [install the CLI and verify its version](install.md), run onboarding in an interactive terminal.
 Onboarding requires a terminal on standard input and standard error.
-It does not load OpenTofu or need a deployment state directory.
+With `--write-only`, it does not load OpenTofu or need a deployment state directory.
 
 If you plan to use a managed Docker or Podman gateway, start the engine so onboarding can check it.
 To deploy OpenClaw or Hermes from a release bundle with local Docker, follow [Deploying Your First Agent](first-deployment.md).
@@ -133,13 +133,15 @@ The file names credential variables, not values.
    Onboarding can omit settings that the deployment uses by default, such as the network tier.
    The summary describes the resulting default network access.
 6. Press **Enter** on the review screen to save.
-   Saving runs neither `plan` nor `apply`. The CLI prints commands for the saved path so you can run them separately.
-   It repeats missing credential references and names the first operation that needs each one.
-   Interactive apply prompts for missing required values with hidden terminal input; non-interactive runs require them in the environment.
+   - By default, onboarding runs `plan` against the saved file, shows a concise summary of what will start, and asks before running `apply`.
+   - Confirming runs `apply`, prompts with hidden terminal input for any credentials missing from the environment, prints interactive access commands (terminal UI, dashboard, and sandbox shell), and offers to open the terminal UI or start a foreground dashboard port forward.
+   - Declining keeps the saved YAML and prints the `nemoclaw apply` command for later.
+   - If `plan` or `apply` fails or is interrupted after saving, the YAML stays on disk, the output names the saved file and retry command, and `nemoclaw diagnostics` captures the failed setup.
+   - Pass `--write-only` to save the YAML and exit without running `plan` or `apply`, and pass `--verbose` to show full `plan` and `apply` resource details.
 
-## Planning the Saved Configuration
+## Planning and Applying Separately
 
-The new file describes a deployment but does not create it.
+When you use `--write-only` or decline `apply` after previewing, the saved file describes a deployment without creating it.
 
 1. Choose a state directory that no other deployment uses.
 2. Provide the [credentials that plan requires](../reference/cli.md#credential-resolution) through a protected environment facility.

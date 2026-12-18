@@ -515,7 +515,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         .join(nemoclaw_sdk::bundle::executable("nemoclaw"));
     let mut command = Command::new(&cli);
     command
-        .args(["onboard", "--express", "--output"])
+        .args(["onboard", "--express", "--write-only", "--output"])
         .arg(&output_path)
         .env("TERM", "xterm-256color")
         .stdin(pty.slave.try_clone().unwrap())

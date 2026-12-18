@@ -27,9 +27,9 @@ It refuses other hosts before downloading anything.
    When another `nemoclaw` that isn't an Agent Configs bundle comes first on `PATH`, such as NemoClaw Classic's, it leaves `PATH` unchanged and prints both paths.
 5. With a terminal on standard error, it runs `nemoclaw onboard` with that terminal as standard input, since standard input is the script under `curl | sh`.
    It doesn't use `/dev/tty`: on macOS, the CLI can't wait for input on it and fails with `Failed to initialize input reader`.
-   Onboarding saves `deployment.yaml` in the current directory. Without a terminal, the script prints the command instead.
+   Onboarding saves `deployment.yaml` in the current directory, previews the plan, and asks before applying. Without a terminal, the script prints the command instead.
 
-The script doesn't install Docker or other prerequisites, and doesn't plan or apply a deployment.
+The script doesn't install Docker or other prerequisites.
 
 ## Testing
 

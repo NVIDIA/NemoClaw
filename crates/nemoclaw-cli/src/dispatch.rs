@@ -50,29 +50,8 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         command,
         ..
     } = cli;
-    if let Command::Onboard { file, output, .. } = &command {
-        let source = file.as_deref().map_or(
-            nemoclaw_onboarding::Source::Defaults,
-            nemoclaw_onboarding::Source::Template,
-        );
-        let saved = nemoclaw_onboarding::author(
-            source,
-            output,
-            true,
-            command.express_mode(),
-            cancel,
-            option_env!("NEMOCLAW_BUNDLE_VERSION"),
-        )
-        .await?;
-        return if saved {
-            let document = document(output, tokio::io::empty(), cancel).await?;
-            *read = Some(document.clone());
-            Ok(CommandResult::Authored {
-                path: Some(output.clone()),
-            })
-        } else {
-            Ok(CommandResult::Authored { path: None })
-        };
+    if let Command::Onboard { .. } = &command {
+        unreachable!("onboard is handled by onboard::run before dispatch");
     }
     if let Command::Export {
         file: Some(file),

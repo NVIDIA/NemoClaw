@@ -16,6 +16,7 @@ use std::{
     io::{IsTerminal, Read, Write},
     path::Path,
 };
+pub use tui::{SelectOption, SelectOutcome, select_inline};
 
 /// Read-only defaults for a new deployment with a fresh identity.
 pub enum Source<'a> {
@@ -113,6 +114,21 @@ fn load_journey(
         .as_deref()
         .and_then(|harness| harness.strip_suffix("/harness/kind"));
     let overrides = sandbox.map(|sandbox| format!("{sandbox}/agent/inference/routes/0/overrides"));
+    let openclaw_values = sandbox.map(|sandbox| {
+        [(
+            format!("{sandbox}/harness/settings/interfaces"),
+            serde_json::json!({"dashboard": {"port": 18789}}),
+        )]
+    });
+    let hermes_values = sandbox.map(|sandbox| {
+        [(
+            format!("{sandbox}/harness/settings/interfaces"),
+            serde_json::json!({
+                "dashboard": {"port": 9119},
+                "terminal": {"port": 9119},
+            }),
+        )]
+    });
     let pi_values = sandbox
         .zip(overrides.as_deref())
         .map(|(sandbox, overrides)| {
@@ -156,6 +172,14 @@ fn load_journey(
         // Offer local container engines by default; a template that names a
         // cluster target still keeps it.
         .offer_targets(["docker", "podman"])
+        // Enable default interactive interfaces for OpenClaw (Control UI) and
+        // Hermes (browser dashboard + terminal UI) so new deployments can be
+        // used right away after onboarding.
+        .harness_values(
+            "nvidia.fabric.openclaw",
+            openclaw_values.into_iter().flatten(),
+        )
+        .harness_values("nvidia.fabric.hermes", hermes_values.into_iter().flatten())
         // A person works with Pi through its terminal UI, which runs only
         // without Pi's embedded SDK session. For a model Pi doesn't ship, Pi
         // also needs its input kinds and cost rates; zero rates turn off

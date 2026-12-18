@@ -63,7 +63,7 @@ pub(crate) enum Command {
         #[arg(value_name = "ARGS", num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<std::ffi::OsString>,
     },
-    /// Author deployment YAML using a template's choices as questionnaire defaults.
+    /// Author deployment YAML, then preview and optionally apply it.
     Onboard {
         /// Complete YAML supported by guided authoring; omission uses built-in defaults.
         #[arg(value_name = "FILE")]
@@ -77,6 +77,9 @@ pub(crate) enum Command {
         /// Don't read this machine for Express or offer it.
         #[arg(long, conflicts_with = "file")]
         no_express: bool,
+        /// Save deployment YAML without running plan or apply.
+        #[arg(long)]
+        write_only: bool,
     },
     /// Preview configuration changes without changing runtime resources.
     #[command(after_help = "Examples:\n  nemoclaw plan spark.yaml\n  nemoclaw plan --destroy")]
@@ -231,6 +234,23 @@ mod tests {
             "onboard must accept a YAML template: {:?}",
             cli.err()
         );
+    }
+
+    #[test]
+    fn onboard_write_only_defaults_false_and_combines_with_express_or_template() {
+        let write_only = |args: &[&str]| {
+            let mut all = vec!["nemoclaw", "onboard"];
+            all.extend(args);
+            let cli = Cli::try_parse_from(all).unwrap();
+            let Command::Onboard { write_only, .. } = cli.command else {
+                unreachable!();
+            };
+            write_only
+        };
+        assert!(!write_only(&[]));
+        assert!(write_only(&["--write-only"]));
+        assert!(write_only(&["--express", "--write-only"]));
+        assert!(write_only(&["example.yaml", "--write-only"]));
     }
 
     #[test]
