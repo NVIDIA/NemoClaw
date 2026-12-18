@@ -1244,7 +1244,7 @@ fn onboarding_started_by_the_installer_reads_keys_from_the_terminal() {
     publish_test_bundle(&fixture);
 
     // Enter on the welcome screen opens the harness question, which offers Hermes.
-    let (seen, output) = fixture.type_in_terminal("Press Enter to begin", b"\r", "Hermes");
+    let (seen, output) = fixture.type_in_terminal("Press Enter to start", b"\r", "Hermes");
 
     assert!(seen, "onboarding moved past its welcome screen:\n{output}");
 }
