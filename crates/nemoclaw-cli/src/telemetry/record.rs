@@ -1,13 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The 5.0 record as Rust types. Every closed list of words is an enum with
-//! `other`, and the JSON schema is generated from these types, so the code and
-//! the schema cannot drift.
+//! The 6.0 record as Rust types. The JSON schema is generated from these
+//! types, so the code and the schema cannot drift. Schema 6.0 lists no values:
+//! a field NemoClaw names itself is an enum here, and a field read from the
+//! machine or the configuration is text sent as read, lowercased and cut to
+//! [`MAX_WORD`] characters.
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
 use std::collections::BTreeSet;
+
+/// The longest text value the schema takes, other than a harness or model name.
+pub const MAX_WORD: usize = 128;
 
 /// A lowercase random UUID (v4), or `unknown` when the install ID file cannot be written.
 pub const INSTALL_ID_PATTERN: &str =
@@ -21,48 +26,76 @@ pub fn matches(pattern: &str, value: &str) -> bool {
     regex::Regex::new(pattern).is_ok_and(|regex| regex.is_match(value))
 }
 
+/// A value as read: trimmed, lowercased, and cut to [`MAX_WORD`] characters,
+/// or `None` when nothing is left.
+pub fn as_read(value: &str) -> Option<String> {
+    let value: String = value.trim().to_lowercase().chars().take(MAX_WORD).collect();
+    let value = value.trim_end().to_string();
+    (!value.is_empty()).then_some(value)
+}
+
+/// The schema of one value: any text up to [`MAX_WORD`] characters.
+fn open_word(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({"type": "string", "maxLength": MAX_WORD})
+}
+
 /// One finished `apply`, `destroy`, or configuration-writing `onboard`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(deny_unknown_fields, title = "nemoclaw_deployment_finished")]
 pub struct Record {
+    #[schemars(schema_with = "open_word")]
     pub nvidia_source: NvidiaSource,
-    #[schemars(regex(pattern = INSTALL_ID_PATTERN))]
+    #[schemars(schema_with = "open_word")]
     pub install_id: String,
     pub first_run: bool,
-    #[schemars(length(max = 96), regex(pattern = TEST_LABEL_PATTERN))]
+    #[schemars(schema_with = "open_word")]
     pub test_label: String,
+    #[schemars(schema_with = "open_word")]
     pub build_kind: BuildKind,
-    #[schemars(length(max = 128))]
+    #[schemars(schema_with = "open_word")]
     pub version: String,
-    #[schemars(length(max = 128))]
+    #[schemars(schema_with = "open_word")]
     pub previous_version: String,
+    #[schemars(schema_with = "open_word")]
     pub operation: Operation,
+    #[schemars(schema_with = "open_word")]
     pub outcome: Outcome,
+    #[schemars(schema_with = "open_word")]
     pub effect: Effect,
+    #[schemars(schema_with = "open_word")]
     pub failure_stage: FailureStage,
     pub duration_ms: u64,
-    pub os: Os,
-    pub arch: Arch,
+    #[schemars(schema_with = "open_word")]
+    pub os: String,
+    #[schemars(schema_with = "open_word")]
+    pub arch: String,
+    #[schemars(schema_with = "open_word")]
     pub host_context: HostContext,
-    pub deployment_source: DeploymentSource,
-    pub cloud: Cloud,
-    pub hardware: Hardware,
+    #[schemars(schema_with = "open_word")]
+    pub deployment_source: String,
+    #[schemars(schema_with = "open_word")]
+    pub cloud: String,
+    #[schemars(schema_with = "open_word")]
+    pub hardware: String,
     /// A set, so the list is sent sorted with no duplicates.
     #[schemars(inner(length(max = 64)))]
     pub harnesses: BTreeSet<String>,
     #[schemars(inner(length(max = 64)))]
     pub models: BTreeSet<String>,
-    pub inference_hosts: BTreeSet<InferenceHost>,
+    #[schemars(inner(length(max = 128)))]
+    pub inference_hosts: BTreeSet<String>,
+    #[schemars(schema_with = "open_word")]
     pub compute_driver: ComputeDriver,
     pub sandbox_count: u64,
     pub agent_count: u64,
-    pub web_search: WebSearch,
+    #[schemars(schema_with = "open_word")]
+    pub web_search: String,
     pub mcp_configured: bool,
 }
 
-/// Declares a closed list of words. Variants are in the order the words sort,
-/// so a set of them is sent sorted.
+/// Declares the words NemoClaw names itself. Variants are in the order the
+/// words sort, so a set of them is sent sorted.
 macro_rules! words {
     ($name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
@@ -94,40 +127,7 @@ words!(FailureStage {
     Plan = "plan",
     Validate = "validate",
 });
-words!(Os { Linux = "linux", Macos = "macos", Other = "other", Windows = "windows" });
-words!(Arch { Arm64 = "arm64", Other = "other", X86_64 = "x86_64" });
 words!(HostContext { Native = "native", Other = "other", Unknown = "unknown", Wsl = "wsl" });
-words!(DeploymentSource {
-    Brev = "brev",
-    Colossus = "colossus",
-    None = "none",
-    Omnistation = "omnistation",
-    Other = "other",
-});
-words!(Cloud { Aws = "aws", Azure = "azure", Gcp = "gcp", None = "none", Other = "other", Unknown = "unknown" });
-words!(Hardware {
-    DgxSpark = "dgx-spark",
-    DgxStation = "dgx-station",
-    Jetson = "jetson",
-    Mac = "mac",
-    NvidiaGpu = "nvidia-gpu",
-    Other = "other",
-    RtxSpark = "rtx-spark",
-    Unknown = "unknown",
-});
-words!(InferenceHost {
-    Anthropic = "anthropic",
-    BuildNvidiaCom = "build.nvidia.com",
-    CustomAnthropic = "custom-anthropic",
-    CustomOpenai = "custom-openai",
-    Gemini = "gemini",
-    InferenceNvidiaCom = "inference.nvidia.com",
-    Local = "local",
-    Nous = "nous",
-    Openai = "openai",
-    Openrouter = "openrouter",
-    Other = "other",
-});
 words!(ComputeDriver {
     Docker = "docker",
     Kubernetes = "kubernetes",
@@ -136,7 +136,6 @@ words!(ComputeDriver {
     Podman = "podman",
     Unknown = "unknown",
 });
-words!(WebSearch { Brave = "brave", None = "none", Other = "other", Tavily = "tavily", Unknown = "unknown" });
 
 /// The record's `version` and `buildKind` from the bundle version stamp.
 pub fn build() -> (&'static str, BuildKind) {
@@ -169,9 +168,10 @@ pub mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    /// The schema to register with the collector for 5.1. 5.0 was registered in TEST on 2026-11-20.
+    /// The schema registered with the collector for 6.0: uploaded on 2026-12-14
+    /// (Definition Version 2.0). 5.1's registered schema stays beside it.
     fn registered() -> Value {
-        serde_json::from_str(include_str!("registered-schema-5.1.json")).unwrap()
+        serde_json::from_str(include_str!("registered-schema-6.0.json")).unwrap()
     }
 
     fn registered_event() -> Value {
@@ -193,39 +193,21 @@ pub mod tests {
             effect: Effect::Initial,
             failure_stage: FailureStage::None,
             duration_ms: 51_200,
-            os: Os::Linux,
-            arch: Arch::Arm64,
+            os: "linux".into(),
+            arch: "arm64".into(),
             host_context: HostContext::Native,
-            deployment_source: DeploymentSource::Brev,
-            cloud: Cloud::Gcp,
-            hardware: Hardware::DgxSpark,
-            harnesses: ["openclaw".to_string(), "other".to_string()].into(),
+            deployment_source: "brev".into(),
+            cloud: "gcp".into(),
+            hardware: "dgx-spark".into(),
+            harnesses: ["nvidia.fabric.openclaw".to_string(), "other".to_string()].into(),
             models: ["nvidia/nemotron-3-super-120b-a12b".to_string()].into(),
-            inference_hosts: [InferenceHost::Local, InferenceHost::BuildNvidiaCom].into(),
+            inference_hosts: ["local".to_string(), "integrate.api.nvidia.com".to_string()].into(),
             compute_driver: ComputeDriver::Docker,
             sandbox_count: 2,
             agent_count: 3,
-            web_search: WebSearch::None,
+            web_search: "none".into(),
             mcp_configured: false,
         }
-    }
-
-    /// Records that between them use every word of every closed list.
-    fn every_word() -> Vec<Value> {
-        let event = registered_event();
-        (0..11)
-            .map(|index| {
-                let mut value = serde_json::to_value(sample()).unwrap();
-                for (field, words) in event["properties"].as_object().unwrap() {
-                    if let Some(words) = words["enum"].as_array() {
-                        value[field] = words[index % words.len()].clone();
-                    }
-                }
-                let hosts = event["properties"]["inferenceHosts"]["items"]["enum"].clone();
-                value["inferenceHosts"] = json!([hosts[index % 11]]);
-                value
-            })
-            .collect()
     }
 
     #[test]
@@ -244,16 +226,31 @@ pub mod tests {
     }
 
     #[test]
+    fn a_value_as_read_is_trimmed_lowercased_and_cut() {
+        assert_eq!(as_read("  Dell Inc. \n").as_deref(), Some("dell inc."));
+        assert_eq!(
+            as_read(&"Ab".repeat(100)).unwrap().chars().count(),
+            MAX_WORD
+        );
+        assert_eq!(as_read("   "), None);
+        assert_eq!(as_read(""), None);
+    }
+
+    #[test]
     fn records_validate_against_the_generated_and_registered_schemas() {
         let generated = jsonschema::validator_for(&schema()).unwrap();
         let registered = jsonschema::validator_for(&registered()).unwrap();
-        let mut records = every_word();
-        records.push(serde_json::to_value(sample()).unwrap());
         let mut unread = sample();
         (unread.install_id, unread.test_label) = ("unknown".into(), String::new());
         (unread.harnesses, unread.models, unread.inference_hosts) = Default::default();
-        records.push(serde_json::to_value(unread).unwrap());
-        for record in records {
+        let mut longest = sample();
+        let long = as_read(&"x".repeat(1000)).unwrap();
+        (longest.os, longest.arch, longest.cloud, longest.hardware) =
+            (long.clone(), long.clone(), long.clone(), long.clone());
+        (longest.deployment_source, longest.web_search) = (long.clone(), long.clone());
+        longest.inference_hosts = [long].into();
+        for record in [sample(), unread, longest] {
+            let record = serde_json::to_value(record).unwrap();
             assert!(generated.is_valid(&record), "generated rejects {record}");
             assert!(registered.is_valid(&record), "registered rejects {record}");
         }
@@ -281,40 +278,34 @@ pub mod tests {
                 let ours = &generated[field][rule];
                 if rule == "items" {
                     for (rule, value) in value.as_object().unwrap() {
-                        assert_same(&ours[rule], value, field);
+                        assert_eq!(&ours[rule], value, "{field}");
                     }
                 } else {
-                    assert_same(ours, value, field);
+                    assert_eq!(ours, value, "{field}");
                 }
             }
         }
     }
 
-    /// Equal, treating an `enum` list as a set.
-    fn assert_same(ours: &Value, theirs: &Value, field: &str) {
-        let set = |value: &Value| match value.as_array() {
-            Some(words) => words.iter().map(Value::to_string).collect::<BTreeSet<_>>(),
-            None => [value.to_string()].into(),
-        };
-        assert_eq!(set(ours), set(theirs), "{field}");
-    }
-
+    /// The collector refuses a record with a value too long, a field missing,
+    /// or a field the schema does not name; the sender must never send one.
     #[test]
-    fn schema_rejects_free_text_and_extra_fields() {
-        let generated = jsonschema::validator_for(&schema()).unwrap();
+    fn schema_refuses_long_values_missing_and_extra_fields() {
+        let registered = jsonschema::validator_for(&registered()).unwrap();
         let mut record = serde_json::to_value(sample()).unwrap();
         for (field, bad) in [
-            ("testLabel", json!("qa-/home/user:case:attempt-1")),
-            ("installId", json!("ABC")),
-            ("cloud", json!("oracle")),
+            ("cloud", json!("x".repeat(MAX_WORD + 1))),
             ("models", json!(["x".repeat(65)])),
-            ("inferenceHosts", json!(["10.0.0.1"])),
+            ("inferenceHosts", json!(["x".repeat(MAX_WORD + 1)])),
         ] {
             let good = std::mem::replace(&mut record[field], bad);
-            assert!(!generated.is_valid(&record), "{field}");
+            assert!(!registered.is_valid(&record), "{field}");
             record[field] = good;
         }
+        let mut missing = record.clone();
+        missing.as_object_mut().unwrap().remove("webSearch");
+        assert!(!registered.is_valid(&missing));
         record["hostName"] = json!("box");
-        assert!(!generated.is_valid(&record));
+        assert!(!registered.is_valid(&record));
     }
 }

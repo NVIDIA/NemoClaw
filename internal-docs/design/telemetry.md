@@ -57,12 +57,12 @@ Each record has these envelope keys:
 |---|---|---|
 | Event name | `nemoclaw_deployment_finished` | Constant |
 | `clientId` | `2247027956751513` | Constant |
-| `eventSchemaVer` | `5.1` | Constant |
-| `eventSysVer` | `nemoclaw-telemetry/5.1` | Constant |
+| `eventSchemaVer` | `6.0` | Constant |
+| `eventSysVer` | `nemoclaw-telemetry/6.0` | Constant |
 | `eventProtocol` | `1.6` | Constant |
 | `clientVer` | The `version` value | Bundle version stamp |
 | `clientVariant` | `Release` | Constant |
-| `deviceOS` | The `os` value in the collector's spelling: `linux` is `Linux`, `macos` is `MacOS`, `windows` is `Windows`, and `other` is `undefined` | Command host |
+| `deviceOS` | The `os` value in the collector's spelling: `linux` is `Linux`, `macos` is `MacOS`, `windows` is `Windows`, and any other value is `undefined` | Command host |
 | `cpuArchitecture` | The `arch` value | Command host |
 | `deviceId` | Always `undefined`; the collector refuses device details for this anonymous record, and `installId` carries the install ID | Constant |
 | Other identity keys | The collector's placeholder; the TEST signup, [#14676](https://github.com/NVIDIA/NemoClaw/issues/14676), records the collector's list of these keys | Constant |
@@ -70,7 +70,9 @@ Each record has these envelope keys:
 ## Parameters
 
 All parameters are top-level keys.
-Every parameter is present in every record.
+Every parameter is present in every record; the collector refuses a record that lacks one.
+The registered schema lists no values: every text field takes any text up to 128 characters, and `harnesses` and `models` items up to 64.
+The Values column says what the sender sends.
 The Purpose column names the product question that each field answers.
 
 | Field | Type | Values | Source | Purpose |
@@ -87,19 +89,19 @@ The Purpose column names the product question that each field answers.
 | `effect` | String | `initial`, `update`, `none`, `teardown`, `authored`, or `other` | `OperationResult.changes`; `authored` for `onboard` | Does a run create, update, or tear down a deployment? |
 | `failureStage` | String | `none`, `validate`, `initialize`, `plan`, `apply`, `finish`, `destroy`, or `other` | The last progress event before the failure; refer to [Field Rules](#field-rules) | Where do commands fail? |
 | `durationMs` | Integer | Milliseconds, 0 or more | Progress events | How long do commands take? |
-| `os` | String | `linux`, `macos`, `windows`, or `other` | `std::env::consts::OS` | Which operating systems must be supported and tested? |
-| `arch` | String | `x86_64`, `arm64`, or `other` | `std::env::consts::ARCH`; `aarch64` is sent as `arm64` | Which chip architectures must be supported and tested? |
+| `os` | String | As the platform names it, for example `linux`, `macos`, or `windows` | `std::env::consts::OS` | Which operating systems must be supported and tested? |
+| `arch` | String | As the platform names it, for example `x86_64`; `aarch64` is sent as `arm64`, as 5.x sent it | `std::env::consts::ARCH` | Which chip architectures must be supported and tested? |
 | `hostContext` | String | `native`, `wsl`, `other`, or `unknown` | Kernel release string; `unknown` when it cannot be read | Does NemoClaw run natively or under WSL? |
-| `deploymentSource` | String | `brev`, `omnistation`, `colossus`, `none`, or `other` | Image marker; refer to [Deployment Source Marker](#deployment-source-marker) | Which NVIDIA platform image does NemoClaw run on? |
-| `cloud` | String | `gcp`, `azure`, `aws`, `none`, `other`, or `unknown` | DMI vendor string; refer to [Field Rules](#field-rules) | Which cloud does NemoClaw run on? |
-| `hardware` | String | `dgx-spark`, `dgx-station`, `rtx-spark`, `jetson`, `mac`, `nvidia-gpu`, `other`, or `unknown` | DMI product name and devicetree | Which machines run NemoClaw? |
+| `deploymentSource` | String | The marker as read, for example `brev`, or `none` | Image marker; refer to [Deployment Source Marker](#deployment-source-marker) | Which NVIDIA platform image does NemoClaw run on? |
+| `cloud` | String | `gcp`, `aws`, `azure`, `oracle`, else the DMI vendor as read, or `unknown`; refer to [Field Rules](#field-rules) | DMI vendor string; refer to [Field Rules](#field-rules) | Which cloud does NemoClaw run on? |
+| `hardware` | String | `dgx-spark`, `dgx-station`, `rtx-spark`, `jetson`, `nvidia-gpu`, `mac`, `other`, else the DMI product name as read, or `unknown`; refer to [Field Rules](#field-rules) | DMI product name, devicetree, and PCI devices | Which machines run NemoClaw? |
 | `harnesses` | List of strings | Fabric catalog harness IDs, else `other`; each up to 64 characters | Configuration | Which agent harnesses are used? |
 | `models` | List of strings | Model names as written, or `unknown`; refer to [Field Rules](#field-rules) | Configuration, default route of each sandbox | Which model families are used? |
-| `inferenceHosts` | List of strings | `local`, `build.nvidia.com`, `inference.nvidia.com`, `openai`, `anthropic`, `openrouter`, `gemini`, `nous`, `custom-openai`, `custom-anthropic`, or `other` | Configuration endpoint host, matched on the machine | Is inference local or hosted, and from which provider? |
+| `inferenceHosts` | List of strings | The endpoint's main domain, or its full host name on a shared platform domain; `local`, `ip-address`, or `other`; refer to [Field Rules](#field-rules) | Configuration endpoint host, read on the machine | Is inference local or hosted, and from which provider? |
 | `computeDriver` | String | `docker`, `podman`, `kubernetes`, `openshift`, `other`, or `unknown` | Configuration | Which runtime runs the sandboxes? |
 | `sandboxCount` | Integer | 0 or more | Configuration | How large are deployments? |
 | `agentCount` | Integer | 0 or more | Configuration | How large are deployments? |
-| `webSearch` | String | `brave`, `tavily`, `none`, `other`, or `unknown` | Configuration | Which optional features are used? |
+| `webSearch` | String | The search service as named, for example `brave`; several are sorted and joined with `,`; `none` or `unknown` | Configuration | Which optional features are used? |
 | `mcpConfigured` | Boolean | `true` or `false` | Configuration | Which optional features are used? |
 
 ## Field Rules
@@ -118,13 +120,18 @@ The Purpose column names the product question that each field answers.
 - For `harnesses`, the sender sends an ID in the bundled Fabric catalog as written and sends any other ID as `other`.
   An ID is up to 64 characters.
 - Harness IDs have no format rule beyond their length.
-- For `inferenceHosts`, the sender matches the endpoint host on the machine and sends the matched word, never the address.
+- A value sent as read is trimmed, lowercased, and cut to 128 characters.
+  A firmware value that holds a control character is not read.
+- For `inferenceHosts`, the sender reads the endpoint's host on the machine and never sends the path, port, or an IP address.
   - A provider that uses a managed service, a loopback or private address, or a name with no dot or under `localhost`, `local`, or `internal` is `local`.
-  - Each vendor preset that onboarding offers has its own word: `build.nvidia.com` (also `integrate.api.nvidia.com`), `inference.nvidia.com` (also `inference-api.nvidia.com`, its API address), `openai` (`openai.com`), `anthropic` (`anthropic.com`), `openrouter` (`openrouter.ai`), `gemini` (`generativelanguage.googleapis.com`), and `nous` (`nousresearch.com`).
-    A test fails when a vendor preset has no word of its own.
-  - Any other readable host, a public IP address included, is `custom-openai` or `custom-anthropic`, by the provider kind of the configuration.
+  - Any other IP address is `ip-address`.
+  - A host under `nvidia.com`, `amazonaws.com`, `azure.com`, or `googleapis.com` is sent as its full host name, because several services share each of those domains.
+    For example, `integrate.api.nvidia.com` (build.nvidia.com) and `inference-api.nvidia.com` (inference.nvidia.com) stay apart.
+  - Any other host is sent as its main domain: the name one level below its public suffix, from the Public Suffix List.
+    For example, `https://api.x.ai/v1` is `x.ai`, and `https://llm-prod.eng.acme.com/v1` is `acme.com`.
+    A new service therefore needs no code change.
   - Only an endpoint that cannot be read as a URL with a host is `other`.
-  - Schema 5.0 sent `other` for every unmatched host, so 5.0's `other` equals 5.1's `openrouter`, `gemini`, `nous`, `custom-openai`, `custom-anthropic`, and `other` together, plus the `inference.nvidia.com` records that came from `inference-api.nvidia.com`.
+  - 5.1's words map to 6.0 values as follows: `build.nvidia.com` is `integrate.api.nvidia.com` or `build.nvidia.com`; `inference.nvidia.com` is `inference-api.nvidia.com` or `inference.nvidia.com`; `openai` is `openai.com`; `anthropic` is `anthropic.com`; `openrouter` is `openrouter.ai`; `gemini` is `generativelanguage.googleapis.com`; `nous` is `nousresearch.com`; `custom-openai` and `custom-anthropic` are the host's own domain, or `ip-address` for a public IP address.
 - For `effect`, the sender reads the OpenTofu actions in `OperationResult.changes` (`create`, `update`, `delete`, `read`, or `no-op`).
   A replace shows as `delete` and `create`.
   The sender maps them to one word:
@@ -154,7 +161,11 @@ The Purpose column names the product question that each field answers.
 
   A command that succeeds sends `none`.
   `onboard` always sends `none`, because it sends a record only after it writes the configuration.
-- For `cloud`, `none` means the machine is not in a cloud, `other` means a cloud that is not on the list, and `unknown` means the vendor string cannot be read.
+- For `cloud`, the sender names four clouds that the DMI vendor alone cannot show reliably: `gcp` (vendor `Google`), `aws` (`Amazon EC2`), `azure` (`Microsoft Corporation` with Azure's chassis asset tag; a local Hyper-V VM has the same vendor), and `oracle` (Oracle's chassis asset tag).
+  Any other vendor is sent as read, for example `digitalocean` or `dell inc.`, so a machine outside a cloud sends its maker.
+  `unknown` means the vendor cannot be read.
+- For `hardware`, the sender names NVIDIA machines from their firmware and PCI devices, as 5.x did; `other` means firmware that names two conflicting NVIDIA machines.
+  Any other Linux machine sends its DMI product name as read, for example `poweredge r760xa`.
 - `deploymentSource` and `cloud` are independent.
   For example, a Brev machine on GCP sends `brev` and `gcp`.
 - For `destroy`, the configuration fields come from the saved document `<state-dir>/intent.json`.
@@ -171,47 +182,42 @@ The Purpose column names the product question that each field answers.
 `deploymentSource` reads a marker that the machine image sets.
 NemoClaw does not detect the platform itself.
 
-| Value | Meaning |
-|---|---|
-| `brev`, `omnistation`, `colossus` | The marker holds that value |
-| `none` | No marker is present, or the marker cannot be read or is malformed |
-| `other` | The marker holds a well-formed value that is not on the list |
-
-A host without a valid marker is never counted as Brev.
+The marker is sent as read, for example `brev`, `omnistation`, or `colossus`.
+`none` means no marker is present, or it is empty or cannot be read.
+A host without a marker is never counted as Brev.
 The image owners must set the marker.
 For Brev, the owners of the [brevdev/nemoclaw-image](https://github.com/brevdev/nemoclaw-image) repository set it.
 
 The marker is the file `/etc/nemoclaw/deployment-source`.
 It holds one word on one line, such as `brev`.
-A well-formed word is up to 32 lowercase letters, digits, and `-`, starting with a letter.
 
 ## Record Rules
 
-- Every closed list of words has `other`.
-  Unknown input never produces free text.
-  The only free text in the record is the model names, the test label, the version, and the previous version.
+- The fields NemoClaw names itself (`operation`, `outcome`, `effect`, `failureStage`, `buildKind`, `hostContext`, `computeDriver`) keep `other` for a value the code does not know.
+  The fields read from the machine or the configuration send the value as read, except where [Field Rules](#field-rules) say otherwise.
 - A value the sender cannot read is sent as `unknown`.
   No field has a separate status field.
-  These are the exceptions: `os` and `arch` are fixed at build time and send `other` for an unlisted value, `deploymentSource` sends `none`, and an unread configuration sends the values in [Field Rules](#field-rules).
+  These are the exceptions: `deploymentSource` sends `none`, and an unread configuration sends the values in [Field Rules](#field-rules).
 - For `harnesses`, `models`, and `inferenceHosts`, the sender first replaces each value as the field rules say (with `other` or `unknown`), then removes duplicates, then sorts the list.
   The collector does not enforce unique list items, so the sender must.
   The collector stores each list item as a separate value, so each value can be counted.
   An empty list stays empty; the collector then stores no value for that field.
-- Changes are additive only.
-  A 5.x minor version can add fields.
-  It never renames a field, removes a field, or changes a field's meaning.
-- Version 5.1 adds inference host words and narrows `other` to an unreadable endpoint; refer to [Field Rules](#field-rules).
-- Version 5.1 has no messaging or tool fields.
-  A later 5.x minor version is planned to add them.
+- Within a major version, changes are additive only.
+  A 6.x minor version can add fields.
+  It never renames a field, removes a field, or changes a field's type.
+- Version 6.0 keeps 5.1's fields and types and lists no values, so a new value needs no schema change.
+  It sends machine and configuration values as read and inference endpoints as domains; refer to [Field Rules](#field-rules).
+- Version 6.0 has no messaging or tool fields.
+  A later 6.x minor version is planned to add them.
 - The record does not cover people who run OpenTofu directly without the `nemoclaw` CLI.
 
 ## Never Sent
 
 The record never carries any of these:
 
-- Deployment, sandbox, service, agent, user, or host names
+- Deployment, sandbox, service, agent, or user names, or the machine's host name
 - File paths
-- URLs and endpoint addresses
+- URLs, endpoint paths, and ports; an inference endpoint is sent only as its domain, as [Field Rules](#field-rules) say
 - IP addresses and resource addresses
 - Image names
 - Credentials, keys, and tokens
@@ -253,5 +259,5 @@ The OpenShell library inside the CLI is built without telemetry.
 ## NemoClaw v0 Schema
 
 NemoClaw v0 sends schema 4.x under the same client ID.
-This record is schema 5.1.
+This record is schema 6.0.
 The two schemas run side by side under that client ID.
