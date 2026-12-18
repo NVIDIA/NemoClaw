@@ -19,7 +19,10 @@ import type {
   QualifiedExportSnapshot,
   VerifiedExportSource,
 } from "../../domain/config/export-evidence";
-import { isOpenShellProviderRule } from "../../domain/config/export-document";
+import {
+  parseOpenShellPolicy,
+  stripProviderComposedPolicies,
+} from "../../adapters/openshell/policy-boundary";
 import { verifyExportSource } from "../../domain/config/verify-export-source";
 import {
   isSandboxPolicyCredentialFree,
@@ -49,61 +52,21 @@ function finding(
   return { field, category, diagnostic };
 }
 
-function isEndpointlessProviderPolicyEntry(key: string, entry: unknown): boolean {
-  if (
-    !isOpenShellProviderRule(key) ||
-    !entry ||
-    typeof entry !== "object" ||
-    Array.isArray(entry)
-  ) {
-    return false;
-  }
-  const keys = Object.keys(entry as Record<string, unknown>);
-  return keys.length === 1 && (entry as Record<string, unknown>).name === key;
-}
-
-function parseEffectivePolicy(document: string): Record<string, unknown> {
-  const raw = YAML.parse(document);
-  const policies =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>).network_policies
-      : null;
-  if (!policies || typeof policies !== "object" || Array.isArray(policies)) {
-    return parseAndValidateSandboxPolicy(document);
-  }
-  const entries = Object.entries(policies as Record<string, unknown>);
-  const retained = entries.filter(([key, value]) => !isEndpointlessProviderPolicyEntry(key, value));
-  if (retained.length === entries.length) {
-    return parseAndValidateSandboxPolicy(document);
-  }
-  const validated = parseAndValidateSandboxPolicy(
-    YAML.stringify({
-      ...(raw as Record<string, unknown>),
-      network_policies: Object.fromEntries(retained),
-    }),
-  );
-  const fullPolicies: Record<string, unknown> = {
-    ...(validated.network_policies as Record<string, unknown>),
-  };
-  for (const [key, value] of entries) {
-    if (isEndpointlessProviderPolicyEntry(key, value)) {
-      fullPolicies[key] = { name: key };
-    }
-  }
-  return { ...validated, network_policies: fullPolicies };
-}
-
 /** Prove canonical policy representation before data enters the domain verifier. */
 function canonicalizeEffectivePolicy(document: string): CanonicalExportPolicy {
   if (!isSandboxPolicyCredentialFree(document)) {
     throw new Error("Effective policy must be credential-free.");
   }
-  const parsed = parseEffectivePolicy(document);
+  // OpenShell builds each `_provider_*` entry from an attached provider profile, such as Brave's
+  // `access: read-write` or endpointless MCP provider rules, which the shipped schema rejects. The
+  // export omits those entries, so only the rest of the policy must satisfy the schema.
+  parseAndValidateSandboxPolicy(stripProviderComposedPolicies(document));
+  const parsed = parseOpenShellPolicy(document).policy;
   const canonical = YAML.stringify(sortCanonicalMappings(parsed), {
     lineWidth: 0,
     sortMapEntries: true,
   });
-  const reparsed = parseEffectivePolicy(canonical);
+  const reparsed = parseOpenShellPolicy(canonical).policy;
   if (!isDeepStrictEqual(parsed, reparsed)) {
     throw new Error("Effective policy cannot be represented losslessly.");
   }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
 import type {
   VerifiedExportAgentTooling,
@@ -11,6 +12,8 @@ import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
+  OPENCLAW_SEARCH_PLUGIN_MOUNT,
+  openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 
@@ -298,6 +301,31 @@ function fabricImageOmissions(
   return found;
 }
 
+/**
+ * OpenClaw search needs operator work that the YAML cannot do, and v1 cannot pin its provider.
+ * Hermes needs neither: its image has the Tavily client, and Tavily comes first in its own order.
+ */
+function openClawSearchReview(
+  source: VerifiedExportSource,
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission[] {
+  if (source.agent !== "openclaw" || source.webSearch === undefined) return [];
+  const { provider } = source.webSearch;
+  const label = provider === "brave" ? "Brave" : "Tavily";
+  return [
+    {
+      field: "webSearch",
+      kind: "review",
+      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawSearchPluginVolume(documentUid)} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
+    },
+    {
+      field: "webSearch.provider",
+      kind: "review",
+      message: `v1 cannot pin the search provider: Fabric's OpenClaw adapter doesn't accept tools.web.search.provider, so OpenClaw searches with the first provider whose key it finds. Keep ${label} the agent's only search key${provider === "tavily" ? "; a Gemini, xAI, or MiniMax key would come first" : ""}.`,
+    },
+  ];
+}
+
 function endpointMarkers(source: VerifiedExportSource): {
   readonly tls: Set<unknown>;
   readonly hasCredentialBinding: boolean;
@@ -413,6 +441,7 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
  */
 export function exportOmissions(
   source: VerifiedExportSource,
+  documentUid: NemoClawConfigDocumentUid,
   hasAgentImage = false,
 ): readonly ExportOmission[] {
   return [
@@ -420,6 +449,7 @@ export function exportOmissions(
     ...agentToolingOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, hasAgentImage),
+    ...openClawSearchReview(source, documentUid),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
     ...binaryReview(source),

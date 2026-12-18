@@ -27,6 +27,11 @@ const PASSTHROUGH_ENV = [
   "TMPDIR",
 ] as const;
 
+/**
+ * v1's `.cargo/config.toml` points `PROTOC` at a repository-relative `.tools` path that an
+ * extracted revision doesn't have, and an explicit `PROTOC` takes precedence over it. Name the
+ * `protoc` on `PATH`, the same binary a revision without that setting runs.
+ */
 function protocOnPath(): string | undefined {
   for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
     if (!directory) continue;
@@ -194,16 +199,8 @@ export interface V1ParseSummary {
       mcpServers?: string[];
     }
   >;
-  integrations: Record<
-    string,
-    {
-      provider?: string;
-      kind?: string;
-      endpoints?: string[];
-      credentialReference: string;
-      sandboxEnv?: string;
-    }
-  >;
+  /** Each integration's API endpoints, which name the search provider, and its key reference. */
+  integrations: Record<string, { endpoints: string[]; credentialReference: string }>;
 }
 
 /** Reduce a parsed document to the facts a parse-only check asserts. */
@@ -231,19 +228,13 @@ export function summarizeV1Parse(evidence: V1ParseEvidence): V1ParseSummary {
       }),
     ),
     integrations: Object.fromEntries(
-      Object.entries<Record<string, any>>(spec.integrations ?? {}).map(([name, integration]) => {
-        const sandboxEnv = integration.sandboxEnv ?? integration.sandbox_env;
-        return [
-          name,
-          {
-            ...(integration.provider !== undefined
-              ? { provider: integration.provider }
-              : { kind: integration.kind, endpoints: integration.endpoints }),
-            credentialReference: integration.credential?.env,
-            ...(typeof sandboxEnv === "string" ? { sandboxEnv } : {}),
-          },
-        ];
-      }),
+      Object.entries<Record<string, any>>(spec.integrations ?? {}).map(([name, integration]) => [
+        name,
+        {
+          endpoints: integration.endpoints ?? [],
+          credentialReference: integration.credential?.env,
+        },
+      ]),
     ),
   };
 }

@@ -327,9 +327,15 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
     expect(document.spec.integrations).toEqual({
       "brave-search": {
-        kind: "webSearch",
-        provider: "brave",
+        kind: "api",
+        endpoints: ["https://api.search.brave.com"],
         credential: { env: "BRAVE_API_KEY" },
+        sandboxEnv: "BRAVE_API_KEY",
+        authStyle: "header",
+        headerName: "X-Subscription-Token",
+        rules: ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].map((method) => ({
+          allow: { method, path: "/**" },
+        })),
       },
       "mcp-search-mcp": {
         kind: "api",
@@ -773,7 +779,6 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       const summary = summarizeV1Parse(parsedOpenClaw);
       expect(summary.integrations).toEqual({
         "mcp-bookings": {
-          kind: "api",
           endpoints: ["https://bookings.example.com/mcp"],
           credentialReference: "BOOKINGS_API_KEY",
         },

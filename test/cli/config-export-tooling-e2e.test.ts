@@ -235,13 +235,16 @@ describe("CLI config export end-to-end with real sandbox filesystem inspection (
       );
 
       expect(outcome.exitError).toBeNull();
-      const summary = summarizeV1Parse(consumer.parse(outcome.publishedYaml));
+      const parsed = consumer.parse(outcome.publishedYaml);
+      const summary = summarizeV1Parse(parsed);
       expect(summary.sandboxes.alpha?.mcpServers).toContain("bookings");
       expect(summary.sandboxes.alpha?.skillDirectories).toHaveLength(1);
       expect(summary.integrations["mcp-bookings"]).toEqual({
-        kind: "api",
         endpoints: ["https://api.githubcopilot.com/mcp"],
         credentialReference: "BOOKINGS_API_KEY",
+      });
+      expect(parsed.document.spec.integrations["mcp-bookings"]).toMatchObject({
+        kind: "api",
         sandboxEnv: "BOOKINGS_API_KEY",
       });
     },

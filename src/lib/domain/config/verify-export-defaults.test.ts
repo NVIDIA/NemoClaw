@@ -37,7 +37,7 @@ describe("effective v1alpha1 export defaults (#12132)", () => {
       );
       // The fixture uses the current export shape, so only the Google provider can be rejected.
       expect(() => consumer.parse(fixture)).toThrow(
-        /configuration violates schema at spec\.inferenceProviders\.hosted-gemini-api\.provider/u,
+        /configuration rejected: spec\.inferenceProviders\.hosted-gemini-api\.provider \(line \d+, column \d+\): allowed values/u,
       );
       const withSupportedProvider = fixture.replace("provider: google", "provider: openai");
       expect(withSupportedProvider).not.toBe(fixture);

@@ -204,10 +204,8 @@ function expectedHermesConsumerEvidence(
       Object.entries(mcpIntegrations).map(([name, integration]) => [
         name,
         {
-          kind: "api",
           endpoints: [...integration.endpoints],
           credentialReference: integration.credentialReference,
-          ...(integration.sandboxEnv ? { sandboxEnv: integration.sandboxEnv } : {}),
         },
       ]),
     ),

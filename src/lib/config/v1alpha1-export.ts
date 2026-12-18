@@ -125,25 +125,42 @@ export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.hermes"
   | "nvidia.fabric.openclaw";
 
+/** OpenClaw's external plugin settings, which the Fabric adapter passes to OpenClaw unchanged. */
+export type V1Alpha1ExportHarnessSettings = Readonly<{
+  plugins: Readonly<{
+    external: Readonly<{
+      paths: readonly string[];
+      entries: Readonly<Partial<Record<WebSearchProvider, Readonly<{ enabled: true }>>>>;
+    }>;
+  }>;
+}>;
+
 interface V1Alpha1ExportHarness {
   readonly kind: V1Alpha1FabricHarnessKind;
   readonly runtime?: Readonly<{ timeout_seconds: number }>;
   readonly settings?: Readonly<Record<string, unknown>>;
 }
 
+/** A read-only Docker volume the sandbox mounts; the gateway must allow driver configuration. */
+export type V1Alpha1ExportVolumeMount = Readonly<{
+  type: "volume";
+  source: string;
+  target: string;
+  read_only: true;
+}>;
+
 export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
   Readonly<{
     harness: V1Alpha1ExportHarness;
     image: Readonly<{ ref: string }>;
+    driverConfig?: Readonly<{ docker: Readonly<{ mounts: readonly V1Alpha1ExportVolumeMount[] }> }>;
     agent: Readonly<V1Alpha1ExportAgent>;
   }>;
 
-export type V1Alpha1WebSearchIntegration = Readonly<{
-  kind: "webSearch";
-  provider: WebSearchProvider;
-  credential: Readonly<{ env: string }>;
-}>;
+/** An OpenShell allow rule: the method and path glob the key is sent with. */
+export type V1Alpha1ExportApiRule = Readonly<{ allow: Readonly<{ method: string; path: string }> }>;
 
+/** A key-authenticated HTTP API whose key OpenShell holds and sends only with the allowed requests. */
 export type V1Alpha1ApiIntegration = Readonly<{
   kind: "api";
   endpoints: readonly string[];
@@ -151,9 +168,10 @@ export type V1Alpha1ApiIntegration = Readonly<{
   sandboxEnv?: string;
   authStyle?: "bearer" | "header";
   headerName?: string;
+  rules?: readonly V1Alpha1ExportApiRule[];
 }>;
 
-export type V1Alpha1ExportIntegration = V1Alpha1WebSearchIntegration | V1Alpha1ApiIntegration;
+export type V1Alpha1ExportIntegration = V1Alpha1ApiIntegration;
 
 /** Producer-owned pre-release v1 shape emitted by v0. */
 export interface V1Alpha1Export {
@@ -164,6 +182,7 @@ export interface V1Alpha1Export {
     gateway: Readonly<{
       management: "managed";
       target: Readonly<{ docker: Readonly<{ port: number }> }>;
+      config?: Readonly<{ "openshell.drivers.docker": Readonly<{ allow_driver_config: true }> }>;
     }>;
     services?: Readonly<Record<string, Readonly<V1Alpha1ExportService>>>;
     inferenceProviders: Readonly<

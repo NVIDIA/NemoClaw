@@ -152,10 +152,8 @@ function expectedConsumerSummary(
     },
     integrations: {
       [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
-        kind: "api",
         endpoints: [mcpUrl],
         credentialReference: OPENCLAW_TOOLING_MCP_ENV,
-        sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
       },
     },
   };

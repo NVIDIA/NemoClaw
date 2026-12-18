@@ -651,10 +651,10 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     ["openclaw", "tavily", "TAVILY_API_KEY"],
     ["hermes", "tavily", "TAVILY_API_KEY"],
   ] as const)(
-    "validates the raw %s %s export and native search binding (#12138)",
+    "validates the raw %s %s export and its search API binding (#12138, #15388)",
     async (agent, provider, credentialReference) => {
       const raw = JSON.stringify(document({ agent, searchProvider: provider }));
-      const search = { provider, credentialReference };
+      const consumerEvidence = searchConsumerEvidence(agent, { provider, credentialReference });
       const inputs = dependencies({
         agent,
         searchProvider: provider,
@@ -662,7 +662,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
         credentialRefs: ["NVIDIA_INFERENCE_API_KEY", credentialReference],
       });
       inputs.parseConfig = parseConfigExport;
-      inputs.validateWithPinnedV1 = vi.fn(() => searchConsumerEvidence(agent, search));
+      inputs.validateWithPinnedV1 = vi.fn(() => consumerEvidence);
       const test = fixture({ dependencies: inputs, host: successfulHost(raw) });
 
       const evidence = await test.phase.from(target("required"), { ...instance(), agent });
@@ -673,8 +673,8 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
         observed: { enabledFeatures: ["webSearch"] },
         consumer: {
           passed: true,
-          expected: { integrations: { [`${provider}-search`]: search } },
-          actual: { integrations: { [`${provider}-search`]: search } },
+          expected: { integrations: consumerEvidence.integrations },
+          actual: { integrations: consumerEvidence.integrations },
         },
         export: { bytes: raw },
       });
@@ -748,12 +748,12 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     },
   );
   it.each(["brave", "tavily"] as const)(
-    "rejects a %s integration whose name and provider disagree (#12138)",
+    "rejects a %s integration whose name and endpoint disagree (#12138, #15388)",
     (provider) => {
       const candidate = document({ searchProvider: provider });
-      Object.assign(candidate.spec.integrations![`${provider}-search`]!, {
-        provider: provider === "brave" ? "tavily" : "brave",
-      });
+      const other =
+        provider === "brave" ? "https://api.tavily.com" : "https://api.search.brave.com";
+      Object.assign(candidate.spec.integrations![`${provider}-search`]!, { endpoints: [other] });
       expect(() => parseConfigExport(JSON.stringify(candidate))).toThrow(
         "complete v1alpha1 export contract",
       );

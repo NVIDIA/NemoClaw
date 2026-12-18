@@ -322,7 +322,7 @@ function classifyDeepAgentsBaseline(entry: ObservedExportRegistry): ExportFindin
     ...(entry.webSearchEnabled !== false || entry.webSearchProvider !== null
       ? [
           finding(
-            "spec.sandboxes[].integrations.webSearch",
+            "source.webSearch",
             entry.webSearchEnabled === undefined || entry.webSearchProvider === undefined
               ? "missing-provenance"
               : "unsupported",
@@ -394,7 +394,7 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
     ["spec.sandboxes[].mounts", entry.hostMounts, "host mounts"],
     ["spec.sandboxes[].observability", entry.observabilityEnabled, "observability"],
     [
-      "spec.sandboxes[].integrations.webSearch",
+      "source.webSearch",
       !exportWebSearchBinding(entry) && (entry.webSearchEnabled || entry.webSearchProvider),
       "web search",
     ],
