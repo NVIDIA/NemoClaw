@@ -1688,6 +1688,9 @@ pub(super) fn example_documents() -> Vec<(String, Document)> {
                 continue;
             }
             if path.is_dir() {
+                if path.ends_with("platforms/kubernetes/in-cluster/manifests") {
+                    continue;
+                }
                 walk(&path, found);
             } else if path
                 .extension()

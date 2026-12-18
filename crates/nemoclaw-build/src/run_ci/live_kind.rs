@@ -219,6 +219,21 @@ pub(super) async fn run_live_kind(
     // NodePort Service publishes a case's gateway.
     let node = node_address(&node_container)?;
 
+    // The runner must carry this build's bundle even when the agent image
+    // came from a previous commit. Only the Job case needs it on the node.
+    let cli = format!("{name}:cli");
+    if cases
+        .iter()
+        .any(|case| case == "kind-kubernetes-in-cluster")
+    {
+        let _cleanup = ImagesCleanup(cli.clone());
+        run(Command::new("docker")
+            .args(["buildx", "bake", "cli", "--load"])
+            .env("IMAGE_PREFIX", &name)
+            .env("AGENT_PLATFORM", platform.replace('_', "/")))?;
+        run(Command::new(&kind).args(["load", "docker-image", "--name", &name, &cli]))?;
+    }
+
     // Each kind HCL E2E case, bound to this cluster and agent image in new
     // namespaces, runs as its own nextest command: `hcl_live::case` runs one
     // case. The cluster is deleted afterward. Each command rewrites the
@@ -265,6 +280,7 @@ pub(super) async fn run_live_kind(
         command
             .env("NEMOCLAW_TEST_KUBECONFIG", &kubeconfig)
             .env("NEMOCLAW_TEST_KUBE_CONTEXT", format!("kind-{name}"))
+            .env("NEMOCLAW_TEST_CLI_IMAGE", &cli)
             .env("NEMOCLAW_TEST_BUNDLE", &bundle)
             .env("NEMOCLAW_TEST_AGENT_METADATA", &pushed_metadata)
             .env("NEMOCLAW_HCL_CASE", case_name)
@@ -341,8 +357,8 @@ fn node_address(container: &str) -> Result<std::net::Ipv4Addr> {
 }
 
 /// The kind case bound to one run: its UID, which is also its token audience,
-/// namespace (which also names the stub model's and the issuer's), kubeconfig
-/// context, agent image in the run's registry, and harness. A case whose
+/// namespace (which also names the stub model's and the issuer's), optional
+/// kubeconfig context, agent image, and harness. For the host CLI, a case whose
 /// NodePort Service publishes the gateway names the node's address; another
 /// names no endpoint, since each command forwards its own free port. A case
 /// with an external gateway names no context: NemoClaw reaches that gateway
@@ -518,7 +534,7 @@ impl Drop for Pulls {
     }
 }
 
-/// Removes the agent image this run built.
+/// Removes a local image tag this run built.
 struct ImagesCleanup(String);
 
 impl Drop for ImagesCleanup {
@@ -536,6 +552,23 @@ impl Drop for ImagesCleanup {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_job_case_binds_its_namespace_and_image_without_inserting_a_host_context() {
+        let bound = kind_case(
+            include_str!("../../../nemoclaw-e2e/cases/kind-kubernetes-in-cluster.yaml"),
+            "u-1",
+            std::net::Ipv4Addr::LOCALHOST,
+            "nc-run",
+            "host-context",
+            "registry/agent@sha256:1",
+            "h",
+        )
+        .unwrap();
+        assert!(bound.contains("nc-run"));
+        assert!(bound.contains("registry/agent@sha256:1"));
+        assert!(!bound.contains("host-context"));
+    }
 
     #[test]
     fn the_kind_cases_bind_their_cluster_namespace_and_image() {

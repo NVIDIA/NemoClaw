@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: nemoclaw-apply-
+  namespace: nemoclaw-runner
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: nemoclaw
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 10001 # Omit on OpenShift; restricted-v2 assigns it.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: runner
+          image: ghcr.io/nvidia/nemoclaw/v1/cli@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          args: [apply, --non-interactive, --progress, "off", --output, json, --state-dir, /state/deployment, /input/deployment.yaml]
+          env:
+            - {name: NEMOCLAW_AGENT_IMAGE_METADATA, value: /input/agent.metadata.json}
+            - {name: INFERENCE_API_KEY_FILE, value: /credentials/inference-key}
+            - {name: NEMOCLAW_GATEWAY_TOKEN_FILE, value: /credentials/gateway-token}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: state, mountPath: /state}
+            - {name: scratch, mountPath: /tmp}
+            - {name: input, mountPath: /input, readOnly: true}
+            - {name: credentials, mountPath: /credentials, readOnly: true}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: nemoclaw-state}
+        - name: scratch
+          emptyDir: {}
+        - name: input
+          configMap: {name: nemoclaw-input}
+        - name: credentials
+          secret: {secretName: nemoclaw-credentials}

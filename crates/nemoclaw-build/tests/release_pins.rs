@@ -75,6 +75,12 @@ fn inventory(hermes: &str) -> Vec<u8> {
             "index_digest": format!("sha256:{}", "b".repeat(64)),
             "manifests": {"manifests": []},
         },
+        {
+            "name": "cli",
+            "repository": "ghcr.io/nvidia/nemoclaw/v1/cli",
+            "index_digest": format!("sha256:{}", "d".repeat(64)),
+            "manifests": {"manifests": []},
+        },
     ]))
     .unwrap()
 }
@@ -155,7 +161,7 @@ fn a_release_pins_what_its_deployments_use_and_no_build_tools() {
         components["fabric"],
         json!({"version": revision, "source": fabric})
     );
-    for (name, digest) in [("hermes", "a"), ("vllm", "b")] {
+    for (name, digest) in [("hermes", "a"), ("vllm", "b"), ("cli", "d")] {
         assert_eq!(
             components[name],
             json!({
@@ -174,6 +180,7 @@ fn a_release_pins_what_its_deployments_use_and_no_build_tools() {
     assert_eq!(
         components.keys().collect::<Vec<_>>(),
         [
+            "cli",
             "developmentIssuer",
             "dockerProvider",
             "fabric",

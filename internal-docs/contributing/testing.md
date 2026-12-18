@@ -179,6 +179,7 @@ It downloads the pinned kind executable by checksum into `.tools`, creates a clu
 It starts a registry that requires a login on the kind network and pushes that image to it for the scenario.
 It then runs the `kind-kubernetes-development`, `kind-kubernetes-oidc`, and `kind-kubernetes-external` HCL E2E scenarios, one after the other, which need no Helm CLI.
 It deletes the cluster and its image tag whether or not the tests pass; set `NEMOCLAW_KEEP_KIND_CLUSTER` to any value to keep the cluster for inspection.
+The additional `kind-kubernetes-in-cluster` case packages the current Linux bundle with `docker buildx bake cli` and loads it into the node for the Jobs.
 [Run live tests](live-tests.md#kubernetes-gateway-without-the-helm-cli) describes what each test checks.
 
 To build the live images once for both suites, run `cargo ci live-images`.
@@ -641,6 +642,7 @@ The image workflow obtains its image decision from the shared validation plan an
 For a pull request targeting `v1`, the planner also selects the shipped images affected by its changes.
 A second copy of the planner, built from the base revision, checks the same diff in parallel. The workflow takes the union so proposed planner changes can add coverage. For bases that predate the gate, the workflow pins the initial controller by commit and still reads exceptions from the PR base.
 The native builds catalog those images with Syft. Both required Build checks require a complete assessment of every selected AMD64 and ARM64 image under the [release vulnerability policy](image-assessment.md).
+For the `cli` target, the workflow builds a native bundle on each Ubuntu 22.04 runner, checks the packaged CLI's version under the default UID and an assigned UID, and catalogs the image. Releases build the runner from the tag's archives, not the per-commit image package.
 An empty selection passes without running Syft or Grype.
 On `v1` pushes that build images, it then pushes the checked agent and proxy images, and the reference image the live suites pull, by digest to `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<commit>-<arch>`, an internal package that releases promote from ([#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).
 It pushes only to packages that already exist and aren't public, and otherwise skips with a warning; see [provisioning the packages](releases.md#provisioning-the-packages).

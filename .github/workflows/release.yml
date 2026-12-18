@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Security review, scan binding, and controlled draft publication added for #13523.
 # Stage a release from a semver tag such as v0.1.1-rc.1 on the v1 branch. Join
-# the images CI checked on the tagged history and the tag's runtime images
+# the images CI checked on the tagged history and the tag's runtime and CLI images
 # internally in v1-ci:<image>-<tag>, and create a private draft release listing
 # every digest, with the CLI bundles CI / Bundle built and checked at the tag.
 # Release candidates never write to v1/<image> packages. Only a final stable
@@ -99,7 +99,7 @@ jobs:
       plan: success
       run: true
       push: true
-  # Finals reuse all candidate indexes, including runtimes.
+  # Finals reuse the candidate's agent, proxy and runtime indexes.
   runtimes:
     name: Runtimes / ${{ matrix.platform }}
     needs: select
@@ -196,7 +196,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/find-cli-bundles.sh
   # An RC exercises the final version-pin command before the final tag exists.
-  # Finals also verify every staged index against the fresh candidate scan.
+  # Finals also verify every RC index against the fresh candidate scan.
   preflight:
     name: Check the final version pins before signing
     needs: [select, build, security-controller, rescan]
@@ -257,7 +257,7 @@ jobs:
               digest=$(docker buildx imagetools inspect "$CI_PACKAGE:$image-$RC" --format '{{.Manifest.Digest}}')
               docker buildx imagetools inspect "$CI_PACKAGE@$digest" --raw > "$index"
             else
-              case "$image" in vllm|ollama|llama-cpp) continue ;; esac
+              case "$image" in cli|vllm|ollama|llama-cpp) continue ;; esac
               docker buildx imagetools create --dry-run \
                 "$CI_PACKAGE:$image-$SOURCE-arm64" "$CI_PACKAGE:$image-$SOURCE-amd64" > "$dir/printed.json"
               # buildx prints the bytes it would push, then a newline.
@@ -301,12 +301,12 @@ jobs:
           git show "$CANDIDATE_REVISION:versions.json" > "$dir/versions.json"
           bash .github/scripts/release-pins.sh "$dir/versions.json" "$dir/inventory.json" "$final" "$dir/metadata" \
             > "$dir/version-pins.json"
-          # What this checked. Staging computes it again from what it joins and
-          # stops before drafting unless it matches.
+          # The full RC inventory matched the scan above. Only the tag-stamped
+          # runner is packaged again, so compare the indexes staging reuses.
           {
             jq -cS --arg controller "$CONTROLLER" --arg candidate "$CANDIDATE_REVISION" --arg source "$SOURCE" \
               --arg tag "$final" '{$controller, $candidate, $source, $tag,
-                images: ([.[] | {name, repository, index_digest}] | sort_by(.name))}' "$dir/inventory.json"
+                images: ([.[] | select(.name != "cli") | {name, repository, index_digest}] | sort_by(.name))}' "$dir/inventory.json"
             sha256sum < "$dir/versions.json"
             (cd "$dir/metadata" && sha256sum -- *.metadata.json)
           } > "$dir/identity"
@@ -1114,6 +1114,24 @@ jobs:
             (cd "$cli" && sha256sum SHA256SUMS)
             echo CHECKSUMS
           } >> "$GITHUB_OUTPUT"
+      # Only the tag's archives contain its stamped executables and provider
+      # paths. The Dockerfile needs no emulation: it only copies files.
+      - name: Package the checked Linux archives as the CLI runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for platform in linux_arm64 linux_amd64; do
+            tar -xzf "$RUNNER_TEMP/cli-bundles/nemoclaw-$TAG-$platform.tar.gz" "dist/$platform"
+            test "$(jq -er .Version "dist/$platform/manifest.json")" = "${TAG#v}"
+          done
+          docker buildx create --name cli --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx bake --builder cli cli --push \
+            --set cli.platform=linux/arm64 --set cli.platform=linux/amd64 \
+            --set "cli.tags=$CI_PACKAGE:cli-$TAG" --metadata-file "$RUNNER_TEMP/cli-image.json"
+          docker logout ghcr.io
       - name: Join each image's platforms
         env:
           NAMES: ${{ steps.images.outputs.names }}
@@ -1137,14 +1155,14 @@ jobs:
             if [[ "$TAG" == *-* ]]; then
               echo "Staged from \`$GITHUB_SHA\`. The agent and proxy images are the ones CI checked at \`$SOURCE\`."
             else
-              echo "Staged from \`$GITHUB_SHA\` with the images tested in \`$RC\`."
+              echo "Staged from \`$GITHUB_SHA\` with the final CLI bundle and the agent, proxy and runtime images tested in \`$RC\`."
             fi
             echo
             cat "$RUNNER_TEMP/support.md"
             echo
             echo '## CLI'
             echo
-            echo "Each archive holds one platform's \`nemoclaw\` CLI with OpenTofu and the providers, as [CI / Bundle]($CLI_SOURCE) built and checked them at \`$GITHUB_SHA\`. \`SHA256SUMS\` lists their SHA-256 checksums, and the installers' when the release has them."
+            echo "Each archive holds one platform's \`nemoclaw\` CLI with OpenTofu and the providers, as [CI / Bundle]($CLI_SOURCE) built and checked them at \`$GITHUB_SHA\`. The \`cli\` image contains the same Linux bundles. \`SHA256SUMS\` lists their SHA-256 checksums, and the installers' when the release has them."
             echo
             echo '| File | SHA-256 |'
             echo '|---|---|'
@@ -1162,7 +1180,7 @@ jobs:
             case "$TAG" in
               *-*)
                 echo
-                echo "Release candidates stage multi-platform image indexes privately in \`$CI_PACKAGE\` as \`<image>-$TAG\`; public \`$RELEASE_NAMESPACE/<image>\` packages are unchanged. A final release promotes the same verified digests to \`$RELEASE_NAMESPACE/<image>\` after its gates pass."
+                echo "Release candidates stage multi-platform image indexes privately in \`$CI_PACKAGE\` as \`<image>-$TAG\`; public \`$RELEASE_NAMESPACE/<image>\` packages are unchanged. The final release repackages its version-stamped CLI and promotes its verified digests after its gates pass."
                 ;;
             esac
             echo
@@ -1171,7 +1189,10 @@ jobs:
           } > "$notes"
           for image in $NAMES; do
             staged="$CI_PACKAGE:$image-$TAG"
-            if [[ "$TAG" == *-* ]]; then
+            if [[ "$image" == cli ]]; then
+              # Bake already pushed the index for this tag's two Linux bundles.
+              expected=$(jq -er '.cli["containerimage.digest"]' "$RUNNER_TEMP/cli-image.json")
+            elif [[ "$TAG" == *-* ]]; then
               case "$image" in
                 vllm|ollama|llama-cpp) from=$GITHUB_SHA ;;
                 *) from=$SOURCE ;;
@@ -1184,6 +1205,9 @@ jobs:
               docker buildx imagetools create --prefer-index=false --tag "$staged" "$CI_PACKAGE@$approved"
             fi
             digest=$(docker buildx imagetools inspect "$staged" --format '{{.Manifest.Digest}}')
+            if [ "$image" = cli ]; then
+              test "$digest" = "$expected"
+            fi
             docker buildx imagetools inspect "$CI_PACKAGE@$digest" --raw > "$RUNNER_TEMP/index.json"
             jq --arg name "$image" --arg repository "$RELEASE_NAMESPACE/$image" --arg index_digest "$digest" \
               --slurpfile manifests "$RUNNER_TEMP/index.json" \
@@ -1206,8 +1230,8 @@ jobs:
             esac
             echo "| \`$image\` | \`$reference\` | $metadata |" >> "$notes"
           done
-      # The preflight checked the final pins of these images before anything was
-      # signed; staging drafts only what it checked.
+      # Check the reusable indexes against preflight. The runner must match
+      # the digest Bake returned for this tag's checked archives.
       - name: Require the images the preflight checked
         env:
           IDENTITY: ${{ needs.preflight.outputs.identity }}
@@ -1225,7 +1249,7 @@ jobs:
           {
             jq -cS --arg controller "$CONTROLLER" --arg candidate "$CANDIDATE_REVISION" --arg source "$SOURCE" \
               --arg tag "$final" '{$controller, $candidate, $source, $tag,
-                images: ([.[] | {name, repository, index_digest}] | sort_by(.name))}' "$dir/inventory.json"
+                images: ([.[] | select(.name != "cli") | {name, repository, index_digest}] | sort_by(.name))}' "$dir/inventory.json"
             sha256sum < versions.json
             (cd "$RUNNER_TEMP/bundles" && sha256sum -- *.metadata.json)
           } > "$dir/identity"
@@ -1528,22 +1552,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.security-controller.outputs.tag }}
+          RC: ${{ needs.security-controller.outputs.rc }}
           CANDIDATE_REVISION: ${{ needs.security-controller.outputs.candidate_revision }}
         run: |
           test "$(git rev-parse "$TAG^{commit}")" = "$CANDIDATE_REVISION"
           git merge-base --is-ancestor "$CANDIDATE_REVISION" HEAD
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-      - name: Require the inventory scanned before signing
-        env:
-          TAG: ${{ needs.security-controller.outputs.tag }}
-          RC: ${{ needs.security-controller.outputs.rc }}
-          SCANNED_INVENTORY: ${{ needs.rescan.outputs.inventory_sha256 }}
-          INVENTORY_SHA256: ${{ needs.stage.outputs.inventory_sha256 }}
-        run: |
-          if [[ "$RC" != "$TAG"-rc.* || -z "$SCANNED_INVENTORY" || "$INVENTORY_SHA256" != "$SCANNED_INVENTORY" ]]; then
-            echo "::error::The final inventory differs from the one scanned for $RC before signing."
-            exit 1
-          fi
+          gh release download "$RC" --repo "$GITHUB_REPOSITORY" --pattern inventory.json --output "$RUNNER_TEMP/rc-inventory.json"
       - name: Require the version pins of the tag and its images
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1568,6 +1583,29 @@ jobs:
             echo "::error::The draft's version-pins.json doesn't match the versions.json of $TAG and the images staging recorded."
             exit 1
           fi
+      - name: Require the inventory scanned before signing
+        env:
+          TAG: ${{ needs.security-controller.outputs.tag }}
+          RC: ${{ needs.security-controller.outputs.rc }}
+          SCANNED_INVENTORY: ${{ needs.rescan.outputs.inventory_sha256 }}
+        run: |
+          candidate="$RUNNER_TEMP/rc-inventory.json"
+          if [[ "$RC" != "$TAG"-rc.* || -z "$SCANNED_INVENTORY" || "$(shasum -a 256 < "$candidate" | cut -d ' ' -f1)" != "$SCANNED_INVENTORY" ]]; then
+            echo "::error::The $RC inventory does not match the scan before signing."
+            exit 1
+          fi
+          # The pins step verified the final inventory's checksum. Only the
+          # runner embeds the tag. The final scan covers its new digests too.
+          jq -e --slurpfile rc "$candidate" '
+            def comparable:
+              [.[] | select(.name == "cli")] as $runner |
+              select(($runner | length) == 1 and
+                ([$runner[0].manifests.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]) |
+              map(if .name == "cli" then del(.index_digest, .manifests) else . end);
+            comparable == ($rc[0] | comparable)' "$RUNNER_TEMP/pins/inventory.json" > /dev/null || {
+              echo "::error::The final release changed the runner platforms or another image from $RC."
+              exit 1
+            }
       # The controller renders the section again from the tag's files, as staging
       # did, so a final release can't publish without its support matrix.
       - name: Require the tag's support matrix in the notes
