@@ -8,6 +8,7 @@ import {
   dcodeSnapshot,
   hermesSnapshot,
   proxySnapshot,
+  sandboxId,
   snapshot,
   tavilySnapshot,
   tunedSnapshot,
@@ -70,7 +71,7 @@ describe("export omissions (#14580)", () => {
         ["webSearch.provider", "review"],
       ]);
       expect(search[0]!.message).toContain(
-        `${label} search plugin, so the export loads it from the openclaw-search-plugins volume at /sandbox/plugins/${provider}`,
+        `${label} search plugin, so the export loads it from the openclaw-search-plugins-${sandboxId} volume at /sandbox/plugins/${provider}`,
       );
       expect(search[0]!.message).toContain(`@openclaw/${provider}-plugin`);
       expect(search[1]!.message).toContain("tools.web.search.provider");

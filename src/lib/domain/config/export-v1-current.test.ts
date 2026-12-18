@@ -12,6 +12,7 @@ import {
   hermesManagedAuthSnapshot,
   hermesSnapshot,
   proxySnapshot,
+  sandboxId,
   snapshot,
   tavilySnapshot,
   tunedSnapshot,
@@ -82,7 +83,7 @@ describe("parsed web-search shape (#14580, #15388)", () => {
       expect(sandbox.driverConfig.docker.mounts).toEqual([
         {
           type: "volume",
-          source: "openclaw-search-plugins",
+          source: `openclaw-search-plugins-${sandboxId}`,
           target: "/sandbox/plugins",
           read_only: true,
         },

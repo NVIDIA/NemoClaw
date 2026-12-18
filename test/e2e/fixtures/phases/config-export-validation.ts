@@ -155,7 +155,9 @@ const ExportSandboxFields = {
               Type.Object(
                 {
                   type: Type.Literal("volume"),
-                  source: Type.Literal("openclaw-search-plugins"),
+                  source: Type.String({
+                    pattern: `^openclaw-search-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
+                  }),
                   target: Type.Literal("/sandbox/plugins"),
                   read_only: Type.Literal(true),
                 },

@@ -189,9 +189,13 @@ export const SEARCH_API_DEFINITIONS = {
 
 /**
  * v0 OpenClaw images bundle the Brave and Tavily plugins; v1's OpenClaw image doesn't. The export
- * loads the selected plugin from this volume, which the operator prepares before apply.
+ * loads the selected plugin from a volume that the operator prepares before apply. OpenShell admits
+ * a volume for one workspace, and v1 names each deployment's workspace from `metadata.uid`, so the
+ * volume name includes that UID.
  */
-export const OPENCLAW_SEARCH_PLUGIN_VOLUME = "openclaw-search-plugins";
+export function openClawSearchPluginVolume(documentUid: NemoClawConfigDocumentUid): string {
+  return `openclaw-search-plugins-${documentUid}`;
+}
 export const OPENCLAW_SEARCH_PLUGIN_MOUNT = "/sandbox/plugins";
 
 function exportsOpenClawSearch(source: VerifiedExportSource): boolean {
@@ -289,6 +293,7 @@ function exportSandbox(
   source: VerifiedExportSource,
   providerName: string,
   agentImageRef: string,
+  documentUid: NemoClawConfigDocumentUid,
 ): V1Alpha1ExportSandbox {
   return {
     network: { policy: { explicit: exportedExplicitPolicy(source.policy) } },
@@ -300,7 +305,7 @@ function exportSandbox(
               mounts: [
                 {
                   type: "volume",
-                  source: OPENCLAW_SEARCH_PLUGIN_VOLUME,
+                  source: openClawSearchPluginVolume(documentUid),
                   target: OPENCLAW_SEARCH_PLUGIN_MOUNT,
                   read_only: true,
                 },
@@ -342,6 +347,7 @@ export function buildExportConfig(
     source,
     providerName,
     identity.agentImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+    identity.documentUid,
   );
   const integrations = exportIntegrations(source);
   const candidate = {
