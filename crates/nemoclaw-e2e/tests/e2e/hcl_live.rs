@@ -438,6 +438,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
     let (mut answered_1, mut answered_2, mut last_review_enter) = (false, false, None::<Instant>);
     let (mut steps_1, mut steps_2) = (0usize, 0usize);
     let mut last_step_at = None::<Instant>;
+    let mut cursor_pos = 0usize;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);
@@ -451,62 +452,60 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let guard = screen.lock().unwrap();
             visible(&guard.0)
         };
-        let active_choice = |marker: &str| -> Option<&str> {
-            let slice = &shown[shown.rfind(marker)?..];
-            // Pick the active choice row (skipping any rail node ● on the title line).
-            slice
-                .rsplit('\n')
-                .find(|line| line.contains('●') && !line.contains(marker))
-        };
-        let wants_down = |line: &str, expected: Option<&str>, steps: usize| -> bool {
+        let fresh = &shown[cursor_pos.min(shown.len())..];
+        let wants_down = |segment: &str, expected: Option<&str>, steps: usize| -> bool {
             let Some(expected) = expected else {
                 return false;
             };
             if steps >= 64 {
                 return false;
             }
-            let by_digest = short_digest(expected).is_some_and(|digest| line.contains(&digest));
+            let by_digest = short_digest(expected).is_some_and(|digest| segment.contains(&digest));
             let repo = expected
                 .split_once("@sha256:")
                 .map_or(expected, |(repo, _)| repo);
             let leaf = repo.rsplit_once('/').map_or(repo, |(_, leaf)| leaf);
-            let by_name = !leaf.is_empty() && line.contains(leaf);
+            let by_name = !leaf.is_empty() && segment.contains(leaf);
             !(by_digest || by_name)
         };
-        // Match the fixed footer ("Enter  save") rather than the scrollable
-        // body so long review reasons cannot clip it off a 40-row terminal.
-        if shown.contains("Ready to set up")
-            && shown.contains("Enter  save")
+        // Match the review heading and footer ("save") rather than diff-prone
+        // multi-word strings that Ratatui's incremental renderer can abbreviate.
+        if (fresh.contains("Ready to set up") || shown.contains("Ready to set up"))
+            && shown.contains("save")
             && last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3))
         {
             last_review_enter = Some(Instant::now());
+            cursor_pos = shown.len();
             let _ = master.write_all(b"\r");
-        } else if !answered_2
-            && shown.contains("Enter  continue")
-            && let Some(line) = active_choice("Service image")
-            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(350))
-        {
-            if wants_down(line, expected_runtime.as_deref(), steps_2) {
-                steps_2 += 1;
-                last_step_at = Some(Instant::now());
-                let _ = master.write_all(b"\x1b[B");
-            } else {
-                answered_2 = true;
-                last_step_at = Some(Instant::now());
-                let _ = master.write_all(b"\r");
-            }
         } else if !answered_1
-            && shown.contains("Enter  continue")
-            && let Some(line) = active_choice("Sandbox image")
-            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(350))
+            && fresh.contains('●')
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(400))
         {
-            if wants_down(line, expected_agent.as_deref(), steps_1) {
+            if wants_down(fresh, expected_agent.as_deref(), steps_1) {
                 steps_1 += 1;
                 last_step_at = Some(Instant::now());
+                cursor_pos = shown.len();
                 let _ = master.write_all(b"\x1b[B");
             } else {
                 answered_1 = true;
                 last_step_at = Some(Instant::now());
+                cursor_pos = shown.len();
+                let _ = master.write_all(b"\r");
+            }
+        } else if answered_1
+            && !answered_2
+            && fresh.contains('●')
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(400))
+        {
+            if wants_down(fresh, expected_runtime.as_deref(), steps_2) {
+                steps_2 += 1;
+                last_step_at = Some(Instant::now());
+                cursor_pos = shown.len();
+                let _ = master.write_all(b"\x1b[B");
+            } else {
+                answered_2 = true;
+                last_step_at = Some(Instant::now());
+                cursor_pos = shown.len();
                 let _ = master.write_all(b"\r");
             }
         } else {
