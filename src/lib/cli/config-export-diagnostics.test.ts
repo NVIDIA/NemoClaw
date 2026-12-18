@@ -119,6 +119,18 @@ describe("config export diagnostics", () => {
     ).toBe("Config export failed (unsafe-output): The export could not be written to stdout.");
   });
 
+  it("names the release and the source field when the release can't read web search", () => {
+    expect(
+      formatConfigExportFailure({
+        kind: "release-integration",
+        release: "v0.1.0",
+        field: "source.webSearch",
+      }),
+    ).toBe(
+      'Config export failed for Agent Configs release "v0.1.0". source.webSearch: this release can\'t read the kind: api rules that the exported web search integration uses.',
+    );
+  });
+
   it("lists each observation category once and names each finding's field and category", () => {
     expect(
       formatConfigExportFailure({

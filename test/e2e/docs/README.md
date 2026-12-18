@@ -23,7 +23,7 @@ Direct E2E implementations now live in Vitest. The former
 | --- | --- |
 | Live target IDs and metadata | `test/e2e/registry/registry.ts`, `test/e2e/registry/definitions/baseline.ts` |
 | GitHub Actions matrix emission | `test/e2e/registry/run.ts --emit-live-matrix` |
-| Live target execution | `test/e2e/live/config-export/config-export-v1-validation.test.ts` |
+| Live target execution | `test/e2e/live/registry-targets.test.ts` |
 | Homogeneous target catalogue and execution | [Catalogue Targets](../README.md#catalogue-targets) |
 | Main-push and manual selection | `tools/e2e/workflow-plan.mts` |
 | Phase fixtures and clients | `test/e2e/fixtures/` |
@@ -189,7 +189,7 @@ restriction; `TARGET_ID` alone does not limit which targets run.
 The `generate-matrix` job resolves dispatch input through `requireTargets`, so
 an unknown id fails there before any target job starts.
 
-`test/e2e/live/config-export/config-export-v1-validation.test.ts` resolves `TARGET_ID` through the same
+`test/e2e/live/registry-targets.test.ts` resolves `TARGET_ID` through the same
 registry at module load, which covers a run that sets it another way. An ID no
 target declares fails collection with `Unknown target '<id>'. Available
 targets: ...`, and an empty ID fails with `Selected target ID '' is not safe
@@ -198,7 +198,7 @@ nothing and can exit 0 without executing a target. An unsafe ID also fails with
 `Selected target ID '<id>' is not safe ...`; regex-shaped IDs can otherwise
 broaden the selector and run unintended live targets. This module-load guard
 protects the registry-target catalogue when collection includes
-`config-export-v1-validation.test.ts`. Both `npm run test:live-e2e` and
+`registry-targets.test.ts`. Both `npm run test:live-e2e` and
 `npm run test:e2e-phases:check` include that file, but a collection command that
 omits it does not run this guard.
 

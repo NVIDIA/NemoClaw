@@ -4,25 +4,25 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { liveTargetTimeoutContract } from "../../../../tools/e2e/onboard-timeout-contract.mts";
-import { testTimeout } from "../../../helpers/timeouts.ts";
-import { expect, test } from "../../fixtures/e2e-test.ts";
-import { HOSTED_INFERENCE_SECRET } from "../../fixtures/hosted-inference.ts";
-import { CLI_DIST_ENTRYPOINT, CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
+import { liveTargetTimeoutContract } from "../../../tools/e2e/onboard-timeout-contract.mts";
+import { testTimeout } from "../../helpers/timeouts.ts";
+import { expect, test } from "../fixtures/e2e-test.ts";
+import { HOSTED_INFERENCE_SECRET } from "../fixtures/hosted-inference.ts";
+import { CLI_DIST_ENTRYPOINT, CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
 import {
   dcodeInvalidCredentialRebuildOptionsFromRegistryEntry,
   type LifecycleProfile,
   readRegistrySandboxEntry,
-} from "../../fixtures/phases/index.ts";
-import { liveTargetTestTitle } from "../../registry/execution.ts";
-import { listTargets, requireTargets } from "../../registry/registry.ts";
-import { runE2eCloudExperimentalChecks } from "../cloud-experimental-checks.ts";
+} from "../fixtures/phases/index.ts";
+import { liveTargetTestTitle } from "../registry/execution.ts";
+import { listTargets, requireTargets } from "../registry/registry.ts";
+import { runE2eCloudExperimentalChecks } from "./cloud-experimental-checks.ts";
 import {
   captureDcodeBaseImageRuntimeEvidence,
   dcodeBaseImageReferenceForContract,
   loadDcodeBaseImagePublicationEvidence,
-} from "../dcode-base-image-runtime-evidence.ts";
-import { buildLiveTargetRunPlan, liveTargetProgressPhases } from "../run-plan.ts";
+} from "./dcode-base-image-runtime-evidence.ts";
+import { buildLiveTargetRunPlan, liveTargetProgressPhases } from "./run-plan.ts";
 
 const LIFECYCLE_PROFILES: ReadonlySet<LifecycleProfile> = new Set([
   "dcode-rebuild-invalid-credential",

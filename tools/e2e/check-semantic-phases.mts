@@ -95,7 +95,7 @@ const LIVE_ROOT = path.join(REPO_ROOT, "test", "e2e", "live");
 const E2E_ROOT = path.join(REPO_ROOT, "test", "e2e");
 const E2E_PROCESS_ROOTS = [E2E_ROOT, path.join(REPO_ROOT, "tools", "e2e")];
 const E2E_RUNTIME_OBSERVABILITY_FILES = [path.join(E2E_ROOT, "risk-signal-reporter.ts")];
-const REGISTRY_TARGET_TEST = "test/e2e/live/config-export/config-export-v1-validation.test.ts";
+const REGISTRY_TARGET_TEST = "test/e2e/live/registry-targets.test.ts";
 const WINDOWS_MXC_OPENCLAW_HELPER =
   "test/e2e/live/windows-mxc-openclaw-process-container-helpers.ts";
 const LIVE_TEST_FORWARDERS = new Map([

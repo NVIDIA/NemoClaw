@@ -3412,11 +3412,7 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
     );
   }
   requireRunContains(errors, runVitest, "tools/e2e/live-vitest-invocation.mts run --test-path");
-  requireRunContains(
-    errors,
-    runVitest,
-    "test/e2e/live/config-export/config-export-v1-validation.test.ts",
-  );
+  requireRunContains(errors, runVitest, "test/e2e/live/registry-targets.test.ts");
   requireRunContains(errors, runVitest, '"^${TARGET_ID}:"');
 
   const sanitizeTrace = requireStep(errors, steps, "Build trusted live E2E timing summary");

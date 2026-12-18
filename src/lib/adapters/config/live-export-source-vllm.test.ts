@@ -236,11 +236,11 @@ describe("managed vLLM export pipeline", () => {
     });
     expect(writeStdout.mock.calls[0]![0]).toContain("\n# placeholder services.vllm.image: ");
     expect(document.spec.integrations).toEqual({
-      "brave-search": {
-        kind: "webSearch",
-        provider: "brave",
+      "brave-search": expect.objectContaining({
+        kind: "api",
+        endpoints: ["https://api.search.brave.com"],
         credential: { env: "BRAVE_API_KEY" },
-      },
+      }),
     });
     // OTLP settings and tool disclosure have no confirmed v1 equivalent, so they are not exported.
     expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("observability");

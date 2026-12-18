@@ -11,7 +11,7 @@ import { HOST_LOCAL_VLLM_CONTAINER_NAME } from "../../../../src/lib/inference/se
 import { loadManagedVllmApiKey } from "../../../../src/lib/inference/vllm-api-key.ts";
 import { execTimeout, testTimeout } from "../../../helpers/timeouts.ts";
 import { resultText } from "../../fixtures/clients/index.ts";
-import { parseConfigExport } from "../../fixtures/phases/config-export-validation.ts";
+import { parseConfigExport } from "./config-export-validation.ts";
 import { expect, test } from "../../fixtures/e2e-test.ts";
 import {
   CLI,

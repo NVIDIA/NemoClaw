@@ -296,7 +296,7 @@ describe("live E2E target gating", () => {
     collectorTimeoutOptions(3),
     async (context) => {
       const listLiveTests = liveTestLister(context);
-      const file = "config-export/config-export-v1-validation.test.ts";
+      const file = "registry-targets.test.ts";
 
       // The workflow selects one target by its stable title prefix. An ID no
       // target declares matches nothing, so the run would collect no test and
@@ -346,7 +346,7 @@ describe("live E2E target gating", () => {
     collectorTimeoutOptions(),
     async (context) => {
       const listLiveTests = liveTestLister(context);
-      const file = "config-export/config-export-v1-validation.test.ts";
+      const file = "registry-targets.test.ts";
 
       const result = await listLiveTests({
         enabled: true,

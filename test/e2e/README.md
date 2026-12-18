@@ -3072,9 +3072,9 @@ substitution, and sandbox isolation.
 
 ## Config export E2E
 
-Use `config-export-<area>[-<variant>]` for export selectors and dedicated test filenames.
-The export checks live under [`live/config-export/`](live/config-export/).
-A selector can reuse an existing job and its sandbox setup.
+The `config-export-*` selector aliases run existing E2E jobs and reuse their sandbox setup.
+The job entry points remain directly under `live/`.
+The shared export validation helpers live under [`live/config-export/`](live/config-export/).
 
 | Migration feature | Selector or job | Export evidence |
 | --- | --- | --- |
@@ -3082,7 +3082,7 @@ A selector can reuse an existing job and its sandbox setup.
 | Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
 | Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
 | Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | Base policy in the exported YAML, plus refusal for secondary agents or identity drift |
-| v1 validation | [Typed E2E targets](live/config-export/config-export-v1-validation.test.ts) | Required v1 parsing on Docker, export refusal on Podman, and evidence for targets that produce no sandbox |
+| v1 validation | [Typed E2E targets](live/registry-targets.test.ts) | Required v1 parsing on Docker, export refusal on Podman, and evidence for targets that produce no sandbox |
 
 The local inference, Hermes, messaging, and policy selectors reuse the `gpu-e2e`,
 `security-posture-hermes`, `hermes-discord`, and `network-policy` jobs.
