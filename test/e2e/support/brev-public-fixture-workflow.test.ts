@@ -100,9 +100,9 @@ it("rejects attempt metadata that differs from the prepared fixture name", () =>
 });
 it.each([
   [
-    "untrusted eligibility",
+    "credential-bearing selection",
     (workflow: typeof canonical) => {
-      workflow.jobs["public-fixture-plan"].steps[0].env.ELIGIBLE = "true";
+      workflow.jobs["public-fixture-plan"].steps[0].env = { SOURCE_TOKEN: "${{ github.token }}" };
     },
   ],
   [
@@ -178,14 +178,14 @@ it.each([
     jobs: ["mcp-bridge"],
     providers: { "mcp-bridge": ["docker"] },
     catalogue: [],
-    expected: ["mcp-openclaw", "mcp-hermes", "mcp-deepagents"],
+    expected: [],
   },
   {
     eligible: true,
     jobs: ["openshell-credential-generation-window"],
     providers: { "openshell-credential-generation-window": ["docker", "podman"] },
     catalogue: [],
-    expected: ["credential"],
+    expected: [],
   },
   {
     eligible: true,
@@ -194,7 +194,7 @@ it.each([
     catalogue: [
       { id: "openclaw-compatible-anthropic-inference-switch", runtime_provider: "docker" },
     ],
-    expected: ["anthropic"],
+    expected: [],
   },
   {
     eligible: false,
@@ -215,7 +215,7 @@ it.each([
     expected: [],
   },
 ])(
-  "selects only authorized Docker fixtures: $expected",
+  "keeps public fixture coverage on cloudflared without Brev: $jobs/$catalogue",
   ({ eligible, jobs, providers, catalogue, expected }) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-plan-"));
     try {
@@ -330,46 +330,17 @@ it("leaves unrelated catalogue rows independent of managed fixture failure", () 
     }),
   ).toBe(false);
 });
-it.each(["legacy cloudflared", "await prepareBrevPublicTunnel("])(
-  "selects comparison fixtures from the fetched source capability: %s",
-  (source) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-"));
-    try {
-      const output = path.join(directory, "output");
-      const setup = `globalThis.fetch = async (url, options) => { if (!url.endsWith('ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') || options.method !== 'GET' || options.headers.Authorization !== 'Bearer READ_ONLY_TOKEN') throw new Error('Invalid capability request'); return new Response(JSON.stringify({type:'file',encoding:'base64',content:Buffer.from(process.env.CAPABILITY_SOURCE).toString('base64')})); };`;
-      const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
-        "import fs from 'node:fs';",
-        "import fs from 'node:fs';\n" + setup,
-      );
-      execFileSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], {
-        timeout: 5_000,
-        env: {
-          PATH: process.env.PATH,
-          ELIGIBLE: "true",
-          SELECTED_JOBS: '["mcp-bridge"]',
-          RUNTIME_PROVIDERS: '{"mcp-bridge":["docker"]}',
-          STANDARD_MATRIX: "[]",
-          SOURCE_REVISION: "a".repeat(40),
-          SOURCE_TOKEN: "READ_ONLY_TOKEN",
-          CAPABILITY_SOURCE: source,
-          GITHUB_OUTPUT: output,
-        },
-      });
-      expect(JSON.parse(fs.readFileSync(output, "utf8").trim().slice("lanes=".length))).toEqual(
-        source.startsWith("await") ? ["mcp-openclaw", "mcp-hermes", "mcp-deepagents"] : [],
-      );
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  },
-);
-it("rejects replacing the reviewed capability GET with a write", () => {
+it("does not read candidate code or expose API credentials to select cloudflared", () => {
+  const plan = canonical.jobs["public-fixture-plan"];
+  expect(plan.steps[0].env).toBeUndefined();
   const changed = structuredClone(canonical);
-  changed.jobs["public-fixture-plan"].steps[0].run = changed.jobs[
-    "public-fixture-plan"
-  ].steps[0].run.replace("method: 'GET'", "method: 'POST'");
+  changed.jobs["public-fixture-plan"].steps[0].run +=
+    "\nnode -e \"fetch('https://api.github.com/repos/NVIDIA/NemoClaw/actions/workflows/e2e.yaml/dispatches', {method: 'POST'})\"";
   expect(validateE2eOperationsWorkflow(changed)).toContain(
     "public-fixture-plan must not use unvalidated generic write surfaces",
+  );
+  expect(validateBrevPublicFixtureWorkflow(changed, controller)).toContain(
+    "public fixture selection must skip unused Brev relays without credentials",
   );
 });
 it.each(scenarios)("rejects $kind removal of the managed-row preparation gate", ({ kind, job }) => {
@@ -435,57 +406,6 @@ it.each(["mcp", "credential"] as const)(
   },
 );
 
-it.each([403, 200])(
-  "classifies capability read status %s without exposing the response body",
-  (status) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-denial-"));
-    try {
-      const output = path.join(directory, "output");
-      const setup =
-        "globalThis.fetch = async () => new Response(process.env.CAPABILITY_BODY, {status:Number(process.env.CAPABILITY_STATUS)});";
-      const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
-        "import fs from 'node:fs';",
-        "import fs from 'node:fs';\n" + setup,
-      );
-      const result = spawnSync(
-        "bash",
-        ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
-        {
-          encoding: "utf8",
-          timeout: 5_000,
-          env: {
-            PATH: process.env.PATH,
-            ELIGIBLE: "true",
-            SELECTED_JOBS: '["mcp-bridge"]',
-            RUNTIME_PROVIDERS: '{"mcp-bridge":["docker"]}',
-            STANDARD_MATRIX: "[]",
-            SOURCE_REVISION: "a".repeat(40),
-            SOURCE_TOKEN: "READ_ONLY_TOKEN",
-            CAPABILITY_STATUS: String(status),
-            CAPABILITY_BODY:
-              status === 200
-                ? '{"type":"symlink","encoding":"base64","content":""}'
-                : "PRIVATE_CAPABILITY_RESPONSE",
-            GITHUB_OUTPUT: output,
-          },
-        },
-      );
-      expect(result.error).toBeUndefined();
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(
-        status === 403
-          ? "Cannot verify public fixture capability of comparison source"
-          : "Invalid public fixture capability response",
-      );
-      expect(fs.existsSync(output)).toBe(false);
-      expect(result.stdout + result.stderr).not.toContain("PRIVATE_CAPABILITY_RESPONSE");
-      expect(result.stdout + result.stderr).not.toContain("READ_ONLY_TOKEN");
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  },
-);
-
 it.each(["openclaw", "hermes", "deepagents"])(
   "gates only the planned Docker MCP %s row",
   (agent) => {
@@ -509,33 +429,6 @@ it.each(["openclaw", "hermes", "deepagents"])(
     );
   },
 );
-
-it("omits managed fixtures when the comparison helper does not exist", () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-missing-"));
-  try {
-    const output = path.join(directory, "output");
-    const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
-      "import fs from 'node:fs';",
-      "import fs from 'node:fs';\nglobalThis.fetch = async () => new Response(null, {status:404});",
-    );
-    execFileSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], {
-      timeout: 5_000,
-      env: {
-        PATH: process.env.PATH,
-        ELIGIBLE: "true",
-        SELECTED_JOBS: '["mcp-bridge"]',
-        RUNTIME_PROVIDERS: '{"mcp-bridge":["docker"]}',
-        STANDARD_MATRIX: "[]",
-        SOURCE_REVISION: "a".repeat(40),
-        SOURCE_TOKEN: "READ_ONLY_TOKEN",
-        GITHUB_OUTPUT: output,
-      },
-    });
-    expect(fs.readFileSync(output, "utf8").trim()).toBe("lanes=[]");
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
 
 it.each(["SYNTHETIC_ORG", "WRONG_ORG"])(
   "confines recovery credentials and checks authenticated organization %s",

@@ -4044,42 +4044,9 @@ jobs:
       lanes: ${{ steps.plan.outputs.lanes }}
     steps:
       - id: plan
-        env:
-          ELIGIBLE: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}
-          SELECTED_JOBS: ${{ needs.generate-matrix.outputs.selected_jobs }}
-          RUNTIME_PROVIDERS: ${{ needs.generate-matrix.outputs.runtime_providers_by_job }}
-          STANDARD_MATRIX: ${{ needs.generate-matrix.outputs.catalogue_standard_matrix }}
-          SOURCE_REVISION: ${{ inputs.checkout_sha }}
-          SOURCE_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          const lanes = [];
-          if (process.env.ELIGIBLE === 'true') {
-            const selected = JSON.parse(process.env.SELECTED_JOBS);
-            const providers = JSON.parse(process.env.RUNTIME_PROVIDERS);
-            if (selected.includes('mcp-bridge') && providers['mcp-bridge']?.includes('docker')) {
-              lanes.push('mcp-openclaw', 'mcp-hermes', 'mcp-deepagents');
-            }
-            if (selected.includes('openshell-credential-generation-window') && providers['openshell-credential-generation-window']?.includes('docker')) lanes.push('credential');
-            if (JSON.parse(process.env.STANDARD_MATRIX).some(row => row.id === 'openclaw-compatible-anthropic-inference-switch' && row.runtime_provider === 'docker')) lanes.push('anthropic');
-          }
-          if (lanes.length && process.env.SOURCE_REVISION) {
-            const response = await fetch(`https://api.github.com/repos/NVIDIA/NemoClaw/contents/test/e2e/live/mcp-bridge-servers.ts?ref=${encodeURIComponent(process.env.SOURCE_REVISION)}`, {
-              method: 'GET',
-              headers: {Authorization: `Bearer ${process.env.SOURCE_TOKEN}`, Accept: 'application/vnd.github+json'},
-              signal: AbortSignal.timeout(30_000),
-            });
-            if (response.status === 404) lanes.length = 0;
-            else {
-              if (!response.ok) throw new Error('Cannot verify public fixture capability of comparison source');
-              const file = await response.json();
-              if (file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') throw new Error('Invalid public fixture capability response');
-              if (!Buffer.from(file.content, 'base64').toString('utf8').includes('await prepareBrevPublicTunnel(')) lanes.length = 0;
-            }
-          }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `lanes=${JSON.stringify(lanes)}\n`);
-          NODE
+        # All five public fixture lanes use the reviewed cloudflared transport.
+        # An empty managed plan skips Brev provisioning without skipping tests.
+        run: printf 'lanes=[]\n' >> "$GITHUB_OUTPUT"
 
   provision-public-fixtures:
     name: Prepare managed public HTTPS fixtures
@@ -5772,7 +5739,6 @@ jobs:
           trap - EXIT
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
-
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

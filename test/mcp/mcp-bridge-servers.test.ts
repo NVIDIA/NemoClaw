@@ -100,7 +100,6 @@ describe("authenticated MCP live fixtures", () => {
       "http2",
       "--url",
       "https://127.0.0.1:43123",
-      "--no-tls-verify",
       "--loglevel",
       "info",
     ]);

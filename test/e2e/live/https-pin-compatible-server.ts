@@ -40,12 +40,8 @@ function generateEphemeralTlsMaterial(): { dir: string; cert: Buffer; key: Buffe
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-https-pin-tls-"));
   const keyPath = path.join(dir, "server.key");
   const certPath = path.join(dir, "server.crt");
-  // Only the loopback hop from cloudflared to this process consumes this
-  // certificate, and the quick tunnel is launched with --no-tls-verify for
-  // that local origin (test/e2e/setup-mcp-test-tls.sh documents the identical
-  // rationale for the MCP HTTPS fixture). A self-signed leaf with no separate
-  // CA is sufficient; the sandbox only ever sees the public tunnel origin and
-  // its real, publicly trusted trycloudflare.com certificate.
+  // Cloudflared trusts this certificate only for its loopback HTTPS origin.
+  // The sandbox still validates the public trycloudflare.com certificate.
   execFileSync(
     "openssl",
     [
@@ -59,6 +55,8 @@ function generateEphemeralTlsMaterial(): { dir: string; cert: Buffer; key: Buffe
       "1",
       "-subj",
       "/CN=nemoclaw-https-pin-e2e",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
       "-keyout",
       keyPath,
       "-out",
@@ -143,6 +141,7 @@ export async function startFakeHttpsCompatibleServer(options: {
   await listenOnRandomPort(server);
   return {
     port: requireTcpPort(server),
+    originTls: { ca: tls.cert },
     requests: () => requests,
     setChatRedirect: (location) => {
       chatRedirectLocation = location;

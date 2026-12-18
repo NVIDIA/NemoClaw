@@ -1234,7 +1234,17 @@ This exercises fresh creation with the endpoint already present in OpenClaw's bu
 The mock Anthropic switch variant starts with an authenticated OpenAI-compatible fixture.
 The Anthropic variant starts on a native OpenAI-compatible route, then switches to a native Anthropic endpoint.
 Both Anthropic-variant endpoints require publicly trusted HTTPS.
-Docker MCP and Anthropic-switch CI publish their fixtures through one owned CPU Brev relay per job.
+The three MCP agent lanes, credential-generation window, and Anthropic switch publish fixtures through
+reviewed cloudflared quick tunnels. Their public URLs use system-trusted HTTPS. For local HTTPS
+origins, cloudflared verifies the fixture CA and certificate hostname; it never disables TLS verification.
+Native POST, SSE, credential, policy-denial, and lifecycle assertions are unchanged.
+The public fixture plan emits an empty managed lane list, which skips Brev provisioning, handoff,
+and cleanup without skipping any product test. Older comparison revisions use the same existing fallback.
+Anonymous registration remains an external dependency: earlier runs observed HTTP 429 before a
+tunnel ID was allocated. A single sequential registration diagnostic must establish availability
+before a qualification rerun; an explicit 429 stops that diagnostic without retrying.
+
+The retained managed-relay workflow and helper controls below apply when managed fixtures are selected.
 Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
 The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
 Separate fresh GitHub-hosted jobs prepare and remove the relays. Only those jobs receive the Brev API key.
@@ -1274,7 +1284,8 @@ from local Git history, they read the canonical public HTTPS source without cred
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
 The relay verifies HTTPS origins against the fixture CA and hostname, and direct origin agents keep loopback traffic off ambient proxies.
 Trusted setup installs a per-VM SSH host key, pins its public key, and erases the local server key before candidate execution.
-Public certificate validation, endpoint boundaries, three attempts, 45-second readiness deadlines, and product assertions remain required.
+Public certificate validation, endpoint boundaries, bounded attempts, 45-second readiness deadlines, and product assertions remain required.
+Explicit registration or readiness HTTP 429 stops setup without another registration; other failures retain the three-attempt bound.
 Readiness and fixture-directed curl requests identify themselves as `NemoClaw-E2E-PublicFixture/1.0`.
 Readiness retains a bounded Cloudflare challenge category without logging raw response headers or curl errors.
 The expected origin status and three consecutive successes remain required; an edge challenge never establishes readiness.
@@ -1282,7 +1293,7 @@ For public HTTPS fixtures, MCP destination, executable, and address-pin denial p
 A final HTTP 403 alone from these endpoints can come from the public edge and does not establish an OpenShell policy denial.
 The separate raw OpenShell `allowed_ips` HTTP probe requires curl success, an exact HTTP 403, and zero upstream requests.
 Always-run trusted cleanup deletes each verified workspace by ID and uploads `public-fixture-cleanup-<attempt>` absence receipts.
-Relevant E2E and release qualification require successful preparation and cleanup.
+Relevant E2E and release qualification require successful preparation and cleanup when managed lanes are selected.
 A failed-job cleanup rerun retains the original preparation attempt and artifact ID.
 Consumer-only reruns reject stale preparation before setup. Rerun all jobs, or rerun from `provision-public-fixtures`, to create fresh relays.
 Preparation refuses another attempt while this run still owns a prior attempt's VM. Reconcile that cleanup first.

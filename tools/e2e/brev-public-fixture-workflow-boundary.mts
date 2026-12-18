@@ -10,8 +10,6 @@ const stepsOf = (job: RecordValue): RecordValue[] =>
   Array.isArray(job.steps) ? job.steps.map(record) : [];
 const download = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c";
 const artifactId = "${{ needs.prepare-public-fixtures.outputs.artifact_id }}";
-const eligible =
-  "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}";
 const contracts = {
   mcp: { lane: "mcp-${{ matrix.agent }}", run: "Run MCP OpenShell provider live test" },
   credential: { lane: "credential", run: "Run OpenShell credential generation-window live test" },
@@ -143,12 +141,11 @@ export function validateBrevPublicFixtureWorkflow(
   if (
     plan["runs-on"] !== "ubuntu-latest" ||
     !isDeepStrictEqual(plan.needs, ["generate-matrix"]) ||
-    record(planStep?.env).ELIGIBLE !== eligible ||
+    Object.keys(record(planStep?.env)).length !== 0 ||
+    String(planStep?.run).trim() !== `printf 'lanes=[]\\n' >> "$GITHUB_OUTPUT"` ||
     stepsOf(plan).some((step) => step.uses)
   )
-    errors.push(
-      "public fixture selection must run trusted inline code with the main/v0 credential guard",
-    );
+    errors.push("public fixture selection must skip unused Brev relays without credentials");
   if (
     !/^NVIDIA\/NemoClaw\/\.github\/workflows\/e2e-public-fixtures\.yaml@[a-f0-9]{40}$/u.test(
       String(prepare.uses),

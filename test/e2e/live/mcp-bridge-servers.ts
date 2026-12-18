@@ -7,6 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import os from "node:os";
+import path from "node:path";
 
 import { prepareBrevPublicTunnel, type PublicFixtureTls } from "../fixtures/brev-public-tunnel.ts";
 
@@ -142,6 +143,9 @@ export function createQuickTunnelDiagnostics(): {
       const candidate = carry + chunk;
       for (const [category, phrase] of Object.entries(QUICK_TUNNEL_DIAGNOSTICS)) {
         if (candidate.includes(phrase)) categories.add(category);
+      }
+      if (/\bstatus_code(?:=|":\s*)"?429\b/u.test(candidate)) {
+        categories.add("registration-rate-limited");
       }
       carry = candidate.slice(-QUICK_TUNNEL_DISCOVERY_CARRY_LIMIT);
     },
@@ -364,6 +368,7 @@ export function parseTryCloudflareOrigin(log: string): string | null {
 export function buildCloudflaredQuickTunnelArgs(
   port: number,
   originProtocol: "http" | "https" = "https",
+  originTls?: { caCertPath: string; servername?: string },
 ): string[] {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error(`invalid local MCP HTTPS port: ${port}`);
@@ -375,7 +380,13 @@ export function buildCloudflaredQuickTunnelArgs(
     "http2",
     "--url",
     `${originProtocol}://127.0.0.1:${port}`,
-    ...(originProtocol === "https" ? ["--no-tls-verify"] : []),
+    ...(originProtocol === "https" && originTls
+      ? [
+          "--origin-ca-pool",
+          originTls.caCertPath,
+          ...(originTls.servername ? ["--origin-server-name", originTls.servername] : []),
+        ]
+      : []),
     "--loglevel",
     "info",
   ];
@@ -383,7 +394,7 @@ export function buildCloudflaredQuickTunnelArgs(
 
 /**
  * Publishes a local HTTP or HTTPS fixture through managed Brev HTTPS when
- * configured, or a cloudflared quick tunnel for standalone local runs.
+ * configured, or the reviewed cloudflared quick-tunnel route used in CI and local runs.
  * MCP and inference fixtures share discovery, readiness and cleanup.
  * Each caller selects the local path and status that establish readiness.
  */
@@ -407,12 +418,24 @@ export async function startPublicMcpHttpsTunnel(options: {
     originProtocol: options.originProtocol ?? "https",
     originTls: options.server.originTls,
   });
+  let originTls: { caCertPath: string; servername?: string } | undefined;
+  if (!managed && options.originProtocol !== "http" && options.server.originTls) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-ca-"));
+    options.cleanup.add("remove cloudflared origin CA", () => {
+      fs.rmSync(directory, { recursive: true, force: true });
+    });
+    const caCertPath = path.join(directory, "ca.crt");
+    fs.writeFileSync(caCertPath, options.server.originTls.ca, { mode: 0o600 });
+    originTls = { caCertPath, servername: options.server.originTls.servername };
+  }
   const args =
-    managed?.args ?? buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol);
+    managed?.args ??
+    buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol, originTls);
   const binary = managed ? "ssh" : (options.cloudflaredBin ?? "cloudflared");
   const clientName = managed ? "SSH forwarding client" : "cloudflared";
   const tunnelName = managed ? "managed public fixture" : "cloudflared quick tunnel";
   const failures: string[] = [];
+  let stoppedForRateLimit = false;
 
   for (let attempt = 1; attempt <= QUICK_TUNNEL_ATTEMPTS; attempt += 1) {
     const progressName = `${tunnelName} attempt ${attempt}`;
@@ -425,6 +448,7 @@ export async function startPublicMcpHttpsTunnel(options: {
       ? "managed public fixture did not become ready"
       : "cloudflared did not publish a quick-tunnel URL";
     let lastReadinessFailure: string | undefined;
+    let rateLimited = false;
     let origin: string | null = managed?.origin ?? null;
     const stdoutDiagnostics = createQuickTunnelDiagnostics();
     const stderrDiagnostics = createQuickTunnelDiagnostics();
@@ -476,6 +500,14 @@ export async function startPublicMcpHttpsTunnel(options: {
     const deadline = Date.now() + QUICK_TUNNEL_ATTEMPT_TIMEOUT_MS;
 
     while (Date.now() < deadline) {
+      if (
+        stdoutDiagnostics.categories().includes("registration-rate-limited") ||
+        stderrDiagnostics.categories().includes("registration-rate-limited")
+      ) {
+        rateLimited = true;
+        lastFailure = "quick-tunnel registration returned HTTP 429";
+        break;
+      }
       if (spawnError) {
         const code = (spawnError as NodeJS.ErrnoException).code;
         lastFailure = `${clientName} spawn failed (${code && ["ENOENT", "EACCES", "ENOEXEC"].includes(code) ? code : "OTHER"})`;
@@ -590,6 +622,10 @@ export async function startPublicMcpHttpsTunnel(options: {
             ? `managed public fixture ${probe.diagnostic}`
             : `cloudflared published a quick-tunnel URL but ${probe.diagnostic}`;
           lastReadinessFailure = lastFailure;
+          if (probeStatus === 429) {
+            rateLimited = true;
+            break;
+          }
         }
       }
       await delay(500);
@@ -630,11 +666,19 @@ export async function startPublicMcpHttpsTunnel(options: {
       failures[failures.length - 1] +=
         `\n${managed ? "public tunnel child output omitted" : OMITTED_CLOUDFLARED_OUTPUT_DIAGNOSTIC}`;
     }
+    if (rateLimited || categories.includes("registration-rate-limited")) {
+      stoppedForRateLimit = true;
+      break;
+    }
     if (attempt < QUICK_TUNNEL_ATTEMPTS) await delay(attempt * 1_000);
   }
 
   throw new Error(
-    `${options.label} public MCP HTTPS tunnel failed after ${QUICK_TUNNEL_ATTEMPTS} attempts:\n${failures.join("\n")}`,
+    `${options.label} public MCP HTTPS tunnel ${
+      stoppedForRateLimit
+        ? "stopped after explicit HTTP 429; no retry"
+        : `failed after ${QUICK_TUNNEL_ATTEMPTS} attempts`
+    }:\n${failures.join("\n")}`,
   );
 }
 
