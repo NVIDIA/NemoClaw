@@ -64,6 +64,7 @@ const approvedProposalPolicy = () =>
 describe("policy fields v1 cannot represent (#15308)", () => {
   it.each([
     { name: "graphql_max_body_bytes", value: 65536 },
+    { name: "credential_signing", value: "sigv4" },
     { name: "signing_service", value: "s3" },
   ])(
     "refuses an endpoint with OpenShell's $name and names the source field",
