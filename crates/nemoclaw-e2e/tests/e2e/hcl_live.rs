@@ -91,7 +91,7 @@ async fn supervised_case() {
     receipt(outcome.started, outcome.stopped, outcome.terminated);
     assert!(
         outcome.stopped,
-        "command shutdown unconfirmed; preserve this run"
+        "graceful command shutdown unconfirmed; state-based destroy disabled"
     );
     assert!(
         !outcome.interrupted,

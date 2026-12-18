@@ -87,6 +87,9 @@ pub async fn run(
                     }
                     loop {
                         let group_alive = group.alive()?;
+                        if group_alive {
+                            group.signal(Signal::SIGKILL)?;
+                        }
                         let orphaned = descendants.alive(Some(Signal::SIGKILL))?;
                         if !group_alive && !orphaned {
                             return Ok::<_, io::Error>(true);
@@ -96,6 +99,9 @@ pub async fn run(
                 })
                 .await
                 .is_ok_and(|result| result.unwrap_or(false));
+                if terminated {
+                    group.0 = None;
+                }
                 return Ok(Outcome {
                     status,
                     started: true,
@@ -470,6 +476,7 @@ mod tests {
         .unwrap();
         assert!(!outcome.started);
         assert!(outcome.stopped);
+        assert!(outcome.terminated);
         assert!(outcome.interrupted);
         assert!(!marker.exists());
     }
@@ -553,6 +560,7 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.status.unwrap().code(), Some(7));
         assert!(outcome.stopped);
+        assert!(outcome.terminated);
         assert!(!outcome.interrupted);
     }
 
