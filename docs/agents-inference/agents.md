@@ -785,6 +785,10 @@ Set it in `extensions` only to override that.
 `extensions` can't set a field the deployment already sets.
 The SDK preserves each named route plus the `default` role.
 
+### Pi Model Switch
+
+The [Pi Model Switch example](../../examples/features/model-switch-pi.yaml) pairs a frontier `default` route with a cheaper companion route and enables `harness.settings.model_switch` (powered by SoL-Pi v2). Pi registers all compatible named routes in `models.json` and automatically hands routine steps to the `handoff_role` under the `judge_role` (which may use another provider or wire API).
+
 Any model or settings update replaces the agent and its sandbox, deleting its writable layer and in-memory conversation.
 Use [mounted agent-data volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) for files that must survive.
 Retained files don't by themselves resume a native conversation.
