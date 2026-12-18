@@ -86,15 +86,18 @@ The installer also stops when a registered OpenClaw sandbox uses `nvidia-prod` w
 It checks this before preparing the current CLI, starting a backup, retiring the gateway, installing OpenShell, or recreating a sandbox.
 Your existing runtime and sandboxes remain intact after this refusal.
 
-Before removing a listed sandbox, use the existing runtime to download and verify the workspace files you need.
+Before removing any listed sandbox, use the existing runtime to download and verify the required workspace files from every listed sandbox.
+Keep each download separate and label it with its source sandbox name.
+Record a distinct replacement name for each source sandbox.
 Follow [Transfer State Manually](../state-and-backups/transfer-state-manually).
 Destroying the sandbox removes its persistent state.
-After verifying your saved files, run `$$nemoclaw <sandbox-name> destroy` for each listed sandbox.
-Add `--cleanup-gateway` only when no compatible sandbox still needs that gateway.
-Rerun the installer, then run `$$nemoclaw onboard --name <new-sandbox-name>` and select NVIDIA Endpoints.
-Verify that `$$nemoclaw <new-sandbox-name> status` reports healthy inference and a short agent prompt returns a reply.
-Upload only reviewed workspace files, then verify them in the replacement sandbox.
-Keep your saved files until verification succeeds.
+After verifying all saved downloads, run `$$nemoclaw <sandbox-name> destroy` for each listed sandbox.
+Add `--cleanup-gateway` only when no other sandbox still needs that gateway.
+Rerun the installer.
+For each source sandbox, run `$$nemoclaw onboard --name <new-sandbox-name>` with its recorded replacement name and select NVIDIA Endpoints.
+For each replacement, verify that `$$nemoclaw <new-sandbox-name> status` reports healthy inference and a short agent prompt returns a reply.
+Upload only reviewed workspace files from the corresponding source download, then verify them in that replacement sandbox.
+Keep each saved download until its replacement passes verification.
 
 If you already replaced OpenShell or retired the gateway and downloads fail, preserve the old sandbox and any pre-upgrade `native-home.tar` backup.
 Check `~/.nemoclaw/rebuild-backups/<sandbox-name>/` before removing the sandbox.
