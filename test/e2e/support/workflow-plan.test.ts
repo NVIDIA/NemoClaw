@@ -332,7 +332,7 @@ describe("E2E workflow plan", () => {
   });
   it("emits required fields and catalogue workflow jobs for migrated targets", () => {
     const plan = buildE2eWorkflowPlan({
-      jobs: "hermes-slack,network-policy,openclaw-inference-switch,sandbox-operations",
+      jobs: "hermes-slack,config-export-sandbox-policy,openclaw-inference-switch,sandbox-operations",
     });
     expect(plan.catalogueMatrices["nvidia-inference"]).toEqual(
       expect.arrayContaining([
@@ -649,7 +649,9 @@ describe("E2E workflow plan", () => {
   it("routes homogeneous GPU targets through the standard workflow matrix", () => {
     const targetIds = ["gpu-double-onboard", "gpu-e2e", "llama-cpp-generic-gpu"];
     const expectedRunner = "linux-amd64-gpu-rtxpro6000-latest-1";
-    const plan = buildE2eWorkflowPlan({ jobs: targetIds.join(",") });
+    const plan = buildE2eWorkflowPlan({
+      jobs: "gpu-double-onboard,config-export-inference-local,llama-cpp-generic-gpu",
+    });
 
     expect(plan.catalogueMatrices.standard).toEqual(
       targetIds.map((id) => expect.objectContaining({ id, runner: expectedRunner })),
