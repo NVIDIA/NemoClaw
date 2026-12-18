@@ -15,6 +15,7 @@ import type {
 } from "../../domain/config/export-evidence";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
+import { exportMessaging } from "../../domain/config/export-messaging-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
 import type { V1ImagePin } from "../../adapters/config/v1-release-pins";
@@ -32,6 +33,10 @@ const SUPPORTED_V1_RELEASES = ["v0.1.0"] as const;
 // Web search exports write `kind: api` integrations with REST `rules`, which v1 added in
 // NVIDIA/NemoClaw#15365. List each supported release whose parser reads them.
 const V1_RELEASES_WITH_API_RULES: readonly string[] = [];
+// Messaging exports write channel settings that Fabric's adapters accept from v0.8.0, which v1
+// pinned in NVIDIA/NemoClaw#15396. That pin came after the `kind: api` fields of #15365, which the
+// channel integrations also use. List each supported release that ships those adapters.
+const V1_RELEASES_WITH_CHANNEL_SETTINGS: readonly string[] = [];
 
 export type ConfigExportTarget =
   | { readonly kind: "stdout" }
@@ -87,7 +92,11 @@ export type ConfigExportFailure =
       readonly adapter: V1Alpha1FabricHarnessKind;
       readonly category: Exclude<V1ImagePin["kind"], "pinned"> | "unsupported-release";
     }
-  | { readonly kind: "release-integration"; readonly release: string; readonly field: string }
+  | {
+      readonly kind: "release-integration";
+      readonly release: string;
+      readonly field: "source.webSearch" | "source.messaging";
+    }
   | { readonly kind: "output"; readonly target: "stdout"; readonly category: "unsafe-output" }
   | ({ readonly kind: "output"; readonly target: "file" } & YamlExportFailure);
 
@@ -137,6 +146,24 @@ function webSearchReleaseFailure(
   const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
   if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
   return { kind: "release-integration", release, field: "source.webSearch" };
+}
+
+/**
+ * A release whose Fabric adapters predate channel settings rejects an export that writes a
+ * messaging channel. The export targets the same release as it does for web search.
+ */
+function messagingReleaseFailure(
+  source: VerifiedExportSource,
+  requestedRelease: string | undefined,
+  lookup: ConfigExportDependencies["lookupV1ImagePin"],
+): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
+  if (source.messaging === undefined) return undefined;
+  if (lookup === undefined && requestedRelease === undefined) return undefined;
+  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  if (V1_RELEASES_WITH_CHANNEL_SETTINGS.includes(release)) return undefined;
+  // A channel that the export leaves out writes nothing for the release to read.
+  if (Object.keys(exportMessaging(source).integrations).length === 0) return undefined;
+  return { kind: "release-integration", release, field: "source.messaging" };
 }
 
 async function writeExport(
@@ -192,11 +219,9 @@ export async function runConfigExport(
     dependencies.lookupV1ImagePin,
   );
   if (image?.kind === "release-image") return { ok: false, failure: image };
-  const unreadable = webSearchReleaseFailure(
-    observation.source,
-    request.v1Release,
-    dependencies.lookupV1ImagePin,
-  );
+  const unreadable =
+    webSearchReleaseFailure(observation.source, request.v1Release, dependencies.lookupV1ImagePin) ??
+    messagingReleaseFailure(observation.source, request.v1Release, dependencies.lookupV1ImagePin);
   if (unreadable) return { ok: false, failure: unreadable };
   const documentUid = dependencies.createDocumentUid();
   const config = buildExportConfig(observation.source, {

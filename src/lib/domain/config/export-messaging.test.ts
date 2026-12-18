@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
+import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { readMessagingPlan, verifiedMessagingChannels } from "./export-messaging";
 import { exportMessaging as exportChannels } from "./export-messaging-document";
@@ -223,7 +224,7 @@ describe("messaging export (#15389)", () => {
     });
     expect(sandbox.driverConfig?.docker.mounts.map(({ source }) => source)).toEqual([
       `openclaw-search-plugins-${sandboxId}`,
-      "openclaw-channel-plugins",
+      `openclaw-channel-plugins-${sandboxId}`,
     ]);
     expect(document.spec.gateway.config).toEqual({
       "openshell.drivers.docker": { allow_driver_config: true },
@@ -283,6 +284,43 @@ describe("messaging export (#15389)", () => {
     // The report repeats non-secret settings and variable names, never credential material.
     expect(text + JSON.stringify(omissions)).not.toContain(CREDENTIAL_HASH);
   });
+
+  // No supported release ships the Fabric adapters that accept channel settings. Teams is left
+  // out of the export, so nothing in it needs them.
+  it.each([
+    {
+      result: "refuses",
+      channel: { id: "discord" },
+      writes: 0,
+      outcome: {
+        ok: false,
+        failure: {
+          kind: "release-integration",
+          release: V1_RELEASE_PINS.release,
+          field: "source.messaging",
+        },
+      },
+    },
+    { result: "still writes", channel: { id: "teams" }, writes: 1, outcome: { ok: true } },
+  ] as const)(
+    "$result the export for a release image when the sandbox has $channel.id",
+    async ({ channel, writes, outcome }) => {
+      const exported = await exportSnapshots(
+        [messagingSnapshot("hermes", [channel])],
+        undefined,
+        undefined,
+        {
+          lookupV1ImagePin: async () => ({
+            kind: "pinned",
+            reference: V1_RELEASE_PINS.agentImages[0]!.reference,
+          }),
+        },
+      );
+
+      expect(exported.outcome).toMatchObject(outcome);
+      expect(exported.writeStdout).toHaveBeenCalledTimes(writes);
+    },
+  );
 
   it("leaves OpenClaw Slack out when the source policy has no entry for its body-rewrite endpoint", () => {
     const { registry } = messagingSnapshot("openclaw", [{ id: "slack" }]);

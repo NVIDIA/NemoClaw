@@ -204,9 +204,12 @@ export const OPENCLAW_SEARCH_PLUGIN_MOUNT = "/sandbox/plugins";
 
 /**
  * v1's OpenClaw image has no channel plugin either. The export loads each exported channel's
- * plugin from this second volume, which the operator prepares before apply.
+ * plugin from a second volume that the operator prepares before apply. Its name includes the
+ * document UID for the same reason as the search volume's.
  */
-export const OPENCLAW_CHANNEL_PLUGIN_VOLUME = "openclaw-channel-plugins";
+export function openClawChannelPluginVolume(documentUid: NemoClawConfigDocumentUid): string {
+  return `openclaw-channel-plugins-${documentUid}`;
+}
 export const OPENCLAW_CHANNEL_PLUGIN_MOUNT = "/sandbox/channel-plugins";
 
 function exportsOpenClawSearch(source: VerifiedExportSource): boolean {
@@ -253,7 +256,7 @@ function pluginMounts(
       ? [[openClawSearchPluginVolume(documentUid), OPENCLAW_SEARCH_PLUGIN_MOUNT]]
       : []),
     ...(messaging.plugins.length > 0
-      ? [[OPENCLAW_CHANNEL_PLUGIN_VOLUME, OPENCLAW_CHANNEL_PLUGIN_MOUNT]]
+      ? [[openClawChannelPluginVolume(documentUid), OPENCLAW_CHANNEL_PLUGIN_MOUNT]]
       : []),
   ];
   return volumes.map(([volume, target]) => ({

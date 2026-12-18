@@ -1102,7 +1102,9 @@ Discord onboarding, it requires the persisted sandbox state to contain the confi
 channel, then uses the shared Hermes export fixture to run both real CLI launchers. Both must publish
 a document that holds the Discord integration, keep only the policy endpoints that bind no source
 provider, name the channel in the export report, and expose no credential. The target names Discord
-as the channel it expects the export to publish. The E2E support tests cover the deterministic
+as the channel it expects the export to publish. The installed CLI targets Agent Configs `v0.1.0`,
+which can't read the channel settings, so the export stops and this phase fails until the exporter
+lists a release that accepts them. The E2E support tests cover the deterministic
 integration, policy, and report checks with the exporter's real output, and the refusal selection
 and category comparison for a messaging plan that cannot be verified.
 The target owns the shared export fixture in the catalogue so fixture changes select this live check.
@@ -3174,5 +3176,5 @@ Discord schema defaults and nonsecret generated environment lines are covered
 by `test/generation/generate-hermes-config.test.ts`. Registry persistence is
 covered by `test/state/registry.test.ts` and onboarding messaging tests. The
 live target retains runtime credential isolation, policy denial, native
-Discord transport, config-export refusal, and cleanup. The native switch
+Discord transport, config-export publication, and cleanup. The native switch
 target owns post-rebuild inference and retained Discord settings.

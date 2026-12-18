@@ -189,7 +189,10 @@ const ExportSandboxFields = {
                   `^openclaw-search-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
                   "/sandbox/plugins",
                 ),
-                pluginMount("^openclaw-channel-plugins$", "/sandbox/channel-plugins"),
+                pluginMount(
+                  `^openclaw-channel-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
+                  "/sandbox/channel-plugins",
+                ),
               ]),
               { minItems: 1, maxItems: 2, uniqueItems: true },
             ),

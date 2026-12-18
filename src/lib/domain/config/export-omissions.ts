@@ -9,8 +9,8 @@ import {
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
   OPENCLAW_CHANNEL_PLUGIN_MOUNT,
-  OPENCLAW_CHANNEL_PLUGIN_VOLUME,
   OPENCLAW_SEARCH_PLUGIN_MOUNT,
+  openClawChannelPluginVolume,
   openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
@@ -149,12 +149,15 @@ function openClawSearchReview(
 }
 
 /** How the operator prepares an OpenClaw channel plugin that v1's image lacks. */
-function channelPluginReview(plugin: MessagingExport["plugins"][number]): ExportOmission {
+function channelPluginReview(
+  plugin: MessagingExport["plugins"][number],
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission {
   const field = `messaging.channels.${plugin.id}.plugin`;
   return {
     field,
     kind: "review",
-    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${OPENCLAW_CHANNEL_PLUGIN_VOLUME} volume at ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with ${plugin.package} at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}.`,
+    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawChannelPluginVolume(documentUid)} volume at ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with ${plugin.package} at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}.`,
   };
 }
 
@@ -276,7 +279,7 @@ export function exportOmissions(
     ...fabricImageOmissions(source, hasAgentImage),
     ...openClawSearchReview(source, documentUid),
     ...messaging.notes,
-    ...messaging.plugins.map(channelPluginReview),
+    ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
     ...binaryReview(source, messaging.droppedPolicies),
