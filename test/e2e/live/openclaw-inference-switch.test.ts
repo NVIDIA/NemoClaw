@@ -46,6 +46,7 @@ import {
   writeInferenceSwitchRetryEvidence,
 } from "../fixtures/inference-switch-retry.ts";
 import { CLI_ENTRYPOINT } from "../fixtures/paths.ts";
+import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
 import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
 import { resolveVerifiedCloudflaredBinary } from "./cloudflared-prerequisite.ts";
 import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
@@ -481,7 +482,7 @@ async function checkSandboxInference(
         };
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
   const curlCommand = nativeCustomEndpoint
-    ? `curl -sS -o "$tmp" -w '%{http_code}' --max-time 90 ${shellQuote(`${nativeCustomEndpoint}/v1/messages`)} -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' -H "$AUTH_HEADER" --data-binary @/tmp/nemoclaw-switch-payload.json`
+    ? `curl -sS --user-agent ${shellQuote(PUBLIC_FIXTURE_USER_AGENT)} -o "$tmp" -w '%{http_code}' --max-time 90 ${shellQuote(`${nativeCustomEndpoint}/v1/messages`)} -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' -H "$AUTH_HEADER" --data-binary @/tmp/nemoclaw-switch-payload.json`
     : SWITCH_PROVIDER === PUBLIC_NVIDIA_SWITCH_PROVIDER
       ? `curl -sS -o "$tmp" -w '%{http_code}' --max-time 90 ${NVIDIA_HOSTED_NATIVE_ENDPOINT}/chat/completions -H 'Content-Type: application/json' -H "$AUTH_HEADER" --data-binary @/tmp/nemoclaw-switch-payload.json`
       : SWITCH_INFERENCE_API === "anthropic-messages"

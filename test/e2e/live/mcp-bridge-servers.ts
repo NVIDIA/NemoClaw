@@ -18,6 +18,7 @@ import {
   readRequestBody,
 } from "../fixtures/http-protocol.ts";
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
+import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
 import type { TestProgress, TestProgressCapability } from "../fixtures/progress.ts";
 
 export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
@@ -303,6 +304,8 @@ function buildPublicTunnelProbeArgs(url: string): string[] {
     "--silent",
     "--show-error",
     "--head",
+    "--user-agent",
+    PUBLIC_FIXTURE_USER_AGENT,
     "--proto",
     "=https",
     "--tlsv1.2",
@@ -313,7 +316,7 @@ function buildPublicTunnelProbeArgs(url: string): string[] {
     "--output",
     "/dev/null",
     "--write-out",
-    "%{http_code}",
+    "%{http_code}%{stderr}\nNEMOCLAW_CF_MITIGATED=%header{cf-mitigated}\n",
     url,
   ];
 }
@@ -484,7 +487,9 @@ export async function startPublicMcpHttpsTunnel(options: {
       }
       if (origin) {
         let probeOutput = "";
+        let probeDiagnostics = "";
         let probeOutputExceededLimit = false;
+        let probeDiagnosticsExceededLimit = false;
         let probeSpawnError = false;
         const probeChild = spawnObservedChild(
           options.curlBin ?? "curl",
@@ -510,6 +515,16 @@ export async function startPublicMcpHttpsTunnel(options: {
         probeChild.once("error", () => {
           probeSpawnError = true;
         });
+        probeChild.stderr?.setEncoding("utf8");
+        probeChild.stderr?.on("data", (chunk: string) => {
+          if (probeDiagnosticsExceededLimit) return;
+          if (probeDiagnostics.length + chunk.length > 1_024) {
+            probeDiagnostics = "";
+            probeDiagnosticsExceededLimit = true;
+          } else {
+            probeDiagnostics += chunk;
+          }
+        });
         const probeExited = waitForExit(probeChild);
         const probeCompleted = await Promise.race([
           probeExited.then(() => true),
@@ -520,6 +535,9 @@ export async function startPublicMcpHttpsTunnel(options: {
           await probeExited;
         }
         const probeStatus = Number.parseInt(probeOutput, 10);
+        // Only a fixed category can leave this bounded buffer. Curl errors and
+        // arbitrary response header values must never enter progress or artifacts.
+        const cloudflareChallenge = /^NEMOCLAW_CF_MITIGATED=challenge\r?$/mu.test(probeDiagnostics);
         const probe =
           !probeCompleted || probeSpawnError || probeChild.exitCode !== 0
             ? {
@@ -528,6 +546,7 @@ export async function startPublicMcpHttpsTunnel(options: {
                 diagnostic: `public HEAD ${readinessPath} failed (curl exit=${String(probeChild.exitCode)}, deadline=${!probeCompleted}, spawnError=${probeSpawnError})`,
               }
             : probeOutputExceededLimit ||
+                probeDiagnosticsExceededLimit ||
                 !/^\d{3}$/u.test(probeOutput) ||
                 !Number.isInteger(probeStatus)
               ? {
@@ -535,8 +554,8 @@ export async function startPublicMcpHttpsTunnel(options: {
                   diagnostic: `public HEAD ${readinessPath} returned an invalid status`,
                 }
               : {
-                  ready: probeStatus === readinessStatus,
-                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus}`,
+                  ready: probeStatus === readinessStatus && !cloudflareChallenge,
+                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus}${cloudflareChallenge ? " (Cloudflare challenge)" : ""}`,
                 };
         if (probe.ready) {
           consecutiveReadyProbes += 1;

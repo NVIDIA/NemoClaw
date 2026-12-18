@@ -103,10 +103,10 @@ describe("MCP curl policy denial classification", SUITE_OPTIONS, () => {
     expect(probeScript).toContain("ip route get 1.1.1.1");
   });
 
-  it("accepts an L7 HTTP 403 denial", () => {
+  it("rejects a final HTTP 403 that can come from the public edge", () => {
     expect(
       isExpectedMcpCurlPolicyDenial(denialResult({ stdout: "NEMOCLAW_MCP_CURL_HTTP_CODE=403\n" })),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("accepts curl exit 56 only for a CONNECT proxy 403", () => {
@@ -115,7 +115,7 @@ describe("MCP curl policy denial classification", SUITE_OPTIONS, () => {
         denialResult({
           exitCode: 56,
           stderr: "curl: (56) CONNECT tunnel failed, response 403\n",
-          stdout: "NEMOCLAW_MCP_CURL_HTTP_CODE=\n",
+          stdout: "NEMOCLAW_MCP_CURL_HTTP_CODE=000\n",
         }),
       ),
     ).toBe(true);
@@ -142,6 +142,23 @@ describe("MCP curl policy denial classification", SUITE_OPTIONS, () => {
           exitCode: 56,
           stderr: "curl: (56) CONNECT tunnel failed, response 403",
           timedOut: true,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it.each([
+    "",
+    "NEMOCLAW_MCP_CURL_HTTP_CODE=403\n",
+    "NEMOCLAW_MCP_CURL_HTTP_CODE=000\nNEMOCLAW_MCP_CURL_HTTP_CODE=403\n",
+    "NEMOCLAW_MCP_CURL_HTTP_CODE=000\nNEMOCLAW_MCP_CURL_HTTP_CODE=000\n",
+  ])("rejects CONNECT denial without one unambiguous pre-HTTP result: %j", (stdout) => {
+    expect(
+      isExpectedMcpCurlPolicyDenial(
+        denialResult({
+          exitCode: 56,
+          stderr: "curl: (56) CONNECT tunnel failed, response 403\n",
+          stdout,
         }),
       ),
     ).toBe(false);
