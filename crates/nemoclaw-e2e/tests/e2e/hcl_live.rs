@@ -403,6 +403,7 @@ enum ExpressAction {
     Down,
     Enter,
     Save,
+    NotFound,
 }
 
 /// Decides the next key to send to `nemoclaw onboard --express` from the
@@ -437,29 +438,33 @@ impl ExpressDriver {
             return Some(ExpressAction::Save);
         }
         let active = screen.lines().find(|line| line.contains('●'))?;
-        let wants_down = |expected: Option<&str>, steps: usize| -> bool {
-            steps < 128
-                && !active.contains("Type another image")
-                && expected
-                    .and_then(short_digest)
-                    .is_some_and(|digest| !active.contains(&digest))
+        let choose = |expected: Option<&str>, steps: &mut usize, answered: &mut bool| {
+            let Some(digest) = expected.and_then(short_digest) else {
+                *answered = true;
+                return ExpressAction::Enter;
+            };
+            if active.contains(&digest) {
+                *answered = true;
+                ExpressAction::Enter
+            } else if active.contains("Type another image") || *steps >= 128 {
+                ExpressAction::NotFound
+            } else {
+                *steps += 1;
+                ExpressAction::Down
+            }
         };
         if !self.answered_runtime && screen.contains("Service image") {
-            if wants_down(self.expected_runtime.as_deref(), self.runtime_steps) {
-                self.runtime_steps += 1;
-                Some(ExpressAction::Down)
-            } else {
-                self.answered_runtime = true;
-                Some(ExpressAction::Enter)
-            }
+            Some(choose(
+                self.expected_runtime.as_deref(),
+                &mut self.runtime_steps,
+                &mut self.answered_runtime,
+            ))
         } else if !self.answered_agent && screen.contains("Sandbox image") {
-            if wants_down(self.expected_agent.as_deref(), self.agent_steps) {
-                self.agent_steps += 1;
-                Some(ExpressAction::Down)
-            } else {
-                self.answered_agent = true;
-                Some(ExpressAction::Enter)
-            }
+            Some(choose(
+                self.expected_agent.as_deref(),
+                &mut self.agent_steps,
+                &mut self.answered_agent,
+            ))
         } else {
             None
         }
@@ -520,6 +525,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         vt100::Parser::new(size.ws_row, size.ws_col, 0),
         String::new(),
         Instant::now(),
+        0u64,
     )));
     let reader = {
         let screen = Arc::clone(&screen);
@@ -534,13 +540,19 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                     guard.1 = contents;
                 }
                 guard.2 = Instant::now();
+                guard.3 += 1;
             }
         })
     };
     let mut master = fs::File::from(pty.master);
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut driver = ExpressDriver::new(expected_agent.clone(), expected_runtime.clone());
-    let (mut last_step_at, mut last_review_enter) = (None::<Instant>, None::<Instant>);
+    let (mut last_step_at, mut last_step_seq, mut last_review_enter) =
+        (None::<Instant>, None::<u64>, None::<Instant>);
+    let mut trace = vec![format!(
+        "expected_agent={expected_agent:?} expected_runtime={expected_runtime:?}"
+    )];
+    let mut not_found = false;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);
@@ -550,9 +562,9 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let _ = child.wait();
             break None;
         }
-        let (shown, quiet) = {
+        let (shown, quiet, seq) = {
             let guard = screen.lock().unwrap();
-            (guard.0.screen().contents(), guard.2.elapsed())
+            (guard.0.screen().contents(), guard.2.elapsed(), guard.3)
         };
         // Wait for each frame to settle so discovery finishes before a key
         // is sent.
@@ -560,32 +572,55 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             std::thread::sleep(Duration::from_millis(100));
             continue;
         }
-        let ready_for_step =
-            last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(250));
+        // Never send another navigation key until the TUI emits at least one
+        // frame after the previous key (or 5s elapse), so a slow redraw cannot
+        // queue duplicate Down keys and skip past the candidate image.
+        let ready_for_step = match (last_step_seq, last_step_at) {
+            (Some(prev_seq), Some(at)) => seq > prev_seq || at.elapsed() > Duration::from_secs(5),
+            _ => true,
+        };
         let ready_for_save =
             last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3));
         if shown.contains("Review your deployment") && shown.contains("Enter  save") {
             if ready_for_save {
+                trace.push("action=Save".to_owned());
                 last_review_enter = Some(Instant::now());
                 let _ = master.write_all(b"\r");
             } else {
                 std::thread::sleep(Duration::from_millis(100));
             }
         } else if ready_for_step {
+            let active_preview = shown
+                .lines()
+                .find(|line| line.contains('●'))
+                .map(str::trim)
+                .unwrap_or("<none>");
             match driver.next_action(&shown) {
                 Some(ExpressAction::Down) => {
+                    trace.push(format!("action=Down active={active_preview}"));
                     last_step_at = Some(Instant::now());
+                    last_step_seq = Some(seq);
                     let _ = master.write_all(b"\x1b[B");
                 }
                 Some(ExpressAction::Enter) => {
+                    trace.push(format!("action=Enter active={active_preview}"));
                     last_step_at = Some(Instant::now());
+                    last_step_seq = Some(seq);
                     let _ = master.write_all(b"\r");
                 }
                 Some(ExpressAction::Save) => {
                     if ready_for_save {
+                        trace.push("action=Save".to_owned());
                         last_review_enter = Some(Instant::now());
                         let _ = master.write_all(b"\r");
                     }
+                }
+                Some(ExpressAction::NotFound) => {
+                    trace.push(format!("action=NotFound active={active_preview}"));
+                    not_found = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
                 }
                 None => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -604,10 +639,15 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             current
         }
     };
-    fs::write(work.join("onboard-express.txt"), &transcript).unwrap();
+    let report = format!("{}\n---\n{transcript}", trace.join("\n"));
+    fs::write(work.join("onboard-express.txt"), &report).unwrap();
+    assert!(
+        !not_found,
+        "candidate image digest was not offered by nemoclaw onboard --express:\n{report}"
+    );
     assert!(
         status.is_some_and(|status| status.success()),
-        "nemoclaw onboard --express failed ({status:?}):\n{transcript}"
+        "nemoclaw onboard --express failed ({status:?}):\n{report}"
     );
     let yaml = fs::read_to_string(&output_path).expect("nemoclaw onboard --express wrote no file");
     Document::parse(yaml.as_bytes()).expect("Express wrote an invalid document");
@@ -1945,6 +1985,15 @@ fn express_driver_reads_differential_ratatui_frames_through_vt100() {
         driver.next_action(&parser.screen().contents()),
         Some(ExpressAction::Save)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn express_driver_reports_not_found_instead_of_entering_custom_image_input() {
+    let candidate = "e3f565edb694425583ab822fb798ef224ecd7dad2817c44c0f17d79f02a412aa";
+    let mut driver = ExpressDriver::new(Some(format!("nc-fabric@sha256:{candidate}")), None);
+    let screen = "Sandbox image  ⟦ 1 ⟧\n  ○  sha256:f925239ed277\n  ●  Type another image\n";
+    assert_eq!(driver.next_action(screen), Some(ExpressAction::NotFound));
 }
 
 #[cfg(unix)]
