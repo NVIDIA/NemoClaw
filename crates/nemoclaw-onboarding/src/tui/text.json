@@ -19,7 +19,7 @@
     },
     "/spec/gateway/target/docker/engine": {
       "title": "Where is your Docker engine?",
-      "description": "We couldn't find a running Docker engine. Start Docker and re-run, or enter its socket path (for example unix:///var/run/docker.sock).",
+      "description": "Choose the Docker engine to use, or enter its socket path (for example unix:///var/run/docker.sock). If yours isn't listed, start Docker and re-run.",
       "step": "Docker engine"
     },
     "/spec/gateway/target/docker/networkCIDR": {
@@ -34,7 +34,7 @@
     },
     "/spec/gateway/target/podman/engine": {
       "title": "Where is your Podman engine?",
-      "description": "We couldn't find a running Podman engine. Start Podman and re-run, or enter its socket path.",
+      "description": "Choose the Podman engine to use, or enter its socket path. If yours isn't listed, start Podman and re-run.",
       "step": "Podman engine"
     },
     "/spec/gateway/target/podman/networkCIDR": {
@@ -252,7 +252,7 @@
     },
     "inference:preset": {
       "title": "Which model provider should your agent use?",
-      "description": "You'll enter an API key during apply (never saved to disk).",
+      "description": "You'll be asked for an API key later; it's kept out of the YAML.",
       "step": "Provider"
     },
     "network:presets": {

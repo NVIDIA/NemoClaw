@@ -2170,7 +2170,7 @@ fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() 
         },
     );
     let image = rows.iter().find(|row| row.label == "Image").unwrap();
-    assert_eq!(image.status.as_ref().unwrap().text, "✓ ready");
+    assert_eq!(image.status.as_ref().unwrap().text, "✓ compatible");
     let detail = image.detail.as_deref().unwrap_or_default();
     assert!(detail.contains("test prompt"), "{detail}");
 }
@@ -3067,7 +3067,7 @@ fn credential_availability_appears_on_review_and_not_on_questions() {
             if width >= 100 {
                 let hints = [
                     "https://build.nvidia.com/settings/api-keys",
-                    "never saved to disk",
+                    "kept out of the YAML",
                 ];
                 for hint in hints {
                     assert_eq!(
