@@ -396,7 +396,9 @@ When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-se
 Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.
 Only the primary agent references the integration.
 Its `rules` keep the requests that the source's provider profile allowed: Brave's read-write methods on every path, or Tavily's `POST /search` and `POST /extract`.
-An OpenClaw export also loads the provider's search plugin from the `openclaw-search-plugins` volume, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
+Agent Configs `v0.1.0` can't read these `rules`, so the command stops without writing output when you export a sandbox with web search for that release.
+An OpenClaw export also loads the provider's search plugin from a volume named `openclaw-search-plugins-` followed by the document's `metadata.uid`, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
+Each export names its own volume, because OpenShell admits a volume for one workspace and v1 names each deployment's workspace from its UID.
 The v1 OpenClaw image doesn't include the plugin, so the export report asks you to prepare that volume before apply and notes that v1 can't pin OpenClaw's search provider.
 Export verifies the source's provider and profile binding, including the Hermes-specific `tavily-hermes-v1` profile.
 Missing or mismatched search evidence prevents publication.

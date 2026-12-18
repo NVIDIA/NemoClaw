@@ -318,30 +318,36 @@ describe("export config builder", () => {
   it.each(["brave", "tavily"] as const)(
     "loads OpenClaw's %s plugin from a mounted volume the gateway allows (#15388)",
     (provider) => {
-      const document = buildExportConfig(
-        {
-          ...source,
-          webSearch: {
-            provider,
-            agentRefs: ["primary"],
-            credential: { env: provider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY" },
-          },
+      const searchSource = {
+        ...source,
+        webSearch: {
+          provider,
+          agentRefs: ["primary"],
+          credential: { env: provider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY" },
         },
-        { documentName: alphaDocumentName, documentUid: firstUid },
-      );
+      } as const;
+      const document = buildExportConfig(searchSource, {
+        documentName: alphaDocumentName,
+        documentUid: firstUid,
+      });
       const sandbox = document.spec.sandboxes.alpha!;
       expect(sandbox.driverConfig).toEqual({
         docker: {
           mounts: [
             {
               type: "volume",
-              source: "openclaw-search-plugins",
+              source: `openclaw-search-plugins-${firstUid}`,
               target: "/sandbox/plugins",
               read_only: true,
             },
           ],
         },
       });
+      // OpenShell admits a volume for one workspace, so another deployment needs its own volume.
+      expect(
+        buildExportConfig(searchSource, { documentName: alphaDocumentName, documentUid: secondUid })
+          .spec.sandboxes.alpha!.driverConfig,
+      ).toMatchObject({ docker: { mounts: [{ source: `openclaw-search-plugins-${secondUid}` }] } });
       expect(sandbox.harness.settings).toEqual({
         plugins: {
           external: {

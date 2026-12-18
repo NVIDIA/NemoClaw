@@ -163,11 +163,11 @@ const ExportHarnessFields = {
   settings: Type.Optional(Type.Union([OpenClawSearchSettingsSchema, MessagingSettingsSchema])),
 };
 // The read-only volumes that hold the search plugins and the channel plugins.
-const pluginMount = (source: string, target: string) =>
+const pluginMount = (sourcePattern: string, target: string) =>
   Type.Object(
     {
       type: Type.Literal("volume"),
-      source: Type.Literal(source),
+      source: Type.String({ pattern: sourcePattern }),
       target: Type.Literal(target),
       read_only: Type.Literal(true),
     },
@@ -185,8 +185,11 @@ const ExportSandboxFields = {
           {
             mounts: Type.Array(
               Type.Union([
-                pluginMount("openclaw-search-plugins", "/sandbox/plugins"),
-                pluginMount("openclaw-channel-plugins", "/sandbox/channel-plugins"),
+                pluginMount(
+                  `^openclaw-search-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
+                  "/sandbox/plugins",
+                ),
+                pluginMount("^openclaw-channel-plugins$", "/sandbox/channel-plugins"),
               ]),
               { minItems: 1, maxItems: 2, uniqueItems: true },
             ),

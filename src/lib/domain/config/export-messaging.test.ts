@@ -14,6 +14,7 @@ import {
   type MessagingSnapshotOptions,
   messagingSnapshot,
 } from "./export-messaging-test-fixture";
+import { sandboxId } from "./export-source-test-fixture";
 
 interface ExportedSandbox {
   harness: { kind: string; settings?: Record<string, unknown> };
@@ -221,7 +222,7 @@ describe("messaging export (#15389)", () => {
       ],
     });
     expect(sandbox.driverConfig?.docker.mounts.map(({ source }) => source)).toEqual([
-      "openclaw-search-plugins",
+      `openclaw-search-plugins-${sandboxId}`,
       "openclaw-channel-plugins",
     ]);
     expect(document.spec.gateway.config).toEqual({

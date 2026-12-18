@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
 import { exportMessaging, type MessagingExport } from "./export-messaging-document";
 import {
@@ -10,7 +11,7 @@ import {
   OPENCLAW_CHANNEL_PLUGIN_MOUNT,
   OPENCLAW_CHANNEL_PLUGIN_VOLUME,
   OPENCLAW_SEARCH_PLUGIN_MOUNT,
-  OPENCLAW_SEARCH_PLUGIN_VOLUME,
+  openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 
@@ -126,7 +127,10 @@ function fabricImageOmissions(
  * OpenClaw search needs operator work that the YAML cannot do, and v1 cannot pin its provider.
  * Hermes needs neither: its image has the Tavily client, and Tavily comes first in its own order.
  */
-function openClawSearchReview(source: VerifiedExportSource): ExportOmission[] {
+function openClawSearchReview(
+  source: VerifiedExportSource,
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission[] {
   if (source.agent !== "openclaw" || source.webSearch === undefined) return [];
   const { provider } = source.webSearch;
   const label = provider === "brave" ? "Brave" : "Tavily";
@@ -134,7 +138,7 @@ function openClawSearchReview(source: VerifiedExportSource): ExportOmission[] {
     {
       field: "webSearch",
       kind: "review",
-      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${OPENCLAW_SEARCH_PLUGIN_VOLUME} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
+      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawSearchPluginVolume(documentUid)} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
     },
     {
       field: "webSearch.provider",
@@ -262,6 +266,7 @@ function policyChanges(
  */
 export function exportOmissions(
   source: VerifiedExportSource,
+  documentUid: NemoClawConfigDocumentUid,
   hasAgentImage = false,
 ): readonly ExportOmission[] {
   const messaging = exportMessaging(source);
@@ -269,7 +274,7 @@ export function exportOmissions(
     ...harnessOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, hasAgentImage),
-    ...openClawSearchReview(source),
+    ...openClawSearchReview(source, documentUid),
     ...messaging.notes,
     ...messaging.plugins.map(channelPluginReview),
     ...imagePolicyOmissions(source),
