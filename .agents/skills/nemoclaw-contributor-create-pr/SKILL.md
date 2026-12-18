@@ -54,13 +54,13 @@ Give each row one status:
 A missing record never means zero.
 Read harness/version metadata, model and reasoning changes, timestamps, compaction events, tool invocations, and instruction injections/read results. Do not infer historical settings from current defaults.
 Count attempted tool invocations, including failures, at a stated layer. Report wrapper calls and observable nested invocations separately; never add them together. Unobserved nested calls remain a limitation.
-Report the [Session key](#session-key) instead of the session id. Report Tokens and Session window for the whole session and for the task, as described under [Tokens](#tokens) and [Session window](#session-window); other work in that session does not make its totals unavailable.
+Name the harness and models as described under [Harness and models](#harness-and-models). Report the [Session key](#session-key) instead of the session id. Report Tokens and Session window for the whole session and for the task, as described under [Tokens](#tokens) and [Session window](#session-window); other work in that session does not make its totals unavailable.
 For forks or branches, identify inherited history and the active authoring scope. Exclude inherited calls from new activity counts; disclose gaps when the boundary cannot be established.
 Count a skill or instruction file only when its full contents appear in the record, injected or completely read; instruction files are guidance outside skills, such as `AGENTS.md`, not source files read for the change.
 Include guidance templates in the instruction inventory when fully read. A listed skill, file path, or truncated read does not establish a complete read.
 Don't publish raw records, session file paths, IDs, or secrets; comments are public.
 
-Use the start marker `<!-- agent-session-report:v1.2 -->` from the template. Write a pipe inside a cell as `\|`; a bare `|` ends the cell.
+Use the start marker `<!-- agent-session-report:v1.3 -->` from the template. Write a pipe inside a cell as `\|`; a bare `|` ends the cell.
 For example:
 
 | Field | Status | Value | Evidence or limit |
@@ -75,6 +75,20 @@ For example:
 | Compactions | recorded | 0 | Complete record to cutoff |
 | Models | recorded | gpt-6-astra | Turn context; no changes |
 | Reasoning levels | recorded | medium; high | Effort changes, in order |
+
+### Harness and models
+
+Write the Harness value as `<name> <version>`, with the name spelled exactly as one of: `Codex CLI`, `Codex Desktop`, `Claude Code`, `Pi`, `Cursor`, `OpenCode`, `Devin`, `Other`.
+The version starts with a digit and holds only letters, digits, `.`, `+` and `-`. If the harness updated during the session, list each version in order, separated by `; `, as in `Claude Code 2.1.300; 2.1.305`. If the record does not show the version, write the name alone and mark the row `partial`.
+Codex run from the VS Code extension, or shown as Codex TUI, is `Codex CLI <version>`; note VS Code in the evidence cell.
+For a harness not on the list, write `Other` and give the tool's own name in the evidence cell.
+
+Write each model as the provider's own model id, separated by `; ` in the order first used, with no spaces in an id.
+Leave out any prefix a gateway or cloud adds, and put the route in the evidence cell:
+
+| Field | Status | Value | Evidence or limit |
+| --- | --- | --- | --- |
+| Models | recorded | claude-opus-5-5 | Session record; routed through an internal gateway to Azure as nvidia-internal/azure/anthropic/claude-opus-5-5 |
 
 ### Tokens
 

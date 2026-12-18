@@ -6,12 +6,14 @@ use std::{env, fs, process::ExitCode};
 const START: &str = "<!-- agent-session-report:v1 -->";
 const START_V1_1: &str = "<!-- agent-session-report:v1.1 -->";
 const START_V1_2: &str = "<!-- agent-session-report:v1.2 -->";
+const START_V1_3: &str = "<!-- agent-session-report:v1.3 -->";
 const END: &str = "<!-- /agent-session-report -->";
 const OPENING: &str = "<summary>Authoring session — opening</summary>";
 
 /// Check report structure and token-count syntax without auditing source evidence.
 /// A v1.1 report splits Tokens and Session window into `session: ... \| task: ...`.
 /// A v1.2 report adds a Session key row and holds no UUID-shaped text.
+/// A v1.3 report takes the Harness name from a fixed list and model ids without spaces.
 fn validate(body: &str) -> Result<(), &'static str> {
     let body = body.replace("\r\n", "\n");
     let body = body.trim();
@@ -22,17 +24,18 @@ fn validate(body: &str) -> Result<(), &'static str> {
     {
         return Err("wrap the comment in <details> without an open attribute");
     }
-    let start = [START, START_V1_1, START_V1_2]
+    let (version, start) = [START, START_V1_1, START_V1_2, START_V1_3]
         .into_iter()
-        .find(|s| body.matches(s).count() == 1)
-        .unwrap_or(START_V1_1);
-    let (v1_1, v1_2) = (start != START, start == START_V1_2);
+        .enumerate()
+        .find(|(_, s)| body.matches(s).count() == 1)
+        .unwrap_or((1, START_V1_1));
+    let (v1_1, v1_2, v1_3) = (version >= 1, version >= 2, version >= 3);
     if body.matches(start).count() != 1
         || body.matches(END).count() != 1
         || (v1_1 && body.matches("<!-- agent-session-report:").count() != 1)
     {
         return Err(
-            "include exactly one v1, v1.1 or v1.2 report; see .github/SESSION_REPORT_TEMPLATE.md",
+            "include exactly one v1, v1.1, v1.2 or v1.3 report; see .github/SESSION_REPORT_TEMPLATE.md",
         );
     }
     let before_report = body.split_once(start).unwrap().0;
@@ -121,6 +124,20 @@ fn validate(body: &str) -> Result<(), &'static str> {
                 "Session key must be 12 lowercase hex characters, or unavailable; never partial",
             );
         }
+        if v1_3 && field == "Harness" && status != "unavailable" && !harness(value, status) {
+            return Err(
+                "Harness must be <name> <version> with a name from Codex CLI, Codex Desktop, Claude Code, Pi, Cursor, OpenCode, Devin or Other; the name alone needs partial",
+            );
+        }
+        if v1_3
+            && field == "Models"
+            && status != "unavailable"
+            && !value
+                .split("; ")
+                .all(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+        {
+            return Err("Models must be provider model ids separated by '; ', with no spaces");
+        }
         if field == "Tokens" && status != "unavailable" && !v1_1 {
             let mut counts = value.split(';');
             let valid = ["input:", "cached input:", "output:"].iter().all(|label| {
@@ -170,6 +187,32 @@ fn validate(body: &str) -> Result<(), &'static str> {
         return Err("include all report fields, even when unavailable");
     }
     Ok(())
+}
+
+/// Accept a listed harness name and its versions in order; the name alone only when partial.
+fn harness(value: &str, status: &str) -> bool {
+    let names = [
+        "Codex CLI",
+        "Codex Desktop",
+        "Claude Code",
+        "Pi",
+        "Cursor",
+        "OpenCode",
+        "Devin",
+        "Other",
+    ];
+    names.iter().any(|name| match value.strip_prefix(name) {
+        Some("") => status == "partial",
+        Some(rest) => rest.strip_prefix(' ').is_some_and(|versions| {
+            versions.split("; ").all(|version| {
+                version.starts_with(|c: char| c.is_ascii_digit())
+                    && version
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+            })
+        }),
+        None => false,
+    })
 }
 
 /// Find 8-4-4-4-12 hex text, the shape of a raw session id.
@@ -317,6 +360,50 @@ mod tests {
         }
         // Earlier versions are not tightened.
         assert!(validate(&report().replace("Earlier context", uuid_path)).is_ok());
+    }
+
+    #[test]
+    fn harness_names_and_model_ids_are_checked_from_v1_3() {
+        let v1_3 = include_str!("../../.github/SESSION_REPORT_TEMPLATE.md");
+        let harness = "| Harness | unavailable | - | Authoring harness evidence unavailable. |";
+        let models = "| Models | unavailable | - | Authoring model history unavailable. |";
+        for (row, ok) in [
+            ("| Harness | recorded | Codex CLI 0.163.0 |", true),
+            ("| Harness | recorded | Claude Code 2.4.1-beta+3 |", true),
+            ("| Harness | partial | Cursor |", true),
+            (
+                "| Harness | recorded | Claude Code 2.1.300; 2.1.305 |",
+                true,
+            ),
+            (
+                "| Harness | recorded | Claude Code 2.1.300, 2.1.305 |",
+                false,
+            ),
+            (
+                "| Models | recorded | claude-opus-5-5; nvidia/llama-3.3-nemotron-super-49b-v1 |",
+                true,
+            ),
+            ("| Harness | recorded | Claude 2.4.1 |", false),
+            ("| Harness | recorded | pi 0.9.2 |", false),
+            ("| Harness | recorded | Pi; 0.9.2 |", false),
+            ("| Harness | recorded | Codex 0.163.0 |", false),
+            ("| Harness | recorded | Claude Code |", false),
+            ("| Harness | partial | Cursor latest |", false),
+            ("| Models | recorded | Claude Opus 5.5 |", false),
+        ] {
+            let target = if row.starts_with("| Harness") {
+                harness
+            } else {
+                models
+            };
+            let body = v1_3.replace(target, &format!("{row} Session record |"));
+            assert_eq!(validate(&body).is_ok(), ok, "{row}");
+            // Earlier versions are not tightened.
+            assert!(
+                validate(&body.replace(START_V1_3, START_V1_2)).is_ok(),
+                "{row}"
+            );
+        }
     }
 
     #[test]
