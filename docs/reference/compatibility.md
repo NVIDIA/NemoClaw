@@ -69,9 +69,10 @@ Each release's [provider guide](provider.md) and schema snapshots describe that 
 The examples under [`examples/features`](../../examples/features) are supported with the release they ship in: [`travel`](../../examples/features/travel/hcl/main.tf), which an integration scenario applies unchanged, and [`travel-team`](../../examples/features/travel-team/hcl/README.md).
 Their resources follow the provider's [lifecycle rules](provider.md#openshell-resource-lifecycles), and `tofu destroy` deletes everything the HCL manages, but refuses to run while the HCL or the provider protects one of its resources, as [Tearing the Configuration Down](../build-deploy/opentofu-project.md#tearing-the-configuration-down) describes.
 
-Hand-written HCL runs under OpenTofu.
-CI also runs the providers' contract tests and the integration scenarios for the two examples under Terraform 1.12.2 as an advisory check, so Terraform is not yet a supported engine ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
-The bundle doesn't include Terraform, and the CLI and SDK always run the bundled OpenTofu.
+Hand-written HCL runs under OpenTofu or Terraform, each at 1.12 or a later 1.x release, which the examples require.
+CI runs the providers' contract tests and the integration scenarios for the two examples under the bundled OpenTofu and, on Linux AMD64, under Terraform 1.12.2.
+The bundle does not include Terraform, and the CLI and SDK always run the bundled OpenTofu.
+[Using Terraform](../build-deploy/opentofu-project.md#using-terraform) lists the steps that differ under Terraform.
 Terraform's test runner reports the refused deletion of retained storage as a failed run, which OpenTofu reports as a success, so the runner accepts that refusal and no other teardown error.
 Both engines resolve the providers' `nvidia.github.io/nemoclaw` addresses, so once the registry is published, the same addresses serve either one.
 

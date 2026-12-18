@@ -175,7 +175,7 @@ The following SDK and provider limits apply:
 | Configuration or state migration between releases | Not during alpha, as [compatibility](../reference/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
 | A hosted Rust API reference: [generate it locally](../reference/sdk.md#package-distribution-and-api-reference) | No open issue | **not verified**: needs the published documentation site checked |
 | `tofu import`, adoption, and remote state for CLI and SDK deployments | Not supported, as [compatibility](../reference/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
-| [Hand-written HCL](../build-deploy/opentofu-project.md) under Terraform: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and their tests run only under OpenTofu. | [#14725](https://github.com/NVIDIA/NemoClaw/issues/14725) | [`1b5574f`][v1-1b5574f]: code, issue |
+| [Hand-written HCL](../build-deploy/opentofu-project.md#using-terraform) under Terraform: CI runs only the provider contract tests and the `travel` and `travel-team` examples, with Terraform 1.12.2 on Linux AMD64, and installs the examples' providers, Docker included, from the bundle. | No open issue | [`88c2f9c`][v1-88c2f9c]: code |
 
 ## Documentation Site
 
@@ -193,6 +193,6 @@ Select the NemoClaw Agent Configs guide explicitly and match its source revision
 [v1-e7e1857]: https://github.com/NVIDIA/NemoClaw/tree/e7e1857514f4bed9269eeaf6786bcdb2d6d0ade3
 [v1-43c9dc9]: https://github.com/NVIDIA/NemoClaw/tree/43c9dc9cea1dea3bd59057fd18d96ed799475e9c
 [v1-1636069]: https://github.com/NVIDIA/NemoClaw/tree/1636069b91f402242a35714fde1011042c3f1f70
-[v1-1b5574f]: https://github.com/NVIDIA/NemoClaw/tree/1b5574f18137bb4a94b695dfa86b4be5e1c8d8e6
+[v1-88c2f9c]: https://github.com/NVIDIA/NemoClaw/tree/88c2f9cca3338053645767449e2561d0fea6e68d
 [v1-ca452e0]: https://github.com/NVIDIA/NemoClaw/tree/ca452e0ecb79c03914ecb775c4d9437f67db9449
 [v1-1ec4795]: https://github.com/NVIDIA/NemoClaw/tree/1ec4795a2f1b2c2f767489a1ba2a0c1546451af8
