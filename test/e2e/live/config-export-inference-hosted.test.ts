@@ -31,7 +31,7 @@ import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
 
 const GATEWAY = "nemoclaw";
 const API = "openai-completions";
-const ENABLED = process.env.NEMOCLAW_E2E_CONFIG_EXPORT_HOSTED === "1";
+const ENABLED = process.env.NEMOCLAW_E2E_CONFIG_EXPORT_INFERENCE_HOSTED === "1";
 const HOSTED_PHASES = ["onboard the hosted source", "validate the hosted YAML"];
 const HOSTED_TEST = { timeout: 50 * 60_000, meta: { e2ePhases: HOSTED_PHASES } };
 
@@ -157,7 +157,7 @@ async function checkHostedYaml(
 }
 
 test.skipIf(!ENABLED)(
-  "config-export-hosted-nvidia: exports NVIDIA Endpoints for OpenClaw (#15307)",
+  "config-export-inference-hosted-nvidia: exports NVIDIA Endpoints for OpenClaw (#15307)",
   HOSTED_TEST,
   async ({ artifacts, cleanup, host, progress, runtimeProvider, secrets }) => {
     await checkHostedYaml(
@@ -177,7 +177,7 @@ test.skipIf(!ENABLED)(
 );
 
 test.skipIf(!ENABLED).for(["openclaw", "hermes", "langchain-deepagents-code"])(
-  "config-export-hosted-openrouter: exports OpenRouter for %s (#15307)",
+  "config-export-inference-hosted-openrouter: exports OpenRouter for %s (#15307)",
   HOSTED_TEST,
   async (agent, { artifacts, cleanup, host, progress, runtimeProvider, secrets }) => {
     const selected = openRouterSmokeEnvironment(process.env);
@@ -197,7 +197,7 @@ test.skipIf(!ENABLED).for(["openclaw", "hermes", "langchain-deepagents-code"])(
 );
 
 test.skipIf(!ENABLED)(
-  "config-export-hosted-shared: exports an external OpenAI-compatible endpoint (#15307)",
+  "config-export-inference-hosted-compatible-endpoint: exports an external OpenAI-compatible endpoint (#15307)",
   {
     ...HOSTED_TEST,
     meta: { e2ePhases: ["start the HTTPS endpoint", ...HOSTED_PHASES] },

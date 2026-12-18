@@ -265,14 +265,14 @@ function runtimeAgnosticTarget(
 }
 
 const hostedConfigExport = {
-  targetId: "config-export-hosted",
-  testFile: "test/e2e/live/config-export-hosted.test.ts",
+  targetId: "config-export-inference-hosted",
+  testFile: "test/e2e/live/config-export-inference-hosted.test.ts",
   releaseRequired: false,
   installMode: "credential-free",
   installNonInteractive: true,
   restoreCli: true,
   exposeCliBin: true,
-  environment: { NEMOCLAW_E2E_CONFIG_EXPORT_HOSTED: "1" },
+  environment: { NEMOCLAW_E2E_CONFIG_EXPORT_INFERENCE_HOSTED: "1" },
 } as const;
 
 const hostedInference = {
@@ -1117,9 +1117,9 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     exposeCliBin: true,
     environment: { NEMOCLAW_INFERENCE_ROUTING_PROVIDER_SMOKE: "openrouter" },
   }),
-  dockerOnlyTarget("config-export-hosted-nvidia", {
+  dockerOnlyTarget("config-export-inference-hosted-nvidia", {
     ...hostedConfigExport,
-    selector: "^config-export-hosted-nvidia:",
+    selector: "^config-export-inference-hosted-nvidia:",
     displayName: "Config export: native NVIDIA Endpoints",
     agentRuntime: "openclaw",
     environmentOrInferenceEndpoint: "Ubuntu Docker; native NVIDIA Endpoints",
@@ -1127,9 +1127,9 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     shard: "nvidia",
     timeoutMinutes: 75,
   }),
-  dockerOnlyTarget("config-export-hosted-openrouter", {
+  dockerOnlyTarget("config-export-inference-hosted-openrouter", {
     ...hostedConfigExport,
-    selector: "^config-export-hosted-openrouter:",
+    selector: "^config-export-inference-hosted-openrouter:",
     displayName: "Config export: native OpenRouter",
     agentRuntime: "openclaw + hermes + langchain-deepagents-code",
     environmentOrInferenceEndpoint: "Ubuntu Docker; native OpenRouter",
@@ -1137,14 +1137,14 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     shard: "openrouter",
     timeoutMinutes: 185,
   }),
-  dockerOnlyTarget("config-export-hosted-shared", {
+  dockerOnlyTarget("config-export-inference-hosted-compatible-endpoint", {
     ...hostedConfigExport,
-    selector: "^config-export-hosted-shared:",
+    selector: "^config-export-inference-hosted-compatible-endpoint:",
     displayName: "Config export: external HTTPS",
     agentRuntime: "openclaw",
     environmentOrInferenceEndpoint: "Ubuntu Docker; test-owned HTTPS endpoint",
     profile: "standard",
-    shard: "shared",
+    shard: "compatible-endpoint",
     cloudflared: true,
     timeoutMinutes: 75,
   }),

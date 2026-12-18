@@ -3070,9 +3070,15 @@ Source tests own receipt validation, endpoint selection, configuration, and
 lifecycle handoffs. The live cases own consumer execution, credential
 substitution, and sandbox isolation.
 
-## Hosted config export
+## Config export E2E
 
-Select `targets=config-export-hosted` in the trusted E2E workflow. The Docker cases cover
+Use `config-export-<area>[-<variant>]` for a config export target and its test filename.
+For example, use `config-export-inference-local` for local inference or
+`config-export-messaging` for messaging.
+
+### Hosted inference
+
+Select `targets=config-export-inference-hosted` in the trusted E2E workflow. The Docker cases cover
 NVIDIA Endpoints on OpenClaw, OpenRouter on OpenClaw, Hermes, and Deep Agents Code,
 and a test-owned HTTPS endpoint. Run them in a disposable environment. Cleanup removes
 the gateway and its provider registrations.
