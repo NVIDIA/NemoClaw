@@ -383,9 +383,13 @@ Version 1 exports Docker-managed OpenClaw sandboxes and canonical managed Hermes
 Supported sandboxes use hosted external inference or the native NVIDIA hosted provider with its default endpoint, an immutable managed image, a NemoClaw-owned gateway, and an explicit representable policy.
 The exported explicit policy keeps every network rule from the source's base policy.
 It leaves out the `_provider_` entries that OpenShell composes from attached providers, because OpenShell rejects that reserved prefix and composes the entries again for the destination's providers.
+It leaves out each endpoint that an operator approved from an OpenShell policy-advisor proposal, because OpenShell trusts an approved proposal less than an authored rule and v1 has no marker for that.
+Declare an explicit v1 grant for each approved endpoint that the agent still needs.
+The command stops without writing output when an endpoint uses an OpenShell field that v1 doesn't accept, such as `graphql_max_body_bytes` or `credential_signing`, and names that field in the finding.
+An approved endpoint with deny rules also stops the export, because OpenShell applies them to every rule for the same binary and destination, and leaving them out could allow requests that the source blocks.
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
 v1 applies OpenShell defaults to sections that an explicit policy omits.
-The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
+The export report lists each omitted entry, endpoint, and section, and flags the network-rule binaries as source-image paths to review.
 OpenClaw exports for attached Ollama with a managed proxy and the fixed managed vLLM profile include a named service whose `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
 The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.

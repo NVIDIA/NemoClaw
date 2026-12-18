@@ -4,7 +4,9 @@
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
 import {
+  exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
+  isAdvisorProposedEndpoint,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
   OPENCLAW_SEARCH_PLUGIN_MOUNT,
@@ -153,7 +155,7 @@ function endpointTls(source: VerifiedExportSource): Set<unknown> {
     // Provider-composed entries are not exported, so their TLS spelling is not changed.
     if (isOpenShellProviderRule(name)) continue;
     for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
-      found.add((endpoint as { tls?: unknown }).tls);
+      if (!isAdvisorProposedEndpoint(endpoint)) found.add((endpoint as { tls?: unknown }).tls);
     }
   }
   return found;
@@ -172,6 +174,33 @@ function providerRuleOmissions(source: VerifiedExportSource): ExportOmission[] {
     );
 }
 
+/** The host, port, and path that identify an endpoint, without its rules. */
+function endpointIdentity(endpoint: Record<string, unknown>): ExportOmissionValue {
+  return Object.fromEntries(
+    ["host", "port", "ports", "path"]
+      .filter((key) => endpoint[key] !== undefined)
+      .map((key) => [key, endpoint[key] as ExportOmissionValue]),
+  );
+}
+
+function approvedProposalOmissions(source: VerifiedExportSource): ExportOmission[] {
+  const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
+    .network_policies;
+  return Object.entries(networks ?? {})
+    .filter(([name]) => !isOpenShellProviderRule(name))
+    .flatMap(([name, network]) =>
+      (Array.isArray(network.endpoints) ? network.endpoints : [])
+        .filter(isAdvisorProposedEndpoint)
+        .map((endpoint) =>
+          omitted(
+            `network_policies.${name}.endpoints[]`,
+            "an operator approved this OpenShell policy-advisor proposal in V0. OpenShell trusts an approved proposal less than an authored rule, and v1 has no marker for that. Declare an explicit v1 grant if the agent still needs this access.",
+            endpointIdentity(endpoint as Record<string, unknown>),
+          ),
+        ),
+    );
+}
+
 function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
   const policy = source.policy as Record<string, ExportOmissionValue | undefined>;
   return IMAGE_POLICY_SECTIONS.filter((section) => policy[section] !== undefined).map((section) =>
@@ -184,11 +213,13 @@ function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
 }
 
 function binaryReview(source: VerifiedExportSource): ExportOmission[] {
-  const networks = (source.policy as { network_policies?: Record<string, { binaries?: unknown }> })
-    .network_policies;
+  // The exported entries: provider-composed and approval-only entries are not written.
+  const networks = exportedExplicitPolicy(source.policy).network_policies as
+    | Record<string, { binaries?: unknown }>
+    | undefined;
   const paths = new Set<string>();
-  for (const [name, network] of Object.entries(networks ?? {})) {
-    if (isOpenShellProviderRule(name) || !Array.isArray(network.binaries)) continue;
+  for (const network of Object.values(networks ?? {})) {
+    if (!Array.isArray(network.binaries)) continue;
     for (const binary of network.binaries) {
       const path = (binary as { path?: unknown }).path;
       if (typeof path === "string") paths.add(path);
@@ -252,6 +283,7 @@ export function exportOmissions(
     ...openClawSearchReview(source, documentUid),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
+    ...approvedProposalOmissions(source),
     ...binaryReview(source),
     ...policyChanges(source),
   ];

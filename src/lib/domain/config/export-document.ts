@@ -27,6 +27,20 @@ export function isOpenShellProviderRule(name: string): boolean {
   return name.startsWith(OPENSHELL_PROVIDER_RULE_PREFIX);
 }
 
+/**
+ * OpenShell marks an endpoint `advisor_proposed` when an approved policy-advisor proposal adds it
+ * or merges into an authored endpoint for the same host and port, and such an endpoint never
+ * satisfies exact-host SSRF trust. v1 has no marker for that, so the export leaves these
+ * endpoints out rather than write them as authored rules.
+ */
+export function isAdvisorProposedEndpoint(endpoint: unknown): boolean {
+  return (
+    typeof endpoint === "object" &&
+    endpoint !== null &&
+    (endpoint as { advisor_proposed?: unknown }).advisor_proposed === true
+  );
+}
+
 /** Explicit-policy sections that describe the source image rather than its network access. */
 export const IMAGE_POLICY_SECTIONS = ["filesystem_policy", "process", "landlock"] as const;
 
@@ -263,10 +277,22 @@ function exportAgent(source: VerifiedExportSource, providerName: string): V1Alph
 
 function targetEndpoint(endpoint: Record<string, unknown>): void {
   delete endpoint.provider_credentialed;
+  delete endpoint.advisor_proposed;
   // v1 names a raw TLS tunnel `skip`; OpenShell called the same behavior `passthrough`.
   if (endpoint.tls === "passthrough") endpoint.tls = "skip";
   // Omitting `tls` is v1's automatic TLS detection and termination, which `terminate` named.
   if (endpoint.tls === "terminate") delete endpoint.tls;
+}
+
+type PolicyNetwork = { endpoints?: Record<string, unknown>[] };
+
+/** One exported entry, or nothing when approved proposals created all of its endpoints. */
+function exportedNetwork(network: PolicyNetwork): PolicyNetwork | undefined {
+  if (network.endpoints === undefined) return network;
+  const endpoints = network.endpoints.filter((endpoint) => !isAdvisorProposedEndpoint(endpoint));
+  if (network.endpoints.length > 0 && endpoints.length === 0) return undefined;
+  endpoints.forEach(targetEndpoint);
+  return { ...network, endpoints };
 }
 
 /**
@@ -275,14 +301,15 @@ function targetEndpoint(endpoint: Record<string, unknown>): void {
  */
 export function exportedExplicitPolicy(sourcePolicy: unknown): Record<string, unknown> {
   const policy = structuredClone(sourcePolicy) as Record<string, unknown>;
-  const composed = policy.network_policies as
-    | Record<string, { endpoints?: Record<string, unknown>[] }>
-    | undefined;
-  const networks =
-    composed &&
-    Object.fromEntries(Object.entries(composed).filter(([name]) => !isOpenShellProviderRule(name)));
-  if (networks) policy.network_policies = networks;
-  for (const network of Object.values(networks ?? {})) network.endpoints?.forEach(targetEndpoint);
+  const composed = policy.network_policies as Record<string, PolicyNetwork> | undefined;
+  if (composed) {
+    policy.network_policies = Object.fromEntries(
+      Object.entries(composed)
+        .filter(([name]) => !isOpenShellProviderRule(name))
+        .map(([name, network]) => [name, exportedNetwork(network)] as const)
+        .filter(([, network]) => network !== undefined),
+    );
+  }
   // These sections describe the V0 image (its run_as identity and writable paths). The v1 image
   // differs, so they have no exact equivalent; the export report lists each one.
   for (const section of IMAGE_POLICY_SECTIONS) delete policy[section];

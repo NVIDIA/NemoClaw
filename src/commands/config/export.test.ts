@@ -20,7 +20,8 @@ vi.mock("../../lib/domain/config/export-omissions", () => ({
 vi.mock("../../lib/config/canonical", () => ({
   renderCanonicalNemoClawConfig: mocks.renderCanonicalNemoClawConfig,
 }));
-vi.mock("../../lib/domain/config/export-document", () => ({
+vi.mock("../../lib/domain/config/export-document", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/domain/config/export-document")>()),
   buildExportConfig: mocks.buildExportConfig,
   exportFabricAdapter: () => "nvidia.fabric.hermes",
 }));
