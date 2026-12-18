@@ -50,7 +50,7 @@ import {
 import { CLI_DIST_ENTRYPOINT, REPO_ROOT } from "../paths.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { ShellProbeResult } from "../shell-probe.ts";
-import type { NemoClawInstance } from "./onboarding.ts";
+import type { E2eHostMount, NemoClawInstance } from "./onboarding.ts";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
 const { Check } = require("typebox/value") as typeof TypeBoxValueModule;
@@ -972,6 +972,46 @@ export function inspectConfigExportArtifactSafety(
   };
 }
 
+/**
+ * A sandbox with a read-only host mount exports. Its report names the mount's target and read-only
+ * intent on one line, and neither the YAML nor the report repeats the mounted file's contents (#15309).
+ * A sandbox without a mount gets no check.
+ */
+export function hostMountVerifications(
+  raw: string,
+  decoded: unknown,
+  mount: E2eHostMount | undefined,
+): ConfigExportVerification[] {
+  return mount ? [hostMountReportVerification(raw, decoded, mount)] : [];
+}
+
+function hostMountReportVerification(
+  raw: string,
+  decoded: unknown,
+  mount: E2eHostMount,
+): ConfigExportVerification {
+  const reportLine = `# omitted hostMounts value=${JSON.stringify([
+    { source: mount.source, target: mount.target, readOnly: true },
+  ])}: `;
+  const reportLines = raw.split("\n").filter((line) => line.startsWith("# omitted hostMounts "));
+  const actual = {
+    reportLines: reportLines.length,
+    reportNamesMount: reportLines.length === 1 && reportLines[0]!.startsWith(reportLine),
+    contentsAbsent: inspectConfigExportArtifactSafety(raw, [mount.sentinel], decoded)
+      .knownSecretsAbsent,
+    documentOmitsMount: !decodedScalarsMatch(
+      decoded,
+      (value) => value.includes(mount.source) || value.includes(mount.target),
+    ),
+  };
+  return {
+    id: "hostMountReported",
+    passed: actual.reportNamesMount && actual.contentsAbsent && actual.documentOmitsMount,
+    expected: { reportLine, contentsAbsent: true, documentOmitsMount: true },
+    actual,
+  };
+}
+
 export class ConfigExportValidationPhaseFixture {
   constructor(
     private readonly host: HostCliClient,
@@ -1173,6 +1213,7 @@ export class ConfigExportValidationPhaseFixture {
         const expectedImageRef = expectedExportImageRef(raw, expected.agent ?? "");
         expected = { ...expected, imageRef: expectedImageRef };
         verifications = compareSemantics(expected, observed);
+        verifications.push(...hostMountVerifications(raw, decoded, instance.hostMount));
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;
         verifications.push({
           id: "sourceRegistryUnchanged",

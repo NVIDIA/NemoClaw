@@ -1290,6 +1290,7 @@
       "fast": [
         "test/e2e/support/e2e-live-registry-discovery.test.ts",
         "test/e2e/support/e2e-matrix.test.ts",
+        "test/e2e/support/e2e-phase-config-export-host-mount.test.ts",
         "test/e2e/support/e2e-phase-config-export-validation.test.ts",
         "test/e2e/support/e2e-phase-onboarding.test.ts",
         "test/e2e/support/e2e-progress-fixture.test.ts",
