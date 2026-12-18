@@ -5,7 +5,7 @@
 <summary>Authoring session — opening</summary>
 
 <!-- Fill in from .agents/skills/nemoclaw-contributor-create-pr/SKILL.md#session-report; keep rows you can't establish as unavailable. -->
-<!-- agent-session-report:v1 -->
+<!-- agent-session-report:v1.1 -->
 | Field | Status | Value | Evidence or limit |
 | --- | --- | --- | --- |
 | Harness | unavailable | - | Authoring harness evidence unavailable. |
