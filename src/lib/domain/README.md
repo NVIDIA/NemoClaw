@@ -42,9 +42,11 @@ After successful export, the CLI reports that omission on stderr, including with
 The notice leaves YAML and the version 1 JSON result unchanged.
 
 Read-only host mounts are reported, not exported. The verifier checks the retained declarations again
-with the onboarding rules that need no host access, then repeats each host directory, sandbox target,
-and read-only flag in one `omitted hostMounts` report entry. Invalid declarations prevent publication.
-The report never carries the captured source identity or any file contents.
+with `retainedReadOnlyHostMountDeclarations`, which applies onboarding's declaration rules that need no
+host access and requires each host directory in the resolved form that onboarding stores. It then
+repeats each host directory, sandbox target, and read-only flag in one `omitted hostMounts` report
+entry. Invalid declarations prevent publication. The report never carries the captured source
+identity or any file contents.
 
 Managed OpenClaw exports `agents[].tools.disclosure: direct` only when the registry selection agrees with
 the validated startup profile. Absent or explicit `progressive` selection keeps

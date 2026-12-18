@@ -50,7 +50,7 @@ import {
   exportNativeInferenceReceipt,
 } from "./export-evidence";
 import { inspectAgentInterfaces } from "./verify-agent-interfaces";
-import { verifiedHostMounts } from "./verify-host-mounts";
+import { retainedReadOnlyHostMountDeclarations } from "../../state/registry/host-mount";
 import type {
   CanonicalExportPolicy,
   ExportFinding,
@@ -540,7 +540,7 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
       ),
     );
   findings.push(...classifyRegistryProvenance(entry), ...classifyWorkload(entry));
-  if (verifiedHostMounts(entry.hostMounts) === null)
+  if (retainedReadOnlyHostMountDeclarations(entry.hostMounts) === null)
     findings.push(
       finding(
         "spec.sandboxes[].mounts",
@@ -1624,7 +1624,7 @@ function projectVerifiedTools(
 }
 
 function projectVerifiedHostMounts(entry: ObservedExportRegistry) {
-  const hostMounts = verifiedHostMounts(entry.hostMounts);
+  const hostMounts = retainedReadOnlyHostMountDeclarations(entry.hostMounts);
   return hostMounts && hostMounts.length > 0 ? { hostMounts } : {};
 }
 
