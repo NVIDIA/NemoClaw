@@ -208,8 +208,9 @@ pub(super) fn next_steps(document: &Document, facts: &Facts<'_>) -> Vec<NextStep
         } else {
             "apply"
         };
-        let headline =
-            format!("Next: when you run {stage}, we'll ask for {reference} (never saved to disk).");
+        let headline = format!(
+            "Next: when you run {stage}, we'll ask for {reference} (kept out of the YAML)."
+        );
         let detail = ProviderPreset::for_credential_reference(reference)
             .and_then(ProviderPreset::key_url)
             .map(|url| format!("Need a key? Get one at {url}."));
@@ -309,7 +310,7 @@ fn image_row(
         };
     }
     let status = match target {
-        Some(CompatibilityStatus::Compatible) => Some(Status::fine("✓ ready")),
+        Some(CompatibilityStatus::Compatible) => Some(Status::fine("✓ compatible")),
         Some(CompatibilityStatus::Conflict) => Some(Status::attention("✗ conflict")),
         Some(CompatibilityStatus::Unverified) => Some(Status::attention("◌ not checked yet")),
         None => None,

@@ -57,7 +57,7 @@ Onboarding offers Express when all of the following are true:
 - `nvidia-smi` shows exactly one GPU of the platform's family: a GB10 on DGX Spark, or a GB300 on DGX Station.
 - That GPU and the host meet the platform's [hardware profile](../agents-inference/models.md#choosing-a-hardware-profile), including the driver version and, on DGX Spark, host memory.
 
-On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the check that failed, and onboarding continues with the guided questions.
+On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the check that failed, and onboarding continues step by step.
 
 1. Start onboarding without a template.
 
@@ -65,7 +65,7 @@ On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the
    nemoclaw onboard --output my-deployment.yaml
    ```
 
-2. On the welcome screen, press **Enter** for Express, or **G** for the guided questions.
+2. On the welcome screen, press **Enter** for Express, or **G** to choose step by step.
 3. If the Docker engine holds more than one OpenClaw or vLLM runtime image, choose one. Onboarding selects a sole image itself, or the release's image when the engine has none.
 4. Review the summary and press **Enter** to save.
 
@@ -128,7 +128,7 @@ The file names credential variables, not values.
    If an image that onboarding selected conflicts with the configuration, onboarding asks for another image. If you chose the image, the conflict stays in review.
 2. Press **Left Arrow** to return to the questions if an answer needs to change.
 3. Correct any answer that caused a conflict.
-4. Press **Tab** on the review screen to show the complete YAML under **Configuration file**.
+4. Press **Tab** on the review screen to expand **Show YAML** and see the complete file.
 5. Inspect the YAML.
    Onboarding can omit settings that the deployment uses by default, such as the network tier.
    The summary describes the resulting default network access.
