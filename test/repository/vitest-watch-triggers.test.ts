@@ -322,6 +322,7 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
       "test/agents/deepagents/dcode-base-image-workflow.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-nemotron-profile-plugin.test.ts",
+      "test/agents/deepagents/dcode-shell-cancellation.test.ts",
       "src/lib/onboard/managed-startup-profile.test.ts",
       "test/mcp/mcp-tool-discovery-image-contract.test.ts",
     ]);

@@ -124,6 +124,7 @@ describe("MCP credential-resolution probe classification", () => {
       expect(probe.controlHttpStatus).toBe(httpStatus);
       expect(probe.detail).toContain("rejected identically");
       expect(probe.detail).toContain("expired or revoked credential");
+      expect(probe.detail).toContain("ingress rejection before authentication");
     },
   );
 
@@ -476,17 +477,22 @@ describe("MCP credential-resolution probe execution gates", () => {
 });
 
 describe("MCP credential-resolution warning", () => {
-  it("warns on identical auth rejections with both hypotheses and the OpenShell host remediation (#6379)", () => {
-    const warning = credentialResolutionWarning("GITHUB_TOKEN", {
-      ok: null,
-      httpStatus: 403,
-      controlHttpStatus: 403,
-    });
-    expect(warning).toContain("openshell:resolve:env:<generation>_GITHUB_TOKEN");
-    expect(warning).toContain("identically (HTTP 403)");
-    expect(warning).toContain("If the stored credential is confirmed valid");
-    expect(warning).toContain("OpenShell issue 2161");
-  });
+  it.each([401, 403])(
+    "keeps identical HTTP %i rejections inconclusive even with valid credentials",
+    (httpStatus) => {
+      const warning = credentialResolutionWarning("GITHUB_TOKEN", {
+        ok: null,
+        httpStatus,
+        controlHttpStatus: httpStatus,
+      });
+      expect(warning).toContain("openshell:resolve:env:<generation>_GITHUB_TOKEN");
+      expect(warning).toContain(`identically (HTTP ${httpStatus})`);
+      expect(warning).toContain("inconclusive even with a valid stored credential");
+      expect(warning).toContain("ingress may reject both requests before authentication");
+      expect(warning).not.toContain("the OpenShell host is not rewriting");
+      expect(warning).toContain("OpenShell issue 2161");
+    },
+  );
 
   it("keeps the identical-400 warning explicitly inconclusive with the request-validation hypothesis (#6379)", () => {
     const warning = credentialResolutionWarning("GITHUB_TOKEN", {

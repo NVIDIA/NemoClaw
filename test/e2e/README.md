@@ -1278,8 +1278,9 @@ Public certificate validation, endpoint boundaries, three attempts, 45-second re
 Readiness and fixture-directed curl requests identify themselves as `NemoClaw-E2E-PublicFixture/1.0`.
 Readiness retains a bounded Cloudflare challenge category without logging raw response headers or curl errors.
 The expected origin status and three consecutive successes remain required; an edge challenge never establishes readiness.
-MCP destination, executable, and address-pin denial probes require a CONNECT-level proxy 403 with no origin HTTP response.
-A final HTTP 403 alone can come from the public edge and does not establish an OpenShell policy denial.
+For public HTTPS fixtures, MCP destination, executable, and address-pin denial probes require a CONNECT-level proxy 403 with no origin HTTP response.
+A final HTTP 403 alone from these endpoints can come from the public edge and does not establish an OpenShell policy denial.
+The separate raw OpenShell `allowed_ips` HTTP probe requires curl success, an exact HTTP 403, and zero upstream requests.
 Always-run trusted cleanup deletes each verified workspace by ID and uploads `public-fixture-cleanup-<attempt>` absence receipts.
 Relevant E2E and release qualification require successful preparation and cleanup.
 A failed-job cleanup rerun retains the original preparation attempt and artifact ID.

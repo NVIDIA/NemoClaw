@@ -192,6 +192,14 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern:
+      /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-shell-cancellation\.py|Dockerfile)$/,
+    testsToRun: runTests(
+      "test/agents/deepagents/dcode-shell-cancellation.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)test\/e2e\/fixtures\/discord-enrollment-preload\.mts$/,
     testsToRun: runTests("test/e2e/support/discord-enrollment-child.test.ts"),
   },
@@ -352,6 +360,13 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)agents\/hermes\/image-build-probes\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-image-build-probes.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)agents\/hermes\/patch-onboarding-state\.py$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-onboarding-state.test.ts",
+      "test/agents/hermes/hermes-image-build-probes.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.py$/,

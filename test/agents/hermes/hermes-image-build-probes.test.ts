@@ -83,6 +83,7 @@ const commands = [
   "gateway-runtime-metadata",
   "googlechat-override-seams",
   "langfuse-credentials",
+  "onboarding-state",
   "profile-policy",
   "session-delete",
   "session-preview",
