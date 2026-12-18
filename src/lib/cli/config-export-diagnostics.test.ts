@@ -131,6 +131,18 @@ describe("config export diagnostics", () => {
     );
   });
 
+  it("names the channel settings when the release can't read messaging", () => {
+    expect(
+      formatConfigExportFailure({
+        kind: "release-integration",
+        release: "v0.1.0",
+        field: "source.messaging",
+      }),
+    ).toBe(
+      'Config export failed for Agent Configs release "v0.1.0". source.messaging: this release can\'t read the channel settings that the exported messaging channels use.',
+    );
+  });
+
   it("lists each observation category once and names each finding's field and category", () => {
     expect(
       formatConfigExportFailure({

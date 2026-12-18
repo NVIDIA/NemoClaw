@@ -11,8 +11,11 @@ import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
+import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
+import { messagingSnapshot } from "../../../src/lib/domain/config/export-messaging-test-fixture.ts";
+import { parseConfigExport } from "../fixtures/phases/config-export-validation.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
-import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
+import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(),
@@ -130,6 +133,7 @@ function passingEvidence(
     identityDriftReported: true,
     agentImageMatches: true,
     interfacesOmitted: true,
+    messagingChannelsReported: true,
     dashboardRuntimeMatches: true,
     inferenceEndpointMatches: true,
     launchersSucceeded: true,
@@ -157,6 +161,7 @@ async function runEnabledFixture(
   dashboardEnabled = false,
   environment: NodeJS.ProcessEnv = {},
   consumerEvidence?: V1ParseSummary,
+  overrides: { sandboxName?: string; publishedChannels?: readonly string[] } = {},
 ) {
   let dispose: (() => void) | undefined;
   const env = {
@@ -187,6 +192,7 @@ async function runEnabledFixture(
       redactionValues,
       sandboxName: "hermes",
       validateWithPinnedV1: mocks.validateWithPinnedV1,
+      ...overrides,
     } as unknown as Parameters<typeof verifyHermesConfigExportLive>[0]);
   } finally {
     dispose?.();
@@ -221,6 +227,77 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
   });
 
+  it.each(["openclaw", "hermes"] as const)(
+    "reads the document the exporter writes for %s with every mapped channel and search (#15389)",
+    async (agent) => {
+      const channels = [
+        { id: "telegram" },
+        { id: "discord" },
+        { id: "slack" },
+        { id: "teams" },
+      ] as const;
+      const source = messagingSnapshot(agent, channels, { tavily: true });
+      const { writeStdout } = await exportSnapshots([source]);
+      const document = parseConfigExport(writeStdout.mock.calls[0]![0]);
+
+      // Slack's two tokens are two integrations.
+      expect(Object.keys(document.spec.integrations ?? {})).toEqual([
+        "discord",
+        "slack",
+        "slack-app",
+        "tavily-search",
+        "teams",
+        "telegram",
+      ]);
+    },
+  );
+
+  it.each([
+    { label: "names Discord as published", publishedChannels: ["discord"], passed: true },
+    { label: "expects no published channel", publishedChannels: [], passed: false },
+  ])(
+    "runs every check on the exporter's real Hermes Discord output when the caller $label (#15389)",
+    async ({ publishedChannels, passed }) => {
+      // The live target onboards Hermes with a server ID and a user ID, as this fixture does.
+      const source = messagingSnapshot("hermes", [{ id: "discord" }]);
+      const exported = await exportSnapshots([source]);
+      const raw = exported.writeStdout.mock.calls[0]![0];
+      mocks.load.mockReturnValue({ sandboxes: { alpha: source.registry } });
+      mocks.readSandboxPolicy.mockReturnValue({
+        ok: true,
+        value: { document: source.policy.document },
+      });
+      const writeExport = async (_command: string, args: string[]) => {
+        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      mocks.command
+        .mockImplementationOnce(writeExport)
+        .mockImplementationOnce(writeExport)
+        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+      // The parsed document stands in for the pinned v1 SDK, which other tests run for real.
+      const parsed = summarizeV1Parse({
+        revision: V1ALPHA1_CHECKED_REVISION,
+        document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
+      });
+
+      await expect(
+        runEnabledFixture([], false, {}, parsed, { sandboxName: "alpha", publishedChannels }),
+      ).resolves.toEqual({ checked: true, passed });
+      expect(mocks.writeJson).toHaveBeenCalledWith(
+        "hermes-config-export-live-evidence.json",
+        expect.objectContaining({
+          credentialValuesOmitted: true,
+          interfacesOmitted: true,
+          messagingChannelsReported: true,
+          policyMatches: true,
+          sandboxNameMatches: true,
+          consumer: expect.objectContaining({ passed }),
+        }),
+      );
+    },
+  );
+
   it("checks that both launchers export the Hermes image for the reported release", async () => {
     const pin = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
       adapters.includes("nvidia.fabric.hermes"),
@@ -248,11 +325,8 @@ describe("Hermes config export live evidence", () => {
   });
 
   it.each([
-    {
-      label: "configured",
-      plan: { ...EMPTY_MESSAGING_PLAN, channels: [{ channelId: "telegram", configured: true }] },
-    },
     { label: "malformed", plan: { channels: [] } },
+    { label: "foreign", plan: { ...EMPTY_MESSAGING_PLAN, sandboxName: "foreign" } },
   ])("rejects published exports with a $label messaging plan", async ({ plan }) => {
     Object.assign(mocks.load().sandboxes.hermes, {
       name: "hermes",
@@ -292,6 +366,7 @@ describe("Hermes config export live evidence", () => {
     "identityDriftReported",
     "agentImageMatches",
     "interfacesOmitted",
+    "messagingChannelsReported",
     "dashboardRuntimeMatches",
     "inferenceEndpointMatches",
     "launchersSucceeded",
@@ -452,7 +527,7 @@ describe("Hermes config export live evidence", () => {
     ...[
       "spec.inferenceProviders[].credential",
       "spec.sandboxes[].runtime.provider",
-      "spec.sandboxes[].integrations.messaging",
+      "source.messaging",
     ].map((missing) => ({
       name: `combined source missing ${missing}`,
       driver: "podman",
@@ -461,7 +536,7 @@ describe("Hermes config export live evidence", () => {
       fields: [
         "spec.inferenceProviders[].credential",
         "spec.sandboxes[].runtime.provider",
-        "spec.sandboxes[].integrations.messaging",
+        "source.messaging",
       ].filter((field) => field !== missing),
     })),
   ])(
@@ -499,7 +574,7 @@ describe("Hermes config export live evidence", () => {
         "Config export failed (unsupported).",
         "spec.inferenceProviders[].credential (unsupported): HTTP credential refusal.",
         "spec.sandboxes[].runtime.provider (unsupported): Podman refusal.",
-        "spec.sandboxes[].integrations.messaging (unsupported): Messaging refusal.",
+        "source.messaging (unsupported): Messaging refusal.",
       ].join("\n"),
     );
     mocks.command.mockResolvedValue({ exitCode: 2, stdout: "", stderr: diagnostic });
@@ -534,7 +609,7 @@ describe("Hermes config export live evidence", () => {
       driver: "docker",
       endpoint: "https:",
       messaging: { schemaVersion: 1, plan: { channels: [] } },
-      field: "spec.sandboxes[].integrations.messaging",
+      field: "source.messaging",
     },
   ])(
     "rejects unrelated findings alongside the expected $name refusal",
@@ -594,7 +669,7 @@ describe("Hermes config export live evidence", () => {
   it("rejects different allowed refusal fields from the two aliases", async () => {
     mocks.load().sandboxes.hermes.messaging = { schemaVersion: 1, plan: { channels: [] } };
     const diagnostic =
-      "Config export failed (unsupported).\nspec.sandboxes[].integrations.messaging (unsupported): Messaging refusal.";
+      "Config export failed (unsupported).\nsource.messaging (unsupported): Messaging refusal.";
     mocks.command
       .mockResolvedValueOnce({ exitCode: 2, stdout: "", stderr: diagnostic })
       .mockResolvedValueOnce({
@@ -619,14 +694,13 @@ describe("Hermes config export live evidence", () => {
       .mockResolvedValueOnce({
         exitCode: 2,
         stdout: "",
-        stderr:
-          "Config export failed (unsupported).\nspec.sandboxes[].integrations.messaging (unsupported): Detail.",
+        stderr: "Config export failed (unsupported).\nsource.messaging (unsupported): Detail.",
       })
       .mockResolvedValueOnce({
         exitCode: 2,
         stdout: "",
         stderr:
-          "Config export failed (unsupported, policy-not-representable).\nspec.sandboxes[].integrations.messaging (unsupported): Detail.\nspec.sandboxes[].network.policy (policy-not-representable): Detail.",
+          "Config export failed (unsupported, policy-not-representable).\nsource.messaging (unsupported): Detail.\nspec.sandboxes[].network.policy (policy-not-representable): Detail.",
       });
     await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
     expect(mocks.writeJson).toHaveBeenCalledWith(
@@ -671,7 +745,7 @@ describe("Hermes config export live evidence", () => {
       });
       const diagnostics = [
         "Config export failed (unsupported).",
-        "spec.sandboxes[].integrations.messaging (unsupported): V1 export does not support messaging.",
+        "source.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
         ...(scheme === "http"
           ? [
               "spec.inferenceProviders[].credential (unsupported): V1alpha1 requires HTTPS when an inference provider declares a credential.",
@@ -721,7 +795,7 @@ describe("Hermes config export live evidence", () => {
       stdout: "",
       stderr: [
         `Config export failed (${categories}).`,
-        "spec.sandboxes[].integrations.messaging (unsupported): V1 export does not support messaging.",
+        "source.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
         "source.sandbox.providers (unsupported): The sandbox provider attachments do not match its supported configuration.",
         "source.workload.startupProfile (unsupported): The managed startup profile is not the canonical profile supported by v1 export.",
         ...(categories.includes("policy-not-representable")
@@ -760,14 +834,14 @@ describe("Hermes config export live evidence", () => {
       scheme: "https",
       driver: "docker",
       diagnostics:
-        "Config export failed (drifted).\nspec.sandboxes[].integrations.messaging (unsupported): V1 export does not support messaging.",
+        "Config export failed (drifted).\nsource.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
     },
     {
       name: "policy category without unsupported messaging category",
       scheme: "https",
       driver: "docker",
       diagnostics:
-        "Config export failed (policy-not-representable).\nspec.sandboxes[].integrations.messaging (unsupported): V1 export does not support messaging.",
+        "Config export failed (policy-not-representable).\nsource.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
     },
 
     {
@@ -776,7 +850,7 @@ describe("Hermes config export live evidence", () => {
       driver: "docker",
       diagnostics: [
         "Config export failed (unsupported, policy-not-representable).",
-        "spec.sandboxes[].integrations.messaging (unsupported): Messaging is excluded.",
+        "source.messaging (unsupported): Messaging is excluded.",
       ].join("\n"),
     },
     {
@@ -785,7 +859,7 @@ describe("Hermes config export live evidence", () => {
       driver: "docker",
       diagnostics: [
         "Config export failed (unsupported).",
-        "spec.sandboxes[].integrations.messaging (unsupported): Messaging is excluded.",
+        "source.messaging (unsupported): Messaging is excluded.",
         "spec.sandboxes[].network.policy (policy-not-representable): Policy is not representable.",
       ].join("\n"),
     },
@@ -796,7 +870,7 @@ describe("Hermes config export live evidence", () => {
       driver: "docker",
       diagnostics: [
         "Config export failed (unsupported, drifted).",
-        "spec.sandboxes[].integrations.messaging (unsupported): V1 export does not support messaging.",
+        "source.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
         "Registry and live gateway bindings differ.",
       ].join("\n"),
     },
@@ -806,7 +880,7 @@ describe("Hermes config export live evidence", () => {
       scheme: "https",
       driver: "docker",
       diagnostics:
-        "Config export failed (unsupported, drifted).\nspec.sandboxes[].integrations.messaging (unsupported): V1 export does not support messaging.",
+        "Config export failed (unsupported, drifted).\nsource.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
     },
   ])(
     "rejects $name as expected messaging refusal evidence",

@@ -3,11 +3,14 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import { exportMessaging, type MessagingExport } from "./export-messaging-document";
 import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
+  OPENCLAW_CHANNEL_PLUGIN_MOUNT,
   OPENCLAW_SEARCH_PLUGIN_MOUNT,
+  openClawChannelPluginVolume,
   openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
@@ -145,13 +148,31 @@ function openClawSearchReview(
   ];
 }
 
-function endpointTls(source: VerifiedExportSource): Set<unknown> {
+/** How the operator prepares an OpenClaw channel plugin that v1's image lacks. */
+function channelPluginReview(
+  plugin: MessagingExport["plugins"][number],
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission {
+  const field = `messaging.channels.${plugin.channel}.plugin`;
+  return {
+    field,
+    kind: "review",
+    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawChannelPluginVolume(documentUid)} volume at ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with ${plugin.package} at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}.${plugin.preparation ? ` ${plugin.preparation}` : ""}`,
+  };
+}
+
+/** Entries the export leaves out: provider-composed ones and those of messaging channels. */
+function isLeftOutPolicy(name: string, channelPolicies: ReadonlySet<string>): boolean {
+  return isOpenShellProviderRule(name) || channelPolicies.has(name);
+}
+
+function endpointTls(source: VerifiedExportSource, channelPolicies: ReadonlySet<string>) {
   const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
     .network_policies;
   const found = new Set<unknown>();
   for (const [name, network] of Object.entries(networks ?? {})) {
-    // Provider-composed entries are not exported, so their TLS spelling is not changed.
-    if (isOpenShellProviderRule(name)) continue;
+    // Entries the export leaves out keep their TLS spelling, so no change is reported for them.
+    if (isLeftOutPolicy(name, channelPolicies)) continue;
     for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
       found.add((endpoint as { tls?: unknown }).tls);
     }
@@ -183,12 +204,15 @@ function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
   );
 }
 
-function binaryReview(source: VerifiedExportSource): ExportOmission[] {
+function binaryReview(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
   const networks = (source.policy as { network_policies?: Record<string, { binaries?: unknown }> })
     .network_policies;
   const paths = new Set<string>();
   for (const [name, network] of Object.entries(networks ?? {})) {
-    if (isOpenShellProviderRule(name) || !Array.isArray(network.binaries)) continue;
+    if (isLeftOutPolicy(name, channelPolicies) || !Array.isArray(network.binaries)) continue;
     for (const binary of network.binaries) {
       const path = (binary as { path?: unknown }).path;
       if (typeof path === "string") paths.add(path);
@@ -206,8 +230,11 @@ function binaryReview(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
-function policyChanges(source: VerifiedExportSource): ExportOmission[] {
-  const tls = endpointTls(source);
+function policyChanges(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
+  const tls = endpointTls(source, channelPolicies);
   const field = "network_policies[].endpoints[].tls";
   return [
     ...(tls.has("passthrough")
@@ -245,14 +272,17 @@ export function exportOmissions(
   documentUid: NemoClawConfigDocumentUid,
   hasAgentImage = false,
 ): readonly ExportOmission[] {
+  const messaging = exportMessaging(source);
   return [
     ...harnessOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, hasAgentImage),
     ...openClawSearchReview(source, documentUid),
+    ...messaging.notes,
+    ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
-    ...binaryReview(source),
-    ...policyChanges(source),
+    ...binaryReview(source, messaging.droppedPolicies),
+    ...policyChanges(source, messaging.droppedPolicies),
   ];
 }

@@ -1,0 +1,459 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "vitest";
+import YAML from "yaml";
+import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
+import { exportSnapshots } from "../../actions/config/export-test-fixture";
+import { readMessagingPlan, verifiedMessagingChannels } from "./export-messaging";
+import { exportMessaging as exportChannels } from "./export-messaging-document";
+import type { ExportOmission } from "./export-omissions";
+import {
+  CHANNEL_INPUTS,
+  CREDENTIAL_HASH,
+  type MessagingAgent,
+  type MessagingChannelFixture,
+  type MessagingSnapshotOptions,
+  messagingSnapshot,
+} from "./export-messaging-test-fixture";
+import { sandboxId } from "./export-source-test-fixture";
+
+interface ExportedSandbox {
+  harness: { kind: string; settings?: Record<string, unknown> };
+  agent: { integrationRefs?: string[] };
+  driverConfig?: { docker: { mounts: { source: string; target: string }[] } };
+  serviceExposures?: unknown;
+  network: {
+    policy: {
+      explicit: { network_policies: Record<string, { endpoints: { host: string }[] }> };
+    };
+  };
+}
+
+/** Export one sandbox with these channels and return the YAML, its text, and the report. */
+async function exportMessaging(
+  agent: MessagingAgent,
+  channels: readonly MessagingChannelFixture[],
+  options: MessagingSnapshotOptions = {},
+) {
+  const { outcome, writeStdout } = await exportSnapshots([
+    messagingSnapshot(agent, channels, options),
+  ]);
+  expect(outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+  const text = writeStdout.mock.calls[0]![0];
+  const document = YAML.parse(text) as {
+    spec: {
+      gateway: { config?: unknown };
+      integrations?: Record<string, unknown>;
+      sandboxes: { alpha: ExportedSandbox };
+    };
+  };
+  const omissions = (outcome as { omissions: readonly ExportOmission[] }).omissions;
+  return { text, document, sandbox: document.spec.sandboxes.alpha, omissions };
+}
+
+const TELEGRAM_AND_DISCORD = [{ id: "telegram" }, { id: "discord" }] as const;
+const SLACK_API = {
+  kind: "api",
+  endpoints: ["https://slack.com", "https://api.slack.com", "https://hooks.slack.com"],
+  credential: { env: "SLACK_BOT_TOKEN" },
+  sandboxEnv: "SLACK_BOT_TOKEN",
+};
+const SLACK_APP_API = {
+  kind: "api",
+  endpoints: [
+    "https://slack.com/api/apps.connections.open",
+    "wss://wss-primary.slack.com",
+    "wss://wss-backup.slack.com",
+  ],
+  credential: { env: "SLACK_APP_TOKEN" },
+  sandboxEnv: "SLACK_APP_TOKEN",
+};
+const TELEGRAM_API = {
+  kind: "api",
+  endpoints: ["https://api.telegram.org"],
+  credential: { env: "TELEGRAM_BOT_TOKEN" },
+  sandboxEnv: "TELEGRAM_BOT_TOKEN",
+  authStyle: "pathSubtree",
+  pathTemplate: "/bot{credential}",
+  rules: [
+    { allow: { method: "GET", path: "/bot*/**" } },
+    { allow: { method: "POST", path: "/bot*/**" } },
+  ],
+};
+const DISCORD_API = {
+  kind: "api",
+  endpoints: ["https://discord.com/api", "wss://gateway.discord.gg"],
+  credential: { env: "DISCORD_BOT_TOKEN" },
+  sandboxEnv: "DISCORD_BOT_TOKEN",
+  authStyle: "header",
+  headerName: "Authorization",
+};
+const secretRef = (id: string) => ({ source: "env", provider: "default", id });
+const TEAMS = CHANNEL_INPUTS.teams;
+const GET_AND_POST = [
+  { allow: { method: "GET", path: "/**" } },
+  { allow: { method: "POST", path: "/**" } },
+];
+
+describe("messaging export (#15389)", () => {
+  it("writes Hermes platform settings and an API integration for each channel token", async () => {
+    const { text, document, sandbox, omissions } = await exportMessaging("hermes", [
+      ...TELEGRAM_AND_DISCORD,
+      { id: "slack" },
+    ]);
+    const networks = sandbox.network.policy.explicit.network_policies;
+
+    expect(sandbox.harness.settings).toEqual({
+      platforms: {
+        telegram: { enabled: true },
+        discord: { enabled: true },
+        slack: { enabled: true },
+      },
+      telegram: { require_mention: true, allow_from: ["123456789", "987654321"] },
+      discord: { require_mention: true, auto_thread: true, allow_from: ["1005536447329222676"] },
+      // Hermes applies Slack's `allow_from` to direct messages only, so channels get their own list.
+      slack: {
+        allow_from: ["U0123456789"],
+        group_allow_from: ["U0123456789"],
+        allowed_channels: ["C0123456789"],
+      },
+    });
+    expect(document.spec.integrations).toEqual({
+      telegram: TELEGRAM_API,
+      discord: DISCORD_API,
+      slack: SLACK_API,
+      "slack-app": SLACK_APP_API,
+    });
+    expect(sandbox.agent.integrationRefs).toEqual(["telegram", "discord", "slack", "slack-app"]);
+    expect(sandbox.driverConfig).toBeUndefined();
+    // Only the endpoints that bind no source provider stay: Discord's CDN.
+    expect(Object.keys(networks)).toEqual(["api", "discord"]);
+    expect(networks.discord!.endpoints.map(({ host }) => host)).toEqual(["cdn.discordapp.com"]);
+    expect(text).not.toMatch(new RegExp(`credential_binding|${CREDENTIAL_HASH}`));
+    // Slack's report names both tokens, the setting v1 does not take, and the entry it replaces.
+    expect(omissions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "messaging.channels.slack",
+          message: expect.stringContaining("SLACK_APP_TOKEN and SLACK_BOT_TOKEN"),
+        }),
+        expect.objectContaining({
+          field: "messaging.channels.slack.sourceSettings",
+          value: { "platforms.slack.extra.rich_blocks": true },
+        }),
+        expect.objectContaining({ field: "network_policies.slack", kind: "omitted" }),
+      ]),
+    );
+  });
+
+  it("writes OpenClaw channels bound to the default agent and loads plugins from prepared volumes", async () => {
+    const { text, document, sandbox, omissions } = await exportMessaging(
+      "openclaw",
+      [...TELEGRAM_AND_DISCORD, { id: "slack" }],
+      { tavily: true },
+    );
+
+    expect(sandbox.harness.settings).toEqual({
+      plugins: {
+        external: {
+          paths: [
+            "/sandbox/plugins/tavily",
+            "/sandbox/channel-plugins/discord",
+            "/sandbox/channel-plugins/slack",
+          ],
+          entries: {
+            tavily: { enabled: true },
+            discord: { enabled: true },
+            slack: { enabled: true },
+          },
+        },
+      },
+      channel_config: {
+        channels: {
+          telegram: {
+            enabled: true,
+            botToken: secretRef("TELEGRAM_BOT_TOKEN"),
+            dmPolicy: "allowlist",
+            allowFrom: ["123456789", "987654321"],
+            groupPolicy: "open",
+            groups: { "*": { requireMention: true } },
+          },
+          discord: {
+            enabled: true,
+            token: secretRef("DISCORD_BOT_TOKEN"),
+            dmPolicy: "allowlist",
+            allowFrom: ["1005536447329222676"],
+            groupPolicy: "allowlist",
+            guilds: {
+              "1491590992753590594": { requireMention: true, users: ["1005536447329222676"] },
+            },
+          },
+          slack: {
+            enabled: true,
+            botToken: secretRef("SLACK_BOT_TOKEN"),
+            appToken: secretRef("SLACK_APP_TOKEN"),
+            dmPolicy: "allowlist",
+            allowFrom: ["U0123456789"],
+            groupPolicy: "allowlist",
+            channels: {
+              C0123456789: { enabled: true, requireMention: true, users: ["U0123456789"] },
+            },
+          },
+        },
+        bindings: [
+          { agentId: "default", match: { channel: "telegram" } },
+          { agentId: "default", match: { channel: "discord" } },
+          { agentId: "default", match: { channel: "slack" } },
+        ],
+      },
+    });
+    // The Slack entry keeps its Socket Mode endpoints, which bind no provider. OpenClaw's Slack
+    // plugin sends the bot token in request bodies, so the entry also takes one endpoint that
+    // rewrites them, on a path below the integration's.
+    const slackEndpoints = sandbox.network.policy.explicit.network_policies.slack!.endpoints;
+    expect(slackEndpoints.map(({ host }) => host)).toEqual([
+      "wss-primary.slack.com",
+      "wss-backup.slack.com",
+      "slack.com",
+    ]);
+    expect(slackEndpoints.at(-1)).toEqual({
+      host: "slack.com",
+      port: 443,
+      path: "/api/**",
+      protocol: "rest",
+      enforcement: "enforce",
+      request_body_credential_rewrite: true,
+      rules: [
+        { allow: { method: "GET", path: "/**" } },
+        { allow: { method: "POST", path: "/**" } },
+      ],
+    });
+    expect(sandbox.driverConfig?.docker.mounts.map(({ source }) => source)).toEqual([
+      `openclaw-search-plugins-${sandboxId}`,
+      `openclaw-channel-plugins-${sandboxId}`,
+    ]);
+    expect(document.spec.gateway.config).toEqual({
+      "openshell.drivers.docker": { allow_driver_config: true },
+    });
+    expect(document.spec.integrations).toMatchObject({
+      telegram: TELEGRAM_API,
+      discord: DISCORD_API,
+      slack: SLACK_API,
+      "slack-app": SLACK_APP_API,
+    });
+    expect(sandbox.agent.integrationRefs).toEqual([
+      "tavily-search",
+      "telegram",
+      "discord",
+      "slack",
+      "slack-app",
+    ]);
+    expect(text).not.toMatch(new RegExp(`credential_binding|${CREDENTIAL_HASH}`));
+    // The report carries what the YAML cannot: operator steps and source-only settings.
+    expect(omissions.map(({ kind, field }) => `${kind} ${field}`)).toEqual(
+      expect.arrayContaining([
+        "review messaging.channels.telegram",
+        "omitted messaging.channels.telegram.sourceSettings",
+        "omitted network_policies.telegram_bot",
+        "review messaging.channels.discord",
+        "review messaging.channels.discord.plugin",
+        "review network_policies.discord",
+        "review messaging.channels.slack",
+        "review messaging.channels.slack.plugin",
+        "review network_policies.slack",
+      ]),
+    );
+  });
+
+  // Both harnesses send the client secret in the body of a token request and take messages at a
+  // webhook. Hermes reads the secret from another variable than the one the operator sets.
+  it.each([
+    {
+      agent: "hermes",
+      sandboxEnv: "TEAMS_CLIENT_SECRET",
+      reported: "URL that apply reports for the sandbox's teams service",
+      // The YAML's report header says what apply checks for a webhook channel.
+      written: "v1 waits for the channel's listener to start",
+      settings: {
+        platforms: {
+          teams: {
+            enabled: true,
+            extra: {
+              client_id: TEAMS.appId,
+              tenant_id: TEAMS.tenantId,
+              port: 3978,
+              allow_from: [TEAMS.allowedUsers],
+              group_allow_from: [TEAMS.allowedUsers],
+            },
+          },
+        },
+      },
+    },
+    {
+      agent: "openclaw",
+      sandboxEnv: "MSTEAMS_APP_PASSWORD",
+      reported: "install the packages that its package.json lists under dependencies",
+      // v1's parser reads a plain `off` as a boolean, so the export quotes it.
+      written: 'mode: "off"',
+      settings: {
+        // OpenClaw starts slowly with the Teams plugin, so the export raises the start deadline.
+        startup_timeout_seconds: 75,
+        plugins: {
+          external: {
+            paths: ["/sandbox/channel-plugins/msteams"],
+            entries: { msteams: { enabled: true } },
+          },
+        },
+        channel_config: {
+          channels: {
+            msteams: {
+              enabled: true,
+              appPassword: secretRef("MSTEAMS_APP_PASSWORD"),
+              appId: TEAMS.appId,
+              tenantId: TEAMS.tenantId,
+              webhook: { path: "/api/messages" },
+              legacyWebhook: { port: 3978 },
+              streaming: { mode: "off" },
+              dmPolicy: "allowlist",
+              allowFrom: [TEAMS.allowedUsers],
+              groupPolicy: "open",
+              requireMention: false,
+            },
+          },
+          bindings: [{ agentId: "default", match: { channel: "msteams" } }],
+        },
+      },
+    },
+  ] as const)(
+    "writes $agent Teams settings, a token endpoint that rewrites bodies, and a service for the webhook",
+    async ({ agent, sandboxEnv, reported, written, settings }) => {
+      const { text, document, sandbox, omissions } = await exportMessaging(agent, [
+        { id: "teams" },
+      ]);
+      const endpoints = sandbox.network.policy.explicit.network_policies.teams!.endpoints;
+
+      expect(sandbox.harness.settings).toEqual(settings);
+      expect(document.spec.integrations).toEqual({
+        teams: {
+          kind: "api",
+          endpoints: ["https://login.microsoftonline.com", "https://login.botframework.com"],
+          credential: { env: "MSTEAMS_APP_PASSWORD" },
+          sandboxEnv,
+        },
+      });
+      expect(sandbox.serviceExposures).toEqual({
+        teams: { targetPort: 3978, authorizationMode: "BEARER_PASSTHROUGH" },
+      });
+      // The entry loses the two endpoints that bind the source provider and takes one for the
+      // tenant's token requests.
+      expect(endpoints.map(({ host }) => host).filter((host) => host.startsWith("login."))).toEqual(
+        ["login.microsoftonline.com"],
+      );
+      expect(endpoints.at(-1)).toEqual({
+        host: "login.microsoftonline.com",
+        port: 443,
+        path: `/${TEAMS.tenantId}/**`,
+        protocol: "rest",
+        enforcement: "enforce",
+        request_body_credential_rewrite: true,
+        rules: GET_AND_POST,
+      });
+      expect(JSON.stringify(omissions)).toContain(reported);
+      expect(text).toContain(written);
+    },
+  );
+
+  it.each([
+    ["openclaw", { id: "whatsapp" }, "v1 does not support"],
+    [
+      "hermes",
+      { id: "teams", inputs: { ...CHANNEL_INPUTS.teams, tenantId: "contoso.onmicrosoft.com" } },
+      "not given as a tenant ID",
+    ],
+    ["hermes", { id: "telegram", stopped: true }, "not running in the source sandbox"],
+    [
+      "hermes",
+      { id: "discord", inputs: { botToken: true, serverId: "1491590992753590594" } },
+      "every Discord user",
+    ],
+  ] as const)("exports the %s sandbox without %j and reports why", async (agent, channel, why) => {
+    const { text, document, sandbox, omissions } = await exportMessaging(agent, [channel]);
+
+    expect(sandbox.harness.settings).toBeUndefined();
+    expect(document.spec.integrations).toBeUndefined();
+    expect(Object.keys(sandbox.network.policy.explicit.network_policies)).toEqual(["api"]);
+    expect(omissions).toContainEqual(
+      expect.objectContaining({
+        field: `messaging.channels.${channel.id}`,
+        kind: "omitted",
+        message: expect.stringContaining(why),
+      }),
+    );
+    // The report repeats non-secret settings and variable names, never credential material.
+    expect(text + JSON.stringify(omissions)).not.toContain(CREDENTIAL_HASH);
+  });
+
+  // No supported release ships the Fabric adapters that accept channel settings. A stopped
+  // channel is left out of the export, so nothing in it needs them.
+  it.each([
+    {
+      result: "refuses",
+      channels: "a running channel",
+      channel: { id: "discord" },
+      writes: 0,
+      outcome: {
+        ok: false,
+        failure: {
+          kind: "release-integration",
+          release: V1_RELEASE_PINS.release,
+          field: "source.messaging",
+        },
+      },
+    },
+    {
+      result: "still writes",
+      channels: "only a stopped channel",
+      channel: { id: "telegram", stopped: true },
+      writes: 1,
+      outcome: { ok: true },
+    },
+  ] as const)(
+    "$result the export for a release image when the sandbox has $channels",
+    async ({ channel, writes, outcome }) => {
+      const exported = await exportSnapshots(
+        [messagingSnapshot("hermes", [channel])],
+        undefined,
+        undefined,
+        {
+          lookupV1ImagePin: async () => ({
+            kind: "pinned",
+            reference: V1_RELEASE_PINS.agentImages[0]!.reference,
+          }),
+        },
+      );
+
+      expect(exported.outcome).toMatchObject(outcome);
+      expect(exported.writeStdout).toHaveBeenCalledTimes(writes);
+    },
+  );
+
+  it("leaves OpenClaw Slack out when the source policy has no entry for its body-rewrite endpoint", () => {
+    const { registry } = messagingSnapshot("openclaw", [{ id: "slack" }]);
+    const channels = verifiedMessagingChannels(readMessagingPlan(registry)!);
+    const exported = exportChannels({
+      agent: "openclaw",
+      messaging: { channels },
+      policy: { network_policies: {} },
+    });
+
+    expect(exported.integrations).toEqual({});
+    expect(exported.notes).toEqual([
+      expect.objectContaining({
+        field: "messaging.channels.slack",
+        kind: "omitted",
+        message: expect.stringContaining("has no entry for it"),
+      }),
+    ]);
+  });
+});

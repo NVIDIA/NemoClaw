@@ -123,10 +123,11 @@ describe("required OpenShell SDK installation", () => {
       NPM_CONFIG_AUDIT: "false",
       NPM_CONFIG_FUND: "false",
     };
+    // `--json` lists every packed file. Past the default 1 MiB buffer, spawnSync kills npm.
     const packed = spawnSync(
       "npm",
       ["pack", "--ignore-scripts", "--silent", "--json", "--pack-destination", root],
-      { cwd: repositoryRoot, env, encoding: "utf8", timeout: 30_000 },
+      { cwd: repositoryRoot, env, encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
     );
     expect(packed.status, packed.stderr).toBe(0);
     const archives = readdirSync(root).filter((entry) => entry.endsWith(".tgz"));
