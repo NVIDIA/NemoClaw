@@ -388,6 +388,9 @@ impl Fixture {
     fn type_in_terminal(&self, ready: &str, keys: &[u8], expected: &str) -> (bool, String) {
         let mut child = self
             .terminal(&[])
+            // command() calls env_clear(), stripping CI; settled frames keep
+            // labels contiguous in raw PTY output instead of animating glyph-by-glyph.
+            .env("REDUCED_MOTION", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
