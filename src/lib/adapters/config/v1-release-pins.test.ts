@@ -8,8 +8,10 @@ import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import type { V1Alpha1Export } from "../../config/v1alpha1-export";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../domain/config/export-document";
 import {
+  braveSnapshot,
   hermesSnapshot,
   snapshot as openclawSnapshot,
+  tavilySnapshot,
 } from "../../domain/config/export-source-test-fixture";
 import { lookupV1ImagePin } from "./v1-release-pins";
 
@@ -24,6 +26,33 @@ const exportCases = [
 ];
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("web search exports by release (#15388)", () => {
+  // No supported release parses the `kind: api` rules that #15365 added to v1.
+  it.each(
+    [
+      { search: "OpenClaw Brave", source: braveSnapshot },
+      { search: "Hermes Tavily", source: () => tavilySnapshot("hermes") },
+    ].flatMap((testCase) => [
+      { ...testCase, selection: "default", v1Release: undefined },
+      { ...testCase, selection: "explicit", v1Release: release },
+    ]),
+  )(
+    "refuses $search search for the $selection release before writing",
+    async ({ source, v1Release }) => {
+      const lookup = vi.fn(async () => ({ kind: "pinned", reference }) as const);
+      const exported = await exportSnapshots([source()], undefined, undefined, {
+        v1Release,
+        lookupV1ImagePin: lookup,
+      });
+      expect(exported.outcome).toEqual({
+        ok: false,
+        failure: { kind: "release-integration", release, field: "source.webSearch" },
+      });
+      expect(exported.writeStdout).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe("Classic export release image pins", () => {
   it.each(

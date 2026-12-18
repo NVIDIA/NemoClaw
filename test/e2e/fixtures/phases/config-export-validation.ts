@@ -105,29 +105,98 @@ const ExportAgentSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+// An OpenClaw search export loads exactly one search plugin from the mounted plugin volume.
+const OpenClawSearchSettingsSchema = Type.Union(
+  (["brave", "tavily"] as const).map((provider) =>
+    Type.Object(
+      {
+        plugins: Type.Object(
+          {
+            external: Type.Object(
+              {
+                paths: Type.Tuple([Type.Literal(`/sandbox/plugins/${provider}`)]),
+                entries: Type.Object(
+                  {
+                    [provider]: Type.Object(
+                      { enabled: Type.Literal(true) },
+                      { additionalProperties: false },
+                    ),
+                  },
+                  { additionalProperties: false },
+                ),
+              },
+              { additionalProperties: false },
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+  ),
+);
 const ExportHarnessFields = {
   runtime: Type.Optional(
     Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
   ),
+  settings: Type.Optional(OpenClawSearchSettingsSchema),
 };
 const ExportSandboxFields = {
   image: Type.Object(
     { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
     { additionalProperties: false },
   ),
+  driverConfig: Type.Optional(
+    Type.Object(
+      {
+        docker: Type.Object(
+          {
+            mounts: Type.Tuple([
+              Type.Object(
+                {
+                  type: Type.Literal("volume"),
+                  source: Type.String({
+                    pattern: `^openclaw-search-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
+                  }),
+                  target: Type.Literal("/sandbox/plugins"),
+                  read_only: Type.Literal(true),
+                },
+                { additionalProperties: false },
+              ),
+            ]),
+          },
+          { additionalProperties: false },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+  ),
   network: Type.Object(
     { policy: Type.Object({ explicit: UnknownRecordSchema }, { additionalProperties: false }) },
     { additionalProperties: false },
   ),
 };
+const ApiRuleSchema = Type.Object(
+  {
+    allow: Type.Object(
+      { method: NonEmptyStringSchema, path: NonEmptyStringSchema },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
 const ExportIntegrationsSchema = Type.Union([
   Type.Object(
     {
       "brave-search": Type.Object(
         {
-          kind: Type.Literal("webSearch"),
-          provider: Type.Literal("brave"),
+          kind: Type.Literal("api"),
+          endpoints: Type.Tuple([Type.Literal("https://api.search.brave.com")]),
           credential: CredentialSchema,
+          sandboxEnv: Type.Literal("BRAVE_API_KEY"),
+          authStyle: Type.Literal("header"),
+          headerName: Type.Literal("X-Subscription-Token"),
+          rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
         },
         { additionalProperties: false },
       ),
@@ -138,9 +207,11 @@ const ExportIntegrationsSchema = Type.Union([
     {
       "tavily-search": Type.Object(
         {
-          kind: Type.Literal("webSearch"),
-          provider: Type.Literal("tavily"),
+          kind: Type.Literal("api"),
+          endpoints: Type.Tuple([Type.Literal("https://api.tavily.com")]),
           credential: CredentialSchema,
+          sandboxEnv: Type.Literal("TAVILY_API_KEY"),
+          rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
         },
         { additionalProperties: false },
       ),
@@ -279,6 +350,17 @@ const ConfigExportDocumentSchema = Type.Object(
                 ),
               },
               { additionalProperties: false },
+            ),
+            config: Type.Optional(
+              Type.Object(
+                {
+                  "openshell.drivers.docker": Type.Object(
+                    { allow_driver_config: Type.Literal(true) },
+                    { additionalProperties: false },
+                  ),
+                },
+                { additionalProperties: false },
+              ),
             ),
           },
           { additionalProperties: false },
@@ -572,6 +654,8 @@ function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string
     throw new Error("the live web-search provider is missing or unsupported");
   }
   const integration = searchProvider ? `${searchProvider}-search` : null;
+  const searchEndpoint =
+    searchProvider === "brave" ? "https://api.search.brave.com" : "https://api.tavily.com";
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
     sandboxes: {
@@ -585,7 +669,7 @@ function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string
       searchProvider && integration
         ? {
             [integration]: {
-              provider: searchProvider,
+              endpoints: [searchEndpoint],
               credentialReference: searchProvider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY",
             },
           }
@@ -624,15 +708,21 @@ function enabledManifestFeatures(manifest: LoadedManifest): string[] {
     .sort();
 }
 
+/** Brave and Tavily search APIs, which the export writes as `kind: api` integrations. */
+function isSearchEndpoint(endpoint: string | undefined): boolean {
+  return endpoint === "https://api.search.brave.com" || endpoint === "https://api.tavily.com";
+}
+
 function observedFeatures(
   document: ConfigExportDocument,
   sandbox: V1Alpha1Export["spec"]["sandboxes"][string] | undefined,
 ): string[] {
   const features: string[] = [];
   if (
-    sandbox?.agent.integrationRefs?.some(
-      (name) => document.spec.integrations?.[name]?.kind === "webSearch",
-    )
+    sandbox?.agent.integrationRefs?.some((name) => {
+      const integration = document.spec.integrations?.[name];
+      return integration?.kind === "api" && isSearchEndpoint(integration.endpoints[0]);
+    })
   ) {
     features.push("webSearch");
   }

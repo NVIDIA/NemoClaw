@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # Install the protoc that the pinned v1 SDK build runs, verified against the SHA-256 that v1's
-# versions.json pins, and put it on PATH. The v1 parse consumer passes PATH to Cargo but not
-# PROTOC. Update these pins together with V1ALPHA1_CHECKED_REVISION.
+# versions.json pins, and put it on PATH. The v1 parse consumer sets PROTOC to the protoc it
+# finds on PATH. Update these pins together with V1ALPHA1_CHECKED_REVISION.
 # Usage: install.sh <runner.os>-<runner.arch>
 PLATFORM="${1:?usage: install.sh <runner.os>-<runner.arch>}"
 set -euo pipefail
