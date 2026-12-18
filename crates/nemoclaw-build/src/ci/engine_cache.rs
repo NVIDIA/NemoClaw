@@ -161,3 +161,18 @@ esac
         assert!(EngineCache::of(&other, "nc-3").is_none());
     }
 }
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+
+    #[test]
+    fn rtx_qwen_does_not_reuse_compiled_engine_files() {
+        let document = serde_json::json!({"spec":{
+            "gateway":{"management":"managed","target":{"docker":{"engine":"unix:///var/run/docker.sock"}}},
+            "services":{"qwen":{"kind":"vllm","image":"vllm@sha256:1",
+                "hardware":{"profile":"rtx-spark"},
+                "model":{"repository":"nvidia/Qwen3.6-35B-A3B-NVFP4","revision":"abc"}}}}});
+        assert!(EngineCache::of(&document, "nc-rtx").is_none());
+    }
+}

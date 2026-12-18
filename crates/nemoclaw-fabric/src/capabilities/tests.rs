@@ -483,6 +483,12 @@ fn the_bundled_adapters_accept_their_p0_interfaces_only() {
         ),
         ["harness.settings.interfaces.dashboard.public_origins"]
     );
+    // Pi's terminal interface runs only without its embedded SDK session, so
+    // the adapter refuses it until `sdk.enabled` is false.
+    assert_eq!(
+        rejected_interfaces(&catalog, "nvidia.fabric.pi", json!({"terminal": {}})),
+        ["harness.settings.sdk"]
+    );
     assert_eq!(
         rejected_interfaces(&catalog, "nvidia.fabric.pi", json!({"api": {}})),
         ["harness.settings.interfaces.api"]
