@@ -756,22 +756,28 @@ describe("live export snapshot reader", () => {
     });
   });
 
-  it("maps route and policy revision drift to controlled read failures", async () => {
+  it("maps a policy revision mismatch to a controlled read failure", async () => {
     mockSupportedLiveSource(4, 3);
     await expect(createLiveExportSnapshotReader().read("alpha")).resolves.toEqual({
       kind: "read-failed",
       stage: "effective-policy",
     });
+  });
 
+  it.each([
+    ["other-provider", "model-a"],
+    ["nvidia-prod", "model-b"],
+  ])("reports shared gateway drift for %s / %s", async (provider, model) => {
     mockSupportedLiveSource();
     vi.mocked(captureSanitizedResolvedOpenshell).mockReturnValue({
       status: 0,
-      output: "Gateway inference:\n  Provider: nvidia-prod\n  Model: model-b\n",
+      output: `Gateway inference:\n  Provider: ${provider}\n  Model: ${model}\n`,
     });
-    await expect(createLiveExportSnapshotReader().read("alpha")).resolves.toEqual({
-      kind: "read-failed",
-      stage: "inference-route",
+    expectExportRefusal(await exportLiveSource(), {
+      field: "spec.inferenceProviders",
+      category: "drifted",
     });
+    expect(raw.getProvider).not.toHaveBeenCalled();
   });
 
   it.each(["", "default"])(
