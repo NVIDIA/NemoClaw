@@ -13,6 +13,7 @@ import * as installerPins from "../../../scripts/checks/extract-installer-pins.m
 import { runCandidateOpenShellCli } from "../../support/candidate-openshell-version-cli";
 import evidence from "../fixtures/openshell-runtime-provenance-v0.1.7.json" with { type: "json" };
 import evidence0111 from "../fixtures/openshell-runtime-provenance-v0.1.11.json" with { type: "json" };
+import evidence0113 from "../fixtures/openshell-runtime-provenance-v0.1.13.json" with { type: "json" };
 import evidence0112 from "../fixtures/openshell-runtime-provenance-v0.1.12.json" with { type: "json" };
 import evidence0110 from "../fixtures/openshell-runtime-provenance-v0.1.10.json" with { type: "json" };
 import evidence019 from "../fixtures/openshell-runtime-provenance-v0.1.9.json" with { type: "json" };
@@ -37,7 +38,8 @@ function expectedRuntimeFromEvidence(
     | typeof evidence019
     | typeof evidence0110
     | typeof evidence0111
-    | typeof evidence0112,
+    | typeof evidence0112
+    | typeof evidence0113,
 ) {
   return {
     supervisorImage: release.supervisor.image,
@@ -87,6 +89,7 @@ describe("candidate OpenShell selection", () => {
     { scenario: "reviewed 0.1.7", upgradeVersion: "0.1.7", expectedVersion: "0.1.7" },
     { scenario: "reviewed 0.1.10", upgradeVersion: "0.1.10", expectedVersion: "0.1.10" },
     { scenario: "reviewed 0.1.11", upgradeVersion: "0.1.11", expectedVersion: "0.1.11" },
+    { scenario: "reviewed 0.1.13", upgradeVersion: "0.1.13", expectedVersion: "0.1.13" },
     {
       scenario: "reviewed 0.1.12 without reviews",
       upgradeVersion: "0.1.12",
@@ -104,13 +107,15 @@ describe("candidate OpenShell selection", () => {
       const expected =
         expectedVersion === "0.1.7"
           ? expected017Runtime
-          : expectedVersion === "0.1.10"
-            ? expectedRuntimeFromEvidence(evidence0110)
-            : expectedVersion === "0.1.12"
-              ? expectedRuntimeFromEvidence(evidence0112)
-              : expectedVersion === "0.1.11"
-                ? expectedRuntimeFromEvidence(evidence0111)
-                : reviewedOpenShellMcpRuntime(expectedVersion);
+          : expectedVersion === "0.1.13"
+            ? expectedRuntimeFromEvidence(evidence0113)
+            : expectedVersion === "0.1.10"
+              ? expectedRuntimeFromEvidence(evidence0110)
+              : expectedVersion === "0.1.12"
+                ? expectedRuntimeFromEvidence(evidence0112)
+                : expectedVersion === "0.1.11"
+                  ? expectedRuntimeFromEvidence(evidence0111)
+                  : reviewedOpenShellMcpRuntime(expectedVersion);
       expect(actual.selected).toBe(expectedVersion);
       expect(actual.status, actual.diagnostic).toBe(0);
       expect(actual.emitted.version).toBe(expectedVersion);
