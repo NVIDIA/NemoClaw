@@ -13,7 +13,7 @@ Use the YAML from NemoClaw v0's `nemoclaw config export` to prepare and review a
 ## Boundaries
 
 - **Leave the NemoClaw v0 deployment untouched.** Use its read-only commands, such as `nemoclaw <sandbox> status` and `nemoclaw config export`. Never stop, rebuild, reconfigure, or destroy it, and never edit its files.
-- **No native data moves.** Conversations, session databases, pairing state, and credentials stay in NemoClaw v0. Workspace files, memory files, scripts, and skills move only when the platform operator copies them (step 7). Never open, download, or copy them yourself; see [state and retention](../../../docs/build-deploy/state.md).
+- **No native data moves.** Conversations, session databases, pairing state, Hermes's persona and memory, and credentials stay in NemoClaw v0. OpenClaw workspace and memory files, scripts, and skills move only when the platform operator copies them (step 7). Never open, download, or copy them yourself; see [state and retention](../../../docs/build-deploy/state.md).
 - **No guessed settings.** Write a setting only after this checkout's docs and the selected image's Fabric adapter schema confirm what it means. Otherwise tell the user it is lost.
 - **Ask first** before sudo, before building images, and before `apply`, which pulls images, starts containers, and can incur inference charges.
 - This skill grants no permission to destroy anything, revoke credentials, or send agent requests.
@@ -199,12 +199,13 @@ Help the user choose the files to carry, and leave the copying to the platform o
 
 1. List the known locations for the harness from [Choosing the Files](../../../docs/get-started/migration.md#choosing-the-files), and each mount on the report's `omitted hostMounts` line.
    If the export refused host mounts, have the user run `nemoclaw <sandbox> status` on the NemoClaw v0 host and read its `Host mounts` section.
-2. Ask the user which workspace files, memory files, scripts, and skills to keep, and whether other paths hold files that the work needs.
-3. Write one handoff entry for each chosen location: the NemoClaw v0 path, the destination volume or PVC and its target, the access mode, and the checks from [Copying and Checking the Files](../../../docs/get-started/migration.md#copying-and-checking-the-files).
+2. Ask the user which OpenClaw workspace and memory files, scripts, and skills to keep, and whether other paths hold files that the work needs.
+3. Write one handoff entry for each chosen location: the NemoClaw v0 path, the destination volume or PVC and its target, whether the mount is read-only or writable, the owner, and the checks from [Copying and Checking the Files](../../../docs/get-started/migration.md#copying-and-checking-the-files).
    Replace a host mount with a read-only mount at the same target.
-4. When the operator names the volumes, add them to the sandbox's `driverConfig` and allow driver configuration on the gateway, as [Declaring the Destination Storage](../../../docs/get-started/migration.md#declaring-the-destination-storage) shows.
+   Give the operator the OpenShell workspace that `nemoclaw plan` prints for the volume labels.
+4. When the operator names the volumes, add them to the sandbox's `driverConfig`, after any mounts the export already wrote, and allow driver configuration on the gateway, as [Declaring the Destination Storage](../../../docs/get-started/migration.md#declaring-the-destination-storage) shows.
    Don't invent volume names.
-5. Tell the user what stays in NemoClaw v0: native conversations, session databases, pairing state, and credential stores.
+5. Tell the user what stays in NemoClaw v0: native conversations, session databases, pairing state, Hermes's persona and memory, and credential stores.
 
 ## 8. Plan
 
@@ -226,7 +227,7 @@ Use the revision-matched bundle to review the separate deployment. Finish the co
 
    - The prepared YAML and a diff from the export.
    - Each report line and whether you wrote, retained, or could not carry over its setting.
-   - The workspace handoff entries from step 7, and any volume that the operator hasn't created yet.
+   - The workspace handoff entries from step 7, the OpenShell workspace for their volume labels, and any volume that the operator hasn't created yet.
    - The state directory, gateway port, subnet, and image reference.
    - The plan's completeness and any apply-time checks still deferred.
 
