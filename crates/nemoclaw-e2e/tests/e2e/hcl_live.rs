@@ -392,7 +392,10 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
     let expected_runtime = expected_image("/spec/services/super/image");
     let short_digest = |reference: &str| -> Option<String> {
         let (_, hex) = reference.rsplit_once("@sha256:")?;
-        Some(format!("sha256:{}", hex.get(..12)?))
+        // Match the 12-char hex prefix without "sha256:" because Ratatui's
+        // incremental diff skips the unchanged "sha256:" prefix when moving
+        // between two images.
+        Some(hex.get(..12)?.to_owned())
     };
 
     let output_path = work.join("express.yaml");
