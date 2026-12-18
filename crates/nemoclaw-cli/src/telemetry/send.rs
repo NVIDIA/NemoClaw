@@ -4,7 +4,7 @@
 //! Sends one record: one HTTP POST with a 3-second limit. Every error is
 //! ignored, so sending never changes a command's output or exit code.
 
-use super::record::{Os, Record};
+use super::record::Record;
 use reqwest::Url;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -13,7 +13,7 @@ use std::time::Duration;
 pub const ENDPOINT: &str = "https://events.telemetry.data.nvidia.com/v1.1/events/json";
 const TIMEOUT: Duration = Duration::from_secs(3);
 const EVENT: &str = "nemoclaw_deployment_finished";
-const SCHEMA_VERSION: &str = "5.1";
+const SCHEMA_VERSION: &str = "6.0";
 /// The collector's value for an identity key the record does not fill.
 const PLACEHOLDER: &str = "undefined";
 
@@ -80,7 +80,7 @@ fn envelope(record: &Record, now: &str) -> Value {
         "clientType": "Native",
         "clientVariant": "Release",
         "clientVer": record.version,
-        "cpuArchitecture": word(record.arch),
+        "cpuArchitecture": record.arch,
         "deviceGdprBehOptIn": "None",
         "deviceGdprFuncOptIn": "Temp",
         "deviceGdprTechOptIn": "None",
@@ -88,7 +88,7 @@ fn envelope(record: &Record, now: &str) -> Value {
         "deviceId": PLACEHOLDER,
         "deviceMake": PLACEHOLDER,
         "deviceModel": PLACEHOLDER,
-        "deviceOS": device_os(record.os),
+        "deviceOS": device_os(&record.os),
         "deviceOSVersion": PLACEHOLDER,
         "deviceType": PLACEHOLDER,
         "eventProtocol": "1.6",
@@ -110,17 +110,13 @@ fn envelope(record: &Record, now: &str) -> Value {
 }
 
 /// The collector's own case-sensitive list; it refuses any other word.
-fn device_os(os: Os) -> &'static str {
+fn device_os(os: &str) -> &'static str {
     match os {
-        Os::Linux => "Linux",
-        Os::Macos => "MacOS",
-        Os::Windows => "Windows",
-        Os::Other => PLACEHOLDER,
+        "linux" => "Linux",
+        "macos" => "MacOS",
+        "windows" => "Windows",
+        _ => PLACEHOLDER,
     }
-}
-
-fn word(value: impl serde::Serialize) -> Value {
-    serde_json::to_value(value).unwrap_or(json!(PLACEHOLDER))
 }
 
 /// The current UTC time to the millisecond, for example `2026-11-20T09:30:00.123Z`.
@@ -170,8 +166,8 @@ mod tests {
         let record = sample();
         let envelope = envelope(&record, "2026-11-20T09:30:00.123Z");
         assert_eq!(envelope["clientId"], "2247027956751513");
-        assert_eq!(envelope["eventSchemaVer"], "5.1");
-        assert_eq!(envelope["eventSysVer"], "nemoclaw-telemetry/5.1");
+        assert_eq!(envelope["eventSchemaVer"], "6.0");
+        assert_eq!(envelope["eventSysVer"], "nemoclaw-telemetry/6.0");
         assert_eq!(envelope["clientVer"], "1.0.0-412");
         assert_eq!(envelope["deviceOS"], "Linux");
         assert_eq!(envelope["clientVariant"], "Release");
@@ -184,9 +180,9 @@ mod tests {
 
     #[test]
     fn device_os_uses_the_collector_words() {
-        assert_eq!(device_os(Os::Macos), "MacOS");
-        assert_eq!(device_os(Os::Windows), "Windows");
-        assert_eq!(device_os(Os::Other), PLACEHOLDER);
+        assert_eq!(device_os("macos"), "MacOS");
+        assert_eq!(device_os("windows"), "Windows");
+        assert_eq!(device_os("freebsd"), PLACEHOLDER);
     }
 
     #[test]
