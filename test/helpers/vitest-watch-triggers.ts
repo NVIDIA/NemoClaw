@@ -193,6 +193,14 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
+      /(?:^|\/)(?:agents\/langchain-deepagents-code\/dcode-session-supervisor\.py|test\/agents\/deepagents\/dcode-session-supervisor\.fixture\.py)$/,
+    testsToRun: runTests(
+      "test/agents/deepagents/dcode-session-supervisor.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
+    ),
+  },
+  {
+    pattern:
       /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-shell-cancellation\.py|Dockerfile)$/,
     testsToRun: runTests(
       "test/agents/deepagents/dcode-shell-cancellation.test.ts",
@@ -465,6 +473,15 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",
       "test/agents/hermes/hermes-restart-config-seal-write-lock.test.ts",
       "test/agents/hermes/hermes-nvidia-restore-validation.test.ts",
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)test\/agents\/hermes\/hermes-snapshot-integrity\.fixture\.py$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
     ),
   },
   {

@@ -1138,6 +1138,7 @@ describe("complete native home persistence", () => {
       fs.mkdirSync(path.dirname(saved), { recursive: true });
       fs.writeFileSync(config, source);
       fs.writeFileSync(saved, source);
+      fs.writeFileSync(path.join(nativeRoot, ".hermes/.env"), "SAFE_SETTING=archived\n");
       const trailing = Buffer.alloc(1024 * 1024 + 513, 0x61);
       fs.writeFileSync(path.join(nativeRoot, "original.txt"), trailing);
       fs.symlinkSync("../../outside", path.join(nativeRoot, "unsafe-link"));
@@ -1169,7 +1170,12 @@ process.stdout.write(String(fs.lstatSync(process.argv.at(-1)).uid) + "\\n");
           force: true,
         });
       }
-      const restore = await sandboxState.restoreSandboxState("alpha", backup.manifest!.backupPath);
+      const restore = await sandboxState.restoreSandboxState("alpha", backup.manifest!.backupPath, {
+        prepareHermesIntegrity: async () => ({
+          assertCurrent: async () => undefined,
+          publish: async () => undefined,
+        }),
+      });
       expect(restore.success, restore.error).toBe(true);
       expect(fs.readFileSync(path.join(nativeRoot, "original.txt"))).toEqual(trailing);
       const expected = { ...settings, api_key: "[STRIPPED_BY_MIGRATION]" };

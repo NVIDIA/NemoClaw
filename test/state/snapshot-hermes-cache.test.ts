@@ -20,6 +20,13 @@ import {
 } from "../support/native-snapshot.ts";
 
 const ORIGINAL_HOME = process.env.HOME;
+// This suite executes the real restore shell; provider trust publication is covered separately.
+const restoreOptions = {
+  prepareHermesIntegrity: async () => ({
+    assertCurrent: async () => undefined,
+    publish: async () => undefined,
+  }),
+};
 const TMP_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-cache-"));
 process.env.HOME = TMP_HOME;
 const sandboxState = await import("../../src/lib/state/sandbox");
@@ -207,6 +214,7 @@ describe("Hermes top-level .cache backup exclusion and restore preservation", ()
         writeFakeSsh(binDir);
         writePortableUidStat(binDir);
         writeNativeFile(sourceRoot, ".hermes/config.yaml", "model: archived-model\n");
+        writeNativeFile(sourceRoot, ".hermes/.env", "SAFE_SETTING=archived\n");
         writeNativeFile(sourceRoot, ".cache/uv/old.txt", "stale-uv-cache");
         writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
         writeNativeFile(sourceRoot, "workspace/.cache/user-cache.txt", "archived-workspace-cache");
@@ -235,7 +243,11 @@ describe("Hermes top-level .cache backup exclusion and restore preservation", ()
         process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE = targetRoot;
         process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT = "1";
 
-        const restored = await sandboxState.restoreSandboxState("alpha", backupPath);
+        const restored = await sandboxState.restoreSandboxState(
+          "alpha",
+          backupPath,
+          restoreOptions,
+        );
 
         expect(restored.success, restored.error).toBe(true);
         expect(fs.readFileSync(path.join(targetRoot, ".cache/uv/live.txt"), "utf8")).toBe(
@@ -285,6 +297,7 @@ describe("Hermes top-level .cache backup exclusion and restore preservation", ()
         content: "created-during-restore",
       });
       writeNativeFile(sourceRoot, ".hermes/config.yaml", "model: archived-model\n");
+      writeNativeFile(sourceRoot, ".hermes/.env", "SAFE_SETTING=archived\n");
       writeNativeFile(sourceRoot, ".cache/uv/old.txt", "stale-uv-cache");
       writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
 
@@ -309,7 +322,7 @@ describe("Hermes top-level .cache backup exclusion and restore preservation", ()
       process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE = targetRoot;
       process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT = "1";
 
-      const restored = await sandboxState.restoreSandboxState("alpha", backupPath);
+      const restored = await sandboxState.restoreSandboxState("alpha", backupPath, restoreOptions);
 
       expect(restored.success, restored.error).toBe(true);
       expect(fs.readFileSync(path.join(targetRoot, ".cache/uv/concurrent.txt"), "utf8")).toBe(

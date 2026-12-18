@@ -378,6 +378,17 @@ export interface SnapshotRestoreAuthority {
   readonly contentSha256: string;
 }
 
+export interface HermesSnapshotIntegrityInputs {
+  readonly config: Buffer;
+  readonly configSha256: string;
+  readonly envSha256: string;
+}
+
+export interface HermesSnapshotIntegrityAuthority {
+  assertCurrent(): Promise<void>;
+  publish(inputs: HermesSnapshotIntegrityInputs): Promise<void>;
+}
+
 export interface SnapshotRestoreOptions {
   /**
    * Content identity captured from the selected manifest and every backup
@@ -387,6 +398,8 @@ export interface SnapshotRestoreOptions {
   readonly authority?: SnapshotRestoreAuthority;
   /** Internal provider fence invoked at the same last-safe mutation edge. */
   readonly validateBeforeMutation?: () => void | Promise<void>;
+  /** Runtime authority supplied by the orchestration owner, including before registration. */
+  readonly prepareHermesIntegrity?: () => Promise<HermesSnapshotIntegrityAuthority>;
 }
 
 export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
@@ -398,7 +411,7 @@ export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
   keepReplacementDeepAgentsConfig?: true;
 }
 
-interface InternalRestoreOptions {
+interface InternalRestoreOptions extends SnapshotRestoreOptions {
   targetAgentType: string;
   runtimeSelection?: OpenShellRuntimeSelection;
   keepReplacementDeepAgentsConfig?: true;
@@ -3569,6 +3582,9 @@ export async function restoreSandboxState(
   }
   return restoreSandboxStateInternal(sandboxName, backupPath, {
     targetAgentType: String(target.agent || "openclaw"),
+    ...(options.prepareHermesIntegrity
+      ? { prepareHermesIntegrity: options.prepareHermesIntegrity }
+      : {}),
     ...(options.authority ? { authority: options.authority } : {}),
     ...(options.validateBeforeMutation
       ? { validateBeforeMutation: options.validateBeforeMutation }
@@ -3583,6 +3599,9 @@ export async function restoreRecreatedSandboxState(
 ): Promise<RestoreResult> {
   return restoreSandboxStateInternal(sandboxName, backupPath, {
     targetAgentType: options.targetAgentType,
+    ...(options.prepareHermesIntegrity
+      ? { prepareHermesIntegrity: options.prepareHermesIntegrity }
+      : {}),
     ...(options.runtimeSelection ? { runtimeSelection: options.runtimeSelection } : {}),
     ...(options.keepReplacementDeepAgentsConfig
       ? { keepReplacementDeepAgentsConfig: true as const }
@@ -3592,6 +3611,41 @@ export async function restoreRecreatedSandboxState(
       ? { validateBeforeMutation: options.validateBeforeMutation }
       : {}),
   });
+}
+
+/** Read trust inputs from the same private descriptor that is streamed to restore. */
+function readHermesSnapshotIntegrityInputs(descriptor: number): HermesSnapshotIntegrityInputs {
+  const inputs = new Map<string, Buffer>();
+  const limits = new Map([
+    [".hermes/config.yaml", 16 * 1024 * 1024],
+    [".hermes/.env", 4 * 1024 * 1024],
+  ]);
+  const violation = walkNativeTarMembers(
+    descriptor,
+    undefined,
+    (entry, type, offset, size) => {
+      const name = path.posix.normalize(entry).replace(/\/+$/u, "");
+      const limit = limits.get(name);
+      if (limit === undefined) return null;
+      if (inputs.has(name) || (type !== "0" && type !== "\0") || size > limit) {
+        return "Hermes snapshot integrity inputs must be unique bounded regular files";
+      }
+      const bytes = readArchiveRange(descriptor, offset, size);
+      if (!bytes) return "Hermes snapshot integrity input is unreadable";
+      inputs.set(name, bytes);
+      return null;
+    },
+    Date.now() + NATIVE_STATE_CAPTURE_TIMEOUT_MS,
+  );
+  if (violation) throw new Error("Hermes snapshot integrity inputs are unsafe or unreadable");
+  const config = inputs.get(".hermes/config.yaml");
+  const env = inputs.get(".hermes/.env");
+  if (!config || !env) throw new Error("Hermes snapshot is missing config.yaml or .env");
+  return {
+    config,
+    configSha256: createHash("sha256").update(config).digest("hex"),
+    envSha256: createHash("sha256").update(env).digest("hex"),
+  };
 }
 
 async function restoreNativeSandboxState(
@@ -3640,6 +3694,20 @@ async function restoreNativeSandboxState(
   const archiveFd = openedArchive.descriptor;
 
   try {
+    const hermesInputs =
+      options.targetAgentType === "hermes" ? readHermesSnapshotIntegrityInputs(archiveFd) : null;
+    if (hermesInputs && !options.prepareHermesIntegrity) {
+      return failure("Hermes snapshot restore requires prepared runtime integrity authority");
+    }
+    const hermesIntegrity = hermesInputs ? await options.prepareHermesIntegrity!() : null;
+    if (
+      hermesInputs &&
+      (!hermesIntegrity ||
+        typeof hermesIntegrity.assertCurrent !== "function" ||
+        typeof hermesIntegrity.publish !== "function")
+    ) {
+      return failure("Hermes snapshot preparation returned no valid runtime integrity authority");
+    }
     const selectedEnv = options.runtimeSelection
       ? buildSelectedOpenShellSubprocessEnv(options.runtimeSelection)
       : undefined;
@@ -3657,6 +3725,7 @@ async function restoreNativeSandboxState(
       }
       const mutationError = await validateSnapshotRestoreMutation(backupPath, options);
       if (mutationError) return failure(mutationError);
+      await hermesIntegrity?.assertCurrent();
 
       const restoreScript = [
         "root=$1",
@@ -3771,6 +3840,11 @@ async function restoreNativeSandboxState(
             : result.stderr?.toString().trim() || `exit ${String(result.status)}`);
         return failure(`Native home/workspace restore failed: ${detail.substring(0, 240)}`);
       }
+      if (hermesIntegrity && hermesInputs) {
+        const publicationError = await validateSnapshotRestoreMutation(backupPath, options);
+        if (publicationError) return failure(publicationError);
+        await hermesIntegrity.publish(hermesInputs);
+      }
       return {
         success: true,
         restoredDirs: ["."],
@@ -3780,6 +3854,10 @@ async function restoreNativeSandboxState(
       };
     };
     return withSshCleanupResult(await runWithTempSshConfigCleanupAsync(temporary, restore));
+  } catch (error) {
+    return failure(
+      error instanceof Error ? error.message : "Native restore integrity validation failed",
+    );
   } finally {
     closeSync(archiveFd);
   }
