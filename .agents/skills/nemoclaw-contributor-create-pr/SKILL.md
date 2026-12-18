@@ -126,8 +126,8 @@ printf '%s' "$SESSION_ID" | shasum -a 256 | cut -c1-12
 Use `printf`, not `echo`, which adds a newline and gives a different key. Every PR from one session then shows the same key.
 Find the session id in the authoring record (see the record locations under [Session window](#session-window)):
 
-- **Codex CLI/Desktop:** the `id` in the record's first `session_meta` line; the rollout file name ends with it.
-- **Claude Code:** the `sessionId` in the record; the file name is `<session-id>.jsonl`.
+- **Codex CLI/Desktop:** the `session_id` in the record's first `session_meta` line, or its `id` when `session_id` is absent. Subagent and other child threads write their own rollout with their own `id`; `session_id` names the root session they belong to.
+- **Claude Code:** the file name, `<session-id>.jsonl`. A forked record's first lines can carry the parent's `sessionId`.
 - **Pi:** the `id` in the record's first `session` line; the file name ends with `_<session-id>.jsonl`.
 
 The key is the only session identifier in the report. Never write the raw id, a longer piece of the hash, or a path or file name of a session record; the evidence names the harness only. The check rejects any UUID-shaped text in a v1.2 report.
