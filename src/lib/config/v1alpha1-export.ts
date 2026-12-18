@@ -95,7 +95,7 @@ export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.openclaw";
 
 /** A messaging channel whose key OpenShell holds, named after the channel. */
-export type V1Alpha1ExportMessagingChannel = "telegram" | "discord" | "slack";
+export type V1Alpha1ExportMessagingChannel = "telegram" | "discord" | "slack" | "teams";
 
 /** A channel's integrations: one named after the channel, and one for Slack's app-level token. */
 export type V1Alpha1ExportMessagingIntegration = V1Alpha1ExportMessagingChannel | "slack-app";
@@ -121,14 +121,19 @@ export type V1Alpha1ExportMessagingSettings = Readonly<{
     channels: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     bindings: readonly Readonly<{ agentId: string; match: Readonly<{ channel: string }> }>[];
   }>;
-  platforms?: Readonly<Record<string, Readonly<{ enabled: true }>>>;
+  /** Teams keeps its settings under `extra`; the other platforms have a block of their own. */
+  platforms?: Readonly<
+    Record<string, Readonly<{ enabled: true; extra?: Readonly<Record<string, unknown>> }>>
+  >;
   telegram?: Readonly<Record<string, unknown>>;
   discord?: Readonly<Record<string, unknown>>;
   slack?: Readonly<Record<string, unknown>>;
+  /** OpenClaw's start deadline in seconds, raised for a channel plugin that loads slowly. */
+  startup_timeout_seconds?: number;
 }>;
 
 /** An OpenClaw plugin the v1 image lacks, which the sandbox loads from a prepared volume. */
-export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord" | "slack";
+export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord" | "slack" | "msteams";
 
 /**
  * Native harness settings, which the Fabric adapter passes to the harness unchanged: OpenClaw's
@@ -160,11 +165,21 @@ export type V1Alpha1ExportVolumeMount = Readonly<{
   read_only: true;
 }>;
 
+/**
+ * A loopback port in the sandbox that the gateway serves at a URL it reports. A webhook's caller
+ * signs its requests with a bearer token, which the listener checks, so the gateway passes it on.
+ */
+export type V1Alpha1ExportServiceExposure = Readonly<{
+  targetPort: number;
+  authorizationMode: "BEARER_PASSTHROUGH";
+}>;
+
 export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
   Readonly<{
     harness: V1Alpha1ExportHarness;
     image: Readonly<{ ref: string }>;
     driverConfig?: Readonly<{ docker: Readonly<{ mounts: readonly V1Alpha1ExportVolumeMount[] }> }>;
+    serviceExposures?: Readonly<Record<string, V1Alpha1ExportServiceExposure>>;
     agent: Readonly<V1Alpha1ExportAgent>;
   }>;
 

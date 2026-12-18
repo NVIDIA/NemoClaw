@@ -9,6 +9,7 @@ import { readMessagingPlan, verifiedMessagingChannels } from "./export-messaging
 import { exportMessaging as exportChannels } from "./export-messaging-document";
 import type { ExportOmission } from "./export-omissions";
 import {
+  CHANNEL_INPUTS,
   CREDENTIAL_HASH,
   type MessagingAgent,
   type MessagingChannelFixture,
@@ -21,6 +22,7 @@ interface ExportedSandbox {
   harness: { kind: string; settings?: Record<string, unknown> };
   agent: { integrationRefs?: string[] };
   driverConfig?: { docker: { mounts: { source: string; target: string }[] } };
+  serviceExposures?: unknown;
   network: {
     policy: {
       explicit: { network_policies: Record<string, { endpoints: { host: string }[] }> };
@@ -88,6 +90,11 @@ const DISCORD_API = {
   headerName: "Authorization",
 };
 const secretRef = (id: string) => ({ source: "env", provider: "default", id });
+const TEAMS = CHANNEL_INPUTS.teams;
+const GET_AND_POST = [
+  { allow: { method: "GET", path: "/**" } },
+  { allow: { method: "POST", path: "/**" } },
+];
 
 describe("messaging export (#15389)", () => {
   it("writes Hermes platform settings and an API integration for each channel token", async () => {
@@ -259,9 +266,111 @@ describe("messaging export (#15389)", () => {
     );
   });
 
+  // Both harnesses send the client secret in the body of a token request and take messages at a
+  // webhook. Hermes reads the secret from another variable than the one the operator sets.
   it.each([
-    ["hermes", { id: "teams" }, "request bodies"],
+    {
+      agent: "hermes",
+      sandboxEnv: "TEAMS_CLIENT_SECRET",
+      reported: "URL that apply reports for the sandbox's teams service",
+      // The YAML's report header says what apply checks for a webhook channel.
+      written: "v1 waits for the channel's listener to start",
+      settings: {
+        platforms: {
+          teams: {
+            enabled: true,
+            extra: {
+              client_id: TEAMS.appId,
+              tenant_id: TEAMS.tenantId,
+              port: 3978,
+              allow_from: [TEAMS.allowedUsers],
+              group_allow_from: [TEAMS.allowedUsers],
+            },
+          },
+        },
+      },
+    },
+    {
+      agent: "openclaw",
+      sandboxEnv: "MSTEAMS_APP_PASSWORD",
+      reported: "install the packages that its package.json lists under dependencies",
+      // v1's parser reads a plain `off` as a boolean, so the export quotes it.
+      written: 'mode: "off"',
+      settings: {
+        // OpenClaw starts slowly with the Teams plugin, so the export raises the start deadline.
+        startup_timeout_seconds: 75,
+        plugins: {
+          external: {
+            paths: ["/sandbox/channel-plugins/msteams"],
+            entries: { msteams: { enabled: true } },
+          },
+        },
+        channel_config: {
+          channels: {
+            msteams: {
+              enabled: true,
+              appPassword: secretRef("MSTEAMS_APP_PASSWORD"),
+              appId: TEAMS.appId,
+              tenantId: TEAMS.tenantId,
+              webhook: { path: "/api/messages" },
+              legacyWebhook: { port: 3978 },
+              streaming: { mode: "off" },
+              dmPolicy: "allowlist",
+              allowFrom: [TEAMS.allowedUsers],
+              groupPolicy: "open",
+              requireMention: false,
+            },
+          },
+          bindings: [{ agentId: "default", match: { channel: "msteams" } }],
+        },
+      },
+    },
+  ] as const)(
+    "writes $agent Teams settings, a token endpoint that rewrites bodies, and a service for the webhook",
+    async ({ agent, sandboxEnv, reported, written, settings }) => {
+      const { text, document, sandbox, omissions } = await exportMessaging(agent, [
+        { id: "teams" },
+      ]);
+      const endpoints = sandbox.network.policy.explicit.network_policies.teams!.endpoints;
+
+      expect(sandbox.harness.settings).toEqual(settings);
+      expect(document.spec.integrations).toEqual({
+        teams: {
+          kind: "api",
+          endpoints: ["https://login.microsoftonline.com", "https://login.botframework.com"],
+          credential: { env: "MSTEAMS_APP_PASSWORD" },
+          sandboxEnv,
+        },
+      });
+      expect(sandbox.serviceExposures).toEqual({
+        teams: { targetPort: 3978, authorizationMode: "BEARER_PASSTHROUGH" },
+      });
+      // The entry loses the two endpoints that bind the source provider and takes one for the
+      // tenant's token requests.
+      expect(endpoints.map(({ host }) => host).filter((host) => host.startsWith("login."))).toEqual(
+        ["login.microsoftonline.com"],
+      );
+      expect(endpoints.at(-1)).toEqual({
+        host: "login.microsoftonline.com",
+        port: 443,
+        path: `/${TEAMS.tenantId}/**`,
+        protocol: "rest",
+        enforcement: "enforce",
+        request_body_credential_rewrite: true,
+        rules: GET_AND_POST,
+      });
+      expect(JSON.stringify(omissions)).toContain(reported);
+      expect(text).toContain(written);
+    },
+  );
+
+  it.each([
     ["openclaw", { id: "whatsapp" }, "v1 does not support"],
+    [
+      "hermes",
+      { id: "teams", inputs: { ...CHANNEL_INPUTS.teams, tenantId: "contoso.onmicrosoft.com" } },
+      "not given as a tenant ID",
+    ],
     ["hermes", { id: "telegram", stopped: true }, "not running in the source sandbox"],
     [
       "hermes",
@@ -285,11 +394,12 @@ describe("messaging export (#15389)", () => {
     expect(text + JSON.stringify(omissions)).not.toContain(CREDENTIAL_HASH);
   });
 
-  // No supported release ships the Fabric adapters that accept channel settings. Teams is left
-  // out of the export, so nothing in it needs them.
+  // No supported release ships the Fabric adapters that accept channel settings. A stopped
+  // channel is left out of the export, so nothing in it needs them.
   it.each([
     {
       result: "refuses",
+      channels: "a running channel",
       channel: { id: "discord" },
       writes: 0,
       outcome: {
@@ -301,9 +411,15 @@ describe("messaging export (#15389)", () => {
         },
       },
     },
-    { result: "still writes", channel: { id: "teams" }, writes: 1, outcome: { ok: true } },
+    {
+      result: "still writes",
+      channels: "only a stopped channel",
+      channel: { id: "telegram", stopped: true },
+      writes: 1,
+      outcome: { ok: true },
+    },
   ] as const)(
-    "$result the export for a release image when the sandbox has $channel.id",
+    "$result the export for a release image when the sandbox has $channels",
     async ({ channel, writes, outcome }) => {
       const exported = await exportSnapshots(
         [messagingSnapshot("hermes", [channel])],

@@ -6,6 +6,7 @@ import type {
   V1Alpha1ExportMessagingChannel,
   V1Alpha1ExportMessagingIntegration,
   V1Alpha1ExportMessagingSettings,
+  V1Alpha1ExportServiceExposure,
 } from "../../config/v1alpha1-export";
 import type { ObservedExportRegistry, VerifiedExportSource } from "./export-evidence";
 import { readMessagingPlan, verifiedMessagingChannels } from "./export-messaging";
@@ -19,6 +20,7 @@ import {
   type PolicyEndpoint,
 } from "./export-messaging-mapping";
 import { mapSlack } from "./export-messaging-slack";
+import { mapTeams } from "./export-messaging-teams";
 import { mapTelegram } from "./export-messaging-telegram";
 import type { ExportOmission, ExportOmissionValue } from "./export-omissions";
 
@@ -26,19 +28,18 @@ const NOT_RUNNING =
   "it is not running in the source sandbox. Start it there and export again, or configure it on v1.";
 const UNSUPPORTED = "v1 does not support this channel.";
 const NO_POLICY_ENTRY =
-  "the source sandbox's policy has no entry for it, and the export writes the endpoint that replaces its token in request bodies into that entry. Add the channel's policy preset to the source sandbox and export again.";
+  "the source sandbox's policy has no entry for it, and the export writes the endpoint that replaces its credential in request bodies into that entry. Add the channel's policy preset to the source sandbox and export again.";
 
 /** Why the export leaves out each channel that it does not write. */
 const OMITTED_CHANNELS: Readonly<Record<string, string>> = {
   wechat: "this export does not map WeChat yet.",
-  teams:
-    "Teams sends its client secret in request bodies. A v1 kind: api integration does not replace a credential there. v1 does so through a policy endpoint beside the integration that sets request_body_credential_rewrite, which this export does not write for Teams yet.",
 };
 
 const CHANNEL_MAPPERS: Readonly<Record<V1Alpha1ExportMessagingChannel, ChannelMapper>> = {
   telegram: mapTelegram,
   discord: mapDiscord,
   slack: mapSlack,
+  teams: mapTeams,
 };
 
 function isMappedChannel(id: string): id is V1Alpha1ExportMessagingChannel {
@@ -83,6 +84,13 @@ interface ChannelPolicies {
   readonly rewritten?: string;
 }
 
+/** What apply checks for the channel. A webhook's listener starts without using the credential. */
+function applyCheck(exported: ChannelExport): string {
+  return exported.serviceExposure
+    ? "v1 waits for the channel's listener to start, which does not use the credential, so apply succeeds with a rejected credential."
+    : "v1 waits for the channel to connect, so apply fails when a credential is rejected or the service is unreachable.";
+}
+
 function exportedChannelNotes(
   channel: Channel,
   exported: ChannelExport,
@@ -96,7 +104,7 @@ function exportedChannelNotes(
     {
       field,
       kind: "review",
-      message: `${field}: set ${names.join(" and ")} on the host that runs apply; the YAML holds only ${held}. ${exported.operatorNote} v1 waits for the channel to connect, so apply fails when a credential is rejected or the service is unreachable. Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies.`,
+      message: `${field}: set ${names.join(" and ")} on the host that runs apply; the YAML holds only ${held}. ${exported.operatorNote} ${applyCheck(exported)} Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies.`,
     },
     ...(Object.keys(sourceOnly).length > 0
       ? [
@@ -139,8 +147,15 @@ export interface MessagingExport {
   readonly integrations: Readonly<
     Partial<Record<V1Alpha1ExportMessagingIntegration, V1Alpha1ExportIntegration>>
   >;
-  /** OpenClaw channel plugins that v1's image lacks. The operator prepares them in a volume. */
-  readonly plugins: readonly NonNullable<ChannelExport["plugin"]>[];
+  /**
+   * OpenClaw channel plugins that v1's image lacks, each with the source channel it serves. The
+   * operator prepares them in a volume.
+   */
+  readonly plugins: readonly (NonNullable<ChannelExport["plugin"]> & {
+    readonly channel: string;
+  })[];
+  /** Sandbox ports that the gateway serves for the channels' webhooks, by service name. */
+  readonly serviceExposures: Readonly<Record<string, V1Alpha1ExportServiceExposure>>;
   readonly notes: readonly ExportOmission[];
   /** Channel policy entries the exported policy leaves out whole. */
   readonly droppedPolicies: ReadonlySet<string>;
@@ -201,9 +216,24 @@ function mergeSettings(
   };
 }
 
-/** The operator sets the key in the variable that the harness reads its placeholder from. */
-function withCredential(integration: ChannelExport["integration"]): V1Alpha1ExportIntegration {
-  return { ...integration, credential: { env: integration.sandboxEnv } };
+/**
+ * The operator sets the key in the variable that the harness reads its placeholder from, unless
+ * the channel names another host variable.
+ */
+function withCredential(
+  integration: ChannelExport["integration"],
+  env = integration.sandboxEnv,
+): V1Alpha1ExportIntegration {
+  return { ...integration, credential: { env } };
+}
+
+/** A webhook's caller signs each request, so the gateway passes the bearer token to the listener. */
+function exposures(exported: ChannelExport): MessagingExport["serviceExposures"] {
+  const exposure = exported.serviceExposure;
+  if (!exposure) return {};
+  return {
+    [exposure.name]: { targetPort: exposure.targetPort, authorizationMode: "BEARER_PASSTHROUGH" },
+  };
 }
 
 function withChannel(
@@ -219,10 +249,13 @@ function withChannel(
       : exported.settings,
     integrations: {
       ...result.integrations,
-      [channel.id]: withCredential(exported.integration),
+      [channel.id]: withCredential(exported.integration, exported.credentialEnv),
       ...(exported.appIntegration ? { "slack-app": withCredential(exported.appIntegration) } : {}),
     },
-    plugins: exported.plugin ? [...result.plugins, exported.plugin] : result.plugins,
+    plugins: exported.plugin
+      ? [...result.plugins, { ...exported.plugin, channel: channel.id }]
+      : result.plugins,
+    serviceExposures: { ...result.serviceExposures, ...exposures(exported) },
     notes: [...result.notes, ...exportedChannelNotes(channel, exported, policies)],
     droppedPolicies: new Set([...result.droppedPolicies, ...policies.dropped]),
     unboundPolicies: new Map([
@@ -253,6 +286,7 @@ export function exportMessaging(source: MessagingSource): MessagingExport {
   const none: MessagingExport = {
     integrations: {},
     plugins: [],
+    serviceExposures: {},
     notes: [],
     droppedPolicies: new Set(),
     unboundPolicies: new Map(),

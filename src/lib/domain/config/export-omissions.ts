@@ -153,11 +153,11 @@ function channelPluginReview(
   plugin: MessagingExport["plugins"][number],
   documentUid: NemoClawConfigDocumentUid,
 ): ExportOmission {
-  const field = `messaging.channels.${plugin.id}.plugin`;
+  const field = `messaging.channels.${plugin.channel}.plugin`;
   return {
     field,
     kind: "review",
-    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawChannelPluginVolume(documentUid)} volume at ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with ${plugin.package} at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}.`,
+    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawChannelPluginVolume(documentUid)} volume at ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with ${plugin.package} at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}.${plugin.preparation ? ` ${plugin.preparation}` : ""}`,
   };
 }
 

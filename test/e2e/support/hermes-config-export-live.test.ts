@@ -228,9 +228,14 @@ describe("Hermes config export live evidence", () => {
   });
 
   it.each(["openclaw", "hermes"] as const)(
-    "reads the document the exporter writes for %s with Telegram, Discord, Slack, and search (#15389)",
+    "reads the document the exporter writes for %s with every mapped channel and search (#15389)",
     async (agent) => {
-      const channels = [{ id: "telegram" }, { id: "discord" }, { id: "slack" }] as const;
+      const channels = [
+        { id: "telegram" },
+        { id: "discord" },
+        { id: "slack" },
+        { id: "teams" },
+      ] as const;
       const source = messagingSnapshot(agent, channels, { tavily: true });
       const { writeStdout } = await exportSnapshots([source]);
       const document = parseConfigExport(writeStdout.mock.calls[0]![0]);
@@ -241,6 +246,7 @@ describe("Hermes config export live evidence", () => {
         "slack",
         "slack-app",
         "tavily-search",
+        "teams",
         "telegram",
       ]);
     },

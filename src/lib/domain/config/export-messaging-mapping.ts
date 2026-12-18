@@ -21,16 +21,25 @@ export interface ChannelExport {
   readonly integration: Omit<V1Alpha1ExportIntegration, "credential">;
   /** Slack's app-level token, which v1 holds as an integration of its own. */
   readonly appIntegration?: Omit<V1Alpha1ExportIntegration, "credential">;
+  /** The host variable that holds the key, when the harness reads it from another variable. */
+  readonly credentialEnv?: string;
+  /** The sandbox port of the channel's webhook, which the gateway serves under this name. */
+  readonly serviceExposure?: { readonly name: string; readonly targetPort: number };
   /** Endpoints the export writes in the channel's policy entry, beside the integration. */
   readonly policyEndpoints?: readonly PolicyEndpoint[];
   /** What the integration grants in place of the channel's provider-bound policy endpoints. */
   readonly policyNote: string;
-  /** A step the operator takes before apply that the YAML cannot carry. */
+  /** A step the operator takes that the YAML cannot carry. */
   readonly operatorNote: string;
   /** Source settings by path that the export does not carry, when the channel has any. */
   readonly sourceOnly?: Readonly<Record<string, unknown>>;
   /** An OpenClaw plugin that v1's image lacks, which the operator prepares in a volume. */
-  readonly plugin?: { readonly id: V1Alpha1ExportExternalPlugin; readonly package: string };
+  readonly plugin?: {
+    readonly id: V1Alpha1ExportExternalPlugin;
+    readonly package: string;
+    /** What the plugin's folder needs beyond the package itself. */
+    readonly preparation?: string;
+  };
 }
 
 /** A mapper returns the channel's export, or the reason the target cannot express it. */

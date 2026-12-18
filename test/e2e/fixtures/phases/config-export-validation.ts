@@ -100,10 +100,18 @@ const ExportAgentSchema = Type.Object(
       Type.Array(
         Type.Union(
           (
-            ["brave-search", "tavily-search", "telegram", "discord", "slack", "slack-app"] as const
+            [
+              "brave-search",
+              "tavily-search",
+              "telegram",
+              "discord",
+              "slack",
+              "slack-app",
+              "teams",
+            ] as const
           ).map((name) => Type.Literal(name)),
         ),
-        { minItems: 1, maxItems: 5, uniqueItems: true },
+        { minItems: 1, maxItems: 6, uniqueItems: true },
       ),
     ),
   },
@@ -143,7 +151,12 @@ const OpenClawSearchSettingsSchema = Type.Union(
 // OpenClaw's under `channel_config` beside the plugins it loads, Hermes's for each platform.
 const MessagingSettingsSchema = Type.Union([
   Type.Object(
-    { channel_config: UnknownRecordSchema, plugins: Type.Optional(UnknownRecordSchema) },
+    {
+      channel_config: UnknownRecordSchema,
+      plugins: Type.Optional(UnknownRecordSchema),
+      // Set with the Teams plugin, which makes OpenClaw slow to start.
+      startup_timeout_seconds: Type.Optional(Type.Literal(75)),
+    },
     { additionalProperties: false },
   ),
   Type.Object(
@@ -203,6 +216,21 @@ const ExportSandboxFields = {
       { additionalProperties: false },
     ),
   ),
+  // The Teams webhook: the sandbox port that the gateway serves, with the caller's bearer token.
+  serviceExposures: Type.Optional(
+    Type.Object(
+      {
+        teams: Type.Object(
+          {
+            targetPort: Type.Integer({ minimum: 1, maximum: 65535 }),
+            authorizationMode: Type.Literal("BEARER_PASSTHROUGH"),
+          },
+          { additionalProperties: false },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+  ),
   network: Type.Object(
     { policy: Type.Object({ explicit: UnknownRecordSchema }, { additionalProperties: false }) },
     { additionalProperties: false },
@@ -232,8 +260,9 @@ const MessagingApiSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-// Slack's bot token and app-level token are bearer tokens, v1's default style, so they name none.
-const SlackApiSchema = Type.Object(
+// Slack's two tokens and Teams's client secret take v1's default style, so they name none. v1
+// takes request rules only for one endpoint, and each of these integrations can name more.
+const DefaultStyleApiSchema = Type.Object(
   {
     kind: Type.Literal("api"),
     endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 3 }),
@@ -245,8 +274,9 @@ const SlackApiSchema = Type.Object(
 const MessagingIntegrationFields = {
   telegram: Type.Optional(MessagingApiSchema),
   discord: Type.Optional(MessagingApiSchema),
-  slack: Type.Optional(SlackApiSchema),
-  "slack-app": Type.Optional(SlackApiSchema),
+  slack: Type.Optional(DefaultStyleApiSchema),
+  "slack-app": Type.Optional(DefaultStyleApiSchema),
+  teams: Type.Optional(DefaultStyleApiSchema),
 };
 const ExportIntegrationsSchema = Type.Union([
   Type.Object(MessagingIntegrationFields, { additionalProperties: false, minProperties: 1 }),

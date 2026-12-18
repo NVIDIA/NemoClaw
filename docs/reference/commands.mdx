@@ -423,12 +423,24 @@ OpenClaw's Slack plugin sends the bot token in request bodies, where a v1 `kind:
 An OpenClaw export therefore adds one policy endpoint for `slack.com` under `/api`, which sets `request_body_credential_rewrite` and keeps the source's `GET` and `POST` limit on those paths.
 The export needs the source policy's Slack entry to hold that endpoint, and leaves Slack on OpenClaw out when the entry is missing.
 v1's OpenClaw image has no Slack plugin, so an OpenClaw export loads it from the `openclaw-channel-plugins-` volume, as it does for Discord.
-Microsoft Teams is left out: it sends its client secret in request bodies, and this export does not write such an endpoint for Teams yet.
-For OpenClaw, the report lists the account's proxy and health-monitor settings and the Telegram plugin entry, which serve the source sandbox and are not carried over.
+A sandbox with Microsoft Teams exports the channel's native settings and a `teams` integration for `https://login.microsoftonline.com` and `https://login.botframework.com` with the `MSTEAMS_APP_PASSWORD` reference.
+The integration allows every method on those hosts, where the source's Teams policy allowed `GET` and `POST`, because v1 takes request rules only for an integration with one endpoint.
+Hermes reads the secret from `TEAMS_CLIENT_SECRET`, so its integration names that variable as `sandboxEnv`.
+For Hermes, the source's Teams allowlist admits a sender in direct messages and in channels, so the export writes it as both `allow_from` and `group_allow_from` under `platforms.teams.extra`.
+Teams sends the client secret in the body of a token request, so the export adds one policy endpoint for the tenant's paths of `login.microsoftonline.com`, which sets `request_body_credential_rewrite` and keeps the source's `GET` and `POST` limit there.
+The export needs the source policy's Teams entry to hold that endpoint, and leaves Teams out when the entry is missing.
+It also leaves Teams out when the source names the tenant by domain, because Microsoft's token endpoint names it by ID.
+Teams delivers messages to a webhook, which the source forwards from a host port.
+The export writes that sandbox port as a `teams` entry under `serviceExposures` with `BEARER_PASSTHROUGH`, and the report asks you to route the bot's public messaging endpoint to the URL that apply reports for it.
+v1's OpenClaw image has no Teams plugin, so an OpenClaw export loads it from the `openclaw-channel-plugins-` volume too.
+The Teams package does not hold its dependencies, and the report describes how to install them and which files to delete so that OpenClaw starts in the time NeMo Fabric allows.
+That export also sets `startup_timeout_seconds` to 75, the setting's maximum, because OpenClaw with the Teams plugin can take longer than the default 60 seconds.
+The export quotes a string such as OpenClaw's `off`, which v1's parser would otherwise read as a boolean.
+For OpenClaw, the report lists the account's proxy and health-monitor settings, the Teams channel's health-monitor setting, and the Telegram plugin entry, which serve the source sandbox and are not carried over.
 For Hermes with Discord, the report lists the reactions setting and the recorded server ID, which are not carried over.
 For Hermes with Slack, the report lists the `rich_blocks` setting, which is not carried over.
 Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again on v1.
-The export leaves out Microsoft Teams, WhatsApp, WeChat, Google Chat, and any channel that is not running.
+The export leaves out WhatsApp, WeChat, Google Chat, and any channel that is not running.
 For each one, the report gives the reason, the channel's non-secret settings, and the names of its credential variables.
 The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
 An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.

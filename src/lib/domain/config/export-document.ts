@@ -393,6 +393,9 @@ function exportSandbox(
     },
     image: { ref: agentImageRef },
     ...(mounts.length > 0 ? { driverConfig: { docker: { mounts } } } : {}),
+    ...(Object.keys(messaging.serviceExposures).length > 0
+      ? { serviceExposures: messaging.serviceExposures }
+      : {}),
     harness: exportHarness(source, messaging),
     agent: exportAgent(source, providerName, integrations),
   };

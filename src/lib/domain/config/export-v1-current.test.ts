@@ -44,10 +44,16 @@ const cases = [
   { name: "openclaw proxy", source: proxySnapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
   ...(["openclaw", "hermes"] as const).map((agent) => ({
-    name: `${agent} Telegram, Discord, and Slack`,
+    name: `${agent} Telegram, Discord, Slack, and Teams`,
     // Slack adds two integrations on one host, and on OpenClaw a body-rewrite policy endpoint.
+    // Teams adds such an endpoint for both harnesses, and a service exposure for its webhook.
     source: () =>
-      messagingSnapshot(agent, [{ id: "telegram" }, { id: "discord" }, { id: "slack" }]),
+      messagingSnapshot(agent, [
+        { id: "telegram" },
+        { id: "discord" },
+        { id: "slack" },
+        { id: "teams" },
+      ]),
     example: V1_EXAMPLE[agent],
   })),
 ];
