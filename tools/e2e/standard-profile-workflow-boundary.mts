@@ -38,14 +38,10 @@ const HOSTED_WORKFLOW_SOURCE_GUARD =
   "((github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main') || (github.ref == 'refs/heads/v0' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0')) && ";
 const guardedCallerSecret = (name: string, hosted = false): string => {
   if (name === "HOSTED_INFERENCE_API_KEY") {
-    return `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (matrix.id == 'hosted-inference-openrouter' || matrix.id == 'config-export-inference-hosted-openrouter') && secrets.OPENROUTER_API_KEY || '' }}`;
+    return `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`;
   }
-  const nvidiaExportWorkflowGuard =
-    name === "NVIDIA_API_KEY"
-      ? " && (matrix.id != 'config-export-inference-hosted-nvidia' || (github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main') || (github.ref == 'refs/heads/v0' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0'))"
-      : "";
   const repoSecret = name === "NVIDIA_INFERENCE_API_KEY" ? "OPENROUTER_API_KEY" : name;
-  return `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE}${nvidiaExportWorkflowGuard} && secrets.${repoSecret} || '' }}`;
+  return `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${repoSecret} || '' }}`;
 };
 const SKILL_AGENT_UPLOAD_PATH = `${[
   "e2e-artifacts/live/skill-agent/evidence-manifest.json",
@@ -486,7 +482,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     '[[ "$SHARD" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]',
     '[[ "$CANDIDATE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]',
     '[[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]',
-    '[[ "$TEST_FILE" =~ ^test/e2e/live/(config-export/)?[A-Za-z0-9._-]+\\.test\\.ts$ ]]',
+    '[[ "$TEST_FILE" =~ ^test/e2e/live/[A-Za-z0-9._-]+\\.test\\.ts$ ]]',
     '[[ "$ARTIFACT_LAYOUT" == "target-shard" || "$ARTIFACT_LAYOUT" == "flat-shard" ]]',
     'artifact_directory="e2e-artifacts/live/${TARGET_ID}"',
     'artifact_directory="${artifact_directory}-${SHARD}"',

@@ -38,7 +38,7 @@ import {
 import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
-} from "./config-export-v1-evidence.ts";
+} from "../../fixtures/phases/config-export-validation.ts";
 
 interface HermesConfigExportLiveInput {
   readonly artifacts: ArtifactSink;

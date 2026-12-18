@@ -3072,16 +3072,13 @@ substitution, and sandbox isolation.
 
 ## Config export E2E
 
-Use `config-export-<area>[-<variant>]` for a config export target and its test filename.
-For example, use `config-export-inference-local` for local inference or
-`config-export-messaging` for messaging.
-
+Use `config-export-<area>[-<variant>]` for export selectors and dedicated test filenames.
 The export checks live under [`live/config-export/`](live/config-export/).
-The workflow reuses the existing sandbox setup for the checks that run inside another target.
+A selector can reuse an existing job and its sandbox setup.
 
 | Migration feature | Selector or job | Export evidence |
 | --- | --- | --- |
-| Hosted inference | `config-export-inference-hosted`, `config-export-inference-hosted-hermes` | Hosted route YAML and Hermes launcher parity |
+| Hosted inference | `config-export-inference-hosted-hermes` and the typed E2E targets | OpenAI-compatible hosted route YAML and Hermes launcher parity |
 | Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
 | Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
 | Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | Base policy in the exported YAML, plus refusal for secondary agents or identity drift |
@@ -3090,17 +3087,6 @@ The workflow reuses the existing sandbox setup for the checks that run inside an
 The local inference, Hermes, messaging, and policy selectors reuse the `gpu-e2e`,
 `security-posture-hermes`, `hermes-discord`, and `network-policy` jobs.
 The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on success.
-
-### Hosted inference
-
-Select `targets=config-export-inference-hosted` in the trusted E2E workflow. The Docker cases cover
-NVIDIA Endpoints on OpenClaw, OpenRouter on OpenClaw, Hermes, and Deep Agents Code,
-and a test-owned HTTPS endpoint. Run them in a disposable environment. Cleanup removes
-the gateway and its provider registrations.
-
-Each case checks the exported inference endpoint, API, model, and credential reference.
-Hosted inference must have no managed service. Find each `config-export.yaml` in the
-three hosted export job artifacts.
 
 ## Fixed hosted provider qualification
 

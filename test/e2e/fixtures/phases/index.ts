@@ -6,7 +6,7 @@ export {
   type ConfigExportEvidenceEnvelope,
   ConfigExportValidationPhaseFixture,
   type ConfigExportVerification,
-} from "../../live/config-export/config-export-v1-evidence.ts";
+} from "./config-export-validation.ts";
 export {
   EnvironmentPhaseFixture,
   type EnvironmentReady,

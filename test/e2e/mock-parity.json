@@ -1287,16 +1287,8 @@
       ]
     },
     {
-      "live": "test/e2e/live/config-export/config-export-inference-hosted.test.ts",
-      "fast": [
-        "test/e2e/support/workflow-plan.test.ts",
-        "test/e2e/support/e2e-phase-config-export-validation.test.ts"
-      ]
-    },
-    {
       "live": "test/e2e/live/config-export/config-export-v1-validation.test.ts",
       "liveSources": [
-        "test/e2e/live/config-export/config-export-v1-evidence.ts",
         "test/e2e/live/cloud-experimental-check-list.ts",
         "test/e2e/live/cloud-experimental-checks.ts",
         "test/e2e/live/deepagents-observability-contract.ts",

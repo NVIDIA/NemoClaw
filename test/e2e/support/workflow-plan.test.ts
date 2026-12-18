@@ -79,7 +79,7 @@ describe("E2E workflow plan", () => {
       credentialFreeTestMatrix(discoverCredentialFreeTests(), ["docker"]),
     );
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.releaseRequired).length,
+      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
     );
     expect(
       plan.coverageMatrix.reduce<Record<string, number>>((counts, row) => {
@@ -87,7 +87,8 @@ describe("E2E workflow plan", () => {
         return counts;
       }, {}),
     ).toEqual({
-      catalogue: E2E_TARGET_CATALOGUE.filter((target) => target.releaseRequired).length,
+      catalogue: E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference")
+        .length,
       "typed-registry": 3,
       "shared-e2e": 1,
       "retained-workflow": 14,
@@ -331,7 +332,7 @@ describe("E2E workflow plan", () => {
   });
   it("emits required fields and catalogue workflow jobs for migrated targets", () => {
     const plan = buildE2eWorkflowPlan({
-      jobs: "hermes-slack,network-policy,openclaw-inference-switch,sandbox-operations",
+      jobs: "hermes-slack,config-export-sandbox-policy,openclaw-inference-switch,sandbox-operations",
     });
     expect(plan.catalogueMatrices["nvidia-inference"]).toEqual(
       expect.arrayContaining([
@@ -553,18 +554,6 @@ describe("E2E workflow plan", () => {
     ],
     ["channels-stop-start", ["channels-stop-start-openclaw", "channels-stop-start-hermes"]],
     ["security-posture", ["security-posture-openclaw", "security-posture-hermes"]],
-    [
-      "config-export-inference-hosted",
-      [
-        "config-export-inference-hosted-compatible-endpoint",
-        "config-export-inference-hosted-nvidia",
-        "config-export-inference-hosted-openrouter",
-      ],
-    ],
-    ["config-export-inference-hosted-hermes", ["security-posture-hermes"]],
-    ["config-export-inference-local", ["gpu-e2e"]],
-    ["config-export-messaging", ["hermes-discord"]],
-    ["config-export-sandbox-policy", ["network-policy"]],
   ])("maps the %s selector to its concrete catalogue executions", (selector, expected) => {
     const plan = buildE2eWorkflowPlan({ jobs: selector });
     expect(
@@ -660,7 +649,9 @@ describe("E2E workflow plan", () => {
   it("routes homogeneous GPU targets through the standard workflow matrix", () => {
     const targetIds = ["gpu-double-onboard", "gpu-e2e", "llama-cpp-generic-gpu"];
     const expectedRunner = "linux-amd64-gpu-rtxpro6000-latest-1";
-    const plan = buildE2eWorkflowPlan({ jobs: targetIds.join(",") });
+    const plan = buildE2eWorkflowPlan({
+      jobs: "gpu-double-onboard,config-export-inference-local,llama-cpp-generic-gpu",
+    });
 
     expect(plan.catalogueMatrices.standard).toEqual(
       targetIds.map((id) => expect.objectContaining({ id, runner: expectedRunner })),
@@ -951,18 +942,6 @@ describe("E2E workflow plan", () => {
     expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toEqual([canonicalId]);
   });
 
-  it("retains export validation when its shared evidence code changes", () => {
-    const plan = buildE2eWorkflowPlan(
-      {},
-      { changedFiles: ["test/e2e/live/config-export/config-export-v1-evidence.ts"] },
-    );
-    expect(plan.matrix).toEqual(buildE2eWorkflowPlan().matrix);
-    expect(plan.catalogueMatrices.standard.map((row) => row.id)).toContain("gpu-e2e");
-    expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toEqual(
-      expect.arrayContaining(["hermes-discord", "security-posture-hermes"]),
-    );
-  });
-
   it("selects no jobs when no E2E job owns a changed file", () => {
     const plan = buildE2eWorkflowPlan({}, { changedFiles: ["docs/index.yml"] });
 
@@ -991,7 +970,7 @@ describe("E2E workflow plan", () => {
     );
 
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.releaseRequired).length,
+      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
     );
     expect(plan.selectedJobs).toEqual([]);
     expect(plan.matrix).toEqual([]);

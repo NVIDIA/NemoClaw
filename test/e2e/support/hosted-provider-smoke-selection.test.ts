@@ -131,7 +131,7 @@ it("retains the trusted controller credential and artifact boundary", () => {
 
 it("selects automatic catalogue targets when their shared installer changes", () => {
   expect(catalogueTargetsForChangedFiles(["scripts/install-openshell.sh"])).toEqual(
-    E2E_TARGET_CATALOGUE.filter((target) => target.releaseRequired),
+    E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference"),
   );
 });
 

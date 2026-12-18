@@ -264,17 +264,6 @@ function runtimeAgnosticTarget(
   return target(id, { ...options, gatewayRuntimes: E2E_RUNTIME_AGNOSTIC });
 }
 
-const hostedConfigExport = {
-  targetId: "config-export-inference-hosted",
-  testFile: "test/e2e/live/config-export/config-export-inference-hosted.test.ts",
-  releaseRequired: false,
-  installMode: "credential-free",
-  installNonInteractive: true,
-  restoreCli: true,
-  exposeCliBin: true,
-  environment: { NEMOCLAW_E2E_CONFIG_EXPORT_INFERENCE_HOSTED: "1" },
-} as const;
-
 const hostedInference = {
   NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
   NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
@@ -922,7 +911,6 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     exposeCliBin: true,
     owningPaths: [
       "test/e2e/live/config-export/config-export-inference-local.ts",
-      "test/e2e/live/config-export/config-export-v1-evidence.ts",
       "test/e2e/live/gpu-e2e-helpers.ts",
       "test/e2e/live/gpu-e2e-ollama.ts",
       "test/e2e/fixtures/native-local-chat.ts",
@@ -984,10 +972,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     runnerKey: "hermes-discord",
     hostPreparation: "hermes-swap",
     runnerComparison: true,
-    owningPaths: [
-      "test/e2e/live/config-export/config-export-hermes.ts",
-      "test/e2e/live/config-export/config-export-v1-evidence.ts",
-    ],
+    owningPaths: ["test/e2e/live/config-export/config-export-hermes.ts"],
     environment: {
       ...hostedInference,
       NEMOCLAW_AGENT: "hermes",
@@ -1121,37 +1106,6 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     restoreCli: true,
     exposeCliBin: true,
     environment: { NEMOCLAW_INFERENCE_ROUTING_PROVIDER_SMOKE: "openrouter" },
-  }),
-  dockerOnlyTarget("config-export-inference-hosted-nvidia", {
-    ...hostedConfigExport,
-    selector: "^config-export-inference-hosted-nvidia:",
-    displayName: "Config export: native NVIDIA Endpoints",
-    agentRuntime: "openclaw",
-    environmentOrInferenceEndpoint: "Ubuntu Docker; native NVIDIA Endpoints",
-    profile: "nvidia-api",
-    shard: "nvidia",
-    timeoutMinutes: 75,
-  }),
-  dockerOnlyTarget("config-export-inference-hosted-openrouter", {
-    ...hostedConfigExport,
-    selector: "^config-export-inference-hosted-openrouter:",
-    displayName: "Config export: native OpenRouter",
-    agentRuntime: "openclaw + hermes + langchain-deepagents-code",
-    environmentOrInferenceEndpoint: "Ubuntu Docker; native OpenRouter",
-    profile: "hosted-inference",
-    shard: "openrouter",
-    timeoutMinutes: 185,
-  }),
-  dockerOnlyTarget("config-export-inference-hosted-compatible-endpoint", {
-    ...hostedConfigExport,
-    selector: "^config-export-inference-hosted-compatible-endpoint:",
-    displayName: "Config export: external HTTPS",
-    agentRuntime: "openclaw",
-    environmentOrInferenceEndpoint: "Ubuntu Docker; test-owned HTTPS endpoint",
-    profile: "standard",
-    shard: "compatible-endpoint",
-    cloudflared: true,
-    timeoutMinutes: 75,
   }),
   managedRuntimeTarget("inference-routing", {
     displayName: "Inference: rejects unsafe routes and proves runtime identities",
@@ -1682,7 +1636,6 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/adapters/fs/config-export-file.ts",
       "src/lib/config/",
       "src/lib/domain/config/",
-      "test/e2e/live/config-export/config-export-v1-evidence.ts",
       "test/e2e/live/config-export/config-export-hermes.ts",
       "test/e2e/live/hermes-skill-lifecycle.ts",
     ],
@@ -1856,8 +1809,7 @@ export const E2E_CATALOGUE_SHARED_PATHS = [
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const DISPLAY_NAME_PATTERN = /^[A-Z][A-Za-z0-9 .'+()-]+: [^/\r\n]{1,72}$/u;
 const DISPLAY_NAME_METADATA_PATTERN = /\b(?:catalogue|e2e|live)\b|(?:issue[-\s]*|#\s*)\d+/iu;
-export const CATALOGUE_TEST_FILE_PATTERN =
-  /^test\/e2e\/live\/(?:config-export\/)?[A-Za-z0-9._-]+[.]test[.]ts$/u;
+const TEST_FILE_PATTERN = /^test\/e2e\/live\/[A-Za-z0-9._-]+[.]test[.]ts$/u;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Z][A-Z0-9_]*$/u;
 const SELECTOR_PATTERN = /^[A-Za-z0-9_./^$=:@+-]+$/u;
 const E2E_CATALOGUE_RUNNER_KEY_SET = new Set<string>(E2E_CATALOGUE_RUNNER_KEYS);
@@ -1899,7 +1851,7 @@ export function validateE2eTargetCatalogue(
       );
     }
     displayNames.add(entry.displayName);
-    if (!CATALOGUE_TEST_FILE_PATTERN.test(entry.testFile)) {
+    if (!TEST_FILE_PATTERN.test(entry.testFile)) {
       throw new Error(`E2E target ${entry.id} has an invalid test file`);
     }
     if (!E2E_EXECUTION_PROFILES.includes(entry.profile)) {
@@ -2022,7 +1974,7 @@ export function catalogueTarget(id: string): E2eCatalogueTarget {
 }
 
 export function isPrCandidateCatalogueTarget(target: E2eCatalogueTarget): boolean {
-  return target.profile === "standard" && target.releaseRequired;
+  return target.profile === "standard";
 }
 
 export function isPrAdvisorSelectableCatalogueTarget(target: E2eCatalogueTarget): boolean {
@@ -2050,8 +2002,8 @@ export function catalogueTargetsForChangedFiles(
     const ownsSource = files.some((file) =>
       entry.owningPaths.some((owner) => pathMatches(file, owner)),
     );
-    // Opt-in qualification is selected through the catalogue ID or shared target ID.
-    if (!entry.releaseRequired) return false;
+    // Native hosted behavior is qualified only by explicit selection until Slice 2 lands.
+    if (entry.profile === "hosted-inference") return false;
     return shared || ownsSource || files.includes(entry.testFile);
   });
 }

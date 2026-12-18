@@ -28,7 +28,6 @@ import {
 import { DGX_STATION_DISPATCH_TARGET } from "./dispatch-contract.mts";
 import { normalizeE2eSelectorIds } from "./selector-aliases.mts";
 import {
-  CATALOGUE_TEST_FILE_PATTERN,
   catalogueExclusionReason,
   catalogueHostPackages,
   catalogueMatrix,
@@ -109,7 +108,6 @@ const REGISTRY_OWNING_PATHS = [
   "nemoclaw-blueprint/",
   "src/lib/onboard/",
   "test/e2e/fixtures/",
-  "test/e2e/live/config-export/config-export-v1-evidence.ts",
   "test/e2e/live/config-export/config-export-v1-validation.test.ts",
   "test/e2e/registry/",
   "tools/e2e/onboard-timeout-contract.mts",
@@ -330,7 +328,7 @@ function isCatalogueMatrixRow(value: unknown): value is E2eCatalogueMatrixRow {
     typeof value.target_id === "string" &&
     /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value.target_id) &&
     typeof value.test_file === "string" &&
-    CATALOGUE_TEST_FILE_PATTERN.test(value.test_file) &&
+    /^test\/e2e\/live\/[A-Za-z0-9._-]+[.]test[.]ts$/u.test(value.test_file) &&
     typeof value.timeout_minutes === "number" &&
     Number.isInteger(value.timeout_minutes) &&
     value.timeout_minutes > 0 &&
@@ -406,7 +404,8 @@ function isCatalogueMatrixRowForProfile(
   const target = E2E_TARGET_CATALOGUE.find((entry) => entry.id === value.id);
   return (
     target?.profile === profile &&
-    value.model_env === (profile === "hosted-inference" ? OPENROUTER_SMOKE.modelEnv : undefined) &&
+    value.model_env ===
+      (target.id === "hosted-inference-openrouter" ? OPENROUTER_SMOKE.modelEnv : undefined) &&
     target.targetId === value.target_id &&
     target.displayName === value.display_name &&
     target.agentRuntime === value.agent_runtime &&
@@ -874,7 +873,7 @@ export function buildE2eWorkflowPlan(
       matrix: buildLiveTargetMatrix([], gatewayRuntimes),
       testMatrix,
       catalogueMatrices: catalogueMatrices(
-        E2E_TARGET_CATALOGUE.filter((target) => target.releaseRequired),
+        E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference"),
         gatewayRuntimes,
       ),
       selectedJobs,
