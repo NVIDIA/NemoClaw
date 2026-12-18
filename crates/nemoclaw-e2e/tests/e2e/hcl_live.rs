@@ -542,9 +542,10 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                 let mut guard = screen.lock().unwrap();
                 guard.0.process(&buffer[..read]);
                 let contents = guard.0.screen().contents();
-                // Track text changes (not pure color-shimmer redraws) so an
-                // animated TUI settles once the visible screen stops changing.
-                if !contents.trim().is_empty() && contents != guard.1 {
+                // Compare the body below the animated header so the header's
+                // hairline shimmer does not reset the frame-settle timer.
+                let body_changed = contents.lines().skip(4).ne(guard.1.lines().skip(4));
+                if !contents.trim().is_empty() && body_changed {
                     guard.1 = contents;
                     guard.2 = Instant::now();
                     guard.3 += 1;
