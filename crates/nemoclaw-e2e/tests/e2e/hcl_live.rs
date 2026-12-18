@@ -447,37 +447,44 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let _ = child.wait();
             break None;
         }
-        let (shown, quiet) = {
+        let shown = {
             let guard = screen.lock().unwrap();
-            (visible(&guard.0), guard.1.elapsed())
+            visible(&guard.0)
         };
-        // Wait for each frame to settle so discovery finishes before a key
-        // is sent.
-        if quiet < Duration::from_millis(300) {
-            std::thread::sleep(Duration::from_millis(100));
-            continue;
-        }
         let active_choice = |marker: &str| -> Option<&str> {
             let slice = &shown[shown.rfind(marker)?..];
-            slice.rsplit('\n').find(|line| line.contains('●'))
+            // Pick the active choice row (skipping any rail node ● on the title line).
+            slice
+                .rsplit('\n')
+                .find(|line| line.contains('●') && !line.contains(marker))
         };
         let wants_down = |line: &str, expected: Option<&str>, steps: usize| -> bool {
-            steps < 64
-                && expected
-                    .and_then(short_digest)
-                    .is_some_and(|digest| !line.contains(&digest))
+            let Some(expected) = expected else {
+                return false;
+            };
+            if steps >= 64 {
+                return false;
+            }
+            let by_digest = short_digest(expected).is_some_and(|digest| line.contains(&digest));
+            let repo = expected
+                .split_once("@sha256:")
+                .map_or(expected, |(repo, _)| repo);
+            let leaf = repo.rsplit_once('/').map_or(repo, |(_, leaf)| leaf);
+            let by_name = !leaf.is_empty() && line.contains(leaf);
+            !(by_digest || by_name)
         };
         // Match the fixed footer ("Enter  save") rather than the scrollable
         // body so long review reasons cannot clip it off a 40-row terminal.
-        if shown.contains("Review your deployment")
+        if shown.contains("Ready to set up")
             && shown.contains("Enter  save")
             && last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3))
         {
             last_review_enter = Some(Instant::now());
             let _ = master.write_all(b"\r");
         } else if !answered_2
-            && let Some(line) = active_choice("⟦ 2 ⟧")
-            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(250))
+            && shown.contains("Enter  continue")
+            && let Some(line) = active_choice("Service image")
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(350))
         {
             if wants_down(line, expected_runtime.as_deref(), steps_2) {
                 steps_2 += 1;
@@ -489,8 +496,9 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                 let _ = master.write_all(b"\r");
             }
         } else if !answered_1
-            && let Some(line) = active_choice("⟦ 1 ⟧")
-            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(250))
+            && shown.contains("Enter  continue")
+            && let Some(line) = active_choice("Sandbox image")
+            && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(350))
         {
             if wants_down(line, expected_agent.as_deref(), steps_1) {
                 steps_1 += 1;
