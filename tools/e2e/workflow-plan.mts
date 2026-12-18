@@ -404,8 +404,7 @@ function isCatalogueMatrixRowForProfile(
   const target = E2E_TARGET_CATALOGUE.find((entry) => entry.id === value.id);
   return (
     target?.profile === profile &&
-    value.model_env ===
-      (target.id === "hosted-inference-openrouter" ? OPENROUTER_SMOKE.modelEnv : undefined) &&
+    value.model_env === (profile === "hosted-inference" ? OPENROUTER_SMOKE.modelEnv : undefined) &&
     target.targetId === value.target_id &&
     target.displayName === value.display_name &&
     target.agentRuntime === value.agent_runtime &&
@@ -873,7 +872,7 @@ export function buildE2eWorkflowPlan(
       matrix: buildLiveTargetMatrix([], gatewayRuntimes),
       testMatrix,
       catalogueMatrices: catalogueMatrices(
-        E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference"),
+        E2E_TARGET_CATALOGUE.filter((target) => target.releaseRequired),
         gatewayRuntimes,
       ),
       selectedJobs,

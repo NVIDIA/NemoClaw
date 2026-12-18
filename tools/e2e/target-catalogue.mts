@@ -264,6 +264,17 @@ function runtimeAgnosticTarget(
   return target(id, { ...options, gatewayRuntimes: E2E_RUNTIME_AGNOSTIC });
 }
 
+const hostedConfigExport = {
+  targetId: "config-export-hosted",
+  testFile: "test/e2e/live/config-export-hosted.test.ts",
+  releaseRequired: false,
+  installMode: "credential-free",
+  installNonInteractive: true,
+  restoreCli: true,
+  exposeCliBin: true,
+  environment: { NEMOCLAW_E2E_CONFIG_EXPORT_HOSTED: "1" },
+} as const;
+
 const hostedInference = {
   NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
   NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
@@ -1105,6 +1116,38 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     restoreCli: true,
     exposeCliBin: true,
     environment: { NEMOCLAW_INFERENCE_ROUTING_PROVIDER_SMOKE: "openrouter" },
+  }),
+  dockerOnlyTarget("config-export-hosted-nvidia", {
+    ...hostedConfigExport,
+    selector: "^config-export-hosted-nvidia:",
+    displayName: "Config export: native NVIDIA Endpoints",
+    agentRuntime: "openclaw",
+    environmentOrInferenceEndpoint: "Ubuntu Docker; native NVIDIA Endpoints",
+    profile: "nvidia-api",
+    shard: "nvidia",
+    timeoutMinutes: 75,
+  }),
+  dockerOnlyTarget("config-export-hosted-openrouter", {
+    ...hostedConfigExport,
+    selector: "^config-export-hosted-openrouter:",
+    displayName: "Config export: native OpenRouter",
+    agentRuntime: "openclaw + hermes + langchain-deepagents-code",
+    environmentOrInferenceEndpoint: "Ubuntu Docker; native OpenRouter",
+    profile: "hosted-inference",
+    shard: "openrouter",
+    // Three serial cases share one parser build. Reserve time for runner setup and cleanup.
+    timeoutMinutes: 185,
+  }),
+  dockerOnlyTarget("config-export-hosted-shared", {
+    ...hostedConfigExport,
+    selector: "^config-export-hosted-shared:",
+    displayName: "Config export: external HTTPS and shared-route drift",
+    agentRuntime: "openclaw",
+    environmentOrInferenceEndpoint: "Ubuntu Docker; test-owned HTTPS endpoint",
+    profile: "standard",
+    shard: "shared",
+    cloudflared: true,
+    timeoutMinutes: 75,
   }),
   managedRuntimeTarget("inference-routing", {
     displayName: "Inference: rejects unsafe routes and proves runtime identities",
@@ -1972,7 +2015,7 @@ export function catalogueTarget(id: string): E2eCatalogueTarget {
 }
 
 export function isPrCandidateCatalogueTarget(target: E2eCatalogueTarget): boolean {
-  return target.profile === "standard";
+  return target.profile === "standard" && target.releaseRequired;
 }
 
 export function isPrAdvisorSelectableCatalogueTarget(target: E2eCatalogueTarget): boolean {
@@ -2000,8 +2043,8 @@ export function catalogueTargetsForChangedFiles(
     const ownsSource = files.some((file) =>
       entry.owningPaths.some((owner) => pathMatches(file, owner)),
     );
-    // Native hosted behavior is qualified only by explicit selection until Slice 2 lands.
-    if (entry.profile === "hosted-inference") return false;
+    // Opt-in qualification is selected through the catalogue ID or shared target ID.
+    if (!entry.releaseRequired) return false;
     return shared || ownsSource || files.includes(entry.testFile);
   });
 }

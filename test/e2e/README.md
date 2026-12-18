@@ -3070,6 +3070,27 @@ Source tests own receipt validation, endpoint selection, configuration, and
 lifecycle handoffs. The live cases own consumer execution, credential
 substitution, and sandbox isolation.
 
+## Hosted config export
+
+Select `targets=config-export-hosted` in the trusted E2E workflow. The target runs the
+Docker cases in `live/config-export-hosted.test.ts`. It uses the approved public NVIDIA
+credential for OpenClaw, the approved OpenRouter credential and model for OpenClaw, Hermes,
+and the admitted Deep Agents baseline, and a test-owned HTTPS endpoint for the shared route.
+The shared endpoint uses a generated test credential. Run this suite in a disposable environment
+because cleanup removes the gateway and its provider registrations.
+
+Each success checks the exact YAML with the pinned v1 parser and verifies the sandbox name,
+Fabric adapter, gateway binding, upstream endpoint, selected API and model, and credential
+reference. The NVIDIA case sets a nondefault token budget. The shared-route case verifies
+that the route refers to the external provider without a managed service. It then changes
+the live model, requires a field-level drift error without publishing YAML, and restores
+the gateway route.
+
+Find the evidence under the three `config-export-hosted` job artifacts in the same workflow run.
+Each case publishes `config-export-evidence.v1.json` and, on success, the unedited
+`config-export.yaml`. The shared job adds `drift-config-export-evidence.v1.json`. The existing
+`cleanup.json` records resource teardown separately.
+
 ## Fixed hosted provider qualification
 
 `live/inference-routing-provider-smoke.test.ts` owns the credential-backed OpenRouter smoke.

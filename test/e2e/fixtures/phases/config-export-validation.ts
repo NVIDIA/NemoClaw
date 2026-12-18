@@ -482,7 +482,7 @@ const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
   openFileNoFollow: (filePath) =>
     fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW),
   parseConfig: parseConfigExport,
-  producer: readProducer,
+  producer: readConfigExportProducer,
   readOpenFile: (file, limitBytes) => {
     const buffer = Buffer.alloc(limitBytes + 1);
     let offset = 0;
@@ -593,7 +593,7 @@ function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string
   };
 }
 
-function readProducer(): ConfigExportProducer {
+export function readConfigExportProducer(): ConfigExportProducer {
   const buildIdentity = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, "dist", "build-identity.json"), "utf8"),
   ) as { nemoclawVersion?: unknown; sourceRevision?: unknown };
@@ -972,6 +972,44 @@ export function inspectConfigExportArtifactSafety(
   };
 }
 
+/** Read the bounded, exact bytes of a privately published regular YAML file. */
+export function readPrivateConfigExport(
+  outputPath: string,
+  dependencies = DEFAULT_DEPENDENCIES,
+): string {
+  const outputFile = dependencies.openFileNoFollow(outputPath);
+  try {
+    const output = dependencies.inspectOpenFile(outputFile);
+    if (!output.isFile) throw new Error("config export output is not a regular file");
+    if (output.linkCount !== 1) {
+      throw new Error("config export output must have exactly one hard link");
+    }
+    if (output.size > CONFIG_EXPORT_FILE_LIMIT_BYTES) {
+      throw new Error(
+        `config export output exceeds the ${CONFIG_EXPORT_FILE_LIMIT_BYTES}-byte limit`,
+      );
+    }
+    const raw = dependencies.readOpenFile(outputFile, CONFIG_EXPORT_FILE_LIMIT_BYTES);
+    if (Buffer.byteLength(raw, "utf8") > CONFIG_EXPORT_FILE_LIMIT_BYTES) {
+      throw new Error(
+        `config export output exceeds the ${CONFIG_EXPORT_FILE_LIMIT_BYTES}-byte limit`,
+      );
+    }
+    const published = dependencies.inspectFile(outputPath);
+    if (
+      !published.isFile ||
+      published.linkCount !== 1 ||
+      published.device !== output.device ||
+      published.inode !== output.inode
+    ) {
+      throw new Error("config export output changed while it was being read");
+    }
+    return raw;
+  } finally {
+    dependencies.closeFile(outputFile);
+  }
+}
+
 export class ConfigExportValidationPhaseFixture {
   constructor(
     private readonly host: HostCliClient,
@@ -1116,38 +1154,7 @@ export class ConfigExportValidationPhaseFixture {
         if (result.exitCode !== 0 || !outputExists) {
           throw new Error(`config export failed: ${resultText(result)}`);
         }
-        const outputFile = this.dependencies.openFileNoFollow(outputPath);
-        try {
-          const output = this.dependencies.inspectOpenFile(outputFile);
-          if (!output.isFile) {
-            throw new Error("config export output is not a regular file");
-          }
-          if (output.linkCount !== 1) {
-            throw new Error("config export output must have exactly one hard link");
-          }
-          if (output.size > CONFIG_EXPORT_FILE_LIMIT_BYTES) {
-            throw new Error(
-              `config export output exceeds the ${CONFIG_EXPORT_FILE_LIMIT_BYTES}-byte limit`,
-            );
-          }
-          raw = this.dependencies.readOpenFile(outputFile, CONFIG_EXPORT_FILE_LIMIT_BYTES);
-          if (Buffer.byteLength(raw, "utf8") > CONFIG_EXPORT_FILE_LIMIT_BYTES) {
-            throw new Error(
-              `config export output exceeds the ${CONFIG_EXPORT_FILE_LIMIT_BYTES}-byte limit`,
-            );
-          }
-          const published = this.dependencies.inspectFile(outputPath);
-          if (
-            !published.isFile ||
-            published.linkCount !== 1 ||
-            published.device !== output.device ||
-            published.inode !== output.inode
-          ) {
-            throw new Error("config export output changed while it was being read");
-          }
-        } finally {
-          this.dependencies.closeFile(outputFile);
-        }
+        raw = readPrivateConfigExport(outputPath, this.dependencies);
         failureStage = "security";
         const secretValues = this.secrets.redactionValues();
         failureStage = "verification";

@@ -429,8 +429,16 @@ jobs:
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
 
+      - name: Set up the hosted export parser toolchain
+        if: ${{ inputs.target_id == 'config-export-hosted' }}
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          toolchain: 1.98.1
+          cache: false
+          rustflags: ""
+
       - name: Set up the pinned v1 protoc
-        if: ${{ inputs.catalogue_id == 'security-posture-hermes' }}
+        if: ${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.target_id == 'config-export-hosted' }}
         uses: NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62
 
       - name: Require managed public fixture preparation for this row
@@ -639,6 +647,10 @@ jobs:
             export OPENSHELL_BIN
             "$OPENSHELL_BIN" --version
           fi
+          if [[ "$E2E_TARGET_ID" == "config-export-hosted" ]]; then
+            export NEMOCLAW_V1_CONSUMER_CACHE_DIR="$RUNNER_TEMP/v1-consumer"
+            export RUSTUP_TOOLCHAIN=1.98.1
+          fi
           npx tsx tools/e2e/target-catalogue.mts run "$CATALOGUE_ID" "$TEST_FILE"
 
       - name: Finalize runner comparison telemetry
@@ -646,6 +658,49 @@ jobs:
         continue-on-error: true
         shell: bash
         run: npx tsx tools/e2e/runner-comparison.mts finalize
+
+      - name: Summarize hosted config export
+        if: ${{ always() && steps.execution_plan.outcome == 'success' && inputs.target_id == 'config-export-hosted' }}
+        env:
+          ARTIFACT_DIRECTORY: ${{ steps.execution_plan.outputs.artifact_directory }}
+          SHARD: ${{ inputs.shard }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          case "$SHARD" in
+            nvidia) expected=1 ;;
+            openrouter) expected=3 ;;
+            shared) expected=2 ;;
+            *) exit 1 ;;
+          esac
+          shopt -s nullglob
+          receipts=("$ARTIFACT_DIRECTORY"/*/*config-export-evidence.v1.json)
+          {
+            printf '### Hosted config export (%s)\n\n' "$SHARD"
+            printf '| Case | Export result | Evidence file |\n| --- | --- | --- |\n'
+            for receipt in "${receipts[@]}"; do
+              case_directory="$(basename "$(dirname "$receipt")")"
+              receipt_name="$(basename "$receipt")"
+              [[ "$case_directory" =~ ^[a-z0-9-]+$ && "$receipt_name" =~ ^(drift-)?config-export-evidence[.]v1[.]json$ ]] || exit 1
+              status="$(jq -r '.classification | select(. == "success" or . == "expected-refusal" or . == "failure")' "$receipt")"
+              printf '| %s | %s | `%s/%s` |\n' "$case_directory" "$status" "$case_directory" "$receipt_name"
+              if [[ "$JOB_STATUS" != "success" ]]; then continue; fi
+              jq -e --arg sha "$CANDIDATE_SHA" '.producer.sourceRevision == $sha' "$receipt" >/dev/null
+              if [[ "$receipt_name" == drift-* ]]; then
+                [[ "$status" == "expected-refusal" ]]
+                jq -e '.outputPublished == false' "$receipt" >/dev/null
+              else
+                [[ "$status" == "success" ]]
+                yaml="$(dirname "$receipt")/config-export.yaml"
+                actual="$(sha256sum -- "$yaml")"
+                jq -e --arg hash "${actual%% *}" '.yamlSha256 == $hash and (.parserRevision | test("^[a-f0-9]{40}$"))' "$receipt" >/dev/null
+              fi
+            done
+            if [[ "${#receipts[@]}" -ne "$expected" ]]; then
+              printf '\nExpected %s receipts, found %s.\n' "$expected" "${#receipts[@]}"
+              [[ "$JOB_STATUS" != "success" ]]
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write E2E evidence manifest
         if: ${{ always() && steps.execution_plan.outcome == 'success' }}
