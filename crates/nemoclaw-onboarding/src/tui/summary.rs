@@ -15,7 +15,7 @@ use nemoclaw_sdk::{
 
 /// One labelled fact, with an optional status after it.
 pub(super) struct Row {
-    pub label: &'static str,
+    pub label: String,
     pub value: String,
     pub status: Option<Status>,
     /// What to do about the status, on its own line under the value.
@@ -23,9 +23,9 @@ pub(super) struct Row {
 }
 
 impl Row {
-    fn plain(label: &'static str, value: String) -> Self {
+    fn plain(label: impl Into<String>, value: String) -> Self {
         Self {
-            label,
+            label: label.into(),
             value,
             status: None,
             detail: None,
@@ -82,32 +82,62 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
                 )
             },
         );
-        rows.push(Row::plain("Agent", agent.clone()));
+        rows.push(Row::plain(
+            labels::step_for_id("/spec/sandboxes/*/harness/kind"),
+            agent.clone(),
+        ));
+        rows.push(Row::plain(
+            labels::step_for_id("/metadata/name"),
+            document.metadata.name.clone(),
+        ));
+        rows.push(Row::plain(
+            labels::step_for_id("/spec/gateway/target"),
+            runs_on(document),
+        ));
         let mut keys = Vec::new();
         if let Ok(inference) = document.sandbox_inference(sandbox) {
             let several = inference.routes.len() > 1;
             let default = inference.default_route().ok().map(|route| &route.name);
             for route in &inference.routes {
                 let provider = document.sandbox_route_provider(sandbox, route).ok();
-                let mut value = String::new();
+                let source = provider.and_then(provider_label);
                 if several {
+                    let mut value = String::new();
                     value.push_str(&route.name);
                     if default == Some(&route.name) {
                         value.push_str(" (default)");
                     }
                     value.push_str(": ");
-                }
-                if let Some(source) = provider.and_then(provider_label) {
-                    value.push_str(&format!("{source} · {}", route.overrides.model));
+                    if let Some(source) = source {
+                        value.push_str(&format!("{source} · {}", route.overrides.model));
+                    } else {
+                        value.push_str(&route.overrides.model);
+                    }
+                    rows.push(Row::plain(
+                        labels::step_for_id(
+                            "/spec/sandboxes/*/agent/inference/routes/*/overrides/model",
+                        ),
+                        value,
+                    ));
                 } else {
-                    value.push_str(&route.overrides.model);
+                    if let Some(source) = source {
+                        rows.push(Row::plain(labels::step_for_id("inference:preset"), source));
+                    }
+                    rows.push(Row::plain(
+                        labels::step_for_id(
+                            "/spec/sandboxes/*/agent/inference/routes/*/overrides/model",
+                        ),
+                        route.overrides.model.clone(),
+                    ));
                 }
-                rows.push(Row::plain("Model", value));
                 if let Some(InferenceTarget::External { endpoint, .. }) =
                     provider.and_then(|provider| provider.target().ok())
                     && ProviderPreset::for_endpoint(provider.unwrap().provider, endpoint).is_none()
                 {
-                    rows.push(Row::plain("Endpoint", endpoint.to_owned()));
+                    rows.push(Row::plain(
+                        labels::step_for_id("/spec/providers/*/endpoint"),
+                        endpoint.to_owned(),
+                    ));
                 }
                 if let Some(credential) = provider.and_then(|provider| provider.credential.as_ref())
                     && !keys.contains(&credential.env)
@@ -120,7 +150,6 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
             .integration_bindings(&document.spec.integrations)
             .unwrap_or_default()
             .is_empty();
-        rows.push(Row::plain("Runs on", runs_on(document)));
         rows.push(image_row(
             sandbox,
             &agent,
@@ -128,11 +157,14 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
             facts.target,
             image_absent(document, sandbox, facts.observations),
         ));
-        rows.push(Row::plain("Internet", network(document, sandbox, apis)));
+        rows.push(Row::plain(
+            labels::step_for_id("network:presets"),
+            network(document, sandbox, apis),
+        ));
         for key in keys {
             if is_credential_set(&key, facts.observations) {
                 rows.push(Row {
-                    label: "API key",
+                    label: "API key".into(),
                     value: key.clone(),
                     status: Some(Status::fine("✓ found in your environment")),
                     detail: None,
@@ -146,7 +178,7 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
             && is_credential_set(reference, facts.observations)
         {
             rows.push(Row {
-                label: "Credential",
+                label: "Credential".into(),
                 value: reference.to_owned(),
                 status: Some(Status::fine("✓ found in your environment")),
                 detail: None,
@@ -266,22 +298,14 @@ fn image_row(
     target: Option<CompatibilityStatus>,
     absent: bool,
 ) -> Row {
-    let image = &sandbox.image.ref_;
-    let value = if image.is_empty() {
-        "none".to_owned()
-    } else if let Some(release) = capabilities.image_release(image) {
-        format!("Official {agent} image · {release}")
-    } else if image.starts_with("ghcr.io/nvidia/nemoclaw/") {
-        format!("Official {agent} image")
-    } else {
-        friendly_image_name(image)
-    };
+    let label = labels::step_for_id("/spec/sandboxes/*/image/ref");
+    let value = format_image_value(&sandbox.image.ref_, Some(agent), capabilities);
     if absent && target != Some(CompatibilityStatus::Conflict) {
         let build_guide = nemoclaw_sdk::documentation_url(BUILD_AGENT_IMAGES);
         return Row {
             status: Some(Status::fine("will download on first start")),
             detail: Some(format!("Building from source? See {build_guide}")),
-            ..Row::plain("Image", value)
+            ..Row::plain(label, value)
         };
     }
     let status = match target {
@@ -294,8 +318,58 @@ fn image_row(
         status,
         detail: (target == Some(CompatibilityStatus::Compatible))
             .then(|| "After starting, send a test prompt to confirm the model replies.".into()),
-        ..Row::plain("Image", value)
+        ..Row::plain(label, value)
     }
+}
+
+/// Shared image label formatter used by both the progressive rail and the
+/// review summary.
+pub(super) fn format_image_value(
+    reference: &str,
+    agent: Option<&str>,
+    capabilities: &Capabilities,
+) -> String {
+    let agent = agent.unwrap_or("agent");
+    if reference.is_empty() {
+        "none".to_owned()
+    } else if let Some(release) = capabilities.image_release(reference) {
+        format!("Official {agent} image · {release}")
+    } else if reference.starts_with("ghcr.io/nvidia/nemoclaw/") {
+        format!("Official {agent} image")
+    } else {
+        friendly_image_name(reference)
+    }
+}
+
+/// Shared runtime choice formatter used by the progressive rail so it matches
+/// the review summary's `Runtime` row.
+pub(super) fn format_runtime_choice(choice: &str) -> String {
+    match choice {
+        "docker" => "Docker on this machine".into(),
+        "podman" => "Podman on this machine".into(),
+        "kubernetes" => "Kubernetes cluster (managed by NemoClaw)".into(),
+        "openshift" => "OpenShift cluster (managed by NemoClaw)".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// Shared internet access formatter used by both the progressive rail and the
+/// review summary.
+pub(super) fn format_internet_grants(grants: &[String], apis: bool) -> String {
+    let endpoints = std::iter::once("model")
+        .chain(apis.then_some("API"))
+        .collect::<Vec<_>>();
+    let mut text = format!("Isolated — only the {}", listed(&endpoints, "endpoint"));
+    let grant_refs = grants.iter().map(String::as_str).collect::<Vec<_>>();
+    if !grant_refs.is_empty() {
+        let names = match grant_refs.as_slice() {
+            [only] => (*only).to_owned(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => String::new(),
+        };
+        text.push_str(&format!(", plus {names}"));
+    }
+    text
 }
 
 /// What the agent can reach on the internet, in plain language.
@@ -309,10 +383,6 @@ fn network(document: &Document, sandbox: NamedSandbox<'_>, apis: bool) -> String
     if network.explicit.is_some() {
         return "Custom rules from your configuration file".into();
     }
-    let endpoints = std::iter::once("model")
-        .chain(apis.then_some("API"))
-        .collect::<Vec<_>>();
-    let mut text = format!("Isolated — only the {}", listed(&endpoints, "endpoint"));
     let grants = network
         .grants
         .keys()
@@ -323,16 +393,7 @@ fn network(document: &Document, sandbox: NamedSandbox<'_>, apis: bool) -> String
             )
         })
         .collect::<Vec<_>>();
-    let grant_refs = grants.iter().map(String::as_str).collect::<Vec<_>>();
-    if !grant_refs.is_empty() {
-        let names = match grant_refs.as_slice() {
-            [only] => (*only).to_owned(),
-            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            [] => String::new(),
-        };
-        text.push_str(&format!(", plus {names}"));
-    }
-    text
+    format_internet_grants(&grants, apis)
 }
 
 /// `a endpoint`, `a and b endpoints`, `a, b and c endpoints`.

@@ -2,11 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    app::{AutomaticImageKind, ExpressChoice, JourneyWizard},
+    app::{AutomaticImageKind, ExpressChoice, JourneyWizard, RailStep, filterable, numbered},
+    choices::{
+        CheckState, ChoiceItem, ImageGroup, checkbox_line, choice_line_with_badge, is_real_tag,
+        short_digest,
+    },
+    hero,
     labels::{self, terminal_text},
     logo::BrandImage,
+    motion::Scene,
+    prism::{LIME, rgb},
+    rail::{
+        MUTED_VALUE, decode_line, decode_spans, focus_bar, loading_lines, rail_label_width,
+        rail_lines, rail_row_prefix, rule_line, wave,
+    },
     summary::{self, Facts},
 };
+pub(super) use super::{choices::friendly_image_name, rail::render_loading};
 use nemoclaw_authoring::{
     AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
     JourneyQuestionKind,
@@ -20,37 +32,20 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
+    widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
 };
 use serde_json::Value;
 
-/// Terminals shorter than this get the one-line wordmark, so questions and
-/// the review keep their room.
-const FULL_WORDMARK_HEIGHT: u16 = 50;
-const NVIDIA_GREEN: Color = Color::Rgb(118, 185, 0);
+/// Terminals shorter than this get the compact header, so questions, the
+/// rail of answers, and the review keep their room.
+const FULL_WORDMARK_HEIGHT: u16 = 42;
+pub(super) const NVIDIA_GREEN: Color = Color::Rgb(118, 185, 0);
 const BRIGHT_GREEN: Color = Color::Rgb(163, 230, 53);
-const DIM: Color = Color::Rgb(82, 121, 84);
+pub(super) const DIM: Color = Color::Rgb(82, 121, 84);
 pub(super) const MUTED: Color = Color::Rgb(126, 145, 128);
-const WHITE: Color = Color::Rgb(238, 245, 238);
+pub(super) const WHITE: Color = Color::Rgb(238, 245, 238);
 pub(super) const WARNING: Color = Color::Rgb(255, 170, 70);
 pub(super) const ERROR: Color = Color::Rgb(255, 95, 95);
-const LOGO_GRADIENT: [Color; 6] = [
-    Color::Rgb(180, 246, 72),
-    Color::Rgb(154, 226, 51),
-    Color::Rgb(128, 205, 31),
-    Color::Rgb(105, 183, 24),
-    Color::Rgb(82, 157, 28),
-    Color::Rgb(61, 128, 31),
-];
-const TEXTURE_GRADIENT: [Color; 7] = [
-    Color::Rgb(35, 75, 38),
-    Color::Rgb(49, 105, 39),
-    Color::Rgb(70, 139, 36),
-    Color::Rgb(95, 174, 31),
-    Color::Rgb(118, 185, 0),
-    Color::Rgb(145, 213, 37),
-    Color::Rgb(174, 238, 72),
-];
 
 impl JourneyWizard {
     #[cfg(test)]
@@ -58,12 +53,31 @@ impl JourneyWizard {
         self.render_with_brand(frame, None);
     }
 
+    #[cfg(test)]
     pub(super) fn render_with_brand(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>) {
+        self.render_scene(frame, brand, &Scene::settled());
+    }
+
+    /// Draw the screen for one frame of `scene`. Nothing fills the
+    /// background, so the terminal's own theme and transparency show; without
+    /// colour every cell keeps the terminal's colours.
+    pub(super) fn render_scene(
+        &self,
+        frame: &mut Frame<'_>,
+        brand: Option<BrandImage>,
+        scene: &Scene,
+    ) {
+        self.render_frame(frame, brand, scene);
+        if !scene.color {
+            for cell in frame.buffer_mut().content.iter_mut() {
+                cell.set_fg(Color::Reset).set_bg(Color::Reset);
+            }
+        }
+    }
+
+    fn render_frame(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>, scene: &Scene) {
         let area = frame.area();
-        frame.render_widget(
-            Block::new().style(Style::new().bg(Color::Rgb(5, 10, 7))),
-            area,
-        );
+        self.hero.set(None);
         if area.width < 72 || area.height < 24 {
             frame.render_widget(
                 Paragraph::new(
@@ -83,17 +97,29 @@ impl JourneyWizard {
         );
         let current = self.question();
         let reviewing = self.reviewing();
-        // Keep the wordmark steady on the summary; compact only when the
-        // terminal is short or the full YAML drawer is expanded.
-        let compact = (reviewing && self.show_configuration) || area.height < FULL_WORDMARK_HEIGHT;
+        // Keep the full wordmark steady across questions and review (including
+        // when YAML is expanded, since the review scrolls cleanly).
+        let compact = area.height < FULL_WORDMARK_HEIGHT;
         let rows = Layout::vertical([
-            Constraint::Length(if compact { 2 } else { 8 }),
+            Constraint::Length(if compact {
+                hero::COMPACT_HEIGHT
+            } else {
+                hero::FULL_HEIGHT
+            }),
             Constraint::Length(1),
             Constraint::Min(10),
             Constraint::Length(2),
         ])
         .split(body);
-        self.render_logo(frame, rows[0], brand.filter(|_| body.width >= 80), compact);
+        self.hero.set(Some((rows[0], compact)));
+        self.loading.set(None);
+        hero::render(
+            frame.buffer_mut(),
+            rows[0],
+            scene,
+            brand.filter(|_| body.width >= 80),
+            compact,
+        );
         let asking = self.started && matches!(&current, Ok(Some(_)));
         // The line of the active choice, which must stay on screen, and the
         // question's title line, which stays above it when the list scrolls.
@@ -114,12 +140,13 @@ impl JourneyWizard {
                 )),
             ]
         } else if let Ok(Some(question)) = current.as_ref() {
-            let (lines, active) = self.question_lines(question, rows[2].width);
+            let (lines, active) =
+                self.question_lines(question, rows[2].width.saturating_sub(GUTTER), scene);
             focus = active;
             title = Some(0);
             lines
         } else {
-            self.review_lines(review_text_area(rows[2]).width)
+            self.review_lines_with_scene(review_text_area(rows[2]).width, scene)
         };
         // Review lists them after the target, so the verdict opens the screen.
         if self.started
@@ -138,8 +165,17 @@ impl JourneyWizard {
                 rows[2],
                 Paragraph::new(lines).wrap(Wrap { trim: false }),
             );
+        } else if asking {
+            self.render_asking(frame, rows[2], lines, focus, title, scene);
         } else {
             render_question(frame, rows[2], lines, focus, title);
+        }
+        if let Some(progress) = scene.wave {
+            wave(
+                frame,
+                Rect::new(area.x, area.y, area.width, rows[3].y),
+                progress,
+            );
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
@@ -182,20 +218,13 @@ impl JourneyWizard {
         &self,
         question: &JourneyQuestion,
         width: u16,
+        scene: &Scene,
     ) -> (Vec<Line<'static>>, Option<usize>) {
-        let mut title = vec![Span::styled(
-            terminal_text(&labels::title(question)),
+        let title = decode_spans(
+            &terminal_text(&labels::title(question)),
+            scene,
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-        )];
-        // The resolver reveals later questions as answers arrive, so there is
-        // no stable total to show.
-        title.extend([
-            Span::raw("  "),
-            Span::styled(
-                format!("Step {}", self.history.len() + 1),
-                Style::new().fg(DIM),
-            ),
-        ]);
+        );
         let mut lines = vec![Line::from(title)];
         if let Some(image) = &self.automatic_image {
             // The release's image comes with the harness; a local or runtime
@@ -281,6 +310,14 @@ impl JourneyWizard {
         }
         lines.push(Line::from(""));
         let mut focus = None;
+        let loading_options = (scene.pose.scanning || scene.status.is_some())
+            && (question.id().ends_with("/image/ref")
+                || question.kind() == JourneyQuestionKind::Image
+                || question.kind() == JourneyQuestionKind::InferenceModel);
+        if loading_options {
+            lines.extend(loading_lines(scene, usize::from(width)));
+            return (lines, None);
+        }
         if question.choices().is_empty() || self.custom_answer {
             let cursor = Span::styled("▌", Style::new().fg(BRIGHT_GREEN));
             let suggested = self.placeholder(question);
@@ -300,24 +337,19 @@ impl JourneyWizard {
                     })
                 }
                 (suggested, _) => {
-                    lines.push(Line::from(vec![
-                        Span::styled(terminal_text(&self.input), Style::new().fg(WHITE)),
-                        cursor,
-                    ]));
+                    lines.push(self.input_line(cursor));
                     suggested
                         .is_some()
                         .then_some("Delete the text to use the suggestion again.")
                 }
             };
-            lines.push(Line::from(Span::styled(
-                "─".repeat(width as usize),
-                Style::new().fg(BRIGHT_GREEN),
-            )));
+            lines.push(rule_line(width, scene));
             if let Some(hint) = hint {
                 lines.push(Line::from(Span::styled(hint, Style::new().fg(MUTED))));
             }
         } else {
             let selected = self.choice_index(question);
+            let is_multi = question.kind() == JourneyQuestionKind::MultipleSelection;
             let images = self
                 .state()
                 .agent_images_request(question.id())
@@ -396,8 +428,26 @@ impl JourneyWizard {
                 choices.push(ChoiceItem::plain("Omit".into()));
             }
             let badge_col = usize::from(width).min(72);
+            let hotkeys = numbered(question);
+            if filterable(question) {
+                lines.push(self.filter_line(question));
+            }
             let mut current_group: Option<ImageGroup> = None;
+            let mut visible_row = 0usize;
             for (index, item) in choices.iter().enumerate() {
+                if !self.entry_visible(question, index) {
+                    continue;
+                }
+                let row_decode = if scene.choices_reveal < 1.0 {
+                    let row_start = (visible_row as f32 * 0.07).min(0.58);
+                    if scene.choices_reveal <= row_start {
+                        break;
+                    }
+                    ((scene.choices_reveal - row_start) / 0.42).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                visible_row += 1;
                 if is_image_question {
                     if let Some(group) = item.group {
                         if current_group != Some(group) {
@@ -421,14 +471,52 @@ impl JourneyWizard {
                 if index == selected {
                     focus = Some(lines.len());
                 }
-                lines.push(choice_line_with_badge(
-                    &item.label,
-                    item.badge
-                        .as_ref()
-                        .map(|(text, color)| (text.as_str(), *color)),
-                    index == selected,
-                    badge_col,
-                ));
+                if is_multi && index < choice_count {
+                    let raw = &question.choices()[index];
+                    let label = labels::choice(question, raw);
+                    let description = nemoclaw_authoring::network_presets()
+                        .iter()
+                        .find(|preset| raw.as_str() == Some(preset.name.as_str()))
+                        .map_or("", |preset| preset.description.as_str());
+                    let state = if !question.choice_enabled(raw) {
+                        CheckState::Disabled
+                    } else if self.checked(question).contains(raw) {
+                        CheckState::Checked
+                    } else {
+                        CheckState::Unchecked
+                    };
+                    let col_w = question
+                        .choices()
+                        .iter()
+                        .map(|v| Span::raw(labels::choice(question, v)).width())
+                        .max()
+                        .unwrap_or(12);
+                    lines.push(checkbox_line(
+                        &label,
+                        description,
+                        state,
+                        index == selected,
+                        col_w,
+                        hotkeys.then_some(index + 1),
+                        scene.selection,
+                    ));
+                } else {
+                    lines.push(choice_line_with_badge(
+                        &item.label,
+                        item.badge
+                            .as_ref()
+                            .map(|(text, color)| (text.as_str(), *color)),
+                        index == selected,
+                        badge_col,
+                        hotkeys.then_some(index + 1),
+                        scene.selection,
+                    ));
+                }
+                if row_decode < 1.0
+                    && let Some(line) = lines.last_mut()
+                {
+                    *line = decode_line(line, scene, row_decode, index, 3);
+                }
             }
             if let Some(images) = images {
                 let selected_ref = question.choices().get(selected).and_then(Value::as_str);
@@ -496,20 +584,6 @@ impl JourneyWizard {
         }
     }
 
-    /// Friendly harness label (e.g. "OpenClaw", "Hermes") for the sandbox
-    /// owning `question_id`, when available.
-    fn sandbox_harness_label(&self, question_id: &str) -> Option<String> {
-        let sandbox = question_id.strip_suffix("/image/ref")?;
-        let harness = self
-            .state()
-            .values()
-            .pointer(&format!("{sandbox}/harness/kind"))?;
-        Some(labels::field_value(
-            "/spec/sandboxes/*/harness/kind",
-            harness,
-        ))
-    }
-
     /// Readable primary label for an image choice, with its short digest as a
     /// right-aligned secondary badge so long tags never push the digest away
     /// and the SHA never appears twice.
@@ -528,12 +602,10 @@ impl JourneyWizard {
             .and_then(|images| images.details.get(reference))
             .map(|details| details.tags.as_slice())
             .unwrap_or(&[]);
-        let agent = self
-            .sandbox_harness_label(question_id)
-            .unwrap_or_else(|| "agent".to_owned());
-        if let Some(release) = self.capabilities.image_release(reference) {
+        let agent = self.sandbox_harness_label(Some(question_id));
+        if self.capabilities.image_release(reference).is_some() {
             return (
-                format!("Official {agent} image · {release}"),
+                summary::format_image_value(reference, agent.as_deref(), &self.capabilities),
                 digest,
                 ImageGroup::Official,
             );
@@ -543,9 +615,10 @@ impl JourneyWizard {
                 .iter()
                 .find_map(|tag| tag.rsplit_once(':').map(|(_, version)| version))
                 .filter(|version| is_real_tag(version));
+            let base = summary::format_image_value(reference, agent.as_deref(), &self.capabilities);
             let label = match version {
-                Some(version) => format!("Official {agent} image · {version}"),
-                None => format!("Official {agent} image"),
+                Some(version) => format!("{base} · {version}"),
+                None => base,
             };
             return (label, digest, ImageGroup::Official);
         }
@@ -563,7 +636,12 @@ impl JourneyWizard {
     }
 
     /// The review, with the open configuration file wrapped to `width`.
+    #[cfg(test)]
     pub(super) fn review_lines(&self, width: u16) -> Vec<Line<'static>> {
+        self.review_lines_with_scene(width, &Scene::settled())
+    }
+
+    fn review_lines_with_scene(&self, width: u16, scene: &Scene) -> Vec<Line<'static>> {
         let resolution = match self.resolution() {
             Ok(resolution) => resolution,
             Err(error) => {
@@ -584,17 +662,7 @@ impl JourneyWizard {
             .materialized_document()
             .map(|doc| format!("Ready to set up {}", terminal_text(&doc.metadata.name)))
             .unwrap_or_else(|| "Ready to set up your agent".to_owned());
-        let mut lines = vec![
-            Line::from(Span::styled(
-                heading,
-                Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(Span::styled(
-                "Check these settings. Nothing is installed or started yet.",
-                Style::new().fg(MUTED),
-            )),
-            Line::from(""),
-        ];
+        let mut lines = Vec::new();
         let assessment = resolution.target_assessment();
         // A target that blocks saving without a conflict is one the journey
         // requires compatible evidence from.
@@ -643,11 +711,23 @@ impl JourneyWizard {
             observations: self.observations(),
             target: assessment.map(|assessment| assessment.status),
         };
+        let rows = summary::rows(document, &facts);
+        let label_width = rail_label_width(rows.iter().map(|row| row.label.as_str()));
         lines.extend(
-            summary::rows(document, &facts)
-                .iter()
-                .flat_map(|row| summary_lines(row, width.into())),
+            rows.iter()
+                .flat_map(|row| summary_lines(row, label_width, width.into())),
         );
+        // Connect the completed ◇ stack directly into the Ready checkpoint with
+        // the same │ -> ● rail geometry so nothing jumps when entering review.
+        let checkpoint_start = lines.len();
+        lines.push(Line::from(Span::styled("│", Style::new().fg(DIM))));
+        lines.push(Line::from(vec![
+            Span::styled(
+                "● ",
+                Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(heading, Style::new().fg(WHITE).add_modifier(Modifier::BOLD)),
+        ]));
         lines.push(Line::from(""));
         let next_steps = summary::next_steps(document, &facts);
         if !next_steps.is_empty() {
@@ -672,6 +752,33 @@ impl JourneyWizard {
             lines.push(Line::from(""));
         }
         lines.extend(information_lines(&resolution));
+        if scene.status.is_some() {
+            lines.extend(loading_lines(scene, usize::from(width)));
+            lines.push(Line::from(""));
+        } else if self.saveable() {
+            let mut cta = vec![
+                Span::styled("Press ", Style::new().fg(WHITE)),
+                Span::styled(
+                    "Enter",
+                    Style::new().fg(BRIGHT_GREEN).add_modifier(Modifier::BOLD),
+                ),
+            ];
+            match &self.output {
+                Some(path) => {
+                    cta.push(Span::styled(" to save to ", Style::new().fg(WHITE)));
+                    cta.push(Span::styled(
+                        terminal_text(&path.display().to_string()),
+                        Style::new().fg(MUTED),
+                    ));
+                    cta.push(Span::styled(".", Style::new().fg(MUTED)));
+                }
+                None => {
+                    cta.push(Span::styled(" to save.", Style::new().fg(WHITE)));
+                }
+            }
+            lines.push(Line::from(cta));
+            lines.push(Line::from(""));
+        }
         match self.configuration() {
             Some(Ok(yaml)) => lines.extend(self.configuration_lines(&yaml, width)),
             Some(Err(reason)) => lines.push(Line::from(Span::styled(
@@ -681,16 +788,21 @@ impl JourneyWizard {
             None => {}
         }
         lines.extend(template_value_lines(resolution.kept()));
-        if self.saveable() {
-            let cta = match &self.output {
-                Some(path) => format!("Press Enter to save to {}.", path.display()),
-                None => "Press Enter to save.".to_owned(),
-            };
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                terminal_text(&cta),
-                Style::new().fg(BRIGHT_GREEN).add_modifier(Modifier::BOLD),
-            )));
+        if scene.decode < 1.0 && checkpoint_start < lines.len() {
+            let mut revealed = lines[..checkpoint_start].to_vec();
+            for (offset, line) in lines[checkpoint_start..].iter().enumerate() {
+                let row_start = (offset as f32 * 0.06).min(0.58);
+                if scene.decode <= row_start {
+                    break;
+                }
+                let row_decode = ((scene.decode - row_start) / 0.42).clamp(0.0, 1.0);
+                if row_decode >= 1.0 || line.spans.is_empty() {
+                    revealed.push(line.clone());
+                } else {
+                    revealed.push(decode_line(line, scene, row_decode, offset, 0));
+                }
+            }
+            return revealed;
         }
         lines
     }
@@ -747,7 +859,13 @@ impl JourneyWizard {
                 }
             )
         } else {
-            format!("{entry}     Enter  continue     ←  back     Esc  quit")
+            // While text is typed, ← moves the cursor, so back is ⇧Tab.
+            let back = if self.input.is_empty() {
+                "←"
+            } else {
+                "⇧Tab"
+            };
+            format!("{entry}     Enter  continue     {back}  back     Esc  quit")
         };
         let (controls, color) = match &self.error {
             Some(error) => (terminal_text(error), WARNING),
@@ -768,61 +886,6 @@ impl JourneyWizard {
                 rows[1],
             );
         }
-    }
-
-    fn render_logo(
-        &self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        brand: Option<BrandImage>,
-        compact: bool,
-    ) {
-        if compact {
-            // The brand image spans two rows: the wordmark and the texture.
-            let mut wordmark = Vec::new();
-            let mut texture = Vec::new();
-            if let Some(brand) = brand {
-                wordmark.extend([brand.placeholder(0), Span::raw("  ")]);
-                texture.extend([brand.placeholder(1), Span::raw("  ")]);
-            }
-            wordmark.push(Span::styled(
-                "NEMOCLAW",
-                Style::new()
-                    .fg(LOGO_GRADIENT[0])
-                    .add_modifier(Modifier::BOLD),
-            ));
-            let used = texture.iter().map(Span::width).sum::<usize>();
-            texture.extend(texture_line(usize::from(area.width).saturating_sub(used)).spans);
-            frame.render_widget(
-                Paragraph::new(vec![Line::from(wordmark), Line::from(texture)]),
-                area,
-            );
-            return;
-        }
-        let rows = [
-            "███╗   ██╗███████╗███╗   ███╗ ██████╗  ██████╗██╗      █████╗ ██╗    ██╗",
-            "████╗  ██║██╔════╝████╗ ████║██╔═══██╗██╔════╝██║     ██╔══██╗██║    ██║",
-            "██╔██╗ ██║█████╗  ██╔████╔██║██║   ██║██║     ██║     ███████║██║ █╗ ██║",
-            "██║╚██╗██║██╔══╝  ██║╚██╔╝██║██║   ██║██║     ██║     ██╔══██║██║███╗██║",
-            "██║ ╚████║███████╗██║ ╚═╝ ██║╚██████╔╝╚██████╗███████╗██║  ██║╚███╔███╔╝",
-            "╚═╝  ╚═══╝╚══════╝╚═╝     ╚═╝ ╚═════╝  ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝ ",
-        ];
-        let mut lines = vec![Line::from("")];
-        for (index, row) in rows.into_iter().enumerate() {
-            let mut spans = Vec::new();
-            if let Some(brand) = brand {
-                if (2..=3).contains(&index) {
-                    spans.push(brand.placeholder(index - 2));
-                } else {
-                    spans.push(Span::raw("      "));
-                }
-                spans.push(Span::raw("  "));
-            }
-            spans.push(Span::styled(row, Style::new().fg(LOGO_GRADIENT[index])));
-            lines.push(Line::from(spans));
-        }
-        lines.push(texture_line(area.width as usize));
-        frame.render_widget(Paragraph::new(lines), area);
     }
 }
 
@@ -882,118 +945,6 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
         ]),
     }
     lines
-}
-
-/// The algorithm and first 12 hex digits of `reference`'s digest, as Docker
-/// abbreviates image IDs, or `None` when it names no digest.
-struct ChoiceItem {
-    label: String,
-    badge: Option<(String, Color)>,
-    group: Option<ImageGroup>,
-}
-
-impl ChoiceItem {
-    fn plain(label: String) -> Self {
-        Self {
-            label,
-            badge: None,
-            group: None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ImageGroup {
-    Official,
-    Local,
-}
-
-/// Strip any `@sha256:...` digest and registry/organization URL prefixes so an
-/// image reads as a short, friendly name (for example `openclaw:local`).
-pub(super) fn friendly_image_name(raw: &str) -> String {
-    let without_digest = raw.split_once("@sha256:").map_or(raw, |(name, _)| name);
-    without_digest
-        .rsplit_once('/')
-        .map_or(without_digest, |(_, leaf)| leaf)
-        .to_owned()
-}
-
-/// Whether a Docker tag looks like a human-readable version or name rather
-/// than an untagged placeholder or raw hex commit hash.
-fn is_real_tag(tag: &str) -> bool {
-    !tag.is_empty()
-        && tag != "<none>"
-        && !(tag.len() >= 7 && tag.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
-fn short_digest(reference: &str) -> Option<String> {
-    let (_, hex) = reference.rsplit_once("@sha256:")?;
-    Some(format!("sha256:{}", hex.get(..12)?))
-}
-
-fn choice_line_with_badge(
-    value: &str,
-    badge: Option<(&str, Color)>,
-    active: bool,
-    width: usize,
-) -> Line<'static> {
-    let prefix = if active { "  ●  " } else { "  ○  " };
-    let label = terminal_text(value);
-    let label_style = if active {
-        Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().fg(MUTED)
-    };
-    let Some((badge_text, badge_color)) = badge else {
-        return Line::from(vec![
-            Span::styled(
-                prefix,
-                Style::new().fg(if active { BRIGHT_GREEN } else { MUTED }),
-            ),
-            Span::styled(label, label_style),
-        ]);
-    };
-    let badge_clean = terminal_text(badge_text);
-    let prefix_w = Span::raw(prefix).width();
-    let badge_w = Span::raw(badge_clean.as_str()).width();
-    let max_label_w = width.saturating_sub(prefix_w + badge_w + 2);
-    let shown = truncate_cells(&label, max_label_w);
-    let shown_w = Span::raw(shown.as_str()).width();
-    let gap = width.saturating_sub(prefix_w + shown_w + badge_w).max(2);
-    Line::from(vec![
-        Span::styled(
-            prefix,
-            Style::new().fg(if active { BRIGHT_GREEN } else { MUTED }),
-        ),
-        Span::styled(shown, label_style),
-        Span::raw(" ".repeat(gap)),
-        Span::styled(badge_clean, Style::new().fg(badge_color)),
-    ])
-}
-
-/// Truncate text to at most max_cells terminal columns, ending with an ellipsis
-/// when shortened.
-fn truncate_cells(text: &str, max_cells: usize) -> String {
-    if Span::raw(text).width() <= max_cells {
-        return text.to_owned();
-    }
-    if max_cells == 0 {
-        return String::new();
-    }
-    let limit = max_cells.saturating_sub(1);
-    let mut out = String::new();
-    let mut used = 0;
-    for ch in text.chars() {
-        let mut buf = [0u8; 4];
-        let w = Span::raw(&*ch.encode_utf8(&mut buf)).width();
-        if used + w > limit {
-            break;
-        }
-        out.push(ch);
-        used += w;
-    }
-    out.push('…');
-    out
 }
 
 /// Draw a question's `lines` in `area`. When they don't fit, scroll just far
@@ -1217,21 +1168,6 @@ fn yaml_line(line: &str) -> Line<'static> {
     }
 }
 
-fn texture_line(width: usize) -> Line<'static> {
-    const CELLS: [char; 14] = [
-        '⠁', '⠃', '⠇', '⡇', '⣇', '⣧', '⣷', '⣿', '⣾', '⣼', '⣸', '⢸', '⠸', '⠘',
-    ];
-    Line::from(
-        (0..width)
-            .map(|column| {
-                let wave = column % CELLS.len();
-                let color = TEXTURE_GRADIENT[(column / 7) % TEXTURE_GRADIENT.len()];
-                Span::styled(CELLS[wave].to_string(), Style::new().fg(color))
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-
 /// The target's status and every reason. A reason that blocks saving is an
 /// error; one that only leaves the target unverified is a warning.
 fn target_lines(assessment: &DiscoveryAssessment, blocked: bool) -> Vec<Line<'static>> {
@@ -1272,12 +1208,11 @@ fn target_color(assessment: &DiscoveryAssessment, blocked: bool) -> Color {
 }
 
 /// A summary row: the label in a column, the value, then its status.
-fn summary_lines(row: &summary::Row, width: usize) -> Vec<Line<'static>> {
-    const LABEL_WIDTH: usize = 10;
-    let hang = [Span::raw(" ".repeat(2 + LABEL_WIDTH + 1))];
+fn summary_lines(row: &summary::Row, label_width: usize, width: usize) -> Vec<Line<'static>> {
+    let hang = [Span::raw(" ".repeat(2 + label_width + 2))];
     let mut content = vec![Span::styled(
         terminal_text(&row.value),
-        Style::new().fg(WHITE),
+        Style::new().fg(MUTED_VALUE),
     )];
     if let Some(status) = &row.status {
         content.push(Span::styled(" · ", Style::new().fg(MUTED)));
@@ -1286,11 +1221,8 @@ fn summary_lines(row: &summary::Row, width: usize) -> Vec<Line<'static>> {
             Style::new().fg(if status.attention { WARNING } else { MUTED }),
         ));
     }
-    let label = Span::styled(
-        format!("  {:<LABEL_WIDTH$} ", row.label),
-        Style::new().fg(MUTED),
-    );
-    let mut lines = hanging_lines(vec![label], &hang, content, width);
+    let label = rail_row_prefix(&row.label, label_width, NVIDIA_GREEN);
+    let mut lines = hanging_lines(label, &hang, content, width);
     if let Some(detail) = &row.detail {
         lines.extend(hanging_lines(
             hang.to_vec(),
@@ -1326,4 +1258,107 @@ fn template_value_lines(kept: &[(String, Value)]) -> Vec<Line<'static>> {
         ))
     }));
     lines
+}
+
+/// The columns the focus bar takes beside the active question.
+const GUTTER: u16 = 2;
+
+impl JourneyWizard {
+    /// Draw the rail of completed steps above the active question, with the
+    /// luminous focus bar beside the question. The question keeps the room
+    /// it needs; the rail shows the latest steps that fit.
+    fn render_asking(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        lines: Vec<Line<'static>>,
+        focus: Option<usize>,
+        title: Option<usize>,
+        scene: &Scene,
+    ) {
+        let width = area.width.saturating_sub(GUTTER);
+        let needed = Paragraph::new(lines.clone())
+            .wrap(Wrap { trim: false })
+            .line_count(width);
+        let steps: Vec<&RailStep> = self.rail.iter().flatten().collect();
+        let room = usize::from(area.height).saturating_sub(needed + 1);
+        let floor = if area.height >= 18 { 2 } else { 0 };
+        let rows = steps
+            .len()
+            .min(room.max(floor))
+            .min(usize::from(area.height / 2));
+        let mut question = area;
+        if rows > 0 {
+            let rail = rail_lines(&steps, rows, area.width, scene);
+            let height = u16::try_from(rail.len()).unwrap_or(0).min(area.height);
+            frame.render_widget(Paragraph::new(rail), Rect { height, ..area });
+            question.y += height;
+            question.height = question.height.saturating_sub(height);
+        }
+        let text = Rect {
+            x: question.x + GUTTER,
+            width,
+            ..question
+        };
+        render_question(frame, text, lines, focus, title);
+        if (scene.pose.scanning || scene.status.is_some()) && needed >= 1 {
+            let start_y = text.y + u16::try_from(needed.saturating_sub(1)).unwrap_or(0);
+            if start_y < text.bottom() {
+                self.loading
+                    .set(Some(Rect::new(text.x, start_y, text.width, 1)));
+            }
+        }
+        let bar = Rect {
+            width: 1,
+            height: question.height.min(17),
+            ..question
+        };
+        focus_bar(frame.buffer_mut(), bar, scene);
+    }
+
+    /// The typed answer with its cursor: a bar after the text, or the
+    /// character under it shown in reverse.
+    fn input_line(&self, cursor: Span<'static>) -> Line<'static> {
+        let at = self.cursor_index();
+        let characters: Vec<char> = self.input.chars().collect();
+        let text = |range: &[char]| terminal_text(&range.iter().collect::<String>());
+        if at >= characters.len() {
+            return Line::from(vec![
+                Span::styled(terminal_text(&self.input), Style::new().fg(WHITE)),
+                cursor,
+            ]);
+        }
+        Line::from(vec![
+            Span::styled(text(&characters[..at]), Style::new().fg(WHITE)),
+            Span::styled(
+                text(&characters[at..=at]),
+                Style::new()
+                    .fg(BRIGHT_GREEN)
+                    .add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            ),
+            Span::styled(text(&characters[at + 1..]), Style::new().fg(WHITE)),
+        ])
+    }
+
+    /// The filter prompt over a long menu, or how to open it.
+    fn filter_line(&self, question: &JourneyQuestion) -> Line<'static> {
+        let Some(filter) = &self.filter else {
+            return Line::from(Span::styled("/  filter", Style::new().fg(DIM)));
+        };
+        let matches = (0..question.choices().len())
+            .filter(|&index| self.entry_visible(question, index))
+            .count();
+        Line::from(vec![
+            Span::styled(
+                "/ ",
+                Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(terminal_text(filter), Style::new().fg(WHITE)),
+            Span::styled("▌", Style::new().fg(BRIGHT_GREEN)),
+            Span::styled(
+                format!("  {matches} of {} · Esc clears", question.choices().len()),
+                Style::new().fg(DIM),
+            ),
+        ])
+    }
 }

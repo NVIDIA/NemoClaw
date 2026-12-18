@@ -65,13 +65,18 @@ pub async fn author(
         _ => ExpressMode::Off,
     };
     let state = load_journey(source, &capabilities)?;
-    let Some(yaml) = tui::run(capabilities, state, cancel, discover, express, output).await? else {
+    let Some(saved) = tui::run(capabilities, state, cancel, discover, express, output).await?
+    else {
         return Ok(false);
     };
     if cancel.is_cancelled() {
         return Err(Error::Cancelled.into());
     }
-    write_path(output, yaml.as_bytes())?;
+    write_path(output, saved.yaml.as_bytes())?;
+    // The terminal is restored: leave what was saved in the scrollback.
+    let _ = saved
+        .receipt
+        .write(&mut std::io::stderr(), tui::color_enabled());
     Ok(true)
 }
 

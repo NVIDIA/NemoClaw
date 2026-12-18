@@ -2,21 +2,25 @@
   "questions": {
     "/metadata/name": {
       "title": "Name your agent",
-      "description": "Lowercase letters, numbers, and hyphens."
+      "description": "Lowercase letters, numbers, and hyphens.",
+      "step": "Name"
     },
     "/spec/gateway/endpoint": {
       "title": "Gateway endpoint"
     },
     "/spec/gateway/management": {
-      "title": "How should NemoClaw reach its gateway?"
+      "title": "How should NemoClaw reach its gateway?",
+      "step": "Gateway"
     },
     "/spec/gateway/target": {
       "title": "Where should the sandbox run?",
-      "description": "Pick the container engine on this machine."
+      "description": "Pick the container engine on this machine.",
+      "step": "Runtime"
     },
     "/spec/gateway/target/docker/engine": {
       "title": "Where is your Docker engine?",
-      "description": "We couldn't find a running Docker engine. Start Docker and re-run, or enter its socket path (for example unix:///var/run/docker.sock)."
+      "description": "We couldn't find a running Docker engine. Start Docker and re-run, or enter its socket path (for example unix:///var/run/docker.sock).",
+      "step": "Docker engine"
     },
     "/spec/gateway/target/docker/networkCIDR": {
       "title": "Gateway network (CIDR)"
@@ -30,7 +34,8 @@
     },
     "/spec/gateway/target/podman/engine": {
       "title": "Where is your Podman engine?",
-      "description": "We couldn't find a running Podman engine. Start Podman and re-run, or enter its socket path."
+      "description": "We couldn't find a running Podman engine. Start Podman and re-run, or enter its socket path.",
+      "step": "Podman engine"
     },
     "/spec/gateway/target/podman/networkCIDR": {
       "title": "Gateway network (CIDR)"
@@ -39,11 +44,13 @@
       "title": "Gateway port"
     },
     "/spec/inferenceProviders/*/api": {
-      "title": "Which inference API should the harness speak?"
+      "title": "Which inference API should the harness speak?",
+      "step": "Inference API"
     },
     "/spec/inferenceProviders/*/endpoint": {
       "title": "Where is the inference endpoint?",
-      "description": "Enter the complete HTTP or HTTPS endpoint URL."
+      "description": "Enter the complete HTTP or HTTPS endpoint URL.",
+      "step": "Endpoint"
     },
     "/spec/sandboxes/*/agent/auth/method": {
       "title": "Agent authentication"
@@ -56,21 +63,25 @@
     },
     "/spec/sandboxes/*/agent/inference/routes/*/overrides/extensions/context_window": {
       "title": "Model context window, in tokens",
-      "description": "The most tokens the model accepts in one request. Pi needs it for a model it doesn't ship."
+      "description": "The most tokens the model accepts in one request. Pi needs it for a model it doesn't ship.",
+      "step": "Context window"
     },
     "/spec/sandboxes/*/agent/inference/routes/*/overrides/model": {
       "title": "Which model?",
-      "description": "Pick a suggestion, or enter a model ID from your provider."
+      "description": "Pick a suggestion, or enter a model ID from your provider.",
+      "step": "Model"
     },
     "/spec/sandboxes/*/agent/name": {
       "title": "Name the agent"
     },
     "/spec/sandboxes/*/harness/kind": {
       "title": "Which agent do you want to run?",
-      "description": "NemoClaw runs it in an isolated sandbox. You can change this later."
+      "description": "NemoClaw runs it in an isolated sandbox. You can change this later.",
+      "step": "Agent"
     },
     "/spec/sandboxes/*/image/ref": {
-      "title": "Sandbox image"
+      "title": "Sandbox image",
+      "step": "Image"
     },
     "/spec/sandboxes/*/network/policy": {
       "title": "Network policy"
@@ -241,18 +252,21 @@
     },
     "inference:preset": {
       "title": "Which model provider should your agent use?",
-      "description": "You'll enter an API key during apply (never saved to disk)."
+      "description": "You'll enter an API key during apply (never saved to disk).",
+      "step": "Provider"
     },
     "network:presets": {
       "title": "What else may your agent reach on the internet?",
-      "description": "By default it can reach only its model provider. Press Space to add access, then Enter to continue."
+      "description": "By default it can reach only its model provider. Press Space to add access, then Enter to continue.",
+      "step": "Internet"
     },
     "model:/max_tokens": {
       "title": "Maximum response tokens"
     },
     "route:selection": {
       "title": "Choose a model route to configure",
-      "description": "Each route keeps its own provider, model, and settings."
+      "description": "Each route keeps its own provider, model, and settings.",
+      "step": "Model route"
     }
   },
   "choices": {

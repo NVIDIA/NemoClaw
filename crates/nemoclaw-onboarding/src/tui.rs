@@ -4,8 +4,14 @@
 //! Terminal frontend over the single sparse journey resolver.
 
 mod app;
+mod choices;
+mod hero;
 mod labels;
 mod logo;
+mod motion;
+mod prism;
+mod rail;
+mod receipt;
 mod saved;
 mod summary;
 mod terminal;
@@ -15,4 +21,5 @@ mod view;
 
 #[cfg(test)]
 pub(crate) use app::JourneyWizard;
+pub(crate) use terminal::color_enabled;
 pub(crate) use terminal::run;
