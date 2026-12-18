@@ -1,8 +1,8 @@
 {
   "questions": {
     "/metadata/name": {
-      "title": "Name this deployment",
-      "description": "A human-readable DNS label for this desired-state document."
+      "title": "Name your agent",
+      "description": "Lowercase letters, numbers, and hyphens."
     },
     "/spec/gateway/endpoint": {
       "title": "Gateway endpoint"
@@ -12,10 +12,11 @@
     },
     "/spec/gateway/target": {
       "title": "Where should the sandbox run?",
-      "description": "The gateway runs every sandbox on a container engine or an existing cluster."
+      "description": "Pick the container engine on this machine."
     },
     "/spec/gateway/target/docker/engine": {
-      "title": "Gateway engine socket"
+      "title": "Where is your Docker engine?",
+      "description": "We couldn't find a running Docker engine. Start Docker and re-run, or enter its socket path (for example unix:///var/run/docker.sock)."
     },
     "/spec/gateway/target/docker/networkCIDR": {
       "title": "Gateway network (CIDR)"
@@ -28,7 +29,8 @@
       "description": "A value NemoClaw passes unchanged to the gateway's OpenShift Route, such as a setting the cluster's router reads."
     },
     "/spec/gateway/target/podman/engine": {
-      "title": "Gateway engine socket"
+      "title": "Where is your Podman engine?",
+      "description": "We couldn't find a running Podman engine. Start Podman and re-run, or enter its socket path."
     },
     "/spec/gateway/target/podman/networkCIDR": {
       "title": "Gateway network (CIDR)"
@@ -57,15 +59,15 @@
       "description": "The most tokens the model accepts in one request. Pi needs it for a model it doesn't ship."
     },
     "/spec/sandboxes/*/agent/inference/routes/*/overrides/model": {
-      "title": "Choose the model",
-      "description": "Choose a suggestion or enter another model identifier."
+      "title": "Which model?",
+      "description": "Pick a suggestion, or enter a model ID from your provider."
     },
     "/spec/sandboxes/*/agent/name": {
       "title": "Name the agent"
     },
     "/spec/sandboxes/*/harness/kind": {
-      "title": "Choose your agent harness",
-      "description": "The harness is the agent environment NemoClaw installs and isolates. More harnesses will be offered later."
+      "title": "Which agent do you want to run?",
+      "description": "NemoClaw runs it in an isolated sandbox. You can change this later."
     },
     "/spec/sandboxes/*/image/ref": {
       "title": "Sandbox image"
@@ -238,8 +240,12 @@
       "title": "Read timeout (seconds)"
     },
     "inference:preset": {
-      "title": "How should your agent reach its model?",
-      "description": "Hosted inference keeps model compute outside the sandbox."
+      "title": "Which model provider should your agent use?",
+      "description": "You'll enter an API key during apply (never saved to disk)."
+    },
+    "network:presets": {
+      "title": "What else may your agent reach on the internet?",
+      "description": "By default it can reach only its model provider. Press Space to add access, then Enter to continue."
     },
     "model:/max_tokens": {
       "title": "Maximum response tokens"
@@ -250,6 +256,15 @@
     }
   },
   "choices": {
+    "network:presets": {
+      "github": "GitHub",
+      "npm": "npm",
+      "pypi": "PyPI",
+      "huggingface": "Hugging Face",
+      "brave": "Brave Search",
+      "weather": "Weather APIs",
+      "public-reference": "Public reference APIs"
+    },
     "/spec/gateway/management": {
       "managed": "Install and manage a local gateway",
       "external": "Connect to an existing gateway"

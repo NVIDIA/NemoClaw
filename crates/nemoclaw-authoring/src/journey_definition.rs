@@ -110,6 +110,9 @@ pub struct JourneyDefinition {
     /// The harnesses the harness question offers, in order. None offers every
     /// harness the catalog advertises.
     pub(crate) offered_harnesses: Option<Vec<String>>,
+    /// The gateway targets the target question offers, in order. None offers
+    /// every target the SDK schema defines.
+    pub(crate) offered_targets: Option<Vec<String>>,
     /// The values, by document path, a harness starts with when the person
     /// chooses it.
     pub(crate) harness_values: BTreeMap<String, Vec<(String, Value)>>,
@@ -129,6 +132,7 @@ impl JourneyDefinition {
             omit: BTreeSet::new(),
             omit_scopes: BTreeSet::new(),
             offered_harnesses: None,
+            offered_targets: None,
             harness_values: BTreeMap::new(),
             harness_asks: BTreeMap::new(),
             target_prerequisites: BTreeSet::new(),
@@ -181,6 +185,20 @@ impl JourneyDefinition {
             let harness = harness.into();
             if !offered.contains(&harness) {
                 offered.push(harness);
+            }
+        }
+        self
+    }
+
+    /// Offer only these gateway targets, in this order, instead of every target
+    /// the SDK schema defines. A template that names another target keeps it as
+    /// the suggestion, and the menu adds it for that run.
+    pub fn offer_targets(mut self, targets: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        let offered = self.offered_targets.get_or_insert_with(Vec::new);
+        for target in targets {
+            let target = target.into();
+            if !offered.contains(&target) {
+                offered.push(target);
             }
         }
         self
@@ -294,6 +312,16 @@ impl JourneyDefinition {
             return Err(diagnostic(
                 "journey",
                 "offered harnesses must name at least one harness",
+            ));
+        }
+        if self
+            .offered_targets
+            .as_ref()
+            .is_some_and(|offered| offered.is_empty())
+        {
+            return Err(diagnostic(
+                "journey",
+                "offered targets must name at least one target",
             ));
         }
         // A journey edits its one sandbox; an answer must not create another.

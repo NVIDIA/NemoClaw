@@ -91,9 +91,8 @@ pub(super) fn title(question: &JourneyQuestion) -> String {
 pub(super) fn description(question: &JourneyQuestion) -> Option<String> {
     if keys(question.id())[1] == "/spec/sandboxes/*/image/ref" {
         return Some(format!(
-            "Immutable image reference, pinned by SHA-256 digest. Required on every gateway target. Build: {}. For a release, use its listed image digest; draft images require registry access: {}.",
+            "The container image that runs your agent inside the sandbox. Choose a local or release image, or build one from source: {}",
             nemoclaw_sdk::documentation_url(nemoclaw_authoring::BUILD_AGENT_IMAGES),
-            nemoclaw_sdk::documentation_url("docs/get-started/install.md"),
         ));
     }
     question_text(question.id())

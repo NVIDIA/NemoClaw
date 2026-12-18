@@ -434,16 +434,22 @@ impl ExpressDriver {
     fn next_action(&mut self, screen: &str) -> Option<ExpressAction> {
         // Match the fixed footer ("Enter  save") rather than the scrollable
         // body so long review reasons cannot clip it off a 40-row terminal.
-        if screen.contains("Review your deployment") && screen.contains("Enter  save") {
+        if screen.contains("Ready to set up") && screen.contains("Enter  save") {
             return Some(ExpressAction::Save);
         }
-        let active = screen.lines().find(|line| line.contains('●'))?;
+        let active = screen.lines().find(|line| {
+            line.contains('●') && !line.contains("Sandbox image") && !line.contains("Service image")
+        })?;
         let choose = |expected: Option<&str>, steps: &mut usize, answered: &mut bool| {
             let Some(digest) = expected.and_then(short_digest) else {
                 *answered = true;
                 return ExpressAction::Enter;
             };
-            if active.contains(&digest) {
+            let selected_matches = active.contains(&digest)
+                || screen
+                    .lines()
+                    .any(|line| line.contains("Selected image:") && line.contains(&digest));
+            if selected_matches {
                 *answered = true;
                 ExpressAction::Enter
             } else if active.contains("Type another image") || *steps >= 128 {
@@ -581,7 +587,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         };
         let ready_for_save =
             last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3));
-        if shown.contains("Review your deployment") && shown.contains("Enter  save") {
+        if shown.contains("Ready to set up") && shown.contains("Enter  save") {
             if ready_for_save {
                 trace.push("action=Save".to_owned());
                 last_review_enter = Some(Instant::now());
@@ -1977,7 +1983,7 @@ fn express_driver_reads_differential_ratatui_frames_through_vt100() {
     // Frame 5: Review screen reusing unchanged 'e' in "Review" and 'e'/'a' in
     // "Enter  save" (the exact diff pattern that broke stream stripping).
     parser.process(
-        "\x1b[4;5HR\x1b[4;7Hview your deployment\x1b[K\
+        "\x1b[4;5HR\x1b[4;7Hady to set up openclaw\x1b[K\
          \x1b[39;5HEnt\x1b[39;9Hr  s\x1b[39;14Hve     ↑/↓  scroll\x1b[K"
             .as_bytes(),
     );
