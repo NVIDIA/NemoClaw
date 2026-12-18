@@ -133,8 +133,11 @@ describe("semantic E2E phase checker", () => {
         file: "test/e2e/live/bootstrap-install-smoke.test.ts",
         project: "e2e-live",
       },
+      {
+        file: "test/e2e/live/config-export/config-export-v1-validation.test.ts",
+        project: "e2e-live",
+      },
       { file: "test/e2e/live/launchable-smoke.test.ts", project: "e2e-live" },
-      { file: "test/e2e/live/registry-targets.test.ts", project: "e2e-live" },
       { file: "test/e2e/live/unselected-regression.test.ts", project: "e2e-live" },
       { file: "test/platform/images/vllm-docker-storage.test.ts", project: "integration" },
     ]);

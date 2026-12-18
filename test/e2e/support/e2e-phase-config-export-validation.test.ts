@@ -34,7 +34,7 @@ import {
   type ConfigExportValidationDependencies,
   ConfigExportValidationPhaseFixture,
   parseConfigExport,
-} from "../fixtures/phases/config-export-validation.ts";
+} from "../live/config-export/config-export-v1-evidence.ts";
 import { startTestProgress } from "../fixtures/progress.ts";
 import { SecretStore } from "../fixtures/secrets.ts";
 import { ShellProbe, type ShellProbeResult } from "../fixtures/shell-probe.ts";

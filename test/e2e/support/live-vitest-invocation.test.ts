@@ -41,9 +41,9 @@ describe("validateLiveProject (#6961)", () => {
 
 describe("validateLiveTestPath (#6961)", () => {
   it("accepts a real live test path", () => {
-    expect(validateLiveTestPath("test/e2e/live/registry-targets.test.ts")).toBe(
-      "test/e2e/live/registry-targets.test.ts",
-    );
+    expect(
+      validateLiveTestPath("test/e2e/live/config-export/config-export-v1-validation.test.ts"),
+    ).toBe("test/e2e/live/config-export/config-export-v1-validation.test.ts");
   });
 
   it("rejects paths outside the live test root", () => {
@@ -154,7 +154,7 @@ describe("buildLiveVitestArgs (#6961)", () => {
   it("builds the standard invocation with a selector", () => {
     expect(
       buildLiveVitestArgs({
-        testPath: "test/e2e/live/registry-targets.test.ts",
+        testPath: "test/e2e/live/config-export/config-export-v1-validation.test.ts",
         selector: "^ubuntu-repo-cloud-openclaw:",
       }),
     ).toEqual([
@@ -162,7 +162,7 @@ describe("buildLiveVitestArgs (#6961)", () => {
       "run",
       "--project",
       "e2e-live",
-      "test/e2e/live/registry-targets.test.ts",
+      "test/e2e/live/config-export/config-export-v1-validation.test.ts",
       "-t",
       "^ubuntu-repo-cloud-openclaw:",
       "--silent=false",
@@ -293,7 +293,11 @@ describe("runLiveVitestCommand (#6961)", () => {
 
     expect(() =>
       runLiveVitestCommand(
-        [...validArgs, "--test-path", "test/e2e/live/registry-targets.test.ts"],
+        [
+          ...validArgs,
+          "--test-path",
+          "test/e2e/live/config-export/config-export-v1-validation.test.ts",
+        ],
         spawn,
       ),
     ).toThrow(/must not be repeated/);

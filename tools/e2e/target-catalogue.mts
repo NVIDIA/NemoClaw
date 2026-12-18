@@ -266,7 +266,7 @@ function runtimeAgnosticTarget(
 
 const hostedConfigExport = {
   targetId: "config-export-inference-hosted",
-  testFile: "test/e2e/live/config-export-inference-hosted.test.ts",
+  testFile: "test/e2e/live/config-export/config-export-inference-hosted.test.ts",
   releaseRequired: false,
   installMode: "credential-free",
   installNonInteractive: true,
@@ -921,6 +921,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     restoreCli: true,
     exposeCliBin: true,
     owningPaths: [
+      "test/e2e/live/config-export/config-export-inference-local.ts",
+      "test/e2e/live/config-export/config-export-v1-evidence.ts",
       "test/e2e/live/gpu-e2e-helpers.ts",
       "test/e2e/live/gpu-e2e-ollama.ts",
       "test/e2e/fixtures/native-local-chat.ts",
@@ -982,7 +984,10 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     runnerKey: "hermes-discord",
     hostPreparation: "hermes-swap",
     runnerComparison: true,
-    owningPaths: ["test/e2e/fixtures/hermes-config-export-live.ts"],
+    owningPaths: [
+      "test/e2e/live/config-export/config-export-hermes.ts",
+      "test/e2e/live/config-export/config-export-v1-evidence.ts",
+    ],
     environment: {
       ...hostedInference,
       NEMOCLAW_AGENT: "hermes",
@@ -1249,6 +1254,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     selector: "^network-policy:",
     shard: "live-probes",
     owningPaths: [
+      "test/e2e/live/config-export/config-export-sandbox-policy.ts",
       "test/e2e/live/network-policy-transient-provider.ts",
       "test/e2e/live/restricted-onboard-helpers.ts",
       "src/commands/config/",
@@ -1676,7 +1682,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/adapters/fs/config-export-file.ts",
       "src/lib/config/",
       "src/lib/domain/config/",
-      "test/e2e/fixtures/hermes-config-export-live.ts",
+      "test/e2e/live/config-export/config-export-v1-evidence.ts",
+      "test/e2e/live/config-export/config-export-hermes.ts",
       "test/e2e/live/hermes-skill-lifecycle.ts",
     ],
     environment: {
@@ -1849,7 +1856,8 @@ export const E2E_CATALOGUE_SHARED_PATHS = [
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const DISPLAY_NAME_PATTERN = /^[A-Z][A-Za-z0-9 .'+()-]+: [^/\r\n]{1,72}$/u;
 const DISPLAY_NAME_METADATA_PATTERN = /\b(?:catalogue|e2e|live)\b|(?:issue[-\s]*|#\s*)\d+/iu;
-const TEST_FILE_PATTERN = /^test\/e2e\/live\/[A-Za-z0-9._-]+[.]test[.]ts$/u;
+export const CATALOGUE_TEST_FILE_PATTERN =
+  /^test\/e2e\/live\/(?:config-export\/)?[A-Za-z0-9._-]+[.]test[.]ts$/u;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Z][A-Z0-9_]*$/u;
 const SELECTOR_PATTERN = /^[A-Za-z0-9_./^$=:@+-]+$/u;
 const E2E_CATALOGUE_RUNNER_KEY_SET = new Set<string>(E2E_CATALOGUE_RUNNER_KEYS);
@@ -1891,7 +1899,7 @@ export function validateE2eTargetCatalogue(
       );
     }
     displayNames.add(entry.displayName);
-    if (!TEST_FILE_PATTERN.test(entry.testFile)) {
+    if (!CATALOGUE_TEST_FILE_PATTERN.test(entry.testFile)) {
       throw new Error(`E2E target ${entry.id} has an invalid test file`);
     }
     if (!E2E_EXECUTION_PROFILES.includes(entry.profile)) {

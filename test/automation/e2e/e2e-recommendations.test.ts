@@ -869,7 +869,7 @@ jobs:
   live-targets:
     if: \${{ inputs.jobs == '' }}
     steps:
-      - run: npx vitest run --project e2e-live test/e2e/live/registry-targets.test.ts
+      - run: npx vitest run --project e2e-live test/e2e/live/config-export/config-export-v1-validation.test.ts
   token-rotation:
     if: \${{ (inputs.jobs == '' && inputs.targets == '') || contains(format(',{0},', inputs.jobs), ',token-rotation,') }}
     steps:

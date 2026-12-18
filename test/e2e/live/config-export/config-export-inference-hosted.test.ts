@@ -7,27 +7,27 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { DEFAULT_CLOUD_MODEL } from "../../../src/lib/inference/config.ts";
+import { DEFAULT_CLOUD_MODEL } from "../../../../src/lib/inference/config.ts";
 import {
   NVIDIA_HOSTED_CREDENTIAL_ENV,
   NVIDIA_HOSTED_LOGICAL_PROVIDER,
   NVIDIA_HOSTED_NATIVE_ENDPOINT,
-} from "../../../src/lib/inference/native-nvidia/contract.ts";
+} from "../../../../src/lib/inference/native-nvidia/contract.ts";
 import {
   OPENROUTER_SMOKE,
   openRouterSmokeEnvironment,
-} from "../../../tools/e2e/hosted-provider-smoke.mts";
-import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
-import { expect, test, type E2ETargetFixtures } from "../fixtures/e2e-test.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
-import { requirePublicNvidiaSwitchKey } from "../fixtures/hosted-inference.ts";
+} from "../../../../tools/e2e/hosted-provider-smoke.mts";
+import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
+import { expect, test, type E2ETargetFixtures } from "../../fixtures/e2e-test.ts";
+import { startFakeOpenAiCompatibleServer } from "../../fixtures/fake-openai-compatible.ts";
+import { requirePublicNvidiaSwitchKey } from "../../fixtures/hosted-inference.ts";
 import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
   readPrivateConfigExport,
-} from "../fixtures/phases/config-export-validation.ts";
-import { resolveVerifiedCloudflaredBinary } from "./cloudflared-prerequisite.ts";
-import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
+} from "./config-export-v1-evidence.ts";
+import { resolveVerifiedCloudflaredBinary } from "../cloudflared-prerequisite.ts";
+import { startPublicMcpHttpsTunnel } from "../mcp-bridge-servers.ts";
 
 const GATEWAY = "nemoclaw";
 const API = "openai-completions";

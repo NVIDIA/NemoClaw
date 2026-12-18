@@ -553,6 +553,18 @@ describe("E2E workflow plan", () => {
     ],
     ["channels-stop-start", ["channels-stop-start-openclaw", "channels-stop-start-hermes"]],
     ["security-posture", ["security-posture-openclaw", "security-posture-hermes"]],
+    [
+      "config-export-inference-hosted",
+      [
+        "config-export-inference-hosted-compatible-endpoint",
+        "config-export-inference-hosted-nvidia",
+        "config-export-inference-hosted-openrouter",
+      ],
+    ],
+    ["config-export-inference-hosted-hermes", ["security-posture-hermes"]],
+    ["config-export-inference-local", ["gpu-e2e"]],
+    ["config-export-messaging", ["hermes-discord"]],
+    ["config-export-sandbox-policy", ["network-policy"]],
   ])("maps the %s selector to its concrete catalogue executions", (selector, expected) => {
     const plan = buildE2eWorkflowPlan({ jobs: selector });
     expect(
@@ -937,6 +949,18 @@ describe("E2E workflow plan", () => {
       testFile: "test/e2e/live/common-egress-agent.test.ts",
     });
     expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toEqual([canonicalId]);
+  });
+
+  it("retains export validation when its shared evidence code changes", () => {
+    const plan = buildE2eWorkflowPlan(
+      {},
+      { changedFiles: ["test/e2e/live/config-export/config-export-v1-evidence.ts"] },
+    );
+    expect(plan.matrix).toEqual(buildE2eWorkflowPlan().matrix);
+    expect(plan.catalogueMatrices.standard.map((row) => row.id)).toContain("gpu-e2e");
+    expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toEqual(
+      expect.arrayContaining(["hermes-discord", "security-posture-hermes"]),
+    );
   });
 
   it("selects no jobs when no E2E job owns a changed file", () => {

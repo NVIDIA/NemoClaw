@@ -1057,7 +1057,7 @@ This preserves the locked dependency versions and avoids npm resolving a new pee
 Both jobs verify that the SDK connection API loads before running tests.
 This keeps the private optional dependency available for SDK-backed commands such as configuration export.
 
-The `network-policy` target also owns live configuration-export evidence for #10938, #11854, and PR #11065.
+The `config-export-sandbox-policy` checks run in the `network-policy` target for #10938, #11854, and PR #11065.
 After restricted OpenClaw onboarding with two read-only agents, it invokes the candidate `config export` command through the real SDK connection.
 It requires the command to reject the secondary-agent roster without producing a document.
 It then changes the fixture's recorded sandbox fingerprint and again requires export to fail without creating a file.
@@ -1068,7 +1068,7 @@ adapter tests own individual wire shapes and malformed responses, while successf
 export evidence remains with its owning scenarios. The assertion budget is lowered with the removed
 successful-export checks.
 
-The `security-posture-hermes` target owns the corresponding live Hermes export evidence for #11286.
+The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
 After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
 and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
 the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
@@ -3075,6 +3075,21 @@ substitution, and sandbox isolation.
 Use `config-export-<area>[-<variant>]` for a config export target and its test filename.
 For example, use `config-export-inference-local` for local inference or
 `config-export-messaging` for messaging.
+
+The export checks live under [`live/config-export/`](live/config-export/).
+The workflow reuses the existing sandbox setup for the checks that run inside another target.
+
+| Migration feature | Selector or job | Export evidence |
+| --- | --- | --- |
+| Hosted inference | `config-export-inference-hosted`, `config-export-inference-hosted-hermes` | Hosted route YAML and Hermes launcher parity |
+| Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
+| Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
+| Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | Base policy in the exported YAML, plus refusal for secondary agents or identity drift |
+| v1 validation | [Typed E2E targets](live/config-export/config-export-v1-validation.test.ts) | Required v1 parsing on Docker, export refusal on Podman, and evidence for targets that produce no sandbox |
+
+The local inference, Hermes, messaging, and policy selectors reuse the `gpu-e2e`,
+`security-posture-hermes`, `hermes-discord`, and `network-policy` jobs.
+The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on success.
 
 ### Hosted inference
 

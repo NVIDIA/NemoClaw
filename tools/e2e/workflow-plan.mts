@@ -28,6 +28,7 @@ import {
 import { DGX_STATION_DISPATCH_TARGET } from "./dispatch-contract.mts";
 import { normalizeE2eSelectorIds } from "./selector-aliases.mts";
 import {
+  CATALOGUE_TEST_FILE_PATTERN,
   catalogueExclusionReason,
   catalogueHostPackages,
   catalogueMatrix,
@@ -108,7 +109,8 @@ const REGISTRY_OWNING_PATHS = [
   "nemoclaw-blueprint/",
   "src/lib/onboard/",
   "test/e2e/fixtures/",
-  "test/e2e/live/registry-targets.test.ts",
+  "test/e2e/live/config-export/config-export-v1-evidence.ts",
+  "test/e2e/live/config-export/config-export-v1-validation.test.ts",
   "test/e2e/registry/",
   "tools/e2e/onboard-timeout-contract.mts",
 ] as const;
@@ -328,7 +330,7 @@ function isCatalogueMatrixRow(value: unknown): value is E2eCatalogueMatrixRow {
     typeof value.target_id === "string" &&
     /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value.target_id) &&
     typeof value.test_file === "string" &&
-    /^test\/e2e\/live\/[A-Za-z0-9._-]+[.]test[.]ts$/u.test(value.test_file) &&
+    CATALOGUE_TEST_FILE_PATTERN.test(value.test_file) &&
     typeof value.timeout_minutes === "number" &&
     Number.isInteger(value.timeout_minutes) &&
     value.timeout_minutes > 0 &&

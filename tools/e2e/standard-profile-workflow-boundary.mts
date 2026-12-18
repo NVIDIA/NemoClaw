@@ -486,7 +486,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     '[[ "$SHARD" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]',
     '[[ "$CANDIDATE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]',
     '[[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]',
-    '[[ "$TEST_FILE" =~ ^test/e2e/live/[A-Za-z0-9._-]+\\.test\\.ts$ ]]',
+    '[[ "$TEST_FILE" =~ ^test/e2e/live/(config-export/)?[A-Za-z0-9._-]+\\.test\\.ts$ ]]',
     '[[ "$ARTIFACT_LAYOUT" == "target-shard" || "$ARTIFACT_LAYOUT" == "flat-shard" ]]',
     'artifact_directory="e2e-artifacts/live/${TARGET_ID}"',
     'artifact_directory="${artifact_directory}-${SHARD}"',

@@ -19,7 +19,7 @@ decisions.
 The target runner cutover is complete:
 
 - `e2e.yaml` is the target workflow.
-- `test/e2e/live/registry-targets.test.ts` is the registry-driven
+- `test/e2e/live/config-export/config-export-v1-validation.test.ts` is the registry-driven
   live target entrypoint.
 - `test/e2e/fixtures/` owns phase fixtures, clients, artifact
   capture, redaction, cleanup, and shell-probe bridges.
