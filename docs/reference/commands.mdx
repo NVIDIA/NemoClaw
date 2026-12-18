@@ -405,13 +405,14 @@ Export verifies the source's provider and profile binding, including the Hermes-
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
-The export leaves out settings that have no confirmed v1 equivalent and lists each one in the export report.
-These are the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, and the OpenClaw and Hermes interface settings.
+The export translates supported OpenClaw and Hermes tool disclosure (`harness.settings.tools.toolSearch` and `harness.settings.tools.tool_search.enabled`), supported native tool settings, enabled skills (`agent.skills`), and supported remote or local `stdio` MCP servers (`agent.mcp.servers`, with `kind: api` credential references in `spec.integrations` for HTTPS bearer or header credentials).
+It flags user-supplied skill directories, externally operated MCP services, local `stdio` MCP file dependencies, and per-server MCP tool restrictions as `review` entries in the export report.
+The export leaves out settings that have no confirmed v1 equivalent or require manual preparation and lists each one in the export report.
+These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, Deep Agents progressive tool disclosure, enabled Hermes Nous tool gateways, external or user-installed plugins, unsupported MCP transports or literal headers, OpenClaw OTLP observability, and the OpenClaw and Hermes interface settings.
 For hosted inference, each route keeps its model and maximum-token setting.
 A retained agent timeout is exported as `harness.runtime.timeout_seconds`.
 The command rejects a managed OpenClaw sandbox with secondary agents and produces no document.
 Secondary-agent export remains deferred until the v1 schema defines that representation.
-Hermes export fails when Hermes tool gateways are enabled.
 Export still verifies the retained Hermes interface settings before it leaves them out.
 The retained dashboard URL must be `http://127.0.0.1:<port>` with a port from `1024` through `65535`; a retained `browserUrl` must match it.
 The registry `dashboardPort` must match the URL port, except that it may be absent for port `18789`.

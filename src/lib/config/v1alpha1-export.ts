@@ -69,6 +69,34 @@ export interface V1Alpha1VllmService {
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
 
+export interface V1Alpha1ExportMcpServer {
+  readonly transport: "streamable-http" | "sse" | "stdio";
+  readonly url: string;
+  readonly args?: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+  readonly exposure: "harness_native";
+  readonly custom_headers?: Readonly<Record<string, string>>;
+}
+
+export type V1Alpha1SkillDirectoryEntry =
+  | Readonly<{ folder: string; skill?: never }>
+  | Readonly<{ skill: string; folder?: never }>;
+
+export interface V1Alpha1ExportSkills {
+  readonly directories?: readonly V1Alpha1SkillDirectoryEntry[];
+  readonly duplicates?: "reject";
+  readonly bundled?: Readonly<{
+    enabled?: boolean;
+    include?: readonly string[];
+    exclude?: readonly string[];
+  }>;
+}
+
+export interface V1Alpha1ExportTools {
+  readonly enabled?: readonly string[];
+  readonly blocked?: readonly string[];
+}
+
 export interface V1Alpha1ExportAgent {
   readonly name: string;
   readonly inference: Readonly<{
@@ -79,7 +107,10 @@ export interface V1Alpha1ExportAgent {
     }>[];
   }>;
   readonly auth?: Readonly<{ method: "api-key" }>;
-  readonly integrationRefs?: readonly `${WebSearchProvider}-search`[];
+  readonly integrationRefs?: readonly string[];
+  readonly tools?: Readonly<V1Alpha1ExportTools>;
+  readonly skills?: Readonly<V1Alpha1ExportSkills>;
+  readonly mcp?: Readonly<{ servers: Readonly<Record<string, V1Alpha1ExportMcpServer>> }>;
 }
 
 interface V1Alpha1ExportSandboxBase {
@@ -107,7 +138,7 @@ export type V1Alpha1ExportHarnessSettings = Readonly<{
 interface V1Alpha1ExportHarness {
   readonly kind: V1Alpha1FabricHarnessKind;
   readonly runtime?: Readonly<{ timeout_seconds: number }>;
-  readonly settings?: V1Alpha1ExportHarnessSettings;
+  readonly settings?: Readonly<Record<string, unknown>>;
 }
 
 /** A read-only Docker volume the sandbox mounts; the gateway must allow driver configuration. */
@@ -130,17 +161,17 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
 export type V1Alpha1ExportApiRule = Readonly<{ allow: Readonly<{ method: string; path: string }> }>;
 
 /** A key-authenticated HTTP API whose key OpenShell holds and sends only with the allowed requests. */
-export type V1Alpha1ExportIntegration = Readonly<{
+export type V1Alpha1ApiIntegration = Readonly<{
   kind: "api";
   endpoints: readonly string[];
   credential: Readonly<{ env: string }>;
-  /** The variable the harness's search client reads; it holds a placeholder, never the key. */
-  sandboxEnv: string;
-  /** Omitted for bearer, v1's default. */
-  authStyle?: "header";
+  sandboxEnv?: string;
+  authStyle?: "bearer" | "header";
   headerName?: string;
-  rules: readonly V1Alpha1ExportApiRule[];
+  rules?: readonly V1Alpha1ExportApiRule[];
 }>;
+
+export type V1Alpha1ExportIntegration = V1Alpha1ApiIntegration;
 
 /** Producer-owned pre-release v1 shape emitted by v0. */
 export interface V1Alpha1Export {
@@ -157,7 +188,7 @@ export interface V1Alpha1Export {
     inferenceProviders: Readonly<
       Record<string, Readonly<V1Alpha1HostedInferenceProvider | V1Alpha1ServiceInferenceProvider>>
     >;
-    integrations?: Readonly<Record<`${WebSearchProvider}-search`, V1Alpha1ExportIntegration>>;
+    integrations?: Readonly<Record<string, V1Alpha1ExportIntegration>>;
     sandboxes: Readonly<Record<string, V1Alpha1ExportSandbox>>;
   }>;
 }

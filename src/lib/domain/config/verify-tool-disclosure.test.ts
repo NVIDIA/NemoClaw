@@ -63,8 +63,11 @@ describe("managed tool-disclosure export", () => {
     expect(result.publish).not.toHaveBeenCalled();
     const [yaml] = result.writeStdout.mock.calls[0]!;
     const document = asExportedConfig(YAML.parse(yaml));
-    // v1 has no tool-disclosure field; the control is adapter-native, so it is not exported.
+    // OpenClaw direct disclosure maps to harness.settings.tools.toolSearch: false (#15306).
     expect(document.spec.sandboxes.alpha!.agent).not.toHaveProperty("tools");
+    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
+      tools: { toolSearch: false },
+    });
     // The V0 image's process and filesystem sections are left out (#14580).
     expect(document.spec.sandboxes.alpha!.network.policy.explicit).not.toHaveProperty("process");
     expect(document.spec.sandboxes.alpha!.network.policy.explicit).not.toHaveProperty(
@@ -93,14 +96,14 @@ describe("managed tool-disclosure export", () => {
   });
 
   it.each([undefined, "progressive"] as const)(
-    "omits target-default progressive tools for registry selection %s (#12132)",
+    "maps progressive tools to harness.settings.tools.toolSearch for registry selection %s (#15306)",
     async (toolDisclosure) => {
       const result = await exportSnapshots([snapshot({ registry: entry({ toolDisclosure }) })]);
       expect(result.outcome.ok).toBe(true);
       const [yaml] = result.writeStdout.mock.calls[0]!;
-      expect(asExportedConfig(YAML.parse(yaml)).spec.sandboxes.alpha!.agent).not.toHaveProperty(
-        "tools",
-      );
+      const sandbox = asExportedConfig(YAML.parse(yaml)).spec.sandboxes.alpha!;
+      expect(sandbox.agent).not.toHaveProperty("tools");
+      expect(sandbox.harness.settings).toEqual({ tools: { toolSearch: true } });
     },
   );
 

@@ -4,7 +4,10 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { SEARCH_API_DEFINITIONS, V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
-import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
+import {
+  createV1ParseConsumer,
+  summarizeV1Parse,
+} from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import {
   braveSnapshot,
@@ -17,6 +20,7 @@ import {
   tavilySnapshot,
   tunedSnapshot,
 } from "./export-source-test-fixture";
+import { toolingSnapshot } from "../../../../test/e2e/support/config-export-tooling-fixture";
 
 const consumer = createV1ParseConsumer();
 afterAll(consumer.dispose);
@@ -42,9 +46,24 @@ const cases = [
   { name: "hermes tavily", source: () => tavilySnapshot("hermes"), example: V1_EXAMPLE.hermes },
   { name: "openclaw proxy", source: proxySnapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
+  {
+    name: "openclaw skills, MCP, and tool settings",
+    source: () => toolingSnapshot("openclaw"),
+    example: V1_EXAMPLE.openclaw,
+  },
+  {
+    name: "hermes skills, MCP, and tool settings",
+    source: () => toolingSnapshot("hermes"),
+    example: V1_EXAMPLE.hermes,
+  },
+  {
+    name: "deepagents skills and MCP",
+    source: () => toolingSnapshot("langchain-deepagents-code"),
+    example: V1_EXAMPLE.deepagents,
+  },
 ];
 
-describe("parsed web-search shape (#14580, #15388)", () => {
+describe("parsed web-search and MCP integration shape (#14580, #15388, #15306)", () => {
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
     { name: "openclaw brave", source: braveSnapshot, provider: "brave" },
     { name: "openclaw tavily", source: () => tavilySnapshot("openclaw"), provider: "tavily" },
@@ -90,6 +109,37 @@ describe("parsed web-search shape (#14580, #15388)", () => {
       ]);
       expect(document.spec.gateway.config).toEqual({
         "openshell.drivers.docker": { allow_driver_config: true },
+      });
+    },
+  );
+
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
+    "exposes skills, MCP servers, and collision-free MCP API integrations in the parsed v1 document",
+    testTimeoutOptions(15 * 60_000),
+    async () => {
+      const exported = await exportSnapshots([toolingSnapshot("openclaw")]);
+      const parsed = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
+      const summary = summarizeV1Parse(parsed);
+      expect(summary.sandboxes.alpha).toMatchObject({
+        integrationRefs: ["mcp-bookings", "mcp-alerts"],
+        skillDirectories: [
+          { skill: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture" },
+        ],
+        mcpServers: ["alerts", "bookings", "local-notes"],
+      });
+      expect(summary.integrations).toEqual({
+        "mcp-bookings": {
+          endpoints: ["https://api.githubcopilot.com/mcp"],
+          credentialReference: "BOOKINGS_API_KEY",
+        },
+        "mcp-alerts": {
+          endpoints: ["https://alerts.example.com/sse"],
+          credentialReference: "BOOKINGS_API_KEY",
+        },
+      });
+      expect(parsed.document.spec.integrations).toMatchObject({
+        "mcp-bookings": { sandboxEnv: "BOOKINGS_API_KEY" },
+        "mcp-alerts": { sandboxEnv: "MCP_ALERTS_KEY" },
       });
     },
   );

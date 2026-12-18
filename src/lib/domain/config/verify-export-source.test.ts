@@ -617,30 +617,53 @@ describe("config export source verification (#10938)", () => {
   });
 
   it.each([
-    { label: "stale direct selection", selection: "direct", retained: "progressive" },
-    { label: "unregistered direct profile", selection: undefined, retained: "direct" },
-    { label: "matching direct selection and profile", selection: "direct", retained: "direct" },
-  ] as const)("does not publish Hermes with $label", async ({ selection, retained }) => {
+    {
+      label: "stale direct selection",
+      selection: "direct",
+      retained: "progressive",
+      category: "drifted",
+    },
+    {
+      label: "unregistered direct profile",
+      selection: undefined,
+      retained: "direct",
+      category: "missing-provenance",
+    },
+  ] as const)("does not publish Hermes with $label", async ({ selection, retained, category }) => {
     const workload = managedWorkload(
       { ...hermesProfileInput(), toolDisclosure: retained },
       hermesImageRef,
     );
     const result = await exportSnapshots([hermesSnapshot({ toolDisclosure: selection, workload })]);
-    expect(result.outcome).toMatchObject({ ok: false, failure: { kind: "observation" } });
-    expect(result.outcome).not.toMatchObject({
+    expect(result.outcome).toMatchObject({
+      ok: false,
       failure: {
-        findings: expect.arrayContaining([expect.objectContaining({ category: "drifted" })]),
+        kind: "observation",
+        findings: expect.arrayContaining([expect.objectContaining({ category })]),
       },
     });
     expect(result.writeStdout).not.toHaveBeenCalled();
     expect(result.publish).not.toHaveBeenCalled();
   });
 
-  it.each(["progressive", "direct"])(
-    "rejects Hermes tool disclosure %s at the verified value boundary",
+  it("exports Hermes direct tool disclosure when registry and profile agree (#15306)", async () => {
+    const workload = managedWorkload(
+      { ...hermesProfileInput(), toolDisclosure: "direct" },
+      hermesImageRef,
+    );
+    const result = await exportSnapshots([hermesSnapshot({ toolDisclosure: "direct", workload })]);
+    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+    const document = asExportedConfig(YAML.parse(result.writeStdout.mock.calls[0]![0]));
+    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
+      tools: { tool_search: { enabled: false } },
+    });
+  });
+
+  it.each(["progressive", "direct"] as const)(
+    "accepts Hermes tool disclosure %s at the verified value boundary (#15306)",
     (disclosure) => {
       const source = verifiedSource(verify(hermesSnapshot()));
-      expect(Check(ExportSourceValuesSchema, { ...source, tools: { disclosure } })).toBe(false);
+      expect(Check(ExportSourceValuesSchema, { ...source, tools: { disclosure } })).toBe(true);
     },
   );
 
@@ -1204,6 +1227,7 @@ describe("dashboard settings export", () => {
     // Interfaces are left out until v1 and V0 port meanings are confirmed equivalent.
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
+      settings: { tools: { tool_search: { enabled: true } } },
     });
     expect(document.spec.sandboxes.alpha!.agent).toEqual({
       name: "primary",
@@ -1275,7 +1299,7 @@ describe("dashboard settings export", () => {
     expect(explicit.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(explicit.writeStdout.mock.calls).toEqual(legacy.writeStdout.mock.calls);
     const document = asExportedConfig(YAML.parse(explicit.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("settings");
+    expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
   });
 
   it("preserves inference and execution tuning alongside dashboard settings (#10904)", async () => {

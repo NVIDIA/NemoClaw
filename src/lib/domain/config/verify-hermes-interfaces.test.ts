@@ -106,7 +106,7 @@ describe("Hermes retained interface export", () => {
     const exported = await exportSnapshots([hermesInterfacesSnapshot(18789, 19119, false, 8642)]);
     expect(exported.outcome.ok).toBe(true);
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("settings");
+    expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
   });
 
   it.each([undefined, null, 8642])(
@@ -117,7 +117,7 @@ describe("Hermes retained interface export", () => {
       expect(legacy.outcome.ok).toBe(true);
       expect(legacy.writeStdout.mock.calls).toEqual(current.writeStdout.mock.calls);
       const document = asExportedConfig(YAML.parse(legacy.writeStdout.mock.calls[0]![0]));
-      expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("settings");
+      expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
     },
   );
 
@@ -125,8 +125,11 @@ describe("Hermes retained interface export", () => {
     const exported = await exportSnapshots([hermesSnapshot({ hermesApiPort: 8643 })]);
     expect(exported.outcome.ok).toBe(true);
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
-    // Interface settings have no confirmed v1 equivalent, so the harness carries only its kind.
-    expect(document.spec.sandboxes.alpha!.harness).toEqual({ kind: "nvidia.fabric.hermes" });
+    // Interface settings have no confirmed v1 equivalent, so the harness omits interfaces.
+    expect(document.spec.sandboxes.alpha!.harness).toEqual({
+      kind: "nvidia.fabric.hermes",
+      settings: { tools: { tool_search: { enabled: true } } },
+    });
   });
 
   it("exports the same disabled dashboard when onboarding allocated a port other than 18789", async () => {
@@ -135,7 +138,7 @@ describe("Hermes retained interface export", () => {
     expect(allocated.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(allocated.writeStdout.mock.calls).toEqual(defaultPort.writeStdout.mock.calls);
     const document = asExportedConfig(YAML.parse(allocated.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("settings");
+    expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
   });
 
   it("exports a disabled dashboard with an allocated port when the profile has no browser URL", async () => {

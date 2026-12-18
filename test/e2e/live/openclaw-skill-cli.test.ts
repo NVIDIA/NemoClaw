@@ -14,6 +14,7 @@ import {
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { testHomeEnvironment } from "../fixtures/environment-profiles.ts";
 import { requireHostedInferenceConfig } from "../fixtures/hosted-inference.ts";
+import { verifyOpenClawToolingConfigExportLive } from "../fixtures/openclaw-tooling-config-export-live.ts";
 import { createPublicInstallWorkspace } from "../fixtures/public-install-workspace.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
@@ -126,17 +127,13 @@ test(
         "install and onboard the OpenClaw sandbox",
         "confirm OpenClaw runtime directories",
         "install and list the workspace skill through NemoClaw",
+        "export skills, MCP, and tool settings and refuse drifted MCP state",
         "remove only the canonical writable-root copy",
         "record the stateless native-agent contract",
       ],
     },
   },
   async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox, secrets, skip }) => {
-    expect(
-      fs.existsSync(CLI_ENTRYPOINT),
-      "run `npm run build:cli` before live repo CLI targets",
-    ).toBe(true);
-
     await artifacts.target.declare({
       id: "openclaw-skill-cli",
       boundary: "install-sh-onboard-and-public-stateless-openclaw-skill-lifecycle",
@@ -151,6 +148,7 @@ test(
         "a fresh OpenClaw session consumes only the replacement skill token",
         "the installed SKILL.md lands under ${OPENCLAW_WORKSPACE_DIR}/skills/<id>",
         "nemoclaw skill list streams the native OpenClaw list",
+        "nemoclaw config export publishes the installed skill, MCP bridge, stdio MCP, and tool settings without secrets and refuses drifted MCP state",
         "nemoclaw skill remove deletes only the canonical writable-root copy",
         "a same-name OpenClaw copy outside that root remains untouched",
       ],
@@ -276,6 +274,19 @@ test(
     });
     expect(agentVerify.exitCode, resultText(agentVerify)).toBe(0);
     expect(resultText(agentVerify)).not.toContain(STALE_SKILL_TOKEN);
+
+    progress.phase("export skills, MCP, and tool settings and refuse drifted MCP state");
+    const toolingExport = await verifyOpenClawToolingConfigExportLive({
+      artifacts,
+      cleanup,
+      env,
+      expectedSkillPath: EXPECTED_WORKSPACE_SKILL_PATH,
+      host,
+      redactionValues: [apiKey],
+      sandbox,
+      sandboxName: SANDBOX_NAME,
+    });
+    expect(toolingExport.passed).toBe(true);
 
     progress.phase("remove only the canonical writable-root copy");
     await expectSandboxShellZero(

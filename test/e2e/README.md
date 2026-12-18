@@ -1109,6 +1109,20 @@ attached before testing its rewrite. Its health check requires Hermes's `"ok"` r
 continuing because later phases depend on that instance being ready. No live assertion count
 increases.
 
+The `openclaw-skill-cli` target also owns the live skills, MCP, and tool-settings export boundary for
+Issue #15306. After `nemoclaw skill install` and agent verification on the live OpenClaw sandbox, its shared
+`openclaw-tooling-config-export-live` fixture adds a managed OpenShell MCP bridge with a denied tool,
+stages a local `stdio` MCP server referencing a missing script alongside `tools.codeMode`, runs
+`nemoclaw config export`, validates the published v1alpha1 YAML, report entries, secret omission, and
+pinned-v1 parse when `protoc` is present, then introduces live MCP URL drift and requires export to
+refuse without publishing a file before restoring `openclaw.json` and removing the temporary MCP bridge.
+Domain, CLI integration (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
+(`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic transport/header/skill
+mapping, schema boundaries, and pinned-v1 parsing across OpenClaw, Hermes, and Deep Agents. The target
+retires its redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent live commands invoke
+`CLI_ENTRYPOINT` directly and package-contract tests own CLI entrypoint presence; no live assertion
+count increases.
+
 The `ubuntu-repo-cloud-langchain-deepagents-code` target owns live Deep Agents export evidence for
 Issue #11860. Its ordered checks first exercise opt-in observability and thread approval, then restore
 the disabled baseline. Observability turns register unique prompts before execution. Cleanup uses the

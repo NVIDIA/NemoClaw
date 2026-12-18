@@ -3,6 +3,11 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import type {
+  VerifiedExportAgentTooling,
+  VerifiedRemoteMcpServer,
+  VerifiedStdioMcpServer,
+} from "./export-tooling-evidence";
 import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
@@ -78,12 +83,188 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
-  if (source.tools !== undefined) {
+  if (source.agent === "langchain-deepagents-code" && source.tools?.disclosure === "progressive") {
     found.push(
-      omitted("tools.disclosure", "v1 has no equivalent setting.", source.tools.disclosure),
+      omitted(
+        "tools.disclosure",
+        "nvidia.fabric.langchain.deepagents has no tool-search setting in its Fabric adapter schema; v1 presents Deep Agents tools directly unless custom middleware is provided in a derived image.",
+        source.tools.disclosure,
+      ),
+    );
+  }
+  if (source.tools?.enabledGateways && source.tools.enabledGateways.length > 0) {
+    found.push(
+      omitted(
+        "tools.enabledGateways",
+        "Agent Configs has no Nous tool-gateway broker. Configure equivalent api integrations, MCP servers, or plugins on the destination deployment.",
+        source.tools.enabledGateways,
+      ),
     );
   }
   return found;
+}
+
+function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  if (skills.enabledSkills.length > 0 || skills.configuredFolders.length > 0) {
+    found.push({
+      field: "skills.directories",
+      kind: "review",
+      message:
+        "skills.directories references user-supplied skill files in the V0 sandbox that export does not copy. Mount a volume or build a derived v1 image providing these paths, or update agent.skills.directories to match the destination mount target.",
+      value: {
+        ...(skills.configuredFolders.length > 0 ? { folders: skills.configuredFolders } : {}),
+        skills: skills.enabledSkills.map((entry) => ({
+          name: entry.name,
+          path: entry.path,
+          files: entry.files,
+        })),
+      },
+    });
+  }
+  for (const unresolved of skills.unresolvedDirectories) {
+    found.push(
+      omitted(
+        unresolved.field,
+        `${unresolved.reason}; mount a prepared directory at an absolute sandbox path and add it to agent.skills.directories.`,
+        unresolved.path,
+      ),
+    );
+  }
+  for (const disabled of skills.disabledSkills) {
+    found.push(
+      omitted(
+        disabled.field,
+        "disabled skills are left out of agent.skills.directories.",
+        disabled.name,
+      ),
+    );
+  }
+  if (skills.unsupportedBundledReason) {
+    found.push(omitted("skills.bundled", skills.unsupportedBundledReason));
+  }
+  return found;
+}
+
+function remoteMcpServerMessage(server: VerifiedRemoteMcpServer): string {
+  if (server.credential) {
+    return `${server.sourceField} connects to an externally operated MCP service. Export the host variable referenced by spec.integrations.${server.credential.integrationName} and verify service reachability and adapter limits.`;
+  }
+  if (!server.networkGranted) {
+    return `${server.sourceField} connects to an externally operated MCP service with no matching rule in network_policies. Ensure the service is running and add a network grant or explicit policy rule for its host and port.`;
+  }
+  return `${server.sourceField} connects to an externally operated MCP service. Ensure the service is running and reachable from the destination deployment.`;
+}
+
+function remoteMcpEntries(server: VerifiedRemoteMcpServer): ExportOmission[] {
+  const found: ExportOmission[] = [
+    {
+      field: server.sourceField,
+      kind: "review",
+      message: remoteMcpServerMessage(server),
+      value: {
+        endpoint: server.url,
+        networkGranted: server.networkGranted,
+        transport: server.transport,
+        ...(server.credential ? { integration: server.credential.integrationName } : {}),
+      },
+    },
+  ];
+  if (server.denyTools.length > 0) {
+    found.push({
+      field: `${server.sourceField}.denyTools`,
+      kind: "review",
+      message: `${server.sourceField}.denyTools: YAML api integrations admit full path-subtree requests on authenticated endpoints and the selected Fabric adapter does not declare per-server MCP tool filters. Use agent.tools.blocked or HCL openshell_api MCP rules when tool-level enforcement is required.`,
+      value: server.denyTools,
+    });
+  }
+  if (server.omittedHeadersCount > 0) {
+    found.push(
+      omitted(
+        `${server.sourceField}.headers`,
+        "literal authentication headers were left out; declare an api integration with a host environment reference and a custom_headers placeholder.",
+        { omittedCount: server.omittedHeadersCount },
+      ),
+    );
+  }
+  if (server.oauthOmitted) {
+    found.push(
+      omitted(
+        `${server.sourceField}.oauth`,
+        "V0 MCP OAuth state is not portable; configure supported Fabric MCP authentication or an OpenShell OAuth-refresh provider on v1.",
+      ),
+    );
+  }
+  return found;
+}
+
+function stdioMcpEntries(server: VerifiedStdioMcpServer): ExportOmission[] {
+  const found: ExportOmission[] = [
+    {
+      field: server.sourceField,
+      kind: "review",
+      message: `${server.sourceField} runs a local stdio MCP server. Package its executable, referenced files, and dependencies in a derived v1 image or mount them on a volume.`,
+      value: {
+        command: server.command,
+        files: server.requiredFiles,
+        ...(server.missingFiles.length > 0 ? { missingFiles: server.missingFiles } : {}),
+      },
+    },
+  ];
+  if (server.omittedEnvCount > 0) {
+    found.push(
+      omitted(
+        `${server.sourceField}.env`,
+        "sensitive stdio environment entries were left out; supply required runtime variables in the destination deployment.",
+        { omittedCount: server.omittedEnvCount },
+      ),
+    );
+  }
+  return found;
+}
+
+function mcpOmissions(mcp: VerifiedExportAgentTooling["mcp"]): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  for (const server of mcp.servers) {
+    if (server.kind === "remote") found.push(...remoteMcpEntries(server));
+    else found.push(...stdioMcpEntries(server));
+  }
+  for (const server of mcp.omittedServers) {
+    found.push(
+      omitted(server.sourceField, server.reason, {
+        transport: server.transport,
+        ...(server.endpoint ? { endpoint: server.endpoint } : {}),
+      }),
+    );
+  }
+  return found;
+}
+
+function toolAndPluginOmissions(
+  toolSettings: VerifiedExportAgentTooling["toolSettings"],
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  for (const entry of toolSettings.omittedToolSettings) {
+    found.push(omitted(entry.field, entry.reason));
+  }
+  for (const plugin of toolSettings.omittedPlugins) {
+    found.push(
+      omitted(plugin.sourceField, plugin.reason, {
+        id: plugin.id,
+        ...(plugin.path ? { path: plugin.path } : {}),
+      }),
+    );
+  }
+  return found;
+}
+
+function agentToolingOmissions(source: VerifiedExportSource): ExportOmission[] {
+  if (!source.agentTooling) return [];
+  return [
+    ...skillOmissions(source.agentTooling.skills),
+    ...mcpOmissions(source.agentTooling.mcp),
+    ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+  ];
 }
 
 function fabricImageOmissions(
@@ -145,18 +326,24 @@ function openClawSearchReview(
   ];
 }
 
-function endpointTls(source: VerifiedExportSource): Set<unknown> {
+function endpointMarkers(source: VerifiedExportSource): {
+  readonly tls: Set<unknown>;
+  readonly hasCredentialBinding: boolean;
+} {
   const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
     .network_policies;
-  const found = new Set<unknown>();
+  const tls = new Set<unknown>();
+  let hasCredentialBinding = false;
   for (const [name, network] of Object.entries(networks ?? {})) {
     // Provider-composed entries are not exported, so their TLS spelling is not changed.
     if (isOpenShellProviderRule(name)) continue;
     for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
-      found.add((endpoint as { tls?: unknown }).tls);
+      const record = endpoint as { tls?: unknown; credential_binding?: unknown };
+      tls.add(record.tls);
+      if (record.credential_binding !== undefined) hasCredentialBinding = true;
     }
   }
-  return found;
+  return { tls, hasCredentialBinding };
 }
 
 function providerRuleOmissions(source: VerifiedExportSource): ExportOmission[] {
@@ -207,28 +394,40 @@ function binaryReview(source: VerifiedExportSource): ExportOmission[] {
 }
 
 function policyChanges(source: VerifiedExportSource): ExportOmission[] {
-  const tls = endpointTls(source);
-  const field = "network_policies[].endpoints[].tls";
+  const { tls, hasCredentialBinding } = endpointMarkers(source);
+  const tlsField = "network_policies[].endpoints[].tls";
   return [
+    ...(hasCredentialBinding
+      ? [
+          {
+            field: "network_policies[].endpoints[].credential_binding",
+            kind: "changed" as const,
+            before: "provider",
+            after: null,
+            message:
+              "network_policies[].endpoints[].credential_binding: V0 static MCP provider bindings are omitted from explicit policy because v1 binds endpoint credentials through spec.integrations.",
+          },
+        ]
+      : []),
     ...(tls.has("passthrough")
       ? [
           {
-            field,
+            field: tlsField,
             kind: "changed" as const,
             before: "passthrough",
             after: "skip",
-            message: `${field}: passthrough is written as skip, the v1 name for a raw TLS tunnel.`,
+            message: `${tlsField}: passthrough is written as skip, the v1 name for a raw TLS tunnel.`,
           },
         ]
       : []),
     ...(tls.has("terminate")
       ? [
           {
-            field,
+            field: tlsField,
             kind: "changed" as const,
             before: "terminate",
             after: null,
-            message: `${field}: terminate is written by omitting tls, which is v1's automatic TLS termination.`,
+            message: `${tlsField}: terminate is written by omitting tls, which is v1's automatic TLS termination.`,
           },
         ]
       : []),
@@ -247,6 +446,7 @@ export function exportOmissions(
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
+    ...agentToolingOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, hasAgentImage),
     ...openClawSearchReview(source, documentUid),

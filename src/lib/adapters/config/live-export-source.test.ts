@@ -1165,6 +1165,7 @@ describe("live export snapshot reader", () => {
       expect(document.spec.sandboxes.alpha?.harness).toEqual({
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
+        settings: { tools: { toolSearch: true } },
       });
       // The report header names the omitted OTLP settings; the document must not carry them.
       expect(JSON.stringify(document)).not.toContain("otlp");
@@ -1437,10 +1438,11 @@ describe("dashboard export observation", () => {
     const yaml = writeStdout.mock.calls[0]?.[0] ?? "";
     expect(yaml).not.toContain(readFailureCanary);
     const document = asExportedConfig(YAML.parse(yaml));
-    // Interfaces and tool disclosure have no exact v1 equivalent, so they are reported, not exported.
+    // Interfaces are reported, while OpenClaw tool disclosure maps to harness.settings.tools.toolSearch.
     expect(document.spec.sandboxes.alpha?.harness).toEqual({
       kind: "nvidia.fabric.openclaw",
       runtime: { timeout_seconds: 600 },
+      settings: { tools: { toolSearch: false } },
     });
     expect(document.spec.sandboxes.alpha!.agent).not.toHaveProperty("tools");
   });
