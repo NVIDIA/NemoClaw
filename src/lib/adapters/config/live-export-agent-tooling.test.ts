@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,17 @@ import * as sandboxCommandSdk from "../openshell/sandbox-command-sdk";
 import * as sanitizedCapture from "../openshell/sanitized-capture";
 
 const tempDirs: string[] = [];
+const hasUv = spawnSync("uv", ["--version"], { stdio: "ignore" }).status === 0;
+
+function runPythonInspect(pythonCode: string, withPyYaml = false): string {
+  return hasUv
+    ? execFileSync(
+        "uv",
+        ["run", ...(withPyYaml ? ["--with", "pyyaml"] : []), "python3", "-I", "-c", pythonCode],
+        { encoding: "utf8" },
+      )
+    : execFileSync("python3", ["-I", "-c", pythonCode], { encoding: "utf8" });
+}
 
 function makeSandboxRoot(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-tooling-inspect-"));
@@ -246,11 +257,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
 
     const command = buildAgentToolingInspectCommand("hermes", root);
     const pythonCode = command[4]!;
-    const stdout = execFileSync(
-      "uv",
-      ["run", "--with", "pyyaml", "python3", "-I", "-c", pythonCode],
-      { encoding: "utf8" },
-    );
+    const stdout = runPythonInspect(pythonCode, true);
     const parsed = parseAgentToolingInspectOutput("hermes", stdout);
 
     expect(parsed.skills.enabledSkills).toEqual([
@@ -318,9 +325,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
 
     const command = buildAgentToolingInspectCommand("langchain-deepagents-code", root);
     const pythonCode = command[4]!;
-    const stdout = execFileSync("uv", ["run", "python3", "-I", "-c", pythonCode], {
-      encoding: "utf8",
-    });
+    const stdout = runPythonInspect(pythonCode);
     const parsed = parseAgentToolingInspectOutput("langchain-deepagents-code", stdout);
 
     expect(parsed.skills.enabledSkills).toEqual([
