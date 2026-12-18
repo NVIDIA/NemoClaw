@@ -451,11 +451,12 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let _ = child.wait();
             break None;
         }
-        let shown = {
+        let (shown, quiet) = {
             let guard = screen.lock().unwrap();
-            visible(&guard.0)
+            (visible(&guard.0), guard.1.elapsed())
         };
         let fresh = &shown[cursor_pos.min(shown.len())..];
+        let frame_complete = quiet >= Duration::from_millis(250) || fresh.contains("↑/↓");
         let wants_down = |segment: &str, expected: Option<&str>, steps: usize| -> bool {
             steps < 64
                 && expected
@@ -473,6 +474,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
             let _ = master.write_all(b"\r");
         } else if !answered_1
             && fresh.contains('●')
+            && frame_complete
             && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(400))
         {
             if wants_down(fresh, expected_agent.as_deref(), steps_1) {
@@ -489,6 +491,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         } else if answered_1
             && !answered_2
             && fresh.contains('●')
+            && frame_complete
             && last_step_at.is_none_or(|at| at.elapsed() > Duration::from_millis(400))
         {
             if wants_down(fresh, expected_runtime.as_deref(), steps_2) {
