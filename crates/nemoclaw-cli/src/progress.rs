@@ -91,7 +91,9 @@ fn run(
         return;
     };
     let mut output = io::stderr();
-    let mut display = inline.then(|| Inline::new(header.as_deref()).ok()).flatten();
+    let mut display = inline
+        .then(|| Inline::new(header.as_deref()).ok())
+        .flatten();
     if display.is_none()
         && let Some(header) = &header
     {

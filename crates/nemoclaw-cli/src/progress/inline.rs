@@ -137,7 +137,7 @@ pub(super) fn panel_height(lines: &[String], width: u16, height: u16) -> u16 {
         .max(1)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) fn insert_line<B: Backend>(
     terminal: &mut Terminal<B>,
     line: &str,
@@ -205,7 +205,7 @@ fn insert_paragraph<B: Backend>(
     terminal.backend_mut().flush()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) fn draw_due<B: Backend>(
     terminal: &mut Terminal<B>,
     lines: &[String],
@@ -233,7 +233,7 @@ fn draw_due_indented<B: Backend>(
     draw_indented(terminal, indent, lines, palette, elapsed)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) fn draw<B: Backend>(
     terminal: &mut Terminal<B>,
     lines: &[String],

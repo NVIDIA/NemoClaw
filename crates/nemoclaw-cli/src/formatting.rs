@@ -824,8 +824,12 @@ pub(crate) fn render_onboard_plan(
             parts.push("agent");
         }
         if result.changes.iter().any(|change| {
-            change.resource.starts_with("docker_container.inference_service_")
-                || change.resource.starts_with("docker_container.ollama_service_")
+            change
+                .resource
+                .starts_with("docker_container.inference_service_")
+                || change
+                    .resource
+                    .starts_with("docker_container.ollama_service_")
         }) {
             parts.push("local model service");
         }

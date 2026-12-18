@@ -57,7 +57,9 @@ pub(crate) fn run(cli: &Cli, args: &[OsString]) -> ExitCode {
 pub(crate) fn run_and_open_url(cli: &Cli, args: &[OsString], port: u16, url: &str) -> ExitCode {
     #[cfg(not(unix))]
     {
-        eprintln!("OpenShell failed: OpenShell publishes no Windows CLI; use NemoClaw inside WSL 2");
+        eprintln!(
+            "OpenShell failed: OpenShell publishes no Windows CLI; use NemoClaw inside WSL 2"
+        );
         return ExitCode::FAILURE;
     }
     #[cfg(unix)]

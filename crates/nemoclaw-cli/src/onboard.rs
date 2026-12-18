@@ -124,7 +124,8 @@ pub(crate) async fn run(
     {
         Ok(saved) => saved,
         Err(error) => {
-            let rendered = formatting::render_error(error.as_ref(), OutputFormat::Text, &onboard_context);
+            let rendered =
+                formatting::render_error(error.as_ref(), OutputFormat::Text, &onboard_context);
             let _ = writeln!(std::io::stderr().lock(), "{}", rendered.trim_end());
             return ExitCode::from(formatting::error_exit_code(error.as_ref()));
         }
@@ -136,7 +137,8 @@ pub(crate) async fn run(
     let doc = match document(output, tokio::io::empty(), cancel).await {
         Ok(doc) => doc,
         Err(error) => {
-            let rendered = formatting::render_error(error.as_ref(), OutputFormat::Text, &onboard_context);
+            let rendered =
+                formatting::render_error(error.as_ref(), OutputFormat::Text, &onboard_context);
             let _ = writeln!(std::io::stderr().lock(), "{}", rendered.trim_end());
             return ExitCode::from(formatting::error_exit_code(error.as_ref()));
         }
@@ -213,9 +215,7 @@ pub(crate) async fn run(
     }
     if let Some(launch) = outcome.launch_openshell {
         return match launch.open_url {
-            Some((port, url)) => {
-                crate::openshell::run_and_open_url(&cli, &launch.args, port, &url)
-            }
+            Some((port, url)) => crate::openshell::run_and_open_url(&cli, &launch.args, port, &url),
             None => crate::openshell::run(&cli, &launch.args),
         };
     }
@@ -401,8 +401,8 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
             apply_reporter.finish();
             apply_setup.save(error.as_ref());
             write_saved_failure(stderr, error.as_ref(), &apply_context, output_path, "apply");
-            let stopped = cancel.is_cancelled()
-                || formatting::error_exit_code(error.as_ref()) == 130;
+            let stopped =
+                cancel.is_cancelled() || formatting::error_exit_code(error.as_ref()) == 130;
             return ContinuationOutcome {
                 exit_code: ExitCode::from(formatting::error_exit_code(error.as_ref())),
                 apply_telemetry: Some((apply_stage.failed(stopped), apply_started.elapsed())),
@@ -411,8 +411,8 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
         }
     };
 
-    let apply_progress = apply_setup
-        .watch(apply_stage.watch(apply_context.progress(apply_reporter.callback())));
+    let apply_progress =
+        apply_setup.watch(apply_stage.watch(apply_context.progress(apply_reporter.callback())));
     let apply_result = executor
         .apply(document, apply_secrets, apply_progress, cancel)
         .await;
@@ -420,15 +420,9 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
 
     match apply_result {
         Ok(result) => {
-            let ended = telemetry::succeeded(
-                telemetry::record::Operation::Apply,
-                &result.changes,
-            );
-            let choices = interactive_launch_choices(
-                &document.metadata.name,
-                &result,
-                &apply_context,
-            );
+            let ended = telemetry::succeeded(telemetry::record::Operation::Apply, &result.changes);
+            let choices =
+                interactive_launch_choices(&document.metadata.name, &result, &apply_context);
             let rendered_summary = if cli.verbose || choices.is_empty() {
                 formatting::render(
                     CommandResult::Operation(Box::new(result.clone())),
@@ -461,14 +455,9 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
                 }
             };
             let launch_openshell = if exit_code == ExitCode::SUCCESS && !choices.is_empty() {
-                let picked = select_launch_choice(
-                    &document.metadata.name,
-                    &choices,
-                    lines,
-                    stderr,
-                    cancel,
-                )
-                .await;
+                let picked =
+                    select_launch_choice(&document.metadata.name, &choices, lines, stderr, cancel)
+                        .await;
                 match picked {
                     Some(LaunchAction::OpenShell {
                         notice,
@@ -502,8 +491,8 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
         Err(error) => {
             apply_setup.save(error.as_ref());
             write_saved_failure(stderr, error.as_ref(), &apply_context, output_path, "apply");
-            let stopped = cancel.is_cancelled()
-                || formatting::error_exit_code(error.as_ref()) == 130;
+            let stopped =
+                cancel.is_cancelled() || formatting::error_exit_code(error.as_ref()) == 130;
             ContinuationOutcome {
                 exit_code: ExitCode::from(formatting::error_exit_code(error.as_ref())),
                 apply_telemetry: Some((apply_stage.failed(stopped), apply_started.elapsed())),
@@ -593,11 +582,14 @@ fn interactive_launch_choices(
             format!("127.0.0.1:{port}").into(),
         ];
         let url = format!("http://127.0.0.1:{port}");
-        let mut notice = format!(
-            "  ◇ Next      Opening web dashboard at {url} (Ctrl+C to stop)"
-        );
+        let mut notice = format!("  ◇ Next      Opening web dashboard at {url} (Ctrl+C to stop)");
         if let Some(path) = &access.token_path {
-            let osh = terminal_text(&format!("{} --", context.follow_up_command("osh", None).trim_end_matches(" -")));
+            let osh = terminal_text(&format!(
+                "{} --",
+                context
+                    .follow_up_command("osh", None)
+                    .trim_end_matches(" -")
+            ));
             notice.push_str(&format!(
                 "\n    Token:    {osh} sandbox exec -n {sandbox} --no-tty -- cat {}\n    Sign in:  open {url}/#token=TOKEN",
                 terminal_text(path),
@@ -979,7 +971,10 @@ mod tests {
         assert_eq!(ended.2, telemetry::record::FailureStage::Apply);
         let stderr = String::from_utf8(stderr).unwrap();
         assert!(stderr.contains("Couldn't start"), "{stderr}");
-        assert!(stderr.contains("Resource state is not confirmed"), "{stderr}");
+        assert!(
+            stderr.contains("Resource state is not confirmed"),
+            "{stderr}"
+        );
         assert!(stderr.contains("saved; state:"), "{stderr}");
         assert!(stderr.contains("nemoclaw apply"), "{stderr}");
     }
@@ -1082,12 +1077,8 @@ mod tests {
     #[test]
     fn interactive_launch_offers_terminal_ui_dashboard_and_exit() {
         let cli = Cli::try_parse_from(["nemoclaw", "onboard"]).unwrap();
-        let context = RenderContext::for_onboard(
-            &cli,
-            "Apply",
-            "deployment.yaml".into(),
-            "hermes".into(),
-        );
+        let context =
+            RenderContext::for_onboard(&cli, "Apply", "deployment.yaml".into(), "hermes".into());
         let hermes: OperationResult = serde_json::from_value(serde_json::json!({
             "outcome": "succeeded",
             "changes": [],

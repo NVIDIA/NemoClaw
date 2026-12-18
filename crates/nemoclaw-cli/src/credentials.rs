@@ -317,8 +317,7 @@ where
         let echo = matches!(prompt_mode, PromptMode::Hidden)
             .then(EchoGuard::stdin)
             .transpose()?;
-        let value =
-            read_credential(prompt_prefix, reference, lines, prompts, cancel, echo).await?;
+        let value = read_credential(prompt_prefix, reference, lines, prompts, cancel, echo).await?;
         if value.is_empty() {
             return Err(
                 FulfillmentError(format!("credential {reference} must not be empty")).into(),

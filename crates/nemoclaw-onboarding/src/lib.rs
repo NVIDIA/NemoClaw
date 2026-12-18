@@ -9,7 +9,6 @@ mod http;
 mod release_images;
 mod tui;
 pub use express::ExpressMode;
-pub use tui::{SelectOption, SelectOutcome, select_inline};
 use nemoclaw_authoring::{Capabilities, new_deployment_uid};
 use nemoclaw_authoring::{JourneyDefinition, JourneyScope, JourneyState, PartialDocument};
 use nemoclaw_sdk::{CancellationToken, Error, config::MAX_DOCUMENT_BYTES};
@@ -17,6 +16,7 @@ use std::{
     io::{IsTerminal, Read, Write},
     path::Path,
 };
+pub use tui::{SelectOption, SelectOutcome, select_inline};
 
 /// Read-only defaults for a new deployment with a fresh identity.
 pub enum Source<'a> {
@@ -179,10 +179,7 @@ fn load_journey(
             "nvidia.fabric.openclaw",
             openclaw_values.into_iter().flatten(),
         )
-        .harness_values(
-            "nvidia.fabric.hermes",
-            hermes_values.into_iter().flatten(),
-        )
+        .harness_values("nvidia.fabric.hermes", hermes_values.into_iter().flatten())
         // A person works with Pi through its terminal UI, which runs only
         // without Pi's embedded SDK session. For a model Pi doesn't ship, Pi
         // also needs its input kinds and cost rates; zero rates turn off
