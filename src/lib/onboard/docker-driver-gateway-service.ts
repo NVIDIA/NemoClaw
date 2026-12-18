@@ -1077,6 +1077,23 @@ export interface TrustedActiveOpenShellGatewayUserServiceStopTarget extends Trus
   stopCommand: string;
 }
 
+export interface TrustedActiveLinuxOpenShellGatewayUserServiceRuntimeEvidence extends TrustedActiveOpenShellGatewayUserServiceIdentity {
+  /** Systemd ExecMainStartTimestamp in UTC epoch milliseconds when parseable. */
+  startedAtMs: number | null;
+}
+
+const SYSTEMD_UTC_TIMESTAMP_PATTERN =
+  /^(?:[A-Za-z]{3}\s+)?(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+UTC$/u;
+
+function parseSystemdUtcTimestampMs(raw: string | undefined): number | null {
+  const match = SYSTEMD_UTC_TIMESTAMP_PATTERN.exec(raw?.trim() ?? "");
+  if (!match) return null;
+  const isoPrefix = `${match[1]}T${match[2]}`;
+  const parsed = Date.parse(`${isoPrefix}Z`);
+  if (!Number.isFinite(parsed)) return null;
+  return new Date(parsed).toISOString().startsWith(isoPrefix) ? parsed : null;
+}
+
 const OPENSHELL_HOMEBREW_SERVICE_LABELS = [
   `sh.brew.${OPENSHELL_GATEWAY_HOMEBREW_SERVICE}`,
   `homebrew.mxcl.${OPENSHELL_GATEWAY_HOMEBREW_SERVICE}`,
@@ -1187,6 +1204,55 @@ export function getTrustedActiveOpenShellGatewayUserServicePid(
   opts: OpenShellGatewayUserServiceOptions = {},
 ): number | null {
   return getTrustedActiveOpenShellGatewayUserServiceIdentity(opts)?.pid ?? null;
+}
+
+/** Query trusted active Linux systemd gateway identity and process start time atomically. */
+export function getTrustedActiveLinuxOpenShellGatewayUserServiceRuntimeEvidence(
+  opts: OpenShellGatewayUserServiceOptions = {},
+): TrustedActiveLinuxOpenShellGatewayUserServiceRuntimeEvidence | null {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "linux") return null;
+  const env = opts.env ?? process.env;
+  const home = effectiveHome(opts.home, opts.env);
+  const commandExists = opts.commandExists ?? ((command) => defaultCommandExists(command, env));
+  const spawnSyncImpl = opts.spawnSyncImpl ?? spawnSync;
+  let service: OpenShellGatewayUserServiceTarget | null;
+  try {
+    service = resolveOpenShellGatewayUserService({ ...opts, env, home, platform: "linux" });
+  } catch {
+    return null;
+  }
+  if (!service || service.manager !== "systemd" || !commandExists("systemctl")) return null;
+  const result = runSystemctlUser(
+    [
+      "show",
+      service.serviceName,
+      "--property=FragmentPath",
+      "--property=ExecStart",
+      "--property=ActiveState",
+      "--property=MainPID",
+      "--property=ExecMainStartTimestamp",
+    ],
+    { env: { ...env, TZ: "UTC" }, spawnSyncImpl },
+  );
+  if (!result.ok) return null;
+  const properties = parseSystemctlShow(result.stdout ?? "", [
+    "FragmentPath",
+    "ExecStart",
+    "ActiveState",
+    "MainPID",
+    "ExecMainStartTimestamp",
+  ]);
+  if (!properties) return null;
+  const identity = validateSystemdServiceIdentityFromProperties(service, properties);
+  if (properties.ActiveState !== "active" || !identity.ok) return null;
+  const mainPid = Number(properties.MainPID);
+  if (!Number.isSafeInteger(mainPid) || mainPid <= 0) return null;
+  return {
+    pid: mainPid,
+    executablePath: identity.execStartPath,
+    startedAtMs: parseSystemdUtcTimestampMs(properties.ExecMainStartTimestamp),
+  };
 }
 
 function removeCompetingNemoclawUnit(

@@ -158,25 +158,46 @@ export function readDockerDriverGatewayRuntimeMarker(
   }
 }
 
-/** Read a current-user runtime authority file without following links. */
-export function readOwnedDockerDriverGatewayRuntimeFile(
+export type OwnedDockerDriverGatewayRuntimeFileState =
+  | { status: "ok"; content: string }
+  | { status: "missing" }
+  | { status: "untrusted" };
+
+/** Read a current-user runtime authority file without following links, distinguishing absence from untrusted state. */
+export function readOwnedDockerDriverGatewayRuntimeFileState(
   filePath: string,
   uid: number,
-): string | null {
-  if (typeof fs.constants.O_NOFOLLOW !== "number") return null;
+): OwnedDockerDriverGatewayRuntimeFileState {
+  if (typeof fs.constants.O_NOFOLLOW !== "number") return { status: "untrusted" };
   let descriptor: number | undefined;
   try {
     descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stat = fs.fstatSync(descriptor);
     if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== uid || stat.size > 64 * 1024) {
-      return null;
+      return { status: "untrusted" };
     }
-    return fs.readFileSync(descriptor, "utf8");
-  } catch {
-    return null;
+    return { status: "ok", content: fs.readFileSync(descriptor, "utf8") };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+    ) {
+      return { status: "missing" };
+    }
+    return { status: "untrusted" };
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
   }
+}
+
+/** Read a current-user runtime authority file without following links. */
+export function readOwnedDockerDriverGatewayRuntimeFile(
+  filePath: string,
+  uid: number,
+): string | null {
+  const result = readOwnedDockerDriverGatewayRuntimeFileState(filePath, uid);
+  return result.status === "ok" ? result.content : null;
 }
 
 export function writeDockerDriverGatewayRuntimeMarker(
