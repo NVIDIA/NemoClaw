@@ -5,11 +5,13 @@ use std::{env, fs, process::ExitCode};
 
 const START: &str = "<!-- agent-session-report:v1 -->";
 const START_V1_1: &str = "<!-- agent-session-report:v1.1 -->";
+const START_V1_2: &str = "<!-- agent-session-report:v1.2 -->";
 const END: &str = "<!-- /agent-session-report -->";
 const OPENING: &str = "<summary>Authoring session — opening</summary>";
 
 /// Check report structure and token-count syntax without auditing source evidence.
 /// A v1.1 report splits Tokens and Session window into `session: ... \| task: ...`.
+/// A v1.2 report adds a Session key row and holds no UUID-shaped text.
 fn validate(body: &str) -> Result<(), &'static str> {
     let body = body.replace("\r\n", "\n");
     let body = body.trim();
@@ -20,14 +22,17 @@ fn validate(body: &str) -> Result<(), &'static str> {
     {
         return Err("wrap the comment in <details> without an open attribute");
     }
-    let v1_1 = body.matches(START).count() != 1;
-    let start = if v1_1 { START_V1_1 } else { START };
+    let starts = [START, START_V1_1, START_V1_2];
+    let version = (0..3)
+        .find(|&v| body.matches(starts[v]).count() == 1)
+        .unwrap_or(1);
+    let (v1_1, v1_2, start) = (version >= 1, version == 2, starts[version]);
     if body.matches(start).count() != 1
         || body.matches(END).count() != 1
         || (v1_1 && body.matches("<!-- agent-session-report:").count() != 1)
     {
         return Err(
-            "include exactly one v1 or v1.1 report; see .github/SESSION_REPORT_TEMPLATE.md",
+            "include exactly one v1, v1.1 or v1.2 report; see .github/SESSION_REPORT_TEMPLATE.md",
         );
     }
     let before_report = body.split_once(start).unwrap().0;
@@ -39,6 +44,11 @@ fn validate(body: &str) -> Result<(), &'static str> {
             .is_some_and(|(title, _)| !title.trim().is_empty())
     {
         return Err("include one nonempty summary before the report table");
+    }
+    if v1_2 && has_uuid(body) {
+        return Err(
+            "remove the UUID-shaped text: from v1.2 the Session key is the only session identifier the public report may hold",
+        );
     }
     let report = body
         .split_once(start)
@@ -58,6 +68,7 @@ fn validate(body: &str) -> Result<(), &'static str> {
     }
     let fields = [
         "Harness",
+        "Session key",
         "Skills",
         "Instruction files",
         "Tool calls",
@@ -86,7 +97,7 @@ fn validate(body: &str) -> Result<(), &'static str> {
             });
         }
         let (field, status, value, evidence) = (cells[1], cells[2], cells[3], cells[4]);
-        if !fields.contains(&field) || !seen.insert(field) {
+        if !fields.contains(&field) || (field == "Session key" && !v1_2) || !seen.insert(field) {
             return Err("report fields must be known and unique");
         }
         if !matches!(status, "recorded" | "partial" | "unavailable") {
@@ -97,6 +108,18 @@ fn validate(body: &str) -> Result<(), &'static str> {
         }
         if (status == "unavailable") != (value == "-") {
             return Err("use '-' only for unavailable values");
+        }
+        if field == "Session key"
+            && (status == "partial"
+                || status == "recorded"
+                    && !(value.len() == 12
+                        && value
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))))
+        {
+            return Err(
+                "Session key must be 12 lowercase hex characters, or unavailable; never partial",
+            );
         }
         if field == "Tokens" && status != "unavailable" && !v1_1 {
             let mut counts = value.split(';');
@@ -143,10 +166,20 @@ fn validate(body: &str) -> Result<(), &'static str> {
             }
         }
     }
-    if seen.len() != fields.len() {
+    if seen.len() != fields.len() - usize::from(!v1_2) {
         return Err("include all report fields, even when unavailable");
     }
     Ok(())
+}
+
+/// Find 8-4-4-4-12 hex text, the shape of a raw session id.
+fn has_uuid(text: &str) -> bool {
+    text.as_bytes().windows(36).any(|w| {
+        w.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+    })
 }
 
 /// Parse a v1.1 `input: N; cached input: N; output: N` value.
@@ -251,6 +284,39 @@ mod tests {
         for ((expected, files), actual) in cases.iter().zip(results) {
             assert_eq!(actual, *expected, "{files}");
         }
+    }
+
+    #[test]
+    fn session_key_row_starts_at_v1_2_and_is_the_only_session_id() {
+        let key =
+            "| Session key | recorded | 1afc20ca1707 | SHA-256 prefix of the Codex session id |";
+        let uuid_path = "~/.codex/0b7e5c2a-4f1d-4c8e-9a36-2D51F0E8B7C4.jsonl";
+        let v1_2 = report()
+            .replace(START, START_V1_2)
+            .replace("| Skills |", &format!("{key}\n| Skills |"))
+            .replace(
+                "recorded | input: 120; cached input: 80; output: 25",
+                "unavailable | -",
+            )
+            .replace(
+                "recorded | 2026-10-27T12:00Z to 2026-10-27T12:10Z; 10 min",
+                "unavailable | -",
+            );
+        let v1_1 = v1_2.replace(START_V1_2, START_V1_1);
+        assert!(validate(&v1_2).is_ok());
+        assert!(validate(&v1_1.replace(key, "")).is_ok());
+        assert!(validate(&v1_1).is_err());
+        for (from, to) in [
+            (key, ""),
+            ("1afc20ca1707", "1AFC20CA1707"),
+            ("1afc20ca1707", "1afc20ca170"),
+            ("recorded | 1afc20ca1707", "partial | 1afc20ca1707"),
+            ("Codex session id", uuid_path),
+        ] {
+            assert!(validate(&v1_2.replace(from, to)).is_err(), "{to}");
+        }
+        // Earlier versions are not tightened.
+        assert!(validate(&report().replace("Earlier context", uuid_path)).is_ok());
     }
 
     #[test]
