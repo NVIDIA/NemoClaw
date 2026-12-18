@@ -462,7 +462,7 @@ function parseAnthropicContent(raw: string): string {
     .trim();
 }
 
-async function checkSandboxInference(
+export async function checkSandboxInference(
   sandbox: SandboxClient,
   artifacts: ArtifactSink,
   home: string,
