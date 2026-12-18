@@ -32,7 +32,7 @@ Choose the current owner of the task rather than translating earlier CLI command
 | Integrate the TypeScript lifecycle package | [Rust SDK](../reference/sdk.md); no compatible TypeScript package is provided |
 | Install policy presets, approve network requests interactively, or explain policy to an agent | Select portable network presets during `nemoclaw onboard` for OpenClaw or Hermes, or declare [named grants or an explicit policy](../security/sandbox-network.md#choosing-a-policy); managed approval and explanation aren't planned ([#12651](https://github.com/NVIDIA/NemoClaw/issues/12651)); OpenShell's policy advisor owns both |
 | Use Okta/Entra runtime identity and OAuth refresh | [Register an OpenShell OAuth-refresh provider](../agents-inference/oauth-refresh.md); its manual attachments and refresh material are outside exported deployment YAML |
-| Snapshot, restore, upload/download, or transfer history | The platform owns backup and transfer of [mounted agent-data volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes); native conversation continuity has harness-specific limits |
+| Snapshot, restore, upload/download, or transfer history | The platform owns backup and transfer of [mounted agent-data volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes); [carry workspace files forward](#carrying-workspace-files-forward) through the platform operator; native conversation continuity has harness-specific limits |
 | Manage messaging, MCP servers, or arbitrary plugins | Messaging: [#12037](https://github.com/NVIDIA/NemoClaw/issues/12037); NemoClaw doesn't manage MCP servers; see [additional agent integrations](../agents-inference/agents.md#additional-agent-integrations) |
 | Provision a model router, managed NIM/llama.cpp, or distributed inference | Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) and [native NIM candidate with qualification limits](../agents-inference/models.md#native-nim-candidate): [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556); distributed inference: [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641); the Model Router was retired ([#14066](https://github.com/NVIDIA/NemoClaw/issues/14066)), so configure Switchyard routing through [Hermes Relay](../agents-inference/agents.md#hermes-relay-tracing) |
 | Trust private endpoint hosts with `NEMOCLAW_TRUSTED_PRIVATE_HOSTS` | No equivalent: OpenShell's network policy decides which private destinations a sandbox can reach; see [preparing an external endpoint](../agents-inference/inference.md#preparing-an-external-endpoint) |
@@ -62,7 +62,8 @@ The [detailed field mappings](../../.agents/skills/nemoclaw-v0-migration/SKILL.m
    ```
 
    File output requires Linux; on other hosts use `--output -` and redirect it.
-   A refused export writes no YAML and prints one `<field> (<category>): <reason>` line per capability it cannot carry, such as messaging or host mounts.
+   A refused export writes no YAML and prints one `<field> (<category>): <reason>` line per capability it cannot carry, such as messaging.
+   An exporter without host mount reporting also refuses a sandbox with read-only host mounts; [Choosing the Files](#choosing-the-files) shows how to find those mounts instead.
    If export refuses, use the [task map](#mapping-the-user-task) to decide whether a fresh configuration meets your needs.
 2. Check the first line for `# nemoclaw-export-report: 1`. If the marker is absent, stop and [author fresh YAML](onboard.md) instead.
 
@@ -89,6 +90,132 @@ Use the report to decide which settings make sense for the new image and deploym
 
 The skill lists the harnesses and revisions it has been run with.
 Deep Agents exports and exports with managed inference services are untested.
+
+## Carrying Workspace Files Forward
+
+Export copies no files.
+To keep workspace files, memory files, scripts, and skills from NemoClaw v0, ask the platform operator to copy them to storage that the new deployment mounts.
+Conversations, session databases, pairing state, and credential stores [stay in NemoClaw v0](#leaving-native-data-in-nemoclaw-v0).
+
+### Choosing the Files
+
+Start from the known locations for the earlier sandbox's harness.
+Then decide which other files the work needs, such as scripts, data, or project folders under `/sandbox`.
+
+| NemoClaw v0 location | Contents | Destination in Agent Configs |
+|---|---|---|
+| OpenClaw `/sandbox/.openclaw/workspace/` | `SOUL.md`, `USER.md`, `IDENTITY.md`, `AGENTS.md`, `TOOLS.md`, `MEMORY.md`, and the `memory/` notes | The workspace volume at `/sandbox/workspace`, which the OpenClaw adapter sets as OpenClaw's workspace |
+| OpenClaw `/sandbox/.openclaw/workspace-<name>/` | A named agent's workspace files | The workspace volume of the sandbox that runs that agent |
+| OpenClaw `/sandbox/.openclaw/workspace/skills/` and Hermes `/sandbox/.hermes/skills/` | Skills that `nemoclaw <name> skill install` added | A volume of skills that the agent lists, as [skills on a mounted volume](../agents-inference/agents.md#skills-on-a-mounted-volume) describes |
+| A host directory from `nemoclaw onboard --host-mount` | Host files that the sandbox read live, read-only | A volume or PVC mounted read-only at the same target |
+| Paths that you choose | Scripts and data | The workspace volume or another mounted volume |
+
+Leave out `POLICY.md`, which NemoClaw v0 writes from its network policy.
+Hermes keeps its persona, memory, and sessions in its native home, `/sandbox/.hermes/`, which stays in NemoClaw v0.
+
+To find host mounts, read the export report's `omitted hostMounts` line, which lists each host directory, its target in the sandbox, and `readOnly: true`.
+If your exporter refuses the sandbox because of host mounts instead, run `nemoclaw <name> status` on the NemoClaw v0 host: its `Host mounts` section lists each source and target.
+
+### Declaring the Destination Storage
+
+The platform operator creates the storage before you apply the deployment.
+For a managed Docker gateway, [mounted volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) describes the approval labels, the gateway's `allow_driver_config` setting, and the owner that the sandbox needs, `10001:10001` for the bundled images.
+On Kubernetes, use PVCs as the pinned driver's instructions linked there describe.
+
+Declare each volume in the sandbox's `driverConfig`.
+In this example, `assistant-workspace` holds the workspace files and `assistant-reference` replaces a host mount at `/sandbox/reference`:
+
+```yaml
+sandboxes:
+  assistant:
+    driverConfig:
+      docker:
+        mounts:
+          - type: volume
+            source: assistant-workspace
+            target: /sandbox/workspace
+            read_only: false
+          - type: volume
+            source: assistant-reference
+            target: /sandbox/reference
+            read_only: true
+```
+
+Mount the workspace writable so that the agent can update its files.
+To also keep the new deployment's native state across sandbox replacement, mount `/sandbox/artifacts` as [mounted volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) describes.
+Mount storage that replaces a host mount read-only at the same target, as NemoClaw v0 did.
+The copy is a snapshot: unlike a host mount, it doesn't show later changes to the host directory.
+The deployment YAML names only the volumes; keep file contents and credential values out of it.
+
+### Copying and Checking the Files
+
+Give the platform operator one entry for each chosen location: the NemoClaw v0 path, the destination volume or PVC and its path, its access mode, and the checks in this section.
+The operator copies the files with the platform's own tools.
+For a managed Docker gateway, the steps are as follows:
+
+1. On the NemoClaw v0 host, download each chosen path into a private folder, such as `v0-files/workspace`, with `nemoclaw <name> download` as the [NemoClaw v0 documentation](#finding-earlier-documentation) describes.
+   A host mount's directory is already on the host.
+   Review the files before you hand them over: they can hold credentials or private data.
+2. Run `nemoclaw plan` with the new deployment's YAML and note the OpenShell workspace that it prints, such as `nc-0123456789abcdef`.
+3. Create each volume with the approval labels for that workspace:
+
+   ```sh
+   docker volume create \
+     --label openshell.ai/sandbox-attachable=true \
+     --label openshell.ai/sandbox-attachable-workspace=WORKSPACE \
+     assistant-workspace
+   ```
+
+4. Fill the volume from the downloaded folder with the deployment's agent image, `IMAGE`, and give the files to the sandbox's identity:
+
+   ```sh
+   docker run --rm --network none --user 0 --entrypoint /bin/sh \
+     -v "$PWD/v0-files/workspace:/from:ro" -v assistant-workspace:/to IMAGE -c '
+       set -e
+       cp -R /from/. /to/
+       chown -R 10001:10001 /to'
+   ```
+
+   For a read-only volume, such as the copy of a host directory, run `chmod -R u=rwX,go=rX /to` instead of `chown`, so that the sandbox can read the files but not change them.
+5. Record a checksum of each downloaded file.
+   On Linux, `sha256sum` writes the same format as `shasum -a 256`:
+
+   ```sh
+   (cd v0-files/workspace && find . -type f -exec shasum -a 256 {} + | sort -k 2) > workspace.sha256
+   ```
+
+6. [Apply the deployment](#reviewing-and-applying-the-evaluation-plan), then compare the files in the sandbox with the record:
+
+   ```sh
+   openshell sandbox exec -n assistant --no-tty --no-login-shell -- sh -c \
+     'cd /sandbox/workspace && sha256sum -c --quiet' < workspace.sha256
+   ```
+
+   Expect no output and exit status zero.
+   A changed or missing file prints `FAILED` or an error.
+7. Check that the sandbox's identity owns every workspace file and that the read-only volume is mounted read-only:
+
+   ```sh
+   openshell sandbox exec -n assistant --no-tty --no-login-shell -- find /sandbox/workspace ! -user 10001
+   openshell sandbox exec -n assistant --no-tty --no-login-shell -- grep ' /sandbox/reference ' /proc/mounts
+   ```
+
+   Expect no output from the first command, and `ro` as the first mount option from the second.
+8. Run the [retention check](../build-deploy/state.md#verifying-retention-before-relying-on-it) before relying on the volumes.
+
+### Leaving Native Data in NemoClaw v0
+
+The handoff carries files, not native data.
+These stay with the NemoClaw v0 sandbox and its gateway:
+
+- Native conversations, such as OpenClaw's under `/sandbox/.openclaw/agents/<agent-id>/sessions/`.
+- Session databases, such as Hermes's `/sandbox/.hermes/state.db`.
+- Pairing state, such as messaging sessions under Hermes's `/sandbox/.hermes/platforms/`.
+- Credential stores: the provider credentials that the NemoClaw v0 OpenShell gateway holds, OpenClaw's `auth-profiles.json` files, and generated files such as Hermes's `/sandbox/.hermes/.env`.
+
+Export YAML names credential environment variables, never their values, and neither the YAML nor its report includes file contents.
+Agent Configs keeps each harness's native data in its own locations; see [what to retain for each harness](../build-deploy/state.md#choosing-what-to-retain-for-each-harness).
+Copied files don't resume a native conversation.
 
 <a name="evaluating-v1-beside-the-existing-deployment"></a>
 
