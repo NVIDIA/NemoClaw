@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::args::Cli;
+use std::{ffi::OsString, process::ExitCode, sync::Arc};
+#[cfg(unix)]
 use std::{
-    ffi::OsString,
     net::{Ipv4Addr, SocketAddr, TcpStream},
-    process::{Command, ExitCode, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -60,7 +58,7 @@ pub(crate) fn run_and_open_url(cli: &Cli, args: &[OsString], port: u16, url: &st
         eprintln!(
             "OpenShell failed: OpenShell publishes no Windows CLI; use NemoClaw inside WSL 2"
         );
-        return ExitCode::FAILURE;
+        ExitCode::FAILURE
     }
     #[cfg(unix)]
     {
