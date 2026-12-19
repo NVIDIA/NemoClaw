@@ -401,7 +401,7 @@ test(
         "prepare clean Hermes Discord runner",
         "install Hermes Discord sandbox",
         "validate Hermes health",
-        "verify config export publishes Discord messaging",
+        "verify config export refuses Discord messaging for the release",
         "exercise native Discord gateway rewrite",
         "verify Discord token isolation and REST boundary",
         "finalize Hermes Discord resources",
@@ -497,7 +497,7 @@ test(
       health ? resultText(health) : "missing health result",
     ).toBe(true);
 
-    progress.phase("verify config export publishes Discord messaging");
+    progress.phase("verify config export refuses Discord messaging for the release");
     const configExport = await verifyHermesConfigExportLive({
       artifacts,
       cleanup,
@@ -506,7 +506,9 @@ test(
       host,
       redactionValues,
       sandboxName: SANDBOX_NAME,
-      publishedChannels: ["discord"],
+      // No supported release reads channel settings yet. When the exporter lists one, replace
+      // this with `publishedChannels: ["discord"]`.
+      releaseRefusesChannels: true,
     });
     expect(configExport.passed).toBe(true);
 
@@ -724,7 +726,7 @@ done`,
         installHermesDiscord: true,
         providerRegistered: true,
         hermesHealthy: true,
-        configExportPublishesMessaging: true,
+        configExportRefusesMessagingForRelease: true,
         nodeDiscordGatewayDenied: true,
         nativePythonDiscordGatewayRewrite: true,
         rawTokenAbsentFromConfigEnvProcessAndFilesystem: true,

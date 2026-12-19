@@ -161,7 +161,11 @@ async function runEnabledFixture(
   dashboardEnabled = false,
   environment: NodeJS.ProcessEnv = {},
   consumerEvidence?: V1ParseSummary,
-  overrides: { sandboxName?: string; publishedChannels?: readonly string[] } = {},
+  overrides: {
+    sandboxName?: string;
+    publishedChannels?: readonly string[];
+    releaseRefusesChannels?: boolean;
+  } = {},
 ) {
   let dispose: (() => void) | undefined;
   const env = {
@@ -293,6 +297,50 @@ describe("Hermes config export live evidence", () => {
           policyMatches: true,
           sandboxNameMatches: true,
           consumer: expect.objectContaining({ passed }),
+        }),
+      );
+    },
+  );
+
+  // No supported release reads channel settings yet, so the live target expects this refusal.
+  // The first case is the CLI's stderr for a sandbox with a running channel, on Node 22.
+  it.each([
+    {
+      label: "the release refusal for messaging",
+      stderr:
+        "(node:4242) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n" +
+        "(Use `node --trace-warnings ...` to show where the warning was created)\n" +
+        '  Config export failed for Agent Configs release "v0.1.0". source.messaging: this release can\'t read the channel settings that the exported messaging channels use.\n',
+      passed: true,
+    },
+    {
+      label: "another refusal",
+      stderr:
+        "Config export failed (unsupported).\nsource.messaging (unsupported): The messaging plan could not be verified.\n",
+      passed: false,
+    },
+  ])(
+    "decides a running channel's export for a release without channel settings when both launchers print $label (#15389)",
+    async ({ stderr, passed }) => {
+      const source = messagingSnapshot("hermes", [{ id: "discord" }]);
+      mocks.load.mockReturnValue({ sandboxes: { alpha: source.registry } });
+      mocks.command.mockResolvedValue({ exitCode: 2, stdout: "", stderr });
+
+      await expect(
+        runEnabledFixture([], false, {}, undefined, {
+          sandboxName: "alpha",
+          releaseRefusesChannels: true,
+        }),
+      ).resolves.toEqual({ checked: true, passed });
+      expect(mocks.writeJson).toHaveBeenCalledWith(
+        "hermes-config-export-live-evidence.json",
+        expect.objectContaining({
+          outcome: "expected-refusal",
+          aliasesEquivalent: true,
+          credentialValuesOmitted: true,
+          outputFilesAbsent: true,
+          refusalCausesMatch: passed,
+          refusalCategoriesMatch: passed,
         }),
       );
     },

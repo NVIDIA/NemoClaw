@@ -336,7 +336,7 @@ describe("export config builder", () => {
           mounts: [
             {
               type: "volume",
-              source: `openclaw-search-plugins-${firstUid}`,
+              source: `openclaw-plugins-${firstUid}`,
               target: "/sandbox/plugins",
               read_only: true,
             },
@@ -347,7 +347,7 @@ describe("export config builder", () => {
       expect(
         buildExportConfig(searchSource, { documentName: alphaDocumentName, documentUid: secondUid })
           .spec.sandboxes.alpha!.driverConfig,
-      ).toMatchObject({ docker: { mounts: [{ source: `openclaw-search-plugins-${secondUid}` }] } });
+      ).toMatchObject({ docker: { mounts: [{ source: `openclaw-plugins-${secondUid}` }] } });
       expect(sandbox.harness.settings).toEqual({
         plugins: {
           external: {

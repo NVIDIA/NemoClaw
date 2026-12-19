@@ -8,10 +8,8 @@ import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
-  OPENCLAW_CHANNEL_PLUGIN_MOUNT,
-  OPENCLAW_SEARCH_PLUGIN_MOUNT,
-  openClawChannelPluginVolume,
-  openClawSearchPluginVolume,
+  OPENCLAW_PLUGIN_MOUNT,
+  openClawPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 
@@ -138,7 +136,7 @@ function openClawSearchReview(
     {
       field: "webSearch",
       kind: "review",
-      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawSearchPluginVolume(documentUid)} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
+      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put @openclaw/${provider}-plugin at the image's OpenClaw version in the volume's ${provider} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.`,
     },
     {
       field: "webSearch.provider",
@@ -157,7 +155,7 @@ function channelPluginReview(
   return {
     field,
     kind: "review",
-    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawChannelPluginVolume(documentUid)} volume at ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with ${plugin.package} at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_CHANNEL_PLUGIN_MOUNT}.${plugin.preparation ? ` ${plugin.preparation}` : ""}`,
+    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put ${plugin.package} at the image's OpenClaw version in the volume's ${plugin.id} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.${plugin.preparation ? ` ${plugin.preparation}` : ""}`,
   };
 }
 

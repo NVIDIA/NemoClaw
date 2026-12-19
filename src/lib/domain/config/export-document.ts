@@ -192,37 +192,24 @@ export const SEARCH_API_DEFINITIONS = {
 } as const satisfies Record<WebSearchProvider, Omit<V1Alpha1ExportIntegration, "credential">>;
 
 /**
- * v0 OpenClaw images bundle the Brave and Tavily plugins; v1's OpenClaw image doesn't. The export
- * loads the selected plugin from a volume that the operator prepares before apply. OpenShell admits
+ * v0 OpenClaw images bundle the Brave and Tavily plugins and the Discord, Slack, and Teams
+ * plugins; v1's OpenClaw image has none of them. The export loads each plugin it needs from one
+ * volume that the operator prepares before apply, with a folder for each plugin. OpenShell admits
  * a volume for one workspace, and v1 names each deployment's workspace from `metadata.uid`, so the
  * volume name includes that UID.
  */
-export function openClawSearchPluginVolume(documentUid: NemoClawConfigDocumentUid): string {
-  return `openclaw-search-plugins-${documentUid}`;
+export function openClawPluginVolume(documentUid: NemoClawConfigDocumentUid): string {
+  return `openclaw-plugins-${documentUid}`;
 }
-export const OPENCLAW_SEARCH_PLUGIN_MOUNT = "/sandbox/plugins";
+export const OPENCLAW_PLUGIN_MOUNT = "/sandbox/plugins";
 
-/**
- * v1's OpenClaw image has no channel plugin either. The export loads each exported channel's
- * plugin from a second volume that the operator prepares before apply. Its name includes the
- * document UID for the same reason as the search volume's.
- */
-export function openClawChannelPluginVolume(documentUid: NemoClawConfigDocumentUid): string {
-  return `openclaw-channel-plugins-${documentUid}`;
-}
-export const OPENCLAW_CHANNEL_PLUGIN_MOUNT = "/sandbox/channel-plugins";
-
-function exportsOpenClawSearch(source: VerifiedExportSource): boolean {
-  return source.agent === "openclaw" && source.webSearch !== undefined;
-}
-
-/** The plugin folders an OpenClaw sandbox loads, each with the plugin ID it enables. */
-function externalPlugins(source: VerifiedExportSource, messaging: MessagingExport) {
-  const search = exportsOpenClawSearch(source) ? [source.webSearch!.provider] : [];
-  return [
-    ...search.map((id) => ({ id, path: `${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${id}` })),
-    ...messaging.plugins.map(({ id }) => ({ id, path: `${OPENCLAW_CHANNEL_PLUGIN_MOUNT}/${id}` })),
-  ];
+/** The IDs of the plugins an OpenClaw sandbox loads from the volume: search first, then channels. */
+function externalPlugins(source: VerifiedExportSource, messaging: MessagingExport): string[] {
+  const search =
+    source.agent === "openclaw" && source.webSearch !== undefined
+      ? [source.webSearch.provider]
+      : [];
+  return [...search, ...messaging.plugins.map(({ id }) => id)];
 }
 
 /**
@@ -238,33 +225,28 @@ function pluginSettings(
   return {
     plugins: {
       external: {
-        paths: plugins.map(({ path }) => path),
-        entries: Object.fromEntries(plugins.map(({ id }) => [id, { enabled: true }])),
+        paths: plugins.map((id) => `${OPENCLAW_PLUGIN_MOUNT}/${id}`),
+        entries: Object.fromEntries(plugins.map((id) => [id, { enabled: true }])),
       },
     },
   };
 }
 
-/** The read-only volumes that hold the plugins the sandbox loads. */
+/** The read-only volume that holds the plugins the sandbox loads. */
 function pluginMounts(
   source: VerifiedExportSource,
   messaging: MessagingExport,
   documentUid: NemoClawConfigDocumentUid,
 ): V1Alpha1ExportVolumeMount[] {
-  const volumes = [
-    ...(exportsOpenClawSearch(source)
-      ? [[openClawSearchPluginVolume(documentUid), OPENCLAW_SEARCH_PLUGIN_MOUNT]]
-      : []),
-    ...(messaging.plugins.length > 0
-      ? [[openClawChannelPluginVolume(documentUid), OPENCLAW_CHANNEL_PLUGIN_MOUNT]]
-      : []),
+  if (externalPlugins(source, messaging).length === 0) return [];
+  return [
+    {
+      type: "volume",
+      source: openClawPluginVolume(documentUid),
+      target: OPENCLAW_PLUGIN_MOUNT,
+      read_only: true,
+    },
   ];
-  return volumes.map(([volume, target]) => ({
-    type: "volume",
-    source: volume!,
-    target: target!,
-    read_only: true,
-  }));
 }
 
 export function exportFabricAdapter(

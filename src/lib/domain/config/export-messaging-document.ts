@@ -115,6 +115,14 @@ function exportedChannelNotes(
           ),
         ]
       : []),
+    ...(exported.imagePatch
+      ? [
+          omitted(
+            `${field}.imagePatch`,
+            `the source image patches the channel's OpenClaw plugin, and v1's image has no such patch. ${exported.imagePatch}`,
+          ),
+        ]
+      : []),
     ...policies.dropped.map((key) => omitted(`network_policies.${key}`, exported.policyNote)),
     ...policies.kept.map((key): ExportOmission => ({
       field: `network_policies.${key}`,

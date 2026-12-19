@@ -33,6 +33,12 @@ export interface ChannelExport {
   readonly operatorNote: string;
   /** Source settings by path that the export does not carry, when the channel has any. */
   readonly sourceOnly?: Readonly<Record<string, unknown>>;
+  /**
+   * What the source image's patch of the channel's OpenClaw plugin does, when it changes how the
+   * channel behaves. v1's image has no NemoClaw patch, and the plugin comes from the volume as
+   * published.
+   */
+  readonly imagePatch?: string;
   /** An OpenClaw plugin that v1's image lacks, which the operator prepares in a volume. */
   readonly plugin?: {
     readonly id: V1Alpha1ExportExternalPlugin;

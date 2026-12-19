@@ -339,7 +339,8 @@ The last line starts with `# gateway`.
 It records that the export reuses the source gateway port in `spec.gateway.target.docker.port`.
 If the source deployment is still running, start the v1 gateway on a different, free port.
 
-The report never contains credential values or credential environment-variable names.
+The report never contains credential values.
+For a messaging channel, it names the environment variables that hold the channel's credentials.
 URL values in the report have user information, query strings, and fragments removed.
 v1 treats the report as YAML comments.
 `specDigest` covers the configuration's `spec` and is not affected by the report.
@@ -397,7 +398,7 @@ Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` 
 Only the primary agent references the integration.
 Its `rules` keep the requests that the source's provider profile allowed: Brave's read-write methods on every path, or Tavily's `POST /search` and `POST /extract`.
 Agent Configs `v0.1.0` can't read these `rules`, so the command stops without writing output when you export a sandbox with web search for that release.
-An OpenClaw export also loads the provider's search plugin from a volume named `openclaw-search-plugins-` followed by the document's `metadata.uid`, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
+An OpenClaw export also loads the provider's search plugin from a volume named `openclaw-plugins-` followed by the document's `metadata.uid`, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
 Each export names its own volume, because OpenShell admits a volume for one workspace and v1 names each deployment's workspace from its UID.
 The v1 OpenClaw image doesn't include the plugin, so the export report asks you to prepare that volume before apply and notes that v1 can't pin OpenClaw's search provider.
 Export verifies the source's provider and profile binding, including the Hermes-specific `tavily-hermes-v1` profile.
@@ -412,7 +413,7 @@ v1 cannot send the token in `/file/bot<token>` paths, so file downloads are not 
 A sandbox with Discord exports the channel's native settings and a `discord` integration for `https://discord.com/api` and `wss://gateway.discord.gg` with the `DISCORD_BOT_TOKEN` reference.
 v1 allows every method beneath `/api` and no other path on `discord.com`, so the method limits of the source's Discord policy are not carried over.
 v1 names the one gateway host, so it denies a session that Discord resumes on another `*.discord.gg` host.
-v1's OpenClaw image has no Discord plugin, so an OpenClaw export loads it from a volume named `openclaw-channel-plugins-` followed by the document's `metadata.uid`, which the operator prepares before apply as the report describes.
+v1's OpenClaw image has no Discord plugin, so an OpenClaw export loads it from the same `openclaw-plugins-` volume as a search plugin, in a folder of its own, which the operator prepares before apply as the report describes.
 Hermes with Discord is left out when the source lets every Discord user message the bot, because no v1 setting is confirmed to do that.
 A sandbox with Slack exports the channel's native settings and one integration for each of Slack's two tokens.
 The `slack` integration names `https://slack.com`, `https://api.slack.com`, and `https://hooks.slack.com` with the `SLACK_BOT_TOKEN` reference.
@@ -422,7 +423,10 @@ The two integrations allow every method on their hosts, where the source's Slack
 OpenClaw's Slack plugin sends the bot token in request bodies, where a v1 `kind: api` integration does not replace it.
 An OpenClaw export therefore adds one policy endpoint for `slack.com` under `/api`, which sets `request_body_credential_rewrite` and keeps the source's `GET` and `POST` limit on those paths.
 The export needs the source policy's Slack entry to hold that endpoint, and leaves Slack on OpenClaw out when the entry is missing.
-v1's OpenClaw image has no Slack plugin, so an OpenClaw export loads it from the `openclaw-channel-plugins-` volume, as it does for Discord.
+v1's OpenClaw image has no Slack plugin, so an OpenClaw export loads it from the `openclaw-plugins-` volume, as it does for Discord.
+The source image also patches the Slack plugin, so that a Slack sign-in or connection failure does not stop the OpenClaw gateway.
+With the patch, a sender who mentions the bot without being on the channel's allowlist also gets a reply that says so.
+v1's image has no such patch, and the report says so.
 A sandbox with Microsoft Teams exports the channel's native settings and a `teams` integration for `https://login.microsoftonline.com` and `https://login.botframework.com` with the `MSTEAMS_APP_PASSWORD` reference.
 The integration allows every method on those hosts, where the source's Teams policy allowed `GET` and `POST`, because v1 takes request rules only for an integration with one endpoint.
 Hermes reads the secret from `TEAMS_CLIENT_SECRET`, so its integration names that variable as `sandboxEnv`.
@@ -432,9 +436,11 @@ The export needs the source policy's Teams entry to hold that endpoint, and leav
 It also leaves Teams out when the source names the tenant by domain, because Microsoft's token endpoint names it by ID.
 Teams delivers messages to a webhook, which the source forwards from a host port.
 The export writes that sandbox port as a `teams` entry under `serviceExposures` with `BEARER_PASSTHROUGH`, and the report asks you to route the bot's public messaging endpoint to the URL that apply reports for it.
-v1's OpenClaw image has no Teams plugin, so an OpenClaw export loads it from the `openclaw-channel-plugins-` volume too.
+v1's OpenClaw image has no Teams plugin, so an OpenClaw export loads it from the `openclaw-plugins-` volume too.
 The Teams package does not hold its dependencies, and the report describes how to install them and which files to delete so that OpenClaw starts in the time NeMo Fabric allows.
 That export also sets `startup_timeout_seconds` to 75, the setting's maximum, because OpenClaw with the Teams plugin can take longer than the default 60 seconds.
+The source image patches the Teams plugin so that the agent's message tool gives the syntax of a native mention.
+v1's image has no such patch, and the report says so: unless the plugin's own hints give that syntax, the agent can write a plain `@name`, which notifies no one.
 The export quotes a string such as OpenClaw's `off`, which v1's parser would otherwise read as a boolean.
 For OpenClaw, the report lists the account's proxy and health-monitor settings, the Teams channel's health-monitor setting, and the Telegram plugin entry, which serve the source sandbox and are not carried over.
 For Hermes with Discord, the report lists the reactions setting and the recorded server ID, which are not carried over.

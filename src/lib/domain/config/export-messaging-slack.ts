@@ -80,6 +80,13 @@ const OPENCLAW_SLACK_POLICY_NOTE =
 const SLACK_OPERATOR_NOTE =
   "Stop the channel in the source sandbox before apply, because Slack delivers each event to only one of the connections that share an app token.";
 
+/** The source's `slack-channel-guard` preload, which v1's image does not have. */
+const SLACK_IMAGE_PATCH =
+  "With the patch, a Slack sign-in or connection failure does not stop the OpenClaw gateway. " +
+  "A sender who mentions the bot without being on the channel's allowlist also gets one reply " +
+  "that says so. v1 runs the plugin as published, so neither holds there unless the plugin " +
+  "does it itself.";
+
 /** The fragments the source writes for Slack on OpenClaw. */
 const OPENCLAW_SLACK_PATHS = ["channels.slack", "plugins.entries.slack"];
 
@@ -116,6 +123,7 @@ function openClawSlack(channel: Channel): ChannelExport | string {
     operatorNote: SLACK_OPERATOR_NOTE,
     sourceOnly: account.sourceOnly,
     plugin: { id: "slack", package: "@openclaw/slack" },
+    imagePatch: SLACK_IMAGE_PATCH,
   };
 }
 

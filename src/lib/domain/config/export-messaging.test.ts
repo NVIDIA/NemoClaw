@@ -21,7 +21,7 @@ import { sandboxId } from "./export-source-test-fixture";
 interface ExportedSandbox {
   harness: { kind: string; settings?: Record<string, unknown> };
   agent: { integrationRefs?: string[] };
-  driverConfig?: { docker: { mounts: { source: string; target: string }[] } };
+  driverConfig?: { docker: { mounts: unknown[] } };
   serviceExposures?: unknown;
   network: {
     policy: {
@@ -147,7 +147,7 @@ describe("messaging export (#15389)", () => {
     );
   });
 
-  it("writes OpenClaw channels bound to the default agent and loads plugins from prepared volumes", async () => {
+  it("writes OpenClaw channels bound to the default agent and loads plugins from one prepared volume", async () => {
     const { text, document, sandbox, omissions } = await exportMessaging(
       "openclaw",
       [...TELEGRAM_AND_DISCORD, { id: "slack" }],
@@ -157,11 +157,7 @@ describe("messaging export (#15389)", () => {
     expect(sandbox.harness.settings).toEqual({
       plugins: {
         external: {
-          paths: [
-            "/sandbox/plugins/tavily",
-            "/sandbox/channel-plugins/discord",
-            "/sandbox/channel-plugins/slack",
-          ],
+          paths: ["/sandbox/plugins/tavily", "/sandbox/plugins/discord", "/sandbox/plugins/slack"],
           entries: {
             tavily: { enabled: true },
             discord: { enabled: true },
@@ -229,9 +225,14 @@ describe("messaging export (#15389)", () => {
         { allow: { method: "POST", path: "/**" } },
       ],
     });
-    expect(sandbox.driverConfig?.docker.mounts.map(({ source }) => source)).toEqual([
-      `openclaw-search-plugins-${sandboxId}`,
-      `openclaw-channel-plugins-${sandboxId}`,
+    // Search and channel plugins share one volume, with a folder for each plugin.
+    expect(sandbox.driverConfig?.docker.mounts).toEqual([
+      {
+        type: "volume",
+        source: `openclaw-plugins-${sandboxId}`,
+        target: "/sandbox/plugins",
+        read_only: true,
+      },
     ]);
     expect(document.spec.gateway.config).toEqual({
       "openshell.drivers.docker": { allow_driver_config: true },
@@ -261,6 +262,8 @@ describe("messaging export (#15389)", () => {
         "review network_policies.discord",
         "review messaging.channels.slack",
         "review messaging.channels.slack.plugin",
+        // The source image patches the Slack plugin, and v1's image does not.
+        "omitted messaging.channels.slack.imagePatch",
         "review network_policies.slack",
       ]),
     );
@@ -273,6 +276,8 @@ describe("messaging export (#15389)", () => {
       agent: "hermes",
       sandboxEnv: "TEAMS_CLIENT_SECRET",
       reported: "URL that apply reports for the sandbox's teams service",
+      // Hermes loads no OpenClaw plugin, so the report names no patch of one.
+      patched: false,
       // The YAML's report header says what apply checks for a webhook channel.
       written: "v1 waits for the channel's listener to start",
       settings: {
@@ -293,7 +298,11 @@ describe("messaging export (#15389)", () => {
     {
       agent: "openclaw",
       sandboxEnv: "MSTEAMS_APP_PASSWORD",
-      reported: "install the packages that its package.json lists under dependencies",
+      // The report names the plugin's folder in the shared volume, then how to prepare it.
+      reported:
+        "in the volume's msteams folder, and check that the sandbox's filesystem policy allows reading /sandbox/plugins. The package does not hold its dependencies",
+      // The source image patches the Teams plugin with a mention hint, and v1's image does not.
+      patched: true,
       // v1's parser reads a plain `off` as a boolean, so the export quotes it.
       written: 'mode: "off"',
       settings: {
@@ -301,7 +310,7 @@ describe("messaging export (#15389)", () => {
         startup_timeout_seconds: 75,
         plugins: {
           external: {
-            paths: ["/sandbox/channel-plugins/msteams"],
+            paths: ["/sandbox/plugins/msteams"],
             entries: { msteams: { enabled: true } },
           },
         },
@@ -327,7 +336,7 @@ describe("messaging export (#15389)", () => {
     },
   ] as const)(
     "writes $agent Teams settings, a token endpoint that rewrites bodies, and a service for the webhook",
-    async ({ agent, sandboxEnv, reported, written, settings }) => {
+    async ({ agent, sandboxEnv, reported, patched, written, settings }) => {
       const { text, document, sandbox, omissions } = await exportMessaging(agent, [
         { id: "teams" },
       ]);
@@ -360,6 +369,7 @@ describe("messaging export (#15389)", () => {
         rules: GET_AND_POST,
       });
       expect(JSON.stringify(omissions)).toContain(reported);
+      expect(omissions.some(({ field }) => field.endsWith("teams.imagePatch"))).toBe(patched);
       expect(text).toContain(written);
     },
   );

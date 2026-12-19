@@ -135,6 +135,13 @@ const MSTEAMS_PLUGIN_PREPARATION =
   `to ${OPENCLAW_TEAMS_STARTUP_SECONDS}, the setting's maximum, because OpenClaw with this ` +
   "plugin can take longer than the default 60 seconds.";
 
+/** The source's `msteams-message-hints` preload, which v1's image does not have. */
+const MSTEAMS_IMAGE_PATCH =
+  "With the patch, the hints of the agent's message tool give the syntax of a native mention, " +
+  "@[Display Name](user ID). v1 runs the plugin as published. Unless its own hints give that " +
+  "syntax, the agent can write a plain @name, which Teams shows as text and which notifies " +
+  "no one.";
+
 /** The port OpenClaw's Teams listener binds, which the source writes as `legacyWebhook.port`. */
 function listenerPort(root: Record<string, unknown>): number | undefined {
   const port = isRecord(root.legacyWebhook) ? root.legacyWebhook.port : undefined;
@@ -185,6 +192,7 @@ function openClawTeams(channel: Channel): ChannelExport | string {
       package: "@openclaw/msteams",
       preparation: MSTEAMS_PLUGIN_PREPARATION,
     },
+    imagePatch: MSTEAMS_IMAGE_PATCH,
   };
 }
 

@@ -175,17 +175,6 @@ const ExportHarnessFields = {
   ),
   settings: Type.Optional(Type.Union([OpenClawSearchSettingsSchema, MessagingSettingsSchema])),
 };
-// The read-only volumes that hold the search plugins and the channel plugins.
-const pluginMount = (sourcePattern: string, target: string) =>
-  Type.Object(
-    {
-      type: Type.Literal("volume"),
-      source: Type.String({ pattern: sourcePattern }),
-      target: Type.Literal(target),
-      read_only: Type.Literal(true),
-    },
-    { additionalProperties: false },
-  );
 const ExportSandboxFields = {
   image: Type.Object(
     { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
@@ -196,19 +185,20 @@ const ExportSandboxFields = {
       {
         docker: Type.Object(
           {
-            mounts: Type.Array(
-              Type.Union([
-                pluginMount(
-                  `^openclaw-search-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
-                  "/sandbox/plugins",
-                ),
-                pluginMount(
-                  `^openclaw-channel-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
-                  "/sandbox/channel-plugins",
-                ),
-              ]),
-              { minItems: 1, maxItems: 2, uniqueItems: true },
-            ),
+            // One read-only volume holds the search plugin and the channel plugins.
+            mounts: Type.Tuple([
+              Type.Object(
+                {
+                  type: Type.Literal("volume"),
+                  source: Type.String({
+                    pattern: `^openclaw-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
+                  }),
+                  target: Type.Literal("/sandbox/plugins"),
+                  read_only: Type.Literal(true),
+                },
+                { additionalProperties: false },
+              ),
+            ]),
           },
           { additionalProperties: false },
         ),

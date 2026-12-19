@@ -97,7 +97,7 @@ describe("parsed web-search shape (#14580, #15388)", () => {
       expect(sandbox.driverConfig.docker.mounts).toEqual([
         {
           type: "volume",
-          source: `openclaw-search-plugins-${sandboxId}`,
+          source: `openclaw-plugins-${sandboxId}`,
           target: "/sandbox/plugins",
           read_only: true,
         },
