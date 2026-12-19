@@ -257,7 +257,23 @@ impl JourneyWizard {
     fn changed(&mut self) {
         // An image chosen for the user that the review's read rejects is asked
         // for again, with why.
-        self.state.withdraw_rejected_images(&self.observations);
+        if self.state.withdraw_rejected_images(&self.observations) {
+            let image_label = super::labels::step_for_id("/spec/sandboxes/*/image/ref");
+            for slot in &mut self.rail {
+                if slot.as_ref().is_some_and(|step| step.label == image_label) {
+                    *slot = None;
+                }
+            }
+            if matches!(
+                self.automatic_image,
+                Some(AutomaticImage {
+                    kind: AutomaticImageKind::Agent(_),
+                    ..
+                })
+            ) {
+                self.automatic_image = None;
+            }
+        }
         if !self.returned {
             self.answer_single_images();
         }
