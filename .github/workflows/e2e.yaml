@@ -3679,9 +3679,6 @@ jobs:
         base-image-publication,
         generate-matrix,
         package-openshell-sdk,
-        public-fixture-plan,
-        prepare-public-fixtures,
-        provision-public-fixtures,
       ]
     if: ${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && needs.generate-matrix.outputs.catalogue_standard_matrix != '[]' }}
     strategy:
@@ -3705,10 +3702,6 @@ jobs:
       managed_image_receipt: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
       managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
       workload_source: ${{ needs.generate-matrix.outputs.workload_source }}
-      public_fixture_artifact_id: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
-      public_fixture_attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
-      public_fixture_required: ${{ matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && (needs.public-fixture-plan.result != 'success' || contains(fromJSON(needs.public-fixture-plan.outputs.lanes || '[]'), 'anthropic')) }}
-      public_fixture_ready: ${{ needs.public-fixture-plan.result == 'success' && needs.prepare-public-fixtures.result == 'success' }}
       credential_boundary: no provider credential
       target_id: ${{ matrix.target_id }}
       catalogue_id: ${{ matrix.id }}
@@ -3730,7 +3723,6 @@ jobs:
       artifact_layout: ${{ matrix.artifact_layout }}
       trusted_main: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}
     secrets:
-      PUBLIC_FIXTURE_SESSION_KEY: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && needs.provision-public-fixtures.outputs.session_anthropic || '' }}
       DOCKERHUB_USERNAME: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
       DOCKERHUB_TOKEN: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
 
@@ -4034,118 +4026,6 @@ jobs:
           name: e2e-external-gateway-health
           path: e2e-artifacts/live/external-gateway-health/
 
-  public-fixture-plan:
-    name: Select managed public HTTPS fixtures
-    needs: [generate-matrix]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      lanes: ${{ steps.plan.outputs.lanes }}
-    steps:
-      - id: plan
-        env:
-          ELIGIBLE: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}
-          SELECTED_JOBS: ${{ needs.generate-matrix.outputs.selected_jobs }}
-          RUNTIME_PROVIDERS: ${{ needs.generate-matrix.outputs.runtime_providers_by_job }}
-          STANDARD_MATRIX: ${{ needs.generate-matrix.outputs.catalogue_standard_matrix }}
-          SOURCE_REVISION: ${{ inputs.checkout_sha }}
-          SOURCE_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          const lanes = [];
-          if (process.env.ELIGIBLE === 'true') {
-            const selected = JSON.parse(process.env.SELECTED_JOBS);
-            const providers = JSON.parse(process.env.RUNTIME_PROVIDERS);
-            if (selected.includes('mcp-bridge') && providers['mcp-bridge']?.includes('docker')) {
-              lanes.push('mcp-openclaw', 'mcp-hermes', 'mcp-deepagents');
-            }
-            if (selected.includes('openshell-credential-generation-window') && providers['openshell-credential-generation-window']?.includes('docker')) lanes.push('credential');
-            if (JSON.parse(process.env.STANDARD_MATRIX).some(row => row.id === 'openclaw-compatible-anthropic-inference-switch' && row.runtime_provider === 'docker')) lanes.push('anthropic');
-          }
-          if (lanes.length && process.env.SOURCE_REVISION) {
-            const response = await fetch(`https://api.github.com/repos/NVIDIA/NemoClaw/contents/test/e2e/live/mcp-bridge-servers.ts?ref=${encodeURIComponent(process.env.SOURCE_REVISION)}`, {
-              method: 'GET',
-              headers: {Authorization: `Bearer ${process.env.SOURCE_TOKEN}`, Accept: 'application/vnd.github+json'},
-              signal: AbortSignal.timeout(30_000),
-            });
-            if (response.status === 404) lanes.length = 0;
-            else {
-              if (!response.ok) throw new Error('Cannot verify public fixture capability of comparison source');
-              const file = await response.json();
-              if (file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') throw new Error('Invalid public fixture capability response');
-              if (!Buffer.from(file.content, 'base64').toString('utf8').includes('await prepareBrevPublicTunnel(')) lanes.length = 0;
-            }
-          }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `lanes=${JSON.stringify(lanes)}\n`);
-          NODE
-
-  provision-public-fixtures:
-    name: Prepare managed public HTTPS fixtures
-    needs: [public-fixture-plan, base-image-publication, package-openshell-sdk]
-    if: ${{ needs.public-fixture-plan.outputs.lanes != '[]' }}
-    permissions:
-      contents: read
-      actions: read
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixtures.yaml@9dea5b7151eb9569662c89b872d4660f27d8c06f
-    with:
-      operation: prepare
-      lanes: ${{ needs.public-fixture-plan.outputs.lanes }}
-    secrets:
-      PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
-      PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
-      PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
-      PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
-      PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
-      BREV_API_KEY: ${{ secrets.BREV_API_KEY }}
-      BREV_ORG_ID: ${{ secrets.BREV_ORG_ID }}
-
-  prepare-public-fixtures:
-    needs: [public-fixture-plan, provision-public-fixtures]
-    if: ${{ always() && needs.public-fixture-plan.result == 'success' && needs.public-fixture-plan.outputs.lanes != '[]' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      contents: read
-    outputs:
-      artifact_id: ${{ needs.provision-public-fixtures.outputs.artifact_id }}
-      instance_attempt: ${{ needs.provision-public-fixtures.outputs.instance_attempt }}
-    steps:
-      - name: Publish preparation status without forwarding session keys
-        env:
-          PREPARATION_RESULT: ${{ needs.provision-public-fixtures.result }}
-        run: '[[ "$PREPARATION_RESULT" == success ]]'
-
-  cleanup-public-fixtures:
-    name: Remove managed public HTTPS fixtures
-    needs:
-      [
-        public-fixture-plan,
-        prepare-public-fixtures,
-        mcp-bridge,
-        openshell-credential-generation-window,
-        catalogue-standard,
-      ]
-    if: ${{ always() && needs.public-fixture-plan.result == 'success' && needs.public-fixture-plan.outputs.lanes != '[]' }}
-    permissions:
-      contents: read
-      actions: read
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixtures.yaml@9dea5b7151eb9569662c89b872d4660f27d8c06f
-    with:
-      operation: cleanup
-      lanes: ${{ needs.public-fixture-plan.outputs.lanes }}
-      artifact-id: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
-      instance-attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
-    secrets:
-      PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
-      PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
-      PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
-      PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
-      PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
-      BREV_API_KEY: ${{ secrets.BREV_API_KEY }}
-      BREV_ORG_ID: ${{ secrets.BREV_ORG_ID }}
-
   mcp-bridge:
     name: MCP bridge (${{ matrix.agent }}, ${{ matrix.runtime_provider }})
     needs:
@@ -4153,9 +4033,6 @@ jobs:
         base-image-publication,
         generate-matrix,
         package-openshell-sdk,
-        public-fixture-plan,
-        prepare-public-fixtures,
-        provision-public-fixtures,
       ]
     if: ${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}
     permissions:
@@ -4178,7 +4055,7 @@ jobs:
           - agent: deepagents
             agent_runtime: langchain-deepagents-code
             coverage_variant: deepagents
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@9dea5b7151eb9569662c89b872d4660f27d8c06f
+    uses: ./.github/workflows/e2e-public-fixture-consumer.yaml
     with:
       base_image_publication_managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
       base_image_publication_managed_image_receipt: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
@@ -4189,11 +4066,6 @@ jobs:
       generate_matrix_openshell_supervisor_image: ${{ needs.generate-matrix.outputs.openshell_supervisor_image }}
       generate_matrix_workload_source: ${{ needs.generate-matrix.outputs.workload_source }}
       package_openshell_sdk_artifact_name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
-      prepare_public_fixtures_artifact_id: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
-      prepare_public_fixtures_instance_attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
-      public_fixture_plan_lanes: ${{ needs.public-fixture-plan.outputs.lanes }}
-      public_fixture_plan_result: ${{ needs.public-fixture-plan.result }}
-      prepare_public_fixtures_result: ${{ needs.prepare-public-fixtures.result }}
       base_sha: ${{ inputs.base_sha }}
       checkout_repository: ${{ inputs.checkout_repository }}
       checkout_sha: ${{ inputs.checkout_sha }}
@@ -4207,7 +4079,6 @@ jobs:
       agent: ${{ matrix.agent }}
       runtime_provider: ${{ matrix.runtime_provider }}
     secrets:
-      PUBLIC_FIXTURE_SESSION_KEY: ${{ matrix.runtime_provider == 'docker' && needs.provision-public-fixtures.outputs[format('session_mcp_{0}', matrix.agent)] || '' }}
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
@@ -4218,9 +4089,6 @@ jobs:
         base-image-publication,
         generate-matrix,
         package-openshell-sdk,
-        public-fixture-plan,
-        prepare-public-fixtures,
-        provision-public-fixtures,
       ]
     if: ${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}
     permissions:
@@ -4233,7 +4101,7 @@ jobs:
       fail-fast: false
       matrix:
         runtime_provider: ${{ fromJSON(needs.generate-matrix.outputs.runtime_providers_by_job)['openshell-credential-generation-window'] }}
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@9dea5b7151eb9569662c89b872d4660f27d8c06f
+    uses: ./.github/workflows/e2e-public-fixture-consumer.yaml
     with:
       base_image_publication_managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
       base_image_publication_managed_image_receipt: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
@@ -4244,11 +4112,6 @@ jobs:
       generate_matrix_openshell_supervisor_image: ${{ needs.generate-matrix.outputs.openshell_supervisor_image }}
       generate_matrix_workload_source: ${{ needs.generate-matrix.outputs.workload_source }}
       package_openshell_sdk_artifact_name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
-      prepare_public_fixtures_artifact_id: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
-      prepare_public_fixtures_instance_attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
-      public_fixture_plan_lanes: ${{ needs.public-fixture-plan.outputs.lanes }}
-      public_fixture_plan_result: ${{ needs.public-fixture-plan.result }}
-      prepare_public_fixtures_result: ${{ needs.prepare-public-fixtures.result }}
       base_sha: ${{ inputs.base_sha }}
       checkout_repository: ${{ inputs.checkout_repository }}
       checkout_sha: ${{ inputs.checkout_sha }}
@@ -4262,7 +4125,6 @@ jobs:
       agent: openclaw
       runtime_provider: ${{ matrix.runtime_provider }}
     secrets:
-      PUBLIC_FIXTURE_SESSION_KEY: ${{ matrix.runtime_provider == 'docker' && needs.provision-public-fixtures.outputs.session_credential || '' }}
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
@@ -5773,7 +5635,6 @@ jobs:
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
 
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.checkout_repository || github.repository }}
@@ -7010,9 +6871,6 @@ jobs:
         catalogue-github-read,
         openshell-gateway-auth-contract,
         external-gateway-health,
-        public-fixture-plan,
-        prepare-public-fixtures,
-        cleanup-public-fixtures,
         mcp-bridge,
         openshell-credential-generation-window,
         openshell-dev-artifact,

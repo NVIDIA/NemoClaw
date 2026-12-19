@@ -20,7 +20,8 @@
  * accepted request proves a valid credential was on the wire while the control
  * proves the endpoint rejects garbage. Every non-2xx placeholder outcome is
  * inconclusive with the hypotheses named: identical rejections cannot separate
- * "forwarded verbatim" from "resolved but expired or revoked", and differing
+ * "forwarded verbatim" from "resolved but expired or revoked" or rejection
+ * before authentication by the endpoint or its ingress, and differing
  * rejections cannot either, because an endpoint may reject two different
  * literal bearer strings differently.
  *
@@ -347,7 +348,8 @@ export function classifyCredentialResolutionProbe(
     // Identical statuses never prove non-rewriting: a correctly rewritten but
     // expired or revoked credential and the bogus control can both draw the
     // same 4xx, and an endpoint can fail both probes the same way. Report the
-    // evidence and let the operator rule out the credential.
+    // evidence without attributing a rejection to credential rewriting. Public
+    // ingress may reject the request before the origin checks any credential.
     if (httpStatus.value >= 400 && httpStatus.value < 500) {
       const validationHypothesis =
         httpStatus.value === 400
@@ -356,7 +358,7 @@ export function classifyCredentialResolutionProbe(
       return {
         ok: null,
         ...shared,
-        detail: `the placeholder probe and the unresolvable control probe were rejected identically (HTTP ${httpStatus.value}); this is consistent with the placeholder being forwarded verbatim, but also with an expired or revoked credential that resolved correctly${validationHypothesis} — verify the stored credential value first`,
+        detail: `the placeholder probe and the unresolvable control probe were rejected identically (HTTP ${httpStatus.value}); this is consistent with the placeholder being forwarded verbatim, but also with an expired or revoked credential that resolved correctly, or endpoint/ingress rejection before authentication${validationHypothesis} — verify endpoint access and the stored credential`,
       };
     }
     return {
@@ -377,14 +379,10 @@ export function classifyCredentialResolutionProbe(
 }
 
 /**
- * Warning for the identical-4xx outcome. Wire evidence alone cannot separate
- * "placeholder forwarded verbatim" from "resolved but expired or revoked
- * credential", so the warning states the hypotheses and tells the operator
- * which check rules out which. For identical 401/403 a confirmed-valid
- * credential does settle it (a rewritten valid credential cannot draw the
- * same auth rejection as garbage); for identical 400 it does not, because the
- * endpoint may reject the probe's initialize request itself regardless of the
- * bearer, so that warning stays explicitly inconclusive.
+ * Identical rejections cannot locate the failure, even with a valid stored
+ * credential. The endpoint or its ingress may reject both requests before
+ * authentication. Preserve the unknown result until origin evidence or a
+ * controlled comparison can distinguish the causes.
  */
 export function credentialResolutionWarning(
   envName: string | undefined,
@@ -397,11 +395,10 @@ export function credentialResolutionWarning(
   const placeholder = envName
     ? `openshell:resolve:env:<generation>_${envName}`
     : "openshell:resolve:env:<generation>_<KEY>";
-  if (probe.httpStatus === 400) {
-    return `Credential resolution could not be verified: a placeholder-bearing MCP initialize probe and a deliberately-unresolvable control probe were rejected identically (HTTP 400). This is inconclusive even with a valid stored credential — the endpoint may reject the probe's initialize request itself (request validation), the '${placeholder}' placeholder may have been forwarded verbatim, or the credential may be expired or revoked. Rotate the credential with mcp restart if in doubt, and compare mcp status for the same server on a known-good host; if that host verifies, suspect this host's OpenShell placeholder rewrite (see NVIDIA/OpenShell issue 2161).`;
-  }
-  if (probe.httpStatus !== 401 && probe.httpStatus !== 403) return undefined;
-  return `Credential resolution could not be verified: a placeholder-bearing MCP initialize probe and a deliberately-unresolvable control probe were rejected identically (HTTP ${probe.httpStatus}). If the stored credential is confirmed valid, the OpenShell host is not rewriting the '${placeholder}' placeholder on egress and agent runtimes will hit the same auth failure and skip this MCP server (see NVIDIA/OpenShell issue 2161). Otherwise, rotate the credential with mcp restart and re-run mcp status.`;
+  if (![400, 401, 403].includes(probe.httpStatus)) return undefined;
+  const requestValidation =
+    probe.httpStatus === 400 ? " The initialize request may also fail request validation." : "";
+  return `Credential resolution could not be verified: a placeholder-bearing MCP initialize probe and a deliberately-unresolvable control probe were rejected identically (HTTP ${probe.httpStatus}). This is inconclusive even with a valid stored credential: the endpoint or its ingress may reject both requests before authentication, the '${placeholder}' placeholder may have been forwarded verbatim, or the credential may be expired or revoked.${requestValidation} Check endpoint access and whether the probes reach the origin, then compare mcp status for the same server on a known-good host. Investigate OpenShell placeholder rewriting only after distinguishing those causes (see NVIDIA/OpenShell issue 2161).`;
 }
 
 /**

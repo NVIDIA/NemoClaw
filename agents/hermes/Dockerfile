@@ -78,7 +78,7 @@ COPY agents/hermes/plugin/__init__.py agents/hermes/plugin/plugin.yaml agents/he
 COPY src/lib/messaging/channels/googlechat/runtime/hermes-adapter.py /opt/nemoclaw-hermes-plugin/googlechat_adapter.py
 COPY agents/hermes/generate-config.ts agents/hermes/check-native-credentials.ts /opt/nemoclaw-hermes-config/
 COPY agents/hermes/config/ /opt/nemoclaw-hermes-config/config/
-COPY agents/hermes/image-build-probes.py agents/hermes/finalize-image-layout.sh /opt/nemoclaw-hermes-config/
+COPY agents/hermes/image-build-probes.py agents/hermes/finalize-image-layout.sh agents/hermes/patch-onboarding-state.py /opt/nemoclaw-hermes-config/
 COPY agents/hermes/qualify-switchyard-judge.py /opt/nemoclaw-hermes-config/qualify-switchyard-judge.py
 COPY agents/hermes/switchyard-preflight.py agents/hermes/install-switchyard.py /opt/nemoclaw-hermes-config/
 COPY agents/hermes/a2a-neutral.patch agents/hermes/patch-gateway-runtime-metadata.py /opt/nemoclaw-hermes-config/
@@ -91,6 +91,7 @@ COPY agents/hermes/patch-cron-restore-drain.py /opt/nemoclaw-hermes-config/patch
 COPY agents/hermes/patch-auxiliary-token-limit.py /opt/nemoclaw-hermes-config/patch-auxiliary-token-limit.py
 COPY agents/hermes/patch-session-list-preview.py /opt/nemoclaw-hermes-config/patch-session-list-preview.py
 COPY agents/hermes/patch-agent-home.py /opt/nemoclaw-hermes-config/patch-agent-home.py
+COPY agents/hermes/patch-dashboard-action-polling.py agents/hermes/dashboard-restart-observer.ts agents/hermes/dashboard-restart-observer.bundle /opt/nemoclaw-hermes-config/
 COPY agents/hermes/patch-profile-policy-defaults.py /opt/nemoclaw-hermes-config/patch-profile-policy-defaults.py
 COPY agents/hermes/managed_policy.py /opt/nemoclaw-hermes-config/managed_policy.py
 COPY agents/hermes/host/managed-tool-gateway-matrix.json /opt/nemoclaw-hermes-config/managed-tool-gateway-matrix.json
@@ -413,7 +414,7 @@ COPY --from=hermes-agent-payload / /
 # published base can carry the expected Hermes version while omitting either
 # optional dependency group. This is a build-time package/import guard; live
 # protocol behavior remains a separate E2E concern.
-ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=ceae2679bbf37895c00f6878e7fec4ec41324af05621152c25a342fcd4c64441
+ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=048f813b305ffed8f45fabc6238be971546112e1458d2c7f185ddf7bb39b0a33
 # hadolint ignore=DL3059,DL4006
 RUN printf '%s  %s\n' \
         "$NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256" /opt/nemoclaw-hermes-config/image-build-probes.py \
@@ -440,7 +441,7 @@ RUN find /opt/nemoclaw-hermes-config -type d -exec chmod 755 {} + \
         /ci/reviewed-npm-audit.json \
     && chmod -R a+rX /src/lib/messaging
 
-ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=ceae2679bbf37895c00f6878e7fec4ec41324af05621152c25a342fcd4c64441
+ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=048f813b305ffed8f45fabc6238be971546112e1458d2c7f185ddf7bb39b0a33
 
 # hadolint ignore=DL3067
 COPY --from=hermes-runtime-payload / /
@@ -993,8 +994,31 @@ RUN if [ "$NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION" = "1" ]; then \
         "from importlib.metadata import version; expected = {'aiohttp': '3.14.3', 'cryptography': '50.0.0'}; actual = {name: version(name) for name in expected}; assert actual == expected, actual" \
     && rm -rf /opt/nemoclaw-hermes-teams-wheels
 
+# Patch inherited dashboard assets after provisioning, without frontend build dependencies.
+ARG NEMOCLAW_HERMES_DASHBOARD_POLLING_PATCHER_SHA256=0414ca3ced6930ff99dca3c1533e542475b1408617e01057dde600f69a3d323b
+ARG NEMOCLAW_HERMES_RESTART_OBSERVER_SOURCE_SHA256=2b0d14a78187a1569430246f75e18085c4de091bb242b4dd920f5ff83acfcd24
+ARG NEMOCLAW_HERMES_RESTART_OBSERVER_BUNDLE_SHA256=2d9fcfcf50b32ea6cb426ef112494503baa1d5676fdfe19a7302ca7c466eb404
+# hadolint ignore=DL4006,DL3059
+RUN printf '%s  %s\n' \
+        "$NEMOCLAW_HERMES_DASHBOARD_POLLING_PATCHER_SHA256" /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+        "$NEMOCLAW_HERMES_RESTART_OBSERVER_SOURCE_SHA256" /opt/nemoclaw-hermes-config/dashboard-restart-observer.ts \
+        "$NEMOCLAW_HERMES_RESTART_OBSERVER_BUNDLE_SHA256" /opt/nemoclaw-hermes-config/dashboard-restart-observer.bundle \
+    | sha256sum -c - \
+    && /usr/bin/python3 -I /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+    && rm /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+        /opt/nemoclaw-hermes-config/dashboard-restart-observer.ts \
+        /opt/nemoclaw-hermes-config/dashboard-restart-observer.bundle
+
 WORKDIR /sandbox
+# Native first-touch hints must not mutate fresh or retained managed config.
+ARG NEMOCLAW_HERMES_ONBOARDING_STATE_PATCHER_SHA256=78a6f5fcc0af1ec2a3fb8d850fbb0e87944d7df9933d9e22abfc440772240769
+# hadolint ignore=DL4006
 RUN test "$(id -u sandbox):$(id -g sandbox):$(pwd)" = "998:999:/sandbox" \
+    && printf '%s  %s\n' \
+        "$NEMOCLAW_HERMES_ONBOARDING_STATE_PATCHER_SHA256" /opt/nemoclaw-hermes-config/patch-onboarding-state.py \
+    | sha256sum -c - \
+    && /usr/bin/python3 -I /opt/nemoclaw-hermes-config/patch-onboarding-state.py \
+    && rm /opt/nemoclaw-hermes-config/patch-onboarding-state.py \
     && rm -rf /sandbox/.cache
 # hadolint ignore=DL3066
 USER sandbox
@@ -1013,6 +1037,8 @@ RUN mkdir -p /sandbox/.nemoclaw/blueprints/0.1.0 \
 # code injection via build-arg interpolation (same concern as OpenClaw C-2).
 RUN /opt/hermes/.venv/bin/python -I \
         /opt/nemoclaw-hermes-config/image-build-probes.py prepare-generated-config \
+    && /opt/hermes/.venv/bin/python -I \
+        /opt/nemoclaw-hermes-config/image-build-probes.py onboarding-state \
     && if [ "$NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION" = "1" ]; then \
         /opt/hermes/.venv/bin/python -I -c 'import importlib.metadata as m, pathlib, yaml; config=yaml.safe_load(pathlib.Path("/sandbox/.hermes/config.yaml").read_text()); neutral={name: value for name, value in config["platforms"].items() if name != "api_server"}; assert len(neutral) == 32; assert all(value == {"enabled": False} for value in neutral.values()); assert m.version("microsoft-teams-apps") == "2.0.13.4"; assert m.version("aiohttp") == "3.14.3"'; \
     fi \
@@ -1487,6 +1513,9 @@ RUN check_metadata() { \
     && check_absent /opt/nemoclaw-hermes-config/patch-auxiliary-token-limit.py \
     && check_absent /opt/nemoclaw-hermes-config/patch-session-list-preview.py \
     && check_absent /opt/nemoclaw-hermes-config/patch-agent-home.py \
+    && check_absent /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+    && check_absent /opt/nemoclaw-hermes-config/dashboard-restart-observer.ts \
+    && check_absent /opt/nemoclaw-hermes-config/dashboard-restart-observer.bundle \
     && check_absent /opt/nemoclaw-hermes-config/patch-profile-policy-defaults.py \
     && check_absent /opt/nemoclaw-hermes-config/managed_policy.py \
     && check_absent /usr/local/lib/nemoclaw/patch-hermes-session-list-preview.py \

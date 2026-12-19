@@ -21,7 +21,7 @@ _POLL_SECONDS = 0.05
 
 
 def _enable_child_subreaper() -> None:
-    """Adopt orphaned LangGraph descendants when the DCode process exits."""
+    """Adopt orphaned descendants from this DCode session."""
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
         error = ctypes.get_errno()
@@ -59,6 +59,25 @@ def _reap_exited_children() -> None:
             continue
         if pid == 0:
             return
+
+
+def _reap_adopted_children_while_running(native_pid: int) -> None:
+    """Reap exited adoptees without consuming the native child's wait status.
+
+    This supervisor creates exactly one child, ``native_pid``. Any other direct
+    child has been adopted from that managed session by PR_SET_CHILD_SUBREAPER.
+    Do not signal children here, and never use waitpid(-1) while Popen owns the
+    native child's exit status.
+    """
+    for pid in _direct_children() - {native_pid}:
+        while True:
+            try:
+                os.waitpid(pid, os.WNOHANG)
+                break
+            except ChildProcessError:
+                break
+            except InterruptedError:
+                continue
 
 
 def _signal_children(children: set[int], sig: signal.Signals) -> None:
@@ -166,6 +185,7 @@ def run(argv: Sequence[str]) -> int:
                 returncode = child.wait(timeout=_POLL_SECONDS)
                 break
             except subprocess.TimeoutExpired:
+                _reap_adopted_children_while_running(child.pid)
                 if disconnect_received:
                     returncode = _wait_after_disconnect(child)
                     break
