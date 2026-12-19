@@ -144,6 +144,43 @@ function writePreScopedGatewayConfig(
 }
 
 describe("docker-driver-gateway config TOML", () => {
+  it.each(["docker", "podman"] as const)(
+    "upgrades an existing %s config with a pinned sandbox image without changing its identity",
+    (driver) => {
+      const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-sandbox-image-"));
+      try {
+        const env: Record<string, string> = {
+          ...baseGatewayEnv(stateDir),
+          OPENSHELL_DRIVERS: driver,
+          OPENSHELL_PODMAN_SOCKET: path.join(stateDir, "podman.sock"),
+        };
+        const gatewayRuntime = driver === "podman" ? podmanGatewayRuntime(env) : undefined;
+        const prepare = () =>
+          prepareDockerDriverGatewayConfigEnv(env, stateDir, "/usr/bin/openshell-sandbox", {
+            gatewayRuntime,
+          });
+        prepare();
+        const configPath = env.OPENSHELL_GATEWAY_CONFIG;
+        const original = fs.readFileSync(configPath, "utf8");
+        const bundle = jwtBundlePaths(stateDir);
+        const signingKey = fs.readFileSync(bundle.signingKeyPath, "utf8");
+        const image = "quay.io/ai-openshell/sandbox@sha256:" + "a".repeat(64);
+        env.OPENSHELL_SANDBOX_RUNTIME_IMAGE = image;
+        prepare();
+        const updated = fs.readFileSync(configPath, "utf8");
+        expect(parseToml(updated)).toMatchObject({
+          openshell: { drivers: { [driver]: { sandbox_runtime_image: image } } },
+        });
+        expect(updated.replace(/^sandbox_runtime_image = .*\n/m, "")).toBe(original);
+        prepare();
+        expect(fs.readFileSync(configPath, "utf8")).toBe(updated);
+        expect(fs.readFileSync(bundle.signingKeyPath, "utf8")).toBe(signingKey);
+      } finally {
+        fs.rmSync(stateDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each([{}, { OPENSHELL_GATEWAY_CONFIG_DIR: "/unmanaged/gateway.d" }])(
     "disables implicit and inherited gateway drop-ins when preparing managed configuration (%j)",
     (extraEnv) => {

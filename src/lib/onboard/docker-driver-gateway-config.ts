@@ -781,6 +781,11 @@ function existingGatewayIdentityFromConfig(
         )?.[1];
     assignStringEnv(parsedEnv, "OPENSHELL_DOCKER_NETWORK_NAME", componentNetwork);
     assignStringEnv(parsedEnv, "OPENSHELL_DOCKER_SUPERVISOR_IMAGE", driverConfig.supervisor_image);
+    assignStringEnv(
+      parsedEnv,
+      "OPENSHELL_SANDBOX_RUNTIME_IMAGE",
+      driverConfig.sandbox_runtime_image,
+    );
     const configuredSandboxBin =
       typeof driverConfig.supervisor_bin === "string" ? driverConfig.supervisor_bin : undefined;
     const configuredRuntime = {
@@ -959,9 +964,12 @@ function buildDockerDriverGatewayConfigTomlForIdentity(
     ],
     ["network_name", legacyDriver ? gatewayEnv.OPENSHELL_DOCKER_NETWORK_NAME : undefined],
     ["supervisor_image", gatewayEnv.OPENSHELL_DOCKER_SUPERVISOR_IMAGE],
+    // Compute drivers have their own release cadence. Pin the sandbox executable
+    // separately so their compiled-in image default cannot select an older core.
+    ["sandbox_runtime_image", gatewayEnv.OPENSHELL_SANDBOX_RUNTIME_IMAGE],
     // OpenShell 0.0.99 accepts supervisor_bin only for the Docker driver.
     // The Podman schema rejects the entire driver table when this Docker-only
-    // field is present, so portable onboarding must rely on supervisor_image.
+    // field is present, so portable onboarding uses the pinned runtime images.
     [
       "supervisor_bin",
       runtime.gatewayConfig.includeSupervisorBin ? (sandboxBin ?? undefined) : undefined,

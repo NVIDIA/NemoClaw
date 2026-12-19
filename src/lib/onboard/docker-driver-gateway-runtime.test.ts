@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse as parseToml } from "smol-toml";
 import { mockGatewayProcFiles } from "../../../test/helpers/mock-gateway-proc-files";
 import { mockGatewayProcTaskDir } from "../../../test/helpers/mock-gateway-proc-task-dir";
 import * as dockerDriverGatewayEnv from "./docker-driver-gateway-env";
@@ -330,6 +331,50 @@ describe("docker-driver gateway runtime helpers", () => {
       "requires exact stable OpenShell 0.1.13; found 0.0.106",
     );
   });
+
+  it.each([
+    { driver: "docker", platform: "linux" },
+    { driver: "docker", platform: "darwin" },
+    { driver: "podman", platform: "linux" },
+  ] as const)(
+    "pins the $platform $driver sandbox executable image to the core release",
+    ({ driver, platform }) => {
+      const qualified =
+        "quay.io/ai-openshell/sandbox@sha256:426df4feed4afa294ffcd9c942381d3cbdf55d05cb32ea48c4f9d418715631e8";
+      withTemporaryGatewayState(() =>
+        withEnv(
+          {
+            NEMOCLAW_EXPERIMENTAL_PROFILE: driver === "podman" ? "portable" : undefined,
+            DOCKER_HOST:
+              driver === "podman" ? "unix:///run/user/1001/podman/podman.sock" : undefined,
+            OPENSHELL_SANDBOX_RUNTIME_IMAGE: undefined,
+          },
+          () => {
+            const { helpers } = makeHelpers();
+            const env = helpers.getDockerDriverGatewayEnv(null, platform);
+            const config = parseToml(fs.readFileSync(env.OPENSHELL_GATEWAY_CONFIG, "utf8"));
+            expect(config).toMatchObject({
+              openshell: { drivers: { [driver]: { sandbox_runtime_image: qualified } } },
+            });
+            expect(env.OPENSHELL_SANDBOX_RUNTIME_IMAGE).toBe(qualified);
+            withEnv({ OPENSHELL_SANDBOX_RUNTIME_IMAGE: qualified }, () => {
+              expect(helpers.getDockerDriverGatewayEnv(null, platform)).toEqual(env);
+            });
+            const before = fs.readFileSync(env.OPENSHELL_GATEWAY_CONFIG, "utf8");
+            withEnv(
+              { OPENSHELL_SANDBOX_RUNTIME_IMAGE: "quay.io/ai-openshell/sandbox:0.1.12" },
+              () => {
+                expect(() => helpers.getDockerDriverGatewayEnv(null, platform)).toThrow(
+                  "requires the reviewed sandbox runtime image",
+                );
+              },
+            );
+            expect(fs.readFileSync(env.OPENSHELL_GATEWAY_CONFIG, "utf8")).toBe(before);
+          },
+        ),
+      );
+    },
+  );
 
   it("pins the portable gateway config to the prepared rootless Podman socket", () => {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-podman-runtime-"));

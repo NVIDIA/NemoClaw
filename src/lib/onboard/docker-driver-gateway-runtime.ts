@@ -63,6 +63,8 @@ const OPENSHELL_SUPERVISOR_MANIFEST_DIGESTS: Readonly<Record<string, string>> = 
   "0.1.9": "sha256:f1ec231b5dbe5b6a40c33acb2ac847995aabb959a56134ef6d7d7aa4f43199d3",
 };
 const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.1.13";
+const QUALIFIED_SANDBOX_RUNTIME_IMAGE =
+  "quay.io/ai-openshell/sandbox@sha256:426df4feed4afa294ffcd9c942381d3cbdf55d05cb32ea48c4f9d418715631e8";
 
 /** Resolve the canonical gateway name without bypassing the binding owner. */
 export function resolveDockerDriverGatewayName(gatewayPort: number): string {
@@ -317,6 +319,12 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
     versionOutput: string | null = null,
     platform: NodeJS.Platform = process.platform,
   ): Record<string, string> {
+    const sandboxRuntimeImage = process.env.OPENSHELL_SANDBOX_RUNTIME_IMAGE;
+    if (sandboxRuntimeImage && sandboxRuntimeImage !== QUALIFIED_SANDBOX_RUNTIME_IMAGE) {
+      throw new Error(
+        `Stable OpenShell ${QUALIFIED_STABLE_OPENSHELL_VERSION} requires the reviewed sandbox runtime image ${QUALIFIED_SANDBOX_RUNTIME_IMAGE}; found override ${sandboxRuntimeImage}.`,
+      );
+    }
     const dockerHost = process.env.DOCKER_HOST;
     let podmanSocketPath: string | undefined;
     if (isPortableExperimentalProfile()) {
@@ -335,6 +343,7 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
       dockerNetworkName: process.env.OPENSHELL_DOCKER_NETWORK_NAME || "openshell-docker",
       podmanSocketPath,
       getDockerSupervisorImage: () => getOpenShellDockerSupervisorImage(versionOutput),
+      sandboxRuntimeImage: QUALIFIED_SANDBOX_RUNTIME_IMAGE,
       resolveSandboxBin: resolveOpenShellSandboxBinary,
       enableBindMounts: deps.enableBindMounts?.() === true,
     });

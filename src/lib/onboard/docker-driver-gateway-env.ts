@@ -80,6 +80,7 @@ export const DOCKER_DRIVER_GATEWAY_RUNTIME_ENV_KEYS = [
   "OPENSHELL_SSH_GATEWAY_PORT",
   "OPENSHELL_DOCKER_NETWORK_NAME",
   "OPENSHELL_DOCKER_SUPERVISOR_IMAGE",
+  "OPENSHELL_SANDBOX_RUNTIME_IMAGE",
   "OPENSHELL_DOCKER_SUPERVISOR_BIN",
   "OPENSHELL_PODMAN_SOCKET",
   "OPENSHELL_GATEWAY_CONFIG",
@@ -102,6 +103,7 @@ export interface BuildDockerDriverGatewayEnvOptions {
   podmanSocketPath?: string;
   gatewayHostRuntime?: RuntimeProviderGatewayHostRuntime;
   getDockerSupervisorImage: () => string;
+  sandboxRuntimeImage?: string;
   resolveSandboxBin: () => string | null;
   enableBindMounts?: boolean;
 }
@@ -473,6 +475,7 @@ export function buildDockerDriverGatewayEnv({
   podmanSocketPath,
   gatewayHostRuntime,
   getDockerSupervisorImage,
+  sandboxRuntimeImage,
   resolveSandboxBin,
   enableBindMounts = false,
 }: BuildDockerDriverGatewayEnvOptions): Record<string, string> {
@@ -498,6 +501,7 @@ export function buildDockerDriverGatewayEnv({
     OPENSHELL_DOCKER_NETWORK_NAME: resolvedDockerNetworkName,
     OPENSHELL_DOCKER_SUPERVISOR_IMAGE: getDockerSupervisorImage(),
   };
+  if (sandboxRuntimeImage) env.OPENSHELL_SANDBOX_RUNTIME_IMAGE = sandboxRuntimeImage;
   if (enableBindMounts) env.NEMOCLAW_DOCKER_ENABLE_BIND_MOUNTS = "1";
   if (portable) env.NETAVARK_FW = "iptables";
   if (runtime.socketPath !== null) {
