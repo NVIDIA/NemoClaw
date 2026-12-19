@@ -1,0 +1,8 @@
+{
+  "id": "claude-mem",
+  "name": "Claude-Mem",
+  "description": "Recall local decisions and preferences from this OpenClaw memory audience.",
+  "activation": { "onStartup": true },
+  "enabledByDefault": true,
+  "configSchema": { "type": "object", "additionalProperties": false }
+}

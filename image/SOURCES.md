@@ -3,7 +3,7 @@
 
 # Container source materials
 
-The [OpenCode Bun guide](fabric/BUN-SOURCES.md) describes the runtime relink materials. The [v0.1.0-rc.8 base-image inventory](RC8-BASE-SOURCES.md) identifies inherited packages and outstanding source locations.
+The [Bun guide for OpenCode and OpenClaw](fabric/BUN-SOURCES.md) describes the runtime relink materials. The [v0.1.0-rc.8 base-image inventory](RC8-BASE-SOURCES.md) identifies inherited packages and outstanding source locations.
 
 ## Rust components
 
@@ -103,6 +103,13 @@ The proxy and supervisor Dockerfiles compile from their retained archives with C
 
 Original license files remain inside each vendor directory.
 Image filesystem changes and different toolchain or platform inputs can change the resulting binary; these commands do not promise identical binary hashes.
+
+## OpenClaw Local Memory
+
+The OpenClaw image bundles Claude-Mem 17.13.0 and Zod 4.6.7 from the source archives pinned in `versions.json`.
+The build compiles the local entry point with Claude-Mem's SQLite store, search, and redaction modules.
+Their licenses and Claude-Mem's notice are in `/app/claude-mem`.
+The plugin runs Bun from that directory.
 
 ## Tokenizers and Pi Notices
 
