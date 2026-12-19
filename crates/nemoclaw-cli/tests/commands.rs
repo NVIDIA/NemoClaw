@@ -910,5 +910,14 @@ mod unusable_state_directory {
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(error.contains("cannot open deployment lock"), "{error}");
         assert!(error.contains(&lock.display().to_string()), "{error}");
+        let reason = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&reason), "{reason} missing from: {error}");
     }
 }
