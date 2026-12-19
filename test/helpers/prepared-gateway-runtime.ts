@@ -5,6 +5,20 @@ import assert from "node:assert/strict";
 
 // Historical runtime fixtures must retain their independently trusted operational bytes.
 export function selectHistoricalGatewayDriverDiscovery(source: string): string {
+  if (source.includes("    const gatewayEnvOptions = {")) {
+    const projectedEnv = `    };
+    const gatewayEnv = dockerDriverGatewayEnv.buildDockerDriverGatewayEnv(gatewayEnvOptions);
+    // Protected qualification also uses this module with the older controller helper.
+    // Its config omits the image pin, so retain the gateway's driver override.
+    gatewayEnv.OPENSHELL_SANDBOX_RUNTIME_IMAGE = QUALIFIED_SANDBOX_RUNTIME_IMAGE;`;
+    assert.ok(source.includes(projectedEnv), "historical gateway environment call boundary");
+    source = source
+      .replace(
+        "    const gatewayEnvOptions = {",
+        "    const gatewayEnv = dockerDriverGatewayEnv.buildDockerDriverGatewayEnv({",
+      )
+      .replace(projectedEnv, "    });");
+  }
   if (source.includes("const QUALIFIED_SANDBOX_RUNTIME_IMAGE =")) {
     const guardStart = source.indexOf(
       "    const sandboxRuntimeImage = process.env.OPENSHELL_SANDBOX_RUNTIME_IMAGE;",

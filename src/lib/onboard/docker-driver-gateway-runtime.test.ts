@@ -333,12 +333,12 @@ describe("docker-driver gateway runtime helpers", () => {
   });
 
   it.each([
-    { driver: "docker", platform: "linux" },
-    { driver: "docker", platform: "darwin" },
-    { driver: "podman", platform: "linux" },
+    { driver: "docker", platform: "linux", architecture: "x64" },
+    { driver: "docker", platform: "darwin", architecture: "arm64" },
+    { driver: "podman", platform: "linux", architecture: "x64" },
   ] as const)(
     "pins the $platform $driver sandbox executable image to the core release",
-    ({ driver, platform }) => {
+    ({ driver, platform, architecture }) => {
       const qualified =
         "quay.io/ai-openshell/sandbox@sha256:426df4feed4afa294ffcd9c942381d3cbdf55d05cb32ea48c4f9d418715631e8";
       withTemporaryGatewayState(() =>
@@ -350,7 +350,16 @@ describe("docker-driver gateway runtime helpers", () => {
             OPENSHELL_SANDBOX_RUNTIME_IMAGE: undefined,
           },
           () => {
-            const { helpers } = makeHelpers();
+            const { helpers } = makeHelpers({
+              loadDockerDriverGatewayEnv: () => ({
+                ...dockerDriverGatewayEnv,
+                buildDockerDriverGatewayEnv: (options) =>
+                  dockerDriverGatewayEnv.buildDockerDriverGatewayEnv({
+                    ...options,
+                    architecture,
+                  }),
+              }),
+            });
             const env = helpers.getDockerDriverGatewayEnv(null, platform);
             const config = parseToml(fs.readFileSync(env.OPENSHELL_GATEWAY_CONFIG, "utf8"));
             expect(config).toMatchObject({
@@ -375,6 +384,24 @@ describe("docker-driver gateway runtime helpers", () => {
       );
     },
   );
+
+  it("pins the sandbox image when the trusted controller helper ignores the new option", () => {
+    const buildEnv = vi.fn(() => ({ OPENSHELL_DRIVERS: "docker" }));
+    const { helpers } = makeHelpers({
+      loadDockerDriverGatewayEnv: () => ({
+        ...dockerDriverGatewayEnv,
+        buildDockerDriverGatewayEnv: buildEnv,
+      }),
+    });
+    withEnv({ OPENSHELL_SANDBOX_RUNTIME_IMAGE: undefined }, () => {
+      const env = helpers.getDockerDriverGatewayEnv(null, "linux");
+      expect(env.OPENSHELL_SANDBOX_RUNTIME_IMAGE).toBe(
+        "quay.io/ai-openshell/sandbox@sha256:426df4feed4afa294ffcd9c942381d3cbdf55d05cb32ea48c4f9d418715631e8",
+      );
+      expect(env.OPENSHELL_DRIVERS).toBe("docker");
+      expect(buildEnv).toHaveBeenCalledOnce();
+    });
+  });
 
   it("pins the portable gateway config to the prepared rootless Podman socket", () => {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-podman-runtime-"));

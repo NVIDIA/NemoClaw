@@ -336,7 +336,7 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
       }
       podmanSocketPath = candidate.slice("unix://".length);
     }
-    const gatewayEnv = dockerDriverGatewayEnv.buildDockerDriverGatewayEnv({
+    const gatewayEnvOptions = {
       platform,
       gatewayPort: currentGatewayPort(),
       stateDir: getDockerDriverGatewayStateDir(),
@@ -346,7 +346,11 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
       sandboxRuntimeImage: QUALIFIED_SANDBOX_RUNTIME_IMAGE,
       resolveSandboxBin: resolveOpenShellSandboxBinary,
       enableBindMounts: deps.enableBindMounts?.() === true,
-    });
+    };
+    const gatewayEnv = dockerDriverGatewayEnv.buildDockerDriverGatewayEnv(gatewayEnvOptions);
+    // Protected qualification also uses this module with the older controller helper.
+    // Its config omits the image pin, so retain the gateway's driver override.
+    gatewayEnv.OPENSHELL_SANDBOX_RUNTIME_IMAGE = QUALIFIED_SANDBOX_RUNTIME_IMAGE;
     if (gatewayEnv.OPENSHELL_LOCAL_TLS_DIR) {
       process.env.OPENSHELL_LOCAL_TLS_DIR = gatewayEnv.OPENSHELL_LOCAL_TLS_DIR;
     }

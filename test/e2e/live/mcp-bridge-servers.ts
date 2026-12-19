@@ -19,6 +19,7 @@ import {
   readRequestBody,
 } from "../fixtures/http-protocol.ts";
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
+import { createPublicTunnelProbeDiagnostics } from "../fixtures/public-tunnel-probe-diagnostics.ts";
 import type { TestProgress, TestProgressCapability } from "../fixtures/progress.ts";
 
 export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
@@ -365,6 +366,8 @@ function buildPublicTunnelProbeArgs(url: string): string[] {
     "5",
     "--output",
     "/dev/null",
+    "--dump-header",
+    "/dev/stderr",
     "--write-out",
     "%{http_code}",
     url,
@@ -537,6 +540,7 @@ export async function startPublicMcpHttpsTunnel(options: {
       }
       if (origin) {
         let probeOutput = "";
+        const responseDiagnostics = createPublicTunnelProbeDiagnostics();
         let probeOutputExceededLimit = false;
         let probeSpawnError = false;
         const probeChild = spawnObservedChild(
@@ -552,6 +556,8 @@ export async function startPublicMcpHttpsTunnel(options: {
           },
         );
         probeChild.stdout?.setEncoding("utf8");
+        probeChild.stderr?.setEncoding("utf8");
+        probeChild.stderr?.on("data", (chunk: string) => responseDiagnostics.inspect(chunk));
         probeChild.stdout?.on("data", (chunk: string) => {
           if (probeOutputExceededLimit) return;
           probeOutput += chunk;
@@ -589,7 +595,7 @@ export async function startPublicMcpHttpsTunnel(options: {
                 }
               : {
                   ready: probeStatus === readinessStatus,
-                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus}`,
+                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus} (response=${responseDiagnostics.categories().join(",") || "unclassified"})`,
                 };
         if (probe.ready) {
           consecutiveReadyProbes += 1;

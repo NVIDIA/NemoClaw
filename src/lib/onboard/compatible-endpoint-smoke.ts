@@ -718,8 +718,11 @@ export function buildProviderNeutralInferenceSandboxSmokeScript(
     : {};
   const authSetup = local
     ? `credential = os.environ.get("NEMOCLAW_LOCAL_INFERENCE_TOKEN", "")
+if not credential:
+    print("Native local inference credential reference is not present in this sandbox process", file=sys.stderr)
+    sys.exit(2)
 if not re.fullmatch(${JSON.stringify(NATIVE_LOCAL_RUNTIME_REFERENCE_PATTERN)}, credential):
-    print("Native local inference requires an issued credential reference", file=sys.stderr)
+    print("Native local inference credential reference has an invalid format", file=sys.stderr)
     sys.exit(2)
 auth_headers = {"Authorization": "Bearer " + credential}`
     : "auth_headers = {}";

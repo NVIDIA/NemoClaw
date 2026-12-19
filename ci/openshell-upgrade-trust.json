@@ -2,9 +2,7 @@
   "schemaVersion": 1,
   "releases": [
     {
-      "brevTemplateSha256": [
-        "c60af9bde1d62f85fce2b6b1b3e285e44a4c6254cdbb9371b5c028d4bf86439f"
-      ],
+      "brevTemplateSha256": ["c60af9bde1d62f85fce2b6b1b3e285e44a4c6254cdbb9371b5c028d4bf86439f"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "daa268c73d627cc72fb5c36b041e0e8625b1125cc83706f76772d52b5da081d7",
@@ -52,9 +50,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -81,9 +77,7 @@
       "version": "0.1.7"
     },
     {
-      "brevTemplateSha256": [
-        "5a0cc91a85d32687eefe7e543f9446e0478634e8f9c912e53b87cfb43a746596"
-      ],
+      "brevTemplateSha256": ["5a0cc91a85d32687eefe7e543f9446e0478634e8f9c912e53b87cfb43a746596"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "6b197da850a299774114d517a45cffd3f3259c9aa1a49faae28ec9d8e02a757a",
@@ -132,9 +126,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -161,9 +153,7 @@
       "version": "0.1.5"
     },
     {
-      "brevTemplateSha256": [
-        "e44a3952cd5f6be9f017a5b69028c2068a746060bff31c3f05eecbb36cd7237c"
-      ],
+      "brevTemplateSha256": ["e44a3952cd5f6be9f017a5b69028c2068a746060bff31c3f05eecbb36cd7237c"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "e760d5c41f5d3fd7a430a87e1efdf813c44848689c76a10029c8f65ed4f4eb4b",
@@ -217,9 +207,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -319,9 +307,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -348,9 +334,7 @@
       "version": "0.0.116"
     },
     {
-      "brevTemplateSha256": [
-        "02f4899eaa4f0b82a075e5b01809cefbfe8bf5f6c1d90197607efbf8936a73f8"
-      ],
+      "brevTemplateSha256": ["02f4899eaa4f0b82a075e5b01809cefbfe8bf5f6c1d90197607efbf8936a73f8"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "4864f608963a64b1ec94771f3bd93eec64a2371891ff443ad633a0cb6448015f",
@@ -397,9 +381,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -426,9 +408,7 @@
       "version": "0.1.9"
     },
     {
-      "brevTemplateSha256": [
-        "92d89fffb6eb7ee3b3d07bc7f1f1b7016d7217a7c05b10e4ebe99776a87e06a1"
-      ],
+      "brevTemplateSha256": ["92d89fffb6eb7ee3b3d07bc7f1f1b7016d7217a7c05b10e4ebe99776a87e06a1"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "149316257bdddcc381c1cdc7373472324a478929fb22dad02c113622052aeb7a",
@@ -475,9 +455,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -504,9 +482,7 @@
       "version": "0.1.10"
     },
     {
-      "brevTemplateSha256": [
-        "d5ce832a3145e671b32734e1469fc50a7b20064c3c16c1877facbc4c20339600"
-      ],
+      "brevTemplateSha256": ["d5ce832a3145e671b32734e1469fc50a7b20064c3c16c1877facbc4c20339600"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "d6b40a5d99ad09ef5204d2094ef1f2caa82939ba77ad7c972246864fbfab875e",
@@ -554,9 +530,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -592,9 +566,7 @@
       "version": "0.1.11"
     },
     {
-      "brevTemplateSha256": [
-        "c8da917dad375cd347070f643b66cba414934d2158595d1ed5138405fef1d26c"
-      ],
+      "brevTemplateSha256": ["c8da917dad375cd347070f643b66cba414934d2158595d1ed5138405fef1d26c"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "d602ed1e8642345bb9723700d2fb35ad4f2761d04c4c7dc53b807076eede28a6",
@@ -641,9 +613,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -679,9 +649,7 @@
       "version": "0.1.12"
     },
     {
-      "brevTemplateSha256": [
-        "3d98f2f2a6244c63f83d90e614b262b2ae33e25531ed25c2f1f8a501f8046836"
-      ],
+      "brevTemplateSha256": ["3d98f2f2a6244c63f83d90e614b262b2ae33e25531ed25c2f1f8a501f8046836"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "c26df7577f378d9c279a139e315d3fe9c00597278c3155a23a2c57e5d027fac9",
@@ -720,7 +688,8 @@
         "required": false,
         "runtimeTemplateSha256": [
           "ff328d7a08bed64562fff25f5fc33ce59a923a9f76ce1ba72e75bab453b82b96",
-          "2451ac1f524eb06ba6dbfae481c48b06ae0046495b127492d8f7bd1a18b86f3f"
+          "2451ac1f524eb06ba6dbfae481c48b06ae0046495b127492d8f7bd1a18b86f3f",
+          "d55b9bca6a3ea20a835928eb33a05ddfa9e8e40e9e696f4d1b3e34696ce85fd5"
         ]
       },
       "pinLayout": {
@@ -729,9 +698,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
