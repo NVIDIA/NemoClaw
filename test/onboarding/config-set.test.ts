@@ -382,6 +382,148 @@ describe("config set helpers", () => {
       ).toBe(false);
       expect(configSetAllowsOpenShellBridge("hermes", "model", ["__proto__"])).toBe(false);
     });
+
+    it("allows the Hermes OpenViking memory endpoint leaf from any write depth (#15079)", () => {
+      expect(configSetAllowsOpenShellBridge("hermes", "memory.openviking.endpoint")).toBe(true);
+      expect(configSetAllowsOpenShellBridge("hermes", "memory.openviking", ["endpoint"])).toBe(
+        true,
+      );
+      expect(configSetAllowsOpenShellBridge("hermes", "memory", ["openviking", "endpoint"])).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      ["hermes", "memory.openviking", []],
+      ["hermes", "memory", []],
+      ["hermes", "memory.openviking.api_key", []],
+      ["hermes", "memory.openviking.url", []],
+      ["hermes", "memory.openviking.endpoint", ["0"]],
+      ["hermes", "memory.openviking.endpoint.url", []],
+      ["hermes", "memory.honcho.endpoint", []],
+      ["hermes", "openviking.endpoint", []],
+      ["hermes", "Memory.OpenViking.Endpoint", []],
+      ["hermes", "memory.openviking", ["__proto__", "endpoint"]],
+      ["hermes", "memory.__proto__.endpoint", []],
+      ["openclaw", "memory.openviking.endpoint", []],
+      ["langchain-deepagents-code", "memory.openviking.endpoint", []],
+    ])(
+      "rejects the OpenShell bridge for %s key %s with relative path %j (#15079)",
+      (agent: string, key: string, relativePath: string[]) => {
+        expect(configSetAllowsOpenShellBridge(agent, key, relativePath)).toBe(false);
+      },
+    );
+  });
+
+  describe("Hermes OpenViking endpoint URL validation (#15079)", () => {
+    const noLookup = async () => {
+      throw new Error("lookup should not run for the OpenShell host bridge");
+    };
+    const openVikingOptions = (key: string) => ({
+      allowOpenShellBridgePath: (relativePath: readonly string[]) =>
+        configSetAllowsOpenShellBridge("hermes", key, relativePath),
+    });
+
+    it("keeps an OpenShell host bridge endpoint unchanged without a DNS lookup", async () => {
+      await expect(
+        rewriteConfigUrlsWithDnsPinning(
+          "http://host.openshell.internal:1933",
+          noLookup,
+          openVikingOptions("memory.openviking.endpoint"),
+          [],
+        ),
+      ).resolves.toBe("http://host.openshell.internal:1933");
+    });
+
+    it("allows the bridge only at the endpoint leaf of a nested object write", async () => {
+      await expect(
+        rewriteConfigUrlsWithDnsPinning(
+          { openviking: { endpoint: "http://host.openshell.internal:1933", agent: "hermes" } },
+          noLookup,
+          openVikingOptions("memory"),
+        ),
+      ).resolves.toEqual({
+        openviking: { endpoint: "http://host.openshell.internal:1933", agent: "hermes" },
+      });
+      await expect(
+        rewriteConfigUrlsWithDnsPinning(
+          {
+            openviking: {
+              endpoint: "http://host.openshell.internal:1933",
+              ovcli_config_path: "http://host.openshell.internal:1934",
+            },
+          },
+          noLookup,
+          openVikingOptions("memory"),
+        ),
+      ).rejects.toThrow(/private/i);
+    });
+
+    it.each([
+      ["HTTPS bridge", "https://host.openshell.internal:1933"],
+      ["privileged port", "http://host.openshell.internal:80"],
+      ["port below 1024", "http://host.openshell.internal:1023"],
+      ["implicit port", "http://host.openshell.internal"],
+      ["user info", "http://user:pass@host.openshell.internal:1933"],
+      ["query string", "http://host.openshell.internal:1933/?x=1"],
+      ["fragment", "http://host.openshell.internal:1933/#x"],
+      ["loopback", "http://127.0.0.1:1933"],
+      ["localhost", "http://localhost:1933"],
+      ["LAN address", "http://10.0.0.5:1933"],
+      ["metadata address", "http://169.254.169.254/latest/meta-data/"],
+    ])("still rejects a %s at the endpoint", async (_label, url) => {
+      const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+      await expect(
+        rewriteConfigUrlsWithDnsPinning(
+          url,
+          lookup,
+          openVikingOptions("memory.openviking.endpoint"),
+        ),
+      ).rejects.toThrow();
+    });
+
+    it("keeps DNS pinning and HTTPS fail-closed for public endpoints", async () => {
+      const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+      const options = openVikingOptions("memory.openviking.endpoint");
+      await expect(
+        rewriteConfigUrlsWithDnsPinning("http://openviking.example.com:1933", lookup, options),
+      ).resolves.toBe("http://93.184.216.34:1933/");
+      await expect(
+        rewriteConfigUrlsWithDnsPinning("https://openviking.example.com", lookup, options),
+      ).rejects.toThrow(/DNS-backed HTTPS URLs are not supported/);
+      // A lookalike hostname is an ordinary public host: pinned, never kept as a bridge name.
+      await expect(
+        rewriteConfigUrlsWithDnsPinning(
+          "http://host.openshell.internal.example.com:1933",
+          lookup,
+          options,
+        ),
+      ).resolves.toBe("http://93.184.216.34:1933/");
+    });
+
+    it("rejects a public hostname that resolves to a private address", async () => {
+      const lookup = async () => [{ address: "10.0.0.5", family: 4 }];
+      await expect(
+        rewriteConfigUrlsWithDnsPinning(
+          "http://openviking.example.com:1933",
+          lookup,
+          openVikingOptions("memory.openviking.endpoint"),
+        ),
+      ).rejects.toThrow(/private/i);
+    });
+
+    it.each(["memory.openviking.api_key", "auxiliary.vision.base_url"])(
+      "still rejects the bridge for the sibling Hermes key %s",
+      async (key: string) => {
+        await expect(
+          rewriteConfigUrlsWithDnsPinning(
+            "http://host.openshell.internal:1933",
+            noLookup,
+            openVikingOptions(key),
+          ),
+        ).rejects.toThrow(/private/i);
+      },
+    );
   });
 
   describe("validateUrlValue", () => {
