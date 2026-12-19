@@ -19,6 +19,12 @@ const TIDELIFT_PYPI_METADATA = [
   `   :target: https://tidelift.com/subscription/pkg/${"pypi"}-importlib-metadata?utm_source=${"pypi"}-importlib-metadata`,
 ].join("\n");
 const PILLOW_AWS_SHAPED_BYTES = ["AKIA", "AAB0AAAAAAAAAKMA"].join("");
+const CRYPTOGRAPHY_SSH_SOURCE =
+  ".hermes/lazy-packages/cryptography/hazmat/primitives/serialization/ssh.py";
+const OPENSSH_PRIVATE_KEY_BEGIN = ["-----BEGIN", "OPENSSH PRIVATE KEY-----"].join(" ");
+const OPENSSH_PRIVATE_KEY_END = ["-----END", "OPENSSH PRIVATE KEY-----"].join(" ");
+const CRYPTOGRAPHY_OPENSSH_DELIMITERS = `_SK_START = b"${OPENSSH_PRIVATE_KEY_BEGIN}"\n_SK_END = b"${OPENSSH_PRIVATE_KEY_END}"`;
+const SYNTHETIC_TOKEN = ["ghp_", "0123456789abcdef"].join("");
 
 function restoreEnv(name: string, value: string | undefined): void {
   value === undefined
@@ -253,6 +259,84 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ["at the start of the source file", 0],
+    ["across a 64 KiB scan boundary", 64 * 1024 - 40],
+    ["with the first assignment cut by the 4 KiB overlap", 64 * 1024 - 4096 - 5],
+  ])("preserves public OpenSSH delimiter source %s", (_label, padding) => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-public-delimiters-"));
+    try {
+      const nativeRoot = path.join(fixture, "native-home");
+      const content = `${"#".repeat(padding)}\n${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${"#".repeat(8192)}\n`;
+      writeNativeFile(nativeRoot, CRYPTOGRAPHY_SSH_SOURCE, content);
+      writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: "/sandbox",
+          directory: nativeRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+
+      expect(backup.success, backup.error).toBe(true);
+      sandboxState.inspectNativeSandboxState(backup.manifest!.backupPath, (root: string) => {
+        expect(fs.readFileSync(path.join(root, CRYPTOGRAPHY_SSH_SOURCE), "utf8")).toBe(content);
+      });
+      expect(fs.readFileSync(path.join(nativeRoot, CRYPTOGRAPHY_SSH_SOURCE), "utf8")).toBe(content);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    [
+      "a private-key block",
+      `${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${OPENSSH_PRIVATE_KEY_BEGIN}\nprivate-key-material\n${OPENSSH_PRIVATE_KEY_END}`,
+      "private-key-material",
+    ],
+    [
+      "a token split across a scan boundary",
+      CRYPTOGRAPHY_OPENSSH_DELIMITERS.padEnd(64 * 1024 - 6, " ") + SYNTHETIC_TOKEN,
+      SYNTHETIC_TOKEN,
+    ],
+    [
+      "a token after the scan overlap",
+      CRYPTOGRAPHY_OPENSSH_DELIMITERS.padEnd(64 * 1024 + 4096, " ") + SYNTHETIC_TOKEN,
+      SYNTHETIC_TOKEN,
+    ],
+  ])(
+    "refuses and removes a dependency archive with %s next to public delimiters",
+    (_label, content, sensitiveFragment) => {
+      const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-delimiter-credential-"));
+      try {
+        const nativeRoot = path.join(fixture, "native-home");
+        writeNativeFile(nativeRoot, CRYPTOGRAPHY_SSH_SOURCE, content);
+        writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+        const backup = sandboxState.backupSandboxState("alpha", {
+          nativeStateSource: {
+            root: "/sandbox",
+            directory: nativeRoot,
+            assertCurrent: () => undefined,
+          },
+        });
+
+        expect(backup.success).toBe(false);
+        expect(backup.error).toContain(CRYPTOGRAPHY_SSH_SOURCE);
+        expect(backup.error).toContain("(rule: credential-fingerprint)");
+        expect(backup.error).not.toContain(sensitiveFragment);
+        expect(fs.readFileSync(path.join(nativeRoot, CRYPTOGRAPHY_SSH_SOURCE), "utf8")).toBe(
+          content,
+        );
+        const backupRoot = path.join(TMP_HOME, ".nemoclaw", "rebuild-backups", "alpha");
+        expect(fs.existsSync(backupRoot) ? fs.readdirSync(backupRoot) : []).toEqual([]);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("reports rule without dependency-reinstall copy for non-dependency files", () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-nondep-refusal-"));

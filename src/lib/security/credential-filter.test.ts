@@ -23,6 +23,10 @@ import {
 } from "./credential-filter.js";
 import { HERMES_PROXY_REWRITE_SENTINEL } from "../hermes-managed-route.js";
 
+const OPENSSH_PRIVATE_KEY_BEGIN = ["-----BEGIN", "OPENSSH PRIVATE KEY-----"].join(" ");
+const OPENSSH_PRIVATE_KEY_END = ["-----END", "OPENSSH PRIVATE KEY-----"].join(" ");
+const CRYPTOGRAPHY_OPENSSH_DELIMITERS = `_SK_START = b"${OPENSSH_PRIVATE_KEY_BEGIN}"\n_SK_END = b"${OPENSSH_PRIVATE_KEY_END}"`;
+
 function expectCredentialFieldClassification(fields: readonly string[], expected: boolean): void {
   for (const field of fields) {
     expect(isCredentialField(field), field).toBe(expected);
@@ -269,6 +273,47 @@ describe("textContainsHighConfidenceCredential", () => {
     expect(textContainsHighConfidenceCredential(`${begin}\nprivate-key-material\n${end}`)).toBe(
       true,
     );
+  });
+
+  it("preserves cryptography's public OpenSSH delimiter declarations", () => {
+    expect(textContainsHighConfidenceCredential(CRYPTOGRAPHY_OPENSSH_DELIMITERS)).toBe(false);
+    expect(credentialFindingRule(CRYPTOGRAPHY_OPENSSH_DELIMITERS)).toBeNull();
+    // A streaming overlap may begin after the first declaration's assignment.
+    expect(
+      credentialFindingRule(CRYPTOGRAPHY_OPENSSH_DELIMITERS.slice('_SK_START = b"'.length)),
+    ).toBeNull();
+  });
+
+  it.each([
+    [
+      "a private-key block next to public delimiters",
+      `${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${OPENSSH_PRIVATE_KEY_BEGIN}\nprivate-key-material\n${OPENSSH_PRIVATE_KEY_END}`,
+    ],
+    [
+      "a token next to repeated public delimiters",
+      `${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\nghp_${"0123456789abcdef"}`,
+    ],
+    [
+      "material inserted between the delimiters",
+      CRYPTOGRAPHY_OPENSSH_DELIMITERS.replace("\n_SK_END", "\nprivate-key-material\n_SK_END"),
+    ],
+    [
+      "an altered declaration between the delimiters",
+      CRYPTOGRAPHY_OPENSSH_DELIMITERS.replace("_SK_END", "_OTHER_END"),
+    ],
+  ])("still detects %s", (_label, value) => {
+    expect(credentialFindingRule(value, { privateKeyHeader: false })).toBe(
+      "credential-fingerprint",
+    );
+  });
+
+  it("keeps assignment and header-only checks active next to public delimiters", () => {
+    expect(
+      credentialFindingRule(`${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\npassword=opaqueSecretValue`),
+    ).toBe("credential-assignment");
+    const headerOnly = `${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${OPENSSH_PRIVATE_KEY_BEGIN}`;
+    expect(credentialFindingRule(headerOnly)).toBe("credential-fingerprint");
+    expect(credentialFindingRule(headerOnly, { privateKeyHeader: false })).toBeNull();
   });
 
   it("continues to flag real Slack credentials", () => {

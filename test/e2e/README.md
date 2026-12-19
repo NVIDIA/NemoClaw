@@ -1238,9 +1238,9 @@ The three MCP agent lanes, credential-generation window, and Anthropic switch pu
 reviewed cloudflared quick tunnels. Their public URLs use system-trusted HTTPS. For local HTTPS
 origins, cloudflared verifies the fixture CA and certificate hostname; it never disables TLS verification.
 Native POST, SSE, credential, policy-denial, and lifecycle assertions are unchanged.
-The active workflow calls use the local reusable consumer workflow for MCP and the credential-generation
-window, and the standard-profile workflow for the Anthropic switch. These workflows install the reviewed
-cloudflared binary and preserve candidate checkout, SDK and image provenance, and Docker Hub credential guards.
+The local reusable consumer workflow installs the reviewed cloudflared binary for MCP and the credential-generation window.
+The Anthropic switch uses the standard-profile workflow; its OpenClaw native-custom test resolves the verified binary through the fixture helper.
+Both workflows preserve candidate checkout, SDK and image provenance, and Docker Hub credential guards.
 They do not provision Brev relays or pass forwarding identities or managed-fixture session keys.
 
 Public certificate validation, endpoint boundaries, bounded attempts, 45-second readiness deadlines,

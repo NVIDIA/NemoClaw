@@ -25,6 +25,9 @@ const MSAL_PRIVATE_KEY_DOCUMENTATION_SHAPE = `${PRIVATE_KEY_BEGIN} ... ${PRIVATE
 const DSA_PRIVATE_KEY_BEGIN = ["-----BEGIN", "DSA PRIVATE KEY-----"].join(" ");
 const DSA_PRIVATE_KEY_END = ["-----END", "DSA PRIVATE KEY-----"].join(" ");
 const BOTOCORE_DSA_PRIVATE_KEY_DOCUMENTATION_SHAPE = `${DSA_PRIVATE_KEY_BEGIN}<a very long private key string>${DSA_PRIVATE_KEY_END}`;
+const OPENSSH_PRIVATE_KEY_BEGIN = ["-----BEGIN", "OPENSSH PRIVATE KEY-----"].join(" ");
+const OPENSSH_PRIVATE_KEY_END = ["-----END", "OPENSSH PRIVATE KEY-----"].join(" ");
+const CRYPTOGRAPHY_OPENSSH_DELIMITER_DECLARATIONS = `${OPENSSH_PRIVATE_KEY_BEGIN}"\n_SK_END = b"${OPENSSH_PRIVATE_KEY_END}`;
 // whatsapp-rust-bridge publishes this byte sequence inside its generated WASM
 // bundle. It only happens to have the shape of an AWS access-key identifier.
 const WHATSAPP_RUST_BRIDGE_WASM_AWS_SHAPED_BYTES = ["AKIA", "1JDQYCQC", "ANIA9GDQ"].join("");
@@ -132,6 +135,10 @@ function textWithoutSafeCredentialFixtures(value: string): string {
       // Botocore's public IAM examples use this literal prose placeholder
       // between DSA delimiters. Preserve only that exact published shape.
       .replaceAll(BOTOCORE_DSA_PRIVATE_KEY_DOCUMENTATION_SHAPE, "unused")
+      // cryptography defines adjacent public delimiter strings, not a key.
+      // Match from BEGIN through END so a chunk overlap may omit the first
+      // assignment without losing this exact, material-free source shape.
+      .replaceAll(CRYPTOGRAPHY_OPENSSH_DELIMITER_DECLARATIONS, "unused")
       // OpenClaw's public Microsoft Teams QA bundle uses this fixed marker for
       // its private test transport. Exempt only the exact bearer value.
       .replace(/\bBearer[ \t]+private-qa(?![A-Za-z0-9_-])/giu, "unused")
