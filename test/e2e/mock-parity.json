@@ -392,12 +392,14 @@
       "live": "test/e2e/live/openshell-credential-generation-window.test.ts",
       "liveSources": [
         "test/e2e/live/openshell-credential-generation-window.ts",
+        "test/e2e/fixtures/credential-window-lifecycle-observation.ts",
         "test/e2e/fixtures/owned-sandbox-cleanup.ts",
         "test/e2e/live/openclaw-admin-scope.ts",
         "test/e2e/fixtures/admin-approval-connect.ts",
         "test/e2e/fixtures/admin-approval-connect.sh"
       ],
       "fast": [
+        "test/e2e/support/credential-window-lifecycle-observation.test.ts",
         "test/e2e/support/owned-sandbox-cleanup.test.ts",
         "test/credentials/openshell-credential-generation-window.test.ts",
         "test/mcp/mcp-artifact-secret-scan.test.ts",
