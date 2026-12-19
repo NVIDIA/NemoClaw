@@ -558,7 +558,10 @@ def patch_file(path: Path, sentinel_name: str, table: str, check_only: bool) -> 
 
         pattern = _sentinel_re(begin, end)
         replacement = f"{begin}\n{table}\n{end}"
-        new_text, count = pattern.subn(replacement, text, count=1)
+        # Insert the rendered table verbatim: a string replacement would
+        # interpret backslashes in rows (e.g. Windows paths) as regex
+        # escapes, raising on \U and rewriting \n / \t as control chars.
+        new_text, count = pattern.subn(lambda _match: replacement, text, count=1)
         if count != 1:
             raise ValueError(
                 f"{path.relative_to(REPO_ROOT)} has malformed '{sentinel_name}' sentinels"

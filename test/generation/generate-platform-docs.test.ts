@@ -90,6 +90,41 @@ print(module.generate_platform_table(platforms))
     expect(unescapedPipes.length).toBe(5);
   });
 
+  it("writes rendered rows with backslashes verbatim when patching", () => {
+    // patch_file prints paths relative to the repo root, so the fixture
+    // file must live inside the checkout.
+    const repoRoot = path.join(import.meta.dirname, "../..");
+    const tmp = mkdtempSync(path.join(repoRoot, ".tmp-genplatform-"));
+    try {
+      const targetPath = path.join(tmp, "page.mdx");
+      const targetPathLiteral = JSON.stringify(targetPath);
+      const output = runPython(`
+${loadGeneratorAs("g")}
+import pathlib
+
+target = pathlib.Path(${targetPathLiteral})
+bs = chr(92)
+rows = [
+    f"| Windows | Docker | Tested | C:{bs}Users{bs}Public |",
+    f"| Windows | Docker | Tested | C:{bs}new{bs}temp |",
+    f"| Ref | {bs}1 {bs}g<name> |",
+]
+for row in rows:
+    target.write_text("{/* platform-matrix:begin */}\\nold\\n{/* platform-matrix:end */}\\n")
+    assert module.patch_file(target, "platform-matrix", row, check_only=False) is True
+    expected = "{/* platform-matrix:begin */}\\n" + row + "\\n{/* platform-matrix:end */}\\n"
+    assert target.read_text() == expected, target.read_text()
+    # Check mode sees the patched file as in sync and does not rewrite it.
+    assert module.patch_file(target, "platform-matrix", row, check_only=True) is False
+    assert target.read_text() == expected
+print("OK")
+`);
+      expect(output).toContain("OK");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("rejects unknown status values via _validate_matrix", () => {
     const output = runPython(`
 ${loadGeneratorAs("g")}
