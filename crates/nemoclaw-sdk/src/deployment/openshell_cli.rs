@@ -76,10 +76,17 @@ impl Deployment {
     /// configuration lives in the state directory, apart from the user's own.
     pub fn openshell(&self, args: &[std::ffi::OsString]) -> Result<std::process::Command, Error> {
         let (bundle, store) = self.open()?;
-        let document = store
+        let record = store
             .load()?
-            .ok_or(Error::State("no deployment; apply one first"))?
-            .document;
+            .ok_or(Error::State("no deployment; apply one first"))?;
+        // Destroy removed the workspace, and a managed gateway, that the
+        // record still names.
+        if record.destroyed() {
+            return Err(Error::Conflict(
+                "cannot run OpenShell against a destroyed deployment; apply its configuration again using the same state directory first",
+            ));
+        }
+        let document = record.document;
         let gateway = &document.spec.gateway;
         if let Some(reason) = unavailable(gateway) {
             return Err(Error::State(reason));
