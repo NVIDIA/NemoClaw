@@ -836,7 +836,8 @@ test(
     expect(shard).toBe(AGENT);
     validateSandboxName(SANDBOX_NAME);
 
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-bedrock-runtime-home-"));
+    // OpenShell's driver socket includes this home path and must fit within SUN_LEN.
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "br-"));
     const hostsBackupDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-bedrock-hosts-"));
     const hostsBackup = path.join(hostsBackupDir, "hosts");
     let mock: MockBedrockRuntime | undefined;

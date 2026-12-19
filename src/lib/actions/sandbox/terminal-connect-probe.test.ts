@@ -116,7 +116,7 @@ describe("terminal-agent connect inference route", () => {
   it("refuses dcode smoke checks when its inference route is unverified (#11520)", async () => {
     const capture = vi.fn(() => ({
       status: 0,
-      output: "NEMOCLAW_AGENT_SMOKE_BEGIN\ndcode 0.1.12\nNEMOCLAW_AGENT_SMOKE_EXIT:0\n",
+      output: "NEMOCLAW_AGENT_SMOKE_BEGIN\ndcode 0.1.13\nNEMOCLAW_AGENT_SMOKE_EXIT:0\n",
     }));
     const ensureInferenceRoute = vi.fn(() => ({ routeHealthy: null }));
 

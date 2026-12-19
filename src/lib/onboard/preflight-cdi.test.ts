@@ -64,6 +64,22 @@ function healthySystemctlAndStat(command: readonly string[]) {
 }
 
 describe("assessHost — CDI", () => {
+  it("requires native CDI and ARM64 NAT in Docker Desktop recovery advice", () => {
+    const actions = planHostAdvisories(
+      baseAssessment({
+        isWsl: true,
+        runtime: "docker-desktop",
+        cdiNvidiaGpuSpecMissing: true,
+      }),
+    );
+    const action = actions.find((entry) => entry.id === "wsl_docker_desktop_gpu_compatibility");
+    expect(action?.reason).toContain("daemon-side NVIDIA CDI");
+    expect(action?.reason).toContain("On ARM64");
+    expect(action?.reason).toContain("NAT");
+    expect(action?.reason).toContain("Native OpenShell");
+    expect(action?.reason).toContain("stop GPU setup");
+    expect(actions.some((entry) => entry.id === "generate_nvidia_cdi_spec")).toBe(false);
+  });
   it("flags missing nvidia.com/gpu specs on an NVIDIA Linux host with CDI dirs configured", () => {
     const result = assessHost({
       platform: "linux",

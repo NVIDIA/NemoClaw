@@ -10,11 +10,29 @@ import { describe, expect, it, vi } from "vitest";
 
 import * as dockerDriverGatewayEnv from "../../../src/lib/onboard/docker-driver-gateway-env.ts";
 import { createDockerDriverGatewayRuntimeHelpers } from "../../../src/lib/onboard/docker-driver-gateway-runtime.ts";
-import { OPENSHELL_V0116_QUALIFICATION } from "../fixtures/openshell-v0116-qualification.ts";
+import {
+  OPENSHELL_V0116_QUALIFICATION,
+  OPENSHELL_V012_QUALIFICATION,
+  OPENSHELL_V013_QUALIFICATION,
+  OPENSHELL_V015_QUALIFICATION,
+  OPENSHELL_V017_QUALIFICATION,
+  OPENSHELL_V019_QUALIFICATION,
+  OPENSHELL_V0110_QUALIFICATION,
+  OPENSHELL_V0112_QUALIFICATION,
+  OPENSHELL_V0113_QUALIFICATION,
+} from "../fixtures/openshell-v0116-qualification.ts";
 import {
   assertOpenShellTlsServerNameSource,
   type OpenShellTlsServerNameSource,
   OPENSHELL_V0116_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V012_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V013_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V015_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V017_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V019_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V0110_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V0112_TLS_SERVER_NAME_SOURCES,
+  OPENSHELL_V0113_TLS_SERVER_NAME_SOURCES,
   verifyOpenShellTlsServerNameSourceBoundary,
 } from "../live/openshell-v0116-tls-server-name-source.ts";
 
@@ -36,7 +54,7 @@ function checkFor(reviewedSource: OpenShellTlsServerNameSource, category: "drive
   return check!;
 }
 
-describe("OpenShell 0.0.116 TLS server-name boundary", () => {
+describe("OpenShell TLS server-name boundary", () => {
   it("covers every local supervisor driver changed by the upstream security fix", () => {
     const checks = OPENSHELL_V0116_TLS_SERVER_NAME_SOURCES.flatMap(({ checks }) => checks);
 
@@ -67,19 +85,19 @@ describe("OpenShell 0.0.116 TLS server-name boundary", () => {
     try {
       const helpers = createDockerDriverGatewayRuntimeHelpers({
         gatewayPort: 18_080,
-        getBlueprintMaxOpenshellVersion: () => OPENSHELL_V0116_QUALIFICATION.version,
+        getBlueprintMaxOpenshellVersion: () => OPENSHELL_V0113_QUALIFICATION.version,
         getCachedOpenshellBinary: () => null,
         getInstalledOpenshellVersion: () => null,
         isOpenshellDevVersion: () => false,
         loadDockerDriverGatewayEnv: () => dockerDriverGatewayEnv,
         runCapture: () => "",
         shouldUseOpenshellDevChannel: () => false,
-        supportedOpenshellFallbackVersion: OPENSHELL_V0116_QUALIFICATION.version,
+        supportedOpenshellFallbackVersion: OPENSHELL_V0113_QUALIFICATION.version,
       });
 
       expect(
         helpers.getDockerDriverGatewayEnv(null, "linux").OPENSHELL_DOCKER_SUPERVISOR_IMAGE,
-      ).toBe(OPENSHELL_V0116_QUALIFICATION.supervisorImage);
+      ).toBe(OPENSHELL_V0113_QUALIFICATION.supervisorImage);
     } finally {
       vi.unstubAllEnvs();
       fs.rmSync(stateDir, { recursive: true, force: true });
@@ -97,8 +115,22 @@ describe("OpenShell 0.0.116 TLS server-name boundary", () => {
     ).toThrow(/docker driver does not preserve/u);
   });
 
-  it("fetches each exact source once before projecting driver and regression results", async () => {
-    const fixtures = OPENSHELL_V0116_TLS_SERVER_NAME_SOURCES.map((reviewedSource) => {
+  it.each([
+    [OPENSHELL_V0116_QUALIFICATION, OPENSHELL_V0116_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V012_QUALIFICATION, OPENSHELL_V012_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V013_QUALIFICATION, OPENSHELL_V013_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V015_QUALIFICATION, OPENSHELL_V015_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V017_QUALIFICATION, OPENSHELL_V017_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V019_QUALIFICATION, OPENSHELL_V019_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V0110_QUALIFICATION, OPENSHELL_V0110_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V0112_QUALIFICATION, OPENSHELL_V0112_TLS_SERVER_NAME_SOURCES],
+    [OPENSHELL_V0113_QUALIFICATION, OPENSHELL_V0113_TLS_SERVER_NAME_SOURCES],
+  ] as const)("fetches each exact source once for %j", async (qualification, sources) => {
+    const driverSourceRevision =
+      "driverSourceRevision" in qualification
+        ? qualification.driverSourceRevision
+        : qualification.sourceRevision;
+    const fixtures = sources.map((reviewedSource) => {
       const source = reviewedSource.checks.flatMap(({ orderedTokens }) => orderedTokens).join("\n");
       return {
         reviewedSource: withBlobSha(reviewedSource, source),
@@ -106,8 +138,7 @@ describe("OpenShell 0.0.116 TLS server-name boundary", () => {
       };
     });
     const fetchSource = vi.fn<typeof fetch>(async (input) => {
-      const sourcePath =
-        String(input).split(`${OPENSHELL_V0116_QUALIFICATION.sourceRevision}/`)[1] ?? "";
+      const sourcePath = String(input).split(`${driverSourceRevision}/`)[1] ?? "";
       const fixture = fixtures.find(({ reviewedSource }) => reviewedSource.path === sourcePath);
       return fixture
         ? new Response(fixture.source, { status: 200 })
@@ -118,12 +149,14 @@ describe("OpenShell 0.0.116 TLS server-name boundary", () => {
       verifyOpenShellTlsServerNameSourceBoundary(
         fetchSource,
         fixtures.map(({ reviewedSource }) => reviewedSource),
+        qualification,
       ),
     ).resolves.toMatchObject({
       drivers: [{ driver: "docker" }, { driver: "podman" }, { driver: "vm" }],
       regressions: [{ driver: "docker" }, { driver: "podman" }, { driver: "vm" }],
-      sourceRevision: OPENSHELL_V0116_QUALIFICATION.sourceRevision,
-      version: "0.0.116",
+      sourceRevision: qualification.sourceRevision,
+      driverSourceRevision,
+      version: qualification.version,
     });
     expect(fetchSource).toHaveBeenCalledTimes(4);
   });

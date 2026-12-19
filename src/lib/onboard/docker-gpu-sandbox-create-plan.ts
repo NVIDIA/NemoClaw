@@ -4,6 +4,7 @@
 import { type DockerGpuRoutePlan, resolveDockerGpuRoutePlan } from "./docker-gpu-route";
 import { isPortableExperimentalProfile } from "./experimental/portable-profile";
 import { detectWslDockerDesktopStatus } from "./wsl-docker-desktop-gpu";
+import { prepareWslNvidiaCdi } from "./wsl-nvidia-cdi/prepare";
 
 type DockerGpuSandboxConfig = {
   sandboxGpuEnabled: boolean;
@@ -50,21 +51,13 @@ export function resolveProfileGpuCreatePlan(
   });
 }
 
-/**
- * SOURCE_OF_TRUTH_REVIEW (GPU create route selection; #6110)
- * invalidState: one attempt combines native `--gpu` with compatibility recreation.
- * sourceBoundary: this host-control step selects the route; renderers may only implement it.
- * whyNotSourceFix: the shipped suppressGpuFlag seam cannot be removed atomically with consumers.
- * regressionTest: Docker GPU route matrix plus the legacy suppression case.
- * removalCondition: migrate that seam separately, and retire compatibility after WSL, Jetson, and
- *   legacy nonzero NEMOCLAW_DOCKER_GPU_PATCH no longer require recreation.
- */
 export function resolveDockerGpuSandboxCreatePlan(
   config: DockerGpuSandboxConfig,
   options: {
     dockerDriverGateway: boolean;
     dockerDesktopWsl?: boolean;
     detectDockerDesktopWsl?: () => boolean;
+    prepareWslNvidiaCdi?: typeof prepareWslNvidiaCdi;
     env?: NodeJS.ProcessEnv;
     portableLifecycle?: boolean;
     platform?: NodeJS.Platform;
@@ -86,30 +79,16 @@ export function resolveDockerGpuSandboxCreatePlan(
     platform: options.platform,
     log: options.log,
   });
+  if (
+    config.sandboxGpuEnabled &&
+    options.dockerDriverGateway &&
+    !portableLifecycle &&
+    dockerDesktopWsl
+  ) {
+    (options.prepareWslNvidiaCdi ?? prepareWslNvidiaCdi)({ env });
+  }
   const logMessage = config.sandboxGpuEnabled
-    ? gpuRouteLogMessage(gpuRoutePlan, config.hostGpuPlatform)
+    ? "  Direct sandbox GPU enabled; using native OpenShell GPU provisioning."
     : null;
   return { gpuRoutePlan, logMessage };
-}
-
-function gpuRouteLogMessage(
-  route: DockerGpuRoutePlan,
-  hostGpuPlatform: string | null | undefined,
-): string | null {
-  switch (route) {
-    case "none":
-      return null;
-    case "compatibility-only":
-      return hostGpuPlatform === "jetson"
-        ? "  Jetson sandbox GPU enabled; using NVIDIA Container Runtime instead of CDI/--gpus."
-        : "  Docker-driver GPU patch active; allowing /proc writes required by Docker GPU initialization.";
-    case "native-with-fallback":
-      return "  Operator-authorized GPU fallback enabled; trying native OpenShell injection with one compatibility retry.";
-    case "native-only":
-      return "  Direct sandbox GPU enabled; allowing OpenShell GPU policy enrichment.";
-    default: {
-      const exhaustiveRoute: never = route;
-      throw new Error(`Unhandled Docker GPU route: ${exhaustiveRoute}`);
-    }
-  }
 }

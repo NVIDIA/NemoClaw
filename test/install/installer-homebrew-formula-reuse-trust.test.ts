@@ -13,7 +13,13 @@ const INSTALLER_SOURCE = fs.readFileSync(
   path.join(REPO_ROOT, "scripts/install-openshell.sh"),
   "utf8",
 );
-const CURRENT_TEMPLATE_DIGEST = "f9e5f187d343ed148f10a6a6e990e7a40028d231932b78c21d413c7b90e8018b";
+const TRUSTED_V0113_TEMPLATE_DIGEST =
+  "200c353f87aff0acc4024ee5e2d69605ba9690eb5fe8eee3251e256d9d9655e3";
+const boundedInstaller = INSTALLER_SOURCE;
+const originalInstaller = INSTALLER_SOURCE.replace(
+  "--connect-timeout 10 --retry 3 --retry-delay 2",
+  "",
+);
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -64,30 +70,35 @@ function expectTrustedTemplate(source: string, digest: string): void {
 
 describe("installer Homebrew formula reuse trust", () => {
   const supersededV00106Template = INSTALLER_SOURCE.replace(
-    'MIN_VERSION="0.0.116"',
+    'MIN_VERSION="0.1.13"',
     'MIN_VERSION="0.0.106"',
   )
-    .replace('MAX_VERSION="0.0.116"', 'MAX_VERSION="0.0.106"')
-    .replace('DEV_MIN_VERSION="0.0.116"', 'DEV_MIN_VERSION="0.0.106"');
+    .replace('MAX_VERSION="0.1.13"', 'MAX_VERSION="0.0.106"')
+    .replace('DEV_MIN_VERSION="0.1.13"', 'DEV_MIN_VERSION="0.0.106"');
   const untrustedTemplate = INSTALLER_SOURCE.replace(
     'info "Detected $OS_LABEL ($ARCH_LABEL)"',
     'info "Detected $OS_LABEL ($ARCH_LABEL)"\n# unlisted installer template',
   );
 
-  // source-shape-contract: security -- The current installer template must match its reviewed trust record
-  it("accepts only the reviewed OpenShell 0.0.116 installer template", () => {
-    expect(INSTALLER_SOURCE).toContain('MIN_VERSION="0.0.116"');
-    expect(INSTALLER_SOURCE).toContain('MAX_VERSION="0.0.116"');
-    expectTrustedTemplate(INSTALLER_SOURCE, CURRENT_TEMPLATE_DIGEST);
+  // source-shape-contract: security -- Exact current installer bytes must be base-authorized before trusted CI can admit the dependent runtime change
+  it("accepts only the reviewed OpenShell 0.1.13 installer template", () => {
+    expect(INSTALLER_SOURCE).toContain('MIN_VERSION="0.1.13"');
+    expect(INSTALLER_SOURCE).toContain('MAX_VERSION="0.1.13"');
+    expectTrustedTemplate(boundedInstaller, TRUSTED_V0113_TEMPLATE_DIGEST);
   });
 
   it.each([
     ["existing template", untrustedTemplate],
+    ["unbounded download", originalInstaller],
+    [
+      "retained sandbox registry guard",
+      boundedInstaller.replace("  verifyRetainedNemoClawRegistry();\n", ""),
+    ],
     [
       "download retry policy",
       INSTALLER_SOURCE.replace("--retry 3 --retry-delay 2", "--retry 4 --retry-delay 2"),
     ],
-  ])("rejects an unreviewed mutation of the OpenShell 0.0.116 %s", (_name, source) => {
+  ])("rejects an unreviewed mutation of the OpenShell 0.1.13 %s", (_name, source) => {
     const result = runTrustCheck(source);
 
     expect(result.status).toBe(1);
@@ -99,7 +110,7 @@ describe("installer Homebrew formula reuse trust", () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      "installer pin-table release 0.0.116 must match installer MIN_VERSION 0.0.106",
+      "installer pin-table release 0.1.13 must match installer MIN_VERSION 0.0.106",
     );
   });
 });

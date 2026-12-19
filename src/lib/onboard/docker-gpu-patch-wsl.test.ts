@@ -7,8 +7,7 @@ import { buildDockerGpuModeCandidates } from "./docker-gpu-patch";
 import { shouldApplyDockerGpuPatch } from "./docker-gpu-route-patch-adapter";
 
 describe("shouldApplyDockerGpuPatch on Docker Desktop WSL", () => {
-  it("ignores NEMOCLAW_DOCKER_GPU_PATCH=0 on Docker Desktop WSL where the patch is required", () => {
-    const logs: string[] = [];
+  it("keeps Docker Desktop WSL on native GPU provisioning", () => {
     expect(
       shouldApplyDockerGpuPatch(
         { sandboxGpuEnabled: true },
@@ -17,14 +16,9 @@ describe("shouldApplyDockerGpuPatch on Docker Desktop WSL", () => {
           platform: "linux",
           dockerDriverGateway: true,
           dockerDesktopWsl: true,
-          log: (message) => {
-            logs.push(message);
-          },
         },
       ),
-    ).toBe(true);
-    expect(logs.some((line) => /NEMOCLAW_DOCKER_GPU_PATCH=0 ignored/i.test(line))).toBe(true);
-    expect(logs.some((line) => /NEMOCLAW_SANDBOX_GPU=0/.test(line))).toBe(true);
+    ).toBe(false);
   });
 
   it("still honors NEMOCLAW_DOCKER_GPU_PATCH=0 when not on Docker Desktop WSL", () => {
@@ -51,7 +45,7 @@ describe("shouldApplyDockerGpuPatch on Docker Desktop WSL", () => {
           dockerDesktopWsl: true,
         },
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 

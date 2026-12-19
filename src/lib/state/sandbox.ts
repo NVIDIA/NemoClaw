@@ -3099,8 +3099,9 @@ function backupNativeSandboxState(
         // owned by that user before reading the complete native tree. Materialize
         // any OpenClaw database plus committed WAL state into a private standalone
         // copy, then stream that copy with the other process-quiescent files.
-        // Keep the SSH ancestry live so the archive can stream, and always resume
-        // processes through the EXIT trap, including tar failures and signals.
+        // Keep the SSH ancestry, including the native PID 1 launcher, live so
+        // the archive can stream. Always resume processes through the EXIT trap,
+        // including tar failures and signals.
         const command = [
           "set -eu",
           `root=${shellQuote(rootResult.root)}`,
@@ -3110,7 +3111,7 @@ function backupNativeSandboxState(
           "self=$$",
           'ancestors=" $self "',
           "cursor=$PPID",
-          'while [ "$cursor" -gt 1 ] 2>/dev/null; do ancestors="$ancestors$cursor "; parent=""; { while IFS=":" read -r key value; do if [ "$key" = "PPid" ]; then set -- $value; parent=${1:-}; break; fi; done; } 2>/dev/null < "/proc/$cursor/status" || break; cursor=$parent; [ -n "$cursor" ] || break; done',
+          'while [ "$cursor" -gt 0 ] 2>/dev/null; do ancestors="$ancestors$cursor "; parent=""; { while IFS=":" read -r key value; do if [ "$key" = "PPid" ]; then set -- $value; parent=${1:-}; break; fi; done; } 2>/dev/null < "/proc/$cursor/status" || break; cursor=$parent; [ -n "$cursor" ] || break; done',
           // A foreign or vanished final PID is normal; do not let its failed UID
           // comparison become the function status under set -e.
           'collect_candidates() { candidates=""; for proc in /proc/[0-9]*; do pid=${proc##*/}; case "$ancestors" in *" $pid "*) continue ;; esac; owner=""; while IFS=":" read -r key value; do if [ "$key" = "Uid" ]; then set -- $value; owner=${1:-}; break; fi; done 2>/dev/null < "$proc/status" || :; [ "$owner" = "$uid" ] && candidates="$candidates $pid"; done; return 0; }',
@@ -3594,6 +3595,13 @@ export async function restoreRecreatedSandboxState(
   });
 }
 
+export function nativeRestoreTransportError(): string | null {
+  const result = spawnSync("sftp", ["-h"], { stdio: "ignore", timeout: 10_000 });
+  return result.error || result.signal
+    ? "Native state restore requires the OpenSSH sftp client. Install the OpenSSH client tools on this host, then retry."
+    : null;
+}
+
 async function restoreNativeSandboxState(
   sandboxName: string,
   backupPath: string,
@@ -3622,6 +3630,8 @@ async function restoreNativeSandboxState(
       `Backup agent '${manifest.agentType}' does not match target agent '${options.targetAgentType}'`,
     );
   }
+  const transportError = nativeRestoreTransportError();
+  if (transportError) return failure(transportError);
   if (!options.authority || !options.validateBeforeMutation) {
     if (manifest.workload?.kind === "managed-image") {
       return failure(MANAGED_REBUILD_RESTORE_AUTHORITY_ERROR);
@@ -3658,126 +3668,226 @@ async function restoreNativeSandboxState(
       const mutationError = await validateSnapshotRestoreMutation(backupPath, options);
       if (mutationError) return failure(mutationError);
 
-      const restoreScript = [
-        "root=$1",
-        "keep_dcode_config=${2:-}",
-        "preserve_openclaw_plugin_deps=${3:-}",
-        "preserve_hermes_cache=${4:-}",
-        '{ [ -d "$root" ] && [ ! -L "$root" ]; } || exit 20',
-        'stage="$(mktemp -d "$root/.nemoclaw-native-restore.XXXXXX")"',
-        "trap '" +
-          'find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"' +
-          "' EXIT HUP INT TERM",
-        'tar --no-same-owner -xf - -C "$stage"',
-        'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
-        'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
-        'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { { [ -e "$stage/.openclaw" ] && [ ! -d "$stage/.openclaw" ]; } || { [ -e "$stage/.openclaw-data" ] && [ ! -d "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; }; }; then echo "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry" >&2; exit 23; fi',
-        'mkdir -p -- "$stage/.nemoclaw" "$stage/.openclaw/agents/main/sessions" "$stage/.hermes/runtime"',
-        'if [ "$keep_dcode_config" = 1 ]; then',
-        // The archive may contain standalone symlinks. Never remove a file through one.
-        '  if [ -L "$stage/.deepagents" ] || [ -L "$root/.deepagents" ]; then echo "cannot preserve Deep Agents config through a symbolic link" >&2; exit 23; fi',
-        '  mkdir -p -- "$stage/.deepagents"',
-        '  rm -f -- "$stage/.deepagents/config.toml"',
-        "fi",
-        // Older archives created before plugin-runtime-deps was excluded may
-        // still contain retired caches; discard them from staging without
-        // traversing symlinks so replacement copies remain authoritative.
-        PRUNE_STAGED_CACHE_SHELL_FN,
-        'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
-        '  keep_openclaw_write=0; [ -d "$root/.openclaw" ] && [ ! -L "$root/.openclaw" ] && keep_openclaw_write=1',
-        '  keep_legacy_write=0; [ -d "$root/.openclaw-data" ] && [ ! -L "$root/.openclaw-data" ] && keep_legacy_write=1',
-        '  prune_staged_cache "$stage/.openclaw" plugin-runtime-deps "$keep_openclaw_write"',
-        '  prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps "$keep_legacy_write"',
-        '  if [ ! -e "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; then mkdir -p -- "$stage/.openclaw-data"; fi',
-        "fi",
-        'if [ "$preserve_hermes_cache" = 1 ]; then',
-        '  prune_staged_cache "$stage" .cache 1',
-        "fi",
-        'uid="$(id -u)"',
-        "preserve_replacement_path() {",
-        '  case "$1" in',
-        "    .nemoclaw/config.json|.nemoclaw/blueprints|.openclaw/.nemoclaw-post-upgrade-doctor|.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*|.hermes/gateway.pid|.hermes/runtime/gateway.pid|.hermes/runtime/gateway.lock) return 0 ;;",
-        "  esac",
-        '  [ "$keep_dcode_config" = 1 ] && [ "$1" = .deepagents/config.toml ] && return 0',
-        '  [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ "$1" = .openclaw/plugin-runtime-deps ] || [ "$1" = .openclaw-data/plugin-runtime-deps ]; } && return 0',
-        '  [ "$preserve_hermes_cache" = 1 ] && [ "$1" = .cache ] && return 0',
-        "  return 1",
-        "}",
-        "restore_dir() {",
-        '  local source_dir="$1" target_dir="$2" target_item source_item name owner relative',
-        '  for target_item in "$target_dir"/* "$target_dir"/.[!.]* "$target_dir"/..?*; do',
-        '    { [ -e "$target_item" ] || [ -L "$target_item" ]; } || continue',
-        '    [ "$target_item" = "$stage" ] && continue',
-        '    name="${target_item##*/}"',
-        '    source_item="$source_dir/$name"',
-        '    relative="${target_item#"$root"/}"',
-        '    if { [ ! -e "$source_item" ] && [ ! -L "$source_item" ]; }; then',
-        '      preserve_replacement_path "$relative" && continue',
-        '      owner="$(stat -c %u -- "$target_item")"',
-        '      if [ "$owner" = "$uid" ] && [ -w "$target_dir" ]; then rm -rf -- "$target_item"; continue; fi',
-        '      echo "native restore could not remove replacement-only state at: $target_item" >&2',
-        "      exit 22",
-        "    fi",
-        '    owner="$(stat -c %u -- "$target_item")"',
-        '    if [ -d "$target_item" ] && [ ! -L "$target_item" ] && [ -d "$source_item" ] && [ ! -L "$source_item" ]; then',
-        '      restore_dir "$source_item" "$target_item"',
-        '      rmdir -- "$source_item"',
-        '    elif [ "$owner" = "$uid" ] && [ -w "$target_dir" ]; then',
-        '      rm -rf -- "$target_item"',
-        '    elif [ -f "$target_item" ] && [ ! -L "$target_item" ] && [ -f "$source_item" ] && [ ! -L "$source_item" ] && cmp -s -- "$source_item" "$target_item"; then',
-        '      rm -f -- "$source_item"',
-        '    elif [ -L "$target_item" ] && [ -L "$source_item" ] && [ "$(readlink -- "$source_item")" = "$(readlink -- "$target_item")" ]; then',
-        '      rm -f -- "$source_item"',
-        "    else",
-        '      echo "native restore could not preserve archived state at: $target_item" >&2',
-        "      exit 22",
-        "    fi",
-        "  done",
-        '  for source_item in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do',
-        '    { [ -e "$source_item" ] || [ -L "$source_item" ]; } || continue',
-        '    if [ -w "$target_dir" ]; then',
-        '      mv -- "$source_item" "$target_dir"/',
-        "    else",
-        '      echo "native restore could not preserve archived state below: $target_dir" >&2',
-        "      exit 22",
-        "    fi",
-        "  done",
-        "}",
-        'restore_dir "$stage" "$root"',
-      ].join("\n");
-      // Restore the archive as the single agent-state source of truth. Keep
-      // only the control-plane and generation-local paths excluded at capture;
-      // replacement-only agent state is removed, while unsafe ownership or
-      // writability conflicts fail instead of producing a mixed state tree.
-      const keepDcodeConfig =
-        options.keepReplacementDeepAgentsConfig &&
-        options.targetAgentType === "langchain-deepagents-code"
-          ? "1"
-          : "0";
-      const preserveOpenClawPluginDeps = options.targetAgentType === "openclaw" ? "1" : "0";
-      const preserveHermesCache = options.targetAgentType === "hermes" ? "1" : "0";
-      const command = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)} ${keepDcodeConfig} ${preserveOpenClawPluginDeps} ${preserveHermesCache}`;
-      const result = spawnSync("ssh", [...sshArgs(temporary.file, sandboxName), command], {
-        ...(selectedEnv ? { env: selectedEnv } : {}),
-        stdio: [archiveFd, "pipe", "pipe"],
-        timeout: NATIVE_STATE_CAPTURE_TIMEOUT_MS,
-        maxBuffer: 1024 * 1024,
-      });
-      if (result.status !== 0 || result.error || result.signal) {
-        const detail =
-          result.error?.message ??
-          (result.signal
-            ? `signal ${result.signal}`
-            : result.stderr?.toString().trim() || `exit ${String(result.status)}`);
-        return failure(`Native home/workspace restore failed: ${detail.substring(0, 240)}`);
+      const connection = sshArgs(temporary.file, sandboxName);
+      const transfer = path.posix.join(
+        rootResult.root,
+        `.nemoclaw-native-restore-${path.basename(temporary.dir)}`,
+      );
+      const runRemote = (script: string, args: string[]) =>
+        spawnSync(
+          "ssh",
+          [...connection, `bash -ceu ${shellQuote(script)} -- ${args.map(shellQuote).join(" ")}`],
+          {
+            ...(selectedEnv ? { env: selectedEnv } : {}),
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: NATIVE_STATE_CAPTURE_TIMEOUT_MS,
+            maxBuffer: 1024 * 1024,
+          },
+        );
+      const commandError = (result: ReturnType<typeof runRemote>): string | null =>
+        result.status === 0 && !result.error && !result.signal
+          ? null
+          : (
+              result.error?.message ??
+              (result.signal
+                ? `signal ${result.signal}`
+                : result.stderr?.toString().trim() || `exit ${String(result.status)}`)
+            ).substring(0, 240);
+      const created = runRemote(
+        'root=$1; transfer=$2; { [ -d "$root" ] && [ ! -L "$root" ]; } || exit 20; mkdir -m 700 -- "$transfer"; stat -c %d:%i -- "$transfer"',
+        [rootResult.root, transfer],
+      );
+      const transferIdentity = created.stdout?.toString().trim() ?? "";
+      const createError = commandError(created);
+      if (createError || !/^\d+:\d+$/.test(transferIdentity)) {
+        return failure(
+          `Native restore staging failed: ${createError ?? "invalid directory identity"}. Inspect ${JSON.stringify(transfer)} before retrying.`,
+        );
       }
-      return {
-        success: true,
-        restoredDirs: ["."],
-        failedDirs: [],
-        restoredFiles: [],
-        failedFiles: [],
+      const verifyTransfer = [
+        "transfer=$1; identity=$2",
+        '[ -d "$transfer" ] && [ ! -L "$transfer" ]',
+        '[ "$(stat -c %d:%i -- "$transfer")" = "$identity" ]',
+        '[ "$(stat -c %u -- "$transfer")" = "$(id -u)" ]',
+      ].join("\n");
+      const performRestore = async (): Promise<RestoreResult> => {
+        const batch = path.join(temporary.dir, "upload.batch");
+        const remoteArchive = `${transfer}/archive.tar`;
+        writeFileSync(batch, `put /dev/stdin "${remoteArchive.replace(/[\\"]/g, "\\$&")}"\n`, {
+          mode: 0o600,
+          flag: "wx",
+        });
+        // SFTP acknowledges bounded requests before accepting more archive bytes.
+        // The input is the unlinked, validated copy, never the original pathname.
+        const uploaded = spawnSync(
+          "sftp",
+          ["-b", batch, "-R", "16", "-B", "32768", ...connection],
+          {
+            ...(selectedEnv ? { env: selectedEnv } : {}),
+            stdio: [archiveFd, "pipe", "pipe"],
+            timeout: NATIVE_STATE_CAPTURE_TIMEOUT_MS,
+            maxBuffer: 1024 * 1024,
+          },
+        );
+        const uploadError = commandError(uploaded);
+        if (uploadError) return failure(`Native home/workspace upload failed: ${uploadError}`);
+        const authorityError = await validateSnapshotRestoreMutation(backupPath, options);
+        if (authorityError) return failure(authorityError);
+        const restoreScript = [
+          verifyTransfer,
+          "root=$3",
+          "keep_dcode_config=${5:-}",
+          "preserve_openclaw_plugin_deps=${6:-}",
+          "preserve_hermes_cache=${7:-}",
+          '{ [ -d "$root" ] && [ ! -L "$root" ]; } || exit 20',
+          'archive="$transfer/archive.tar"',
+          '[ -f "$archive" ] && [ ! -L "$archive" ]',
+          'exec 3< "$archive"',
+          '[ "$(stat -Lc %u:%h -- /proc/self/fd/3)" = "$(id -u):1" ]',
+          '[ "$(stat -c %d:%i -- "$archive")" = "$(stat -Lc %d:%i -- /proc/self/fd/3)" ]',
+          'rm -- "$archive"',
+          '[ "$(stat -Lc %h -- /proc/self/fd/3)" = 0 ]',
+          'digest="$(sha256sum /proc/self/fd/3)"',
+          '[ "${digest%% *}" = "$4" ] || { echo "native restore archive checksum mismatch" >&2; exit 21; }',
+          'stage="$transfer/state"; mkdir -m 700 -- "$stage"',
+          'tar --no-same-owner -xf /proc/self/fd/3 -C "$stage"',
+          "exec 3<&-",
+          'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
+          'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
+          'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { { [ -e "$stage/.openclaw" ] && [ ! -d "$stage/.openclaw" ]; } || { [ -e "$stage/.openclaw-data" ] && [ ! -d "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; }; }; then echo "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry" >&2; exit 23; fi',
+          'mkdir -p -- "$stage/.nemoclaw" "$stage/.openclaw/agents/main/sessions" "$stage/.hermes/runtime"',
+          'if [ "$keep_dcode_config" = 1 ]; then',
+          // Preserve the selected config without following archive or target links.
+          '  if [ -L "$stage/.deepagents" ] || [ -L "$root/.deepagents" ]; then echo "cannot preserve Deep Agents config through a symbolic link" >&2; exit 23; fi',
+          '  mkdir -p -- "$stage/.deepagents"',
+          '  rm -f -- "$stage/.deepagents/config.toml"',
+          "fi",
+          // Older archives created before plugin-runtime-deps was excluded may
+          // still contain retired caches; discard them from staging without
+          // traversing symlinks so replacement copies remain authoritative.
+          PRUNE_STAGED_CACHE_SHELL_FN,
+          'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
+          '  keep_openclaw_write=0; [ -d "$root/.openclaw" ] && [ ! -L "$root/.openclaw" ] && keep_openclaw_write=1',
+          '  keep_legacy_write=0; [ -d "$root/.openclaw-data" ] && [ ! -L "$root/.openclaw-data" ] && keep_legacy_write=1',
+          '  prune_staged_cache "$stage/.openclaw" plugin-runtime-deps "$keep_openclaw_write"',
+          '  prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps "$keep_legacy_write"',
+          '  if [ ! -e "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; then mkdir -p -- "$stage/.openclaw-data"; fi',
+          "fi",
+          'if [ "$preserve_hermes_cache" = 1 ]; then',
+          '  prune_staged_cache "$stage" .cache 1',
+          "fi",
+          'uid="$(id -u)"',
+          "inspect_restore_owner() {",
+          // Bash can prove effective-user ownership without a subprocess. Its
+          // predicate follows links, so links and every negative result retain
+          // the original no-follow stat, including its failure behavior.
+          '  if [ ! -L "$1" ] && [ -O "$1" ]; then owner="$uid"; else owner="$(stat -c %u -- "$1")"; fi',
+          "}",
+          "preserve_replacement_path() {",
+          '  case "$1" in',
+          "    .nemoclaw/config.json|.nemoclaw/blueprints|.openclaw/.nemoclaw-post-upgrade-doctor|.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*|.hermes/gateway.pid|.hermes/runtime/gateway.pid|.hermes/runtime/gateway.lock) return 0 ;;",
+          "  esac",
+          '  [ "$keep_dcode_config" = 1 ] && [ "$1" = .deepagents/config.toml ] && return 0',
+          '  [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ "$1" = .openclaw/plugin-runtime-deps ] || [ "$1" = .openclaw-data/plugin-runtime-deps ]; } && return 0',
+          '  [ "$preserve_hermes_cache" = 1 ] && [ "$1" = .cache ] && return 0',
+          "  return 1",
+          "}",
+          "restore_dir() {",
+          '  local source_dir="$1" target_dir="$2" target_item source_item name owner relative',
+          '  for target_item in "$target_dir"/* "$target_dir"/.[!.]* "$target_dir"/..?*; do',
+          '    { [ -e "$target_item" ] || [ -L "$target_item" ]; } || continue',
+          '    [ "$target_item" = "$transfer" ] && continue',
+          '    name="${target_item##*/}"',
+          '    source_item="$source_dir/$name"',
+          '    relative="${target_item#"$root"/}"',
+          '    if { [ ! -e "$source_item" ] && [ ! -L "$source_item" ]; }; then',
+          '      preserve_replacement_path "$relative" && continue',
+          '      inspect_restore_owner "$target_item"',
+          '      if [ "$owner" = "$uid" ] && [ -w "$target_dir" ]; then rm -rf -- "$target_item"; continue; fi',
+          '      echo "native restore could not remove replacement-only state at: $target_item" >&2',
+          "      exit 22",
+          "    fi",
+          '    inspect_restore_owner "$target_item"',
+          '    if [ -d "$target_item" ] && [ ! -L "$target_item" ] && [ -d "$source_item" ] && [ ! -L "$source_item" ]; then',
+          '      restore_dir "$source_item" "$target_item"',
+          '      rmdir -- "$source_item"',
+          '    elif [ "$owner" = "$uid" ] && [ -w "$target_dir" ]; then',
+          '      rm -rf -- "$target_item"',
+          '    elif [ -f "$target_item" ] && [ ! -L "$target_item" ] && [ -f "$source_item" ] && [ ! -L "$source_item" ] && cmp -s -- "$source_item" "$target_item"; then',
+          '      rm -f -- "$source_item"',
+          '    elif [ -L "$target_item" ] && [ -L "$source_item" ] && [ "$(readlink -- "$source_item")" = "$(readlink -- "$target_item")" ]; then',
+          '      rm -f -- "$source_item"',
+          "    else",
+          '      echo "native restore could not preserve archived state at: $target_item" >&2',
+          "      exit 22",
+          "    fi",
+          "  done",
+          '  for source_item in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do',
+          '    { [ -e "$source_item" ] || [ -L "$source_item" ]; } || continue',
+          '    if [ -w "$target_dir" ]; then',
+          '      mv -- "$source_item" "$target_dir"/',
+          "    else",
+          '      echo "native restore could not preserve archived state below: $target_dir" >&2',
+          "      exit 22",
+          "    fi",
+          "  done",
+          "}",
+          'restore_dir "$stage" "$root"',
+        ].join("\n");
+        // Restore the archive as the single agent-state source of truth. Keep
+        // only the control-plane and generation-local paths excluded at capture;
+        // replacement-only agent state is removed, while unsafe ownership or
+        // writability conflicts fail instead of producing a mixed state tree.
+        const result = runRemote(restoreScript, [
+          transfer,
+          transferIdentity,
+          rootResult.root,
+          manifest.nativeState!.sha256,
+          options.keepReplacementDeepAgentsConfig &&
+          options.targetAgentType === "langchain-deepagents-code"
+            ? "1"
+            : "",
+          options.targetAgentType === "openclaw" ? "1" : "0",
+          options.targetAgentType === "hermes" ? "1" : "0",
+        ]);
+        const restoreError = commandError(result);
+        return restoreError
+          ? failure(`Native home/workspace restore failed: ${restoreError}`)
+          : {
+              success: true,
+              restoredDirs: ["."],
+              failedDirs: [],
+              restoredFiles: [],
+              failedFiles: [],
+            };
       };
+      let outcome = failure("Native home/workspace restore did not complete");
+      try {
+        outcome = await performRestore();
+      } catch (error) {
+        outcome = failure(
+          `Native home/workspace restore failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      } finally {
+        const removed = runRemote(verifyTransfer + '\nrm -rf -- "$transfer"', [
+          transfer,
+          transferIdentity,
+        ]);
+        const cleanupError = commandError(removed);
+        if (cleanupError) {
+          outcome = {
+            ...outcome,
+            success: false,
+            error: [
+              outcome.error,
+              `Native restore cleanup failed for ${JSON.stringify(transfer)}: ${cleanupError}`,
+            ]
+              .filter(Boolean)
+              .join("; "),
+          };
+        }
+      }
+      return outcome;
     };
     return withSshCleanupResult(await runWithTempSshConfigCleanupAsync(temporary, restore));
   } finally {

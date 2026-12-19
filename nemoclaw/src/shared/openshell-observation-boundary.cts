@@ -67,7 +67,7 @@ function failure(message: string): ExternalOpenShellGatewayResult {
 function fixedObserverFailure(kind: OpenShellGatewayHealthError["kind"]): string {
   switch (kind) {
     case "dependency":
-      return `The approved OpenShell SDK ${EXTERNAL_OPENSHELL_RELEASE} is unavailable.`;
+      return "The approved OpenShell SDK is unavailable.";
     case "schema":
       return "The external OpenShell gateway returned an invalid public health response.";
     case "timeout":

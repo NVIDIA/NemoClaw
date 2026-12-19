@@ -194,6 +194,8 @@ describe("Hermes portable sandbox create flow", () => {
 
   it("rejects compatibility before Hermes portable create effects (#9203)", async () => {
     const compatibility = createInput();
+    compatibility.gpuRoutePlan = "compatibility-only";
+    compatibility.initialGpuRoute = "compatibility";
     compatibility.hermesPortableLifecycle = true;
     compatibility.lifecycleGeneration = "generation-1";
     compatibility.portableRuntimeAuthority = PORTABLE_RUNTIME_AUTHORITY;
