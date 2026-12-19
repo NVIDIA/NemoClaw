@@ -34,6 +34,7 @@ const sandbox = (phase = 2) => ({
 });
 const options = () => ({
   sandboxName: NAME,
+  sandboxId: ID,
   env: { OPENSHELL_GATEWAY: "nemoclaw" },
   signal: new AbortController().signal,
   artifacts: { writeJson: vi.fn().mockResolvedValue("receipt") },
@@ -66,7 +67,7 @@ describe("credential-window rebuild lifecycle observation", () => {
     ).toBeNull();
   });
 
-  it("selects structured phase and session events while excluding arbitrary log and error fields", () => {
+  it("retains the pinned gateway event message without inventing absent structured fields", () => {
     const event = {
       payload: {
         case: "log",
@@ -74,23 +75,16 @@ describe("credential-window rebuild lifecycle observation", () => {
           sandboxId: ID,
           timestampMs: 1797638396732n,
           message: "supervisor session: accepted",
-          fields: {
-            session_id: INSTANCE,
-            instance_id: INSTANCE,
-            error: SECRET,
-            command: SECRET,
-            old_phase: "Starting",
-            new_phase: "Error",
-          },
+          fields: {},
         },
       },
     };
     expect(projectLifecycleEvent(event, NAME, ID)).toMatchObject({
       event: "supervisor session: accepted",
-      sessionId: INSTANCE,
-      instanceId: INSTANCE,
-      oldPhase: "Starting",
-      newPhase: "Error",
+      sessionId: null,
+      instanceId: null,
+      oldPhase: null,
+      newPhase: null,
     });
     expect(JSON.stringify(projectLifecycleEvent(event, NAME, ID))).not.toContain(SECRET);
     expect(projectLifecycleEvent(event, NAME, INSTANCE)).toBeNull();
@@ -101,6 +95,31 @@ describe("credential-window rebuild lifecycle observation", () => {
         ID,
       ),
     ).toBeNull();
+  });
+
+  it.each([
+    "ContainerRestarting",
+    "ContainerPaused",
+    "ContainerDead",
+    "Deleting",
+    "ComputeResourceMissing",
+    "BackendResourceMissing",
+    "StartFailed",
+  ])("retains the pinned Docker condition reason %s without its arbitrary message", (reason) => {
+    const value = sandbox(3);
+    value.status.conditions[0]!.reason = reason;
+    const result = projectLifecycleSandbox(value, NAME);
+    expect(result?.conditions).toEqual([
+      {
+        type: "Ready",
+        status: "False",
+        reason,
+        reasonOmitted: false,
+        messageOmitted: true,
+        lastTransitionTime: "2026-12-19T00:00:00.000Z",
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
   });
 
   it("records the lifecycle sequence on the owned stream and aborts it after the unchanged operation", async () => {
@@ -130,7 +149,13 @@ describe("credential-window rebuild lifecycle observation", () => {
       })(),
     );
     const client: LifecycleReadClient = {
-      raw: { getSandbox: vi.fn().mockResolvedValue({ sandbox: sandbox() }), watchSandbox: watch },
+      raw: {
+        getSandbox: vi
+          .fn()
+          .mockResolvedValueOnce({ sandbox: sandbox() })
+          .mockResolvedValue({ sandbox: sandbox(3) }),
+        watchSandbox: watch,
+      },
     };
     const result = { exitCode: 1, timedOut: false };
     const operation = vi.fn(async () => {
@@ -158,8 +183,11 @@ describe("credential-window rebuild lifecycle observation", () => {
       "Stopped",
       "Starting",
       "Error",
+      "Error",
     ]);
     expect(receipt.outcome).toBe("stopped");
+    expect(receipt.finalSnapshot).toBe("retained");
+    expect(client.raw.getSandbox).toHaveBeenCalledTimes(2);
   });
 
   it("never gates the rebuild on connection setup and does not retain an unavailable reader error", async () => {
@@ -167,6 +195,9 @@ describe("credential-window rebuild lifecycle observation", () => {
     const operation = vi.fn().mockResolvedValue("unchanged-result");
     await expect(
       observeCredentialWindowRebuild(config, operation, {
+        startGateway: () => {
+          throw new Error(SECRET);
+        },
         connect: async () => {
           throw new Error(SECRET);
         },
@@ -180,7 +211,60 @@ describe("credential-window rebuild lifecycle observation", () => {
     ).resolves.toBe("unchanged-result");
   });
 
-  it("aborts an outstanding read and preserves the exact operation exception even if receipt writing fails", async () => {
+  it.each([
+    { label: "terminal source", finalId: ID, outcome: "retained", phases: ["Ready", "Error"] },
+    {
+      label: "replacement",
+      finalId: INSTANCE,
+      outcome: "source-identity-changed",
+      phases: ["Ready"],
+    },
+  ])(
+    "reads the $label after the watcher aborts without attributing a replacement to the source",
+    async ({ finalId, outcome, phases }) => {
+      const config = options();
+      let entered!: () => void;
+      const watching = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const final = sandbox(3);
+      final.metadata.id = finalId;
+      final.status.conditions[0]!.reason = "MainProcessExited";
+      const client: LifecycleReadClient = {
+        raw: {
+          getSandbox: vi
+            .fn()
+            .mockResolvedValueOnce({ sandbox: sandbox() })
+            .mockResolvedValue({ sandbox: final }),
+          watchSandbox: () => ({
+            [Symbol.asyncIterator]: () => ({
+              next: () => {
+                entered();
+                return new Promise(() => {});
+              },
+            }),
+          }),
+        },
+      };
+      const result = { exitCode: 1 };
+      await expect(
+        observeCredentialWindowRebuild(
+          config,
+          async () => {
+            await watching;
+            return result;
+          },
+          { connect: async () => client },
+        ),
+      ).resolves.toBe(result);
+      const receipt = config.artifacts.writeJson.mock.calls[0]?.[1];
+      expect(receipt.finalSnapshot).toBe(outcome);
+      expect(receipt.records.map((record: { phase: string }) => record.phase)).toEqual(phases);
+      expect(client.raw.getSandbox).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("bounds outstanding and final reads while preserving the operation exception if receipt writing fails", async () => {
     const config = options();
     config.artifacts.writeJson.mockRejectedValue(new Error("artifact failure"));
     let entered!: () => void;
@@ -190,11 +274,11 @@ describe("credential-window rebuild lifecycle observation", () => {
     let signal: AbortSignal | undefined;
     const client: LifecycleReadClient = {
       raw: {
-        getSandbox: (_request, value) => {
+        getSandbox: vi.fn((_request, value) => {
           signal = value.signal;
           entered();
           return new Promise(() => {});
-        },
+        }),
         watchSandbox: vi.fn(),
       },
     };
@@ -210,6 +294,7 @@ describe("credential-window rebuild lifecycle observation", () => {
       ),
     ).rejects.toBe(failure);
     expect(signal?.aborted).toBe(true);
+    expect(client.raw.getSandbox).toHaveBeenCalledTimes(2);
     expect(client.raw.watchSandbox).not.toHaveBeenCalled();
   });
 

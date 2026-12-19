@@ -3,6 +3,12 @@
 
 import { connectManagedOpenShellSdk } from "../../../src/lib/adapters/openshell/sdk.ts";
 import { readOpenShell } from "../../../src/lib/adapters/openshell/sdk-read.ts";
+import os from "node:os";
+import {
+  GATEWAY_PORT,
+  resolveGatewayLogPathForPort,
+} from "../../../src/lib/onboard/gateway/state-dir.ts";
+import { startCredentialWindowGatewayObservation } from "./credential-window-gateway-observation.ts";
 import type { ArtifactSink } from "./artifacts.ts";
 
 const MAX_RECORDS = 512;
@@ -21,17 +27,24 @@ const PHASES = [
 ];
 const REASONS = new Set([
   "BackendReady",
+  "BackendResourceMissing",
+  "ComputeResourceMissing",
   "ContainerCreated",
+  "ContainerDead",
   "ContainerExited",
+  "ContainerPaused",
+  "ContainerRestarting",
   "ContainerRunning",
   "ContainerStopped",
   "ContainerStopping",
   "DependenciesReady",
   "DependenciesNotReady",
+  "Deleting",
   "MainProcessExited",
   "SupervisorConnected",
   "SupervisorNotConnected",
   "Starting",
+  "StartFailed",
   "Stopping",
   "Stopped",
   "Ready",
@@ -68,12 +81,16 @@ export interface LifecycleReadClient {
 }
 type ObservationOptions = {
   sandboxName: string;
+  sandboxId: string;
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
   artifacts: Pick<ArtifactSink, "writeJson">;
 };
 type ObservationDeps = {
   connect: (options: ObservationOptions, signal: AbortSignal) => Promise<LifecycleReadClient>;
+  startGateway?: (
+    options: ObservationOptions,
+  ) => ReturnType<typeof startCredentialWindowGatewayObservation>;
 };
 
 function object(value: unknown): RecordValue {
@@ -197,12 +214,92 @@ export function projectLifecycleEvent(
   };
 }
 
+const GATEWAY_EVENT_FIELDS: Record<string, string[]> = {
+  "supervisor session: accepted": ["session_id", "instance_id"],
+  "supervisor session: superseded previous session": ["session_id"],
+  "supervisor session: stream closed by supervisor": ["session_id"],
+  "supervisor session: ended": ["session_id"],
+  "supervisor session: ended (already superseded)": ["session_id"],
+  "supervisor session: failed to mark sandbox ready": ["session_id"],
+  "supervisor session: failed to mark sandbox disconnected": ["session_id"],
+  "supervisor session: expected transport close during teardown": ["session_id"],
+  "supervisor session: stream error": ["session_id"],
+  "supervisor session: outbound channel closed": ["session_id"],
+  "Sandbox phase changed": ["old_phase", "new_phase"],
+  "Sandbox failed to become ready": ["reason"],
+  "ignoring main-process exit report from stopped instance while sandbox is starting": [
+    "instance_id",
+  ],
+  "ignoring stale main-process exit report": ["instance_id", "active_instance_id"],
+  "ignoring conflicting duplicate main-process exit report": [
+    "instance_id",
+    "current_exit_code",
+    "reported_exit_code",
+  ],
+};
+const GATEWAY_MESSAGES = Object.keys(GATEWAY_EVENT_FIELDS).sort((a, b) => b.length - a.length);
+
+/** Pinned tracing text has event fields after its fixed message; span and error fields are excluded. */
+export function projectLifecycleGatewayLine(
+  line: string,
+  sandboxName: string,
+  sandboxId: string,
+): RecordValue | null {
+  // Only SGR is removed; other control sequences cannot change the parser boundary.
+  const clean = line.replace(/\u001b\[[0-9;]*m/gu, "");
+  const prefix = clean.match(
+    /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s+(?:INFO|WARN|ERROR)\s+.*?\b(openshell_server::(?:compute|supervisor_session)):\s+/u,
+  );
+  if (!prefix) return null;
+  const body = clean.slice(prefix[0].length);
+  const message = GATEWAY_MESSAGES.find(
+    (candidate) => body === candidate || body.startsWith(`${candidate} `),
+  );
+  if (!message) return null;
+  const module = message.startsWith("supervisor session:") ? "supervisor_session" : "compute";
+  if (prefix[2] !== `openshell_server::${module}`) return null;
+  const allowed = new Set(["sandbox_id", ...GATEWAY_EVENT_FIELDS[message]!]);
+  const fields: RecordValue = {};
+  let remaining = body.slice(message.length);
+  while (remaining) {
+    const field = remaining.match(/^\s+([a-z_][a-z0-9_.]*)=("(?:\\.|[^"\\])*"|[^\s]+)/u);
+    if (!field) break;
+    const key = field[1]!;
+    if (key === "error" || key === "message") break;
+    const token = field[2]!;
+    const value = token.startsWith('"') ? token.slice(1, -1) : token;
+    if (key === "sandbox_name") {
+      if (value !== sandboxName) return null;
+    } else if (!allowed.has(key)) {
+      break;
+    } else if (!(key in fields)) {
+      fields[key] = value;
+    }
+    remaining = remaining.slice(field[0].length);
+  }
+  if (fields.sandbox_id !== sandboxId || !identifier(fields.sandbox_id)) return null;
+  const projected = projectLifecycleEvent(
+    { payload: { case: "log", value: { sandboxId, message, fields } } },
+    sandboxName,
+    sandboxId,
+  );
+  return { ...projected, kind: "gateway-log", timestamp: prefix[1] };
+}
+
 const DEFAULT_DEPS: ObservationDeps = {
   connect: async (options, signal) =>
     (await connectManagedOpenShellSdk(
       { kind: "named", gatewayName: options.env.OPENSHELL_GATEWAY ?? "nemoclaw" },
       { env: options.env, signal },
     )) as LifecycleReadClient,
+  startGateway: (options) =>
+    startCredentialWindowGatewayObservation(
+      resolveGatewayLogPathForPort({
+        configured: options.env.NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR,
+        home: options.env.HOME || os.homedir(),
+        port: GATEWAY_PORT,
+      }),
+    ),
 };
 
 /** Observe one existing rebuild; never delay its start, retry it, or change its result. */
@@ -221,35 +318,43 @@ export async function observeCredentialWindowRebuild<T>(
     signal,
   };
   const records: RecordValue[] = [];
+  let client: LifecycleReadClient | undefined;
   let bytes = 0;
   let outcome = "observing";
   let watchRequestedAtMs: number | null = null;
+  let gateway: ReturnType<typeof startCredentialWindowGatewayObservation> | undefined;
+  try {
+    gateway = deps.startGateway?.(options);
+  } catch {
+    // An unavailable diagnostic must not prevent the existing rebuild.
+  }
   const retain = (record: RecordValue | null) => {
-    if (!record) return;
+    if (!record) return true;
     const timed = { observedAtMs: Date.now(), ...record };
     const size = Buffer.byteLength(JSON.stringify(timed));
     if (records.length >= MAX_RECORDS || bytes + size > MAX_BYTES) {
       outcome = "capture-limit";
       stop.abort();
-      return;
+      return false;
     }
     bytes += size;
     records.push(timed);
+    return true;
   };
   const observer = (async () => {
     try {
-      const client = await readOpenShell(request, () => deps.connect(options, signal));
+      client = await readOpenShell(request, () => deps.connect(options, signal));
       signal.throwIfAborted();
       const initial = object(
         await readOpenShell(request, () =>
-          client.raw.getSandbox(
+          client!.raw.getSandbox(
             { name: options.sandboxName, workspace: options.env.OPENSHELL_WORKSPACE ?? "default" },
             { signal },
           ),
         ),
       );
       const snapshot = projectLifecycleSandbox(initial.sandbox, options.sandboxName);
-      if (!snapshot || typeof snapshot.id !== "string") {
+      if (!snapshot || snapshot.id !== options.sandboxId) {
         outcome = "invalid-initial-snapshot";
         return;
       }
@@ -288,6 +393,39 @@ export async function observeCredentialWindowRebuild<T>(
   } finally {
     stop.abort();
     await observer;
+    let finalSnapshot = "reader-unavailable";
+    if (client) {
+      const finalSignal = AbortSignal.any([options.signal, AbortSignal.timeout(2000)]);
+      try {
+        const response = object(
+          await readOpenShell({ ...request, signal: finalSignal }, () =>
+            client!.raw.getSandbox(
+              {
+                name: options.sandboxName,
+                workspace: options.env.OPENSHELL_WORKSPACE ?? "default",
+              },
+              { signal: finalSignal },
+            ),
+          ),
+        );
+        const snapshot = projectLifecycleSandbox(response.sandbox, options.sandboxName);
+        finalSnapshot = !snapshot
+          ? "source-unavailable"
+          : snapshot.id !== options.sandboxId
+            ? "source-identity-changed"
+            : "retained";
+        if (finalSnapshot === "retained" && !retain({ ...snapshot, observation: "final" }))
+          finalSnapshot = "capture-limit";
+      } catch {
+        finalSnapshot = "read-unavailable";
+      }
+    }
+    const gatewayLog = gateway?.finish(
+      identifier(options.sandboxId)
+        ? (line) => projectLifecycleGatewayLine(line, options.sandboxName, options.sandboxId)
+        : null,
+      retain,
+    ) ?? { outcome: "unavailable" };
     await options.artifacts
       .writeJson("credential-window-rebuild-lifecycle.json", {
         version: 1,
@@ -300,6 +438,8 @@ export async function observeCredentialWindowRebuild<T>(
         maxRecords: MAX_RECORDS,
         maxBytes: MAX_BYTES,
         retainedBytes: bytes,
+        finalSnapshot,
+        gatewayLog,
         records,
       })
       .catch(() => undefined);

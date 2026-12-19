@@ -964,6 +964,7 @@ test(
       {
         artifacts,
         sandboxName: SANDBOX_NAME,
+        sandboxId: sourceSandboxId,
         env: openshellEnv(),
         signal: cleanup.currentSignal(),
       },
