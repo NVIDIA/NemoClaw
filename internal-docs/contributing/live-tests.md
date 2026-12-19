@@ -424,8 +424,13 @@ The lifecycle job waits for the bundle and loaded image, then transfers the bund
 Image compilation happens on the CI runner.
 A separate cleanup job runs after success, failure, or cancellation and requires two confirmed observations that its owned VM is absent.
 The check list shows bundle build, image build, preparation, image loading, lifecycle, and deletion times separately; VM deletion remains part of successful qualification.
-The workflow requires repository secrets named `BREV_API_KEY` and `NVIDIA_API_KEY`.
-Run it on `v1` with `gh workflow run rust.yml --ref v1 -f suite=brev`, or by pushing the candidate to an intentionally named `run-brev-v1-e2e/*` branch in `NVIDIA/NemoClaw`; a dispatch from any other branch skips every job.
+The workflow supports two independently selectable Brev cases through the `brev-case` input:
+
+- `openclaw-cpu` (default): provisions an AMD64 CPU VM, builds and loads `nc-fabric:openclaw`, and runs `docker-openclaw-v0-parity` against NVIDIA hosted inference (requires `BREV_API_KEY` and `NVIDIA_API_KEY`).
+- `deepagents-l4`: confirms Brev catalog availability and provisions an AWS `g6.2xlarge` VM (`1× NVIDIA L4`, 8 vCPUs, 32 GiB RAM, `--min-disk 100`, `--jupyter=false`, no startup script), builds and loads `nc-fabric:deepagents` and `nc-prototype-ollama:rust-v1`, and runs `manual/docker-deepagents-ollama-l4` with managed local Ollama serving `qwen3:1.7b` (pinned digest `8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7`) on hardware profile `l4` / `amd64`. It requires only `BREV_API_KEY` (no hosted inference API key) and records sanitized offering, region, GPU, local-model VRAM, chat-completions, and phase-timing evidence alongside the HCL reports.
+
+Run `openclaw-cpu` on `v1` with `gh workflow run rust.yml --ref v1 -f suite=brev`, or `deepagents-l4` with `gh workflow run rust.yml --ref v1 -f suite=brev -f brev-case=deepagents-l4`.
+Candidate branches in `NVIDIA/NemoClaw` can also trigger `openclaw-cpu` by pushing to `run-brev-v1-e2e/*`, or `deepagents-l4` by pushing to `run-brev-v1-e2e/l4-*`; a dispatch from any branch other than `v1` skips every job.
 
 The reviewed Brev startup script installs the required host packages, enables Docker, and waits on a readiness sentinel before candidate transfer.
 The VM must be AMD64, expose a working Docker daemon with Buildx and a Landlock kernel ABI, and have at least 80 GiB free during the initial fresh-host check.
