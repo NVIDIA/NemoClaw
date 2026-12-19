@@ -19,11 +19,11 @@ function partition(ctx) {
   return createHash('sha256').update(JSON.stringify(key)).digest('hex');
 }
 
-// Keep Bun and SQLite off the gateway event loop. Never pass the gateway's
+// Keep SQLite off the gateway event loop. Never pass the gateway's
 // environment, working directory or prompt on the command line.
 function remember(project, text) {
   return new Promise((resolve, reject) => {
-    const child = execFile('/app/claude-mem/bun', ['/app/claude-mem/memory.js'], {
+    const child = execFile(process.execPath, ['/app/claude-mem/memory.mjs'], {
       cwd: '/app/claude-mem',
       env: { HOME: '/sandbox', CLAUDE_MEM_DATA_DIR: '/sandbox/.claude-mem' },
       timeout: 1500, killSignal: 'SIGKILL', maxBuffer: 16384,

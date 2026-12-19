@@ -1,13 +1,11 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Rebuilding Bun for OpenCode and OpenClaw
+# Rebuilding Bun for OpenCode
 
 NemoClaw v0.1.0-rc.8 ships Bun 1.4.5 at `/usr/local/bin/bun`. Both Linux executables match the corresponding upstream binaries at revision `a7733435cf40429e3b35c36072769df2052b80f1`. RC8 contains the Bun license at `/opt/nemoclaw/source/bun-LICENSE.md`. The source directory described below first appears in images built with this packaging change.
 
-OpenClaw images with Claude-Mem use the same Bun build and relinking kit. For OpenClaw, use `/app/claude-mem/bun` as the executable path throughout.
-
-Set `image` to the relevant image reference from the release inventory. Copy the kit to the host without starting the adapter.
+Set `image` to the OpenCode image reference from the release inventory. Copy the kit to the host without starting the adapter.
 
 ```sh
 container=$(docker create "$image")

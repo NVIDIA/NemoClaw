@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+import { json } from 'node:stream/consumers';
 import { SessionSearch } from './src/services/sqlite/SessionSearch.ts';
 import { SessionStore } from './src/services/sqlite/SessionStore.ts';
 import { loadRedactionConfig, redactSensitive } from './src/utils/redaction.ts';
 
 process.umask(0o077);
-const { project, text } = await Bun.stdin.json();
+const { project, text } = await json(process.stdin);
 const config = loadRedactionConfig({
   CLAUDE_MEM_REDACT_ENABLED: 'true',
   CLAUDE_MEM_REDACT_GENERIC_ENABLED: 'true',

@@ -195,7 +195,7 @@ See the [full OpenClaw example](../../examples/platforms/docker/vllm/remote/amd6
 ## Local Memory in OpenClaw
 
 OpenClaw images built from this checkout include Claude-Mem and enable it by default.
-Deploying the image installs the plugin and its private Bun runtime inside the sandbox.
+The plugin runs inside the sandbox with OpenClaw's Node.js runtime.
 To upgrade, select the new image digest in your deployment, review the plan, and apply it.
 Updating the CLI alone leaves a pinned image unchanged.
 
