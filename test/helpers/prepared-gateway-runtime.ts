@@ -5,6 +5,23 @@ import assert from "node:assert/strict";
 
 // Historical runtime fixtures must retain their independently trusted operational bytes.
 export function selectHistoricalGatewayDriverDiscovery(source: string): string {
+  if (source.includes("const QUALIFIED_SANDBOX_RUNTIME_IMAGE =")) {
+    const guardStart = source.indexOf(
+      "    const sandboxRuntimeImage = process.env.OPENSHELL_SANDBOX_RUNTIME_IMAGE;",
+    );
+    const guardEnd = source.indexOf("    const dockerHost = process.env.DOCKER_HOST;", guardStart);
+    assert.ok(
+      guardStart >= 0 && guardEnd > guardStart,
+      "historical sandbox image guard boundaries",
+    );
+    source = (source.slice(0, guardStart) + source.slice(guardEnd))
+      .replace(/const QUALIFIED_SANDBOX_RUNTIME_IMAGE =\n  "[^"\n]+";\n/u, "")
+      .replace("      sandboxRuntimeImage: QUALIFIED_SANDBOX_RUNTIME_IMAGE,\n", "");
+    assert.ok(
+      !source.includes("QUALIFIED_SANDBOX_RUNTIME_IMAGE"),
+      "historical sandbox image fixture",
+    );
+  }
   const start = source.indexOf("  function resolveOpenShellComputeDriverBinary(");
   if (start === -1) {
     assert.ok(

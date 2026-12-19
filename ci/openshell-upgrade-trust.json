@@ -719,7 +719,8 @@
         "manifestDigest": "sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433",
         "required": false,
         "runtimeTemplateSha256": [
-          "ff328d7a08bed64562fff25f5fc33ce59a923a9f76ce1ba72e75bab453b82b96"
+          "ff328d7a08bed64562fff25f5fc33ce59a923a9f76ce1ba72e75bab453b82b96",
+          "2451ac1f524eb06ba6dbfae481c48b06ae0046495b127492d8f7bd1a18b86f3f"
         ]
       },
       "pinLayout": {

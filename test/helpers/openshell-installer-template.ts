@@ -651,8 +651,8 @@ export function supervisorV00116Fixtures(selected: {
     sourceLabel: "installer",
   });
   const selectedVersion = npmReplacementFixtureVersion(selected.brevInstaller);
-  const restorePins = (source: string) =>
-    selectedPins.reduce((result, pin) => {
+  const restorePins = (source: string, sourcePins = selectedPins) =>
+    sourcePins.reduce((result, pin) => {
       const original = pins.find((entry) => entry.asset === pin.asset);
       assert.ok(original, "0.0.116 fixture pin must exist");
       return result.replaceAll(pin.sha256, original.sha256);
@@ -662,7 +662,13 @@ export function supervisorV00116Fixtures(selected: {
       `openshell_version: "${selectedVersion}"`,
       'openshell_version: "0.0.116"',
     ),
-    brevInstaller: restorePins(selected.brevInstaller)
+    brevInstaller: restorePins(
+      selected.brevInstaller,
+      extractInstallerPins(selected.brevInstaller, {
+        functionName: "openshell_cli_pinned_sha256",
+        sourceLabel: "Brev launchable",
+      }),
+    )
       .replaceAll(selectedVersion, "0.0.116")
       .replaceAll("ai-openshell/openshell", "NVIDIA/OpenShell"),
     installer: restorePins(historicalInstaller)
