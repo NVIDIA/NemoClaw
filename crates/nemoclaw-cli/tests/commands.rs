@@ -760,12 +760,22 @@ fn collect_setup_failure_after_exit_without_creating_deployment_state() {
             0o600
         );
     }
+    let existing = run(&["diagnostics", "--output", "setup.tar"]);
+    assert!(!existing.status.success());
+    let error = String::from_utf8_lossy(&existing.stderr);
     assert!(
-        !run(&["diagnostics", "--output", "setup.tar"])
-            .status
-            .success()
+        error.contains("setup.tar already exists; choose a new path with --output"),
+        "{error}"
     );
     assert_eq!(fs::read(dir.path().join("setup.tar")).unwrap(), archive);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    let unwritable = run(&["diagnostics", "--output", "missing/setup.tar"]);
+    assert!(!unwritable.status.success());
+    let error = String::from_utf8_lossy(&unwritable.stderr);
+    let (_, reason) = error
+        .split_once("cannot write missing/setup.tar: ")
+        .unwrap_or_else(|| panic!("{error}"));
+    assert!(!reason.contains(".tmp"), "{error}");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
     let missing = run(&["diagnostics", "--state-dir", "other", "-o", "other.tar"]);
     assert!(!missing.status.success());

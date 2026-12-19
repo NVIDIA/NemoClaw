@@ -46,15 +46,45 @@ fn write_path(
     bytes: &[u8],
     sync_file: impl FnOnce(&File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    let mut temporary = temporary_beside(path)?;
+    temporary
+        .write_all(bytes)
+        .map_err(|error| cannot_write(path, error))?;
+    sync_file(temporary.as_file()).map_err(|error| cannot_write(path, error))?;
+    temporary
+        .persist(path)
+        .map_err(|error| cannot_write(path, error.error))?;
+    Ok(())
+}
+
+/// A new temporary file, readable only by its owner, in the directory that
+/// will hold `path`, to rename onto `path` once complete. Its errors name
+/// `path`, not the temporary file's random name.
+pub(crate) fn temporary_beside(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    temporary.write_all(bytes)?;
-    sync_file(temporary.as_file())?;
-    temporary.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    // `NamedTempFile::new_in` adds the random name to its errors.
+    tempfile::Builder::new()
+        .make_in(parent, |temporary| {
+            let mut options = File::options();
+            options.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(temporary)
+        })
+        .map_err(|error| cannot_write(path, error))
+}
+
+pub(crate) fn cannot_write(path: &Path, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(
+        error.kind(),
+        format!("cannot write {}: {error}", path.display()),
+    )
 }
 
 #[cfg(test)]
@@ -150,6 +180,19 @@ mod tests {
         assert!(write_output(Some(&target), YAML, Vec::new()).is_err());
         assert!(target.is_dir());
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_created_is_named_instead_of_its_temporary_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missing").join("output.yaml");
+        let error = write_output(Some(&path), YAML, Vec::new()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let message = error.to_string();
+        let reason = message
+            .strip_prefix(&format!("cannot write {}: ", path.display()))
+            .unwrap_or_else(|| panic!("{message}"));
+        assert!(!reason.contains(".tmp"), "{message}");
     }
 
     #[test]

@@ -78,7 +78,8 @@ async fn run() -> ExitCode {
             Err(error) => {
                 let _ = writeln!(
                     std::io::stderr(),
-                    "Cannot archive setup diagnostics: {error}"
+                    "Cannot archive setup diagnostics: {}",
+                    formatting::terminal_text(&error.to_string())
                 );
                 ExitCode::FAILURE
             }

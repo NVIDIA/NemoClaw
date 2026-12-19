@@ -183,18 +183,26 @@ pub(crate) fn archive(state: &Path, output: &Path) -> io::Result<()> {
     if record["deployment"] != key {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut temp = crate::io::temporary_beside(output)?;
     let mut builder = tar::Builder::new(&mut temp);
     let mut header = tar::Header::new_ustar();
     header.set_mode(0o600);
     header.set_size(bytes.len() as u64);
-    builder.append_data(&mut header, "setup.json", bytes.as_slice())?;
-    builder.into_inner()?.as_file().sync_all()?;
-    temp.persist_noclobber(output).map_err(|e| e.error)?;
+    builder
+        .append_data(&mut header, "setup.json", bytes.as_slice())
+        .and_then(|()| builder.into_inner()?.as_file().sync_all())
+        .map_err(|error| crate::io::cannot_write(output, error))?;
+    temp.persist_noclobber(output)
+        .map_err(|e| match e.error.kind() {
+            io::ErrorKind::AlreadyExists => io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} already exists; choose a new path with --output",
+                    output.display()
+                ),
+            ),
+            _ => crate::io::cannot_write(output, e.error),
+        })?;
     Ok(())
 }
 
