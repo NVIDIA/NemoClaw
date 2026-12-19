@@ -617,7 +617,12 @@ export function printDashboardUi(
       seen.add(url);
       console.log(`  ${dashboardUrlForDisplay(url)}`);
     }
-    printBearerTokenApiAccess(sandboxName, agent, cliName);
+    printBearerTokenApiAccess(
+      sandboxName,
+      agent,
+      cliName,
+      resolveSandboxApiPort(agent, sandboxName),
+    );
     printOptionalDashboardUi(agent, { ...deps, redactUrl: dashboardUrlForDisplay });
     printAdditionalForwardPorts(agent, info.port, deps.buildControlUiUrls, sandboxName);
     return;
@@ -629,7 +634,12 @@ export function printDashboardUi(
     for (const url of deps.buildControlUiUrls(null, effectiveDashboardPort)) {
       console.log(`  ${dashboardUrlForDisplay(url)}`);
     }
-    printBearerTokenApiAccess(sandboxName, agent, cliName);
+    printBearerTokenApiAccess(
+      sandboxName,
+      agent,
+      cliName,
+      resolveSandboxApiPort(agent, sandboxName),
+    );
     printOptionalDashboardUi(agent, {
       ...deps,
       effectiveDashboardPort,
@@ -669,6 +679,19 @@ export function printDashboardUi(
 }
 
 /**
+ * The manifest names Hermes' default API port. This sandbox owns its own, so
+ * announce the port the operator actually has to forward. Only Hermes
+ * allocates a per-sandbox API port; every other agent keeps its declared one.
+ */
+function resolveSandboxApiPort(agent: AgentDefinition, sandboxName?: string): number {
+  const declared = agent.healthProbe?.port ?? agent.forwardPort;
+  if (agent.name !== "hermes") return declared;
+  return resolveSandboxHermesApiPort(
+    (sandboxName ? registry.getSandbox(sandboxName) : undefined) ?? {},
+  );
+}
+
+/**
  * Print one block per manifest-declared `forward_ports` entry that is not
  * the primary dashboard port. Each block announces the port and renders a
  * loopback URL using the same `buildControlUiUrls` chain as the primary
@@ -697,20 +720,12 @@ function printAdditionalForwardPorts(
   const declared = Array.isArray(agent.forward_ports) ? agent.forward_ports : [];
   if (declared.length === 0) return;
   const declaredApiPort = agent.healthProbe?.port;
-  // The manifest names Hermes' default API port. This sandbox owns its own, so
-  // announce the port the operator actually has to forward. Only Hermes
-  // allocates a per-sandbox API port; every other agent keeps its declared one.
-  const sandboxApiPort =
-    agent.name === "hermes"
-      ? resolveSandboxHermesApiPort(
-          (sandboxName ? registry.getSandbox(sandboxName) : undefined) ?? {},
-        )
-      : 0;
+  const sandboxApiPort = resolveSandboxApiPort(agent, sandboxName);
   for (const declaredPort of declared) {
     if (!Number.isInteger(declaredPort) || declaredPort < 1024 || declaredPort > 65535) continue;
     if (declaredPort === primaryPort || declaredPort === agent.forwardPort) continue;
     const isApi = declaredPort === declaredApiPort;
-    const port = isApi && agent.name === "hermes" ? sandboxApiPort : declaredPort;
+    const port = isApi ? sandboxApiPort : declaredPort;
     const sectionLabel = isApi ? "OpenAI-compatible API" : "additional port";
     console.log("");
     console.log(`  ${agent.displayName} ${sectionLabel}`);

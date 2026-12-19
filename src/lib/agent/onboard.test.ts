@@ -1031,6 +1031,21 @@ describe("printDashboardUi announces per-sandbox Hermes API ports (#8543)", () =
     expect(output).not.toContain("Port 8642 must be forwarded before connecting.");
   });
 
+  it("names the sandbox's own API port in the bearer auth block", () => {
+    getSandboxMock.mockReturnValue({ hermesApiPort: 8643 });
+
+    printDashboardUi(
+      "hermes-clone",
+      null,
+      { ...hermesShipped, webAuth: { method: "bearer_token", env: "API_SERVER_KEY" } },
+      { note: noteSpy, effectiveDashboardPort: 18790, buildControlUiUrls: buildUrlsLoopback },
+    );
+
+    const output = logSpy.mock.calls.map((args) => String(args[0])).join("\n");
+    expect(output).toContain("Port 8643 must be forwarded; clients send");
+    expect(output).not.toContain("Port 8642 must be forwarded");
+  });
+
   it("announces the sandbox's own API port from an API-kind dashboard", () => {
     const hermesApiDashboard = makeAgent({
       name: "hermes",
