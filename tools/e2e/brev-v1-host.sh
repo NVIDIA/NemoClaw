@@ -109,15 +109,16 @@ prepare() {
   rsync -a "${RUNNER_TEMP}/candidate-source.tar.gz" "${INSTANCE_NAME}:${remote_root}/"
   ssh -T "${INSTANCE_NAME}" "printf '%s\n' '${revision}' > '${remote_root}/source-revision' && tar -xzf '${remote_root}/candidate-source.tar.gz' -C '${remote_root}/source' && sg docker -c \"BREV_CASE='${BREV_CASE}' NEMOCLAW_BREV_ROOT='${remote_root}' bash '${remote_root}/source/tools/e2e/brev-v1-guest.sh' prepare\""
   t_ready="$(date +%s)"
-  jq -nc \
+  local timings_json
+  timings_json="$(jq -nc \
     --arg case "${BREV_CASE}" \
     --arg instance "${INSTANCE_NAME}" \
     --arg revision "${revision}" \
     --argjson provisioning_to_ssh "$((t_ssh - t_start))" \
     --argjson host_preparation "$((t_ready - t_ssh))" \
     --argjson prepare_total "$((t_ready - t_start))" \
-    '{case: $case, instance: $instance, revision: $revision, provisioningToSshSeconds: $provisioning_to_ssh, hostPreparationSeconds: $host_preparation, prepareTotalSeconds: $prepare_total}' \
-    | ssh -T "${INSTANCE_NAME}" "cat > '${remote_root}/timings-prepare.json'"
+    '{case: $case, instance: $instance, revision: $revision, provisioningToSshSeconds: $provisioning_to_ssh, hostPreparationSeconds: $host_preparation, prepareTotalSeconds: $prepare_total}')"
+  ssh -T "${INSTANCE_NAME}" "printf '%s\n' '${timings_json}' > '${remote_root}/timings-prepare.json'"
   echo "Prepare phase complete: provisioning_to_ssh=$((t_ssh - t_start))s host_preparation=$((t_ready - t_ssh))s"
 }
 
@@ -130,8 +131,9 @@ load_image() {
   rsync -a candidate-image/ "${INSTANCE_NAME}:${remote_root}/image-candidate/"
   ssh -T "${INSTANCE_NAME}" "sg docker -c \"BREV_CASE='${BREV_CASE}' NEMOCLAW_BREV_ROOT='${remote_root}' bash '${remote_root}/source/tools/e2e/brev-v1-guest.sh' load-image\""
   t_end="$(date +%s)"
-  jq -nc --argjson image_load "$((t_end - t_start))" '{imageLoadSeconds: $image_load}' \
-    | ssh -T "${INSTANCE_NAME}" "cat > '${remote_root}/timings-load-image.json'"
+  local timings_json
+  timings_json="$(jq -nc --argjson image_load "$((t_end - t_start))" '{imageLoadSeconds: $image_load}')"
+  ssh -T "${INSTANCE_NAME}" "printf '%s\n' '${timings_json}' > '${remote_root}/timings-load-image.json'"
   echo "Image load phase complete: image_load=$((t_end - t_start))s"
 }
 
