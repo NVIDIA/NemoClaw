@@ -1326,13 +1326,7 @@ function validateFreeStandingJobSelector(
     jobName === "external-gateway-health"
       ? ["generate-matrix", "package-openshell-sdk"]
       : jobName === "mcp-bridge" || jobName === "openshell-credential-generation-window"
-        ? [
-            "base-image-publication",
-            "generate-matrix",
-            "package-openshell-sdk",
-            "public-fixture-plan",
-            "prepare-public-fixtures",
-          ]
+        ? ["base-image-publication", "generate-matrix", "package-openshell-sdk"]
         : jobName === "mcp-bridge-dev"
           ? [
               "base-image-publication",
