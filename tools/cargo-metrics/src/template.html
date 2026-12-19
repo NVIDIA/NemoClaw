@@ -1,0 +1,2151 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Code Quality &amp; Architecture Report</title>
+<style>
+/* ==========================================================================
+   Design Tokens — Restrained OKLCH Operate-Mode System
+   ========================================================================== */
+:root[data-theme="light"] {
+  --canvas: oklch(98.8% 0.003 90);
+  --rail: oklch(95.8% 0.005 250);
+  --surface: oklch(100% 0 0);
+  --surface-subtle: oklch(97.2% 0.004 250);
+  --hover: oklch(94.6% 0.007 250);
+  --border: oklch(88.5% 0.008 250);
+  --border-strong: oklch(80% 0.01 250);
+
+  --ink: oklch(20% 0.015 255);
+  --ink-2: oklch(43% 0.015 255);
+  --ink-3: oklch(58% 0.012 255);
+
+  --accent: oklch(45% 0.115 165);
+  --accent-soft: oklch(94% 0.025 165);
+  --accent-ink: oklch(34% 0.1 165);
+
+  --crit: oklch(52% 0.185 25);
+  --crit-soft: oklch(95.5% 0.028 25);
+  --warn: oklch(56% 0.14 68);
+  --warn-soft: oklch(96% 0.03 75);
+  --ok: oklch(47% 0.115 155);
+  --ok-soft: oklch(95% 0.025 155);
+  --info: oklch(50% 0.13 245);
+  --info-soft: oklch(95% 0.025 245);
+
+  --code-bg: oklch(96.5% 0.004 250);
+  --shadow-drawer: -12px 0 32px oklch(20% 0.015 255 / 0.10);
+  --shadow-tip: 0 8px 24px oklch(20% 0.015 255 / 0.12);
+}
+
+:root[data-theme="dark"] {
+  --canvas: oklch(15.5% 0.009 255);
+  --rail: oklch(18.5% 0.010 255);
+  --surface: oklch(19.5% 0.010 255);
+  --surface-subtle: oklch(17.5% 0.010 255);
+  --hover: oklch(23% 0.012 255);
+  --border: oklch(27% 0.012 255);
+  --border-strong: oklch(35% 0.014 255);
+
+  --ink: oklch(93% 0.007 250);
+  --ink-2: oklch(72% 0.012 250);
+  --ink-3: oklch(55% 0.012 250);
+
+  --accent: oklch(70% 0.125 165);
+  --accent-soft: oklch(24% 0.035 165);
+  --accent-ink: oklch(80% 0.11 165);
+
+  --crit: oklch(68% 0.175 24);
+  --crit-soft: oklch(24% 0.045 25);
+  --warn: oklch(75% 0.135 72);
+  --warn-soft: oklch(25% 0.04 70);
+  --ok: oklch(70% 0.12 155);
+  --ok-soft: oklch(23% 0.035 155);
+  --info: oklch(71% 0.12 245);
+  --info-soft: oklch(24% 0.038 245);
+
+  --code-bg: oklch(13% 0.008 255);
+  --shadow-drawer: -16px 0 40px oklch(0% 0 0 / 0.45);
+  --shadow-tip: 0 10px 28px oklch(0% 0 0 / 0.45);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+::selection { background: var(--accent-soft); color: var(--accent-ink); }
+
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--canvas); color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Custom focus rings & subtle scrollbars */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
+
+/* ==========================================================================
+   App Shell: Left Navigation Rail + Spacious Flat Canvas
+   ========================================================================== */
+.shell {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.rail {
+  position: sticky; top: 0; height: 100vh;
+  background: var(--rail);
+  border-right: 1px solid var(--border);
+  padding: 20px 14px 16px 14px;
+  display: flex; flex-direction: column; gap: 20px;
+  overflow-y: auto;
+}
+
+.brand { padding: 0 6px; }
+.brand-title {
+  font-size: 15px; font-weight: 700; letter-spacing: -0.02em;
+  color: var(--ink); display: flex; align-items: center; gap: 8px;
+}
+.brand-mark {
+  width: 8px; height: 8px; border-radius: 2px; background: var(--accent); flex-shrink: 0;
+}
+.brand-meta {
+  margin-top: 4px; font-size: 11.5px; color: var(--ink-2); line-height: 1.4;
+}
+
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-label {
+  font-size: 10.5px; font-weight: 600; color: var(--ink-3);
+  text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 0 8px 6px 8px;
+}
+.nav-btn {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; border: 0; background: transparent; color: var(--ink-2);
+  padding: 7px 10px; border-radius: 6px; cursor: pointer;
+  font-size: 13px; font-weight: 500; text-align: left;
+  transition: background 140ms ease, color 140ms ease;
+}
+.nav-btn:hover { background: var(--hover); color: var(--ink); }
+.nav-btn.active {
+  background: var(--accent-soft); color: var(--accent-ink); font-weight: 600;
+}
+.nav-count {
+  font-size: 11px; color: var(--ink-3); font-weight: 500;
+}
+.nav-btn.active .nav-count { color: var(--accent-ink); }
+
+.rail-controls {
+  border-top: 1px solid var(--border);
+  padding-top: 16px; display: flex; flex-direction: column; gap: 12px;
+}
+.field label {
+  display: block; font-size: 11px; font-weight: 600; color: var(--ink-2);
+  margin-bottom: 5px;
+}
+
+.seg {
+  display: grid; grid-template-columns: 1fr 1fr;
+  background: var(--canvas); border: 1px solid var(--border);
+  border-radius: 6px; padding: 2px;
+}
+.seg button {
+  border: 0; background: transparent; color: var(--ink-2);
+  padding: 5px 6px; border-radius: 4px; cursor: pointer;
+  font-size: 11.5px; font-weight: 500; transition: background 140ms ease, color 140ms ease;
+}
+.seg button.active {
+  background: var(--surface); color: var(--ink); font-weight: 600;
+  box-shadow: 0 1px 2px oklch(0% 0 0 / 0.08);
+}
+
+select, input[type="text"], .btn {
+  width: 100%;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 9px; font-size: 12px; outline: none;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+select:hover, input[type="text"]:hover, .btn:hover { border-color: var(--border-strong); }
+select:focus, input[type="text"]:focus { border-color: var(--accent); }
+.btn { width: auto; cursor: pointer; font-weight: 500; }
+.btn:hover { background: var(--hover); }
+
+.rail-footer {
+  margin-top: auto; border-top: 1px solid var(--border);
+  padding-top: 12px; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; font-size: 11px; color: var(--ink-3);
+}
+
+/* Main Content Area */
+main {
+  padding: 28px 36px 72px 36px;
+  max-width: 1320px; width: 100%;
+}
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+.page-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap;
+  padding-bottom: 18px; border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+}
+.page-head h1 {
+  margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.page-head .lead {
+  margin: 4px 0 0 0; font-size: 13px; color: var(--ink-2); max-width: 70ch;
+}
+.inline-controls {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.inline-controls select, .inline-controls input[type="text"] { width: auto; min-width: 140px; }
+.check-lbl {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--ink-2); cursor: pointer; user-select: none;
+}
+.check-lbl input { accent-color: var(--accent); margin: 0; }
+
+/* Sections — separated by generous space & hairlines, never nested cards */
+.section { margin-top: 32px; }
+.section:first-child { margin-top: 0; }
+.sec-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 12px;
+}
+.sec-head h2 {
+  margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -0.01em;
+}
+.sec-head .sub { font-size: 12px; color: var(--ink-2); }
+
+/* ==========================================================================
+   Summary Strip (Replaces 6 equal-weight KPI boxes)
+   ========================================================================== */
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 20px;
+  gap: 20px;
+}
+.stat-col { border-left: 1px solid var(--border); padding-left: 16px; }
+.stat-col:first-child { border-left: 0; padding-left: 0; }
+.stat-label { font-size: 11.5px; color: var(--ink-2); font-weight: 500; }
+.stat-val {
+  font-size: 24px; font-weight: 700; letter-spacing: -0.03em;
+  margin-top: 3px; line-height: 1.15;
+}
+.stat-val.crit { color: var(--crit); }
+.stat-val.warn { color: var(--warn); }
+.stat-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 4px; }
+
+/* ==========================================================================
+   Pressure Ledger (Clean hairline list, NO side-stripe rounded boxes)
+   ========================================================================== */
+.ledger { border-top: 1px solid var(--border); }
+.ledger-row {
+  display: grid;
+  grid-template-columns: 16px 148px minmax(0, 1fr) auto;
+  align-items: baseline; gap: 14px;
+  padding: 11px 8px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer; transition: background 120ms ease;
+}
+.ledger-row:hover { background: var(--hover); }
+.sev-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  display: inline-block; transform: translateY(-1px);
+}
+.sev-dot.high { background: var(--crit); }
+.sev-dot.medium { background: var(--warn); }
+.ledger-cat { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+.ledger-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.ledger-detail { font-size: 12px; color: var(--ink-2); margin-top: 2px; max-width: 74ch; }
+.ledger-action {
+  font-size: 12px; font-weight: 600; color: var(--accent-ink); white-space: nowrap;
+}
+
+/* ==========================================================================
+   Tables — Clean hairline rows, restrained semantic text (no pill soup)
+   ========================================================================== */
+.table-wrap {
+  overflow-x: auto; max-height: 540px; overflow-y: auto;
+  border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+}
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--canvas); color: var(--ink-2);
+  text-align: left; padding: 9px 10px; font-weight: 600; font-size: 11.5px;
+  border-bottom: 1px solid var(--border-strong);
+  cursor: pointer; user-select: none; white-space: nowrap;
+}
+thead th:hover { color: var(--ink); }
+thead th.sorted { color: var(--accent-ink); }
+thead th.num, tbody td.num { text-align: right; }
+tbody td {
+  padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle;
+}
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr.clickable { cursor: pointer; }
+tbody tr:hover { background: var(--hover); }
+
+.t-crit { color: var(--crit); font-weight: 700; }
+.t-warn { color: var(--warn); font-weight: 600; }
+.t-ok { color: var(--ok); font-weight: 600; }
+.t-dim { color: var(--ink-3); }
+
+/* Minimal categorical tag — used strictly for categorical state, never numbers */
+.tag {
+  display: inline-block; padding: 1px 6px; border-radius: 4px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em;
+}
+.tag-crit { background: var(--crit-soft); color: var(--crit); }
+.tag-warn { background: var(--warn-soft); color: var(--warn); }
+.tag-info { background: var(--info-soft); color: var(--info); }
+.tag-muted { background: var(--hover); color: var(--ink-2); }
+
+.bar-cell { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.bar-track { width: 52px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.bar-fill { height: 100%; background: var(--ink-2); border-radius: 2px; }
+
+/* ==========================================================================
+   Visualizations — Direct on surface, crisp single hairline frame
+   ========================================================================== */
+.viz-frame {
+  width: 100%; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden;
+}
+.viz-frame svg { display: block; width: 100%; height: auto; }
+
+.two-col { display: grid; grid-template-columns: 1.15fr 1fr; gap: 24px; align-items: start; }
+.two-col-eq { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+
+.legend-row {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--ink-2); margin-top: 8px;
+}
+.swatch {
+  display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+  margin-right: 5px; vertical-align: middle;
+}
+.breadcrumb {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--ink-2); margin-bottom: 8px;
+}
+.crumb-link { color: var(--accent-ink); cursor: pointer; font-weight: 600; }
+.crumb-link:hover { text-decoration: underline; }
+
+/* Sub-navigation underline tabs */
+.subtabs {
+  display: flex; gap: 4px; border-bottom: 1px solid var(--border);
+  margin-bottom: 20px;
+}
+.subtabs button {
+  border: 0; background: transparent; color: var(--ink-2);
+  padding: 8px 14px; font-size: 12.5px; font-weight: 500;
+  cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.subtabs button:hover { color: var(--ink); }
+.subtabs button.active { color: var(--accent-ink); border-bottom-color: var(--accent); font-weight: 600; }
+.subpanel { display: none; }
+.subpanel.active { display: block; }
+
+/* Clones — clean stacked hairline blocks */
+.clone-item {
+  padding: 16px 0; border-bottom: 1px solid var(--border);
+}
+.clone-item:first-child { padding-top: 0; }
+.clone-meta {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 8px;
+}
+.clone-locs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.clone-loc {
+  background: var(--surface-subtle); border: 1px solid var(--border);
+  border-radius: 4px; padding: 2px 7px; font-size: 11px; color: var(--ink);
+  cursor: pointer;
+}
+.clone-loc:hover { border-color: var(--accent); color: var(--accent-ink); }
+pre.snippet {
+  margin: 0; padding: 12px 14px; background: var(--code-bg);
+  border: 1px solid var(--border); border-radius: 6px;
+  overflow-x: auto; font-size: 11.5px; line-height: 1.5; color: var(--ink);
+}
+
+/* Symbol Heatmap */
+.hm-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.hm-table th, .hm-table td { padding: 5px 6px; text-align: center; font-size: 11px; border: 1px solid var(--border); }
+.hm-table th.row-hdr { text-align: right; white-space: nowrap; position: sticky; left: 0; background: var(--surface); z-index: 1; font-weight: 600; }
+.hm-table th.col-hdr { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; height: 120px; vertical-align: bottom; font-weight: 600; }
+
+/* Tooltip */
+#tooltip {
+  position: fixed; pointer-events: none; z-index: 90;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border-strong); border-radius: 7px;
+  padding: 10px 12px; max-width: 350px; box-shadow: var(--shadow-tip);
+  font-size: 12px; display: none;
+}
+#tooltip .tt-title { font-weight: 700; margin-bottom: 6px; word-break: break-all; font-size: 11.5px; }
+#tooltip .tt-row { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); margin-bottom: 2px; }
+#tooltip .tt-row b { color: var(--ink); }
+#tooltip .tt-sec { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border); font-size: 11px; color: var(--ink-2); }
+
+/* Slide-over File Inspector */
+#drawer-backdrop {
+  position: fixed; inset: 0; background: oklch(15% 0.01 255 / 0.35);
+  z-index: 70; display: none;
+}
+#drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(540px, 94vw);
+  background: var(--surface); border-left: 1px solid var(--border);
+  z-index: 80; transform: translateX(100%);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  display: flex; flex-direction: column; box-shadow: var(--shadow-drawer);
+}
+#drawer.open { transform: translateX(0); }
+.drawer-head {
+  padding: 18px 20px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+}
+.drawer-body { padding: 18px 20px 32px 20px; overflow-y: auto; flex: 1; }
+.drawer-metrics {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 14px 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+  margin-bottom: 18px;
+}
+.dm-l { font-size: 11px; color: var(--ink-2); }
+.dm-v { font-size: 17px; font-weight: 700; margin-top: 2px; }
+
+@media (max-width: 1024px) {
+  .shell { grid-template-columns: 1fr; }
+  .rail { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  main { padding: 20px 18px 56px 18px; }
+  .summary-strip { grid-template-columns: repeat(2, 1fr); }
+  .two-col, .two-col-eq { grid-template-columns: 1fr; }
+  .ledger-row { grid-template-columns: 14px minmax(0, 1fr); }
+  .ledger-cat, .ledger-action { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- LEFT NAVIGATION RAIL -->
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-title"><span class="brand-mark"></span><span id="brand-name">Workspace</span></div>
+      <div class="brand-meta" id="rail-meta"></div>
+    </div>
+
+    <nav class="nav-group" id="main-nav" aria-label="Analysis views">
+      <div class="nav-label">Views</div>
+      <button class="nav-btn active" data-tab="overview">
+        <span>Overview</span><span class="nav-count" id="nc-overview"></span>
+      </button>
+      <button class="nav-btn" data-tab="hotspots">
+        <span>Hotspots</span><span class="nav-count" id="nc-hotspots"></span>
+      </button>
+      <button class="nav-btn" data-tab="arch">
+        <span>Architecture</span><span class="nav-count" id="nc-arch"></span>
+      </button>
+      <button class="nav-btn" data-tab="cochange">
+        <span>Co-Change</span><span class="nav-count" id="nc-cochange"></span>
+      </button>
+      <button class="nav-btn" data-tab="smells">
+        <span>Offenders &amp; Clones</span><span class="nav-count" id="nc-smells"></span>
+      </button>
+    </nav>
+
+    <div class="rail-controls">
+      <div class="field">
+        <label>Code Scope</label>
+        <div class="seg" id="scope-toggle">
+          <button data-scope="prod" class="active">Production</button>
+          <button data-scope="all">Include Tests</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="global-crate-filter">Crate Filter</label>
+        <select id="global-crate-filter">
+          <option value="ALL">All Workspace Crates</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="rail-footer">
+      <span class="mono" id="rail-commits"></span>
+      <button class="btn" id="theme-btn" style="padding:4px 8px;font-size:11.5px;">Dark</button>
+    </div>
+  </aside>
+
+  <!-- MAIN CONTENT CANVAS -->
+  <main>
+    <!-- OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="page-head">
+        <div>
+          <h1>Codebase Health &amp; Pressure Points</h1>
+          <p class="lead">Static AST complexity, crate &amp; module coupling, and git evolutionary hotspots across the Rust workspace.</p>
+        </div>
+      </div>
+
+      <div class="summary-strip" id="summary-strip"></div>
+
+      <div class="section">
+        <div class="sec-head">
+          <h2>Detected Design Pressure Points</h2>
+          <span class="sub">Ranked structural and complexity risks — select a row to inspect</span>
+        </div>
+        <div class="ledger" id="pp-ledger"></div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head">
+          <h2>Crate Scorecard</h2>
+          <div class="inline-controls">
+            <input type="text" id="crate-search" placeholder="Filter crates..." />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="crate-table">
+            <thead>
+              <tr>
+                <th data-sort="name">Crate</th>
+                <th data-sort="layer" class="num">Layer</th>
+                <th data-sort="sloc" class="num">SLOC</th>
+                <th data-sort="fns" class="num">Fns</th>
+                <th data-sort="prod_cognitive_max" class="num">Max Cog</th>
+                <th data-sort="avg_mi" class="num">Avg MI</th>
+                <th data-sort="fan_in" class="num">Fan-In</th>
+                <th data-sort="fan_out" class="num">Fan-Out</th>
+                <th data-sort="instability" class="num">Instab</th>
+                <th data-sort="abstractness" class="num">Abstr</th>
+                <th data-sort="distance_main_seq" class="num">Dist</th>
+                <th data-sort="max_file_hotspot" class="num">Hotspot</th>
+                <th data-sort="panic_density" class="num">Panic/k</th>
+                <th data-sort="module_cycles" class="num">Cycles</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- HOTSPOTS -->
+    <section id="tab-hotspots" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1>Evolutionary Hotspots</h1>
+          <p class="lead">Where high code complexity meets frequent git churn (Tornhill model). Click any file to inspect its functions and co-change partners.</p>
+        </div>
+        <div class="inline-controls">
+          <label class="check-lbl">Area
+            <select id="tm-area">
+              <option value="sloc">SLOC</option>
+              <option value="fns">Functions</option>
+              <option value="commits">Commits</option>
+              <option value="churn">Line Churn</option>
+            </select>
+          </label>
+          <label class="check-lbl">Color
+            <select id="tm-color">
+              <option value="hotspot_score">Hotspot Score</option>
+              <option value="prod_cognitive_max">Max Cognitive</option>
+              <option value="prod_cognitive_sum">Total Cognitive</option>
+              <option value="maintainability_index">Maintainability (low=hot)</option>
+              <option value="commits">Commits</option>
+              <option value="panic_density">Panic Density</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="breadcrumb" id="tm-breadcrumb"></div>
+        <div class="viz-frame" id="treemap-box" style="height:460px;"></div>
+        <div class="legend-row" id="tm-legend"></div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head">
+          <h2>Complexity &times; Change Frequency</h2>
+          <div class="inline-controls">
+            <select id="scatter-y">
+              <option value="prod_cognitive_sum">Y: Total Cognitive</option>
+              <option value="prod_cognitive_max">Y: Max Fn Cognitive</option>
+              <option value="prod_cyclomatic_max">Y: Max Cyclomatic</option>
+              <option value="sloc">Y: File SLOC</option>
+            </select>
+            <label class="check-lbl"><input type="checkbox" id="scatter-log" /> Log scales</label>
+          </div>
+        </div>
+        <div class="viz-frame" id="scatter-box"></div>
+      </div>
+    </section>
+
+    <!-- ARCHITECTURE -->
+    <section id="tab-arch" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1>Architecture &amp; Coupling</h1>
+          <p class="lead">Workspace crate hierarchy, dev-dependency cycles, intra-crate module tangles, Robert Martin main sequence, and symbol import width.</p>
+        </div>
+        <div class="inline-controls">
+          <label class="check-lbl"><input type="checkbox" id="dag-show-dev" checked /> Dev-dep cycles</label>
+          <label class="check-lbl"><input type="checkbox" id="dag-show-all-dev" /> All dev-deps</label>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head">
+          <h2>Workspace Crate Dependency Graph</h2>
+          <span class="sub">Hover a crate to trace blast radius &middot; click a crate to inspect its internal modules below</span>
+        </div>
+        <div class="viz-frame" id="crate-dag-box"></div>
+        <div class="legend-row">
+          <span><i class="swatch" style="background:var(--info)"></i>Upstream dependent</span>
+          <span><i class="swatch" style="background:var(--warn)"></i>Downstream dependency</span>
+          <span><i class="swatch" style="background:var(--crit)"></i>Dev-dependency cycle</span>
+          <span>Node radius &prop; SLOC &middot; dependencies flow top to bottom</span>
+        </div>
+      </div>
+
+      <div class="section two-col-eq">
+        <div>
+          <div class="sec-head">
+            <h2>Intra-Crate Module Graph</h2>
+            <select id="mod-crate-select" style="width:auto;"></select>
+          </div>
+          <div id="mod-cycle-banner" style="margin-bottom:10px;font-size:12px;"></div>
+          <div class="viz-frame" id="mod-graph-box"></div>
+        </div>
+
+        <div>
+          <div class="sec-head">
+            <h2>Instability &times; Abstractness</h2>
+            <span class="sub">Distance from Main Sequence (A + I = 1)</span>
+          </div>
+          <div class="viz-frame" id="mainseq-box"></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head">
+          <h2>Cross-Crate Symbol Import Matrix</h2>
+          <span class="sub">Distinct production symbol paths imported from target crate (rows import columns)</span>
+        </div>
+        <div class="hm-wrap" id="symbol-matrix-box"></div>
+      </div>
+    </section>
+
+    <!-- CO-CHANGE -->
+    <section id="tab-cochange" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1>Temporal Co-Change &amp; Hidden Coupling</h1>
+          <p class="lead">Modules and crates that repeatedly change in the same commits (excluding bulk commits &gt;25 files). Red chords indicate coupling without a direct Cargo dependency.</p>
+        </div>
+        <div class="inline-controls">
+          <label class="check-lbl"><input type="checkbox" id="chord-hidden-only" /> Hidden coupling only</label>
+          <label class="check-lbl">Min shared
+            <select id="chord-min-shared" style="width:auto;min-width:72px;">
+              <option value="5">5+</option>
+              <option value="10" selected>10+</option>
+              <option value="15">15+</option>
+              <option value="20">20+</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="section two-col">
+        <div>
+          <div class="sec-head"><h2>Crate Co-Change Chord</h2></div>
+          <div class="viz-frame" id="chord-box"></div>
+          <div class="legend-row">
+            <span><i class="swatch" style="background:var(--crit)"></i>Hidden coupling (no direct dep)</span>
+            <span><i class="swatch" style="background:var(--info)"></i>Expected coupling (direct dep exists)</span>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-head">
+            <h2>Shotgun Surgery: Commit Crate Spread</h2>
+            <span class="sub">Crates modified per commit</span>
+          </div>
+          <div class="viz-frame" id="spread-box" style="margin-bottom:18px;"></div>
+          <div class="sec-head"><h2>Widest Non-Bulk Commits</h2></div>
+          <div class="table-wrap" style="max-height:240px;">
+            <table id="spread-commits-table">
+              <thead><tr><th>Commit</th><th class="num">Crates</th><th class="num">Files</th><th>Subject</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head">
+          <h2>Temporally Co-Changing File Pairs</h2>
+          <div class="inline-controls">
+            <label class="check-lbl"><input type="checkbox" id="fc-hidden-only" /> Hidden only</label>
+            <label class="check-lbl"><input type="checkbox" id="fc-cross-only" checked /> Cross-crate only</label>
+            <input type="text" id="fc-search" placeholder="Filter file path..." />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="file-cochange-table">
+            <thead>
+              <tr><th>Relation</th><th>File A</th><th>File B</th><th class="num">Shared</th><th class="num">Coupling</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SMELLS, CLONES & OFFENDERS -->
+    <section id="tab-smells" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1>Offenders, Clones &amp; Rust Hygiene</h1>
+          <p class="lead">Function-level cognitive complexity outliers, oversized files, normalized token clones, and production panic or lint-suppression density.</p>
+        </div>
+      </div>
+
+      <div class="subtabs" id="smell-subtabs">
+        <button data-sub="funcs" class="active">Complex Functions</button>
+        <button data-sub="godfiles">God Files &amp; Maintainability</button>
+        <button data-sub="clones">Code Clones</button>
+        <button data-sub="panics">Panic / Unwrap &amp; #[allow]</button>
+      </div>
+
+      <div id="sub-funcs" class="subpanel active">
+        <div class="sec-head">
+          <h2>Top Complex Functions</h2>
+          <input type="text" id="fn-search" placeholder="Search function or path..." style="width:240px;" />
+        </div>
+        <div class="table-wrap">
+          <table id="fn-table">
+            <thead>
+              <tr>
+                <th data-sort="qualified_name">Function</th>
+                <th data-sort="crate_name">Crate</th>
+                <th data-sort="file">Location</th>
+                <th data-sort="cognitive" class="num">Cognitive</th>
+                <th data-sort="cyclomatic" class="num">Cyclomatic</th>
+                <th data-sort="max_nesting" class="num">Nesting</th>
+                <th data-sort="sloc" class="num">SLOC</th>
+                <th data-sort="params" class="num">Params</th>
+                <th data-sort="try_ops" class="num">? Ops</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="sub-godfiles" class="subpanel">
+        <div class="sec-head">
+          <h2>God Files &amp; Low Maintainability</h2>
+          <input type="text" id="gf-search" placeholder="Filter file path..." style="width:240px;" />
+        </div>
+        <div class="table-wrap">
+          <table id="gf-table">
+            <thead>
+              <tr>
+                <th data-sort="path">File</th>
+                <th data-sort="crate_name">Crate</th>
+                <th data-sort="sloc" class="num">SLOC</th>
+                <th data-sort="fns" class="num">Fns</th>
+                <th data-sort="prod_cognitive_sum" class="num">Cog Sum</th>
+                <th data-sort="prod_cognitive_max" class="num">Cog Max</th>
+                <th data-sort="maintainability_index" class="num">MI</th>
+                <th data-sort="commits" class="num">Commits</th>
+                <th data-sort="hotspot_score" class="num">Hotspot</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="sub-clones" class="subpanel">
+        <div class="sec-head">
+          <h2>Normalized Token Clones (&ge;65 tokens)</h2>
+          <label class="check-lbl"><input type="checkbox" id="clone-cross-only" /> Cross-crate only</label>
+        </div>
+        <div id="clones-list"></div>
+      </div>
+
+      <div id="sub-panics" class="subpanel">
+        <div class="two-col-eq">
+          <div>
+            <div class="sec-head">
+              <h2>Production Panic / Unwrap / Expect</h2>
+              <span class="sub">Non-test code only</span>
+            </div>
+            <div class="table-wrap" style="max-height:460px;">
+              <table id="panic-table">
+                <thead>
+                  <tr><th>File</th><th class="num">unwrap</th><th class="num">expect</th><th class="num">panic!</th><th class="num">/ kSLOC</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <div class="sec-head">
+              <h2>Production #[allow] / #[expect] Lints</h2>
+              <span class="sub">0 unsafe blocks &middot; 0 missing reasons</span>
+            </div>
+            <div class="viz-frame" id="allows-chart-box" style="margin-bottom:18px;"></div>
+            <div class="sec-head"><h2>Top Files by Suppression Count</h2></div>
+            <div class="table-wrap" style="max-height:220px;">
+              <table id="allows-files-table">
+                <thead><tr><th>File</th><th class="num">Allows</th><th>Lints</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="tooltip"></div>
+<div id="drawer-backdrop"></div>
+<aside id="drawer" aria-label="File Inspector">
+  <div class="drawer-head">
+    <div>
+      <div class="mono" id="drawer-path" style="font-weight:700;font-size:13px;word-break:break-all;"></div>
+      <div id="drawer-sub" style="font-size:12px;color:var(--ink-2);margin-top:3px;"></div>
+    </div>
+    <button class="btn" id="drawer-close" aria-label="Close inspector" style="padding:4px 9px;">Esc</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<script id="dataset-json" type="application/json">__DATASET_JSON__</script>
+<script>
+const DATA = JSON.parse(document.getElementById('dataset-json').textContent);
+
+const STATE = {
+  scope: 'prod',
+  crateFilter: 'ALL',
+  activeTab: 'overview',
+  tmZoomCrate: null,
+  crateSort: { col: 'sloc', dir: -1 },
+  fnSort: { col: 'cognitive', dir: -1 },
+  gfSort: { col: 'sloc', dir: -1 },
+  selectedModCrate: null,
+};
+
+// Restrained, perceptually balanced categorical palette for crates
+const PALETTE = [
+  '#2563eb','#0d9488','#d97706','#7c3aed','#db2777','#059669',
+  '#4f46e5','#c2410c','#0284c7','#65a30d','#9333ea','#b45309',
+  '#0891b2','#e11d48','#475569','#16a34a','#6366f1','#ca8a04','#64748b'
+];
+const CRATE_COLORS = {};
+const COMMON_PREFIX = (() => {
+  const names = DATA.crates.map(c => c.name);
+  if (names.length < 3) return '';
+  const firstDash = names.map(n => n.includes('-') ? n.split('-')[0] + '-' : '');
+  const counts = {};
+  firstDash.forEach(p => { if (p) counts[p] = (counts[p] || 0) + 1; });
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  return (top && top[1] >= Math.ceil(names.length * 0.45)) ? top[0] : '';
+})();
+function shortCrate(name) {
+  return COMMON_PREFIX && name.startsWith(COMMON_PREFIX) ? name.slice(COMMON_PREFIX.length) : name;
+}
+DATA.crates.forEach((c, i) => { CRATE_COLORS[c.name] = PALETTE[i % PALETTE.length]; });
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+const fmt = (n) => Number(n || 0).toLocaleString();
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
+
+function fileSloc(f) { return STATE.scope === 'prod' ? f.prod_sloc : f.sloc; }
+function fileFns(f) { return STATE.scope === 'prod' ? f.prod_fn_count : f.fn_count; }
+function crateSloc(c) { return STATE.scope === 'prod' ? c.prod_sloc : c.total_sloc; }
+function crateFns(c) { return STATE.scope === 'prod' ? c.prod_fns : (c.prod_fns + c.test_fns); }
+
+function visibleCrates() {
+  return DATA.crates.filter(c => {
+    if (STATE.scope === 'prod' && c.is_test_crate) return false;
+    if (STATE.crateFilter !== 'ALL' && c.name !== STATE.crateFilter) return false;
+    return true;
+  });
+}
+
+function visibleFiles() {
+  return DATA.files.filter(f => {
+    if (STATE.scope === 'prod' && (f.is_test_file || f.prod_sloc === 0)) return false;
+    if (STATE.crateFilter !== 'ALL' && f.crate_name !== STATE.crateFilter) return false;
+    return true;
+  });
+}
+
+// Calm sequential heat ramp: cool stone -> warm sand -> amber -> burnt rust -> crimson
+function heatColor(t) {
+  const x = Math.max(0, Math.min(1, t));
+  const dark = isDark();
+  const stops = dark ? [
+    [42, 50, 61],
+    [68, 86, 98],
+    [180, 130, 52],
+    [214, 98, 52],
+    [215, 62, 62],
+  ] : [
+    [232, 237, 242],
+    [194, 214, 224],
+    [242, 198, 118],
+    [232, 131, 82],
+    [208, 66, 66],
+  ];
+  const scaled = x * (stops.length - 1);
+  const idx = Math.min(stops.length - 2, Math.floor(scaled));
+  const f = scaled - idx;
+  const a = stops[idx], b = stops[idx + 1];
+  return `rgb(${Math.round(a[0]+(b[0]-a[0])*f)},${Math.round(a[1]+(b[1]-a[1])*f)},${Math.round(a[2]+(b[2]-a[2])*f)})`;
+}
+
+function tileTextColor(t) {
+  if (isDark()) return '#f1f5f9';
+  return t > 0.72 ? '#ffffff' : '#1e293b';
+}
+
+// Tooltip
+const tooltipEl = $('#tooltip');
+function showTip(evt, html) {
+  tooltipEl.innerHTML = html;
+  tooltipEl.style.display = 'block';
+  moveTip(evt);
+}
+function moveTip(evt) {
+  const pad = 14;
+  const w = tooltipEl.offsetWidth || 260;
+  const h = tooltipEl.offsetHeight || 120;
+  let x = evt.clientX + pad;
+  let y = evt.clientY + pad;
+  if (x + w > window.innerWidth - 10) x = evt.clientX - w - pad;
+  if (y + h > window.innerHeight - 10) y = evt.clientY - h - pad;
+  tooltipEl.style.left = Math.max(8, x) + 'px';
+  tooltipEl.style.top = Math.max(8, y) + 'px';
+}
+function hideTip() { tooltipEl.style.display = 'none'; }
+
+// File Inspector Drawer
+const fileMap = new Map(DATA.files.map(f => [f.path, f]));
+function openFileDrawer(path) {
+  const f = fileMap.get(path);
+  if (!f) return;
+  $('#drawer-path').textContent = f.path;
+  $('#drawer-sub').textContent = `${f.crate_name}  ·  module ${f.module_path}  ·  ${f.is_test_file ? 'Test' : 'Production'}`;
+
+  let html = `<div class="drawer-metrics">
+    <div><div class="dm-l">Prod / Total SLOC</div><div class="dm-v">${fmt(f.prod_sloc)} <span class="t-dim" style="font-size:12px">/ ${fmt(f.sloc)}</span></div></div>
+    <div><div class="dm-l">Hotspot Score</div><div class="dm-v ${f.hotspot_score>=70?'t-crit':f.hotspot_score>=45?'t-warn':''}">${f.hotspot_score}</div></div>
+    <div><div class="dm-l">Maintainability</div><div class="dm-v ${f.maintainability_index<45?'t-crit':f.maintainability_index<58?'t-warn':'t-ok'}">${f.maintainability_index}</div></div>
+    <div><div class="dm-l">Commits / Churn</div><div class="dm-v">${f.commits} <span class="t-dim" style="font-size:12px">(${fmt(f.churn)} ln)</span></div></div>
+    <div><div class="dm-l">Cognitive (Sum / Max)</div><div class="dm-v">${f.prod_cognitive_sum} <span class="t-dim" style="font-size:12px">/ ${f.prod_cognitive_max}</span></div></div>
+    <div><div class="dm-l">Prod Panic Calls</div><div class="dm-v">${f.prod_unwraps}u · ${f.prod_expects}e · ${f.prod_panics}p</div></div>
+  </div>`;
+
+  html += `<div class="sec-head" style="margin-bottom:8px;"><h2>Top Production Functions</h2></div>`;
+  if (f.top_functions && f.top_functions.length) {
+    html += `<div class="table-wrap" style="max-height:240px;margin-bottom:20px;"><table>
+      <thead><tr><th>Function</th><th class="num">Line</th><th class="num">Cog</th><th class="num">Cyc</th><th class="num">Nest</th><th class="num">SLOC</th></tr></thead><tbody>`;
+    f.top_functions.forEach(fn => {
+      const cls = fn.cognitive >= 40 ? 't-crit' : fn.cognitive >= 25 ? 't-warn' : '';
+      html += `<tr>
+        <td class="mono">${esc(fn.name)}</td>
+        <td class="num mono t-dim">${fn.line}</td>
+        <td class="num ${cls}">${fn.cognitive}</td>
+        <td class="num">${fn.cyclomatic}</td>
+        <td class="num">${fn.nesting}</td>
+        <td class="num">${fn.sloc}</td>
+      </tr>`;
+    });
+    html += `</tbody></table></div>`;
+  } else {
+    html += `<p style="color:var(--ink-2);font-size:12px;margin:0 0 18px 0;">No production functions parsed in this file.</p>`;
+  }
+
+  html += `<div class="sec-head" style="margin-bottom:8px;"><h2>Temporal Co-Change Partners</h2></div>`;
+  if (f.cochange_partners && f.cochange_partners.length) {
+    html += `<div class="table-wrap" style="max-height:200px;margin-bottom:20px;"><table>
+      <thead><tr><th>Partner File</th><th class="num">Shared</th><th class="num">Coupling</th><th>Dep</th></tr></thead><tbody>`;
+    f.cochange_partners.forEach(p => {
+      html += `<tr class="clickable" onclick="openFileDrawer('${esc(p.file)}')">
+        <td class="mono" style="font-size:11px;">${esc(p.file)}</td>
+        <td class="num">${p.shared}</td>
+        <td class="num">${Math.round(p.strength * 100)}%</td>
+        <td>${p.hidden ? '<span class="tag tag-crit">Hidden</span>' : '<span class="tag tag-muted">Direct</span>'}</td>
+      </tr>`;
+    });
+    html += `</tbody></table></div>`;
+  } else {
+    html += `<p style="color:var(--ink-2);font-size:12px;margin:0 0 18px 0;">No strong co-change partners (&ge;4 shared commits, &ge;20% coupling).</p>`;
+  }
+
+  if (f.external_crates && f.external_crates.length) {
+    html += `<div class="sec-head" style="margin-bottom:8px;"><h2>External Crates Imported (${f.external_crates.length})</h2></div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;">${f.external_crates.map(e => `<span class="tag tag-muted mono">${esc(e)}</span>`).join('')}</div>`;
+  }
+
+  $('#drawer-body').innerHTML = html;
+  $('#drawer-backdrop').style.display = 'block';
+  $('#drawer').classList.add('open');
+}
+function closeDrawer() {
+  $('#drawer-backdrop').style.display = 'none';
+  $('#drawer').classList.remove('open');
+}
+$('#drawer-close').onclick = closeDrawer;
+$('#drawer-backdrop').onclick = closeDrawer;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+
+// =========================================================================
+// Shell Initialization
+// =========================================================================
+function initShell() {
+  const m = DATA.meta;
+  document.title = `${m.repo_name} — Code Quality & Architecture`;
+  $('#brand-name').textContent = m.repo_name;
+  const datePart = m.total_commits > 0 && m.oldest_ts > 0
+    ? ` · ${new Date(m.oldest_ts * 1000).toISOString().slice(0, 10)} → ${new Date(m.head_ts * 1000).toISOString().slice(0, 10)}`
+    : ' · static only';
+  $('#rail-meta').textContent = `${m.total_files} Rust files · ${fmt(m.prod_sloc)} prod SLOC${datePart}`;
+  $('#rail-commits').textContent = m.total_commits > 0 ? `${fmt(m.total_commits)} commits` : 'no git';
+
+  const modKeys = Object.keys(DATA.module_graphs);
+  if (modKeys.length) {
+    const sorted = modKeys.slice().sort((a, b) => {
+      const ca = DATA.module_graphs[a].cycles.length;
+      const cb = DATA.module_graphs[b].cycles.length;
+      if (cb !== ca) return cb - ca;
+      const sa = (DATA.crates.find(c => c.name === a)?.prod_sloc) || 0;
+      const sb = (DATA.crates.find(c => c.name === b)?.prod_sloc) || 0;
+      return sb - sa;
+    });
+    STATE.selectedModCrate = sorted[0];
+  }
+
+  $('#nc-overview').textContent = DATA.pressure_points.length;
+  $('#nc-hotspots').textContent = m.prod_files;
+  $('#nc-arch').textContent = DATA.crates.length;
+  $('#nc-cochange').textContent = DATA.cochange.crate_pairs.filter(p => p.is_hidden).length + ' hid';
+  $('#nc-smells').textContent = DATA.clones.length + ' cln';
+
+  const sel = $('#global-crate-filter');
+  DATA.crates.forEach(c => {
+    const opt = document.createElement('option');
+    opt.value = c.name;
+    opt.textContent = `${c.name}${c.is_test_crate ? ' (test)' : ''}`;
+    sel.appendChild(opt);
+  });
+  sel.onchange = () => {
+    STATE.crateFilter = sel.value;
+    STATE.tmZoomCrate = sel.value === 'ALL' ? null : sel.value;
+    renderAll();
+  };
+
+  $$('#scope-toggle button').forEach(btn => {
+    btn.onclick = () => {
+      $$('#scope-toggle button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      STATE.scope = btn.dataset.scope;
+      renderAll();
+    };
+  });
+
+  $('#theme-btn').onclick = () => {
+    const next = isDark() ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    $('#theme-btn').textContent = next === 'dark' ? 'Light' : 'Dark';
+    renderAll();
+  };
+
+  $$('#main-nav .nav-btn').forEach(btn => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+  });
+
+  $$('#smell-subtabs button').forEach(btn => {
+    btn.onclick = () => {
+      $$('#smell-subtabs button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      $$('.subpanel').forEach(p => p.classList.remove('active'));
+      $(`#sub-${btn.dataset.sub}`).classList.add('active');
+    };
+  });
+
+  const mSel = $('#mod-crate-select');
+  Object.keys(DATA.module_graphs).sort().forEach(cn => {
+    const cyc = DATA.module_graphs[cn].cycles.length;
+    const opt = document.createElement('option');
+    opt.value = cn;
+    opt.textContent = cyc ? `${cn} (${cyc} cycle${cyc>1?'s':''})` : cn;
+    mSel.appendChild(opt);
+  });
+  mSel.value = STATE.selectedModCrate;
+  mSel.onchange = () => {
+    STATE.selectedModCrate = mSel.value;
+    renderModuleGraph();
+  };
+}
+
+function switchTab(tab) {
+  STATE.activeTab = tab;
+  $$('#main-nav .nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tab}`));
+  renderActiveTab();
+}
+
+// =========================================================================
+// VIEW 1: OVERVIEW
+// =========================================================================
+function renderOverview() {
+  const crates = visibleCrates();
+  const files = visibleFiles();
+  const totalSloc = files.reduce((s, f) => s + fileSloc(f), 0);
+  const totalFns = files.reduce((s, f) => s + fileFns(f), 0);
+  const highCogFns = DATA.top_prod_functions.filter(fn =>
+    fn.cognitive >= 25 && (STATE.crateFilter === 'ALL' || fn.crate_name === STATE.crateFilter)
+  ).length;
+  const maxCog = files.reduce((m, f) => Math.max(m, f.prod_cognitive_max), 0);
+  const weightedMI = totalSloc > 0
+    ? (files.reduce((s, f) => s + f.maintainability_index * fileSloc(f), 0) / totalSloc).toFixed(1)
+    : '—';
+  const prodPanics = files.reduce((s, f) => s + f.prod_panic_total, 0);
+  const prodSloc = files.reduce((s, f) => s + f.prod_sloc, 0);
+  const panicPerK = prodSloc > 0 ? (prodPanics / (prodSloc / 1000)).toFixed(1) : '0.0';
+  const modCycles = crates.reduce((s, c) => s + c.module_cycles, 0);
+
+  $('#summary-strip').innerHTML = `
+    <div class="stat-col">
+      <div class="stat-label">${STATE.scope === 'prod' ? 'Production SLOC' : 'Workspace SLOC'}</div>
+      <div class="stat-val">${fmt(totalSloc)}</div>
+      <div class="stat-sub">${files.length} files · ${crates.length} crates</div>
+    </div>
+    <div class="stat-col">
+      <div class="stat-label">Functions &ge; 25 Cognitive</div>
+      <div class="stat-val ${highCogFns >= 20 ? 'crit' : highCogFns > 0 ? 'warn' : ''}">${highCogFns}</div>
+      <div class="stat-sub">of ${fmt(totalFns)} fns · max ${maxCog}</div>
+    </div>
+    <div class="stat-col">
+      <div class="stat-label">Weighted Maintainability</div>
+      <div class="stat-val">${weightedMI}<span class="t-dim" style="font-size:14px;font-weight:500"> / 100</span></div>
+      <div class="stat-sub">Halstead + McCabe + SLOC</div>
+    </div>
+    <div class="stat-col">
+      <div class="stat-label">Dependency Cycles</div>
+      <div class="stat-val ${modCycles > 0 ? 'warn' : ''}">${DATA.crate_graph.dev_cycle_edges.length} <span class="t-dim" style="font-size:13px;font-weight:500">dev</span> · ${modCycles} <span class="t-dim" style="font-size:13px;font-weight:500">mod</span></div>
+      <div class="stat-sub">0 normal crate cycles</div>
+    </div>
+    <div class="stat-col">
+      <div class="stat-label">Prod Panic Density</div>
+      <div class="stat-val">${panicPerK}<span class="t-dim" style="font-size:13px;font-weight:500"> / kSLOC</span></div>
+      <div class="stat-sub">${fmt(prodPanics)} calls · 0 unsafe</div>
+    </div>
+  `;
+
+  $('#pp-ledger').innerHTML = DATA.pressure_points.map(pp => `
+    <div class="ledger-row" onclick="jumpToPressure('${pp.target_tab}', '${esc(pp.target_crate || '')}')">
+      <span class="sev-dot ${pp.severity}" title="${pp.severity} severity"></span>
+      <span class="ledger-cat">${esc(pp.category)}</span>
+      <div>
+        <div class="ledger-title">${esc(pp.title)}</div>
+        <div class="ledger-detail">${esc(pp.detail)}</div>
+      </div>
+      <span class="ledger-action">Inspect &rarr;</span>
+    </div>
+  `).join('');
+
+  renderCrateTable();
+}
+
+function jumpToPressure(tab, crateName) {
+  if (tab === 'arch' && crateName && DATA.module_graphs[crateName]) {
+    STATE.selectedModCrate = crateName;
+    $('#mod-crate-select').value = crateName;
+  }
+  switchTab(tab);
+}
+
+function renderCrateTable() {
+  const q = ($('#crate-search').value || '').toLowerCase();
+  const crates = visibleCrates().filter(c => c.name.toLowerCase().includes(q));
+  const maxSloc = Math.max(...crates.map(crateSloc), 1);
+
+  const { col, dir } = STATE.crateSort;
+  crates.sort((a, b) => {
+    const va = col === 'sloc' ? crateSloc(a) : col === 'fns' ? crateFns(a) : a[col];
+    const vb = col === 'sloc' ? crateSloc(b) : col === 'fns' ? crateFns(b) : b[col];
+    if (typeof va === 'string') return va.localeCompare(vb) * dir;
+    return (va - vb) * dir;
+  });
+
+  $$('#crate-table thead th').forEach(th => th.classList.toggle('sorted', th.dataset.sort === col));
+
+  $('#crate-table tbody').innerHTML = crates.map(c => {
+    const sloc = crateSloc(c);
+    const pct = Math.round(sloc / maxSloc * 100);
+    const miCls = c.avg_mi < 45 ? 't-crit' : c.avg_mi < 58 ? 't-warn' : 't-ok';
+    const cogCls = c.prod_cognitive_max >= 50 ? 't-crit' : c.prod_cognitive_max >= 25 ? 't-warn' : '';
+    const distCls = c.distance_main_seq >= 0.7 ? 't-crit' : c.distance_main_seq >= 0.45 ? 't-warn' : '';
+    const hotCls = c.max_file_hotspot >= 70 ? 't-crit' : c.max_file_hotspot >= 45 ? 't-warn' : '';
+    return `<tr class="clickable" onclick="selectCrateFromTable('${esc(c.name)}')">
+      <td><span class="swatch" style="background:${CRATE_COLORS[c.name]}"></span><span class="mono" style="font-weight:600">${esc(c.name)}</span>${c.is_test_crate ? ' <span class="tag tag-muted">test</span>' : ''}</td>
+      <td class="num t-dim">${c.layer}</td>
+      <td class="num"><div class="bar-cell"><span>${fmt(sloc)}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div></div></td>
+      <td class="num">${fmt(crateFns(c))}</td>
+      <td class="num ${cogCls}">${c.prod_cognitive_max}</td>
+      <td class="num ${miCls}">${c.avg_mi}</td>
+      <td class="num">${c.fan_in}</td>
+      <td class="num">${c.fan_out} <span class="t-dim" style="font-size:10.5px">+${c.fan_out_external}</span></td>
+      <td class="num">${c.instability.toFixed(2)}</td>
+      <td class="num">${c.abstractness.toFixed(2)}</td>
+      <td class="num ${distCls}">${c.distance_main_seq.toFixed(2)}</td>
+      <td class="num ${hotCls}">${c.max_file_hotspot}</td>
+      <td class="num">${c.panic_density}</td>
+      <td class="num ${c.module_cycles > 0 ? 't-crit' : 't-dim'}">${c.module_cycles}</td>
+    </tr>`;
+  }).join('');
+}
+
+function selectCrateFromTable(name) {
+  STATE.crateFilter = STATE.crateFilter === name ? 'ALL' : name;
+  $('#global-crate-filter').value = STATE.crateFilter;
+  STATE.tmZoomCrate = STATE.crateFilter === 'ALL' ? null : STATE.crateFilter;
+  renderAll();
+}
+
+// =========================================================================
+// VIEW 2: HOTSPOTS (Squarified Treemap + Scatter)
+// =========================================================================
+function squarify(items, x, y, w, h) {
+  const total = items.reduce((s, d) => s + d.value, 0);
+  if (!items.length || total <= 0 || w <= 0 || h <= 0) return [];
+  const sorted = items.slice().sort((a, b) => b.value - a.value);
+  const scale = (w * h) / total;
+  const rects = [];
+
+  function layoutRow(row, rx, ry, rw, rh, horizontal) {
+    const rowSum = row.reduce((s, d) => s + d.value * scale, 0);
+    if (horizontal) {
+      const rowH = rowSum / rw;
+      let cx = rx;
+      for (const d of row) {
+        const dw = (d.value * scale) / rowH;
+        rects.push({ ...d, x: cx, y: ry, w: dw, h: rowH });
+        cx += dw;
+      }
+      return { x: rx, y: ry + rowH, w: rw, h: rh - rowH };
+    } else {
+      const rowW = rowSum / rh;
+      let cy = ry;
+      for (const d of row) {
+        const dh = (d.value * scale) / rowW;
+        rects.push({ ...d, x: rx, y: cy, w: rowW, h: dh });
+        cy += dh;
+      }
+      return { x: rx + rowW, y: ry, w: rw - rowW, h: rh };
+    }
+  }
+
+  function worst(row, side) {
+    if (!row.length || side <= 0) return Infinity;
+    const areas = row.map(d => d.value * scale);
+    const sum = areas.reduce((a, b) => a + b, 0);
+    const maxA = Math.max(...areas);
+    const minA = Math.min(...areas);
+    const s2 = sum * sum;
+    const w2 = side * side;
+    return Math.max((w2 * maxA) / s2, s2 / (w2 * minA));
+  }
+
+  let rx = x, ry = y, rw = w, rh = h;
+  let i = 0;
+  while (i < sorted.length) {
+    const horizontal = rw <= rh;
+    const side = horizontal ? rw : rh;
+    const row = [sorted[i]];
+    i++;
+    while (i < sorted.length) {
+      const cand = row.concat([sorted[i]]);
+      if (worst(cand, side) <= worst(row, side)) { row.push(sorted[i]); i++; }
+      else break;
+    }
+    const next = layoutRow(row, rx, ry, rw, rh, horizontal);
+    rx = next.x; ry = next.y; rw = next.w; rh = next.h;
+  }
+  return rects;
+}
+
+function getFileMetric(f, key) {
+  if (key === 'sloc') return fileSloc(f);
+  if (key === 'fns') return fileFns(f);
+  return f[key] || 0;
+}
+
+function renderTreemap() {
+  const box = $('#treemap-box');
+  const W = Math.max(box.clientWidth || 980, 560);
+  const H = 460;
+  const areaKey = $('#tm-area').value;
+  const colorKey = $('#tm-color').value;
+
+  const zoomCrate = STATE.tmZoomCrate || (STATE.crateFilter !== 'ALL' ? STATE.crateFilter : null);
+  const files = visibleFiles().filter(f => !zoomCrate || f.crate_name === zoomCrate);
+
+  $('#tm-breadcrumb').innerHTML = zoomCrate
+    ? `<span class="crumb-link" onclick="zoomTreemap(null)">Workspace</span> <span>/</span> <span class="mono" style="font-weight:700;color:var(--ink)">${esc(zoomCrate)}</span> <span>(${files.length} files — click any tile to inspect)</span>`
+    : `<span style="font-weight:600;color:var(--ink)">Workspace</span> <span>(${files.length} files — click a crate header to zoom, or click any file tile to inspect)</span>`;
+
+  const colorVals = files.map(f => getFileMetric(f, colorKey));
+  const maxC = Math.max(...colorVals, 1);
+  const minC = Math.min(...colorVals, 0);
+  function normColor(v) {
+    if (colorKey === 'maintainability_index') return 1 - Math.max(0, Math.min(1, (v - 25) / 55));
+    if (colorKey === 'hotspot_score') return v / 100;
+    return maxC > minC ? (v - minC) / (maxC - minC) : 0;
+  }
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+
+  if (!zoomCrate) {
+    const byCrate = new Map();
+    files.forEach(f => {
+      if (!byCrate.has(f.crate_name)) byCrate.set(f.crate_name, []);
+      byCrate.get(f.crate_name).push(f);
+    });
+    const crateItems = Array.from(byCrate.entries()).map(([name, flist]) => ({
+      name, files: flist,
+      value: Math.max(1, flist.reduce((s, f) => s + Math.max(1, getFileMetric(f, areaKey)), 0)),
+    }));
+    const crateRects = squarify(crateItems, 3, 3, W - 6, H - 6);
+
+    for (const cr of crateRects) {
+      const hdrH = cr.h > 36 ? 19 : 0;
+      svg += `<g>`;
+      svg += `<rect x="${cr.x+1}" y="${cr.y+1}" width="${Math.max(0,cr.w-2)}" height="${Math.max(0,cr.h-2)}" fill="none" stroke="var(--border-strong)" stroke-width="1" rx="2"/>`;
+      if (hdrH > 0 && cr.w > 48) {
+        svg += `<rect x="${cr.x+1}" y="${cr.y+1}" width="${Math.max(0,cr.w-2)}" height="${hdrH}" fill="var(--surface-subtle)" style="cursor:pointer" onclick="zoomTreemap('${esc(cr.name)}')"/>`;
+        const label = cr.name.length * 6.3 > cr.w - 10 ? cr.name.slice(0, Math.max(4, Math.floor((cr.w-16)/6.3))) + '…' : cr.name;
+        svg += `<text x="${cr.x+6}" y="${cr.y+13.5}" fill="var(--ink)" font-size="10.5" font-weight="600" style="cursor:pointer" onclick="zoomTreemap('${esc(cr.name)}')">${esc(label)}</text>`;
+      }
+      const fItems = cr.files.map(f => ({ f, value: Math.max(1, getFileMetric(f, areaKey)) }));
+      const fRects = squarify(fItems, cr.x + 2, cr.y + hdrH + 2, Math.max(0, cr.w - 4), Math.max(0, cr.h - hdrH - 4));
+      for (const fr of fRects) {
+        const t = normColor(getFileMetric(fr.f, colorKey));
+        const col = heatColor(t);
+        const fname = fr.f.path.split('/').pop();
+        svg += `<rect class="tm-tile" data-path="${esc(fr.f.path)}" x="${fr.x+0.5}" y="${fr.y+0.5}" width="${Math.max(0,fr.w-1)}" height="${Math.max(0,fr.h-1)}" fill="${col}" stroke="var(--surface)" stroke-width="0.9" rx="1" style="cursor:pointer"/>`;
+        if (fr.w > 54 && fr.h > 18) {
+          const short = fname.length * 6 > fr.w - 8 ? fname.slice(0, Math.floor((fr.w-14)/6)) + '…' : fname;
+          svg += `<text x="${fr.x+5}" y="${fr.y+13}" fill="${tileTextColor(t)}" font-size="10" font-weight="600" pointer-events="none">${esc(short)}</text>`;
+        }
+      }
+      svg += `</g>`;
+    }
+  } else {
+    const fItems = files.map(f => ({ f, value: Math.max(1, getFileMetric(f, areaKey)) }));
+    const fRects = squarify(fItems, 3, 3, W - 6, H - 6);
+    for (const fr of fRects) {
+      const t = normColor(getFileMetric(fr.f, colorKey));
+      const col = heatColor(t);
+      const shortPath = fr.f.path.replace(`crates/${zoomCrate}/src/`, '');
+      svg += `<rect class="tm-tile" data-path="${esc(fr.f.path)}" x="${fr.x+1}" y="${fr.y+1}" width="${Math.max(0,fr.w-2)}" height="${Math.max(0,fr.h-2)}" fill="${col}" stroke="var(--surface)" stroke-width="1.2" rx="2" style="cursor:pointer"/>`;
+      if (fr.w > 64 && fr.h > 22) {
+        const lbl = shortPath.length * 6.3 > fr.w - 10 ? shortPath.slice(0, Math.floor((fr.w-16)/6.3)) + '…' : shortPath;
+        svg += `<text x="${fr.x+6}" y="${fr.y+15}" fill="${tileTextColor(t)}" font-size="10.5" font-weight="600" pointer-events="none">${esc(lbl)}</text>`;
+        if (fr.h > 36) {
+          svg += `<text x="${fr.x+6}" y="${fr.y+29}" fill="${tileTextColor(t)}" font-size="9.5" opacity="0.82" pointer-events="none">${fmt(fileSloc(fr.f))} sloc · hot ${fr.f.hotspot_score}</text>`;
+        }
+      }
+    }
+  }
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  box.querySelectorAll('.tm-tile').forEach(el => {
+    const path = el.dataset.path;
+    const f = fileMap.get(path);
+    el.addEventListener('mouseenter', (e) => {
+      el.setAttribute('stroke', 'var(--ink)');
+      el.setAttribute('stroke-width', '1.6');
+      let partnersHtml = '';
+      if (f.cochange_partners && f.cochange_partners.length) {
+        partnersHtml = `<div class="tt-sec"><b>Top Co-Change Partners</b><br/>` +
+          f.cochange_partners.slice(0, 3).map(p =>
+            `<span class="swatch" style="background:${p.hidden ? 'var(--crit)' : 'var(--info)'}"></span>${esc(p.file.split('/').slice(-2).join('/'))} (${p.shared}x, ${Math.round(p.strength*100)}%)`
+          ).join('<br/>') + `</div>`;
+      }
+      showTip(e, `
+        <div class="tt-title mono">${esc(f.path)}</div>
+        <div class="tt-row"><span>Prod / Total SLOC</span><b>${fmt(f.prod_sloc)} / ${fmt(f.sloc)}</b></div>
+        <div class="tt-row"><span>Hotspot Score</span><b>${f.hotspot_score} / 100</b></div>
+        <div class="tt-row"><span>Cognitive (Sum / Max)</span><b>${f.prod_cognitive_sum} / ${f.prod_cognitive_max}</b></div>
+        <div class="tt-row"><span>Maintainability</span><b>${f.maintainability_index}</b></div>
+        <div class="tt-row"><span>Commits / Churn</span><b>${f.commits} (${fmt(f.churn)} ln)</b></div>
+        ${partnersHtml}
+      `);
+    });
+    el.addEventListener('mousemove', moveTip);
+    el.addEventListener('mouseleave', () => {
+      el.setAttribute('stroke', 'var(--surface)');
+      el.setAttribute('stroke-width', '0.9');
+      hideTip();
+    });
+    el.addEventListener('click', () => openFileDrawer(path));
+  });
+
+  $('#tm-legend').innerHTML = `
+    <span>Scale (${esc(colorKey)}):</span>
+    <span><i class="swatch" style="background:${heatColor(0)}"></i>Low</span>
+    <span><i class="swatch" style="background:${heatColor(0.35)}"></i>Moderate</span>
+    <span><i class="swatch" style="background:${heatColor(0.7)}"></i>Elevated</span>
+    <span><i class="swatch" style="background:${heatColor(1)}"></i>High Pressure</span>
+  `;
+}
+
+function zoomTreemap(crateName) {
+  STATE.tmZoomCrate = crateName;
+  renderTreemap();
+}
+
+function renderScatter() {
+  const box = $('#scatter-box');
+  const W = Math.max(box.clientWidth || 980, 560);
+  const H = 360;
+  const pad = { l: 58, r: 24, t: 22, b: 44 };
+  const yKey = $('#scatter-y').value;
+  const useLog = $('#scatter-log').checked;
+
+  const files = visibleFiles().filter(f => f.commits > 0 && getFileMetric(f, yKey) > 0);
+  const maxX = Math.max(...files.map(f => f.commits), 10);
+  const maxY = Math.max(...files.map(f => getFileMetric(f, yKey)), 10);
+  const maxR = Math.max(...files.map(f => fileSloc(f)), 100);
+
+  const sx = (v) => pad.l + (useLog ? Math.log1p(v) / Math.log1p(maxX) : v / maxX) * (W - pad.l - pad.r);
+  const sy = (v) => H - pad.b - (useLog ? Math.log1p(v) / Math.log1p(maxY) : v / maxY) * (H - pad.t - pad.b);
+  const sr = (sloc) => 3.5 + Math.sqrt(sloc / maxR) * 17;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  for (let i = 0; i <= 4; i++) {
+    const gx = pad.l + (i / 4) * (W - pad.l - pad.r);
+    const gy = H - pad.b - (i / 4) * (H - pad.t - pad.b);
+    const xv = useLog ? Math.round(Math.expm1((i / 4) * Math.log1p(maxX))) : Math.round((i / 4) * maxX);
+    const yv = useLog ? Math.round(Math.expm1((i / 4) * Math.log1p(maxY))) : Math.round((i / 4) * maxY);
+    svg += `<line x1="${gx}" y1="${pad.t}" x2="${gx}" y2="${H-pad.b}" stroke="var(--border)" stroke-dasharray="2,3"/>`;
+    svg += `<line x1="${pad.l}" y1="${gy}" x2="${W-pad.r}" y2="${gy}" stroke="var(--border)" stroke-dasharray="2,3"/>`;
+    svg += `<text x="${gx}" y="${H-pad.b+16}" fill="var(--ink-3)" font-size="10.5" text-anchor="middle">${xv}</text>`;
+    svg += `<text x="${pad.l-8}" y="${gy+4}" fill="var(--ink-3)" font-size="10.5" text-anchor="end">${yv}</text>`;
+  }
+
+  const qx = sx(useLog ? Math.expm1(0.6 * Math.log1p(maxX)) : maxX * 0.45);
+  const qy = sy(useLog ? Math.expm1(0.6 * Math.log1p(maxY)) : maxY * 0.45);
+  svg += `<rect x="${qx}" y="${pad.t}" width="${W-pad.r-qx}" height="${qy-pad.t}" fill="var(--crit-soft)" fill-opacity="0.65" stroke="var(--crit)" stroke-opacity="0.35" stroke-dasharray="4,3"/>`;
+  svg += `<text x="${W-pad.r-8}" y="${pad.t+14}" fill="var(--crit)" font-size="10" font-weight="700" text-anchor="end">HIGH CHURN × COMPLEXITY</text>`;
+
+  svg += `<text x="${(pad.l+W-pad.r)/2}" y="${H-8}" fill="var(--ink-2)" font-size="11" font-weight="600" text-anchor="middle">Commits Touching File</text>`;
+  svg += `<text x="15" y="${(pad.t+H-pad.b)/2}" fill="var(--ink-2)" font-size="11" font-weight="600" text-anchor="middle" transform="rotate(-90 15 ${(pad.t+H-pad.b)/2})">${esc(yKey)}</text>`;
+
+  const sorted = files.slice().sort((a, b) => fileSloc(b) - fileSloc(a));
+  for (const f of sorted) {
+    const cx = sx(f.commits), cy = sy(getFileMetric(f, yKey)), r = sr(fileSloc(f));
+    const col = CRATE_COLORS[f.crate_name] || '#2563eb';
+    svg += `<circle class="sc-dot" data-path="${esc(f.path)}" cx="${cx}" cy="${cy}" r="${r}" fill="${col}" fill-opacity="0.58" stroke="${col}" stroke-width="1.2" style="cursor:pointer"/>`;
+  }
+
+  const top6 = files.slice().sort((a, b) => b.hotspot_score - a.hotspot_score).slice(0, 6);
+  for (const f of top6) {
+    const cx = sx(f.commits), cy = sy(getFileMetric(f, yKey));
+    const name = f.path.split('/').pop();
+    svg += `<text x="${cx}" y="${cy - sr(fileSloc(f)) - 4}" fill="var(--ink)" font-size="10" font-weight="600" text-anchor="middle" pointer-events="none">${esc(name)}</text>`;
+  }
+
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  box.querySelectorAll('.sc-dot').forEach(el => {
+    const f = fileMap.get(el.dataset.path);
+    el.addEventListener('mouseenter', e => {
+      el.setAttribute('fill-opacity', '0.95');
+      showTip(e, `
+        <div class="tt-title mono">${esc(f.path)}</div>
+        <div class="tt-row"><span>Crate</span><b>${esc(f.crate_name)}</b></div>
+        <div class="tt-row"><span>Commits / Churn</span><b>${f.commits} (${fmt(f.churn)} ln)</b></div>
+        <div class="tt-row"><span>Cognitive (Sum / Max)</span><b>${f.prod_cognitive_sum} / ${f.prod_cognitive_max}</b></div>
+        <div class="tt-row"><span>Prod SLOC</span><b>${fmt(f.prod_sloc)}</b></div>
+        <div class="tt-row"><span>Hotspot Score</span><b>${f.hotspot_score}</b></div>
+      `);
+    });
+    el.addEventListener('mousemove', moveTip);
+    el.addEventListener('mouseleave', () => { el.setAttribute('fill-opacity', '0.58'); hideTip(); });
+    el.addEventListener('click', () => openFileDrawer(f.path));
+  });
+}
+
+// =========================================================================
+// VIEW 3: ARCHITECTURE & COUPLING
+// =========================================================================
+function renderCrateDag() {
+  const box = $('#crate-dag-box');
+  const W = Math.max(box.clientWidth || 1000, 720);
+  const H = 430;
+  const showDevCycles = $('#dag-show-dev').checked;
+  const showAllDev = $('#dag-show-all-dev').checked;
+
+  const crates = DATA.crates.filter(c => STATE.scope === 'all' || !c.is_test_crate);
+  const crateSet = new Set(crates.map(c => c.name));
+
+  const layers = new Map();
+  crates.forEach(c => {
+    if (!layers.has(c.layer)) layers.set(c.layer, []);
+    layers.get(c.layer).push(c);
+  });
+  const layerNums = Array.from(layers.keys()).sort((a, b) => b - a);
+  const pos = new Map();
+  const maxSloc = Math.max(...crates.map(crateSloc), 1);
+
+  layerNums.forEach((lnum, rowIdx) => {
+    const row = layers.get(lnum).sort((a, b) => (b.fan_in + b.fan_out) - (a.fan_in + a.fan_out));
+    const y = 46 + (rowIdx / Math.max(layerNums.length - 1, 1)) * (H - 92);
+    row.forEach((c, i) => {
+      const x = 90 + ((i + 0.5) / row.length) * (W - 180);
+      const r = 13 + Math.sqrt(crateSloc(c) / maxSloc) * 17;
+      pos.set(c.name, { x, y, r, c });
+    });
+  });
+
+  const normEdges = DATA.crate_graph.normal_edges.filter(e => crateSet.has(e.source) && crateSet.has(e.target));
+  const cycEdges = showDevCycles ? DATA.crate_graph.dev_cycle_edges.filter(e => crateSet.has(e.source) && crateSet.has(e.target)) : [];
+  const devEdges = showAllDev ? DATA.crate_graph.dev_edges.filter(e => crateSet.has(e.source) && crateSet.has(e.target)) : [];
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+    <defs>
+      <marker id="arr-norm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-3)"/></marker>
+      <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--crit)"/></marker>
+      <marker id="arr-up" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--info)"/></marker>
+      <marker id="arr-dn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warn)"/></marker>
+    </defs>`;
+
+  function edgePath(s, t, bias) {
+    const a = pos.get(s), b = pos.get(t);
+    const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
+    const x1 = a.x + (dx / dist) * (a.r + 2), y1 = a.y + (dy / dist) * (a.r + 2);
+    const x2 = b.x - (dx / dist) * (b.r + 5), y2 = b.y - (dy / dist) * (b.r + 5);
+    const mx = (x1 + x2) / 2 + (-dy / dist) * bias;
+    const my = (y1 + y2) / 2 + (dx / dist) * bias;
+    return `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
+  }
+
+  normEdges.forEach(e => {
+    svg += `<path class="dag-edge" data-src="${esc(e.source)}" data-dst="${esc(e.target)}" data-kind="normal"
+      d="${edgePath(e.source, e.target, 14)}" fill="none" stroke="var(--ink-3)" stroke-opacity="0.38" stroke-width="1.2" marker-end="url(#arr-norm)"/>`;
+  });
+  devEdges.forEach(e => {
+    svg += `<path class="dag-edge" data-src="${esc(e.source)}" data-dst="${esc(e.target)}" data-kind="dev"
+      d="${edgePath(e.source, e.target, -24)}" fill="none" stroke="var(--info)" stroke-opacity="0.4" stroke-width="1.1" stroke-dasharray="4,3"/>`;
+  });
+  cycEdges.forEach(e => {
+    svg += `<path class="dag-edge" data-src="${esc(e.source)}" data-dst="${esc(e.target)}" data-kind="cycle"
+      d="${edgePath(e.source, e.target, -34)}" fill="none" stroke="var(--crit)" stroke-opacity="0.88" stroke-width="1.9" stroke-dasharray="5,3" marker-end="url(#arr-red)"/>`;
+  });
+
+  crates.forEach(c => {
+    const p = pos.get(c.name);
+    const shortName = shortCrate(c.name);
+    svg += `<g class="dag-node" data-name="${esc(c.name)}" style="cursor:pointer">
+      <circle cx="${p.x}" cy="${p.y}" r="${p.r}" fill="var(--surface)" stroke="${CRATE_COLORS[c.name]}" stroke-width="2.2"/>
+      <text x="${p.x}" y="${p.y+3.5}" fill="var(--ink)" font-size="10.5" font-weight="700" text-anchor="middle">${esc(shortName)}</text>
+      <text x="${p.x}" y="${p.y+p.r+12}" fill="var(--ink-3)" font-size="9.5" text-anchor="middle">I=${c.instability.toFixed(2)} · ${fmt(crateSloc(c))}</text>
+    </g>`;
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  const edges = box.querySelectorAll('.dag-edge');
+  const nodes = box.querySelectorAll('.dag-node');
+
+  nodes.forEach(n => {
+    const name = n.dataset.name;
+    const c = pos.get(name).c;
+    n.addEventListener('mouseenter', e => {
+      const up = new Set(), dn = new Set();
+      edges.forEach(ed => {
+        if (ed.dataset.src === name) {
+          dn.add(ed.dataset.dst);
+          ed.setAttribute('stroke', 'var(--warn)'); ed.setAttribute('stroke-opacity', '1');
+          ed.setAttribute('stroke-width', '2.3'); ed.setAttribute('marker-end', 'url(#arr-dn)');
+        } else if (ed.dataset.dst === name) {
+          up.add(ed.dataset.src);
+          ed.setAttribute('stroke', 'var(--info)'); ed.setAttribute('stroke-opacity', '1');
+          ed.setAttribute('stroke-width', '2.3'); ed.setAttribute('marker-end', 'url(#arr-up)');
+        } else {
+          ed.setAttribute('stroke-opacity', '0.07');
+        }
+      });
+      nodes.forEach(o => o.setAttribute('opacity', (o.dataset.name === name || up.has(o.dataset.name) || dn.has(o.dataset.name)) ? '1' : '0.2'));
+      showTip(e, `
+        <div class="tt-title mono">${esc(name)}</div>
+        <div class="tt-row"><span>SLOC</span><b>${fmt(crateSloc(c))}</b></div>
+        <div class="tt-row"><span>Fan-In / Fan-Out</span><b>${c.fan_in} / ${c.fan_out} (+${c.fan_out_external} ext)</b></div>
+        <div class="tt-row"><span>Instability / Abstr</span><b>${c.instability.toFixed(2)} / ${c.abstractness.toFixed(2)}</b></div>
+        <div class="tt-row"><span>Module Cycles</span><b>${c.module_cycles}</b></div>
+        ${c.unused_ws_deps.length ? `<div class="tt-sec" style="color:var(--warn)">Declared deps w/ 0 prod imports: ${esc(c.unused_ws_deps.join(', '))}</div>` : ''}
+      `);
+    });
+    n.addEventListener('mousemove', moveTip);
+    n.addEventListener('mouseleave', () => {
+      hideTip();
+      nodes.forEach(o => o.setAttribute('opacity', '1'));
+      edges.forEach(ed => {
+        const k = ed.dataset.kind;
+        ed.setAttribute('stroke', k === 'cycle' ? 'var(--crit)' : k === 'dev' ? 'var(--info)' : 'var(--ink-3)');
+        ed.setAttribute('stroke-opacity', k === 'cycle' ? '0.88' : '0.38');
+        ed.setAttribute('stroke-width', k === 'cycle' ? '1.9' : '1.2');
+        ed.setAttribute('marker-end', k === 'cycle' ? 'url(#arr-red)' : k === 'normal' ? 'url(#arr-norm)' : '');
+      });
+    });
+    n.addEventListener('click', () => {
+      if (DATA.module_graphs[name]) {
+        STATE.selectedModCrate = name;
+        $('#mod-crate-select').value = name;
+        renderModuleGraph();
+      }
+    });
+  });
+}
+
+function renderModuleGraph() {
+  const cname = STATE.selectedModCrate;
+  const mg = DATA.module_graphs[cname];
+  const box = $('#mod-graph-box');
+  if (!mg) { box.innerHTML = '<div style="padding:20px;color:var(--ink-2)">No module graph data.</div>'; return; }
+
+  const cycleNodes = new Set();
+  mg.cycles.forEach(cyc => cyc.forEach(m => cycleNodes.add(m)));
+  $('#mod-cycle-banner').innerHTML = mg.cycles.length
+    ? `<span class="tag tag-crit">Cycles</span> ` + mg.cycles.map(c => `<span class="mono" style="margin-left:6px;">${esc(c.join(' ↔ '))}</span>`).join('')
+    : `<span class="tag tag-muted">Acyclic</span> <span style="color:var(--ink-2);margin-left:6px;">No internal module cycles in ${esc(cname)}.</span>`;
+
+  const W = Math.max(box.clientWidth || 520, 400);
+  const H = 360;
+  const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.36;
+  const nodes = mg.nodes.slice(0, 26);
+  const nodeSet = new Set(nodes.map(n => n.id));
+  const maxSloc = Math.max(...nodes.map(n => n.prod_sloc), 1);
+
+  const pos = new Map();
+  nodes.forEach((n, i) => {
+    const ang = (i / Math.max(nodes.length, 1)) * Math.PI * 2 - Math.PI / 2;
+    const x = cx + Math.cos(ang) * R, y = cy + Math.sin(ang) * R;
+    const r = 9 + Math.sqrt(n.prod_sloc / maxSloc) * 15;
+    pos.set(n.id, { x, y, r, n });
+  });
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+    <defs>
+      <marker id="m-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-3)"/></marker>
+      <marker id="m-arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--crit)"/></marker>
+    </defs>`;
+
+  mg.edges.filter(e => nodeSet.has(e.source) && nodeSet.has(e.target)).forEach(e => {
+    const a = pos.get(e.source), b = pos.get(e.target);
+    const inCyc = cycleNodes.has(e.source) && cycleNodes.has(e.target);
+    const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
+    const x1 = a.x + (dx / dist) * a.r, y1 = a.y + (dy / dist) * a.r;
+    const x2 = b.x - (dx / dist) * (b.r + 4), y2 = b.y - (dy / dist) * (b.r + 4);
+    const mx = (x1 + x2) / 2 + (-dy / dist) * 16, my = (y1 + y2) / 2 + (dx / dist) * 16;
+    svg += `<path d="M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}" fill="none"
+      stroke="${inCyc ? 'var(--crit)' : 'var(--ink-3)'}" stroke-opacity="${inCyc ? '0.85' : '0.42'}"
+      stroke-width="${inCyc ? 1.9 : Math.min(2.8, 1 + e.weight * 0.35)}"
+      marker-end="url(#${inCyc ? 'm-arr-red' : 'm-arr'})"/>`;
+  });
+
+  nodes.forEach(n => {
+    const p = pos.get(n.id);
+    const inCyc = cycleNodes.has(n.id);
+    const col = inCyc ? 'var(--crit)' : (CRATE_COLORS[cname] || 'var(--accent)');
+    svg += `<g class="mod-node" data-id="${esc(n.id)}">
+      <circle cx="${p.x}" cy="${p.y}" r="${p.r}" fill="var(--surface)" stroke="${col}" stroke-width="2"/>
+      <text x="${p.x}" y="${p.y+3}" fill="var(--ink)" font-size="9.5" font-weight="600" text-anchor="middle">${esc(n.id.slice(0,14))}</text>
+    </g>`;
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  box.querySelectorAll('.mod-node').forEach(el => {
+    const n = pos.get(el.dataset.id).n;
+    el.addEventListener('mouseenter', e => {
+      showTip(e, `
+        <div class="tt-title mono">${esc(cname)}::${esc(n.id)}</div>
+        <div class="tt-row"><span>Files / Prod SLOC</span><b>${n.files} / ${fmt(n.prod_sloc)}</b></div>
+        <div class="tt-row"><span>Cognitive Sum</span><b>${n.cognitive_sum}</b></div>
+        <div class="tt-row"><span>Internal Fan-In / Out</span><b>${n.fan_in} / ${n.fan_out}</b></div>
+        <div class="tt-row"><span>Max Hotspot</span><b>${n.hotspot_max}</b></div>
+      `);
+    });
+    el.addEventListener('mousemove', moveTip);
+    el.addEventListener('mouseleave', hideTip);
+  });
+}
+
+function renderMainSequence() {
+  const box = $('#mainseq-box');
+  const W = Math.max(box.clientWidth || 520, 400);
+  const H = 392;
+  const pad = { l: 50, r: 24, t: 22, b: 44 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const sx = (i) => pad.l + i * pw;
+  const sy = (a) => H - pad.b - a * ph;
+
+  const crates = DATA.crates.filter(c => !c.is_test_crate);
+  const maxSloc = Math.max(...crates.map(c => c.prod_sloc), 1);
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  svg += `<polygon points="${sx(0)},${sy(0)} ${sx(0.45)},${sy(0)} ${sx(0)},${sy(0.45)}" fill="var(--crit-soft)"/>`;
+  svg += `<text x="${sx(0.03)}" y="${sy(0.06)}" fill="var(--crit)" font-size="10" font-weight="700">ZONE OF PAIN</text>`;
+  svg += `<polygon points="${sx(1)},${sy(1)} ${sx(0.55)},${sy(1)} ${sx(1)},${sy(0.55)}" fill="var(--warn-soft)"/>`;
+  svg += `<text x="${sx(0.97)}" y="${sy(0.93)}" fill="var(--warn)" font-size="10" font-weight="700" text-anchor="end">ZONE OF USELESSNESS</text>`;
+
+  for (let t = 0; t <= 4; t++) {
+    const v = t * 0.25;
+    svg += `<line x1="${sx(v)}" y1="${pad.t}" x2="${sx(v)}" y2="${H-pad.b}" stroke="var(--border)" stroke-dasharray="2,3"/>`;
+    svg += `<line x1="${pad.l}" y1="${sy(v)}" x2="${W-pad.r}" y2="${sy(v)}" stroke="var(--border)" stroke-dasharray="2,3"/>`;
+    svg += `<text x="${sx(v)}" y="${H-pad.b+16}" fill="var(--ink-3)" font-size="10" text-anchor="middle">${v.toFixed(2)}</text>`;
+    svg += `<text x="${pad.l-8}" y="${sy(v)+3}" fill="var(--ink-3)" font-size="10" text-anchor="end">${v.toFixed(2)}</text>`;
+  }
+
+  svg += `<line x1="${sx(0)}" y1="${sy(1)}" x2="${sx(1)}" y2="${sy(0)}" stroke="var(--ok)" stroke-width="1.8" stroke-dasharray="5,4"/>`;
+  svg += `<text x="${(pad.l+W-pad.r)/2}" y="${H-8}" fill="var(--ink-2)" font-size="11" font-weight="600" text-anchor="middle">Instability I = Ce / (Ca + Ce)</text>`;
+  svg += `<text x="14" y="${(pad.t+H-pad.b)/2}" fill="var(--ink-2)" font-size="11" font-weight="600" text-anchor="middle" transform="rotate(-90 14 ${(pad.t+H-pad.b)/2})">Abstractness A (pub traits / pub types)</text>`;
+
+  crates.forEach((c, idx) => {
+    const cx = sx(c.instability), cy = sy(c.abstractness);
+    const r = 5.5 + Math.sqrt(c.prod_sloc / maxSloc) * 15;
+    const col = CRATE_COLORS[c.name];
+    svg += `<circle class="ms-dot" data-name="${esc(c.name)}" cx="${cx}" cy="${cy}" r="${r}" fill="${col}" fill-opacity="0.62" stroke="${col}" stroke-width="1.4" style="cursor:pointer"/>`;
+    if (c.prod_sloc > 2500 || c.distance_main_seq > 0.65) {
+      const dy = (idx % 2 === 0 ? -r - 4 : r + 11);
+      svg += `<text x="${cx}" y="${cy + dy}" fill="var(--ink)" font-size="9.5" font-weight="600" text-anchor="middle" pointer-events="none">${esc(shortCrate(c.name))}</text>`;
+    }
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  const cmap = new Map(crates.map(c => [c.name, c]));
+  box.querySelectorAll('.ms-dot').forEach(el => {
+    const c = cmap.get(el.dataset.name);
+    el.addEventListener('mouseenter', e => {
+      showTip(e, `
+        <div class="tt-title mono">${esc(c.name)}</div>
+        <div class="tt-row"><span>Instability (I)</span><b>${c.instability.toFixed(3)}</b> (Ca=${c.fan_in}, Ce=${c.fan_out})</div>
+        <div class="tt-row"><span>Abstractness (A)</span><b>${c.abstractness.toFixed(3)}</b> (${c.pub_traits}T / ${c.pub_structs}S / ${c.pub_enums}E)</div>
+        <div class="tt-row"><span>Distance (D)</span><b>${c.distance_main_seq.toFixed(3)}</b></div>
+        <div class="tt-row"><span>Prod SLOC</span><b>${fmt(c.prod_sloc)}</b></div>
+      `);
+    });
+    el.addEventListener('mousemove', moveTip);
+    el.addEventListener('mouseleave', hideTip);
+  });
+}
+
+function renderSymbolMatrix() {
+  const crates = DATA.crates.filter(c => !c.is_test_crate).map(c => c.name).sort();
+  const lookup = new Map();
+  let maxSym = 1;
+  DATA.symbol_matrix.forEach(m => {
+    lookup.set(`${m.source}|${m.target}`, m);
+    if (m.distinct_symbols > maxSym) maxSym = m.distinct_symbols;
+  });
+
+  let html = `<table class="hm-table"><thead><tr><th class="row-hdr">Importer &darr; / Target &rarr;</th>`;
+  crates.forEach(c => { html += `<th class="col-hdr mono">${esc(shortCrate(c))}</th>`; });
+  html += `</tr></thead><tbody>`;
+
+  crates.forEach(src => {
+    html += `<tr><th class="row-hdr mono">${esc(src)}</th>`;
+    crates.forEach(dst => {
+      if (src === dst) { html += `<td class="t-dim">&middot;</td>`; return; }
+      const m = lookup.get(`${src}|${dst}`);
+      if (!m) { html += `<td></td>`; return; }
+      const t = Math.min(1, Math.log1p(m.distinct_symbols) / Math.log1p(maxSym));
+      const bg = isDark()
+        ? `oklch(${(24 + t * 30).toFixed(1)}% ${(0.03 + t * 0.08).toFixed(3)} 165)`
+        : `oklch(${(96 - t * 38).toFixed(1)}% ${(0.02 + t * 0.09).toFixed(3)} 165)`;
+      const fg = t > 0.62 ? (isDark() ? '#0b1412' : '#ffffff') : 'var(--ink)';
+      html += `<td style="background:${bg};color:${fg};font-weight:600" title="${esc(src)} imports ${m.distinct_symbols} distinct symbols from ${esc(dst)} across ${m.files_importing} files">${m.distinct_symbols}</td>`;
+    });
+    html += `</tr>`;
+  });
+  html += `</tbody></table>`;
+  $('#symbol-matrix-box').innerHTML = html;
+}
+
+// =========================================================================
+// VIEW 4: CO-CHANGE & HIDDEN COUPLING
+// =========================================================================
+function renderChord() {
+  const box = $('#chord-box');
+  const W = Math.max(box.clientWidth || 580, 420);
+  const H = 440;
+  const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.34;
+  const hiddenOnly = $('#chord-hidden-only').checked;
+  const minShared = Number($('#chord-min-shared').value);
+
+  const pairs = DATA.cochange.crate_pairs.filter(p =>
+    p.shared_commits >= minShared && (!hiddenOnly || p.is_hidden)
+  );
+  const activeSet = new Set();
+  pairs.forEach(p => { activeSet.add(p.source); activeSet.add(p.target); });
+  const names = Array.from(activeSet).sort();
+
+  if (!names.length) {
+    box.innerHTML = `<div style="padding:36px;text-align:center;color:var(--ink-2)">No crate co-change pairs match the current filter.</div>`;
+    return;
+  }
+
+  const pos = new Map();
+  const step = (Math.PI * 2) / names.length;
+  names.forEach((n, i) => {
+    const a = i * step - Math.PI / 2;
+    pos.set(n, { a, x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R });
+  });
+  const maxShared = Math.max(...pairs.map(p => p.shared_commits), 1);
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  svg += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--border)" stroke-width="1"/>`;
+
+  pairs.forEach((p, idx) => {
+    const a = pos.get(p.source), b = pos.get(p.target);
+    const sw = 1.4 + (p.shared_commits / maxShared) * 7.5;
+    const col = p.is_hidden ? 'var(--crit)' : 'var(--info)';
+    svg += `<path class="ch-rib" data-idx="${idx}" data-a="${esc(p.source)}" data-b="${esc(p.target)}"
+      d="M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}" fill="none"
+      stroke="${col}" stroke-opacity="${p.is_hidden ? 0.58 : 0.38}" stroke-width="${sw}" stroke-linecap="round" style="cursor:pointer"/>`;
+  });
+
+  names.forEach(n => {
+    const p = pos.get(n);
+    const lx = cx + Math.cos(p.a) * (R + 14), ly = cy + Math.sin(p.a) * (R + 14);
+    const anchor = Math.cos(p.a) >= 0 ? 'start' : 'end';
+    svg += `<g class="ch-node" data-name="${esc(n)}" style="cursor:pointer">
+      <circle cx="${p.x}" cy="${p.y}" r="5.5" fill="${CRATE_COLORS[n] || 'var(--accent)'}" stroke="var(--surface)" stroke-width="2"/>
+      <text x="${lx}" y="${ly+3.5}" fill="var(--ink)" font-size="10.5" font-weight="600" text-anchor="${anchor}">${esc(shortCrate(n))}</text>
+    </g>`;
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  const ribs = box.querySelectorAll('.ch-rib');
+  ribs.forEach(r => {
+    const p = pairs[Number(r.dataset.idx)];
+    r.addEventListener('mouseenter', e => {
+      ribs.forEach(o => o.setAttribute('stroke-opacity', o === r ? '0.96' : '0.06'));
+      showTip(e, `
+        <div class="tt-title mono">${esc(p.source)} &harr; ${esc(p.target)}</div>
+        <div class="tt-row"><span>Shared Commits</span><b>${p.shared_commits}</b></div>
+        <div class="tt-row"><span>Coupling Strength</span><b>${Math.round(p.strength * 100)}%</b></div>
+        <div class="tt-row"><span>Jaccard Overlap</span><b>${Math.round(p.jaccard * 100)}%</b></div>
+        <div class="tt-row"><span>Cargo Dep</span><b>${p.is_hidden ? '<span class="t-crit">None (Hidden)</span>' : 'Direct'}</b></div>
+      `);
+    });
+    r.addEventListener('mousemove', moveTip);
+    r.addEventListener('mouseleave', () => {
+      hideTip();
+      ribs.forEach(o => {
+        const op = pairs[Number(o.dataset.idx)];
+        o.setAttribute('stroke-opacity', op.is_hidden ? '0.58' : '0.38');
+      });
+    });
+  });
+
+  box.querySelectorAll('.ch-node').forEach(nd => {
+    const name = nd.dataset.name;
+    nd.addEventListener('mouseenter', () => {
+      ribs.forEach(o => o.setAttribute('stroke-opacity', (o.dataset.a === name || o.dataset.b === name) ? '0.92' : '0.05'));
+    });
+    nd.addEventListener('mouseleave', () => {
+      ribs.forEach(o => {
+        const op = pairs[Number(o.dataset.idx)];
+        o.setAttribute('stroke-opacity', op.is_hidden ? '0.58' : '0.38');
+      });
+    });
+  });
+}
+
+function renderSpread() {
+  const box = $('#spread-box');
+  const hist = DATA.cochange.crate_spread_hist;
+  const buckets = ['1', '2', '3', '4', '5', '6+'];
+  const vals = buckets.map(b => hist[b] || 0);
+  const maxV = Math.max(...vals, 1);
+
+  const W = Math.max(box.clientWidth || 440, 320);
+  const H = 175;
+  const pad = { l: 28, r: 16, t: 22, b: 34 };
+  const bw = (W - pad.l - pad.r) / buckets.length;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  buckets.forEach((b, i) => {
+    const v = vals[i];
+    const barH = (v / maxV) * (H - pad.t - pad.b);
+    const x = pad.l + i * bw + 8, y = H - pad.b - barH;
+    const col = i >= 3 ? 'var(--crit)' : i >= 2 ? 'var(--warn)' : 'var(--accent)';
+    svg += `<rect x="${x}" y="${y}" width="${Math.max(10, bw-16)}" height="${barH}" fill="${col}" rx="3" fill-opacity="0.82"/>`;
+    svg += `<text x="${x+(bw-16)/2}" y="${y-5}" fill="var(--ink)" font-size="10.5" font-weight="600" text-anchor="middle">${v}</text>`;
+    svg += `<text x="${x+(bw-16)/2}" y="${H-13}" fill="var(--ink-2)" font-size="10.5" text-anchor="middle">${b} crate${b==='1'?'':'s'}</text>`;
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  $('#spread-commits-table tbody').innerHTML = DATA.cochange.top_spread_commits.slice(0, 15).map(c => `
+    <tr>
+      <td class="mono" style="color:var(--accent-ink)">${esc(c.hash)}</td>
+      <td class="num ${c.crate_count>=6?'t-crit':'t-warn'}">${c.crate_count}</td>
+      <td class="num">${c.file_count}</td>
+      <td title="${esc(c.crates.join(', '))}">${esc(c.subject)}</td>
+    </tr>
+  `).join('');
+}
+
+function renderFileCochangeTable() {
+  const hiddenOnly = $('#fc-hidden-only').checked;
+  const crossOnly = $('#fc-cross-only').checked;
+  const q = ($('#fc-search').value || '').toLowerCase();
+
+  const rows = DATA.cochange.file_pairs.filter(p => {
+    if (hiddenOnly && !p.is_hidden) return false;
+    if (crossOnly && !p.cross_crate) return false;
+    if (STATE.crateFilter !== 'ALL' && p.crate_a !== STATE.crateFilter && p.crate_b !== STATE.crateFilter) return false;
+    if (q && !p.file_a.toLowerCase().includes(q) && !p.file_b.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  $('#file-cochange-table tbody').innerHTML = rows.slice(0, 120).map(p => `
+    <tr>
+      <td>${p.is_hidden ? '<span class="tag tag-crit">Hidden</span>' : p.cross_crate ? '<span class="tag tag-info">Cross-Dep</span>' : '<span class="tag tag-muted">Same Crate</span>'}</td>
+      <td class="mono clickable" style="font-size:11.5px" onclick="openFileDrawer('${esc(p.file_a)}')">${esc(p.file_a)}</td>
+      <td class="mono clickable" style="font-size:11.5px" onclick="openFileDrawer('${esc(p.file_b)}')">${esc(p.file_b)}</td>
+      <td class="num"><b>${p.shared_commits}</b></td>
+      <td class="num">${Math.round(p.strength * 100)}%</td>
+    </tr>
+  `).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--ink-2);padding:20px;">No matching file pairs.</td></tr>`;
+}
+
+// =========================================================================
+// VIEW 5: OFFENDERS, CLONES & HYGIENE
+// =========================================================================
+function renderFnTable() {
+  const q = ($('#fn-search').value || '').toLowerCase();
+  const pool = STATE.scope === 'prod'
+    ? DATA.top_prod_functions
+    : DATA.top_prod_functions.concat(DATA.top_test_functions);
+
+  const rows = pool.filter(fn => {
+    if (STATE.crateFilter !== 'ALL' && fn.crate_name !== STATE.crateFilter) return false;
+    if (q && !fn.qualified_name.toLowerCase().includes(q) && !fn.file.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  const { col, dir } = STATE.fnSort;
+  rows.sort((a, b) => {
+    const va = a[col], vb = b[col];
+    return typeof va === 'string' ? va.localeCompare(vb) * dir : (va - vb) * dir;
+  });
+  $$('#fn-table thead th').forEach(th => th.classList.toggle('sorted', th.dataset.sort === col));
+
+  $('#fn-table tbody').innerHTML = rows.slice(0, 150).map(fn => {
+    const cls = fn.cognitive >= 40 ? 't-crit' : fn.cognitive >= 25 ? 't-warn' : '';
+    return `<tr class="clickable" onclick="openFileDrawer('${esc(fn.file)}')">
+      <td class="mono" style="font-weight:600">${esc(fn.qualified_name)}${fn.is_async ? ' <span class="tag tag-muted">async</span>' : ''}${fn.is_test ? ' <span class="tag tag-muted">test</span>' : ''}</td>
+      <td><span class="swatch" style="background:${CRATE_COLORS[fn.crate_name]}"></span>${esc(fn.crate_name)}</td>
+      <td class="mono t-dim" style="font-size:11px">${esc(fn.file)}:${fn.line_start}</td>
+      <td class="num ${cls}">${fn.cognitive}</td>
+      <td class="num">${fn.cyclomatic}</td>
+      <td class="num">${fn.max_nesting}</td>
+      <td class="num">${fn.sloc}</td>
+      <td class="num">${fn.params}</td>
+      <td class="num t-dim">${fn.try_ops}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderGodFiles() {
+  const q = ($('#gf-search').value || '').toLowerCase();
+  const rows = visibleFiles().filter(f => f.path.toLowerCase().includes(q));
+  const { col, dir } = STATE.gfSort;
+  rows.sort((a, b) => {
+    const va = col === 'sloc' ? fileSloc(a) : col === 'fns' ? fileFns(a) : a[col];
+    const vb = col === 'sloc' ? fileSloc(b) : col === 'fns' ? fileFns(b) : b[col];
+    return typeof va === 'string' ? va.localeCompare(vb) * dir : (va - vb) * dir;
+  });
+  $$('#gf-table thead th').forEach(th => th.classList.toggle('sorted', th.dataset.sort === col));
+
+  $('#gf-table tbody').innerHTML = rows.slice(0, 120).map(f => {
+    const miCls = f.maintainability_index < 40 ? 't-crit' : f.maintainability_index < 55 ? 't-warn' : 't-ok';
+    const hotCls = f.hotspot_score >= 70 ? 't-crit' : f.hotspot_score >= 45 ? 't-warn' : '';
+    return `<tr class="clickable" onclick="openFileDrawer('${esc(f.path)}')">
+      <td class="mono" style="font-size:11.5px">${esc(f.path)}</td>
+      <td>${esc(f.crate_name)}</td>
+      <td class="num"><b>${fmt(fileSloc(f))}</b></td>
+      <td class="num">${fileFns(f)}</td>
+      <td class="num">${f.prod_cognitive_sum}</td>
+      <td class="num">${f.prod_cognitive_max}</td>
+      <td class="num ${miCls}">${f.maintainability_index}</td>
+      <td class="num">${f.commits}</td>
+      <td class="num ${hotCls}">${f.hotspot_score}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderClones() {
+  const crossOnly = $('#clone-cross-only').checked;
+  const list = DATA.clones.filter(c => {
+    if (crossOnly && !c.cross_crate) return false;
+    if (STATE.crateFilter !== 'ALL' && !c.crates.includes(STATE.crateFilter)) return false;
+    return true;
+  });
+
+  $('#clones-list').innerHTML = list.map(c => `
+    <div class="clone-item">
+      <div class="clone-meta">
+        <div>
+          <span class="tag ${c.cross_crate ? 'tag-crit' : 'tag-warn'}">${c.cross_crate ? 'Cross-Crate' : 'Intra-Crate'}</span>
+          <b style="margin-left:8px;">Cluster #${c.id}</b>
+          <span class="t-dim" style="margin-left:8px;">${c.token_count} tokens · ${c.occurrences.length} occurrences</span>
+        </div>
+        <div>${c.crates.map(cr => `<span class="tag tag-muted mono" style="margin-left:4px;">${esc(cr)}</span>`).join('')}</div>
+      </div>
+      <div class="clone-locs">
+        ${c.occurrences.map(o => `<span class="clone-loc mono" onclick="openFileDrawer('${esc(o.file)}')">${esc(o.file)}:${o.line_start}-${o.line_end}</span>`).join('')}
+      </div>
+      <pre class="snippet mono">${esc(c.snippet)}</pre>
+    </div>
+  `).join('') || `<p style="padding:24px;text-align:center;color:var(--ink-2)">No clone clusters match this filter.</p>`;
+}
+
+function renderPanicsAndAllows() {
+  const files = visibleFiles().filter(f => f.prod_panic_total > 0)
+    .sort((a, b) => b.prod_panic_total - a.prod_panic_total);
+
+  $('#panic-table tbody').innerHTML = files.slice(0, 50).map(f => `
+    <tr class="clickable" onclick="openFileDrawer('${esc(f.path)}')">
+      <td class="mono" style="font-size:11px">${esc(f.path)}</td>
+      <td class="num">${f.prod_unwraps}</td>
+      <td class="num">${f.prod_expects}</td>
+      <td class="num">${f.prod_panics}</td>
+      <td class="num ${f.panic_density>=15?'t-crit':f.panic_density>=6?'t-warn':''}">${f.panic_density}</td>
+    </tr>
+  `).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--ink-2);padding:16px;">No production panic/unwrap calls in scope.</td></tr>`;
+
+  const lints = DATA.allows_audit.prod_lints.slice(0, 12);
+  const box = $('#allows-chart-box');
+  const W = Math.max(box.clientWidth || 460, 340);
+  const rowH = 22, H = Math.max(120, lints.length * rowH + 18);
+  const maxC = Math.max(...lints.map(x => x[1]), 1);
+  const labelW = 195;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  lints.forEach(([lint, cnt], i) => {
+    const y = 9 + i * rowH;
+    const bw = (cnt / maxC) * (W - labelW - 44);
+    svg += `<text x="${labelW-8}" y="${y+13}" fill="var(--ink)" font-size="10.5" class="mono" text-anchor="end">${esc(lint.slice(0, 28))}</text>`;
+    svg += `<rect x="${labelW}" y="${y+4}" width="${Math.max(4, bw)}" height="11" fill="var(--accent)" rx="2" fill-opacity="0.82"/>`;
+    svg += `<text x="${labelW + bw + 6}" y="${y+13}" fill="var(--ink-2)" font-size="10.5" font-weight="600">${cnt}</text>`;
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+
+  $('#allows-files-table tbody').innerHTML = DATA.allows_audit.top_files
+    .filter(f => STATE.crateFilter === 'ALL' || f.crate_name === STATE.crateFilter)
+    .slice(0, 25).map(f => `
+    <tr class="clickable" onclick="openFileDrawer('${esc(f.path)}')">
+      <td class="mono" style="font-size:11px">${esc(f.path)}</td>
+      <td class="num"><b>${f.prod_allows}</b></td>
+      <td class="t-dim" style="font-size:11px">${esc(f.lints.slice(0, 3).join(', '))}${f.lints.length > 3 ? '…' : ''}</td>
+    </tr>
+  `).join('');
+}
+
+function bindSort(tableId, stateKey, renderFn) {
+  $$(`#${tableId} thead th[data-sort]`).forEach(th => {
+    th.onclick = () => {
+      const col = th.dataset.sort;
+      if (STATE[stateKey].col === col) STATE[stateKey].dir *= -1;
+      else { STATE[stateKey].col = col; STATE[stateKey].dir = (col === 'name' || col === 'path' || col === 'file') ? 1 : -1; }
+      renderFn();
+    };
+  });
+}
+
+function renderActiveTab() {
+  if (STATE.activeTab === 'overview') renderOverview();
+  else if (STATE.activeTab === 'hotspots') { renderTreemap(); renderScatter(); }
+  else if (STATE.activeTab === 'arch') { renderCrateDag(); renderModuleGraph(); renderMainSequence(); renderSymbolMatrix(); }
+  else if (STATE.activeTab === 'cochange') { renderChord(); renderSpread(); renderFileCochangeTable(); }
+  else if (STATE.activeTab === 'smells') { renderFnTable(); renderGodFiles(); renderClones(); renderPanicsAndAllows(); }
+}
+
+function renderAll() { renderActiveTab(); }
+
+initShell();
+bindSort('crate-table', 'crateSort', renderCrateTable);
+bindSort('fn-table', 'fnSort', renderFnTable);
+bindSort('gf-table', 'gfSort', renderGodFiles);
+
+$('#crate-search').oninput = renderCrateTable;
+$('#tm-area').onchange = renderTreemap;
+$('#tm-color').onchange = renderTreemap;
+$('#scatter-y').onchange = renderScatter;
+$('#scatter-log').onchange = renderScatter;
+$('#dag-show-dev').onchange = renderCrateDag;
+$('#dag-show-all-dev').onchange = renderCrateDag;
+$('#chord-hidden-only').onchange = renderChord;
+$('#chord-min-shared').onchange = renderChord;
+$('#fc-hidden-only').onchange = renderFileCochangeTable;
+$('#fc-cross-only').onchange = renderFileCochangeTable;
+$('#fc-search').oninput = renderFileCochangeTable;
+$('#fn-search').oninput = renderFnTable;
+$('#gf-search').oninput = renderGodFiles;
+$('#clone-cross-only').onchange = renderClones;
+
+window.addEventListener('resize', () => {
+  clearTimeout(window.__rsz);
+  window.__rsz = setTimeout(renderActiveTab, 160);
+});
+
+renderAll();
+</script>
+</body>
+</html>
