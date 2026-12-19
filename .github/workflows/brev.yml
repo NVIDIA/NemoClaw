@@ -12,6 +12,10 @@ on:
         description: The VM that Live / Brev host named.
         type: string
         required: true
+      case:
+        description: Brev case to qualify (openclaw-cpu or deepagents-l4).
+        type: string
+        default: openclaw-cpu
       ready:
         description: Whether the VM, its image, the bundle, and the test executable are ready.
         type: boolean
@@ -33,7 +37,7 @@ jobs:
     name: Lifecycle
     if: inputs.ready
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,7 +63,9 @@ jobs:
       - name: Transfer bundle and run lifecycle
         env:
           INSTANCE_NAME: ${{ inputs.instance }}
-          NVIDIA_INFERENCE_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          BREV_CASE: ${{ inputs.case }}
+          # Only the hosted CPU case reads NVIDIA_INFERENCE_API_KEY.
+          NVIDIA_INFERENCE_API_KEY: ${{ inputs.case == 'openclaw-cpu' && secrets.NVIDIA_API_KEY || '' }}
         run: bash tools/e2e/brev-v1-host.sh qualify
       # The HCL scenario's outcome reports, the destroy receipt, and fresh-host checks.
       - name: Upload sanitized evidence

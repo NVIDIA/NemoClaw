@@ -375,3 +375,52 @@ fn similar_gpu_names_cannot_satisfy_a_different_profile() {
         );
     }
 }
+
+#[test]
+fn brev_deepagents_l4_case_matches_schema_and_observed_aws_g6_2xlarge_capacity() {
+    let raw = include_str!("../../nemoclaw-e2e/cases/docker-deepagents-ollama-l4.yaml");
+    let value: Value = serde_saphyr::from_str(raw).unwrap();
+    let schema = jsonschema::validator_for(&input_schema()).unwrap();
+    assert!(
+        schema.is_valid(&value),
+        "case document failed schema validation"
+    );
+
+    let document = Document::parse(raw.as_bytes()).unwrap();
+    let ServiceDefinition::Ollama(service) = &document.spec.services["ollama-server"] else {
+        panic!("expected managed Ollama service");
+    };
+    assert_eq!(service.model.name, "qwen3:1.7b");
+    assert_eq!(
+        service.model.digest,
+        "8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7"
+    );
+    assert!(
+        document
+            .spec
+            .inference_providers
+            .values()
+            .all(|provider| provider.credential.is_none()),
+        "local L4 case must not require a hosted inference credential"
+    );
+
+    // Observed stock Brev AWS g6.2xlarge capacity: 23034 MiB L4 VRAM, 30 GiB RAM, 28 GiB available.
+    const MIB: u64 = 1024 * 1024;
+    let g6_2xlarge = with_gpu(
+        Capacity {
+            architecture: "amd64".into(),
+            total: 30 * GIB,
+            available: 28 * GIB,
+            disk_free: 63 * GIB,
+            ..Default::default()
+        },
+        "NVIDIA L4",
+        89,
+        595,
+        Some(GpuMemory {
+            total: 23_034 * MIB,
+            free: 22_800 * MIB,
+        }),
+    );
+    nemoclaw_runtime::ollama::hardware_capacity::check_memory(service, &g6_2xlarge, true).unwrap();
+}
