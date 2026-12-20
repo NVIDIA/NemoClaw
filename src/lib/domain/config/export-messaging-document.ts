@@ -28,7 +28,7 @@ const NOT_RUNNING =
   "it is not running in the source sandbox. Start it there and export again, or configure it on v1.";
 const UNSUPPORTED = "v1 does not support this channel.";
 const NO_POLICY_ENTRY =
-  "the source sandbox's policy has no entry for it, and the export writes the endpoint that replaces its credential in request bodies into that entry. Add the channel's policy preset to the source sandbox and export again.";
+  "the source sandbox's policy has no entry for it, and the export writes the channel's policy endpoints into that entry. Add the channel's policy preset to the source sandbox and export again.";
 
 /** Why the export leaves out each channel that it does not write. */
 const OMITTED_CHANNELS: Readonly<Record<string, string>> = {

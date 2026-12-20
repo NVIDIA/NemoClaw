@@ -53,12 +53,25 @@ async function exportMessaging(
 }
 
 const TELEGRAM_AND_DISCORD = [{ id: "telegram" }, { id: "discord" }] as const;
+const GET_AND_POST = [
+  { allow: { method: "GET", path: "/**" } },
+  { allow: { method: "POST", path: "/**" } },
+];
+// v1 takes request rules for one endpoint, so the integration names the host that takes the bot
+// token and keeps the source's GET and POST limit.
 const SLACK_API = {
   kind: "api",
-  endpoints: ["https://slack.com", "https://api.slack.com", "https://hooks.slack.com"],
+  endpoints: ["https://slack.com"],
   credential: { env: "SLACK_BOT_TOKEN" },
   sandboxEnv: "SLACK_BOT_TOKEN",
+  rules: GET_AND_POST,
 };
+// The source's other two hosts get no token, so the Slack entry takes them with the same limit.
+const UNBOUND = { port: 443, protocol: "rest", enforcement: "enforce", rules: GET_AND_POST };
+const SLACK_OTHER_HOSTS = [
+  { host: "api.slack.com", ...UNBOUND },
+  { host: "hooks.slack.com", ...UNBOUND },
+];
 const SLACK_APP_API = {
   kind: "api",
   endpoints: [
@@ -91,10 +104,6 @@ const DISCORD_API = {
 };
 const secretRef = (id: string) => ({ source: "env", provider: "default", id });
 const TEAMS = CHANNEL_INPUTS.teams;
-const GET_AND_POST = [
-  { allow: { method: "GET", path: "/**" } },
-  { allow: { method: "POST", path: "/**" } },
-];
 
 describe("messaging export (#15389)", () => {
   it("writes Hermes platform settings and an API integration for each channel token", async () => {
@@ -127,11 +136,13 @@ describe("messaging export (#15389)", () => {
     });
     expect(sandbox.agent.integrationRefs).toEqual(["telegram", "discord", "slack", "slack-app"]);
     expect(sandbox.driverConfig).toBeUndefined();
-    // Only the endpoints that bind no source provider stay: Discord's CDN.
-    expect(Object.keys(networks)).toEqual(["api", "discord"]);
+    // Only the endpoints that bind no source provider stay: Discord's CDN. Every endpoint of the
+    // Slack entry binds one, so the entry holds only the two hosts the export writes.
+    expect(Object.keys(networks)).toEqual(["api", "discord", "slack"]);
     expect(networks.discord!.endpoints.map(({ host }) => host)).toEqual(["cdn.discordapp.com"]);
+    expect(networks.slack!.endpoints).toEqual(SLACK_OTHER_HOSTS);
     expect(text).not.toMatch(new RegExp(`credential_binding|${CREDENTIAL_HASH}`));
-    // Slack's report names both tokens, the setting v1 does not take, and the entry it replaces.
+    // Slack's report names both tokens, the setting v1 does not take, and the entry it changes.
     expect(omissions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -142,7 +153,7 @@ describe("messaging export (#15389)", () => {
           field: "messaging.channels.slack.sourceSettings",
           value: { "platforms.slack.extra.rich_blocks": true },
         }),
-        expect.objectContaining({ field: "network_policies.slack", kind: "omitted" }),
+        expect.objectContaining({ field: "network_policies.slack", kind: "review" }),
       ]),
     );
   });
@@ -206,25 +217,16 @@ describe("messaging export (#15389)", () => {
     });
     // The Slack entry keeps its Socket Mode endpoints, which bind no provider. OpenClaw's Slack
     // plugin sends the bot token in request bodies, so the entry also takes one endpoint that
-    // rewrites them, on a path below the integration's.
+    // rewrites them, on a path below the integration's, and then the two hosts without a token.
     const slackEndpoints = sandbox.network.policy.explicit.network_policies.slack!.endpoints;
-    expect(slackEndpoints.map(({ host }) => host)).toEqual([
+    expect(slackEndpoints.slice(0, 2).map(({ host }) => host)).toEqual([
       "wss-primary.slack.com",
       "wss-backup.slack.com",
-      "slack.com",
     ]);
-    expect(slackEndpoints.at(-1)).toEqual({
-      host: "slack.com",
-      port: 443,
-      path: "/api/**",
-      protocol: "rest",
-      enforcement: "enforce",
-      request_body_credential_rewrite: true,
-      rules: [
-        { allow: { method: "GET", path: "/**" } },
-        { allow: { method: "POST", path: "/**" } },
-      ],
-    });
+    expect(slackEndpoints.slice(2)).toEqual([
+      { host: "slack.com", path: "/api/**", ...UNBOUND, request_body_credential_rewrite: true },
+      ...SLACK_OTHER_HOSTS,
+    ]);
     // Search and channel plugins share one volume, with a folder for each plugin.
     expect(sandbox.driverConfig?.docker.mounts).toEqual([
       {
@@ -346,28 +348,37 @@ describe("messaging export (#15389)", () => {
       expect(document.spec.integrations).toEqual({
         teams: {
           kind: "api",
-          endpoints: ["https://login.microsoftonline.com", "https://login.botframework.com"],
+          // v1 takes request rules for one endpoint, so the integration names the host that
+          // takes the secret and keeps the source's GET and POST limit.
+          endpoints: ["https://login.microsoftonline.com"],
           credential: { env: "MSTEAMS_APP_PASSWORD" },
           sandboxEnv,
+          rules: GET_AND_POST,
         },
       });
       expect(sandbox.serviceExposures).toEqual({
         teams: { targetPort: 3978, authorizationMode: "BEARER_PASSTHROUGH" },
       });
-      // The entry loses the two endpoints that bind the source provider and takes one for the
-      // tenant's token requests.
-      expect(endpoints.map(({ host }) => host).filter((host) => host.startsWith("login."))).toEqual(
-        ["login.microsoftonline.com"],
-      );
-      expect(endpoints.at(-1)).toEqual({
-        host: "login.microsoftonline.com",
-        port: 443,
-        path: `/${TEAMS.tenantId}/**`,
-        protocol: "rest",
-        enforcement: "enforce",
-        request_body_credential_rewrite: true,
-        rules: GET_AND_POST,
-      });
+      // The entry loses the two endpoints that bind the source provider. It takes one for the
+      // tenant's token requests, and one for login.botframework.com without the secret.
+      expect(endpoints.filter(({ host }) => host.startsWith("login."))).toEqual([
+        {
+          host: "login.microsoftonline.com",
+          port: 443,
+          path: `/${TEAMS.tenantId}/**`,
+          protocol: "rest",
+          enforcement: "enforce",
+          request_body_credential_rewrite: true,
+          rules: GET_AND_POST,
+        },
+        {
+          host: "login.botframework.com",
+          port: 443,
+          protocol: "rest",
+          enforcement: "enforce",
+          rules: GET_AND_POST,
+        },
+      ]);
       expect(JSON.stringify(omissions)).toContain(reported);
       expect(omissions.some(({ field }) => field.endsWith("teams.imagePatch"))).toBe(patched);
       expect(text).toContain(written);

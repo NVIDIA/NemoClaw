@@ -10,6 +10,7 @@ import {
 } from "../../config/model";
 import {
   buildExportConfig as buildDocument,
+  exportedExplicitPolicy,
   SEARCH_API_DEFINITIONS,
   V1_IMAGE_REF_PLACEHOLDER,
 } from "./export-document";
@@ -167,6 +168,23 @@ describe("export config builder", () => {
       network_policies: policy.network_policies,
     });
     expect(original).toEqual(before);
+  });
+
+  // OpenShell rejects two endpoints of one entry for one host and port with different settings.
+  it("leaves out a channel's endpoint when the entry keeps one for the same host, port, and path", () => {
+    const kept = {
+      host: "login.botframework.com",
+      port: 443,
+      request_body_credential_rewrite: true,
+    };
+    const added = { host: "login.microsoftonline.com", port: 443, path: "/tenant/**" };
+    const exported = exportedExplicitPolicy(
+      { network_policies: { teams: { endpoints: [kept] } } },
+      new Set(),
+      new Map([["teams", [added, { host: "login.botframework.com", port: 443 }]]]),
+    );
+
+    expect(exported.network_policies).toEqual({ teams: { endpoints: [kept, added] } });
   });
 
   it.each(["openclaw", "hermes"] as const)(

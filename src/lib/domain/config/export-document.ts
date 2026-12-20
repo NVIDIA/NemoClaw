@@ -311,6 +311,26 @@ function targetEndpoint(endpoint: Record<string, unknown>): void {
 
 type PolicyNetwork = { endpoints?: Record<string, unknown>[] };
 
+/** What OpenShell tells the endpoints of one entry apart by. */
+function endpointPlace({ host, port, path }: Record<string, unknown>): string {
+  return JSON.stringify([host, port, path]);
+}
+
+/**
+ * The entry's endpoints that bind no source provider, then the replacements. OpenShell rejects
+ * two endpoints of one entry for the same host, port, and path when their settings differ, so a
+ * replacement is left out when the entry keeps an endpoint for the same three.
+ */
+function unboundEndpoints(
+  network: PolicyNetwork,
+  replacements: readonly PolicyEndpoint[],
+): Record<string, unknown>[] {
+  const kept = (network.endpoints ?? []).filter((endpoint) => !isProviderBoundEndpoint(endpoint));
+  const places = new Set(kept.map(endpointPlace));
+  const added = structuredClone(replacements) as Record<string, unknown>[];
+  return [...kept, ...added.filter((endpoint) => !places.has(endpointPlace(endpoint)))];
+}
+
 /**
  * One exported policy entry. An exported channel's integration replaces the endpoints that bind
  * a provider of the source sandbox. With `replacements`, the entry loses those endpoints, keeps
@@ -320,12 +340,7 @@ function exportedNetwork(
   network: PolicyNetwork,
   replacements?: readonly PolicyEndpoint[],
 ): PolicyNetwork {
-  const endpoints = replacements
-    ? [
-        ...(network.endpoints ?? []).filter((endpoint) => !isProviderBoundEndpoint(endpoint)),
-        ...(structuredClone(replacements) as Record<string, unknown>[]),
-      ]
-    : network.endpoints;
+  const endpoints = replacements ? unboundEndpoints(network, replacements) : network.endpoints;
   endpoints?.forEach(targetEndpoint);
   return endpoints ? { ...network, endpoints } : network;
 }

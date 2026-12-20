@@ -9,6 +9,7 @@ import {
   enablesAt,
   envSettings,
   fragment,
+  GET_AND_POST,
   isRecord,
   listedIds,
   MISSING_CREDENTIAL,
@@ -24,23 +25,33 @@ const MSTEAMS_APP_PASSWORD = "MSTEAMS_APP_PASSWORD";
 /** The variable Hermes reads the secret from. The source gives it the same placeholder. */
 const TEAMS_CLIENT_SECRET = "TEAMS_CLIENT_SECRET";
 
-const GET_AND_POST = [
-  { allow: { method: "GET", path: "/**" } },
-  { allow: { method: "POST", path: "/**" } },
-] as const;
-
 /**
- * The two sign-in hosts whose source endpoints bind the client secret. v1 takes request rules
- * only for an integration with one endpoint, so this one has none. The harness reads the
- * secret's placeholder from `sandboxEnv`.
+ * The sign-in host that takes the client secret, with the source's GET and POST limit. v1 takes
+ * request rules only for an integration with one endpoint, so the export writes
+ * login.botframework.com, the source's other host that binds the secret, as a policy endpoint.
+ * The harness reads the secret's placeholder from `sandboxEnv`.
  */
 function teamsApi(sandboxEnv: string): ChannelExport["integration"] {
   return {
     kind: "api",
-    endpoints: ["https://login.microsoftonline.com", "https://login.botframework.com"],
+    endpoints: ["https://login.microsoftonline.com"],
     sandboxEnv,
+    rules: GET_AND_POST,
   };
 }
+
+/**
+ * The source preset's login.botframework.com endpoint, without its provider binding or its body
+ * rewriting. Both harnesses read only the OpenID metadata and the signing keys there, to check
+ * the token of an incoming message. They send the client secret to login.microsoftonline.com.
+ */
+const OPENID_METADATA_ENDPOINT: PolicyEndpoint = {
+  host: "login.botframework.com",
+  port: 443,
+  protocol: "rest",
+  enforcement: "enforce",
+  rules: GET_AND_POST,
+};
 
 /**
  * The source preset's login.microsoftonline.com endpoint, without its provider binding and with
@@ -63,13 +74,13 @@ function tokenEndpoint(tenantId: string): PolicyEndpoint {
 }
 
 const TEAMS_POLICY_NOTE =
-  "the teams integration grants login.microsoftonline.com and login.botframework.com instead. " +
-  "The export adds one endpoint to the entry, for the tenant's paths of " +
-  "login.microsoftonline.com, which keeps the source's GET and POST limit and its replacement " +
-  "of the client secret in request bodies. The source also replaced it in bodies sent to that " +
-  "host's other paths and to login.botframework.com, which the export does not carry over. v1 " +
-  "allows every method on those other paths and on login.botframework.com, where the source " +
-  "allowed GET and POST.";
+  "the teams integration grants login.microsoftonline.com instead, with the source's GET and " +
+  "POST limit. The export adds two endpoints to the entry, each with that limit. One is for the " +
+  "tenant's paths of login.microsoftonline.com and keeps the source's replacement of the client " +
+  "secret in request bodies. The other is for login.botframework.com and has no client secret, " +
+  "because the bot reads only OpenID metadata and signing keys there. The source also replaced " +
+  "the secret in bodies sent to the other paths of login.microsoftonline.com, which the export " +
+  "does not carry over.";
 
 const TENANT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
@@ -96,7 +107,7 @@ function isPort(value: unknown): value is number {
  */
 function teamsWebhook(tenantId: string, port: number) {
   return {
-    policyEndpoints: [tokenEndpoint(tenantId)],
+    policyEndpoints: [tokenEndpoint(tenantId), OPENID_METADATA_ENDPOINT],
     serviceExposure: { name: "teams", targetPort: port },
     policyNote: TEAMS_POLICY_NOTE,
     operatorNote: `Teams delivers messages to the bot's messaging endpoint, a public HTTPS URL that you route to port ${port} of the source host. After apply, route it to the URL that apply reports for the sandbox's teams service instead, and keep the path /api/messages.`,

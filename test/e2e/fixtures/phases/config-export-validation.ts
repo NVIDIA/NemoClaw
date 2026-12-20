@@ -250,9 +250,9 @@ const MessagingApiSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-// Slack's two tokens and Teams's client secret take v1's default style, so they name none. v1
-// takes request rules only for one endpoint, and each of these integrations can name more.
-const DefaultStyleApiSchema = Type.Object(
+// Slack's app token takes v1's default style, so it names none. v1 takes request rules only
+// for one endpoint, and this integration names the Socket Mode request and its two hosts.
+const SocketModeApiSchema = Type.Object(
   {
     kind: Type.Literal("api"),
     endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 3 }),
@@ -261,12 +261,24 @@ const DefaultStyleApiSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+// Slack's bot token and Teams's client secret take the default style too. Each integration
+// names the one host that takes the secret, so it keeps the source's request rules.
+const OneHostApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 1 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+  },
+  { additionalProperties: false },
+);
 const MessagingIntegrationFields = {
   telegram: Type.Optional(MessagingApiSchema),
   discord: Type.Optional(MessagingApiSchema),
-  slack: Type.Optional(DefaultStyleApiSchema),
-  "slack-app": Type.Optional(DefaultStyleApiSchema),
-  teams: Type.Optional(DefaultStyleApiSchema),
+  slack: Type.Optional(OneHostApiSchema),
+  "slack-app": Type.Optional(SocketModeApiSchema),
+  teams: Type.Optional(OneHostApiSchema),
 };
 const ExportIntegrationsSchema = Type.Union([
   Type.Object(MessagingIntegrationFields, { additionalProperties: false, minProperties: 1 }),

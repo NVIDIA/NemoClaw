@@ -48,6 +48,12 @@ export interface ChannelExport {
   };
 }
 
+/** The request rules of the Slack and Teams presets' REST endpoints. */
+export const GET_AND_POST = [
+  { allow: { method: "GET", path: "/**" } },
+  { allow: { method: "POST", path: "/**" } },
+] as const;
+
 /** A mapper returns the channel's export, or the reason the target cannot express it. */
 export type ChannelMapper = (channel: Channel, agent: MessagingAgent) => ChannelExport | string;
 

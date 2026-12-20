@@ -9,11 +9,13 @@ import {
   enablesAt,
   envSettings,
   fragment,
+  GET_AND_POST,
   isRecord,
   listedIds,
   MISSING_CREDENTIAL,
   OPENCLAW_AGENT_ID,
   openClawAccount,
+  type PolicyEndpoint,
   rendersOnly,
   secretRef,
   UNKNOWN_SETTING,
@@ -23,14 +25,26 @@ const SLACK_BOT_TOKEN = "SLACK_BOT_TOKEN";
 const SLACK_APP_TOKEN = "SLACK_APP_TOKEN";
 
 /**
- * Slack's Web API with the bot token, on the hosts the source's presets grant. The integration
- * takes v1's default bearer style, so v1 sends the token in `Authorization`.
+ * Slack's Web API with the bot token, with the source's GET and POST limit. v1 takes request
+ * rules only for an integration with one endpoint, so the integration names slack.com alone,
+ * the only host that either harness sends the bot token to. The integration takes v1's default
+ * bearer style, so v1 sends the token in `Authorization`.
  */
 const SLACK_API = {
   kind: "api",
-  endpoints: ["https://slack.com", "https://api.slack.com", "https://hooks.slack.com"],
+  endpoints: ["https://slack.com"],
   sandboxEnv: SLACK_BOT_TOKEN,
+  rules: GET_AND_POST,
 } as const satisfies ChannelExport["integration"];
+
+/**
+ * The source presets' api.slack.com and hooks.slack.com endpoints, without their provider binding
+ * or their body rewriting. Neither harness sends a token there. Hermes posts a slash command's
+ * reply to the URL that Slack gives it on hooks.slack.com.
+ */
+const SLACK_OTHER_HOSTS: readonly PolicyEndpoint[] = ["api.slack.com", "hooks.slack.com"].map(
+  (host) => ({ host, port: 443, protocol: "rest", enforcement: "enforce", rules: GET_AND_POST }),
+);
 
 /** Socket Mode with the app-level token: the request that opens a connection, and its hosts. */
 const SLACK_APP_API = {
@@ -56,26 +70,35 @@ const SLACK_WEB_API_BODY_REWRITE = {
   protocol: "rest",
   enforcement: "enforce",
   request_body_credential_rewrite: true,
-  rules: [{ allow: { method: "GET", path: "/**" } }, { allow: { method: "POST", path: "/**" } }],
+  rules: GET_AND_POST,
 } as const;
 
 const SLACK_INTEGRATIONS_NOTE =
   "the slack and slack-app integrations grant the bot's API requests and its Socket Mode " +
-  "connection instead.";
+  "connection instead. The slack integration names slack.com with the source's GET and POST " +
+  "limit.";
+
+const SLACK_OTHER_HOSTS_NOTE =
+  "api.slack.com and hooks.slack.com without the bot token, which the bot sends only to slack.com";
+
+const SLACK_SOCKET_MODE_NOTE =
+  "v1 allows every method on slack.com/api/apps.connections.open, where the source allowed POST.";
 
 const HERMES_SLACK_POLICY_NOTE =
-  `${SLACK_INTEGRATIONS_NOTE} v1 allows every method on slack.com, api.slack.com, and ` +
-  "hooks.slack.com, where the source allowed GET and POST. The integrations replace a token in " +
-  "the Authorization header and in WebSocket text messages. The source also replaced it in " +
-  "request bodies, which the export does not carry over.";
+  `${SLACK_INTEGRATIONS_NOTE} The export adds two endpoints to the entry, each with that limit: ` +
+  `${SLACK_OTHER_HOSTS_NOTE}. Hermes posts a slash command's reply to hooks.slack.com. v1 ` +
+  "denies that request unless the entry's binaries name the executable that Hermes runs from " +
+  "in the v1 image. " +
+  `${SLACK_SOCKET_MODE_NOTE} The integrations replace a token in the Authorization header and ` +
+  "in WebSocket text messages. The source also replaced it in request bodies, which the export " +
+  "does not carry over.";
 
 const OPENCLAW_SLACK_POLICY_NOTE =
-  `${SLACK_INTEGRATIONS_NOTE} The export adds one endpoint to the entry, slack.com/api/**, ` +
-  "which keeps the source's GET and POST limit and its replacement of the bot token in request " +
-  "bodies. The source also replaced a token in the bodies sent to api.slack.com, to " +
-  "hooks.slack.com, and to the request that opens Socket Mode, which the export does not carry " +
-  "over. v1 allows every method on the other paths of slack.com and on api.slack.com and " +
-  "hooks.slack.com, where the source allowed GET and POST.";
+  `${SLACK_INTEGRATIONS_NOTE} The export adds three endpoints to the entry, each with that ` +
+  "limit. One is slack.com/api/**, which keeps the source's replacement of the bot token in " +
+  `request bodies. The others are ${SLACK_OTHER_HOSTS_NOTE}. The source also replaced a token in ` +
+  "the body of the request that opens Socket Mode, which the export does not carry over. " +
+  SLACK_SOCKET_MODE_NOTE;
 
 const SLACK_OPERATOR_NOTE =
   "Stop the channel in the source sandbox before apply, because Slack delivers each event to only one of the connections that share an app token.";
@@ -118,7 +141,7 @@ function openClawSlack(channel: Channel): ChannelExport | string {
     },
     integration: SLACK_API,
     appIntegration: SLACK_APP_API,
-    policyEndpoints: [SLACK_WEB_API_BODY_REWRITE],
+    policyEndpoints: [SLACK_WEB_API_BODY_REWRITE, ...SLACK_OTHER_HOSTS],
     policyNote: OPENCLAW_SLACK_POLICY_NOTE,
     operatorNote: SLACK_OPERATOR_NOTE,
     sourceOnly: account.sourceOnly,
@@ -177,6 +200,7 @@ function hermesSlack(channel: Channel): ChannelExport | string {
     },
     integration: SLACK_API,
     appIntegration: SLACK_APP_API,
+    policyEndpoints: SLACK_OTHER_HOSTS,
     policyNote: HERMES_SLACK_POLICY_NOTE,
     operatorNote: SLACK_OPERATOR_NOTE,
     sourceOnly: Object.fromEntries(
