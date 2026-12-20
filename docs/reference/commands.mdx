@@ -407,6 +407,8 @@ Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
 A sandbox with messaging channels exports each channel whole or leaves it out, and the export report names every channel.
 Agent Configs `v0.1.0`, the only release this command supports, can't read the channel settings, so the command stops without writing output when the export would write a channel.
+The command still exports a sandbox whose channels are all left out.
+The channel settings, integrations, and apply steps that follow take effect when this command supports a release that reads the channel settings.
 A managed OpenClaw or Hermes sandbox with Telegram exports the channel's native settings under `harness.settings`, and a `telegram` integration of `kind: api` for `https://api.telegram.org` with the `TELEGRAM_BOT_TOKEN` reference, never the token.
 The integration sends the token in the request path beneath `/bot<token>` and allows the `GET` and `POST` requests of the source's Telegram policy there.
 v1 cannot send the token in `/file/bot<token>` paths, so file downloads are not carried over.
@@ -458,7 +460,9 @@ The export leaves out WhatsApp, WeChat, Google Chat, and any channel that is not
 For each one, the report gives the reason, the channel's non-secret settings, and the names of its credential variables.
 The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
 An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.
-Before apply, run `channels stop` for each exported Telegram, Discord, or Slack channel in the source sandbox.
+After the export writes the YAML, run `channels stop` for each exported Telegram, Discord, or Slack channel in the source sandbox.
+Run it before apply.
+If the command writes no YAML, leave each channel running.
 The command keeps the channel's credentials, so `channels start` can bring the channel back.
 Two deployments must not use one bot token at the same time.
 Keep a Teams channel running in the source sandbox until the bot replies from v1, because Teams delivers messages only to the bot's messaging endpoint.
