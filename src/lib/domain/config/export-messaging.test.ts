@@ -385,6 +385,30 @@ describe("messaging export (#15389)", () => {
     },
   );
 
+  // The operator stops a channel in the source sandbox before apply, or routes its webhook away
+  // after it, so each channel's report entry says how to return to the source.
+  it("says how to return to the source sandbox when a channel does not work on v1", async () => {
+    const { omissions } = await exportMessaging("hermes", [
+      ...TELEGRAM_AND_DISCORD,
+      { id: "slack" },
+      { id: "teams" },
+    ]);
+    const startAgain = expect.stringMatching(
+      /Remove the v1 sandbox first.* Then run the channels start command for the channel in the source sandbox/,
+    );
+
+    expect(
+      omissions
+        .filter(({ field }) => /^messaging\.channels\.\w+$/.test(field))
+        .map(({ message }) => message),
+    ).toEqual([
+      startAgain,
+      startAgain,
+      startAgain,
+      expect.stringContaining("route the messaging endpoint back to the source host"),
+    ]);
+  });
+
   it.each([
     ["openclaw", { id: "whatsapp" }, "v1 does not support"],
     [

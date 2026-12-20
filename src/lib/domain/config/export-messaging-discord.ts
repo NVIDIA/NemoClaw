@@ -42,7 +42,7 @@ const DISCORD_POLICY_NOTE =
   "session that Discord resumes on another of those hosts.";
 
 const DISCORD_OPERATOR_NOTE =
-  "Stop the channel in the source sandbox before apply, because two deployments that connect with one bot token both answer its messages.";
+  "Stop the channel in the source sandbox with the channels stop command before apply, because two deployments that connect with one bot token both answer its messages.";
 
 const ALLOWS_EVERY_USER =
   "the source lets every Discord user message the bot, and no v1 setting is confirmed to do that.";

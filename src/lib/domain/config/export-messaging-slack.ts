@@ -101,7 +101,7 @@ const OPENCLAW_SLACK_POLICY_NOTE =
   SLACK_SOCKET_MODE_NOTE;
 
 const SLACK_OPERATOR_NOTE =
-  "Stop the channel in the source sandbox before apply, because Slack delivers each event to only one of the connections that share an app token.";
+  "Stop the channel in the source sandbox with the channels stop command before apply, because Slack delivers each event to only one of the connections that share an app token.";
 
 /** The source's `slack-channel-guard` preload, which v1's image does not have. */
 const SLACK_IMAGE_PATCH =

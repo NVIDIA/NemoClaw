@@ -42,7 +42,7 @@ const TELEGRAM_POLICY_NOTE =
   "paths beneath /bot<token>, so the source's GET /file/bot<token>/** file downloads are not carried over.";
 
 const TELEGRAM_OPERATOR_NOTE =
-  "Stop the channel in the source sandbox before apply, because Telegram delivers a bot's updates to one poller at a time.";
+  "Stop the channel in the source sandbox with the channels stop command before apply, because Telegram delivers a bot's updates to one poller at a time.";
 
 /** The fragments the source writes for Telegram on OpenClaw. The plugin entry is source-only. */
 const OPENCLAW_TELEGRAM_PATHS = [

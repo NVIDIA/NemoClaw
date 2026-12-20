@@ -458,12 +458,25 @@ The export leaves out WhatsApp, WeChat, Google Chat, and any channel that is not
 For each one, the report gives the reason, the channel's non-secret settings, and the names of its credential variables.
 The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
 An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.
-Before apply, stop an exported channel in the source sandbox, so that two deployments do not use one bot token at the same time.
+Before apply, run `channels stop` for each exported Telegram, Discord, or Slack channel in the source sandbox.
+The command keeps the channel's credentials, so `channels start` can bring the channel back.
+Two deployments must not use one bot token at the same time.
+Keep a Teams channel running in the source sandbox until the bot replies from v1, because Teams delivers messages only to the bot's messaging endpoint.
 Set each credential variable of an exported channel on the applying host before apply.
 For Telegram, Discord, and Slack, v1 waits for the channel to connect during apply, so apply fails when a credential is rejected or the service is unreachable.
 For Teams, v1 waits only for the webhook listener to start, which does not use the client secret, so apply succeeds even when Microsoft rejects it.
 After apply, send the bot a message to check that it replies.
 For Teams, that reply is the only check of the client secret and of the route to the messaging endpoint.
+If apply fails or the bot does not reply, you can run the channel in the source sandbox again.
+For Telegram, Discord, or Slack, remove the v1 sandbox first, because a failed apply keeps the sandbox that it created.
+With the Agent Configs CLI, preview with `plan --destroy` and then run `destroy`, both with that deployment's state directory.
+Do not run `$$nemoclaw <name> destroy`, which deletes the source sandbox.
+The Agent Configs `destroy` deletes that deployment's sandbox files and conversation history.
+It also stops every other channel of that deployment, so return each of them to the source sandbox.
+If it refuses, follow the Agent Configs recovery steps, and keep the source channel stopped until the v1 sandbox is gone.
+Then run `channels start` for the channel in the source sandbox, and check that the bot replies.
+Stop the channel again before the next apply.
+For Teams, route the messaging endpoint back to the source host if you changed it, and check that the bot replies there.
 Export fails when the persisted messaging plan is malformed or belongs to another sandbox or agent.
 Export also fails when the plan differs from the plan the sandbox was built with, such as after a channel change without a rebuild.
 Rebuild the sandbox, then export again.

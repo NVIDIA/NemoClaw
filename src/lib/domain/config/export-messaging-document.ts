@@ -91,6 +91,17 @@ function applyCheck(exported: ChannelExport): string {
     : "v1 waits for the channel to connect, so apply fails when a credential is rejected or the service is unreachable.";
 }
 
+/**
+ * How the operator returns to the source sandbox when the channel does not work on v1. A webhook's
+ * source keeps running. Any other channel is stopped there before apply, and a failed apply keeps
+ * the v1 sandbox that it created.
+ */
+function recovery(exported: ChannelExport): string {
+  return exported.serviceExposure
+    ? "Keep the channel running in the source sandbox until the bot replies from v1. If the bot does not reply, route the messaging endpoint back to the source host and check that it replies there."
+    : "If apply fails or the bot does not reply, you can run the channel in the source sandbox again. Remove the v1 sandbox first, because a failed apply keeps the sandbox that it created and two deployments must not use one bot token. The Agent Configs CLI's destroy command removes it with that deployment's state directory, and deletes its sandbox files and conversation history. This CLI's destroy command deletes the source sandbox instead. Then run the channels start command for the channel in the source sandbox and check that the bot replies. Stop the channel again before the next apply.";
+}
+
 function exportedChannelNotes(
   channel: Channel,
   exported: ChannelExport,
@@ -104,7 +115,7 @@ function exportedChannelNotes(
     {
       field,
       kind: "review",
-      message: `${field}: set ${names.join(" and ")} on the host that runs apply; the YAML holds only ${held}. ${exported.operatorNote} ${applyCheck(exported)} Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies.`,
+      message: `${field}: set ${names.join(" and ")} on the host that runs apply; the YAML holds only ${held}. ${exported.operatorNote} ${applyCheck(exported)} Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies. ${recovery(exported)}`,
     },
     ...(Object.keys(sourceOnly).length > 0
       ? [
