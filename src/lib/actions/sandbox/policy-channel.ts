@@ -58,6 +58,7 @@ import type { GooglechatNonInteractiveAudienceCapability } from "../../messaging
 import {
   hydrateMessagingChannelConfig,
   type MessagingChannelConfig,
+  reportInvalidMessagingChannelConfigEnvValues,
 } from "../../messaging-channel-config";
 import { filterSetupPolicyPresetsForAgent } from "../../onboard/agent-policy-presets";
 import {
@@ -1501,6 +1502,10 @@ async function addSandboxChannelUnlocked(
   const agent = resolveAgentForSandbox(sandboxName);
   if (!channelSupportedByAgent(manifest, agent)) {
     console.error("  This channel does not support the configured agent.");
+    return await exitConfigurationFailure(sandboxName);
+  }
+
+  if (reportInvalidMessagingChannelConfigEnvValues()) {
     return await exitConfigurationFailure(sandboxName);
   }
 

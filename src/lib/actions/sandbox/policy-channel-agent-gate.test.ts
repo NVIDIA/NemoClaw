@@ -150,6 +150,36 @@ describe("addSandboxChannel agent gate", () => {
   });
 });
 
+describe("addSandboxChannel config env validation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("rejects a mistyped TELEGRAM_GROUP_POLICY before any mutation", async () => {
+    vi.spyOn(defs, "loadAgent").mockReturnValue(agentFixture("openclaw"));
+    vi.stubEnv("TELEGRAM_GROUP_POLICY", "disabeld");
+
+    let caught: unknown;
+    try {
+      await addSandboxChannel("da-test", { channel: "telegram" });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(exitCodeFromError(caught)).toBe(1);
+    const errorText = (errSpy.mock.calls as unknown[][])
+      .map((call) => call.map(String).join(" "))
+      .join("\n");
+    expect(errorText).toContain(
+      "Invalid TELEGRAM_GROUP_POLICY value 'disabeld' (expected one of: open, allowlist, disabled)",
+    );
+    expect(loadPresetForSandboxMock).not.toHaveBeenCalled();
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(updateSandboxMock).not.toHaveBeenCalled();
+    expect(rebuildMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("channel lifecycle agent gate", () => {
   it.each([
     ["start", ["googlechat"], () => startSandboxChannel("da-test", { channel: "googlechat" })],

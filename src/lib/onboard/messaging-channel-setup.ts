@@ -25,7 +25,7 @@ import type { RegistryMessagingAuthority } from "../messaging/plan-authority";
 export { MessagingHostStateApplier };
 
 import {
-  detectInvalidMessagingChannelConfigEnvValues,
+  reportInvalidMessagingChannelConfigEnvValues,
   resolveMessagingChannelConfigEnvValue,
 } from "../messaging-channel-config";
 import {
@@ -170,15 +170,7 @@ export async function setupMessagingChannels(
     deps.isNonInteractive ?? (() => process.env.NEMOCLAW_NON_INTERACTIVE === "1");
   const nonInteractive = isNonInteractive() || process.env.NEMOCLAW_NON_INTERACTIVE === "1";
 
-  const invalidConfigEnvValues = detectInvalidMessagingChannelConfigEnvValues();
-  for (const { key, rawValue, validValues } of invalidConfigEnvValues) {
-    let expectedValues = "";
-    for (const value of validValues) {
-      expectedValues = expectedValues ? `${expectedValues}, ${value}` : value;
-    }
-    console.error(`  Invalid ${key} value '${rawValue}' (expected one of: ${expectedValues})`);
-  }
-  if (invalidConfigEnvValues.length > 0) process.exit(1);
+  if (reportInvalidMessagingChannelConfigEnvValues()) process.exit(1);
 
   const manifestRegistry = createBuiltInChannelManifestRegistry();
   const availabilityContext = getMessagingManifestAvailabilityContext(

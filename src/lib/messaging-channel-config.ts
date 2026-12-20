@@ -104,6 +104,17 @@ export function detectInvalidMessagingChannelConfigEnvValues(
   return violations;
 }
 
+/** Prints each invalid config env value and returns true when any was found. */
+export function reportInvalidMessagingChannelConfigEnvValues(): boolean {
+  const invalid = detectInvalidMessagingChannelConfigEnvValues();
+  for (const { key, rawValue, validValues } of invalid) {
+    console.error(
+      `  Invalid ${key} value '${rawValue}' (expected one of: ${validValues.join(", ")})`,
+    );
+  }
+  return invalid.length > 0;
+}
+
 export function normalizeMessagingChannelConfigValue(key: string, value: unknown): string | null {
   const canonical = getCanonicalMessagingChannelConfigKey(key);
   if (!canonical) return null;
