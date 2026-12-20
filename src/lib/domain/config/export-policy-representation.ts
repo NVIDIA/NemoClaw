@@ -43,27 +43,32 @@ function endpointsOf(entry: unknown): readonly unknown[] {
   return isMapping(entry) && Array.isArray(entry.endpoints) ? entry.endpoints : [];
 }
 
+function grantDestination(endpoint: Mapping): string {
+  const port = endpoint.port ?? (Array.isArray(endpoint.ports) ? endpoint.ports.join(",") : "");
+  return `${String(endpoint.host)}:${String(port)}`;
+}
+
 /**
- * Deny rules on approved endpoints, which the export leaves out. OpenShell blocks a request that
- * a deny rule matches on any rule for the same binary and destination, even when another rule
- * allows it, so leaving the deny out could let an exported rule allow that request.
+ * Approved policy-advisor grants. OpenShell lets an approved grant reach only public addresses,
+ * while an authored exact host may also reach private ones. v1 has no marker for that limit, so
+ * writing the grant as an authored rule would allow more than V0, and leaving it out would drop
+ * access that V0 allows. Each grant stops the export instead.
  */
-function approvedDenyFields(policy: CanonicalExportPolicy): string[] {
+function approvedGrantFindings(policy: CanonicalExportPolicy): ExportFinding[] {
   const networks = policy.network_policies;
   if (!isMapping(networks)) return [];
   return Object.entries(networks)
-    .filter(
-      ([name, entry]) =>
-        !isOpenShellProviderRule(name) &&
-        endpointsOf(entry).some(
-          (endpoint) =>
-            isAdvisorProposedEndpoint(endpoint) &&
-            isMapping(endpoint) &&
-            Array.isArray(endpoint.deny_rules) &&
-            endpoint.deny_rules.length > 0,
-        ),
-    )
-    .map(([name]) => `network_policies.${name}.endpoints[].deny_rules`);
+    .filter(([name]) => !isOpenShellProviderRule(name))
+    .flatMap(([name, entry]) =>
+      endpointsOf(entry)
+        .filter((endpoint): endpoint is Mapping => isMapping(endpoint))
+        .filter(isAdvisorProposedEndpoint)
+        .map((endpoint) => ({
+          field: `network_policies.${name}.endpoints[]`,
+          category: "policy-not-representable" as const,
+          diagnostic: `An operator approved the policy-advisor grant for ${grantDestination(endpoint)} in V0. OpenShell lets an approved grant reach only public addresses, and v1 can't keep that limit, so the export can't carry this grant.`,
+        })),
+    );
 }
 
 /**
@@ -90,11 +95,6 @@ export function policyRepresentationFindings(policy: CanonicalExportPolicy): Exp
       diagnostic:
         "v1 doesn't accept this policy field, and leaving it out could change what the rule allows.",
     })),
-    ...approvedDenyFields(policy).map((field) => ({
-      field,
-      category: "policy-not-representable" as const,
-      diagnostic:
-        "The export leaves out approved policy-advisor endpoints. OpenShell applies these deny rules to every rule for the same binary and destination, so leaving them out could let another rule allow a request that V0 blocks.",
-    })),
+    ...approvedGrantFindings(policy),
   ];
 }

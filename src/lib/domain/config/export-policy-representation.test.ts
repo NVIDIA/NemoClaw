@@ -31,10 +31,6 @@ function exportedNetworks(
   >;
 }
 
-function omissions(result: Awaited<ReturnType<typeof exportPolicy>>) {
-  return result.outcome.ok ? result.outcome.omissions : [];
-}
-
 const REST = { protocol: "rest", enforcement: "enforce" } as const;
 const SEARCH = { host: "search.example.com", port: 443, ...REST, access: "read-only" };
 const APPROVED = { host: "docs.example.com", port: 443, ...REST, access: "read-only" };
@@ -120,42 +116,30 @@ describe("policy fields v1 cannot represent (#15308)", () => {
   });
 });
 
-describe("approved policy-advisor proposals (#15308)", () => {
-  it("leaves out each approved endpoint and the entry it alone created", async () => {
-    const result = await exportPolicy(approvedProposalPolicy());
+/** The policy-advisor grants that the export names when it stops. */
+function grantFindings(result: Awaited<ReturnType<typeof exportPolicy>>) {
+  expect(result.writeStdout).not.toHaveBeenCalled();
+  expect(result.outcome).toMatchObject({ ok: false, failure: { kind: "observation" } });
+  const failure = (result.outcome as unknown as { failure: { findings: { field: string }[] } })
+    .failure;
+  return failure.findings.filter(({ field }) => /\.endpoints\[\]$/u.test(field));
+}
 
-    expect(result.outcome).toMatchObject({ ok: true });
-    const networks = exportedNetworks(result);
-    expect(networks.search!.endpoints).toEqual([SEARCH]);
-    expect(networks).not.toHaveProperty("allow_docs_example_com_443");
-  });
-
-  it("reports each approved endpoint and asks for an explicit v1 grant", async () => {
-    const result = await exportPolicy(approvedProposalPolicy());
-    const approved = omissions(result).filter(({ field }) =>
-      /^network_policies\.[^.]+\.endpoints\[\]$/u.test(field),
-    );
-
+describe("approved policy-advisor grants (#15308)", () => {
+  it("stops the export and names each approved grant", async () => {
     // The canonical source policy orders entries by name.
-    expect(approved).toEqual([
-      expect.objectContaining({
+    expect(grantFindings(await exportPolicy(approvedProposalPolicy()))).toEqual([
+      {
         field: "network_policies.allow_docs_example_com_443.endpoints[]",
-        kind: "omitted",
-        value: { host: "pypi.example.com", port: 443 },
-      }),
+        category: "policy-not-representable",
+        diagnostic:
+          "An operator approved the policy-advisor grant for pypi.example.com:443 in V0. OpenShell lets an approved grant reach only public addresses, and v1 can't keep that limit, so the export can't carry this grant.",
+      },
       expect.objectContaining({
         field: "network_policies.search.endpoints[]",
-        kind: "omitted",
-        value: { host: "docs.example.com", port: 443 },
+        diagnostic: expect.stringContaining("grant for docs.example.com:443 in V0"),
       }),
     ]);
-    expect(approved[0]!.message).toContain("Declare an explicit v1 grant");
-    expect(omissions(result)).toContainEqual(
-      expect.objectContaining({
-        field: "network_policies[].binaries",
-        value: expect.not.arrayContaining(["/usr/bin/pip"]),
-      }),
-    );
   });
 
   // OpenShell blocks a request that any deny rule for the same binary and destination matches,
@@ -173,7 +157,7 @@ describe("approved policy-advisor proposals (#15308)", () => {
           binaries: NODE,
         },
       },
-      field: "network_policies.allow_docs_example_com_443.endpoints[].deny_rules",
+      field: "network_policies.allow_docs_example_com_443.endpoints[]",
     },
     {
       shape: "an authored endpoint that OpenShell merged it into",
@@ -181,29 +165,27 @@ describe("approved policy-advisor proposals (#15308)", () => {
         docs: { name: "docs", endpoints: [{ ...DOCS_ALLOW, ...ADVISOR_DENY }], binaries: NODE },
         docs_reader: { name: "docs_reader", endpoints: [DOCS_ALLOW], binaries: NODE },
       },
-      field: "network_policies.docs.endpoints[].deny_rules",
+      field: "network_policies.docs.endpoints[]",
     },
-  ])(
-    "refuses an approved deny that overlaps an authored allow ($shape)",
-    async ({ networks, field }) => {
-      const result = await exportPolicy(policyDocument(networks));
-
-      expect(result.outcome).toMatchObject({
-        ok: false,
-        failure: {
-          kind: "observation",
-          findings: [expect.objectContaining({ field, category: "policy-not-representable" })],
-        },
-      });
-      expect(result.writeStdout).not.toHaveBeenCalled();
-    },
-  );
+  ])("stops the export for an approved deny grant ($shape)", async ({ networks, field }) => {
+    expect(grantFindings(await exportPolicy(policyDocument(networks)))).toEqual([
+      expect.objectContaining({ field, category: "policy-not-representable" }),
+    ]);
+  });
 
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses an export without the approved proposals with the pinned v1 SDK",
+    "parses an export of authored endpoints with the pinned v1 SDK",
     testTimeoutOptions(12 * 60_000),
     async () => {
-      const result = await exportPolicy(approvedProposalPolicy());
+      const result = await exportPolicy(
+        policyDocument({
+          search: {
+            name: "search",
+            endpoints: [{ ...SEARCH, provider_credentialed: true, advisor_proposed: false }],
+            binaries: NODE,
+          },
+        }),
+      );
       expect(result.outcome.ok).toBe(true);
       const consumer = createV1ParseConsumer();
       try {

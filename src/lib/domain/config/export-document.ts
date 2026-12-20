@@ -27,9 +27,9 @@ export function isOpenShellProviderRule(name: string): boolean {
 
 /**
  * OpenShell marks an endpoint `advisor_proposed` when an approved policy-advisor proposal adds it
- * or merges into an authored endpoint for the same host and port, and such an endpoint never
- * satisfies exact-host SSRF trust. v1 has no marker for that, so the export leaves these
- * endpoints out rather than write them as authored rules.
+ * or merges into an authored endpoint for the same host and port. OpenShell lets such an endpoint
+ * reach only public addresses, while an authored exact host may also reach private ones. v1 has
+ * no marker for that limit, so the export stops instead of writing these endpoints.
  */
 export function isAdvisorProposedEndpoint(endpoint: unknown): boolean {
   return (
@@ -218,13 +218,10 @@ function targetEndpoint(endpoint: Record<string, unknown>): void {
 
 type PolicyNetwork = { endpoints?: Record<string, unknown>[] };
 
-/** One exported entry, or nothing when approved proposals created all of its endpoints. */
-function exportedNetwork(network: PolicyNetwork): PolicyNetwork | undefined {
-  if (network.endpoints === undefined) return network;
-  const endpoints = network.endpoints.filter((endpoint) => !isAdvisorProposedEndpoint(endpoint));
-  if (network.endpoints.length > 0 && endpoints.length === 0) return undefined;
-  endpoints.forEach(targetEndpoint);
-  return { ...network, endpoints };
+/** One exported entry, with each endpoint in its v1 spelling. */
+function exportedNetwork(network: PolicyNetwork): PolicyNetwork {
+  network.endpoints?.forEach(targetEndpoint);
+  return network;
 }
 
 /**
@@ -238,8 +235,7 @@ export function exportedExplicitPolicy(sourcePolicy: unknown): Record<string, un
     policy.network_policies = Object.fromEntries(
       Object.entries(composed)
         .filter(([name]) => !isOpenShellProviderRule(name))
-        .map(([name, network]) => [name, exportedNetwork(network)] as const)
-        .filter(([, network]) => network !== undefined),
+        .map(([name, network]) => [name, exportedNetwork(network)] as const),
     );
   }
   // These sections describe the V0 image (its run_as identity and writable paths). The v1 image
