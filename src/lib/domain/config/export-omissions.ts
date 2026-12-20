@@ -3,7 +3,7 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
-import { exportMessaging, type MessagingExport } from "./export-messaging-document";
+import type { MessagingExport } from "./export-messaging-document";
 import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
@@ -263,14 +263,15 @@ function policyChanges(
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
- * values the export rewrote to their v1 spelling.
+ * values the export rewrote to their v1 spelling. `messaging` is the source's channel mapping,
+ * which the caller computes once for the document and the report.
  */
 export function exportOmissions(
   source: VerifiedExportSource,
   documentUid: NemoClawConfigDocumentUid,
+  messaging: MessagingExport,
   hasAgentImage = false,
 ): readonly ExportOmission[] {
-  const messaging = exportMessaging(source);
   return [
     ...harnessOmissions(source),
     ...tuningOmissions(source),

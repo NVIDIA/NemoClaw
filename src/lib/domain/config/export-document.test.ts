@@ -9,11 +9,20 @@ import {
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
 import {
-  buildExportConfig,
+  buildExportConfig as buildDocument,
   SEARCH_API_DEFINITIONS,
   V1_IMAGE_REF_PLACEHOLDER,
 } from "./export-document";
 import type { VerifiedExportSource } from "./export-evidence";
+import { exportMessaging } from "./export-messaging-document";
+
+/** Build the document with the source's own channel mapping, as the export action does. */
+function buildExportConfig(
+  source: VerifiedExportSource,
+  identity: Parameters<typeof buildDocument>[1],
+) {
+  return buildDocument(source, identity, exportMessaging(source));
+}
 
 interface ShippedSearchProfile {
   credentials: { env_vars: string[]; auth_style: string; header_name: string }[];

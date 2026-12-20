@@ -15,7 +15,10 @@ import type {
 } from "../../domain/config/export-evidence";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
-import { exportMessaging } from "../../domain/config/export-messaging-document";
+import {
+  exportMessaging,
+  type MessagingExport,
+} from "../../domain/config/export-messaging-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
 import type { V1ImagePin } from "../../adapters/config/v1-release-pins";
@@ -153,16 +156,15 @@ function webSearchReleaseFailure(
  * messaging channel. The export targets the same release as it does for web search.
  */
 function messagingReleaseFailure(
-  source: VerifiedExportSource,
+  messaging: MessagingExport,
   requestedRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
-  if (source.messaging === undefined) return undefined;
+  // A channel that the export leaves out writes nothing for the release to read.
+  if (Object.keys(messaging.integrations).length === 0) return undefined;
   if (lookup === undefined && requestedRelease === undefined) return undefined;
   const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
   if (V1_RELEASES_WITH_CHANNEL_SETTINGS.includes(release)) return undefined;
-  // A channel that the export leaves out writes nothing for the release to read.
-  if (Object.keys(exportMessaging(source).integrations).length === 0) return undefined;
   return { kind: "release-integration", release, field: "source.messaging" };
 }
 
@@ -219,18 +221,29 @@ export async function runConfigExport(
     dependencies.lookupV1ImagePin,
   );
   if (image?.kind === "release-image") return { ok: false, failure: image };
+  // The release check, the YAML, and the report all read this one mapping of the channels.
+  const messaging = exportMessaging(observation.source);
   const unreadable =
     webSearchReleaseFailure(observation.source, request.v1Release, dependencies.lookupV1ImagePin) ??
-    messagingReleaseFailure(observation.source, request.v1Release, dependencies.lookupV1ImagePin);
+    messagingReleaseFailure(messaging, request.v1Release, dependencies.lookupV1ImagePin);
   if (unreadable) return { ok: false, failure: unreadable };
   const documentUid = dependencies.createDocumentUid();
-  const config = buildExportConfig(observation.source, {
-    documentName: request.documentName,
-    documentUid,
-    ...(image === undefined ? {} : { agentImageRef: image.reference }),
-  });
+  const config = buildExportConfig(
+    observation.source,
+    {
+      documentName: request.documentName,
+      documentUid,
+      ...(image === undefined ? {} : { agentImageRef: image.reference }),
+    },
+    messaging,
+  );
   const rendered = renderCanonicalNemoClawConfig(config);
-  const omissions = exportOmissions(observation.source, documentUid, image !== undefined);
+  const omissions = exportOmissions(
+    observation.source,
+    documentUid,
+    messaging,
+    image !== undefined,
+  );
   // Only documentDigest covers the report comments. specDigest covers the configuration.
   const yaml =
     renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image?.release) +

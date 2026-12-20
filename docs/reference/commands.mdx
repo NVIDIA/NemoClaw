@@ -451,7 +451,11 @@ For each one, the report gives the reason, the channel's non-secret settings, an
 The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
 An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.
 Before apply, stop an exported channel in the source sandbox, so that two deployments do not use one bot token at the same time.
-v1 waits for an exported channel to connect during apply, so set each of its credential variables on the applying host first.
+Set each credential variable of an exported channel on the applying host before apply.
+For Telegram, Discord, and Slack, v1 waits for the channel to connect during apply, so apply fails when a credential is rejected or the service is unreachable.
+For Teams, v1 waits only for the webhook listener to start, which does not use the client secret, so apply succeeds even when Microsoft rejects it.
+After apply, send the bot a message to check that it replies.
+For Teams, that reply is the only check of the client secret and of the route to the messaging endpoint.
 Export fails when the persisted messaging plan is malformed or belongs to another sandbox or agent.
 Export also fails when the plan differs from the plan the sandbox was built with, such as after a channel change without a rebuild.
 Rebuild the sandbox, then export again.

@@ -14,7 +14,7 @@ import type {
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
-import { exportMessaging, type MessagingExport } from "./export-messaging-document";
+import type { MessagingExport } from "./export-messaging-document";
 import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
 
 /** A parseable stand-in when the export needs a destination image digest. */
@@ -406,14 +406,17 @@ export interface ExportConfigBuildIdentity {
   readonly documentUid: NemoClawConfigDocumentUid;
 }
 
-/** Map one verified export source to an unbound aggregate document. */
+/**
+ * Map one verified export source to an unbound aggregate document. `messaging` is the source's
+ * channel mapping, which the caller computes once for the document and the report.
+ */
 export function buildExportConfig(
   source: VerifiedExportSource,
   identity: ExportConfigBuildIdentity & { readonly agentImageRef?: string },
+  messaging: MessagingExport,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
   const services = exportServices(source, targetBridgeAddress(identity.documentUid));
-  const messaging = exportMessaging(source);
   const integrations = exportIntegrations(source, messaging);
   const sandbox = exportSandbox(
     source,
