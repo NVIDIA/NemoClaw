@@ -5,7 +5,7 @@ use crate::{
     CancellationToken, Error,
     execution::{self, authentication, output::Output, supervisor},
 };
-use process_wrap::tokio::{CommandWrap, KillOnDrop, ProcessGroup};
+use process_wrap::tokio::CommandWrap;
 use std::{io::Write, path::Path, process::Stdio, time::Duration};
 
 fn disk_bytes(root: &Path) -> Result<u64, Error> {
@@ -126,7 +126,7 @@ async fn run_owned(
         .try_clone()
         .map_err(|_| Error::State("cannot clone inference output pipe"))?;
     let output = Output::start(reader, key.clone());
-    let mut command = CommandWrap::with_new("/app/llama-server", |cmd| {
+    let command = CommandWrap::with_new("/app/llama-server", |cmd| {
         cmd.args(args)
             .env_remove(crate::INFERENCE_KEY_ENV)
             .env_remove("HF_TOKEN")
@@ -134,19 +134,12 @@ async fn run_owned(
             .stdout(writer)
             .stderr(errors);
     });
-    command.wrap(KillOnDrop).wrap(ProcessGroup::leader());
-    let mut child = command
-        .spawn()
-        .map_err(|_| Error::State("llama-server could not start"))?;
-    drop(command);
-    if let Err(error) = execution::report(
-        "loading",
+    let mut child = execution::spawn_loading(
+        command,
+        "llama-server could not start",
         "waiting for llama.cpp health and model inventory",
-        child.id().unwrap_or(0),
-    ) {
-        supervisor::terminate(child.as_mut()).await;
-        return Err(error);
-    }
+    )
+    .await?;
     let endpoint = format!("http://127.0.0.1:{}", spec.serving.port);
     let model = spec.served_model().to_owned();
     let readiness = move |ready_tx: tokio::sync::mpsc::Sender<bool>| async move {
