@@ -1874,6 +1874,7 @@ function initShell() {
 
 function switchTab(tab) {
   STATE.activeTab = tab;
+  if (location.hash !== `#${tab}`) history.replaceState(null, '', `#${tab}`);
   $$('#main-nav .nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tab}`));
   renderActiveTab();
@@ -2939,7 +2940,12 @@ window.addEventListener('resize', () => {
   window.__rsz = setTimeout(renderActiveTab, 160);
 });
 
-renderAll();
+const initialHash = location.hash.replace(/^#/, '');
+if (TAB_LABELS[initialHash]) {
+  switchTab(initialHash);
+} else {
+  renderAll();
+}
 
 // Live Reload via Server-Sent Events (active when served by `cargo metrics`)
 if (location.protocol !== 'file:' && typeof EventSource !== 'undefined') {
