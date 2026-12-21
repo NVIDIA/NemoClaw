@@ -1178,7 +1178,7 @@ fn target_lines(assessment: &DiscoveryAssessment, blocked: bool) -> Vec<Line<'st
         (_, CompatibilityStatus::Unverified) => {
             "Couldn't check this machine yet — NemoClaw will check again when you start the agent."
         }
-        (_, CompatibilityStatus::Compatible) => "This machine is ready for this setup.",
+        (_, CompatibilityStatus::Compatible) => "No conflicts found on this machine.",
     };
     let mut lines = vec![Line::from(Span::styled(
         headline,
