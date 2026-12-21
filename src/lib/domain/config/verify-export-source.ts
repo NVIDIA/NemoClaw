@@ -169,15 +169,15 @@ function hasEntries(value: unknown): boolean {
     : value !== undefined && value !== null && value !== false;
 }
 
-export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boolean {
-  if (!hasEntries(entry.messaging)) return false;
-  const plan = entry.messaging?.plan;
+/** Accept only a plan for this sandbox and agent that configures no messaging effect. */
+function isEmptyExportMessagingPlan(plan: unknown, sandboxName: string, agent: unknown): boolean {
+  if (typeof plan !== "object" || plan === null || Array.isArray(plan)) return false;
+  const fields = plan as Readonly<Record<string, unknown>>;
   if (
-    !plan ||
-    typeof plan.workflow !== "string" ||
-    !Object.hasOwn(EMPTY_MESSAGING_WORKFLOWS, plan.workflow)
+    typeof fields.workflow !== "string" ||
+    !Object.hasOwn(EMPTY_MESSAGING_WORKFLOWS, fields.workflow)
   )
-    return true;
+    return false;
   const emptyDerivedFields = {
     credentialBindings: [],
     networkPolicy: { presets: [], entries: [] },
@@ -185,25 +185,31 @@ export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boole
     buildSteps: [],
     stateUpdates: [],
     healthChecks: [],
-    ...(plan.runtimeSetup !== undefined
+    ...(fields.runtimeSetup !== undefined
       ? { runtimeSetup: { nodePreloads: [], envAliases: [], secretScans: [] } }
       : {}),
   };
   // Compact persistence omits derived fields. Preserve raw fields so orphaned effects still reject export.
-  return !isDeepStrictEqual(
-    { ...entry.messaging, plan: { ...emptyDerivedFields, ...plan } },
+  return isDeepStrictEqual(
+    { ...emptyDerivedFields, ...fields },
     {
       schemaVersion: 1,
-      plan: {
-        schemaVersion: 1,
-        sandboxName: entry.name,
-        agent: entry.agent,
-        workflow: plan.workflow,
-        channels: [],
-        disabledChannels: [],
-        ...emptyDerivedFields,
-      },
+      sandboxName,
+      agent,
+      workflow: fields.workflow,
+      channels: [],
+      disabledChannels: [],
+      ...emptyDerivedFields,
     },
+  );
+}
+
+export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boolean {
+  if (!hasEntries(entry.messaging)) return false;
+  const { plan, ...state } = entry.messaging ?? {};
+  return (
+    !isDeepStrictEqual(state, { schemaVersion: 1 }) ||
+    !isEmptyExportMessagingPlan(plan, entry.name, entry.agent)
   );
 }
 
@@ -833,6 +839,11 @@ function expectedProfileWithObservedHostSettings(
         servingPreset === serving?.profile.id)
     ) {
       expected = { ...expected, inference: { ...expected.inference, servingPreset } };
+    }
+    // Recreate and rebuild carry the registry's empty messaging plan into the profile.
+    // It configures no messaging, so it matches the profile built without one.
+    if (isEmptyExportMessagingPlan(profile.messaging.plan, entry.name, entry.agent)) {
+      expected = { ...expected, messaging: { plan: profile.messaging.plan } };
     }
     // Managed workload authority validates the CA bundle and digest before this comparison.
     // V1 omits the source host's CA trust; all other profile fields remain checked.
