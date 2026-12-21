@@ -415,18 +415,7 @@ For Hermes, the retained `dashboard.tui` flag controls the browser Chat tab rath
 When enabled, Hermes export writes `harness.settings.interfaces.terminal.port` (defaulting to `9119` when the Classic dashboard is disabled and no enabled v1 API interface uses `9119`, or matching an enabled v1 `dashboard.port`) while keeping embedded SDK execution enabled; pass `--terminal-port <port>` to choose another port when `9119` conflicts with an enabled v1 API interface.
 If a Classic Hermes dashboard records distinct public and internal ports without `--terminal-port`, or if a port is outside the adapter's supported range, export leaves the interface out and records the ambiguity in the report.
 Classic Pi sandboxes remain unsupported by `config export` and fail with `spec.sandboxes[].harness.kind (unsupported)`.
-Agent Configs `v0.1.0`, the only release this exporter currently supports, predates Pi TUI support and rejects `interfaces.terminal` and `sdk.enabled` on `nvidia.fabric.pi`, so Pi TUI deployment is unavailable on `v0.1.0` and export omits `interfaces.terminal` for that release.
-For an admitted Pi source when targeting a release that includes Fabric 0.8.0 Pi TUI support, explicit terminal intent maps to the following `harness` configuration (which disables `fabric-agent-ctl invoke` requests):
-
-```yaml
-harness:
-  kind: nvidia.fabric.pi
-  settings:
-    interfaces:
-      terminal: {}
-    sdk:
-      enabled: false
-```
+Users who need Pi must author separate Pi YAML with a compatible bundle and image instead of running `config export`.
 
 For hosted inference, each route keeps its model and maximum-token setting.
 A retained agent timeout is exported as `harness.runtime.timeout_seconds`.
