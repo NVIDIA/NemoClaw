@@ -3737,7 +3737,9 @@ async function restoreNativeSandboxState(
         "trap '" +
           'find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"' +
           "' EXIT HUP INT TERM",
-        'tar --no-same-owner -xf - -C "$stage"',
+        // Preserve archived sharing permissions without changing the caller's
+        // umask for replacement-only directories or restoring archive ownership.
+        '(umask 000; tar --no-same-owner -xf - -C "$stage")',
         'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
         'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
         'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { { [ -e "$stage/.openclaw" ] && [ ! -d "$stage/.openclaw" ]; } || { [ -e "$stage/.openclaw-data" ] && [ ! -d "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; }; }; then echo "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry" >&2; exit 23; fi',
