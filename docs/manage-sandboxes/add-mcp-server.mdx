@@ -111,7 +111,7 @@ Before registration, configure an HTTPS endpoint that meets these requirements:
 
 If the endpoint certificate chains to a private CA, provide that CA with `NEMOCLAW_CORPORATE_CA_BUNDLE` before onboarding.
 Managed-image rebuilds preserve the recorded CA profile and do not import a newly exported bundle.
-With OpenShell `0.1.10`, NemoClaw also supplies the validated CA to the gateway's network supervisors for destination TLS verification.
+With OpenShell `0.1.13`, NemoClaw also supplies the validated CA to the gateway's network supervisors for destination TLS verification.
 This trust applies across the gateway; changing it does not automatically update existing sandboxes.
 Private-CA MCP runtime qualification remains pending; refer to [Supervisor Destination Trust](../../security/configure-corporate-ca-trust#understand-supervisor-destination-trust).
 For source validation and custom-image requirements, refer to [Configure Corporate CA Trust](../../security/configure-corporate-ca-trust).

@@ -415,7 +415,7 @@ Place an operator-managed HTTPS reverse proxy on a stable private address that t
 The certificate must match the original endpoint hostname and chain to a trust root available to the managed runtime.
 For a private CA, set `NEMOCLAW_CORPORATE_CA_BUNDLE` before onboarding a new sandbox.
 The managed image installs the CA for sandbox TLS clients.
-With OpenShell `0.1.10`, NemoClaw also configures the gateway's network supervisors with the validated CA for destination TLS verification.
+With OpenShell `0.1.13`, NemoClaw also configures the gateway's network supervisors with the validated CA for destination TLS verification.
 An existing supervisor can retain an earlier bundle, so a gateway configuration change alone does not establish recovery.
 Follow [Supervisor Destination Trust](../security/configure-corporate-ca-trust#understand-supervisor-destination-trust) for recreation and verification requirements.
 Private-CA MCP runtime qualification remains pending.
