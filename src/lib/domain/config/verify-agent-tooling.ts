@@ -22,12 +22,12 @@ import {
   deriveHermesToolGatewayProviderName,
   deriveMcpBridgePolicyKey,
   deriveMcpBridgeProviderName,
+  isMcpBridgeProviderCandidate,
   isValidMcpServerName,
 } from "../mcp-credential-target";
 import {
   MCP_BRIDGE_PROVIDER_PROFILE_ID,
   isHermesToolGatewayPreset,
-  isMcpBridgeProviderCandidate,
   mcpIntegrationSlug,
   type HermesToolGatewayPreset,
   type ObservedExportAgentTooling,

@@ -321,12 +321,6 @@ export interface ObservedExportMcpProvider {
   readonly configKeys: readonly string[];
 }
 
-export function isMcpBridgeProviderCandidate(sandboxName: string, providerName: string): boolean {
-  return (
-    providerName.startsWith(`${sandboxName}-mcp-`) && providerName.length > sandboxName.length + 5
-  );
-}
-
 export function mcpIntegrationSlug(serverName: string, taken: ReadonlySet<string>): string {
   const normalized = serverName
     .toLowerCase()

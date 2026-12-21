@@ -43,7 +43,6 @@ import {
 } from "./export-tooling-evidence";
 
 export {
-  isMcpBridgeProviderCandidate,
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,
 } from "./export-tooling-evidence";

@@ -17,6 +17,7 @@ vi.mock("../../config/canonical", () => ({
 }));
 vi.mock("../../domain/config/export-document", () => ({
   buildExportConfig: mocks.buildExportConfig,
+  exportFabricAdapter: () => "nvidia.fabric.openclaw",
 }));
 import { Check } from "typebox/value";
 import { runConfigExport, ConfigExportResultSchema, type ConfigExportDependencies } from "./export";
@@ -226,4 +227,82 @@ describe("runConfigExport", () => {
       expect(deps.writeStdout).not.toHaveBeenCalled();
     },
   );
+
+  it("exports a restricted managed MCP bridge on default release selection and refuses explicit v0.1.0", async () => {
+    const mcpRulesSource = {
+      sandboxName: "alpha",
+      agent: "openclaw",
+      gateway: { port: 18080 },
+      agentTooling: {
+        mcp: {
+          servers: [
+            {
+              kind: "remote",
+              name: "bookings",
+              credential: {
+                env: "BOOKINGS_API_KEY",
+                integrationName: "mcp-bookings",
+                sandboxEnv: "BOOKINGS_API_KEY",
+                authStyle: "bearer",
+                headerName: "Authorization",
+                endpointOrigin: "https://bookings.example.com",
+                rules: [{ allow: { method: "POST", path: "/mcp" } }],
+              },
+            },
+          ],
+          omittedServers: [],
+        },
+      },
+    } as never;
+    const lookupV1ImagePin = vi.fn(
+      async () =>
+        ({
+          kind: "pinned",
+          reference: "ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:" + "f".repeat(64),
+        }) as const,
+    );
+    const deps = { ...dependencies(), lookupV1ImagePin };
+    vi.mocked(deps.observe).mockResolvedValue({
+      ok: true,
+      source: mcpRulesSource,
+      attempts: 1,
+    });
+
+    const defaultExport = await runConfigExport(
+      { sandboxName: "alpha", documentName: alphaDocumentName, target: { kind: "stdout" } },
+      deps,
+    );
+    expect(defaultExport).toEqual({
+      ok: true,
+      omissions: [],
+      completion: { kind: "stdout" },
+    });
+    expect(lookupV1ImagePin).not.toHaveBeenCalled();
+    expect(deps.writeStdout).toHaveBeenCalledWith(
+      expect.not.stringContaining('# release tag="v0.1.0"'),
+    );
+
+    mocks.buildExportConfig.mockClear();
+    vi.mocked(deps.writeStdout).mockClear();
+
+    const explicitIncompatible = await runConfigExport(
+      {
+        sandboxName: "alpha",
+        documentName: alphaDocumentName,
+        target: { kind: "stdout" },
+        v1Release: "v0.1.0",
+      },
+      deps,
+    );
+    expect(explicitIncompatible).toEqual({
+      ok: false,
+      failure: {
+        kind: "release-integration",
+        release: "v0.1.0",
+        field: "spec.sandboxes[].agent.mcp.servers",
+      },
+    });
+    expect(mocks.buildExportConfig).not.toHaveBeenCalled();
+    expect(deps.writeStdout).not.toHaveBeenCalled();
+  });
 });

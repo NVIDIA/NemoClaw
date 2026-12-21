@@ -100,8 +100,21 @@ export type ConfigExportOutcome =
     }
   | { readonly ok: false; readonly failure: ConfigExportFailure };
 
+function sourceUsesMcpApiRules(source: VerifiedExportSource): boolean {
+  return (source.agentTooling?.mcp.servers ?? []).some(
+    (server) =>
+      server.kind === "remote" &&
+      Boolean(server.credential?.rules && server.credential.rules.length > 0),
+  );
+}
+
+function selectDefaultV1Release(source: VerifiedExportSource): string | undefined {
+  if (!sourceUsesMcpApiRules(source)) return SUPPORTED_V1_RELEASES[0];
+  return SUPPORTED_V1_RELEASES.find((release) => V1_RELEASES_WITH_API_RULES.includes(release));
+}
+
 async function resolveV1ExportImage(
-  agent: VerifiedExportSource["agent"],
+  source: VerifiedExportSource,
   requestedRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Promise<
@@ -111,8 +124,9 @@ async function resolveV1ExportImage(
 > {
   if (lookup === undefined && requestedRelease === undefined) return undefined;
 
-  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
-  const adapter = exportFabricAdapter(agent);
+  const release = requestedRelease ?? selectDefaultV1Release(source);
+  if (release === undefined) return undefined;
+  const adapter = exportFabricAdapter(source.agent);
   if (!SUPPORTED_V1_RELEASES.some((supported) => supported === release)) {
     return { kind: "release-image", release, adapter, category: "unsupported-release" };
   }
@@ -124,26 +138,28 @@ async function resolveV1ExportImage(
 }
 
 /**
- * A release whose parser predates `kind: api` rules rejects an export that emits `rules`. The
- * export targets the requested release, or the default one when it looks up release image pins.
+ * A release whose parser predates `kind: api` rules rejects an export that emits `rules`. Explicit
+ * incompatible releases always fail; default selection for MCP rules falls back to the unpinned
+ * placeholder until a published release in `SUPPORTED_V1_RELEASES` supports `kind: api` rules.
  */
 function apiRulesReleaseFailure(
   source: VerifiedExportSource,
   requestedRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
-  const hasMcpRules = (source.agentTooling?.mcp.servers ?? []).some(
-    (server) =>
-      server.kind === "remote" &&
-      Boolean(server.credential?.rules && server.credential.rules.length > 0),
-  );
-  if (source.webSearch === undefined && !hasMcpRules) return undefined;
   if (lookup === undefined && requestedRelease === undefined) return undefined;
-  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
-  if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
-  const field =
-    source.webSearch !== undefined ? "source.webSearch" : "spec.sandboxes[].agent.mcp.servers";
-  return { kind: "release-integration", release, field };
+  if (source.webSearch !== undefined) {
+    const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+    if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
+    return { kind: "release-integration", release, field: "source.webSearch" };
+  }
+  if (!sourceUsesMcpApiRules(source) || requestedRelease === undefined) return undefined;
+  if (V1_RELEASES_WITH_API_RULES.includes(requestedRelease)) return undefined;
+  return {
+    kind: "release-integration",
+    release: requestedRelease,
+    field: "spec.sandboxes[].agent.mcp.servers",
+  };
 }
 
 async function writeExport(
@@ -194,7 +210,7 @@ export async function runConfigExport(
     };
   }
   const image = await resolveV1ExportImage(
-    observation.source.agent,
+    observation.source,
     request.v1Release,
     dependencies.lookupV1ImagePin,
   );
