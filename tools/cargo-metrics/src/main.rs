@@ -153,7 +153,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let srv = match ReportServer::bind(cli.port, html, dataset_json) {
+    let workspace_root = cfg
+        .workspace_path
+        .canonicalize()
+        .unwrap_or_else(|_| cfg.workspace_path.clone());
+    let srv = match ReportServer::bind(cli.port, workspace_root, html, dataset_json) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use cargo_metrics::{AnalysisConfig, analyze, report, server::ReportServer};
+use cargo_metrics::{AnalysisConfig, analyze, highlight, report, server::ReportServer};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Write};
@@ -172,9 +172,18 @@ pub fn call_alpha(xs: &[i32]) -> i32 {
 }
 
 #[test]
-fn report_server_serves_html_and_dataset_json() {
+fn report_server_serves_html_dataset_and_highlighted_source() {
+    let dir = tempdir().expect("tempdir");
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/lib.rs"),
+        "/// Doc comment\npub fn greet<'a>(name: &'a str) -> String {\n    format!(\"hi <{name}>\")\n}\n",
+    )
+    .unwrap();
+
     let srv = ReportServer::bind(
         0,
+        dir.path().to_path_buf(),
         "<!doctype html><h1>ok</h1>".to_string(),
         r#"{"ok":true}"#.to_string(),
     )
@@ -189,6 +198,8 @@ fn report_server_serves_html_and_dataset_json() {
     let handle = thread::spawn(move || {
         srv.serve_one().expect("serve html");
         srv.serve_one().expect("serve json");
+        srv.serve_one().expect("serve source");
+        srv.serve_one().expect("serve traversal");
     });
 
     // Request 1: GET /
@@ -211,5 +222,39 @@ fn report_server_serves_html_and_dataset_json() {
     assert!(resp2.contains("Content-Type: application/json; charset=utf-8"));
     assert!(resp2.contains(r#"{"ok":true}"#));
 
+    // Request 3: GET /api/source?file=src/lib.rs&start=2&end=3
+    let mut s3 = TcpStream::connect(&host_port).expect("connect 3");
+    s3.write_all(
+        b"GET /api/source?file=src/lib.rs&start=2&end=3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .unwrap();
+    let mut resp3 = String::new();
+    s3.read_to_string(&mut resp3).unwrap();
+    assert!(resp3.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(resp3.contains("hl-kw"));
+    assert!(resp3.contains("hl-doc"));
+    assert!(resp3.contains("hl-mac"));
+    assert!(resp3.contains("hl-lt"));
+    assert!(resp3.contains("hl-target"));
+    assert!(resp3.contains("&lt;{name}&gt;"));
+
+    // Request 4: path traversal blocked
+    let mut s4 = TcpStream::connect(&host_port).expect("connect 4");
+    s4.write_all(b"GET /api/source?file=../../etc/passwd HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut resp4 = String::new();
+    s4.read_to_string(&mut resp4).unwrap();
+    assert!(!resp4.starts_with("HTTP/1.1 200 OK\r\n"));
+
     handle.join().unwrap();
+
+    // Direct highlighter check for raw strings and block comments
+    let hl = highlight::highlight_rust_html(
+        "/* nested /* cmt */ */\nlet s = r#\"hi\"#;",
+        Some(2),
+        Some(2),
+    );
+    assert!(hl.contains("hl-cmt"));
+    assert!(hl.contains("hl-str"));
+    assert!(hl.contains("id=\"L2\""));
 }

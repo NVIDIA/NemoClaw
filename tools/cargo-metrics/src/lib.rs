@@ -4,6 +4,7 @@
 pub mod ast;
 pub mod cargo_meta;
 pub mod git_evo;
+pub mod highlight;
 pub mod model;
 pub mod report;
 pub mod server;
