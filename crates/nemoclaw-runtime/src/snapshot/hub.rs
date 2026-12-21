@@ -360,13 +360,13 @@ impl Client {
             if !selected {
                 continue;
             }
+            if entry.lfs.as_ref().is_some_and(|lfs| lfs.size != entry.size) {
+                return Err(failure("model LFS size conflicts with inventory"));
+            }
             if entry.size == 0 {
                 continue;
             }
             let digest = if let Some(lfs) = entry.lfs {
-                if lfs.size != entry.size {
-                    return Err(failure("model LFS size conflicts with inventory"));
-                }
                 lfs.sha256
             } else {
                 if entry.size > 32 << 20 {
@@ -552,6 +552,26 @@ mod tests {
         assert!(requests.iter().all(|r| r.contains(&"a".repeat(40))));
         assert!(requests[0].starts_with("GET /api/models/another/model/revision/"));
     }
+    #[tokio::test]
+    async fn a_zero_inventory_size_cannot_hide_a_nonempty_lfs_shard() {
+        let mut inventory = info();
+        let mut shard = inventory["siblings"][0].clone();
+        shard["rfilename"] = json!("second.safetensors");
+        shard["size"] = json!(0);
+        inventory["siblings"].as_array_mut().unwrap().push(shard);
+        let (client, _, task) = super::super::tests::server(vec![
+            response("200 OK", &inventory.to_string()),
+            response("200 OK", "{}"),
+        ])
+        .await;
+        let error = client
+            .resolve("another/model", &"a".repeat(40))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("LFS size conflicts"), "{error}");
+        task.await.unwrap();
+    }
+
     #[tokio::test]
     async fn invalid_or_partial_inventory_never_confirms_a_snapshot() {
         let original = info();
