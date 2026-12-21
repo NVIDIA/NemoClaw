@@ -409,12 +409,14 @@ Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
 The export leaves out settings that have no confirmed v1 equivalent and lists each one in the export report.
 These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, OpenClaw remote dashboard bind (`0.0.0.0`), and unexported Hermes `api` and `dashboard` settings.
-For OpenClaw, export emits `harness.settings.interfaces.dashboard.port` when the retained Gateway port is an unprivileged in-sandbox loopback port from `1024` through `65425` (reserving `port` through `port + 110` in v1); v1 `apply` prints the `openclaw tui` command and dashboard token lookup, and `--no-terminal` omits `interfaces.dashboard` into the report.
+For OpenClaw, export emits `harness.settings.interfaces.dashboard.port` when the retained OpenClaw dashboard port is an unprivileged in-sandbox loopback port from `1024` through `65425`.
+OpenClaw reserves `port` through `port + 110` in v1; v1 `apply` prints the `openclaw tui` command and dashboard token lookup, and `--no-terminal` omits `interfaces.dashboard` into the report.
 For Hermes, the retained `dashboard.tui` flag controls the browser Chat tab rather than the native TUI, so export leaves `harness.settings.interfaces.terminal` disabled unless source terminal evidence or `--terminal` / `--terminal-port <port>` selects it.
 When enabled, Hermes export writes `harness.settings.interfaces.terminal.port` (defaulting to `9119` when the Classic dashboard is disabled and no enabled v1 API interface uses `9119`, or matching an enabled v1 `dashboard.port`) while keeping embedded SDK execution enabled; pass `--terminal-port <port>` to choose another port when `9119` conflicts with an enabled v1 API interface.
 If a Classic Hermes dashboard records distinct public and internal ports without `--terminal-port`, or if a port is outside the adapter's supported range, export leaves the interface out and records the ambiguity in the report.
 Classic Pi sandboxes remain unsupported by `config export` and fail with `spec.sandboxes[].harness.kind (unsupported)`.
-To run Pi's TUI in a separate v1 deployment with a Fabric 0.8.0 or later CLI bundle and Pi sandbox image, configure `harness.kind: nvidia.fabric.pi`, `harness.settings.interfaces.terminal: {}`, and `harness.settings.sdk.enabled: false` (disabling `fabric-agent-ctl invoke` requests):
+Agent Configs `v0.1.0`, the only release this exporter currently supports, predates Pi TUI support and rejects `interfaces.terminal` and `sdk.enabled` on `nvidia.fabric.pi`, so Pi TUI deployment is unavailable on `v0.1.0` and export omits `interfaces.terminal` for that release.
+For an admitted Pi source when targeting a release that includes Fabric 0.8.0 Pi TUI support, explicit terminal intent maps to the following `harness` configuration (which disables `fabric-agent-ctl invoke` requests):
 
 ```yaml
 harness:
