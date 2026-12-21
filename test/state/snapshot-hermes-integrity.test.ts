@@ -155,7 +155,7 @@ console.log(fs.lstatSync(target).uid);
         prepareHermesIntegrity: mocks.prepare,
       });
       expect(raced.success).toBe(false);
-      expect(raced.error).toContain("Native home/workspace restore failed: mv:");
+      expect(raced.error).toMatch(/Native home\/workspace restore failed: (?:\/bin\/)?mv:/);
       expect(fs.readFileSync(moveError, "utf8")).toMatch(/[Dd]irectory not empty/);
       expect(mocks.release).not.toHaveBeenCalled();
       fs.rmSync(target, { recursive: true });

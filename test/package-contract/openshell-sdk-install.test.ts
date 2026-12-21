@@ -125,7 +125,7 @@ describe("required OpenShell SDK installation", () => {
     };
     const packed = spawnSync(
       "npm",
-      ["pack", "--ignore-scripts", "--silent", "--json", "--pack-destination", root],
+      ["pack", "--ignore-scripts", "--silent", "--pack-destination", root],
       { cwd: repositoryRoot, env, encoding: "utf8", timeout: 30_000 },
     );
     expect(packed.status, packed.stderr).toBe(0);
