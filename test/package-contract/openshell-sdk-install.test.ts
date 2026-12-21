@@ -126,13 +126,16 @@ describe("required OpenShell SDK installation", () => {
     const packed = spawnSync(
       "npm",
       ["pack", "--ignore-scripts", "--silent", "--json", "--pack-destination", root],
-      { cwd: repositoryRoot, env, encoding: "utf8", timeout: 30_000 },
+      { cwd: repositoryRoot, env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 30_000 },
     );
     expect(packed.status, packed.stderr).toBe(0);
     const archives = readdirSync(root).filter((entry) => entry.endsWith(".tgz"));
     expect(archives).toHaveLength(1);
     const archivePath = path.join(root, archives[0]!);
-    const listing = spawnSync("tar", ["-tzf", archivePath], { encoding: "utf8" });
+    const listing = spawnSync("tar", ["-tzf", archivePath], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
     expect(listing.status, listing.stderr).toBe(0);
     expect(listing.stdout.split("\n")).toEqual(
       expect.arrayContaining([

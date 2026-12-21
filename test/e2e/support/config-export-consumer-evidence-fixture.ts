@@ -93,10 +93,28 @@ export function document(
     model?: string;
     credentialReference?: string;
     gatewayPort?: number;
+    dashboardPort?: number;
     agent?: "openclaw" | "hermes";
     searchProvider?: "brave" | "tavily";
   } = {},
 ): ConfigExportDocument {
+  const agent = overrides.agent ?? "openclaw";
+  const settings =
+    agent === "openclaw"
+      ? {
+          interfaces: { dashboard: { port: overrides.dashboardPort ?? 18_789 } },
+          ...(overrides.searchProvider
+            ? {
+                plugins: {
+                  external: {
+                    paths: [`/sandbox/plugins/${overrides.searchProvider}`],
+                    entries: { [overrides.searchProvider]: { enabled: true } },
+                  },
+                },
+              }
+            : {}),
+        }
+      : undefined;
   return {
     apiVersion: "nemoclaw.nvidia.com/v1alpha1",
     kind: "NemoClawConfig",
@@ -128,10 +146,13 @@ export function document(
         sandbox: {
           image: { ref: V1_IMAGE_REF_PLACEHOLDER },
           network: { policy: { explicit: POLICY } },
-          harness: { kind: `nvidia.fabric.${overrides.agent ?? "openclaw"}` },
+          harness: {
+            kind: `nvidia.fabric.${agent}`,
+            ...(settings === undefined ? {} : { settings }),
+          },
           agent: {
             name: "primary",
-            ...(overrides.agent === "hermes" ? { auth: { method: "api-key" } } : {}),
+            ...(agent === "hermes" ? { auth: { method: "api-key" } } : {}),
             ...(overrides.searchProvider
               ? { integrationRefs: [`${overrides.searchProvider}-search`] }
               : {}),

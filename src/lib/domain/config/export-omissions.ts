@@ -11,6 +11,7 @@ import {
   openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
+import { mapExportInterfaces, type ExportInterfaceMappingOptions } from "./export-interfaces";
 
 /** A JSON value from the V0 source that is safe to repeat in the export report. */
 export type ExportOmissionValue =
@@ -89,17 +90,9 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
 function fabricImageOmissions(
   source: VerifiedExportSource,
   hasAgentImage: boolean,
+  interfaceOptions?: ExportInterfaceMappingOptions,
 ): ExportOmission[] {
-  const found: ExportOmission[] = [];
-  if (source.agent !== "langchain-deepagents-code") {
-    found.push(
-      omitted(
-        "interfaces",
-        "no confirmed v1 equivalent: v0 interface ports and v1 interface ports are not known to mean the same thing.",
-        source.interfaces,
-      ),
-    );
-  }
+  const found: ExportOmission[] = [...mapExportInterfaces(source, interfaceOptions).omissions];
   if ("serving" in source.inference) {
     const backend = source.inference.serving.backend;
     const field = `services.${backend === "ollama" ? OLLAMA_SERVICE_NAME : VLLM_SERVICE_NAME}.image`;
@@ -244,11 +237,12 @@ export function exportOmissions(
   source: VerifiedExportSource,
   documentUid: NemoClawConfigDocumentUid,
   hasAgentImage = false,
+  interfaceOptions?: ExportInterfaceMappingOptions,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
     ...tuningOmissions(source),
-    ...fabricImageOmissions(source, hasAgentImage),
+    ...fabricImageOmissions(source, hasAgentImage, interfaceOptions),
     ...openClawSearchReview(source, documentUid),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),

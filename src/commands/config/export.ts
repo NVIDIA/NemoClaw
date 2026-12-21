@@ -16,11 +16,12 @@ export default class ConfigExportCommand extends NemoClawCommand {
   static description =
     "Export a secret-free v1alpha1 configuration from the registered sandbox and its current state. The command does not change the sandbox.";
   static usage = [
-    "config export <sandbox> --output <path|-> [--name <name>] [--version <tag>] [--force] [--json]",
+    "config export <sandbox> --output <path|-> [--name <name>] [--version <tag>] [--terminal|--no-terminal] [--terminal-port <port>] [--force] [--json]",
   ];
   static examples = [
     "<%= config.bin %> config export alpha --output nemoclaw.yaml",
     "<%= config.bin %> config export alpha --output -",
+    "<%= config.bin %> config export alpha --terminal --output nemoclaw.yaml",
   ];
   static args = { sandboxName: sandboxNameArg };
   static flags = {
@@ -37,6 +38,17 @@ export default class ConfigExportCommand extends NemoClawCommand {
       description:
         "Use the published agent image from this Agent Configs release. Defaults to the latest supported stable release.",
     }),
+    terminal: Flags.boolean({
+      allowNo: true,
+      description:
+        "Enable or disable the exported agent's v1 terminal UI interface when supported.",
+    }),
+    "terminal-port": Flags.integer({
+      description:
+        "Set the sandbox loopback port for the exported v1 terminal UI (implies --terminal).",
+      min: 1,
+      max: 65_535,
+    }),
     force: Flags.boolean({
       description: "Replace an existing regular file; refuse symlinks and other file types",
       default: false,
@@ -46,7 +58,8 @@ export default class ConfigExportCommand extends NemoClawCommand {
     {
       usage: "nemoclaw config export <sandbox>",
       description: "Export a sandbox to a NemoClaw configuration file",
-      flags: "--output <path|-> [--name <name>] [--version <tag>] [--force] [--json]",
+      flags:
+        "--output <path|-> [--name <name>] [--version <tag>] [--terminal|--no-terminal] [--terminal-port <port>] [--force] [--json]",
       group: "Sandbox Management",
       scope: "global",
       order: 11.5,
@@ -66,9 +79,37 @@ export default class ConfigExportCommand extends NemoClawCommand {
     return output === "-" ? { kind: "stdout" } : { kind: "file", outputPath: output, force };
   }
 
+  private terminalChoice(
+    terminalFlag: boolean | undefined,
+    terminalPort: number | undefined,
+  ): { readonly enabled: boolean; readonly port?: number } | undefined {
+    if (terminalFlag === false && terminalPort !== undefined) {
+      this.error("--terminal-port cannot be used with --no-terminal.");
+    }
+    if (terminalFlag === undefined && terminalPort === undefined) return undefined;
+    return {
+      enabled: terminalFlag ?? true,
+      ...(terminalPort === undefined ? {} : { port: terminalPort }),
+    };
+  }
+
+  private reportOutcome(
+    outcome: import("../../lib/actions/config/export").ConfigExportOutcome,
+  ): unknown {
+    if (!outcome.ok) this.error(formatConfigExportFailure(outcome.failure));
+    if (outcome.corporateCaOmitted) {
+      console.error(
+        "The source's corporate CA configuration is not included in the exported YAML. Review destination trust requirements before deployment.",
+      );
+    }
+    for (const omission of outcome.omissions) console.error(`Warning: ${omission.message}`);
+    return outcome.completion.kind === "file" ? outcome.completion.result : undefined;
+  }
+
   public async run(): Promise<unknown> {
     const { args, flags } = await this.parse(ConfigExportCommand);
     const json = this.jsonEnabled();
+    const terminal = this.terminalChoice(flags.terminal, flags["terminal-port"]);
     const documentName = flags.name ?? args.sandboxName;
     const [
       { isValidNemoClawConfigDocumentName, parseNemoClawConfigDocumentUid },
@@ -102,6 +143,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
         documentName,
         target,
         v1Release: flags.version,
+        ...(terminal === undefined ? {} : { terminal }),
       },
       {
         observe: (sandboxName) => observeStableExportSource(sandboxName, snapshotReader),
@@ -114,13 +156,6 @@ export default class ConfigExportCommand extends NemoClawCommand {
           }),
       },
     );
-    if (!outcome.ok) this.error(formatConfigExportFailure(outcome.failure));
-    if (outcome.corporateCaOmitted)
-      console.error(
-        "The source's corporate CA configuration is not included in the exported YAML. Review destination trust requirements before deployment.",
-      );
-    for (const omission of outcome.omissions) console.error(`Warning: ${omission.message}`);
-    const { completion } = outcome;
-    return completion.kind === "file" ? completion.result : undefined;
+    return this.reportOutcome(outcome);
   }
 }

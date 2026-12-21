@@ -434,11 +434,47 @@ describe("config export command", () => {
     },
   );
 
-  it("declares the required output and safe replacement flags (#10938)", () => {
+  it("rejects --terminal-port combined with --no-terminal before reading source state (#15438)", async () => {
+    await expect(
+      ConfigExportCommand.run(
+        ["alpha", "--output", "-", "--no-terminal", "--terminal-port", "9119"],
+        process.cwd(),
+      ),
+    ).rejects.toThrow("--terminal-port cannot be used with --no-terminal");
+    expect(mocks.observeStableExportSource).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { args: ["--terminal"], expected: { enabled: true } },
+    { args: ["--no-terminal"], expected: { enabled: false } },
+    { args: ["--terminal-port", "9200"], expected: { enabled: true, port: 9200 } },
+  ] as const)(
+    "forwards $args terminal flags to the config export builder (#15438)",
+    async ({ args, expected }) => {
+      vi.spyOn(process.stdout, "write").mockImplementation(((
+        _: string,
+        callback?: (error?: Error | null) => void,
+      ) => {
+        callback?.();
+        return true;
+      }) as typeof process.stdout.write);
+      await expect(
+        ConfigExportCommand.run(["alpha", "--output", "-", ...args], process.cwd()),
+      ).resolves.toBeUndefined();
+      expect(mocks.buildExportConfig).toHaveBeenCalledWith(
+        { sandboxName: "alpha" },
+        expect.objectContaining({ terminal: expected, v1Release: "v0.1.0" }),
+      );
+    },
+  );
+
+  it("declares the required output and safe replacement flags (#10938, #15438)", () => {
     expect(ConfigExportCommand.flags).toMatchObject({
       output: { char: "o", required: true },
       name: {},
       version: {},
+      terminal: { allowNo: true },
+      "terminal-port": {},
       force: { default: false },
     });
   });

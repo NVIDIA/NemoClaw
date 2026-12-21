@@ -528,7 +528,9 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
       finding(
         "spec.sandboxes[].harness.kind",
         "unsupported",
-        "V1alpha1 export requires OpenClaw, Hermes, or Deep Agents.",
+        entry.agent === "pi"
+          ? "V1alpha1 export does not support Classic Pi sandboxes yet; OpenClaw, Hermes, or Deep Agents is required. To enable Pi's terminal UI in a separate v1 configuration, use a bundle and image with Fabric 0.8.0+ Pi TUI support and set harness.kind to nvidia.fabric.pi, harness.settings.interfaces.terminal to {}, and harness.settings.sdk.enabled to false."
+          : "V1alpha1 export requires OpenClaw, Hermes, or Deep Agents.",
       ),
     );
   if (entry.pendingRouteReservation === true)

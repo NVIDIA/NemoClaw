@@ -12,6 +12,11 @@ import type {
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
+import {
+  mapExportInterfaces,
+  type ExportInterfaceMappingOptions,
+  type ExportTerminalChoice,
+} from "./export-interfaces";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -151,6 +156,7 @@ const FABRIC_HARNESS_KIND: Readonly<
 > = {
   openclaw: "nvidia.fabric.openclaw",
   hermes: "nvidia.fabric.hermes",
+  pi: "nvidia.fabric.pi",
   "langchain-deepagents-code": "nvidia.fabric.langchain.deepagents",
 };
 
@@ -224,8 +230,33 @@ export function exportFabricAdapter(
   return FABRIC_HARNESS_KIND[agent];
 }
 
-function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
-  const settings = searchPluginSettings(source);
+function mergeBaseHarnessSettings(
+  callerSettings: Readonly<Record<string, unknown>> | undefined,
+  pluginSettings: V1Alpha1ExportSandbox["harness"]["settings"],
+): Readonly<Record<string, unknown>> | undefined {
+  if (!callerSettings) return pluginSettings;
+  if (!pluginSettings?.plugins) return callerSettings;
+  const base = structuredClone(callerSettings) as Record<string, unknown>;
+  const existingPlugins =
+    base.plugins !== null && typeof base.plugins === "object" && !Array.isArray(base.plugins)
+      ? (base.plugins as Record<string, unknown>)
+      : {};
+  base.plugins = { ...existingPlugins, ...pluginSettings.plugins };
+  return base;
+}
+
+function exportHarness(
+  source: VerifiedExportSource,
+  interfaceOptions?: ExportInterfaceMappingOptions,
+): V1Alpha1ExportSandbox["harness"] {
+  const existingSettings = mergeBaseHarnessSettings(
+    interfaceOptions?.existingSettings,
+    searchPluginSettings(source),
+  );
+  const { harnessSettings: settings } = mapExportInterfaces(source, {
+    ...interfaceOptions,
+    ...(existingSettings === undefined ? {} : { existingSettings }),
+  });
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
@@ -294,6 +325,7 @@ function exportSandbox(
   providerName: string,
   agentImageRef: string,
   documentUid: NemoClawConfigDocumentUid,
+  interfaceOptions?: ExportInterfaceMappingOptions,
 ): V1Alpha1ExportSandbox {
   return {
     network: { policy: { explicit: exportedExplicitPolicy(source.policy) } },
@@ -314,7 +346,7 @@ function exportSandbox(
           },
         }
       : {}),
-    harness: exportHarness(source),
+    harness: exportHarness(source, interfaceOptions),
     agent: exportAgent(source, providerName),
   };
 }
@@ -336,10 +368,17 @@ export interface ExportConfigBuildIdentity {
   readonly documentUid: NemoClawConfigDocumentUid;
 }
 
+export interface BuildExportConfigOptions extends ExportConfigBuildIdentity {
+  readonly agentImageRef?: string;
+  readonly v1Release?: string;
+  readonly terminal?: ExportTerminalChoice;
+  readonly harnessSettings?: Readonly<Record<string, unknown>>;
+}
+
 /** Map one verified export source to an unbound aggregate document. */
 export function buildExportConfig(
   source: VerifiedExportSource,
-  identity: ExportConfigBuildIdentity & { readonly agentImageRef?: string },
+  identity: BuildExportConfigOptions,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
   const services = exportServices(source, targetBridgeAddress(identity.documentUid));
@@ -348,6 +387,13 @@ export function buildExportConfig(
     providerName,
     identity.agentImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
     identity.documentUid,
+    {
+      ...(identity.v1Release === undefined ? {} : { v1Release: identity.v1Release }),
+      ...(identity.terminal === undefined ? {} : { terminal: identity.terminal }),
+      ...(identity.harnessSettings === undefined
+        ? {}
+        : { existingSettings: identity.harnessSettings }),
+    },
   );
   const integrations = exportIntegrations(source);
   const candidate = {

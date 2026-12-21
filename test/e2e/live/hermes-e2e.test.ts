@@ -854,6 +854,7 @@ test(
       cleanup,
       enabled: securityPostureEnabled() || hermesDashboardE2eEnabled(),
       dashboardEnabled: hermesDashboardE2eEnabled(),
+      verifyTerminalChoice: true,
       sandbox,
       env: commandEnv(),
       host,

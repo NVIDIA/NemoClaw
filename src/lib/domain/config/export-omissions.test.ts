@@ -36,7 +36,6 @@ describe("export omissions (#14580)", () => {
       "inference.reasoning",
       "inference.reasoningEffort",
       "execution.heartbeatEvery",
-      "interfaces",
       "image.ref",
       "network.policy.explicit.filesystem_policy",
       "network.policy.explicit.process",
@@ -48,11 +47,14 @@ describe("export omissions (#14580)", () => {
     expect(await omittedFields(proxySnapshot())).toContain("proxy");
   });
 
-  it.each([
-    { agent: "OpenClaw", source: snapshot },
-    { agent: "Hermes", source: hermesSnapshot },
-  ])("reports the placeholder image and interfaces for $agent", async ({ source }) => {
-    expect(await omittedFields(source())).toEqual(
+  it("reports the placeholder image for OpenClaw and exports its loopback dashboard (#15438)", async () => {
+    const fields = await omittedFields(snapshot());
+    expect(fields).toContain("image.ref");
+    expect(fields).not.toContain("interfaces");
+  });
+
+  it("reports the placeholder image and unexported interfaces for Hermes", async () => {
+    expect(await omittedFields(hermesSnapshot())).toEqual(
       expect.arrayContaining(["interfaces", "image.ref"]),
     );
   });
@@ -93,7 +95,7 @@ describe("export omissions (#14580)", () => {
 });
 
 describe("export omissions for always-reported settings (#14580)", () => {
-  it("warns about tuning, tool disclosure and interfaces even when v0 holds its own defaults", async () => {
+  it("warns about tuning and tool disclosure even when v0 holds its own defaults", async () => {
     const fields = await omittedFields(snapshot());
     expect(fields).toEqual(
       expect.arrayContaining([
@@ -101,9 +103,9 @@ describe("export omissions for always-reported settings (#14580)", () => {
         "inference.contextWindow",
         "inference.reasoning",
         "inference.reasoningEffort",
-        "interfaces",
       ]),
     );
+    expect(fields).not.toContain("interfaces");
     expect(fields).not.toContain("execution.heartbeatEvery");
     expect(fields).not.toContain("proxy");
   });

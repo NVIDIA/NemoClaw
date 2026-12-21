@@ -106,22 +106,17 @@ const ExportAgentSchema = Type.Object(
   { additionalProperties: false },
 );
 // An OpenClaw search export loads exactly one search plugin from the mounted plugin volume.
-const OpenClawSearchSettingsSchema = Type.Union(
+const OpenClawSearchPluginsSchema = Type.Union(
   (["brave", "tavily"] as const).map((provider) =>
     Type.Object(
       {
-        plugins: Type.Object(
+        external: Type.Object(
           {
-            external: Type.Object(
+            paths: Type.Tuple([Type.Literal(`/sandbox/plugins/${provider}`)]),
+            entries: Type.Object(
               {
-                paths: Type.Tuple([Type.Literal(`/sandbox/plugins/${provider}`)]),
-                entries: Type.Object(
-                  {
-                    [provider]: Type.Object(
-                      { enabled: Type.Literal(true) },
-                      { additionalProperties: false },
-                    ),
-                  },
+                [provider]: Type.Object(
+                  { enabled: Type.Literal(true) },
                   { additionalProperties: false },
                 ),
               },
@@ -135,11 +130,48 @@ const OpenClawSearchSettingsSchema = Type.Union(
     ),
   ),
 );
+const ExportPortInterfaceSchema = Type.Object(
+  {
+    enabled: Type.Optional(Type.Boolean()),
+    port: Type.Integer({ minimum: 1024, maximum: 65_535 }),
+  },
+  { additionalProperties: false },
+);
+const ExportOpenClawDashboardInterfaceSchema = Type.Object(
+  {
+    enabled: Type.Optional(Type.Boolean()),
+    port: Type.Integer({ minimum: 1024, maximum: 65_425 }),
+  },
+  { additionalProperties: false },
+);
+const ExportTerminalInterfaceSchema = Type.Object(
+  {
+    enabled: Type.Optional(Type.Boolean()),
+    port: Type.Optional(Type.Integer({ minimum: 1024, maximum: 65_535 })),
+  },
+  { additionalProperties: false },
+);
+const ExportInterfacesSchema = Type.Object(
+  {
+    api: Type.Optional(ExportPortInterfaceSchema),
+    dashboard: Type.Optional(ExportOpenClawDashboardInterfaceSchema),
+    terminal: Type.Optional(ExportTerminalInterfaceSchema),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+const ExportHarnessSettingsSchema = Type.Object(
+  {
+    interfaces: Type.Optional(ExportInterfacesSchema),
+    plugins: Type.Optional(OpenClawSearchPluginsSchema),
+    sdk: Type.Optional(Type.Object({ enabled: Type.Boolean() }, { additionalProperties: false })),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
 const ExportHarnessFields = {
   runtime: Type.Optional(
     Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
   ),
-  settings: Type.Optional(OpenClawSearchSettingsSchema),
+  settings: Type.Optional(ExportHarnessSettingsSchema),
 };
 const ExportSandboxFields = {
   image: Type.Object(
@@ -228,6 +260,7 @@ const ExportSandboxSchema = Type.Object(
           Type.Literal("nvidia.fabric.langchain.deepagents"),
           Type.Literal("nvidia.fabric.hermes"),
           Type.Literal("nvidia.fabric.openclaw"),
+          Type.Literal("nvidia.fabric.pi"),
         ]),
         ...ExportHarnessFields,
       },
@@ -410,6 +443,7 @@ export interface ConfigExportSemantics {
   agent: string | null;
   runtimeProvider: string | null;
   gatewayPort: number | null;
+  dashboardInterfacePort: number | null;
   imageRef: string | null;
   inferenceProviderName: string | null;
   inferenceProvider: string | null;
@@ -479,6 +513,7 @@ export type ConfigExportRegistryEntry = Pick<
   SandboxEntry,
   | "name"
   | "agent"
+  | "dashboardPort"
   | "openshellDriver"
   | "gatewayName"
   | "gatewayPort"
@@ -791,6 +826,7 @@ function semanticsFromDocument(document: ConfigExportDocument): ConfigExportSema
     agent: sandbox?.harness.kind ?? null,
     runtimeProvider: Object.keys(document.spec.gateway.target)[0] ?? null,
     gatewayPort: document.spec.gateway.target.docker.port,
+    dashboardInterfacePort: sandbox?.harness.settings?.interfaces?.dashboard?.port ?? null,
     imageRef: sandbox?.image?.ref ?? null,
     inferenceProviderName: provider ? (providerName ?? null) : null,
     inferenceProvider: provider?.provider ?? null,
@@ -864,11 +900,18 @@ async function expectedSemantics(
   const expectedPolicy = exportedExplicitPolicy(
     requiredRecord(YAML.parse(policyDocument), "base policy"),
   );
+  const openClawDashboardPort = entry.agent === "openclaw" ? (entry.dashboardPort ?? 18_789) : null;
   return {
     sandboxName: instance.sandboxName,
     agent: exportedHarnessKind(manifest.document.spec.onboarding.agent),
     runtimeProvider: entry.openshellDriver ?? null,
     gatewayPort: entry.gatewayPort ?? null,
+    dashboardInterfacePort:
+      openClawDashboardPort !== null &&
+      openClawDashboardPort >= 1024 &&
+      openClawDashboardPort <= 65_425
+        ? openClawDashboardPort
+        : null,
     imageRef: V1_IMAGE_REF_PLACEHOLDER,
     inferenceProviderName: exportedProviderName(entry.provider),
     inferenceProvider:
@@ -894,6 +937,7 @@ function compareSemantics(
     "agent",
     "runtimeProvider",
     "gatewayPort",
+    "dashboardInterfacePort",
     "imageRef",
     "inferenceProviderName",
     "inferenceProvider",

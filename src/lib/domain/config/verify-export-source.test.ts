@@ -1275,7 +1275,9 @@ describe("dashboard settings export", () => {
     expect(explicit.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(explicit.writeStdout.mock.calls).toEqual(legacy.writeStdout.mock.calls);
     const document = asExportedConfig(YAML.parse(explicit.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("settings");
+    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
+      interfaces: { dashboard: { port: 18789 } },
+    });
   });
 
   it("preserves inference and execution tuning alongside dashboard settings (#10904)", async () => {
