@@ -131,7 +131,28 @@ impl QuestionResolver<'_> {
                         JourneyQuestionReason::ExplicitAsk
                     },
                     required,
-                    choices: finite_choices(&schema),
+                    choices: if field == GATEWAY_TARGET {
+                        let available = finite_choices(&schema);
+                        match &self.definition.offered_targets {
+                            Some(offered) => {
+                                let mut menu: Vec<Value> = offered
+                                    .iter()
+                                    .map(|name| Value::String(name.clone()))
+                                    .filter(|choice| available.contains(choice))
+                                    .collect();
+                                if let Some(current) = value.as_deref()
+                                    && available.contains(current)
+                                    && !menu.contains(current)
+                                {
+                                    menu.push(current.clone());
+                                }
+                                menu
+                            }
+                            None => available,
+                        }
+                    } else {
+                        finite_choices(&schema)
+                    },
                     suggestion: value
                         .map(Cow::into_owned)
                         .or_else(|| schema.get("default").cloned()),

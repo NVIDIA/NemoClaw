@@ -16,6 +16,7 @@ use std::{
     io::{IsTerminal, Read, Write},
     path::Path,
 };
+pub use tui::{SelectOption, SelectOutcome, select_inline};
 
 /// Read-only defaults for a new deployment with a fresh identity.
 pub enum Source<'a> {
@@ -65,13 +66,18 @@ pub async fn author(
         _ => ExpressMode::Off,
     };
     let state = load_journey(source, &capabilities)?;
-    let Some(yaml) = tui::run(capabilities, state, cancel, discover, express, output).await? else {
+    let Some(saved) = tui::run(capabilities, state, cancel, discover, express, output).await?
+    else {
         return Ok(false);
     };
     if cancel.is_cancelled() {
         return Err(Error::Cancelled.into());
     }
-    write_path(output, yaml.as_bytes())?;
+    write_path(output, saved.yaml.as_bytes())?;
+    // The terminal is restored: leave what was saved in the scrollback.
+    let _ = saved
+        .receipt
+        .write(&mut std::io::stderr(), tui::color_enabled());
     Ok(true)
 }
 
@@ -108,6 +114,21 @@ fn load_journey(
         .as_deref()
         .and_then(|harness| harness.strip_suffix("/harness/kind"));
     let overrides = sandbox.map(|sandbox| format!("{sandbox}/agent/inference/routes/0/overrides"));
+    let openclaw_values = sandbox.map(|sandbox| {
+        [(
+            format!("{sandbox}/harness/settings/interfaces"),
+            serde_json::json!({"dashboard": {"port": 18789}}),
+        )]
+    });
+    let hermes_values = sandbox.map(|sandbox| {
+        [(
+            format!("{sandbox}/harness/settings/interfaces"),
+            serde_json::json!({
+                "dashboard": {"port": 9119},
+                "terminal": {"port": 9119},
+            }),
+        )]
+    });
     let pi_values = sandbox
         .zip(overrides.as_deref())
         .map(|(sandbox, overrides)| {
@@ -126,6 +147,10 @@ fn load_journey(
                 ),
             ]
         });
+    let model = overrides
+        .as_deref()
+        .map(|overrides| format!("{overrides}/model"));
+    let image = sandbox.map(|sandbox| format!("{sandbox}/image/ref"));
     let model_limits = overrides.as_deref().map(|overrides| {
         [
             format!("{overrides}/maxTokens"),
@@ -144,6 +169,17 @@ fn load_journey(
             "nvidia.fabric.hermes",
             "nvidia.fabric.pi",
         ])
+        // Offer local container engines by default; a template that names a
+        // cluster target still keeps it.
+        .offer_targets(["docker", "podman"])
+        // Enable default interactive interfaces for OpenClaw (Control UI) and
+        // Hermes (browser dashboard + terminal UI) so new deployments can be
+        // used right away after onboarding.
+        .harness_values(
+            "nvidia.fabric.openclaw",
+            openclaw_values.into_iter().flatten(),
+        )
+        .harness_values("nvidia.fabric.hermes", hermes_values.into_iter().flatten())
         // A person works with Pi through its terminal UI, which runs only
         // without Pi's embedded SDK session. For a model Pi doesn't ship, Pi
         // also needs its input kinds and cost rates; zero rates turn off
@@ -154,11 +190,13 @@ fn load_journey(
         .ask_for_harness("nvidia.fabric.pi", model_limits.into_iter().flatten())
         .ask(["/spec/gateway/target", "inference:preset"])
         .ask([JourneyScope::InferenceApi])
+        .ask(model)
         .ask([JourneyScope::RouteModels])
         // Adapter settings keep their defaults, including messaging channels
         // until onboarding has a channel journey. Optional native settings
         // keep theirs too; Fabric-required and invalid ones are still asked.
         .omit([JourneyScope::ActiveAdapterSettings])
+        .ask(image)
         .ask(["network:presets"])
         .ask([JourneyScope::DeploymentFields])
         .omit([

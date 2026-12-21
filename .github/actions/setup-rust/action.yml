@@ -11,9 +11,10 @@ inputs:
     # would recompile, such as a change to the environment `cargo ci` gives
     # Cargo; v5 and native-bundle-v4 drop the C objects compiled on Ubuntu
     # 24.04, whose newer glibc headers Linux bundles must not need, now that
-    # Linux builds run on Ubuntu 22.04.
+    # Linux builds run on Ubuntu 22.04; v6 clears PKG_CONFIG_PATH on hosted
+    # runners so Python patch updates no longer invalidate aws-lc-sys.
     description: Separate dependency caches for distinct build jobs.
-    default: native-deps-v5
+    default: native-deps-v6
   save-cache:
     description: Write Rust dependencies on v1; the second unit-test job and live jobs only restore the native cache.
     default: "true"
@@ -58,6 +59,18 @@ runs:
     # or build hash, so a cache restored from an older key also keeps every
     # earlier build. A profile change rebuilds every dependency, and new months
     # bound the slower growth from lockfile updates: either starts a fresh cache.
+    # actions/setup-python exports PKG_CONFIG_PATH into hostedtoolcache/Python/X.Y.Z,
+    # which drifts across runner image updates and differs from jobs without Python
+    # (such as E2E build images). aws-lc-sys watches PKG_CONFIG_PATH and rebuilds
+    # itself and its rustls/reqwest dependents whenever it changes. Clear it on
+    # hosted runners for the shared native-deps cache so every caller and saved
+    # cache sees the same empty value without invalidating native-bundle or images.
+    - name: Clear PKG_CONFIG_PATH for the shared dependency cache
+      if: runner.os != 'Windows' && inputs.cache-prefix == 'native-deps-v6'
+      shell: bash
+      run: |
+        [ "$RUNNER_ENVIRONMENT" = github-hosted ] || exit 0
+        echo "PKG_CONFIG_PATH=" >> "$GITHUB_ENV"
     - name: Select the dependency cache generation
       id: generation
       shell: bash

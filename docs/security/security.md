@@ -181,8 +181,8 @@ These rules limit what the configuration and machine fields carry:
 
 - **Model names** are sent as written in the configuration, from each sandbox's default route. A name longer than 64 characters, or one that could hold a path or an address, such as `/home/alice/llama-3-8b` or `10.0.0.5:8000/llama`, is sent as `unknown`.
 - **Harness IDs** are sent as written only when the bundled Fabric catalog lists them. Any other ID is sent as `other`.
-- **Inference endpoints** are matched on the machine against `local`, `build.nvidia.com`, `inference.nvidia.com`, `openai`, and `anthropic`. Only the matched word is sent, or `other`; the URL is never sent.
-- **Machine details** are read locally, and only a word from a fixed list is sent.
+- **Inference endpoints** are sent as the endpoint's main domain, such as `x.ai` for `https://api.x.ai/v1`. For NVIDIA, Amazon Web Services, Azure, and Google APIs the full host name is sent, such as `integrate.api.nvidia.com`. A local or private address is sent as `local` and any other IP address as `ip-address`. The path, port, and IP address are never sent.
+- **Machine details** are read locally. NVIDIA machines and the major clouds are named, such as `dgx-spark` or `gcp`; otherwise the firmware's vendor and product names are sent as read, in lowercase, such as `dell inc.` and `poweredge r760xa`.
 
 The record never carries deployment, sandbox, service, agent, user, or host names, file paths, URLs, endpoint or IP addresses, image names, credentials, prompts, or error text.
 

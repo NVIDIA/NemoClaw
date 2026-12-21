@@ -30,36 +30,8 @@ pub(crate) enum CommandResult {
     },
     Authored {
         path: Option<std::path::PathBuf>,
-        missing_credentials: Vec<(String, &'static str)>,
     },
     Operation(Box<OperationResult>),
-}
-
-fn saved_document(
-    path: std::path::PathBuf,
-    document: &Document,
-    mut available: impl FnMut(&str) -> bool,
-) -> CommandResult {
-    let plan = document.plan_credential_names();
-    let missing_credentials = document
-        .credential_names()
-        .into_iter()
-        .filter(|name| !available(name))
-        .map(|name| {
-            (
-                name.to_owned(),
-                if plan.contains(&name) {
-                    "plan"
-                } else {
-                    "apply"
-                },
-            )
-        })
-        .collect();
-    CommandResult::Authored {
-        path: Some(path),
-        missing_credentials,
-    }
 }
 
 /// Runs the command, and puts in `read` the document it read: the input of
@@ -78,33 +50,8 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         command,
         ..
     } = cli;
-    if let Command::Onboard { file, output, .. } = &command {
-        let source = file.as_deref().map_or(
-            nemoclaw_onboarding::Source::Defaults,
-            nemoclaw_onboarding::Source::Template,
-        );
-        let saved = nemoclaw_onboarding::author(
-            source,
-            output,
-            true,
-            command.express_mode(),
-            cancel,
-            option_env!("NEMOCLAW_BUNDLE_VERSION"),
-        )
-        .await?;
-        return if saved {
-            let document = document(output, tokio::io::empty(), cancel).await?;
-            *read = Some(document.clone());
-            Ok(saved_document(output.clone(), &document, |name| {
-                use nemoclaw_sdk::Secrets as _;
-                nemoclaw_sdk::EnvironmentSecrets.resolve(name).is_ok()
-            }))
-        } else {
-            Ok(CommandResult::Authored {
-                path: None,
-                missing_credentials: Vec::new(),
-            })
-        };
+    if let Command::Onboard { .. } = &command {
+        unreachable!("onboard is handled by onboard::run before dispatch");
     }
     if let Command::Export {
         file: Some(file),
@@ -260,27 +207,6 @@ mod tests {
             };
             assert_eq!(gateway.target.local().unwrap().docker_desktop, enabled);
         }
-    }
-
-    #[test]
-    fn saving_reminds_about_missing_credentials_at_the_stage_that_needs_them() {
-        let document = Document::parse(
-            include_bytes!("../../../examples/onboarding/openclaw.yaml").as_slice(),
-        )
-        .unwrap();
-        let cli = Cli::try_parse_from(["nemoclaw", "onboard"]).unwrap();
-        let result = saved_document("deployment.yaml".into(), &document, |_| false);
-        let text = crate::formatting::render(
-            result,
-            crate::args::OutputFormat::Text,
-            &crate::formatting::RenderContext::new(&cli),
-        )
-        .unwrap();
-        assert!(
-            text.contains("NVIDIA_API_KEY: not set; apply will ask"),
-            "{text}"
-        );
-        assert!(text.contains("not saved in the deployment file"), "{text}");
     }
 
     struct ForbiddenInput;

@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{app::JourneyWizard, logo::BrandImage};
+use super::{
+    app::JourneyWizard,
+    hero,
+    logo::BrandImage,
+    motion::{Motion, Scene, reduced_motion_enabled},
+    receipt::Receipt,
+};
 use crate::express::{self, ExpressMode, Host, Offer};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use nemoclaw_authoring::{
@@ -13,8 +19,59 @@ use nemoclaw_sdk::discovery::{DiscoveryObservations, plan_queries};
 use nemoclaw_sdk::{
     CancellationToken, EnvironmentSecrets, Error, config::Document, discovery::DiscoveryQuery,
 };
-use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
-use std::{collections::VecDeque, io, path::Path, time::Duration};
+use ratatui::{
+    Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, buffer::Buffer, layout::Rect,
+};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+/// One frame every ~33 ms: about 30 frames a second.
+const FRAME: Duration = Duration::from_millis(33);
+/// With reduced motion, how long to wait for input before checking for
+/// cancellation again. Nothing is drawn when the wait ends.
+const IDLE_WAIT: Duration = Duration::from_millis(250);
+
+/// When frames are due: about 30 a second, or none at rest with reduced motion.
+struct Pace {
+    drawn: Instant,
+    reduced: bool,
+}
+
+impl Pace {
+    fn new(now: Instant, reduced: bool) -> Self {
+        Self {
+            drawn: now,
+            reduced,
+        }
+    }
+
+    /// Whether the next idle frame is due; with reduced motion, never.
+    fn due(&self, now: Instant) -> bool {
+        !self.reduced && now.saturating_duration_since(self.drawn) >= FRAME
+    }
+
+    /// How long to wait for input before the next idle frame.
+    fn until_due(&self, now: Instant) -> Duration {
+        if self.reduced {
+            return IDLE_WAIT;
+        }
+        FRAME
+            .saturating_sub(now.saturating_duration_since(self.drawn))
+            .max(Duration::from_millis(1))
+    }
+}
+
+/// What the questionnaire saved, and the receipt to leave in the scrollback
+/// once the file is written.
+pub(crate) struct Saved {
+    pub(crate) yaml: String,
+    pub(crate) receipt: Receipt,
+}
 
 struct TerminalGuard {
     brand: Option<BrandImage>,
@@ -26,8 +83,15 @@ impl TerminalGuard {
         if let Err(error) = crossterm::execute!(
             io::stderr(),
             crossterm::terminal::EnterAlternateScreen,
-            crossterm::cursor::Hide
+            crossterm::cursor::Hide,
+            crossterm::event::EnableBracketedPaste
         ) {
+            let _ = crossterm::execute!(
+                io::stderr(),
+                crossterm::event::DisableBracketedPaste,
+                crossterm::terminal::LeaveAlternateScreen,
+                crossterm::cursor::Show
+            );
             let _ = crossterm::terminal::disable_raw_mode();
             return Err(error);
         }
@@ -42,10 +106,133 @@ impl Drop for TerminalGuard {
         }
         let _ = crossterm::execute!(
             io::stderr(),
+            crossterm::event::DisableBracketedPaste,
             crossterm::terminal::LeaveAlternateScreen,
             crossterm::cursor::Show
         );
         let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+/// Whether colour is wanted: `NO_COLOR` set to anything but empty turns it off.
+pub(crate) fn color_enabled() -> bool {
+    std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+}
+
+/// The terminal with its clock: full frames of the questionnaire, and while
+/// the target is read, the header alone repainted over the last full frame.
+struct Stage {
+    terminal: Terminal<CrosstermBackend<io::Stderr>>,
+    motion: Motion,
+    brand: Option<BrandImage>,
+    snapshot: Option<Buffer>,
+    hero: Option<(Rect, bool)>,
+    loading: Option<Rect>,
+    pace: Pace,
+    /// The scene last drawn, so reduced motion repaints only what changed.
+    shown: Option<Scene>,
+}
+
+impl Stage {
+    /// Whether the next frame is due.
+    fn due(&self, now: Instant) -> bool {
+        self.pace.due(now)
+    }
+
+    /// How long until the next frame.
+    fn until_due(&self, now: Instant) -> Duration {
+        self.pace.until_due(now)
+    }
+
+    /// Draw the whole questionnaire for this moment.
+    fn draw(&mut self, wizard: &JourneyWizard) -> io::Result<()> {
+        let now = Instant::now();
+        self.motion.observe(wizard, now);
+        let scene = self.motion.scene(now);
+        let brand = self.brand;
+        let completed = self
+            .terminal
+            .draw(|frame| wizard.render_scene(frame, brand, &scene))?;
+        self.snapshot = Some(completed.buffer.clone());
+        self.hero = wizard.hero.get();
+        self.loading = wizard.loading.get();
+        self.pace.drawn = now;
+        self.shown = Some(scene);
+        Ok(())
+    }
+
+    /// Draw the questionnaire while the target answers `status`.
+    fn scan(&mut self, wizard: &JourneyWizard, status: &'static str) -> io::Result<()> {
+        let now = Instant::now();
+        self.motion.begin_scan(status, now);
+        // Settle title decode immediately so the heading never freezes as
+        // braille dots while a network or engine read runs.
+        self.motion.observe(wizard, now);
+        self.motion.skip();
+        self.draw(wizard)
+    }
+
+    /// While a read holds the questionnaire, keep the header alive: repaint
+    /// it over the last full frame when a frame is due. With reduced motion,
+    /// repaint only when the scene changed, as when the read's status shows.
+    fn tick(&mut self) -> io::Result<()> {
+        let now = Instant::now();
+        let reduced = self.pace.reduced;
+        if !reduced && !self.due(now) {
+            return Ok(());
+        }
+        let (Some(snapshot), Some((area, compact))) = (&self.snapshot, self.hero) else {
+            return Ok(());
+        };
+        // A resize lands after the read; until then the last frame stands.
+        if self.terminal.get_frame().area() != snapshot.area {
+            return Ok(());
+        }
+        let scene = self.motion.scene(now);
+        if reduced && self.shown.as_ref() == Some(&scene) {
+            return Ok(());
+        }
+        let brand = self.brand;
+        self.terminal.draw(|frame| {
+            let buffer = frame.buffer_mut();
+            buffer.clone_from(snapshot);
+            for y in area.top()..area.bottom() {
+                for x in area.left()..area.right() {
+                    if let Some(cell) = buffer.cell_mut((x, y)) {
+                        cell.reset();
+                    }
+                }
+            }
+            hero::render(buffer, area, &scene, brand, compact);
+            if let Some(loading_area) = self.loading {
+                super::view::render_loading(buffer, loading_area, &scene);
+            }
+            if !scene.color {
+                for cell in buffer.content.iter_mut() {
+                    cell.set_fg(ratatui::style::Color::Reset)
+                        .set_bg(ratatui::style::Color::Reset);
+                }
+            }
+        })?;
+        self.pace.drawn = now;
+        self.shown = Some(scene);
+        Ok(())
+    }
+}
+
+/// What the header says while the target answers what `wizard` needs.
+fn scan_status(wizard: &JourneyWizard) -> &'static str {
+    match target_probe(wizard).first() {
+        Some(DiscoveryQuery::Engine(_)) => "Scanning local engines…",
+        Some(DiscoveryQuery::Inference(_)) => "Querying model catalog…",
+        Some(DiscoveryQuery::AgentImages(_) | DiscoveryQuery::RuntimeImages(_)) => {
+            "Listing local images…"
+        }
+        Some(DiscoveryQuery::Fabric(_)) => "Inspecting the agent image…",
+        Some(DiscoveryQuery::Credential(_)) => "Checking credentials…",
+        Some(DiscoveryQuery::Gateway(_)) => "Reaching the gateway…",
+        Some(DiscoveryQuery::Hardware(_)) => "Reading this machine…",
+        None => "Reading this machine…",
     }
 }
 
@@ -56,23 +243,40 @@ pub(crate) async fn run(
     discover: bool,
     express: ExpressMode,
     output: &Path,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
+) -> Result<Option<Saved>, Box<dyn std::error::Error>> {
     let mut guard = TerminalGuard::enter()?;
     let area = crossterm::terminal::size().map(|(width, height)| Rect::new(0, 0, width, height))?;
     let brand =
         BrandImage::detect(area.width).filter(|brand| brand.transmit(&mut io::stderr()).is_ok());
     guard.brand = brand;
-    let mut terminal = Terminal::with_options(
+    let terminal = Terminal::with_options(
         CrosstermBackend::new(io::stderr()),
         TerminalOptions {
             viewport: Viewport::Fixed(area),
         },
     )?;
+    let now = Instant::now();
+    let reduced = reduced_motion_enabled();
+    let stage = RefCell::new(Stage {
+        terminal,
+        motion: Motion::new(now, color_enabled()).with_reduced_motion(reduced),
+        brand,
+        snapshot: None,
+        hero: None,
+        loading: None,
+        pace: Pace::new(now, reduced),
+        shown: None,
+    });
     let mut wizard = JourneyWizard::new(capabilities, state)
         .with_local_engine_candidates(nemoclaw_discovery::local_engine_candidates())
         .with_output(output.to_owned());
     let mut needs_render = true;
     let mut queued_events = VecDeque::new();
+    // Keep the header alive while a read holds the questionnaire.
+    let animated_poll = || {
+        let _ = stage.borrow_mut().tick();
+        poll_pending_event()
+    };
     loop {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled.into());
@@ -91,34 +295,50 @@ pub(crate) async fn run(
                 read_host,
                 cancel,
                 &mut queued_events,
-                poll_pending_event,
-                |wizard| {
-                    terminal
-                        .draw(|frame| wizard.render_with_brand(frame, brand))
-                        .map(|_| ())
-                },
+                animated_poll,
+                |wizard| stage.borrow_mut().scan(wizard, scan_status(wizard)),
             )
             .await?
         {
             return Ok(None);
         }
-        if needs_render {
-            terminal.draw(|frame| wizard.render_with_brand(frame, brand))?;
-            needs_render = false;
+        {
+            let mut stage = stage.borrow_mut();
+            if stage.motion.clear_scan() {
+                stage.motion.trigger_reveal(Instant::now());
+            }
+            if needs_render || stage.due(Instant::now()) {
+                stage.draw(&wizard)?;
+                needs_render = false;
+            }
         }
         if wizard.accepted {
-            return Ok(Some(wizard.saved_yaml()?));
+            celebrate(&stage, &wizard)?;
+            let receipt = Receipt::of(&wizard);
+            return Ok(Some(Saved {
+                yaml: wizard.saved_yaml()?,
+                receipt,
+            }));
         }
         let event = if let Some(event) = queued_events.pop_front() {
             event
         } else {
-            if !crossterm::event::poll(Duration::from_millis(50))? {
+            let wait = stage.borrow().until_due(Instant::now());
+            if !crossterm::event::poll(wait)? {
                 continue;
             }
             crossterm::event::read()?
         };
         if let Event::Resize(width, height) = event {
-            terminal.resize(Rect::new(0, 0, width, height))?;
+            stage
+                .borrow_mut()
+                .terminal
+                .resize(Rect::new(0, 0, width, height))?;
+            needs_render = true;
+            continue;
+        }
+        if let Event::Paste(text) = &event {
+            wizard.paste(text);
             needs_render = true;
             continue;
         }
@@ -128,6 +348,8 @@ pub(crate) async fn run(
         if key.kind != KeyEventKind::Press {
             continue;
         }
+        // A key never waits for a transition: it finishes any still playing.
+        stage.borrow_mut().motion.skip();
         needs_render = true;
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Err(Error::Cancelled.into());
@@ -140,6 +362,9 @@ pub(crate) async fn run(
                     .ok()
                     .and_then(|resolution| resolution.assessment().document().cloned());
                 if let (true, Some(document)) = (discover, document) {
+                    stage
+                        .borrow_mut()
+                        .scan(&wizard, "Reading the target for defaults…")?;
                     let discovery_cancel = cancel.child_token();
                     let observed = wait_for_discovery(
                         observe_target(
@@ -150,7 +375,7 @@ pub(crate) async fn run(
                         cancel,
                         &discovery_cancel,
                         &mut queued_events,
-                        poll_pending_event,
+                        animated_poll,
                     )
                     .await;
                     match observed {
@@ -174,14 +399,19 @@ pub(crate) async fn run(
             continue;
         }
         match key.code {
+            // Esc closes an open filter first; otherwise it quits.
+            KeyCode::Esc if wizard.filtering() => wizard.press(key),
             KeyCode::Esc => return Ok(None),
             KeyCode::Enter if discover && wizard.reviewing() => {
+                stage
+                    .borrow_mut()
+                    .scan(&wizard, "Checking your environment…")?;
                 match accept_review(
                     &mut wizard,
                     read_target,
                     cancel,
                     &mut queued_events,
-                    poll_pending_event,
+                    animated_poll,
                 )
                 .await
                 {
@@ -194,6 +424,27 @@ pub(crate) async fn run(
             _ => wizard.press(key),
         }
     }
+}
+
+/// Run the celebratory wave down the completed steps. Any key ends it at
+/// once; Ctrl+C still cancels. With reduced motion there is no wave.
+fn celebrate(stage: &RefCell<Stage>, wizard: &JourneyWizard) -> Result<(), Error> {
+    let terminal_error = |_| Error::State("terminal output could not be drawn");
+    stage.borrow_mut().motion.celebrate(Instant::now());
+    while stage.borrow().motion.celebrating(Instant::now()) {
+        stage.borrow_mut().draw(wizard).map_err(terminal_error)?;
+        let wait = stage.borrow().until_due(Instant::now());
+        if crossterm::event::poll(wait).map_err(terminal_error)?
+            && let Event::Key(key) = crossterm::event::read().map_err(terminal_error)?
+            && key.kind == KeyEventKind::Press
+        {
+            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                return Err(Error::Cancelled);
+            }
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn poll_pending_event() -> io::Result<Option<Event>> {
@@ -240,7 +491,8 @@ async fn wait_for_discovery<T>(
     mut poll: impl FnMut() -> io::Result<Option<Event>>,
 ) -> Result<Option<T>, Error> {
     tokio::pin!(future);
-    let mut interval = tokio::time::interval(Duration::from_millis(25));
+    // Often enough to keep keys responsive and the header at ~30 frames a second.
+    let mut interval = tokio::time::interval(Duration::from_millis(16));
     loop {
         tokio::select! {
             biased;
@@ -722,5 +974,25 @@ mod tests {
         assert!(matches!(result, Ok(None)));
         assert!(discovery_cancel.is_cancelled());
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn reduced_motion_never_schedules_an_idle_frame() {
+        let start = Instant::now();
+        let pace = Pace::new(start, true);
+        for ms in [0, 33, 100, 10_000] {
+            let now = start + Duration::from_millis(ms);
+            assert!(!pace.due(now), "due at {ms} ms");
+            assert!(pace.until_due(now) >= IDLE_WAIT, "at {ms} ms");
+        }
+    }
+
+    #[test]
+    fn full_motion_draws_about_thirty_frames_a_second() {
+        let start = Instant::now();
+        let pace = Pace::new(start, false);
+        assert!(!pace.due(start));
+        assert!(pace.until_due(start) <= FRAME);
+        assert!(pace.due(start + FRAME));
     }
 }

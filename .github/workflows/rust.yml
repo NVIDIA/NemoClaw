@@ -131,9 +131,15 @@ jobs:
       hcl-hosted: ${{ needs.plan.outputs.suite == 'hcl' && inputs.hcl-hosted == true }}
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
     secrets: inherit
+  # GitHub-hosted macOS runners share a small enterprise concurrency pool. Skip
+  # darwin_arm64 when the validation plan selects no bundle, lifecycle, or
+  # installer work (for example, docs-only PRs); Linux and Windows still run the
+  # workspace unit, formatting, lint, and schema checks.
   darwin_arm64:
     needs: plan
-    if: needs.plan.outputs.suite == 'ci'
+    if: >-
+      needs.plan.outputs.suite == 'ci' &&
+      (needs.plan.outputs.bundle == 'true' || needs.plan.outputs.lifecycle == 'true' || needs.plan.outputs.installer == 'true')
     uses: ./.github/workflows/bundle-platform.yml
     with:
       runner: macos-15
@@ -333,5 +339,13 @@ jobs:
     steps:
       - name: Require all checks for this platform
         env:
+          PLATFORM: ${{ matrix.platform }}
+          PLAN_RESULT: ${{ needs.plan.result }}
           RESULT: ${{ needs[matrix.platform].result }}
-        run: test "$RESULT" = success
+          DARWIN_SELECTED: ${{ needs.plan.outputs.bundle == 'true' || needs.plan.outputs.lifecycle == 'true' || needs.plan.outputs.installer == 'true' }}
+        run: |
+          if [ "$PLATFORM" = darwin_arm64 ] && [ "$PLAN_RESULT" = success ] && [ "$DARWIN_SELECTED" = false ] && [ "$RESULT" = skipped ]; then
+            echo "Skipped darwin_arm64: no bundle, lifecycle, or installer inputs changed; Linux and Windows ran unit checks." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$RESULT" = success
