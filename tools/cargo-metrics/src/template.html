@@ -414,7 +414,7 @@ pre.snippet {
   position: fixed; pointer-events: none; z-index: 90;
   background: var(--surface); color: var(--ink);
   border: 1px solid var(--border-strong); border-radius: 7px;
-  padding: 10px 12px; max-width: 350px; box-shadow: var(--shadow-tip);
+  padding: 10px 12px; max-width: 480px; box-shadow: var(--shadow-tip);
   font-size: 12px; display: none;
 }
 #tooltip .tt-title { font-weight: 700; margin-bottom: 6px; word-break: break-all; font-size: 11.5px; }
@@ -466,15 +466,35 @@ th[data-metric] { cursor: pointer; }
 }
 .code-link:hover { border-color: var(--accent); background: var(--accent-soft); }
 .prompt-btn {
-  display: inline-flex; align-items: center; gap: 3px;
+  display: inline-flex; align-items: center; gap: 4px;
   border: 1px solid var(--border); background: var(--surface);
   color: var(--ink-2); border-radius: 4px;
-  padding: 1px 6px; font-size: 11px; font-weight: 500;
+  padding: 2px 7px; font-size: 11px; font-weight: 500;
   cursor: pointer; white-space: nowrap;
   transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
 }
+.prompt-btn svg { width: 11px; height: 11px; flex-shrink: 0; }
 .prompt-btn:hover { border-color: var(--border-strong); color: var(--ink); background: var(--hover); }
 .prompt-btn.copied { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.tt-prompt {
+  white-space: pre-wrap; font-size: 11px; line-height: 1.5;
+  color: var(--ink); background: var(--code-bg);
+  border: 1px solid var(--border); border-radius: 5px;
+  padding: 10px 11px; margin-top: 6px;
+  max-height: min(420px, 56vh); overflow-y: auto;
+  user-select: text;
+}
+#prompt-popover {
+  position: fixed; z-index: 92; display: none;
+  width: min(540px, 92vw);
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border-strong); border-radius: 8px;
+  padding: 10px 12px 12px 12px; box-shadow: var(--shadow-tip);
+  font-size: 12px;
+}
+#prompt-popover .pp-hdr {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
 
 /* Glossary View */
 .glossary-group { margin-top: 26px; }
@@ -992,6 +1012,7 @@ th[data-metric] { cursor: pointer; }
 </div>
 
 <div id="tooltip"></div>
+<div id="prompt-popover" role="tooltip"></div>
 <div id="drawer-backdrop"></div>
 <aside id="drawer" aria-label="File Inspector">
   <div class="drawer-head">
@@ -1000,7 +1021,7 @@ th[data-metric] { cursor: pointer; }
       <div id="drawer-sub" style="font-size:12px;color:var(--ink-2);margin-top:3px;"></div>
     </div>
     <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
-      <button class="prompt-btn" id="drawer-copy-prompt" style="padding:4px 9px;font-size:11.5px;">Copy prompt</button>
+      <button class="prompt-btn" id="drawer-copy-prompt" style="padding:4px 9px;font-size:11.5px;"></button>
       <button class="code-link" id="drawer-view-code" style="padding:4px 9px;font-size:11.5px;">View source</button>
       <button class="btn" id="drawer-close" aria-label="Close inspector" style="padding:4px 9px;">Esc</button>
     </div>
@@ -1401,6 +1422,24 @@ document.addEventListener('mouseout', (e) => {
 // =========================================================================
 // Agent Prompt Templates (Investigate & Propose before Editing)
 // =========================================================================
+const ICON_COPY = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.75A1.25 1.25 0 0 0 9.25 2.5h-5.5A1.25 1.25 0 0 0 2.5 3.75v5.5a1.25 1.25 0 0 0 1.25 1.25H5.5"/></svg>`;
+const ICON_CHECK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>`;
+const PROMPT_BTN_LABEL = `${ICON_COPY}<span>Prompt</span>`;
+const PROMPT_STORE = new Map();
+let promptSeq = 0;
+
+function registerPrompt(text) {
+  const id = `p${++promptSeq}`;
+  PROMPT_STORE.set(id, text);
+  return id;
+}
+
+function promptBtnHtml(text, stopProp = false) {
+  const id = registerPrompt(text);
+  const stop = stopProp ? 'event.stopPropagation();' : '';
+  return `<button class="prompt-btn" data-prompt-id="${id}" onclick="${stop}copyPromptById(this,'${id}')">${PROMPT_BTN_LABEL}</button>`;
+}
+
 async function copyText(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
     try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
@@ -1418,11 +1457,95 @@ async function copyText(text) {
 
 async function copyPrompt(btn, text) {
   await copyText(text);
-  const orig = btn.textContent;
-  btn.textContent = 'Copied';
+  btn.innerHTML = `${ICON_CHECK}<span>Copied</span>`;
   btn.classList.add('copied');
-  setTimeout(() => { btn.textContent = orig; btn.classList.remove('copied'); }, 1500);
+  setTimeout(() => { btn.innerHTML = PROMPT_BTN_LABEL; btn.classList.remove('copied'); }, 1500);
 }
+
+function copyPromptById(btn, id) {
+  const text = PROMPT_STORE.get(id);
+  if (text) copyPrompt(btn, text);
+}
+
+// Interactive hovercard preview for all Prompt buttons (grace delay allows moving into popover to scroll)
+const promptPop = $('#prompt-popover');
+let promptHideTimer = null;
+let activePromptId = null;
+
+function openPromptPopover(btn, id) {
+  const text = PROMPT_STORE.get(id);
+  if (!text) return;
+  clearTimeout(promptHideTimer);
+  activePromptId = id;
+  promptPop.innerHTML = `
+    <div class="pp-hdr">
+      <span style="font-weight:700;font-size:11.5px;">Prompt preview</span>
+      <button class="prompt-btn" onclick="copyPromptById(this,'${id}')">${PROMPT_BTN_LABEL}</button>
+    </div>
+    <div class="tt-prompt mono">${esc(text)}</div>
+  `;
+  promptPop.style.display = 'block';
+
+  const r = btn.getBoundingClientRect();
+  const pw = promptPop.offsetWidth || 500;
+  const ph = promptPop.offsetHeight || 260;
+  const gap = 6;
+  let left = r.right - pw;
+  if (left < 10) left = Math.min(r.left, window.innerWidth - pw - 10);
+  left = Math.max(10, Math.min(left, window.innerWidth - pw - 10));
+
+  let top = r.bottom + gap;
+  if (top + ph > window.innerHeight - 10 && r.top - gap - ph >= 10) {
+    top = r.top - gap - ph;
+  } else {
+    top = Math.max(10, Math.min(top, window.innerHeight - ph - 10));
+  }
+  promptPop.style.left = left + 'px';
+  promptPop.style.top = top + 'px';
+}
+
+function scheduleClosePromptPopover() {
+  clearTimeout(promptHideTimer);
+  promptHideTimer = setTimeout(() => {
+    promptPop.style.display = 'none';
+    activePromptId = null;
+  }, 220);
+}
+
+function closePromptPopoverNow() {
+  clearTimeout(promptHideTimer);
+  promptPop.style.display = 'none';
+  activePromptId = null;
+}
+
+document.addEventListener('mouseover', (e) => {
+  const btn = e.target.closest('.prompt-btn[data-prompt-id]');
+  if (!btn) return;
+  const id = btn.getAttribute('data-prompt-id');
+  if (id === activePromptId && promptPop.style.display === 'block') {
+    clearTimeout(promptHideTimer);
+    return;
+  }
+  openPromptPopover(btn, id);
+});
+document.addEventListener('mouseout', (e) => {
+  const btn = e.target.closest('.prompt-btn[data-prompt-id]');
+  if (!btn) return;
+  const rel = e.relatedTarget;
+  if (rel && (btn.contains(rel) || promptPop.contains(rel))) return;
+  scheduleClosePromptPopover();
+});
+promptPop.addEventListener('mouseenter', () => clearTimeout(promptHideTimer));
+promptPop.addEventListener('mouseleave', (e) => {
+  const rel = e.relatedTarget;
+  if (rel && rel.closest && rel.closest('.prompt-btn[data-prompt-id]')) return;
+  scheduleClosePromptPopover();
+});
+document.addEventListener('mousedown', (e) => {
+  if (promptPop.style.display === 'block' && !promptPop.contains(e.target) && !e.target.closest('.prompt-btn[data-prompt-id]')) {
+    closePromptPopoverNow();
+  }
+});
 
 function buildPressurePrompt(pp) {
   const cmdHint = pp.target_tab === 'arch'
@@ -1583,7 +1706,11 @@ function openFileDrawer(path) {
   $('#drawer-path').textContent = f.path;
   $('#drawer-sub').textContent = `${f.crate_name}  ·  module ${f.module_path}  ·  ${f.is_test_file ? 'Test' : 'Production'}`;
   $('#drawer-view-code').onclick = () => openCodeViewer(f.path);
-  $('#drawer-copy-prompt').onclick = (e) => copyPrompt(e.currentTarget, buildFilePrompt(f));
+  const dpBtn = $('#drawer-copy-prompt');
+  const dpId = registerPrompt(buildFilePrompt(f));
+  dpBtn.innerHTML = PROMPT_BTN_LABEL;
+  dpBtn.setAttribute('data-prompt-id', dpId);
+  dpBtn.onclick = () => copyPromptById(dpBtn, dpId);
 
   let html = `<div class="drawer-metrics">
     <div><div class="dm-l" data-metric="sloc">Prod / Total SLOC</div><div class="dm-v">${fmt(f.prod_sloc)} <span class="t-dim" style="font-size:12px">/ ${fmt(f.sloc)}</span></div></div>
@@ -1649,7 +1776,8 @@ $('#drawer-close').onclick = closeDrawer;
 $('#drawer-backdrop').onclick = closeDrawer;
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if ($('#code-modal').classList.contains('open')) closeCodeModal();
+    if (promptPop.style.display === 'block') closePromptPopoverNow();
+    else if ($('#code-modal').classList.contains('open')) closeCodeModal();
     else closeDrawer();
   }
 });
@@ -1828,7 +1956,7 @@ function renderOverview() {
         <div class="ledger-detail">${esc(pp.detail)}</div>
       </div>
       <div style="display:flex;align-items:center;gap:10px;">
-        <button class="prompt-btn" onclick="event.stopPropagation();copyPrompt(this, buildPressurePrompt(DATA.pressure_points[${idx}]))">Prompt</button>
+        ${promptBtnHtml(buildPressurePrompt(pp), true)}
         <span class="ledger-action">${esc(TAB_LABELS[pp.target_tab] || 'Inspect')} &rarr;</span>
       </div>
     </div>
@@ -2304,7 +2432,7 @@ function renderModuleGraph() {
   $('#mod-cycle-banner').innerHTML = mg.cycles.length
     ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <div><span class="tag tag-crit">Cycles</span> ` + mg.cycles.map(c => `<span class="mono" style="margin-left:6px;">${esc(c.join(' ↔ '))}</span>`).join('') + `</div>
-        <button class="prompt-btn" onclick="copyPrompt(this, buildModuleCyclePrompt('${esc(cname)}', DATA.module_graphs['${esc(cname)}'].cycles))">Copy prompt</button>
+        ${promptBtnHtml(buildModuleCyclePrompt(cname, mg.cycles))}
        </div>`
     : `<span class="tag tag-muted">Acyclic</span> <span style="color:var(--ink-2);margin-left:6px;">No internal module cycles in ${esc(cname)}.</span>`;
 
@@ -2610,7 +2738,7 @@ function renderFileCochangeTable() {
       <td class="mono clickable" style="font-size:11.5px" onclick="openFileDrawer('${esc(p.file_b)}')">${esc(p.file_b)}</td>
       <td class="num"><b>${p.shared_commits}</b></td>
       <td class="num">${Math.round(p.strength * 100)}%</td>
-      <td class="num"><button class="prompt-btn" onclick="copyPrompt(this, buildCochangePrompt(window.__visibleFileCochange[${idx}]))">Prompt</button></td>
+      <td class="num">${promptBtnHtml(buildCochangePrompt(p))}</td>
     </tr>
   `).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--ink-2);padding:20px;">No matching file pairs.</td></tr>`;
 }
@@ -2651,7 +2779,7 @@ function renderFnTable() {
       <td class="num">${fn.params}</td>
       <td class="num t-dim">${fn.try_ops}</td>
       <td class="num" style="white-space:nowrap;">
-        <button class="prompt-btn" onclick="event.stopPropagation();copyPrompt(this, buildFunctionPrompt(window.__visibleFns[${idx}]))">Prompt</button>
+        ${promptBtnHtml(buildFunctionPrompt(fn), true)}
         <button class="code-link" style="margin-left:4px;" onclick="event.stopPropagation();openCodeViewer('${esc(fn.file)}', ${fn.line_start}, ${fn.line_end})">Code</button>
       </td>
     </tr>`;
@@ -2706,7 +2834,7 @@ function renderClones() {
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           ${c.crates.map(cr => `<span class="tag tag-muted mono">${esc(cr)}</span>`).join('')}
-          <button class="prompt-btn" onclick="copyPrompt(this, buildClonePrompt(window.__visibleClones[${idx}]))">Copy prompt</button>
+          ${promptBtnHtml(buildClonePrompt(c))}
         </div>
       </div>
       <div class="clone-locs">
