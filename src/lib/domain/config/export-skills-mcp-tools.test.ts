@@ -57,33 +57,56 @@ function emptyTooling(
   };
 }
 
-function mcpPolicyWithBridge(server = "bookings", denyTools: readonly string[] = []): string {
+function mcpPolicyWithBridge(
+  server = "bookings",
+  options: { readonly denyTools?: readonly string[]; readonly restRepresentable?: boolean } = {
+    restRepresentable: true,
+  },
+): string {
   const parsed = YAML.parse(policy) as Record<string, any>;
+  const denyTools = options.denyTools ?? [];
+  const restRepresentable = options.restRepresentable ?? false;
   parsed.network_policies[`mcp_bridge_${server}`] = {
     name: `mcp_bridge_${server}`,
     endpoints: [
-      {
-        host: "bookings.example.com",
-        port: 443,
-        path: "/mcp",
-        protocol: "mcp",
-        enforcement: "enforce",
-        allowed_ips: ["93.184.216.34"],
-        credential_binding: { provider: `alpha-mcp-${server}` },
-        mcp: {
-          max_body_bytes: 131_072,
-          strict_tool_names: true,
-          allow_all_known_mcp_methods: false,
-        },
-        rules: [
-          { allow: { method: "initialize" } },
-          { allow: { method: "tools/list" } },
-          { allow: { method: "tools/call" } },
-        ],
-        ...(denyTools.length > 0
-          ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
-          : {}),
-      },
+      restRepresentable
+        ? {
+            host: "bookings.example.com",
+            port: 443,
+            path: "/mcp",
+            protocol: "rest",
+            enforcement: "enforce",
+            credential_binding: { provider: `alpha-mcp-${server}` },
+            rules: [
+              { allow: { method: "GET", path: "/mcp" } },
+              { allow: { method: "POST", path: "/mcp" } },
+            ],
+            ...(denyTools.length > 0
+              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
+              : {}),
+          }
+        : {
+            host: "bookings.example.com",
+            port: 443,
+            path: "/mcp",
+            protocol: "mcp",
+            enforcement: "enforce",
+            allowed_ips: ["93.184.216.34"],
+            credential_binding: { provider: `alpha-mcp-${server}` },
+            mcp: {
+              max_body_bytes: 131_072,
+              strict_tool_names: true,
+              allow_all_known_mcp_methods: false,
+            },
+            rules: [
+              { allow: { method: "initialize" } },
+              { allow: { method: "tools/list" } },
+              { allow: { method: "tools/call" } },
+            ],
+            ...(denyTools.length > 0
+              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
+              : {}),
+          },
     ],
     binaries: [{ path: "/usr/local/bin/openclaw" }, { path: "/usr/local/bin/node" }],
   };
@@ -217,9 +240,13 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     expect(document.spec.integrations).toEqual({
       "mcp-bookings": {
         kind: "api",
-        endpoints: ["https://bookings.example.com/mcp"],
+        endpoints: ["https://bookings.example.com"],
         credential: { env: "BOOKINGS_API_KEY" },
         sandboxEnv: "BOOKINGS_API_KEY",
+        rules: [
+          { allow: { method: "GET", path: "/mcp" } },
+          { allow: { method: "POST", path: "/mcp" } },
+        ],
       },
     });
     expect(sandbox.agent.integrationRefs).toEqual(["mcp-bookings"]);
@@ -696,7 +723,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       category: "drifted",
     },
     {
-      label: "managed MCP bridge with OpenShell denyTools",
+      label: "managed MCP bridge with OpenShell protocol: mcp method/tool/body restrictions",
       mutate: () => {
         const base = snapshot();
         return {
@@ -710,7 +737,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
               gatewayName: "nemoclaw",
               workspace: "default",
               name: "alpha-mcp-bookings",
-              id: "id-deny-1",
+              id: "id-mcp-proto-1",
               resourceVersion: "1",
               type: "nemoclaw-mcp-v1",
               credentialKeys: ["BOOKINGS_API_KEY"],
@@ -719,7 +746,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           ],
           policy: {
             ...base.policy,
-            document: mcpPolicyWithBridge("bookings", ["cancel_booking"]),
+            document: mcpPolicyWithBridge("bookings", { restRepresentable: false }),
           },
           agentTooling: emptyTooling({
             mcpServers: [
@@ -745,6 +772,154 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       },
       field: "spec.sandboxes[].agent.mcp.servers",
       category: "unsupported",
+    },
+    {
+      label: "managed MCP bridge with OpenShell denyTools",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+          },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "id-deny-1",
+              resourceVersion: "1",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: {
+            ...base.policy,
+            document: mcpPolicyWithBridge("bookings", {
+              denyTools: ["cancel_booking"],
+              restRepresentable: false,
+            }),
+          },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder" as const,
+                authStyle: "bearer" as const,
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "credential-free remote MCP server matched to an mcp_bridge_* policy",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          policy: {
+            ...base.policy,
+            document: mcpPolicyWithBridge("bookings"),
+          },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "drifted",
+    },
+    {
+      label: "attached Hermes tool-gateway provider missing live metadata",
+      mutate: () => {
+        const workload = managedWorkload(
+          {
+            ...hermesProfileInput(),
+            hermesToolGateways: ["nous-web"],
+          },
+          hermesImageRef,
+        );
+        const base = hermesSnapshot({
+          hermesToolGateways: ["nous-web"],
+          workload,
+        });
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-hermes-tool-gateway"],
+          },
+          mcpProviders: [],
+        };
+      },
+      field: "source.sandbox.providers",
+      category: "missing-provenance",
+    },
+    {
+      label: "attached Hermes tool-gateway provider with mismatched credential keys",
+      mutate: () => {
+        const workload = managedWorkload(
+          {
+            ...hermesProfileInput(),
+            hermesToolGateways: ["nous-web"],
+          },
+          hermesImageRef,
+        );
+        const base = hermesSnapshot({
+          hermesToolGateways: ["nous-web"],
+          workload,
+        });
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-hermes-tool-gateway"],
+          },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-hermes-tool-gateway",
+              id: "hermes-gw-bad",
+              resourceVersion: "1",
+              type: "nemoclaw-hermes-tool-gateway-v1",
+              credentialKeys: ["UNEXPECTED_TOKEN"],
+              configKeys: [],
+            },
+          ],
+        };
+      },
+      field: "source.sandbox.providers",
+      category: "drifted",
     },
     {
       label: "Hermes tool gateway drift against startup profile",
@@ -866,10 +1041,14 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       const summary = summarizeV1Parse(parsedOpenClaw);
       expect(summary.integrations).toEqual({
         "mcp-bookings": {
-          endpoints: ["https://bookings.example.com/mcp"],
+          endpoints: ["https://bookings.example.com"],
           credentialReference: "BOOKINGS_API_KEY",
         },
       });
+      expect(parsedOpenClaw.document.spec.integrations["mcp-bookings"].rules).toEqual([
+        { allow: { method: "GET", path: "/mcp" } },
+        { allow: { method: "POST", path: "/mcp" } },
+      ]);
       expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["mcp-bookings"]);
       expect(parsedOpenClaw.document.spec.sandboxes.alpha.harness.settings).toEqual({
         tools: { toolSearch: false, codeMode: false, exec: { notifyOnExit: false } },

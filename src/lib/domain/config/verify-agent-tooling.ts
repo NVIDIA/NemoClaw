@@ -17,6 +17,7 @@ import type {
 import { exportWebSearchBinding } from "./export-evidence";
 import { isOpenShellProviderRule } from "./export-document";
 import {
+  HERMES_TOOL_GATEWAY_CREDENTIAL_ENV,
   HERMES_TOOL_GATEWAY_PROFILE_ID,
   MCP_BRIDGE_PROVIDER_PROFILE_ID,
   defaultMcpBridgeProviderName,
@@ -77,35 +78,97 @@ export function normalizedHermesToolGateways(entry: ObservedExportRegistry): {
   return { gateways: [...new Set(raw)].sort(), findings: [] };
 }
 
+const HTTP_REST_METHODS = new Set(["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]);
+
+interface ApiAllowRule {
+  readonly allow: {
+    readonly method: string;
+    readonly path: string;
+  };
+}
+
 interface PolicyMcpBridgeSummary {
   readonly host: string;
   readonly port: number;
   readonly path: string;
   readonly providerName?: string;
-  readonly hasDenyRules: boolean;
-  readonly denyTools: readonly string[];
+  readonly representable: boolean;
+  readonly apiRules?: readonly ApiAllowRule[];
+}
+
+const ALLOWED_BRIDGE_PROTOCOLS = new Set(["mcp", "rest", undefined]);
+
+function asObjectRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function normalizeRulePath(rawPath: unknown, fallbackPath: string): string | null {
+  if (rawPath === undefined) return fallbackPath;
+  return typeof rawPath === "string" && rawPath.startsWith("/") ? rawPath : null;
+}
+
+function parseHttpAllowRule(rawRule: unknown, fallbackPath: string): ApiAllowRule | null {
+  const allow = asObjectRecord(asObjectRecord(rawRule)?.allow);
+  const method = typeof allow?.method === "string" ? allow.method.toUpperCase() : "";
+  const path = allow ? normalizeRulePath(allow.path, fallbackPath) : null;
+  if (!HTTP_REST_METHODS.has(method) || !path) return null;
+  return { allow: { method, path } };
+}
+
+function parseExplicitRuleArray(
+  rawRules: readonly unknown[],
+  fallbackPath: string,
+): readonly ApiAllowRule[] | null {
+  if (rawRules.length === 0) return null;
+  const parsed: ApiAllowRule[] = [];
+  for (const rawRule of rawRules) {
+    const rule = parseHttpAllowRule(rawRule, fallbackPath);
+    if (!rule) return null;
+    parsed.push(rule);
+  }
+  return parsed;
+}
+
+function parseRepresentableEndpointRules(
+  endpoint: Record<string, unknown>,
+  fallbackPath: string,
+): { readonly representable: boolean; readonly apiRules?: readonly ApiAllowRule[] } {
+  const hasDeny = Array.isArray(endpoint.deny_rules) && endpoint.deny_rules.length > 0;
+  if (hasDeny || endpoint.mcp !== undefined) return { representable: false };
+  if (!Array.isArray(endpoint.rules)) {
+    const defaultRules =
+      fallbackPath === "/"
+        ? undefined
+        : ["GET", "POST", "DELETE"].map((method) => ({ allow: { method, path: fallbackPath } }));
+    return { representable: true, ...(defaultRules ? { apiRules: defaultRules } : {}) };
+  }
+  const parsed = parseExplicitRuleArray(endpoint.rules, fallbackPath);
+  return parsed ? { representable: true, apiRules: parsed } : { representable: false };
+}
+
+function extractBindingProvider(endpoint: Record<string, unknown>): string | undefined {
+  const provider = asObjectRecord(endpoint.credential_binding)?.provider;
+  return typeof provider === "string" ? provider : undefined;
 }
 
 function parsePolicyEndpointSummary(
   endpoint: Record<string, unknown>,
 ): PolicyMcpBridgeSummary | null {
-  if (endpoint.protocol !== "mcp" || typeof endpoint.host !== "string") return null;
+  if (!ALLOWED_BRIDGE_PROTOCOLS.has(endpoint.protocol as string | undefined)) return null;
+  if (typeof endpoint.host !== "string") return null;
   const port = typeof endpoint.port === "number" ? endpoint.port : 443;
   const path = typeof endpoint.path === "string" ? endpoint.path : "/";
-  const binding = endpoint.credential_binding as { provider?: unknown } | undefined;
-  const providerName = typeof binding?.provider === "string" ? binding.provider : undefined;
-  const rawDeny = Array.isArray(endpoint.deny_rules) ? endpoint.deny_rules : [];
-  const denyTools = rawDeny.flatMap((rule): string[] => {
-    const record = rule as { method?: unknown; tool?: unknown } | null;
-    return record?.method === "tools/call" && typeof record.tool === "string" ? [record.tool] : [];
-  });
+  const providerName = extractBindingProvider(endpoint);
+  const rulesSummary = parseRepresentableEndpointRules(endpoint, path);
   return {
     host: endpoint.host.toLowerCase(),
     port,
     path,
     ...(providerName ? { providerName } : {}),
-    hasDenyRules: rawDeny.length > 0,
-    denyTools,
+    representable: rulesSummary.representable,
+    ...(rulesSummary.apiRules ? { apiRules: rulesSummary.apiRules } : {}),
   };
 }
 
@@ -154,33 +217,79 @@ function endpointCoversHostPort(
   return Array.isArray(endpoint.ports) && endpoint.ports.includes(port);
 }
 
-function ruleCoversHostPort(endpoints: unknown, hostname: string, port: number): boolean {
-  if (!Array.isArray(endpoints)) return false;
-  return endpoints.some(
-    (ep) =>
-      Boolean(ep) &&
-      typeof ep === "object" &&
-      endpointCoversHostPort(ep as Record<string, unknown>, hostname, port),
-  );
+type PolicyUrlAuthorization =
+  | { readonly kind: "unauthorized" }
+  | { readonly kind: "unrestricted" }
+  | { readonly kind: "restricted"; readonly apiRules: readonly ApiAllowRule[] }
+  | { readonly kind: "unrepresentable" };
+
+function filterMatchingRuleEndpoints(
+  endpoints: unknown,
+  hostname: string,
+  port: number,
+): Array<Record<string, unknown>> {
+  if (!Array.isArray(endpoints)) return [];
+  return endpoints
+    .map(asObjectRecord)
+    .filter(
+      (ep): ep is Record<string, unknown> =>
+        ep !== null && endpointCoversHostPort(ep, hostname, port),
+    );
 }
 
-function policyCoversUrl(policy: CanonicalExportPolicy | undefined, rawUrl: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return false;
-  }
-  const port = Number.parseInt(parsed.port || (parsed.protocol === "https:" ? "443" : "80"), 10);
-  const hostname = parsed.hostname.toLowerCase();
+function collectMatchingPolicyEndpoints(
+  policy: CanonicalExportPolicy | undefined,
+  hostname: string,
+  port: number,
+): Array<Record<string, unknown>> {
   const networks = (
     policy as { network_policies?: Record<string, { endpoints?: unknown }> } | undefined
   )?.network_policies;
+  const matched: Array<Record<string, unknown>> = [];
   for (const [name, rule] of Object.entries(networks ?? {})) {
-    if (isOpenShellProviderRule(name)) continue;
-    if (ruleCoversHostPort(rule.endpoints, hostname, port)) return true;
+    if (isOpenShellProviderRule(name) || name.startsWith("mcp_bridge_")) continue;
+    matched.push(...filterMatchingRuleEndpoints(rule.endpoints, hostname, port));
   }
-  return false;
+  return matched;
+}
+
+function mergeUniqueApiRules(groups: ReadonlyArray<readonly ApiAllowRule[]>): ApiAllowRule[] {
+  const seen = new Set<string>();
+  const merged: ApiAllowRule[] = [];
+  for (const group of groups) {
+    for (const rule of group) {
+      const key = `${rule.allow.method}:${rule.allow.path}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(rule);
+      }
+    }
+  }
+  return merged;
+}
+
+function defaultUrlPort(parsedUrl: URL): number {
+  if (parsedUrl.port) return Number.parseInt(parsedUrl.port, 10);
+  return parsedUrl.protocol === "https:" ? 443 : 80;
+}
+
+function inspectPolicyUrlAuthorization(
+  policy: CanonicalExportPolicy | undefined,
+  parsedUrl: URL,
+): PolicyUrlAuthorization {
+  const endpoints = collectMatchingPolicyEndpoints(
+    policy,
+    parsedUrl.hostname.toLowerCase(),
+    defaultUrlPort(parsedUrl),
+  );
+  if (endpoints.length === 0) return { kind: "unauthorized" };
+  const summaries = endpoints
+    .map((ep) => parseRepresentableEndpointRules(ep, "/"))
+    .filter((summary) => summary.representable);
+  if (summaries.length === 0) return { kind: "unrepresentable" };
+  if (summaries.some((summary) => summary.apiRules === undefined)) return { kind: "unrestricted" };
+  const merged = mergeUniqueApiRules(summaries.map((summary) => summary.apiRules!));
+  return merged.length > 0 ? { kind: "restricted", apiRules: merged } : { kind: "unrepresentable" };
 }
 
 const STREAMABLE_HTTP_ALIASES = new Set([
@@ -479,40 +588,156 @@ function buildVerifiedRemoteServer(
   };
 }
 
-function authorizeRemoteMcpPolicy(
-  server: ObservedRemoteMcpServer,
-  transport: "streamable-http" | "sse",
-  context: RemoteMcpContext,
-  bridge: PolicyMcpBridgeSummary | undefined,
-): ServerVerificationOutcome | null {
-  if (bridge?.hasDenyRules) {
+function canEmitApiRulesOrigin(parsedUrl: URL): boolean {
+  return parsedUrl.protocol === "https:" && parsedUrl.port === "";
+}
+
+function authorizeBridgePolicy(
+  bridge: PolicyMcpBridgeSummary,
+  parsedUrl: URL,
+): { readonly error?: ExportFinding; readonly apiRules?: readonly ApiAllowRule[] } {
+  if (!bridge.representable) {
     return {
-      kind: "rejected",
-      finding: finding(
+      error: finding(
         "spec.sandboxes[].agent.mcp.servers",
         "unsupported",
-        "Managed MCP server declares OpenShell tool-denial rules that v1 API integrations and harness-native MCP servers cannot enforce.",
+        "Managed MCP server policy declares OpenShell MCP method, tool-name, or body-size restrictions that v1 API integrations cannot enforce.",
       ),
     };
   }
-  if (server.credentialOrigin === "openshell-placeholder" && !bridge) {
+  if (bridge.apiRules && !canEmitApiRulesOrigin(parsedUrl)) {
     return {
-      kind: "rejected",
-      finding: finding(
+      error: finding(
         "spec.sandboxes[].agent.mcp.servers",
-        "drifted",
-        "Live OpenShell MCP policy rule is missing for the managed MCP server.",
+        "unsupported",
+        "V1 API integration rules require a standard HTTPS host origin.",
       ),
     };
   }
-  if (!bridge && !policyCoversUrl(context.policy, server.url)) {
-    return omittedRemoteOutcome(
-      server,
-      transport,
-      "host and port are not authorized by the source sandbox's network_policies; add an explicit policy rule or api integration on v1.",
-    );
+  return { ...(bridge.apiRules ? { apiRules: bridge.apiRules } : {}) };
+}
+
+function authorizeGeneralRemotePolicy(
+  server: ObservedRemoteMcpServer,
+  transport: "streamable-http" | "sse",
+  parsedUrl: URL,
+  context: RemoteMcpContext,
+): {
+  readonly outcome?: ServerVerificationOutcome;
+  readonly apiRules?: readonly ApiAllowRule[];
+} {
+  if (server.credentialOrigin === "openshell-placeholder") {
+    return {
+      outcome: {
+        kind: "rejected",
+        finding: finding(
+          "spec.sandboxes[].agent.mcp.servers",
+          "drifted",
+          "Live OpenShell MCP policy rule is missing for the managed MCP server.",
+        ),
+      },
+    };
   }
-  return null;
+  const authz = inspectPolicyUrlAuthorization(context.policy, parsedUrl);
+  if (authz.kind === "unauthorized") {
+    return {
+      outcome: omittedRemoteOutcome(
+        server,
+        transport,
+        "host and port are not authorized by the source sandbox's network_policies; add an explicit policy rule or api integration on v1.",
+      ),
+    };
+  }
+  if (authz.kind === "unrepresentable") {
+    return {
+      outcome: server.credentialEnv
+        ? {
+            kind: "rejected",
+            finding: finding(
+              "spec.sandboxes[].agent.mcp.servers",
+              "unsupported",
+              "Source network policy restrictions on this credentialed MCP endpoint cannot be represented in v1.",
+            ),
+          }
+        : omittedRemoteOutcome(
+            server,
+            transport,
+            "source network_policies restrictions on this MCP endpoint require manual policy review on v1.",
+          ),
+    };
+  }
+  if (authz.kind === "restricted" && server.credentialEnv && !canEmitApiRulesOrigin(parsedUrl)) {
+    return {
+      outcome: omittedRemoteOutcome(
+        server,
+        transport,
+        "v1 api integration rules require a standard HTTPS host origin without a custom port.",
+      ),
+    };
+  }
+  return authz.kind === "restricted" ? { apiRules: authz.apiRules } : {};
+}
+
+function attachCredentialApiRules(
+  credential: VerifiedRemoteMcpServer["credential"],
+  parsedUrl: URL,
+  apiRules: readonly ApiAllowRule[] | undefined,
+): VerifiedRemoteMcpServer["credential"] {
+  if (!credential || !apiRules || apiRules.length === 0) return credential;
+  return {
+    ...credential,
+    endpointOrigin: parsedUrl.origin,
+    rules: apiRules,
+  };
+}
+
+function resolveRemoteMcpPolicyRules(
+  server: ObservedRemoteMcpServer,
+  transport: "streamable-http" | "sse",
+  parsedUrl: URL,
+  context: RemoteMcpContext,
+  bridge: PolicyMcpBridgeSummary | undefined,
+): {
+  readonly outcome?: ServerVerificationOutcome;
+  readonly apiRules?: readonly ApiAllowRule[];
+} {
+  if (!bridge) return authorizeGeneralRemotePolicy(server, transport, parsedUrl, context);
+  const bridgeAuthz = authorizeBridgePolicy(bridge, parsedUrl);
+  if (bridgeAuthz.error) {
+    return { outcome: { kind: "rejected", finding: bridgeAuthz.error } };
+  }
+  return { ...(bridgeAuthz.apiRules ? { apiRules: bridgeAuthz.apiRules } : {}) };
+}
+
+function finalizeRemoteCredential(
+  server: ObservedRemoteMcpServer,
+  transport: "streamable-http" | "sse",
+  parsedUrl: URL,
+  apiRules: readonly ApiAllowRule[] | undefined,
+  context: RemoteMcpContext,
+  bridge: PolicyMcpBridgeSummary | undefined,
+): {
+  readonly outcome?: ServerVerificationOutcome;
+  readonly credential?: VerifiedRemoteMcpServer["credential"];
+} {
+  const binding = buildCredentialBinding(server, context, bridge);
+  if (binding.error) return { outcome: { kind: "rejected", finding: binding.error } };
+  if (binding.omitReason) {
+    return { outcome: omittedRemoteOutcome(server, transport, binding.omitReason) };
+  }
+  if (bridge && !binding.credential) {
+    return {
+      outcome: {
+        kind: "rejected",
+        finding: finding(
+          "spec.sandboxes[].agent.mcp.servers",
+          "drifted",
+          "OpenShell MCP bridge policy exists without a matching MCP credential binding.",
+        ),
+      },
+    };
+  }
+  return { credential: attachCredentialApiRules(binding.credential, parsedUrl, apiRules) };
 }
 
 function verifyRemoteMcpServer(
@@ -534,19 +759,31 @@ function verifyRemoteMcpServer(
   if (bridge) context.matchedBridges.add(bridgeKey);
   const admission = admitRemoteMcpTransport(server, bridge);
   if (admission.outcome || !admission.transport) return admission.outcome!;
-  const policyDenial = authorizeRemoteMcpPolicy(server, admission.transport, context, bridge);
-  if (policyDenial) return policyDenial;
-  const binding = buildCredentialBinding(server, context, bridge);
-  if (binding.error) return { kind: "rejected", finding: binding.error };
-  if (binding.omitReason)
-    return omittedRemoteOutcome(server, admission.transport, binding.omitReason);
+  const parsedUrl = new URL(server.url);
+  const policyRules = resolveRemoteMcpPolicyRules(
+    server,
+    admission.transport,
+    parsedUrl,
+    context,
+    bridge,
+  );
+  if (policyRules.outcome) return policyRules.outcome;
+  const credResult = finalizeRemoteCredential(
+    server,
+    admission.transport,
+    parsedUrl,
+    policyRules.apiRules,
+    context,
+    bridge,
+  );
+  if (credResult.outcome) return credResult.outcome;
   return {
     kind: "verified",
     server: buildVerifiedRemoteServer(
       server,
       admission.transport,
-      binding.credential,
-      bridge ? bridgeKey : undefined,
+      credResult.credential,
+      bridge && credResult.credential ? bridgeKey : undefined,
     ),
   };
 }
@@ -628,6 +865,26 @@ export interface AgentToolingVerification {
   readonly expectedExtraProviders: readonly string[];
 }
 
+function matchesHermesGatewayProviderContract(
+  snapshot: QualifiedExportSnapshot,
+  live: ObservedExportMcpProvider,
+): boolean {
+  return (
+    isValidNemoClawBoundedText(live.id) &&
+    /^[1-9][0-9]*$/u.test(live.resourceVersion) &&
+    isDeepStrictEqual(
+      [live.gatewayName, live.workspace, live.type, live.credentialKeys, live.configKeys],
+      [
+        snapshot.gateway.name,
+        snapshot.sandbox.workspace,
+        HERMES_TOOL_GATEWAY_PROFILE_ID,
+        [HERMES_TOOL_GATEWAY_CREDENTIAL_ENV],
+        [],
+      ],
+    )
+  );
+}
+
 function verifyHermesGatewayProviderAttachment(
   snapshot: QualifiedExportSnapshot,
   gateways: readonly HermesToolGatewayPreset[],
@@ -649,7 +906,19 @@ function verifyHermesGatewayProviderAttachment(
     };
   }
   const live = providersByName.get(name);
-  if (live && live.type !== HERMES_TOOL_GATEWAY_PROFILE_ID) {
+  if (!live) {
+    return {
+      providerNames: [],
+      findings: [
+        finding(
+          "source.sandbox.providers",
+          "missing-provenance",
+          "Live Hermes tool-gateway provider metadata is required.",
+        ),
+      ],
+    };
+  }
+  if (!matchesHermesGatewayProviderContract(snapshot, live)) {
     return {
       providerNames: [],
       findings: [

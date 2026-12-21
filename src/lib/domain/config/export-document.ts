@@ -491,15 +491,17 @@ function buildMcpApiIntegration(server: VerifiedRemoteMcpServer): V1Alpha1ApiInt
   const cred = server.credential!;
   const customBearerHeader =
     cred.authStyle === "bearer" && cred.headerName.toLowerCase() !== "authorization";
+  const hasRules = Boolean(cred.rules && cred.rules.length > 0);
   return {
     kind: "api",
-    endpoints: [server.url],
+    endpoints: [hasRules && cred.endpointOrigin ? cred.endpointOrigin : server.url],
     credential: { env: cred.env },
     sandboxEnv: cred.sandboxEnv,
     ...(cred.authStyle === "header"
       ? { authStyle: "header" as const, headerName: cred.headerName }
       : {}),
     ...(customBearerHeader ? { authStyle: "bearer" as const, headerName: cred.headerName } : {}),
+    ...(hasRules ? { rules: cred.rules } : {}),
   };
 }
 

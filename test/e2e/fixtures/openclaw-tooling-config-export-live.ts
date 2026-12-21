@@ -26,6 +26,8 @@ import {
 } from "./phases/config-export-validation.ts";
 import { redactString } from "./redaction.ts";
 
+export const OPENCLAW_TOOLING_REMOTE_SERVER = "remote-docs";
+export const OPENCLAW_TOOLING_REMOTE_URL = "https://openclaw.ai/mcp";
 export const OPENCLAW_TOOLING_MCP_SERVER = "bookings";
 export const OPENCLAW_TOOLING_STDIO_SERVER = "local-notes";
 export const OPENCLAW_TOOLING_MCP_URL = "https://api.githubcopilot.com/mcp";
@@ -45,6 +47,7 @@ export interface OpenClawToolingConfigExportLiveInput {
   readonly host: HostCliClient;
   readonly mcpServerUrl?: string;
   readonly redactionValues: readonly string[];
+  readonly remoteDocServerUrl?: string;
   readonly sandbox: SandboxClient;
   readonly sandboxName: string;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
@@ -58,14 +61,12 @@ export interface OpenClawToolingConfigExportPublishedEvidence {
   readonly consumerChecked: boolean;
   readonly consumerPassed: boolean;
   readonly credentialValuesOmitted: boolean;
-  readonly driftedMcpPreventedPublication: boolean;
-  readonly driftedMcpReported: boolean;
   readonly harnessToolSettingsMatch: boolean;
-  readonly mcpBridgePolicyMigrated: boolean;
-  readonly mcpIntegrationMatches: boolean;
   readonly mcpProviderRulesOmitted: boolean;
   readonly mcpServersMatch: boolean;
   readonly reportLinesMatch: boolean;
+  readonly restrictedBridgePreventedPublication: boolean;
+  readonly restrictedBridgeReported: boolean;
   readonly skillsMatch: boolean;
 }
 
@@ -98,14 +99,12 @@ export function passesOpenClawToolingConfigExportLiveEvidence(
     evidence.consumerChecked &&
     evidence.consumerPassed &&
     evidence.credentialValuesOmitted &&
-    evidence.driftedMcpPreventedPublication &&
-    evidence.driftedMcpReported &&
     evidence.harnessToolSettingsMatch &&
-    evidence.mcpBridgePolicyMigrated &&
-    evidence.mcpIntegrationMatches &&
     evidence.mcpProviderRulesOmitted &&
     evidence.mcpServersMatch &&
     evidence.reportLinesMatch &&
+    evidence.restrictedBridgePreventedPublication &&
+    evidence.restrictedBridgeReported &&
     evidence.skillsMatch
   );
 }
@@ -131,7 +130,6 @@ function expectedConsumerSummary(
   sandboxName: string,
   imageRef: string,
   expectedSkillDir: string,
-  mcpUrl: string,
 ): V1ParseSummary {
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
@@ -139,41 +137,26 @@ function expectedConsumerSummary(
       [sandboxName]: {
         harnessKind: "nvidia.fabric.openclaw",
         imageRef,
-        integrationRefs: [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`],
+        integrationRefs: [],
         skillDirectories: [{ skill: expectedSkillDir }],
-        mcpServers: [OPENCLAW_TOOLING_MCP_SERVER, OPENCLAW_TOOLING_STDIO_SERVER],
+        mcpServers: [OPENCLAW_TOOLING_STDIO_SERVER, OPENCLAW_TOOLING_REMOTE_SERVER],
       },
     },
-    integrations: {
-      [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
-        endpoints: [mcpUrl],
-        credentialReference: OPENCLAW_TOOLING_MCP_ENV,
-      },
-    },
+    integrations: {},
   };
 }
 
-function stageStdioMcpAndCodeModeScript(): string {
+function stageRemoteStdioMcpAndCodeModeScript(remoteUrl: string): string {
   return [
     "node -e '",
     `const fs = require("node:fs");`,
     `const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(OPENCLAW_CONFIG_PATH)}, "utf8"));`,
     `cfg.mcp = cfg.mcp && typeof cfg.mcp === "object" ? cfg.mcp : {};`,
     `cfg.mcp.servers = cfg.mcp.servers && typeof cfg.mcp.servers === "object" ? cfg.mcp.servers : {};`,
+    `cfg.mcp.servers[${JSON.stringify(OPENCLAW_TOOLING_REMOTE_SERVER)}] = { transport: "streamable-http", url: ${JSON.stringify(remoteUrl)} };`,
     `cfg.mcp.servers[${JSON.stringify(OPENCLAW_TOOLING_STDIO_SERVER)}] = { command: "node", args: [${JSON.stringify(OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT)}] };`,
     `cfg.tools = cfg.tools && typeof cfg.tools === "object" ? cfg.tools : {};`,
     `cfg.tools.codeMode = true;`,
-    `fs.writeFileSync(${JSON.stringify(OPENCLAW_CONFIG_PATH)}, JSON.stringify(cfg, null, 2));`,
-    "'",
-  ].join("");
-}
-
-function stageDriftedMcpUrlScript(): string {
-  return [
-    "node -e '",
-    `const fs = require("node:fs");`,
-    `const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(OPENCLAW_CONFIG_PATH)}, "utf8"));`,
-    `cfg.mcp.servers[${JSON.stringify(OPENCLAW_TOOLING_MCP_SERVER)}].url = "https://drifted.example.com/mcp";`,
     `fs.writeFileSync(${JSON.stringify(OPENCLAW_CONFIG_PATH)}, JSON.stringify(cfg, null, 2));`,
     "'",
   ].join("");
@@ -183,6 +166,10 @@ export async function verifyOpenClawToolingConfigExportLive(
   input: OpenClawToolingConfigExportLiveInput,
 ): Promise<OpenClawToolingConfigExportLiveResult> {
   const mcpUrl = (input.mcpServerUrl ?? OPENCLAW_TOOLING_MCP_URL).replace(/\/+$/u, "");
+  const remoteDocUrl = (input.remoteDocServerUrl ?? OPENCLAW_TOOLING_REMOTE_URL).replace(
+    /\/+$/u,
+    "",
+  );
   const allSecrets = [...input.redactionValues, OPENCLAW_TOOLING_MCP_SECRET];
   const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-tooling-export-"));
   input.cleanup.trackDisposable("remove private OpenClaw tooling export directory", () => {
@@ -241,32 +228,6 @@ export async function verifyOpenClawToolingConfigExportLive(
   const cleanupDiagnostics: string[] = [];
 
   try {
-    const addMcp = await input.host.command(
-      "node",
-      [
-        CLI_ENTRYPOINT,
-        input.sandboxName,
-        "mcp",
-        "add",
-        OPENCLAW_TOOLING_MCP_SERVER,
-        "--url",
-        mcpUrl,
-        "--env",
-        OPENCLAW_TOOLING_MCP_ENV,
-      ],
-      {
-        artifactName: "openclaw-tooling-mcp-add",
-        cwd: REPO_ROOT,
-        env: { ...input.env, [OPENCLAW_TOOLING_MCP_ENV]: OPENCLAW_TOOLING_MCP_SECRET },
-        redactionValues: allSecrets,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-      },
-    );
-    if (addMcp.exitCode !== 0) {
-      throw new Error(`mcp add failed: ${sanitizeDiagnostic(resultText(addMcp), allSecrets)}`);
-    }
-    mcpAdded = true;
-
     const backupConfig = await input.sandbox.execShell(
       input.sandboxName,
       trustedSandboxShellScript(
@@ -287,16 +248,16 @@ export async function verifyOpenClawToolingConfigExportLive(
 
     const stageTooling = await input.sandbox.execShell(
       input.sandboxName,
-      trustedSandboxShellScript(`set -eu; ${stageStdioMcpAndCodeModeScript()}`),
+      trustedSandboxShellScript(`set -eu; ${stageRemoteStdioMcpAndCodeModeScript(remoteDocUrl)}`),
       {
-        artifactName: "openclaw-tooling-stage-stdio-and-codemode",
+        artifactName: "openclaw-tooling-stage-remote-stdio-and-codemode",
         env: input.env,
         timeoutMs: COMMAND_TIMEOUT_MS,
       },
     );
     if (stageTooling.exitCode !== 0) {
       throw new Error(
-        `staging OpenClaw stdio MCP + codeMode failed: ${sanitizeDiagnostic(resultText(stageTooling), allSecrets)}`,
+        `staging OpenClaw remote/stdio MCP + codeMode failed: ${sanitizeDiagnostic(resultText(stageTooling), allSecrets)}`,
       );
     }
 
@@ -328,39 +289,49 @@ export async function verifyOpenClawToolingConfigExportLive(
       input.sandboxName,
       expectedExportImageRef(raw, "nvidia.fabric.openclaw"),
       expectedSkillDir,
-      mcpUrl,
     );
     const consumerPassed = isDeepStrictEqual(actualSummary, expectedSummary);
 
-    const driftStage = await input.sandbox.execShell(
-      input.sandboxName,
-      trustedSandboxShellScript(`set -eu; ${stageDriftedMcpUrlScript()}`),
+    const addMcp = await input.host.command(
+      "node",
+      [
+        CLI_ENTRYPOINT,
+        input.sandboxName,
+        "mcp",
+        "add",
+        OPENCLAW_TOOLING_MCP_SERVER,
+        "--url",
+        mcpUrl,
+        "--env",
+        OPENCLAW_TOOLING_MCP_ENV,
+      ],
       {
-        artifactName: "openclaw-tooling-stage-mcp-drift",
-        env: input.env,
+        artifactName: "openclaw-tooling-mcp-add",
+        cwd: REPO_ROOT,
+        env: { ...input.env, [OPENCLAW_TOOLING_MCP_ENV]: OPENCLAW_TOOLING_MCP_SECRET },
+        redactionValues: allSecrets,
         timeoutMs: COMMAND_TIMEOUT_MS,
       },
     );
-    if (driftStage.exitCode !== 0) {
-      throw new Error(
-        `staging drifted MCP URL failed: ${sanitizeDiagnostic(resultText(driftStage), allSecrets)}`,
-      );
+    if (addMcp.exitCode !== 0) {
+      throw new Error(`mcp add failed: ${sanitizeDiagnostic(resultText(addMcp), allSecrets)}`);
     }
+    mcpAdded = true;
 
-    const driftedPath = path.join(exportDir, "openclaw-tooling-drifted.yaml");
-    const drifted = await input.host.command(
+    const refusedPath = path.join(exportDir, "openclaw-tooling-refused-bridge.yaml");
+    const refused = await input.host.command(
       "node",
-      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", driftedPath],
+      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", refusedPath],
       {
-        artifactName: "openclaw-tooling-config-export-drifted-refusal",
+        artifactName: "openclaw-tooling-config-export-restricted-bridge-refusal",
         cwd: REPO_ROOT,
         env: input.env,
         redactionValues: allSecrets,
         timeoutMs: COMMAND_TIMEOUT_MS,
       },
     );
-    const driftedDiag = resultText(drifted);
-    const driftedSafety = inspectConfigExportArtifactSafety(driftedDiag, allSecrets, driftedDiag);
+    const refusedDiag = resultText(refused);
+    const refusedSafety = inspectConfigExportArtifactSafety(refusedDiag, allSecrets, refusedDiag);
 
     const explicitPolicies = (
       sandbox?.network.policy.explicit as {
@@ -370,10 +341,8 @@ export async function verifyOpenClawToolingConfigExportLive(
     const requiredReportSubstrings = [
       "# nemoclaw-export-report: 1",
       "# review skills.directories",
-      `# review mcp.servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
+      `# review mcp.servers.${OPENCLAW_TOOLING_REMOTE_SERVER}`,
       `# review mcp.servers.${OPENCLAW_TOOLING_STDIO_SERVER}`,
-      "# omitted network_policies._provider_",
-      `# changed network_policies.mcp_bridge_${OPENCLAW_TOOLING_MCP_SERVER}`,
     ];
 
     partialEvidence = {
@@ -384,45 +353,31 @@ export async function verifyOpenClawToolingConfigExportLive(
       credentialValuesOmitted:
         safety.knownSecretsAbsent &&
         safety.internalTransportsAbsent &&
-        driftedSafety.knownSecretsAbsent,
-      driftedMcpPreventedPublication: drifted.exitCode !== 0 && !fs.existsSync(driftedPath),
-      driftedMcpReported:
-        driftedDiag.includes("drifted") &&
-        driftedDiag.includes("spec.sandboxes[].agent.mcp.servers"),
+        refusedSafety.knownSecretsAbsent,
       harnessToolSettingsMatch: isDeepStrictEqual(sandbox?.harness.settings, {
         tools: { toolSearch: true, codeMode: true },
       }),
-      mcpBridgePolicyMigrated: !(
-        `mcp_bridge_${OPENCLAW_TOOLING_MCP_SERVER}` in (explicitPolicies ?? {})
-      ),
-      mcpIntegrationMatches:
-        isDeepStrictEqual(sandbox?.agent.integrationRefs, [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]) &&
-        isDeepStrictEqual(document.spec.integrations?.[`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`], {
-          kind: "api",
-          endpoints: [mcpUrl],
-          credential: { env: OPENCLAW_TOOLING_MCP_ENV },
-          sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
-        }),
       mcpProviderRulesOmitted: Object.keys(explicitPolicies ?? {}).every(
         (key) => !key.startsWith("_provider_"),
       ),
       mcpServersMatch: isDeepStrictEqual(sandbox?.agent.mcp?.servers, {
-        [OPENCLAW_TOOLING_MCP_SERVER]: {
-          transport: "streamable-http",
-          url: mcpUrl,
-          exposure: "harness_native",
-          custom_headers: {
-            Authorization: `Bearer \${${OPENCLAW_TOOLING_MCP_ENV}}`,
-          },
-        },
         [OPENCLAW_TOOLING_STDIO_SERVER]: {
           transport: "stdio",
           url: "node",
           args: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
           exposure: "harness_native",
         },
+        [OPENCLAW_TOOLING_REMOTE_SERVER]: {
+          transport: "streamable-http",
+          url: remoteDocUrl,
+          exposure: "harness_native",
+        },
       }),
       reportLinesMatch: requiredReportSubstrings.every((substring) => raw.includes(substring)),
+      restrictedBridgePreventedPublication: refused.exitCode !== 0 && !fs.existsSync(refusedPath),
+      restrictedBridgeReported:
+        refusedDiag.includes("unsupported") &&
+        refusedDiag.includes("spec.sandboxes[].agent.mcp.servers"),
       skillsMatch: isDeepStrictEqual(sandbox?.agent.skills, {
         directories: [{ skill: expectedSkillDir }],
         duplicates: "reject",
@@ -431,30 +386,6 @@ export async function verifyOpenClawToolingConfigExportLive(
   } catch (error) {
     primaryError = error;
   } finally {
-    if (configBackedUp) {
-      try {
-        const restored = await input.sandbox.execShell(
-          input.sandboxName,
-          trustedSandboxShellScript(
-            `set -eu; mv -f ${OPENCLAW_CONFIG_BACKUP_PATH} ${OPENCLAW_CONFIG_PATH}`,
-          ),
-          {
-            artifactName: "openclaw-tooling-restore-openclaw-json",
-            env: input.env,
-            timeoutMs: COMMAND_TIMEOUT_MS,
-          },
-        );
-        if (restored.exitCode !== 0) {
-          cleanupDiagnostics.push(
-            `restore openclaw.json exited ${String(restored.exitCode)}: ${sanitizeDiagnostic(resultText(restored), allSecrets)}`,
-          );
-        }
-      } catch (error) {
-        cleanupDiagnostics.push(
-          `restore openclaw.json failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
-        );
-      }
-    }
     if (mcpAdded) {
       try {
         const removed = await input.host.command(
@@ -476,6 +407,30 @@ export async function verifyOpenClawToolingConfigExportLive(
       } catch (error) {
         cleanupDiagnostics.push(
           `mcp remove failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
+        );
+      }
+    }
+    if (configBackedUp) {
+      try {
+        const restored = await input.sandbox.execShell(
+          input.sandboxName,
+          trustedSandboxShellScript(
+            `set -eu; mv -f ${OPENCLAW_CONFIG_BACKUP_PATH} ${OPENCLAW_CONFIG_PATH}`,
+          ),
+          {
+            artifactName: "openclaw-tooling-restore-openclaw-json",
+            env: input.env,
+            timeoutMs: COMMAND_TIMEOUT_MS,
+          },
+        );
+        if (restored.exitCode !== 0) {
+          cleanupDiagnostics.push(
+            `restore openclaw.json exited ${String(restored.exitCode)}: ${sanitizeDiagnostic(resultText(restored), allSecrets)}`,
+          );
+        }
+      } catch (error) {
+        cleanupDiagnostics.push(
+          `restore openclaw.json failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
         );
       }
     }

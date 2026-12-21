@@ -1111,19 +1111,19 @@ increases.
 
 The `openclaw-skill-cli` target also owns the live skills, MCP, and tool-settings export boundary for
 Issue #15306. After `nemoclaw skill install` and agent verification on the live OpenClaw sandbox, its shared
-`openclaw-tooling-config-export-live` fixture adds a managed OpenShell MCP bridge, backs up
-`openclaw.json` before staging a local `stdio` MCP server referencing a missing script alongside
-`tools.codeMode`, runs `nemoclaw config export`, validates the published v1alpha1 YAML, single-authority
-`mcp_bridge_*` policy migration, report entries, secret omission, and required pinned-v1 parse, then
-introduces live MCP URL drift and requires export to refuse without publishing a file before verifying
-that both `openclaw.json` restoration and `mcp remove` succeed.
+`openclaw-tooling-config-export-live` fixture backs up `openclaw.json` before staging a policy-authorized
+remote MCP server alongside a local `stdio` MCP server referencing a missing script and `tools.codeMode`,
+runs `nemoclaw config export`, validates the published v1alpha1 YAML, report entries, secret omission,
+and required pinned-v1 parse, then registers a Classic `nemoclaw <sandbox> mcp add` bridge and requires
+export to refuse its unrepresentable OpenShell `protocol: mcp` restrictions without publishing a file
+before verifying that both `mcp remove` and `openclaw.json` restoration succeed.
 Domain, CLI integration (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
 (`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic transport/header/skill
-mapping, `denyTools` refusal, ungranted remote MCP omission, schema boundaries, cleanup-failure
-rejection, and pinned-v1 parsing across OpenClaw, Hermes, and Deep Agents. The target retires its
-redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent live commands invoke
-`CLI_ENTRYPOINT` directly and package-contract tests own CLI entrypoint presence; no live assertion
-count increases.
+mapping, HTTP `kind: api` rule preservation, MCP restriction refusal, ungranted remote MCP omission,
+schema boundaries, cleanup-failure rejection, and pinned-v1 parsing across OpenClaw, Hermes, and Deep
+Agents. The target retires its redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent
+live commands invoke `CLI_ENTRYPOINT` directly and package-contract tests own CLI entrypoint presence;
+no live assertion count increases.
 
 The `ubuntu-repo-cloud-langchain-deepagents-code` target owns live Deep Agents export evidence for
 Issue #11860. Its ordered checks first exercise opt-in observability and thread approval, then restore

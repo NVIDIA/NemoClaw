@@ -61,9 +61,13 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
       expect(parsed.spec.integrations?.[`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]).toMatchObject({
         kind: "api",
-        endpoints: [OPENCLAW_TOOLING_MCP_URL],
+        endpoints: ["https://api.githubcopilot.com"],
         credential: { env: OPENCLAW_TOOLING_MCP_ENV },
         sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
+        rules: [
+          { allow: { method: "GET", path: "/mcp" } },
+          { allow: { method: "POST", path: "/mcp" } },
+        ],
       });
       expect(parsed.spec.sandboxes.alpha?.agent.mcp?.servers).toHaveProperty(
         OPENCLAW_TOOLING_MCP_SERVER,
@@ -223,7 +227,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
         mcpServers,
         mcpIntegrations: {
           [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
-            endpoints: [OPENCLAW_TOOLING_MCP_URL],
+            endpoints: ["https://api.githubcopilot.com"],
             credentialReference: OPENCLAW_TOOLING_MCP_ENV,
             sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
           },
@@ -272,15 +276,15 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(run.writtenJson[0]?.payload).toEqual(passingOpenClawToolingEvidence());
     expect(run.writtenText).toHaveLength(1);
     expect(run.hostCalls.map((args) => args.slice(1, 4))).toEqual([
-      ["alpha", "mcp", "add"],
       ["config", "export", "alpha"],
+      ["alpha", "mcp", "add"],
       ["config", "export", "alpha"],
       ["alpha", "mcp", "remove"],
     ]);
-    expect(run.sandboxShellCalls).toHaveLength(4);
+    expect(run.sandboxShellCalls).toHaveLength(3);
   });
 
-  it("restores openclaw.json and removes MCP bridge when staging fails after backup creation", async () => {
+  it("restores openclaw.json when staging fails after backup creation", async () => {
     mocks.load.mockImplementation(() => ({
       sandboxes: {
         alpha: {
@@ -295,13 +299,10 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     }));
     const run = await runMockedOpenClawToolingLiveFixture({ stageToolingFails: true });
 
-    expect(run.error?.message).toContain("staging OpenClaw stdio MCP + codeMode failed");
+    expect(run.error?.message).toContain("staging OpenClaw remote/stdio MCP + codeMode failed");
     expect(run.sandboxShellCalls).toHaveLength(3);
     expect(run.sandboxShellCalls.at(-1)).toContain("mv -f");
-    expect(run.hostCalls.map((args) => args.slice(1, 4))).toEqual([
-      ["alpha", "mcp", "add"],
-      ["alpha", "mcp", "remove"],
-    ]);
+    expect(run.hostCalls).toHaveLength(0);
   });
 
   it.each([
@@ -331,7 +332,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(run.hostCalls.at(-1)?.slice(1, 4)).toEqual(["alpha", "mcp", "remove"]);
   });
 
-  it("fails OpenClaw live tooling evidence when drifted MCP state unexpectedly publishes", async () => {
+  it("fails OpenClaw live tooling evidence when restricted MCP bridge unexpectedly publishes", async () => {
     mocks.load.mockImplementation(() => ({
       sandboxes: {
         alpha: {
@@ -349,8 +350,8 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(run.result).toEqual({ passed: false });
     expect(run.writtenText).toHaveLength(0);
     expect(run.writtenJson[0]?.payload).toMatchObject({
-      driftedMcpPreventedPublication: false,
-      driftedMcpReported: false,
+      restrictedBridgePreventedPublication: false,
+      restrictedBridgeReported: false,
     });
   });
 
@@ -386,14 +387,12 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     "consumerChecked",
     "consumerPassed",
     "credentialValuesOmitted",
-    "driftedMcpPreventedPublication",
-    "driftedMcpReported",
     "harnessToolSettingsMatch",
-    "mcpBridgePolicyMigrated",
-    "mcpIntegrationMatches",
     "mcpProviderRulesOmitted",
     "mcpServersMatch",
     "reportLinesMatch",
+    "restrictedBridgePreventedPublication",
+    "restrictedBridgeReported",
     "skillsMatch",
   ] as const)("rejects OpenClaw live tooling evidence when %s is false", (field) => {
     expect(

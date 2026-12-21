@@ -26,6 +26,8 @@ import {
   OPENCLAW_TOOLING_MCP_SERVER,
   OPENCLAW_TOOLING_MCP_URL,
   OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT,
+  OPENCLAW_TOOLING_REMOTE_SERVER,
+  OPENCLAW_TOOLING_REMOTE_URL,
   OPENCLAW_TOOLING_STDIO_SERVER,
   type OpenClawToolingConfigExportPublishedEvidence,
   verifyOpenClawToolingConfigExportLive,
@@ -38,39 +40,62 @@ export function mcpBridgePolicyDocument(
   sandboxName: string,
   server = OPENCLAW_TOOLING_MCP_SERVER,
   url = OPENCLAW_TOOLING_MCP_URL,
-  denyTools: readonly string[] = [],
+  options: { readonly denyTools?: readonly string[]; readonly restRepresentable?: boolean } = {
+    restRepresentable: true,
+  },
 ): string {
   const parsedUrl = new URL(url);
   const parsed = YAML.parse(policy) as Record<string, any>;
-  parsed.network_policies.api.endpoints.push({ host: "alerts.example.com", port: 443 });
+  const denyTools = options.denyTools ?? [];
+  const restRepresentable = options.restRepresentable ?? false;
+  parsed.network_policies.api.endpoints.push(
+    { host: "alerts.example.com", port: 443 },
+    { host: "openclaw.ai", port: 443 },
+  );
   parsed.network_policies[`_provider_${sandboxName}_mcp_${server}`] = {
     name: `_provider_${sandboxName}_mcp_${server}`,
   };
   parsed.network_policies[`mcp_bridge_${server}`] = {
     name: `mcp_bridge_${server}`,
     endpoints: [
-      {
-        host: parsedUrl.hostname,
-        port: 443,
-        path: parsedUrl.pathname,
-        protocol: "mcp",
-        enforcement: "enforce",
-        allowed_ips: ["140.82.112.22"],
-        credential_binding: { provider: `${sandboxName}-mcp-${server}` },
-        mcp: {
-          max_body_bytes: 131_072,
-          strict_tool_names: true,
-          allow_all_known_mcp_methods: false,
-        },
-        rules: [
-          { allow: { method: "initialize" } },
-          { allow: { method: "tools/list" } },
-          { allow: { method: "tools/call" } },
-        ],
-        ...(denyTools.length > 0
-          ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
-          : {}),
-      },
+      restRepresentable
+        ? {
+            host: parsedUrl.hostname,
+            port: 443,
+            path: parsedUrl.pathname,
+            protocol: "rest",
+            enforcement: "enforce",
+            credential_binding: { provider: `${sandboxName}-mcp-${server}` },
+            rules: [
+              { allow: { method: "GET", path: parsedUrl.pathname } },
+              { allow: { method: "POST", path: parsedUrl.pathname } },
+            ],
+            ...(denyTools.length > 0
+              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
+              : {}),
+          }
+        : {
+            host: parsedUrl.hostname,
+            port: 443,
+            path: parsedUrl.pathname,
+            protocol: "mcp",
+            enforcement: "enforce",
+            allowed_ips: ["140.82.112.22"],
+            credential_binding: { provider: `${sandboxName}-mcp-${server}` },
+            mcp: {
+              max_body_bytes: 131_072,
+              strict_tool_names: true,
+              allow_all_known_mcp_methods: false,
+            },
+            rules: [
+              { allow: { method: "initialize" } },
+              { allow: { method: "tools/list" } },
+              { allow: { method: "tools/call" } },
+            ],
+            ...(denyTools.length > 0
+              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
+              : {}),
+          },
     ],
     binaries: [{ path: "/usr/local/bin/node" }],
   };
@@ -382,27 +407,13 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
       workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
     }),
   });
+  const parsedPolicy = YAML.parse(policy) as Record<string, any>;
+  parsedPolicy.network_policies.api.endpoints.push({ host: "openclaw.ai", port: 443 });
   const source = {
     ...base,
-    sandbox: {
-      ...base.sandbox,
-      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-    },
-    mcpProviders: [
-      {
-        gatewayName: "nemoclaw",
-        workspace: "default",
-        name: "alpha-mcp-bookings",
-        id: "mcp-provider-live",
-        resourceVersion: "2",
-        type: "nemoclaw-mcp-v1",
-        credentialKeys: [OPENCLAW_TOOLING_MCP_ENV],
-        configKeys: [],
-      },
-    ],
     policy: {
       ...base.policy,
-      document: mcpBridgePolicyDocument("alpha"),
+      document: YAML.stringify(parsedPolicy),
     },
     agentTooling: emptyTooling({
       skills: {
@@ -419,23 +430,6 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
       },
       mcpServers: [
         {
-          kind: "remote",
-          name: OPENCLAW_TOOLING_MCP_SERVER,
-          sourceField: `mcp.servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
-          sourceKind: "native",
-          enabled: true,
-          transport: "streamable-http",
-          url: OPENCLAW_TOOLING_MCP_URL,
-          embeddedCredentials: false,
-          credentialEnv: OPENCLAW_TOOLING_MCP_ENV,
-          credentialOrigin: "openshell-placeholder",
-          authStyle: "bearer",
-          headerName: "Authorization",
-          safeCustomHeaders: {},
-          literalSecretHeaderCount: 0,
-          oauthConfigured: false,
-        },
-        {
           kind: "stdio",
           name: OPENCLAW_TOOLING_STDIO_SERVER,
           sourceField: `mcp.servers.${OPENCLAW_TOOLING_STDIO_SERVER}`,
@@ -448,6 +442,19 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
           secretEnvCount: 0,
           requiredFiles: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
           missingFiles: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
+        },
+        {
+          kind: "remote",
+          name: OPENCLAW_TOOLING_REMOTE_SERVER,
+          sourceField: `mcp.servers.${OPENCLAW_TOOLING_REMOTE_SERVER}`,
+          sourceKind: "native",
+          enabled: true,
+          transport: "streamable-http",
+          url: OPENCLAW_TOOLING_REMOTE_URL,
+          embeddedCredentials: false,
+          safeCustomHeaders: {},
+          literalSecretHeaderCount: 0,
+          oauthConfigured: false,
         },
       ],
       toolSettings: {
@@ -473,14 +480,12 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
     consumerChecked: true,
     consumerPassed: true,
     credentialValuesOmitted: true,
-    driftedMcpPreventedPublication: true,
-    driftedMcpReported: true,
     harnessToolSettingsMatch: true,
-    mcpBridgePolicyMigrated: true,
-    mcpIntegrationMatches: true,
     mcpProviderRulesOmitted: true,
     mcpServersMatch: true,
     reportLinesMatch: true,
+    restrictedBridgePreventedPublication: true,
+    restrictedBridgeReported: true,
     skillsMatch: true,
   };
 }
@@ -584,7 +589,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
                 timedOut: false,
                 stdout: "",
                 stderr:
-                  "Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): MCP server URL disagrees with OpenShell provider.",
+                  "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Managed MCP server policy declares OpenShell MCP method, tool-name, or body-size restrictions that v1 API integrations cannot enforce.",
               };
             }
             return { exitCode: 0, signal: null, timedOut: false, stdout: "ok", stderr: "" };

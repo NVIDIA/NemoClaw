@@ -123,7 +123,7 @@ describe("CLI config export end-to-end with real sandbox filesystem inspection (
       },
     });
     expect(outcome.publishedYaml).toContain("# review skills.directories");
-    expect(outcome.publishedYaml).toContain("# changed network_policies.mcp_bridge_bookings");
+    expect(outcome.publishedYaml).toContain("# review mcp.servers.bookings");
     expect(outcome.publishedYaml).toContain("# review mcp.servers.local-notes");
     expect(outcome.publishedYaml).toContain("# omitted mcp.servers.local-notes.env");
     expect(outcome.publishedYaml).toContain("# omitted plugins.entries.custom-ext");
@@ -185,6 +185,11 @@ describe("CLI config export end-to-end with real sandbox filesystem inspection (
   });
 
   it.each([
+    {
+      scenario: "mcp-restricted-bridge" as const,
+      expectedCategory: "unsupported",
+      expectedField: "spec.sandboxes[].agent.mcp.servers",
+    },
     {
       scenario: "deny-tools-bridge" as const,
       expectedCategory: "unsupported",

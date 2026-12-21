@@ -14,6 +14,8 @@ const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const MCP_BRIDGE_PROVIDER_PROFILE_ID = "nemoclaw-mcp-v1" as const;
 export const HERMES_TOOL_GATEWAY_PROFILE_ID = "nemoclaw-hermes-tool-gateway-v1" as const;
+export const HERMES_TOOL_GATEWAY_CREDENTIAL_ENV =
+  "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN" as const;
 
 export const HERMES_TOOL_GATEWAY_PRESETS = [
   "nous-web",
@@ -88,6 +90,19 @@ export const VerifiedExportSkillsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const VerifiedMcpApiRuleSchema = Type.Object(
+  {
+    allow: Type.Object(
+      {
+        method: BoundedString,
+        path: BoundedProseString,
+      },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+
 export const VerifiedRemoteMcpServerSchema = Type.Object(
   {
     kind: Type.Literal("remote"),
@@ -103,6 +118,8 @@ export const VerifiedRemoteMcpServerSchema = Type.Object(
           sandboxEnv: SafeEnvRefSchema,
           authStyle: Type.Union([Type.Literal("bearer"), Type.Literal("header")]),
           headerName: BoundedString,
+          endpointOrigin: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
+          rules: Type.Optional(Type.Array(VerifiedMcpApiRuleSchema, { minItems: 1, maxItems: 64 })),
         },
         { additionalProperties: false },
       ),

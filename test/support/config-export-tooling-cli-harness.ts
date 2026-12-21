@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 
 import ConfigExportCommand from "../../src/commands/config/export.ts";
 import {
@@ -20,6 +21,7 @@ import {
   hermesProfileInput,
   hermesSnapshot,
   managedWorkload,
+  policy,
   profileInput,
   snapshot,
 } from "../../src/lib/domain/config/export-source-test-fixture.ts";
@@ -34,6 +36,7 @@ export const CLI_EMBEDDED_URL_SECRET_CANARY = "test-fake-embedded-url-secret-can
 
 export type CliToolingScenario =
   | "valid"
+  | "mcp-restricted-bridge"
   | "deny-tools-bridge"
   | "drifted-mcp-url"
   | "embedded-url-secret"
@@ -126,7 +129,10 @@ function populateSandboxFilesystem(
         transport: "streamable-http",
         url: bookingsUrl,
         headers: {
-          Authorization: "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY",
+          Authorization:
+            scenario === "valid"
+              ? "Bearer ${BOOKINGS_API_KEY}"
+              : "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY",
         },
       };
     }
@@ -180,7 +186,9 @@ function populateSandboxFilesystem(
             "  bookings:",
             `    url: ${JSON.stringify(bookingsUrl)}`,
             "    headers:",
-            '      Authorization: "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY"',
+            scenario === "valid"
+              ? '      Authorization: "Bearer ${BOOKINGS_API_KEY}"'
+              : '      Authorization: "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY"',
           ];
     fs.writeFileSync(
       path.join(sandboxRoot, ".hermes", "config.yaml"),
@@ -217,7 +225,10 @@ function populateSandboxFilesystem(
                   type: "http",
                   url: bookingsUrl,
                   headers: {
-                    Authorization: "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY",
+                    Authorization:
+                      scenario === "valid"
+                        ? "Bearer ${BOOKINGS_API_KEY}"
+                        : "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY",
                   },
                 },
               },
@@ -260,24 +271,32 @@ function buildRawSnapshotForFilesystem(
     executeRealSandboxInspect(agent, sandboxRoot),
     sandboxRoot,
   );
-  const mcpProviders = [
-    {
-      gatewayName: "nemoclaw",
-      workspace: "default",
-      name: "alpha-mcp-bookings",
-      id: "mcp-provider-cli-e2e",
-      resourceVersion: "5",
-      type: "nemoclaw-mcp-v1",
-      credentialKeys: ["BOOKINGS_API_KEY"],
-      configKeys: [],
-    },
-  ];
-  const policyDocument = mcpBridgePolicyDocument(
-    "alpha",
-    "bookings",
-    "https://api.githubcopilot.com/mcp",
-    scenario === "deny-tools-bridge" ? ["cancel_booking"] : [],
+  const usesManagedBridge = scenario !== "valid";
+  const mcpProviders = usesManagedBridge
+    ? [
+        {
+          gatewayName: "nemoclaw",
+          workspace: "default",
+          name: "alpha-mcp-bookings",
+          id: "mcp-provider-cli-e2e",
+          resourceVersion: "5",
+          type: "nemoclaw-mcp-v1",
+          credentialKeys: ["BOOKINGS_API_KEY"],
+          configKeys: [],
+        },
+      ]
+    : [];
+  const validPolicyParsed = YAML.parse(policy) as Record<string, any>;
+  validPolicyParsed.network_policies.api.endpoints.push(
+    { host: "api.githubcopilot.com", port: 443 },
+    { host: "alerts.example.com", port: 443 },
   );
+  const policyDocument = usesManagedBridge
+    ? mcpBridgePolicyDocument("alpha", "bookings", "https://api.githubcopilot.com/mcp", {
+        denyTools: scenario === "deny-tools-bridge" ? ["cancel_booking"] : [],
+        restRepresentable: scenario !== "mcp-restricted-bridge",
+      })
+    : YAML.stringify(validPolicyParsed);
 
   if (agent === "openclaw") {
     const base = snapshot({
@@ -290,7 +309,9 @@ function buildRawSnapshotForFilesystem(
       ...base,
       sandbox: {
         ...base.sandbox,
-        providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+        providerNames: usesManagedBridge
+          ? [...base.sandbox.providerNames, "alpha-mcp-bookings"]
+          : [...base.sandbox.providerNames],
       },
       mcpProviders,
       policy: { ...base.policy, document: policyDocument },
@@ -317,7 +338,7 @@ function buildRawSnapshotForFilesystem(
         ...base.sandbox,
         providerNames: [
           ...base.sandbox.providerNames,
-          "alpha-mcp-bookings",
+          ...(usesManagedBridge ? ["alpha-mcp-bookings"] : []),
           "alpha-hermes-tool-gateway",
         ],
       },
@@ -344,7 +365,9 @@ function buildRawSnapshotForFilesystem(
     ...base,
     sandbox: {
       ...base.sandbox,
-      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+      providerNames: usesManagedBridge
+        ? [...base.sandbox.providerNames, "alpha-mcp-bookings"]
+        : [...base.sandbox.providerNames],
     },
     mcpProviders,
     policy: { ...base.policy, document: policyDocument },

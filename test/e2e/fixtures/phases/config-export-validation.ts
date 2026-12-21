@@ -320,6 +320,7 @@ const ExportApiIntegrationSchema = Type.Object(
     sandboxEnv: Type.Optional(NonEmptyStringSchema),
     authStyle: Type.Optional(Type.Union([Type.Literal("bearer"), Type.Literal("header")])),
     headerName: Type.Optional(NonEmptyStringSchema),
+    rules: Type.Optional(Type.Array(ApiRuleSchema, { minItems: 1 })),
   },
   { additionalProperties: false },
 );
