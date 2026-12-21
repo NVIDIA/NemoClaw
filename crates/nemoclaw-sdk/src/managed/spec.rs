@@ -434,6 +434,7 @@ impl Spec {
             port,
             network_cidr: get("network_cidr")?,
             image_pull_policy: None,
+            additional_ca_bundle: None,
             // Docker Desktop changes only where managed model services
             // publish; the gateway publishes on loopback on every engine, so
             // its specification never depends on it.
@@ -871,7 +872,7 @@ impl Spec {
             &self.endpoint(),
             data_path,
             self.gateway.config.as_ref(),
-            None,
+            GatewayFiles::default(),
         )
     }
 }
@@ -896,6 +897,14 @@ pub struct ApfRegistration {
 pub const APF_INTERCEPTOR: &str = "apf-policy-adapter";
 /// Where a managed gateway's storage holds APF's CA certificate.
 pub const APF_CA_FILE: &str = "apf/ca.pem";
+/// The Docker gateway's read-only copy, outside retained storage.
+pub const DESTINATION_CA_FILE: &str = "/nemoclaw-destination-ca.pem";
+
+#[derive(Default)]
+struct GatewayFiles<'a> {
+    apf: Option<&'a ApfRegistration>,
+    additional_ca_bundle: bool,
+}
 
 /// A Docker gateway's configuration file from its name, the data path its
 /// storage returns, and the authored tables as JSON, empty when none.
@@ -907,6 +916,7 @@ pub fn docker_gateway_config(
     data_path: &str,
     config: &str,
     apf: Option<&ApfRegistration>,
+    additional_ca_bundle: bool,
 ) -> Result<String, Error> {
     let config = if config.is_empty() {
         None
@@ -925,7 +935,10 @@ pub fn docker_gateway_config(
         "",
         data_path,
         config.as_ref(),
-        apf,
+        GatewayFiles {
+            apf,
+            additional_ca_bundle,
+        },
     )
 }
 
@@ -938,7 +951,7 @@ fn gateway_file(
     endpoint: &str,
     data_path: &str,
     config: Option<&super::gateway_config::GatewayConfig>,
-    apf: Option<&ApfRegistration>,
+    files: GatewayFiles<'_>,
 ) -> Result<String, Error> {
     use toml::{Table, Value};
     fn table<const N: usize>(entries: [(&str, Value); N]) -> Value {
@@ -990,7 +1003,7 @@ fn gateway_file(
     ]);
     // APF admits every sandbox and serves every provider profile. Validation
     // keeps the authored tables from registering either.
-    if let (Some(apf), Value::Table(gateway)) = (apf, &mut gateway) {
+    if let (Some(apf), Value::Table(gateway)) = (files.apf, &mut gateway) {
         let mut interceptor = Table::new();
         interceptor.insert("name".into(), text(APF_INTERCEPTOR));
         interceptor.insert("grpc_endpoint".into(), text(&apf.endpoint));
@@ -1022,6 +1035,17 @@ fn gateway_file(
             ("drivers", Value::Table(drivers)),
         ]),
     );
+    if files.additional_ca_bundle
+        && let Value::Table(openshell) = &mut root["openshell"]
+    {
+        openshell.insert(
+            "supervisor".into(),
+            table([(
+                "network",
+                table([("additional_ca_bundle", text(DESTINATION_CA_FILE))]),
+            )]),
+        );
+    }
     let root = match config {
         Some(config) => super::gateway_config::render(root, config)
             .map_err(|_| Error::Conflict("invalid managed gateway configuration"))?,

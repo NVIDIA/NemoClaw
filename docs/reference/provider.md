@@ -916,6 +916,10 @@ resource "docker_container" "gateway" {
 }
 ```
 
+For [additional destination CAs](../build-deploy/usage.md#trusting-private-https-destinations-on-docker), set `additional_ca_bundle_env` to the name of a client environment variable holding the path of the PEM file.
+Upload the resulting `additional_ca_bundle` to `/nemoclaw-destination-ca.pem` with permissions `0444` alongside the gateway's `config_file` at `data_path/gateway.toml`.
+OpenTofu stores these public certificates in state.
+
 The gateway reads its configuration and database under `data_path` and listens on all container addresses at the endpoint's port.
 Generated graphs also run the container as `0:0` and give it:
 

@@ -438,6 +438,10 @@
       "additionalProperties": false,
       "description": "A managed gateway container on a local Docker engine.",
       "properties": {
+        "additionalCaBundle": {
+          "$ref": "#/$defs/FileRef",
+          "description": "PEM file of additional certificate authorities that OpenShell trusts for allowed HTTPS destinations across every sandbox on this Docker gateway. Use public certificates only. OpenTofu stores them in deployment state."
+        },
         "engine": {
           "anyOf": [
             {
