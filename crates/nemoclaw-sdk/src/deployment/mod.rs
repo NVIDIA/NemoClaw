@@ -191,6 +191,8 @@ pub struct Deployment {
     bundle_directory: PathBuf,
     secrets: Arc<dyn Secrets>,
     progress: Arc<dyn Fn(Progress) + Send + Sync>,
+    /// Internal started-creation observer for one apply; never displayed.
+    started_creations: Option<crate::process::StartedCreations>,
     /// Ends OpenTofu at once after an operation was cancelled during an apply.
     force_stop: CancellationToken,
     /// Shared by clones, so a deployment hashes an unchanged bundle once.
@@ -219,6 +221,7 @@ impl Deployment {
             bundle_directory: bundle_directory.into(),
             secrets: Arc::new(EnvironmentSecrets),
             progress: Arc::new(|_| {}),
+            started_creations: None,
             force_stop: CancellationToken::new(),
             bundle: Arc::default(),
             pod_environment: |name| std::env::var(name).ok(),
@@ -514,29 +517,24 @@ impl Deployment {
         (self.progress)(Progress::Applying);
         // OpenTofu reports each resource apply as it starts; a failure stops it
         // before the resources that depend on what failed.
+        // Started creations are tracked on an internal channel, not through
+        // progress: progress text is withheld or redacted when credentials
+        // require it, which must not make a started creation look unstarted.
         let started: Arc<std::sync::Mutex<(BTreeSet<String>, bool)>> = Arc::default();
-        let observed = {
-            let (progress, started) = (self.progress.clone(), started.clone());
-            self.clone().with_progress(Arc::new(move |event: Progress| {
-                if let Progress::Resource {
-                    address,
-                    action: "create" | "replace",
-                    status: "started",
-                    ..
-                } = &event
-                {
-                    let mut started = started.lock().expect("started creations");
-                    match address {
-                        Some(address) => {
-                            started.0.insert(address.clone());
-                        }
-                        // An unreported address could be any pending creation.
-                        None => started.1 = true,
+        let mut observed = self.clone();
+        observed.started_creations = Some(Arc::new({
+            let started = started.clone();
+            move |address: Option<&str>| {
+                let mut started = started.lock().expect("started creations");
+                match address {
+                    Some(address) => {
+                        started.0.insert(address.to_owned());
                     }
+                    // An unreported address could be any pending creation.
+                    None => started.1 = true,
                 }
-                progress(event)
-            }))
-        };
+            }
+        }));
         let applied = observed
             .tofu(
                 &bundle,
