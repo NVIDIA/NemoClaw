@@ -1589,9 +1589,26 @@ A key-authenticated HTTP API, such as a web search API or an MCP service, with a
 | `endpoints` | array of string | Yes | — | The API's HTTPS URLs, and wss URLs for its WebSocket endpoints. One key reaches each URL's host, port and path subtree, and OpenShell replaces the key in a WebSocket client's text messages. Constraints: minimum items 1. |
 | `headerName` | string | No | — | The header that carries the key. Defaults to Authorization for bearer; required for header. |
 | `kind` | string | Yes | — | Integration implementation selected by this definition. Constraints: `"api"`. |
+| `mcp` | [McpPolicy](#mcppolicy) | No | — | MCP methods and tools that can use the key on one exact HTTP(S) endpoint. Omit rules at the integration level. Unavailable when APF serves the credential profile. |
 | `pathTemplate` | string | No | — | The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree. |
-| `rules` | array of [PolicyAllowRule](#policyallowrule) | No | — | The only requests the key is sent with, as OpenShell allow rules that name a method and a path glob, such as GET /res/v1/web/search. OpenShell validates the rules, and they take exactly one HTTPS endpoint that names only a host. Without rules, the key reaches each endpoint's whole path subtree. Constraints: minimum items 1. |
+| `rules` | array of [PolicyAllowRule](#policyallowrule) | No | — | REST requests that can use the key, selected by method and path glob on one HTTPS host. Without rules or mcp, the key reaches each endpoint's whole path subtree. Constraints: minimum items 1. |
 | `sandboxEnv` | string | No | — | Variable name the sandbox sees for the key, such as NVIDIA_API_KEY for tools that read it. Defaults to `NEMOCLAW_API_<registration>_KEY`. Constraints: pattern `^[A-Z_][A-Z0-9_]{0,127}$`. |
+
+### McpPolicy
+
+An enforced MCP policy for the API's exact path.
+
+Guide: [Configuration and credentials](../build-deploy/usage.md#configuration-and-credentials).
+
+Paths:
+
+- `spec.integrations.{key}.mcp`
+- `spec.sandboxes.{key}.agent.integrations.{key}.mcp`
+- `spec.sandboxes.{key}.integrations.{key}.mcp`
+
+| Field | Input type | Required | Default | Description and constraints |
+|---|---|---|---|---|
+| `rules` | array of [PolicyAllowRule](#policyallowrule) | Yes | — | The only MCP requests this endpoint admits. Constraints: minimum items 1. |
 
 ### Network
 
@@ -1642,9 +1659,12 @@ Guide: [Sandbox policy](../security/sandbox-network.md).
 Paths:
 
 - `spec.grants.{key}.endpoints[].rules[]`
+- `spec.integrations.{key}.mcp.rules[]`
 - `spec.integrations.{key}.rules[]`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[]`
+- `spec.sandboxes.{key}.agent.integrations.{key}.mcp.rules[]`
 - `spec.sandboxes.{key}.agent.integrations.{key}.rules[]`
+- `spec.sandboxes.{key}.integrations.{key}.mcp.rules[]`
 - `spec.sandboxes.{key}.integrations.{key}.rules[]`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].rules[]`
 - `spec.sandboxes.{key}.network.policy.explicit.network_policies.{key}.endpoints[].rules[]`
@@ -1665,14 +1685,20 @@ Paths:
 - `spec.grants.{key}.endpoints[].deny_rules[].tool`
 - `spec.grants.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.grants.{key}.endpoints[].rules[].allow.tool`
+- `spec.integrations.{key}.mcp.rules[].allow.params.{key}`
+- `spec.integrations.{key}.mcp.rules[].allow.tool`
 - `spec.integrations.{key}.rules[].allow.params.{key}`
 - `spec.integrations.{key}.rules[].allow.tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.tool`
+- `spec.sandboxes.{key}.agent.integrations.{key}.mcp.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.agent.integrations.{key}.mcp.rules[].allow.tool`
 - `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.params.{key}`
 - `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.tool`
+- `spec.sandboxes.{key}.integrations.{key}.mcp.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.integrations.{key}.mcp.rules[].allow.tool`
 - `spec.sandboxes.{key}.integrations.{key}.rules[].allow.params.{key}`
 - `spec.sandboxes.{key}.integrations.{key}.rules[].allow.tool`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[].params.{key}`
@@ -1796,10 +1822,13 @@ Paths:
 
 - `spec.grants.{key}.endpoints[].deny_rules[]`
 - `spec.grants.{key}.endpoints[].rules[].allow`
+- `spec.integrations.{key}.mcp.rules[].allow`
 - `spec.integrations.{key}.rules[].allow`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[]`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow`
+- `spec.sandboxes.{key}.agent.integrations.{key}.mcp.rules[].allow`
 - `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow`
+- `spec.sandboxes.{key}.integrations.{key}.mcp.rules[].allow`
 - `spec.sandboxes.{key}.integrations.{key}.rules[].allow`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[]`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].rules[].allow`
@@ -1914,14 +1943,20 @@ Paths:
 - `spec.grants.{key}.endpoints[].deny_rules[].tool`
 - `spec.grants.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.grants.{key}.endpoints[].rules[].allow.tool`
+- `spec.integrations.{key}.mcp.rules[].allow.params.{key}`
+- `spec.integrations.{key}.mcp.rules[].allow.tool`
 - `spec.integrations.{key}.rules[].allow.params.{key}`
 - `spec.integrations.{key}.rules[].allow.tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].deny_rules[].tool`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.params.{key}`
 - `spec.policies.{key}.network_policies.{key}.endpoints[].rules[].allow.tool`
+- `spec.sandboxes.{key}.agent.integrations.{key}.mcp.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.agent.integrations.{key}.mcp.rules[].allow.tool`
 - `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.params.{key}`
 - `spec.sandboxes.{key}.agent.integrations.{key}.rules[].allow.tool`
+- `spec.sandboxes.{key}.integrations.{key}.mcp.rules[].allow.params.{key}`
+- `spec.sandboxes.{key}.integrations.{key}.mcp.rules[].allow.tool`
 - `spec.sandboxes.{key}.integrations.{key}.rules[].allow.params.{key}`
 - `spec.sandboxes.{key}.integrations.{key}.rules[].allow.tool`
 - `spec.sandboxes.{key}.network.grants.{key}.endpoints[].deny_rules[].params.{key}`

@@ -136,6 +136,17 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
                 "x-nemoclaw-error": format!("{kind} sandboxEnv must be an environment variable name")
             }),
         );
+        variant["not"] = json!({"required": ["rules", "mcp"]});
+        variant["if"] = json!({"required": ["mcp"]});
+        variant["then"] = at(
+            "endpoints",
+            json!({
+                "maxItems": 1,
+                "items": {"pattern": "^https?://"},
+                "x-nemoclaw-error": "an MCP policy requires exactly one HTTP or HTTPS endpoint"
+            }),
+            false,
+        );
     }
     let reserved_secret_prefixes = format!(
         "^(?:{})",
