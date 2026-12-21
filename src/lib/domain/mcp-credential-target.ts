@@ -64,6 +64,72 @@ export function isMcpBridgeProviderCandidate(sandboxName: string, providerName: 
   return rest.length > 0 && !rest.includes("--") && MCP_PROVIDER_SUFFIX_RE.test(rest);
 }
 
+const SAFE_MCP_LITERAL_HEADER_NAMES = new Set([
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "cache-control",
+  "content-type",
+  "mcp-protocol-version",
+  "user-agent",
+  "x-client",
+  "x-client-name",
+  "x-client-version",
+  "x-trace",
+]);
+const SAFE_MCP_LITERAL_HEADER_VAL_RE = /^[A-Za-z0-9._/+;, -]{1,64}$/u;
+const SAFE_MCP_QUERY_VAL_RE = /^[A-Za-z0-9._/,:-]{0,64}$/u;
+const OPAQUE_TOKEN_VAL_RE = /^[A-Za-z0-9_.+/=-]{20,}$/u;
+const MCP_TEMPLATE_OR_PLACEHOLDER_RE = /\$\{|\$[A-Za-z_]|openshell:resolve:env:/iu;
+const MCP_SECRET_VALUE_PREFIX_RE =
+  /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\.|Bearer\s+[A-Za-z0-9_.+/=-]{8,}|openshell:resolve:env:)/u;
+const MCP_CREDENTIAL_KEY_RE =
+  /(?:^|[_.-])(?:api[_-]?key|access[_-]?key|client[_-]?key|secret[_-]?key|auth[_-]?key|key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key|sig|signature|jwt)s?$/iu;
+const MCP_PUBLIC_KEY_RE = /(?:^|[_.-])public[_-]?keys?$/iu;
+
+export function isSensitiveMcpFieldKey(key: string): boolean {
+  return !MCP_PUBLIC_KEY_RE.test(key) && MCP_CREDENTIAL_KEY_RE.test(key);
+}
+
+export function isSensitiveMcpFieldValue(value: string): boolean {
+  return MCP_SECRET_VALUE_PREFIX_RE.test(value);
+}
+
+export function hasMcpHeaderTemplateSyntax(value: string): boolean {
+  return MCP_TEMPLATE_OR_PLACEHOLDER_RE.test(value);
+}
+
+export function isProvenSafeMcpLiteralHeader(key: string, value: string): boolean {
+  if (!SAFE_MCP_LITERAL_HEADER_NAMES.has(key.toLowerCase())) return false;
+  if (isSensitiveMcpFieldValue(value) || hasMcpHeaderTemplateSyntax(value)) return false;
+  return SAFE_MCP_LITERAL_HEADER_VAL_RE.test(value) && !OPAQUE_TOKEN_VAL_RE.test(value);
+}
+
+export function isProvenSafeMcpQueryEntry(key: string, value: string): boolean {
+  if (isSensitiveMcpFieldKey(key)) return false;
+  if (isSensitiveMcpFieldValue(value) || hasMcpHeaderTemplateSyntax(value)) return false;
+  return SAFE_MCP_QUERY_VAL_RE.test(value) && !OPAQUE_TOKEN_VAL_RE.test(value);
+}
+
+export function hasCredentialBearingMcpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password || parsed.hash) return true;
+    return [...parsed.searchParams.entries()].some(
+      ([key, value]) => !isProvenSafeMcpQueryEntry(key, value),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function apiIntegrationEndpointUrl(rawUrl: string): string {
+  const parsed = new URL(rawUrl);
+  const beforeQuery = rawUrl.split(/[?#]/u)[0] ?? rawUrl;
+  const path = parsed.pathname === "/" && !beforeQuery.endsWith("/") ? "" : parsed.pathname;
+  return `${parsed.protocol}//${parsed.host}${path}`;
+}
+
 export type McpCredentialTarget = {
   server: string;
   url: string;

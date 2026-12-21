@@ -16,6 +16,7 @@ import type {
   V1Alpha1SkillDirectoryEntry,
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
+import { apiIntegrationEndpointUrl } from "../mcp-credential-target";
 import type { VerifiedExportSource } from "./export-evidence";
 import type { VerifiedRemoteMcpServer, VerifiedStdioMcpServer } from "./export-tooling-evidence";
 
@@ -494,7 +495,9 @@ function buildMcpApiIntegration(server: VerifiedRemoteMcpServer): V1Alpha1ApiInt
   const hasRules = Boolean(cred.rules && cred.rules.length > 0);
   return {
     kind: "api",
-    endpoints: [hasRules && cred.endpointOrigin ? cred.endpointOrigin : server.url],
+    endpoints: [
+      hasRules && cred.endpointOrigin ? cred.endpointOrigin : apiIntegrationEndpointUrl(server.url),
+    ],
     credential: { env: cred.env },
     sandboxEnv: cred.sandboxEnv,
     ...(cred.authStyle === "header"

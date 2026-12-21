@@ -72,10 +72,17 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
           servers: {
             bookings: {
               transport: "streamable-http",
-              url: "https://bookings.example.com/mcp",
+              url: "https://bookings.example.com/mcp?tenant=acme&version=2",
               headers: {
                 Authorization: "Bearer openshell:resolve:env:v2_BOOKINGS_API_KEY",
                 "X-Trace": "enabled",
+              },
+            },
+            opaqueCustomHdr: {
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp",
+              headers: {
+                "X-Vendor-Gate": "opaque-custom-val-9f8e7d6c5b4a",
               },
             },
             literalAuth: {
@@ -139,6 +146,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     const stdout = execFileSync(command[0]!, command.slice(1), { encoding: "utf8" });
     expect(stdout).not.toContain(secretToken);
     expect(stdout).not.toContain("sk-secret-file-body");
+    expect(stdout).not.toContain("opaque-custom-val-9f8e7d6c5b4a");
 
     const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
     expect(parsed.skills).toEqual({
@@ -169,11 +177,19 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     const bookings = parsed.mcpServers.find((s) => s.name === "bookings");
     expect(bookings).toMatchObject({
       kind: "remote",
+      url: "https://bookings.example.com/mcp?tenant=acme&version=2",
       credentialEnv: "BOOKINGS_API_KEY",
       credentialOrigin: "openshell-placeholder",
       authStyle: "bearer",
       headerName: "Authorization",
       safeCustomHeaders: { "X-Trace": "enabled" },
+    });
+
+    const opaqueCustomHdr = parsed.mcpServers.find((s) => s.name === "opaqueCustomHdr");
+    expect(opaqueCustomHdr).toMatchObject({
+      kind: "remote",
+      safeCustomHeaders: {},
+      literalSecretHeaderCount: 1,
     });
 
     const literalAuth = parsed.mcpServers.find((s) => s.name === "literalAuth");
@@ -412,6 +428,41 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(exported.outcome.ok).toBe(false);
     expect(exported.writeStdout).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(root, "refused-duplicate-legacy.yaml"))).toBe(false);
+  });
+
+  it("retains a required non-secret query parameter from sandbox inspection through exported YAML", async () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    fs.mkdirSync(openclawDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({
+        mcp: {
+          servers: {
+            tenantDocs: {
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp?tenant=acme&version=2",
+              headers: { Authorization: "Bearer ${TENANT_DOCS_KEY}" },
+            },
+          },
+        },
+      }),
+    );
+
+    const command = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.mcpServers[0]).toMatchObject({
+      kind: "remote",
+      url: "https://api.example.com/mcp?tenant=acme&version=2",
+    });
+
+    const { exportSnapshots } = await import("../../actions/config/export-test-fixture");
+    const { snapshot } = await import("../../domain/config/export-source-test-fixture");
+    const exported = await exportSnapshots([{ ...snapshot(), agentTooling: parsed }]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    expect(raw).toContain("https://api.example.com/mcp?tenant=acme&version=2");
   });
 
   it("executes SDK streaming inspection and falls back to CLI when SDK is unavailable", async () => {

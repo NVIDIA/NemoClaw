@@ -19,10 +19,14 @@ import { isOpenShellProviderRule } from "./export-document";
 import {
   HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
   HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
+  apiIntegrationEndpointUrl,
   deriveHermesToolGatewayProviderName,
   deriveMcpBridgePolicyKey,
   deriveMcpBridgeProviderName,
+  hasCredentialBearingMcpUrl,
+  hasMcpHeaderTemplateSyntax,
   isMcpBridgeProviderCandidate,
+  isProvenSafeMcpLiteralHeader,
   isValidMcpServerName,
 } from "../mcp-credential-target";
 import {
@@ -466,6 +470,15 @@ type ServerVerificationOutcome =
     }
   | { readonly kind: "rejected"; readonly finding: ExportFinding };
 
+function isSafeHttpsIntegrationUrl(rawUrl: string): boolean {
+  if (!rawUrl.toLowerCase().startsWith("https://")) return false;
+  try {
+    return isValidNemoClawInferenceEndpoint(apiIntegrationEndpointUrl(rawUrl));
+  } catch {
+    return false;
+  }
+}
+
 function checkCredentialPreconditions(
   server: ObservedRemoteMcpServer,
   credentialEnv: string,
@@ -485,9 +498,7 @@ function checkCredentialPreconditions(
             "credential environment reference must be an uppercase variable name without reserved prefixes; configure an api integration manually",
         };
   }
-  const safeHttps =
-    server.url.toLowerCase().startsWith("https://") && isValidNemoClawInferenceEndpoint(server.url);
-  if (safeHttps) return null;
+  if (isSafeHttpsIntegrationUrl(server.url)) return null;
   return managed
     ? {
         error: finding(
@@ -594,7 +605,10 @@ function composeRemoteHeaders(
   server: ObservedRemoteMcpServer,
   credential: VerifiedRemoteMcpServer["credential"],
 ): Record<string, string> {
-  const customHeaders: Record<string, string> = { ...server.safeCustomHeaders };
+  const customHeaders: Record<string, string> = {};
+  for (const [key, value] of Object.entries(server.safeCustomHeaders)) {
+    if (isProvenSafeMcpLiteralHeader(key, value)) customHeaders[key] = value;
+  }
   if (!credential) return customHeaders;
   customHeaders[credential.headerName] =
     credential.authStyle === "bearer"
@@ -817,33 +831,56 @@ function finalizeRemoteCredential(
   return { credential: attachCredentialApiRules(binding.credential, parsedUrl, apiRules) };
 }
 
-const UNVERIFIED_HEADER_TEMPLATE_RE = /\$\{|\$[A-Za-z_]|openshell:resolve:env:/iu;
+function hasUnapprovedLiteralHeaders(server: ObservedRemoteMcpServer): boolean {
+  if (server.literalSecretHeaderCount > 0) return true;
+  return Object.entries(server.safeCustomHeaders).some(
+    ([key, value]) => !isProvenSafeMcpLiteralHeader(key, value),
+  );
+}
 
-function checkUnverifiedRemoteHeaderTemplates(
+function rejectOrOmitRemoteHeaderIssue(
   server: ObservedRemoteMcpServer,
   bridge: PolicyMcpBridgeSummary | undefined,
-): ServerVerificationOutcome | null {
-  const hasTemplate =
-    server.unverifiedTemplateHeader === true ||
-    Object.values(server.safeCustomHeaders).some((value) =>
-      UNVERIFIED_HEADER_TEMPLATE_RE.test(value),
-    );
-  if (!hasTemplate) return null;
+  managedMessage: string,
+  omittedMessage: string,
+): ServerVerificationOutcome {
   if (bridge || server.credentialOrigin === "openshell-placeholder") {
     return {
       kind: "rejected",
-      finding: finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "unsupported",
-        "Managed MCP server headers contain multiple or unverified credential or environment templates.",
-      ),
+      finding: finding("spec.sandboxes[].agent.mcp.servers", "unsupported", managedMessage),
     };
   }
   return omittedRemoteOutcome(
     server,
     normalizeRemoteTransport(server.transport) ?? (server.transport || "streamable-http"),
-    "headers contain multiple or unverified environment-variable or credential templates.",
+    omittedMessage,
   );
+}
+
+function checkRemoteHeaderSafety(
+  server: ObservedRemoteMcpServer,
+  bridge: PolicyMcpBridgeSummary | undefined,
+): ServerVerificationOutcome | null {
+  const hasTemplate =
+    server.unverifiedTemplateHeader === true ||
+    Object.values(server.safeCustomHeaders).some((value) => hasMcpHeaderTemplateSyntax(value));
+  if (hasTemplate) {
+    return rejectOrOmitRemoteHeaderIssue(
+      server,
+      bridge,
+      "Managed MCP server headers contain multiple or unverified credential or environment templates.",
+      "headers contain multiple or unverified environment-variable or credential templates.",
+    );
+  }
+  if (hasUnapprovedLiteralHeaders(server)) {
+    return rejectOrOmitRemoteHeaderIssue(
+      server,
+      bridge,
+      "Managed MCP server declares literal or unapproved custom headers that cannot be exported safely.",
+      "declares literal or unapproved custom headers; replace literal header values with an api integration and environment-variable placeholder.",
+    );
+  }
+  return null;
 }
 
 function lookupMatchedMcpBridge(
@@ -862,7 +899,7 @@ function verifyRemoteMcpServer(
   server: ObservedRemoteMcpServer,
   context: RemoteMcpContext,
 ): ServerVerificationOutcome {
-  if (server.embeddedCredentials) {
+  if (server.embeddedCredentials || hasCredentialBearingMcpUrl(server.url)) {
     return {
       kind: "rejected",
       finding: finding(
@@ -873,8 +910,8 @@ function verifyRemoteMcpServer(
     };
   }
   const { bridgeKey, bridge } = lookupMatchedMcpBridge(server.name, context);
-  const templateError = checkUnverifiedRemoteHeaderTemplates(server, bridge);
-  if (templateError) return templateError;
+  const headerError = checkRemoteHeaderSafety(server, bridge);
+  if (headerError) return headerError;
   const admission = admitRemoteMcpTransport(server, bridge);
   if (admission.outcome || !admission.transport) return admission.outcome!;
   const parsedUrl = new URL(server.url);

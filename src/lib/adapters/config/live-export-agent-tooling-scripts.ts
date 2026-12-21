@@ -8,20 +8,11 @@ import type {
   ObservedSkillEntry,
   ObservedStdioMcpServer,
 } from "../../domain/config/export-tooling-evidence";
-
-const HOST_CRED_KEY_RE =
-  /(?:^|[_.-])(?:api[_-]?key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key)s?$/iu;
-const HOST_PUB_KEY_RE = /(?:^|[_.-])public[_-]?keys?$/iu;
-const HOST_SECRET_VAL_RE =
-  /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\.|Bearer\s+[A-Za-z0-9_.+/=-]{8,}|openshell:resolve:env:)/u;
-
-function isSensitiveHostKey(key: string): boolean {
-  return !HOST_PUB_KEY_RE.test(key) && HOST_CRED_KEY_RE.test(key);
-}
-
-function isSensitiveHostValue(value: string): boolean {
-  return HOST_SECRET_VAL_RE.test(value);
-}
+import {
+  isProvenSafeMcpLiteralHeader,
+  isSensitiveMcpFieldKey,
+  isSensitiveMcpFieldValue,
+} from "../../domain/mcp-credential-target";
 
 export const AGENT_TOOLING_OUTPUT_MAX_BYTES = 262_144;
 
@@ -44,7 +35,6 @@ const OPENCLAW_BASELINE_PLUGINS = new Set([
 ]);
 
 const OPENCLAW_EXPORTED_TOOL_KEYS = new Set(["toolSearch", "codeMode", "exec", "allow", "deny"]);
-const HOST_HEADER_TEMPLATE_RE = /\$\{|\$[A-Za-z_]|openshell:resolve:env:/iu;
 
 function toolSettingOmissionReason(
   agent: "openclaw" | "hermes" | "langchain-deepagents-code",
@@ -91,10 +81,13 @@ const NODE_IO_HELPERS = [
   "let JSON5 = null;",
   'try { JSON5 = require("/usr/local/lib/node_modules/openclaw/node_modules/json5"); } catch {}',
   "const MAX_BYTES = 524288;",
-  "const CRED_KEY_RE = /(?:^|[_.-])(?:api[_-]?key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key)s?$/i;",
+  "const CRED_KEY_RE = /(?:^|[_.-])(?:api[_-]?key|access[_-]?key|client[_-]?key|secret[_-]?key|auth[_-]?key|key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key|sig|signature|jwt)s?$/i;",
   "const SECRET_VAL_RE = /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\\.|Bearer\\s+[A-Za-z0-9_.+/=-]{8,})/;",
+  "const SAFE_HDR_NAMES = new Set(['accept','accept-encoding','accept-language','cache-control','content-type','mcp-protocol-version','user-agent','x-client','x-client-name','x-client-version','x-trace']);",
   "function isSecretKey(k) { return !/(?:^|[_.-])public[_-]?keys?$/i.test(k) && CRED_KEY_RE.test(k); }",
   "function isSecretVal(v) { return typeof v === 'string' && (SECRET_VAL_RE.test(v) || v.includes('openshell:resolve:env:')); }",
+  "function isSafeQueryVal(v) { return typeof v === 'string' && v.length <= 64 && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/,:-]*$/.test(v) && !/^[A-Za-z0-9_.+/=-]{20,}$/.test(v); }",
+  "function isSafeHeaderPair(k, v) { return typeof k === 'string' && SAFE_HDR_NAMES.has(k.toLowerCase()) && typeof v === 'string' && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/+;, -]{1,64}$/.test(v) && !/^[A-Za-z0-9_.+/=-]{20,}$/.test(v); }",
   "function readNoFollow(p) {",
   "  let fd; try { fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return null; }",
   "  try { const st = fs.fstatSync(fd); if (!st.isFile() || st.size > MAX_BYTES) return null; const buf = Buffer.alloc(st.size); fs.readSync(fd, buf, 0, st.size, 0); return buf.toString('utf8'); } finally { fs.closeSync(fd); }",
@@ -128,7 +121,13 @@ const NODE_IO_HELPERS = [
 
 const NODE_MCP_HELPERS = [
   "function sanitizeUrl(raw) {",
-  "  try { const u = new URL(raw); const embedded = Boolean(u.username || u.password || [...u.searchParams.keys()].some(isSecretKey)); const clean = `${u.protocol}//${u.host}${u.pathname === '/' && !raw.endsWith('/') ? '' : u.pathname}`; return { url: clean, embedded }; } catch { return { url: '<invalid-url>', embedded: false }; }",
+  "  try {",
+  "    const u = new URL(raw);",
+  "    const beforeQuery = raw.split(/[?#]/)[0] || raw;",
+  "    const embedded = Boolean(u.username || u.password || [...u.searchParams.entries()].some(([k, v]) => isSecretKey(k) || !isSafeQueryVal(v)));",
+  "    const base = `${u.protocol}//${u.host}${u.pathname === '/' && !beforeQuery.endsWith('/') ? '' : u.pathname}`;",
+  "    return { url: embedded ? base : `${base}${u.search}`, embedded };",
+  "  } catch { return { url: '<invalid-url>', embedded: false }; }",
   "}",
   "function parseHeaderCred(headers) {",
   "  const safe = {}; let cred = null; let literalCount = 0; let unverifiedTemplate = false;",
@@ -141,8 +140,8 @@ const NODE_MCP_HELPERS = [
   "    if (mOs && !cred && !unverifiedTemplate) { cred = { env: mOs[2], origin: 'openshell-placeholder', authStyle: mOs[1] ? 'bearer' : 'header', headerName: k }; }",
   "    else if (mEnv && !cred && !unverifiedTemplate) { cred = { env: mEnv[2], origin: 'env-template', authStyle: mEnv[1] ? 'bearer' : 'header', headerName: k }; }",
   "    else if (hasTpl) { unverifiedTemplate = true; }",
-  "    else if (isSecretKey(k) || isSecretVal(v)) { literalCount += 1; }",
-  "    else { safe[k] = v; }",
+  "    else if (isSafeHeaderPair(k, v)) { safe[k] = v; }",
+  "    else { literalCount += 1; }",
   "  }",
   "  return { safe, cred, literalCount, unverifiedTemplate };",
   "}",
@@ -266,13 +265,16 @@ function buildOpenClawInspectNodeScript(sandboxRoot = "/sandbox"): string {
 
 const PYTHON_IO_HELPERS = [
   "MAX_BYTES = 524288",
-  "CRED_KEY_RE = re.compile(r'(?:^|[_.-])(?:api[_-]?key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key)s?$', re.I)",
+  "CRED_KEY_RE = re.compile(r'(?:^|[_.-])(?:api[_-]?key|access[_-]?key|client[_-]?key|secret[_-]?key|auth[_-]?key|key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key|sig|signature|jwt)s?$', re.I)",
   "PUB_KEY_RE = re.compile(r'(?:^|[_.-])public[_-]?keys?$', re.I)",
   "SECRET_VAL_RE = re.compile(r'(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\\.|Bearer\\s+[A-Za-z0-9_.+/=-]{8,})')",
   "OS_ENV_RE = re.compile(r'^(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})$', re.I)",
   "TPL_ENV_RE = re.compile(r'^(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}$', re.I)",
+  "SAFE_HDR_NAMES = {'accept','accept-encoding','accept-language','cache-control','content-type','mcp-protocol-version','user-agent','x-client','x-client-name','x-client-version','x-trace'}",
   "def is_secret_key(k): return isinstance(k, str) and not PUB_KEY_RE.search(k) and bool(CRED_KEY_RE.search(k))",
   "def is_secret_val(v): return isinstance(v, str) and (bool(SECRET_VAL_RE.search(v)) or 'openshell:resolve:env:' in v)",
+  "def is_safe_query_val(v): return isinstance(v, str) and len(v) <= 64 and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/,:-]*$', v)) and not bool(re.match(r'^[A-Za-z0-9_.+/=-]{20,}$', v))",
+  "def is_safe_hdr_pair(k, v): return isinstance(k, str) and k.lower() in SAFE_HDR_NAMES and isinstance(v, str) and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/+;, -]{1,64}$', v)) and not bool(re.match(r'^[A-Za-z0-9_.+/=-]{20,}$', v))",
   "def read_no_follow(p):",
   "    try: fd = os.open(str(p), os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOFOLLOW)",
   "    except OSError: return None",
@@ -311,11 +313,13 @@ const PYTHON_MCP_HELPERS = [
   "    try:",
   "        u = urllib.parse.urlsplit(raw)",
   "        if not u.scheme or not u.hostname: return ('<invalid-url>', False)",
-  "        q_keys = [k for k, _ in urllib.parse.parse_qsl(u.query, keep_blank_values=True)]",
-  "        embedded = bool(u.username or u.password or any(is_secret_key(k) for k in q_keys))",
+  "        before_q = re.split(r'[?#]', raw, maxsplit=1)[0]",
+  "        q_pairs = urllib.parse.parse_qsl(u.query, keep_blank_values=True)",
+  "        embedded = bool(u.username or u.password or any(is_secret_key(k) or not is_safe_query_val(v) for k, v in q_pairs))",
   "        host = f'{u.hostname}:{u.port}' if u.port else u.hostname",
-  "        p = '' if (u.path == '/' and not raw.endswith('/')) else u.path",
-  "        return (f'{u.scheme}://{host}{p}', embedded)",
+  "        p = '' if (u.path in ('', '/') and not before_q.endswith('/')) else u.path",
+  "        base = f'{u.scheme}://{host}{p}'",
+  "        return (base if embedded or not u.query else f'{base}?{u.query}', embedded)",
   "    except Exception: return ('<invalid-url>', False)",
   "def parse_headers(headers):",
   "    safe = {}; cred = None; lit = 0; unv = False",
@@ -327,8 +331,8 @@ const PYTHON_MCP_HELPERS = [
   "        if mos and cred is None and not unv: cred = {'env': mos.group(2), 'origin': 'openshell-placeholder', 'authStyle': 'bearer' if mos.group(1) else 'header', 'headerName': k}",
   "        elif mtpl and cred is None and not unv: cred = {'env': mtpl.group(2), 'origin': 'env-template', 'authStyle': 'bearer' if mtpl.group(1) else 'header', 'headerName': k}",
   "        elif has_tpl: unv = True",
-  "        elif is_secret_key(k) or is_secret_val(v): lit += 1",
-  "        else: safe[k] = v",
+  "        elif is_safe_hdr_pair(k, v): safe[k] = v",
+  "        else: lit += 1",
   "    return (safe, cred, lit, unv)",
   "def inspect_stdio(name, sf, sk, enabled, cmd, raw_args, raw_env):",
   "    args = [a for a in raw_args if isinstance(a, str)] if isinstance(raw_args, list) else []",
@@ -529,19 +533,30 @@ function stringList(value: unknown): string[] {
     : [];
 }
 
-function sanitizeSafeRecord(
-  raw: unknown,
-  rejectTemplates = false,
-): Readonly<Record<string, string>> {
+function sanitizeSafeRecord(raw: unknown): Readonly<Record<string, string>> {
   if (!isRecord(raw)) return {};
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value !== "string") continue;
-    if (isSensitiveHostKey(key) || isSensitiveHostValue(value)) continue;
-    if (rejectTemplates && HOST_HEADER_TEMPLATE_RE.test(value)) continue;
+    if (isSensitiveMcpFieldKey(key) || isSensitiveMcpFieldValue(value)) continue;
     out[key] = value;
   }
   return out;
+}
+
+function sanitizeAllowedRemoteHeaders(raw: unknown): {
+  readonly safe: Readonly<Record<string, string>>;
+  readonly droppedCount: number;
+} {
+  if (!isRecord(raw)) return { safe: {}, droppedCount: 0 };
+  const safe: Record<string, string> = {};
+  let droppedCount = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") continue;
+    if (isProvenSafeMcpLiteralHeader(key, value)) safe[key] = value;
+    else droppedCount += 1;
+  }
+  return { safe, droppedCount };
 }
 
 function parseObservedSkill(raw: unknown): ObservedSkillEntry | null {
@@ -580,6 +595,7 @@ function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServe
   }
   const literalCount =
     typeof raw.literalSecretHeaderCount === "number" ? raw.literalSecretHeaderCount : 0;
+  const headerCheck = sanitizeAllowedRemoteHeaders(raw.safeCustomHeaders);
   return {
     kind: "remote",
     name: raw.name,
@@ -590,9 +606,9 @@ function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServe
     url: raw.url,
     ...(raw.embeddedCredentials === true ? { embeddedCredentials: true } : {}),
     ...parseRemoteCredentialFields(raw),
-    safeCustomHeaders: sanitizeSafeRecord(raw.safeCustomHeaders, true),
+    safeCustomHeaders: headerCheck.safe,
     ...(raw.unverifiedTemplateHeader === true ? { unverifiedTemplateHeader: true } : {}),
-    literalSecretHeaderCount: literalCount,
+    literalSecretHeaderCount: literalCount + headerCheck.droppedCount,
     oauthConfigured: raw.oauthConfigured === true,
   };
 }

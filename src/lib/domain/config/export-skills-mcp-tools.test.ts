@@ -471,8 +471,20 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
             transport: "streamable-http",
             url: "https://api.example.com/mcp",
             safeCustomHeaders: {},
-            literalSecretHeaderCount: 1,
+            literalSecretHeaderCount: 0,
             oauthConfigured: true,
+          },
+          {
+            kind: "remote",
+            name: "literal-hdr",
+            sourceField: "mcp_servers.literal-hdr",
+            sourceKind: "native",
+            enabled: true,
+            transport: "streamable-http",
+            url: "https://api.example.com/mcp",
+            safeCustomHeaders: {},
+            literalSecretHeaderCount: 1,
+            oauthConfigured: false,
           },
         ],
         toolSettings: {
@@ -518,7 +530,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     });
     expect(header).toContain('# omitted tools.enabledGateways value=["nous-code","nous-web"]: ');
     expect(header).toContain('"networkGranted":true');
-    expect(header).toContain('# omitted mcp_servers.docs.headers value={"omittedCount":1}: ');
+    expect(header).toContain("# omitted mcp_servers.literal-hdr ");
     expect(header).toContain("# omitted mcp_servers.docs.oauth: ");
     expect(header).toContain("# omitted .hermes/plugins/custom-plugin ");
     expect(header).not.toMatch(/API_KEY|TOKEN|SECRET|password|canary|credentialEnv/i);
@@ -910,6 +922,13 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       category: "unsupported",
     },
     {
+      label: "managed MCP server with an opaque literal value under a non-pattern custom header",
+      mutate: () =>
+        managedBookingsBridgeCase({}, { safeCustomHeaders: { "X-Vendor-Gate": SECRET_CANARY } }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
       label: "Hermes tool gateway drift against startup profile",
       mutate: () => hermesSnapshot({ hermesToolGateways: ["nous-web"] }),
       field: "spec.sandboxes[].agent.tools",
@@ -1285,5 +1304,60 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     const doc = asExportedConfig(YAML.parse(raw));
     expect(doc.spec.integrations).toBeUndefined();
     expect(doc.spec.sandboxes.alpha!.agent.mcp).toBeUndefined();
+  });
+
+  it("omits an unmanaged remote MCP server with an opaque custom header value and retains non-secret query parameters on valid servers", async () => {
+    const opaqueCanary = "opaque-custom-val-9f8e7d6c5b4a";
+    const base = snapshot();
+    const result = await exportSnapshots([
+      {
+        ...base,
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote",
+              name: "opaque-vendor",
+              sourceField: "mcp.servers.opaque-vendor",
+              sourceKind: "native",
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp",
+              safeCustomHeaders: { "X-Vendor-Gate": opaqueCanary },
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+            {
+              kind: "remote",
+              name: "tenant-docs",
+              sourceField: "mcp.servers.tenant-docs",
+              sourceKind: "native",
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp?tenant=acme&version=2",
+              credentialEnv: "TENANT_DOCS_KEY",
+              credentialOrigin: "env-template",
+              authStyle: "bearer",
+              headerName: "Authorization",
+              safeCustomHeaders: { "X-Client": "nemoclaw" },
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      },
+    ]);
+
+    expect(result.outcome.ok).toBe(true);
+    const raw = result.writeStdout.mock.calls[0]![0];
+    expect(raw).not.toContain(opaqueCanary);
+    expect(JSON.stringify(result.outcome)).not.toContain(opaqueCanary);
+    expect(raw).toContain("# omitted mcp.servers.opaque-vendor ");
+    const parsed = consumer.parse(raw);
+    expect(parsed.document.spec.sandboxes.alpha.agent.mcp.servers["tenant-docs"].url).toBe(
+      "https://api.example.com/mcp?tenant=acme&version=2",
+    );
+    expect(parsed.document.spec.integrations["mcp-tenant-docs"].endpoints).toEqual([
+      "https://api.example.com/mcp",
+    ]);
   });
 });

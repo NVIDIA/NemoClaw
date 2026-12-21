@@ -136,6 +136,7 @@ export async function assertHermesToolingAndConfigExport(
   }
 
   let primaryError: unknown;
+  let restoreFailureMessage: string | undefined;
   let checked = false;
   try {
     checked = await verifyExport({
@@ -146,20 +147,31 @@ export async function assertHermesToolingAndConfigExport(
   } catch (error) {
     primaryError = error;
   } finally {
-    const restored = await baseInput.sandbox.execShell(
-      baseInput.sandboxName,
-      trustedSandboxShellScript(buildRestoreHermesToolingScript()),
-      {
-        artifactName: "phase-6-restore-hermes-tooling-export",
-        env: baseInput.env,
-        timeoutMs: 30_000,
-      },
-    );
-    if (restored.exitCode !== 0) {
-      const msg = `restoring Hermes config after tooling export failed: ${redactString(resultText(restored), allSecrets).slice(0, 400)}`;
-      if (!primaryError) throw new Error(msg);
+    try {
+      const restored = await baseInput.sandbox.execShell(
+        baseInput.sandboxName,
+        trustedSandboxShellScript(buildRestoreHermesToolingScript()),
+        {
+          artifactName: "phase-6-restore-hermes-tooling-export",
+          env: baseInput.env,
+          timeoutMs: 30_000,
+        },
+      );
+      if (restored.exitCode !== 0) {
+        restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(resultText(restored), allSecrets).slice(0, 400)}`;
+      }
+    } catch (restoreError) {
+      const rawMsg = restoreError instanceof Error ? restoreError.message : String(restoreError);
+      restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(rawMsg, allSecrets).slice(0, 400)}`;
     }
   }
+  if (primaryError && restoreFailureMessage) {
+    const primaryMsg = primaryError instanceof Error ? primaryError.message : String(primaryError);
+    throw new Error(
+      `${redactString(primaryMsg, allSecrets).slice(0, 600)}; ${restoreFailureMessage}`,
+    );
+  }
+  if (restoreFailureMessage) throw new Error(restoreFailureMessage);
   if (primaryError) throw primaryError;
   return checked;
 }

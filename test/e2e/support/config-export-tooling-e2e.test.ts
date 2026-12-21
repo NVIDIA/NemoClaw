@@ -446,4 +446,43 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       }),
     );
   });
+
+  it("reports both verification and restoration diagnostics when both fail on the Hermes fixture", async () => {
+    mocks.load.mockReturnValue({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "hermes",
+          openshellDriver: "docker",
+          credentialEnv: "NVIDIA_API_KEY",
+          endpointUrl: "https://integrate.api.nvidia.com/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    });
+    const execShell = vi
+      .fn()
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "", stderr: "" })
+      .mockResolvedValueOnce({ exitCode: 1, stdout: "", stderr: "cp: disk full" });
+    const verifyExport = vi
+      .fn()
+      .mockRejectedValue(new Error("hermes export check failed: existing-secret"));
+
+    await expect(
+      assertHermesToolingAndConfigExport({
+        artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
+        cleanup: { trackDisposable: vi.fn() } as never,
+        enabled: true,
+        sandbox: { execShell } as never,
+        env: {},
+        host: { command: mocks.command } as never,
+        redactionValues: ["existing-secret"],
+        sandboxName: "alpha",
+        verifyExport,
+      }),
+    ).rejects.toThrow(
+      /hermes export check failed: \[REDACTED\].*\/sandbox\/\.hermes\/config\.yaml may remain modified and must be restored before retrying.*cp: disk full/u,
+    );
+  });
 });
