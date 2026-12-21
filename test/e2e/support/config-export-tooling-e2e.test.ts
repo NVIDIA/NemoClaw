@@ -35,6 +35,11 @@ vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
 
 import { verifyHermesConfigExportLive } from "../live/config-export/config-export-hermes.ts";
 import {
+  HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_SKILL_SECRET_CANARY,
+  assertHermesToolingAndConfigExport,
+} from "../fixtures/hermes-tooling-config-export-live.ts";
+import {
   OPENCLAW_TOOLING_MCP_ENV,
   OPENCLAW_TOOLING_MCP_SECRET,
   OPENCLAW_TOOLING_MCP_SERVER,
@@ -401,5 +406,44 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
         [field]: false,
       }),
     ).toBe(false);
+  });
+
+  it("stages Hermes tooling expectations for assertHermesConfigExport and restores sandbox state", async () => {
+    mocks.load.mockReturnValue({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "hermes",
+          openshellDriver: "docker",
+          credentialEnv: "NVIDIA_API_KEY",
+          endpointUrl: "https://integrate.api.nvidia.com/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    });
+    const execShell = vi.fn().mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+    const verifyExport = vi.fn().mockResolvedValue(true);
+
+    const checked = await assertHermesToolingAndConfigExport({
+      artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
+      cleanup: { trackDisposable: vi.fn() } as never,
+      enabled: true,
+      sandbox: { execShell } as never,
+      env: {},
+      host: { command: mocks.command } as never,
+      redactionValues: ["existing-secret"],
+      sandboxName: "alpha",
+      verifyExport,
+    });
+
+    expect(checked).toBe(true);
+    expect(execShell).toHaveBeenCalledTimes(2);
+    expect(verifyExport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
+        redactionValues: ["existing-secret", HERMES_TOOLING_SKILL_SECRET_CANARY],
+      }),
+    );
   });
 });

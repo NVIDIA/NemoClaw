@@ -11,8 +11,17 @@ import {
 } from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import { formatConfigExportFailure } from "../../cli/config-export-diagnostics";
-import { deriveMcpBridgePolicyKey, deriveMcpBridgeProviderName } from "../mcp-credential-target";
-import type { ObservedExportAgentTooling } from "./export-tooling-evidence";
+import {
+  HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+  HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
+  deriveHermesToolGatewayProviderName,
+  deriveMcpBridgePolicyKey,
+  deriveMcpBridgeProviderName,
+} from "../mcp-credential-target";
+import type {
+  ObservedExportAgentTooling,
+  ObservedRemoteMcpServer,
+} from "./export-tooling-evidence";
 import {
   braveSnapshot,
   dcodeSnapshot,
@@ -22,6 +31,7 @@ import {
   hermesSnapshot,
   managedWorkload,
   mcpBridgePolicyDocument,
+  type McpBridgePolicyFixtureOptions,
   profileInput,
   snapshot,
 } from "./export-source-test-fixture";
@@ -55,6 +65,57 @@ function emptyTooling(
       omittedPlugins: [],
     },
     ...overrides,
+  };
+}
+
+function managedBookingsBridgeCase(
+  policyOptions: McpBridgePolicyFixtureOptions = {},
+  serverOverrides: Partial<ObservedRemoteMcpServer> = {},
+) {
+  const base = snapshot();
+  return {
+    ...base,
+    sandbox: {
+      ...base.sandbox,
+      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+    },
+    mcpProviders: [
+      {
+        gatewayName: "nemoclaw",
+        workspace: "default",
+        name: "alpha-mcp-bookings",
+        id: "id-bookings-1",
+        resourceVersion: "1",
+        type: "nemoclaw-mcp-v1",
+        credentialKeys: ["BOOKINGS_API_KEY"],
+        configKeys: [],
+      },
+    ],
+    policy: {
+      ...base.policy,
+      document: mcpBridgePolicyDocument({ server: "bookings", ...policyOptions }),
+    },
+    agentTooling: emptyTooling({
+      mcpServers: [
+        {
+          kind: "remote",
+          name: "bookings",
+          sourceField: "mcp.servers.bookings",
+          sourceKind: "native",
+          enabled: true,
+          transport: "streamable-http",
+          url: "https://bookings.example.com/mcp",
+          credentialEnv: "BOOKINGS_API_KEY",
+          credentialOrigin: "openshell-placeholder",
+          authStyle: "bearer",
+          headerName: "Authorization",
+          safeCustomHeaders: {},
+          literalSecretHeaderCount: 0,
+          oauthConfigured: false,
+          ...serverOverrides,
+        },
+      ],
+    }),
   };
 }
 
@@ -376,18 +437,19 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       hermesToolGateways: ["nous-code", "nous-web"],
       workload,
     });
+    const gatewayProvider = deriveHermesToolGatewayProviderName("alpha");
     const observed = {
       ...base,
-      sandbox: { ...base.sandbox, providerNames: ["alpha-hermes-tool-gateway"] },
+      sandbox: { ...base.sandbox, providerNames: [gatewayProvider] },
       mcpProviders: [
         {
           gatewayName: "nemoclaw",
           workspace: "default",
-          name: "alpha-hermes-tool-gateway",
+          name: gatewayProvider,
           id: "hermes-gw-id",
           resourceVersion: "1",
-          type: "nemoclaw-hermes-tool-gateway-v1",
-          credentialKeys: ["NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN"],
+          type: HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+          credentialKeys: [HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV],
           configKeys: [],
         },
       ],
@@ -669,107 +731,17 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     },
     {
       label: "managed MCP bridge with OpenShell protocol: mcp method/tool/body restrictions",
-      mutate: () => {
-        const base = snapshot();
-        return {
-          ...base,
-          sandbox: {
-            ...base.sandbox,
-            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-          },
-          mcpProviders: [
-            {
-              gatewayName: "nemoclaw",
-              workspace: "default",
-              name: "alpha-mcp-bookings",
-              id: "id-mcp-proto-1",
-              resourceVersion: "1",
-              type: "nemoclaw-mcp-v1",
-              credentialKeys: ["BOOKINGS_API_KEY"],
-              configKeys: [],
-            },
-          ],
-          policy: {
-            ...base.policy,
-            document: mcpBridgePolicyDocument({ server: "bookings", restRepresentable: false }),
-          },
-          agentTooling: emptyTooling({
-            mcpServers: [
-              {
-                kind: "remote" as const,
-                name: "bookings",
-                sourceField: "mcp.servers.bookings",
-                sourceKind: "native" as const,
-                enabled: true,
-                transport: "streamable-http",
-                url: "https://bookings.example.com/mcp",
-                credentialEnv: "BOOKINGS_API_KEY",
-                credentialOrigin: "openshell-placeholder" as const,
-                authStyle: "bearer" as const,
-                headerName: "Authorization",
-                safeCustomHeaders: {},
-                literalSecretHeaderCount: 0,
-                oauthConfigured: false,
-              },
-            ],
-          }),
-        };
-      },
+      mutate: () => managedBookingsBridgeCase({ restRepresentable: false }),
       field: "spec.sandboxes[].agent.mcp.servers",
       category: "unsupported",
     },
     {
       label: "managed MCP bridge with OpenShell denyTools",
-      mutate: () => {
-        const base = snapshot();
-        return {
-          ...base,
-          sandbox: {
-            ...base.sandbox,
-            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-          },
-          mcpProviders: [
-            {
-              gatewayName: "nemoclaw",
-              workspace: "default",
-              name: "alpha-mcp-bookings",
-              id: "id-deny-1",
-              resourceVersion: "1",
-              type: "nemoclaw-mcp-v1",
-              credentialKeys: ["BOOKINGS_API_KEY"],
-              configKeys: [],
-            },
-          ],
-          policy: {
-            ...base.policy,
-            document: mcpBridgePolicyDocument({
-              server: "bookings",
-              denyTools: ["cancel_booking"],
-              restRepresentable: false,
-            }),
-          },
-          agentTooling: emptyTooling({
-            mcpServers: [
-              {
-                kind: "remote" as const,
-                name: "bookings",
-                sourceField: "mcp.servers.bookings",
-                sourceKind: "native" as const,
-                enabled: true,
-                transport: "streamable-http",
-                url: "https://bookings.example.com/mcp",
-                credentialEnv: "BOOKINGS_API_KEY",
-                credentialOrigin: "openshell-placeholder" as const,
-                authStyle: "bearer" as const,
-                headerName: "Authorization",
-                safeCustomHeaders: {},
-                literalSecretHeaderCount: 0,
-                oauthConfigured: false,
-              },
-            ],
-          }),
-        };
-      },
+      mutate: () =>
+        managedBookingsBridgeCase({
+          denyTools: ["cancel_booking"],
+          restRepresentable: false,
+        }),
       field: "spec.sandboxes[].agent.mcp.servers",
       category: "unsupported",
     },
@@ -869,55 +841,10 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     },
     {
       label: "managed MCP bridge policy with multiple endpoints",
-      mutate: () => {
-        const base = snapshot();
-        return {
-          ...base,
-          sandbox: {
-            ...base.sandbox,
-            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-          },
-          mcpProviders: [
-            {
-              gatewayName: "nemoclaw",
-              workspace: "default",
-              name: "alpha-mcp-bookings",
-              id: "id-multi-ep-1",
-              resourceVersion: "1",
-              type: "nemoclaw-mcp-v1",
-              credentialKeys: ["BOOKINGS_API_KEY"],
-              configKeys: [],
-            },
-          ],
-          policy: {
-            ...base.policy,
-            document: mcpBridgePolicyDocument({
-              server: "bookings",
-              extraUrls: ["https://backup-bookings.example.com/mcp"],
-            }),
-          },
-          agentTooling: emptyTooling({
-            mcpServers: [
-              {
-                kind: "remote" as const,
-                name: "bookings",
-                sourceField: "mcp.servers.bookings",
-                sourceKind: "native" as const,
-                enabled: true,
-                transport: "streamable-http",
-                url: "https://bookings.example.com/mcp",
-                credentialEnv: "BOOKINGS_API_KEY",
-                credentialOrigin: "openshell-placeholder" as const,
-                authStyle: "bearer" as const,
-                headerName: "Authorization",
-                safeCustomHeaders: {},
-                literalSecretHeaderCount: 0,
-                oauthConfigured: false,
-              },
-            ],
-          }),
-        };
-      },
+      mutate: () =>
+        managedBookingsBridgeCase({
+          extraUrls: ["https://backup-bookings.example.com/mcp"],
+        }),
       field: "spec.sandboxes[].agent.mcp.servers",
       category: "unsupported",
     },
@@ -959,163 +886,26 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     },
     {
       label: "managed MCP bridge with DNS/IP pins (allowed_ips)",
-      mutate: () => {
-        const base = snapshot();
-        return {
-          ...base,
-          sandbox: {
-            ...base.sandbox,
-            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-          },
-          mcpProviders: [
-            {
-              gatewayName: "nemoclaw",
-              workspace: "default",
-              name: "alpha-mcp-bookings",
-              id: "id-allowed-ips-1",
-              resourceVersion: "1",
-              type: "nemoclaw-mcp-v1",
-              credentialKeys: ["BOOKINGS_API_KEY"],
-              configKeys: [],
-            },
-          ],
-          policy: {
-            ...base.policy,
-            document: mcpBridgePolicyDocument({
-              server: "bookings",
-              allowedIps: ["93.184.216.34"],
-            }),
-          },
-          agentTooling: emptyTooling({
-            mcpServers: [
-              {
-                kind: "remote" as const,
-                name: "bookings",
-                sourceField: "mcp.servers.bookings",
-                sourceKind: "native" as const,
-                enabled: true,
-                transport: "streamable-http",
-                url: "https://bookings.example.com/mcp",
-                credentialEnv: "BOOKINGS_API_KEY",
-                credentialOrigin: "openshell-placeholder" as const,
-                authStyle: "bearer" as const,
-                headerName: "Authorization",
-                safeCustomHeaders: {},
-                literalSecretHeaderCount: 0,
-                oauthConfigured: false,
-              },
-            ],
-          }),
-        };
-      },
+      mutate: () => managedBookingsBridgeCase({ allowedIps: ["93.184.216.34"] }),
       field: "spec.sandboxes[].agent.mcp.servers",
       category: "unsupported",
     },
     {
       label: "managed MCP bridge with enforcement mode",
-      mutate: () => {
-        const base = snapshot();
-        return {
-          ...base,
-          sandbox: {
-            ...base.sandbox,
-            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-          },
-          mcpProviders: [
-            {
-              gatewayName: "nemoclaw",
-              workspace: "default",
-              name: "alpha-mcp-bookings",
-              id: "id-enforce-1",
-              resourceVersion: "1",
-              type: "nemoclaw-mcp-v1",
-              credentialKeys: ["BOOKINGS_API_KEY"],
-              configKeys: [],
-            },
-          ],
-          policy: {
-            ...base.policy,
-            document: mcpBridgePolicyDocument({
-              server: "bookings",
-              enforcement: "enforce",
-            }),
-          },
-          agentTooling: emptyTooling({
-            mcpServers: [
-              {
-                kind: "remote" as const,
-                name: "bookings",
-                sourceField: "mcp.servers.bookings",
-                sourceKind: "native" as const,
-                enabled: true,
-                transport: "streamable-http",
-                url: "https://bookings.example.com/mcp",
-                credentialEnv: "BOOKINGS_API_KEY",
-                credentialOrigin: "openshell-placeholder" as const,
-                authStyle: "bearer" as const,
-                headerName: "Authorization",
-                safeCustomHeaders: {},
-                literalSecretHeaderCount: 0,
-                oauthConfigured: false,
-              },
-            ],
-          }),
-        };
-      },
+      mutate: () => managedBookingsBridgeCase({ enforcement: "enforce" }),
       field: "spec.sandboxes[].agent.mcp.servers",
       category: "unsupported",
     },
     {
       label: "managed MCP bridge with binary restrictions",
-      mutate: () => {
-        const base = snapshot();
-        return {
-          ...base,
-          sandbox: {
-            ...base.sandbox,
-            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-          },
-          mcpProviders: [
-            {
-              gatewayName: "nemoclaw",
-              workspace: "default",
-              name: "alpha-mcp-bookings",
-              id: "id-binaries-1",
-              resourceVersion: "1",
-              type: "nemoclaw-mcp-v1",
-              credentialKeys: ["BOOKINGS_API_KEY"],
-              configKeys: [],
-            },
-          ],
-          policy: {
-            ...base.policy,
-            document: mcpBridgePolicyDocument({
-              server: "bookings",
-              binaries: [{ path: "/usr/local/bin/openclaw" }],
-            }),
-          },
-          agentTooling: emptyTooling({
-            mcpServers: [
-              {
-                kind: "remote" as const,
-                name: "bookings",
-                sourceField: "mcp.servers.bookings",
-                sourceKind: "native" as const,
-                enabled: true,
-                transport: "streamable-http",
-                url: "https://bookings.example.com/mcp",
-                credentialEnv: "BOOKINGS_API_KEY",
-                credentialOrigin: "openshell-placeholder" as const,
-                authStyle: "bearer" as const,
-                headerName: "Authorization",
-                safeCustomHeaders: {},
-                literalSecretHeaderCount: 0,
-                oauthConfigured: false,
-              },
-            ],
-          }),
-        };
-      },
+      mutate: () => managedBookingsBridgeCase({ binaries: [{ path: "/usr/local/bin/openclaw" }] }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "managed MCP server with a second unverified ${UNRELATED_TOKEN} header",
+      mutate: () =>
+        managedBookingsBridgeCase({}, { safeCustomHeaders: { "X-Extra": "${UNRELATED_TOKEN}" } }),
       field: "spec.sandboxes[].agent.mcp.servers",
       category: "unsupported",
     },
@@ -1456,5 +1246,44 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     expect(doc.spec.sandboxes.alpha!.network.policy.explicit.network_policies).toHaveProperty(
       siblingPolicyKey,
     );
+  });
+
+  it("omits an unmanaged remote MCP server with a second ${UNRELATED_TOKEN} header without exporting either template", async () => {
+    const base = snapshot();
+    const result = await exportSnapshots([
+      {
+        ...base,
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote",
+              name: "docs",
+              sourceField: "mcp.servers.docs",
+              sourceKind: "native",
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp",
+              credentialEnv: "DOCS_API_KEY",
+              credentialOrigin: "env-template",
+              authStyle: "bearer",
+              headerName: "Authorization",
+              safeCustomHeaders: {},
+              unverifiedTemplateHeader: true,
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      },
+    ]);
+
+    expect(result.outcome.ok).toBe(true);
+    const raw = result.writeStdout.mock.calls[0]![0];
+    expect(raw).toContain("# omitted mcp.servers.docs ");
+    expect(raw).not.toContain("DOCS_API_KEY");
+    expect(raw).not.toContain("UNRELATED_TOKEN");
+    const doc = asExportedConfig(YAML.parse(raw));
+    expect(doc.spec.integrations).toBeUndefined();
+    expect(doc.spec.sandboxes.alpha!.agent.mcp).toBeUndefined();
   });
 });

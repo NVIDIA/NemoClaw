@@ -4,7 +4,14 @@
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 import YAML from "yaml";
-import { deriveMcpBridgePolicyKey, deriveMcpBridgeProviderName } from "../mcp-credential-target";
+import {
+  HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+  HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
+  deriveHermesToolGatewayProviderName,
+  deriveMcpBridgePolicyKey,
+  deriveMcpBridgeProviderName,
+} from "../mcp-credential-target";
+import type { ObservedExportAgentTooling } from "./export-tooling-evidence";
 import { verifyExportSource } from "./verify-export-source";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
@@ -690,4 +697,265 @@ export function mcpBridgePolicyDocument(options: McpBridgePolicyFixtureOptions =
     binaries: binaries.map((entryItem) => ({ path: entryItem.path })),
   };
   return YAML.stringify(parsed);
+}
+
+const TOOLING_FIXTURE_MCP_SERVER = "bookings";
+const TOOLING_FIXTURE_MCP_URL = "https://api.githubcopilot.com/mcp";
+const TOOLING_FIXTURE_MCP_ENV = "BOOKINGS_API_KEY";
+const TOOLING_FIXTURE_STDIO_SERVER = "local-notes";
+const TOOLING_FIXTURE_MISSING_STDIO_SCRIPT = "/sandbox/missing-notes.mjs";
+
+export function emptyObservedTooling(
+  overrides: Partial<ObservedExportAgentTooling> = {},
+): ObservedExportAgentTooling {
+  return {
+    skills: {
+      enabledSkills: [],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+    },
+    mcpServers: [],
+    toolSettings: {
+      blockedTools: [],
+      omittedToolSettings: [],
+      omittedPlugins: [],
+    },
+    ...overrides,
+  };
+}
+
+function toolingBridgePolicy(sandboxName: string): string {
+  return mcpBridgePolicyDocument({
+    sandboxName,
+    server: TOOLING_FIXTURE_MCP_SERVER,
+    url: TOOLING_FIXTURE_MCP_URL,
+    extraApiHosts: ["alerts.example.com", "openclaw.ai"],
+    includeProviderPolicy: true,
+  });
+}
+
+function fixtureManagedBookingsServer(sourceField: string) {
+  return {
+    kind: "remote" as const,
+    name: TOOLING_FIXTURE_MCP_SERVER,
+    sourceField,
+    sourceKind: "native" as const,
+    enabled: true,
+    transport: "streamable-http",
+    url: TOOLING_FIXTURE_MCP_URL,
+    embeddedCredentials: false,
+    credentialEnv: TOOLING_FIXTURE_MCP_ENV,
+    credentialOrigin: "openshell-placeholder" as const,
+    authStyle: "bearer" as const,
+    headerName: "Authorization",
+    safeCustomHeaders: {},
+    literalSecretHeaderCount: 0,
+    oauthConfigured: false,
+  };
+}
+
+function fixtureBookingsProvider(id: string, resourceVersion: string) {
+  return {
+    gatewayName: "nemoclaw",
+    workspace: "default",
+    name: "alpha-mcp-bookings",
+    id,
+    resourceVersion,
+    type: "nemoclaw-mcp-v1",
+    credentialKeys: [TOOLING_FIXTURE_MCP_ENV],
+    configKeys: [],
+  };
+}
+
+function openClawToolingMcpServers(): ObservedExportAgentTooling["mcpServers"] {
+  return [
+    fixtureManagedBookingsServer(`mcp.servers.${TOOLING_FIXTURE_MCP_SERVER}`),
+    {
+      kind: "remote",
+      name: "alerts",
+      sourceField: "mcp.servers.alerts",
+      sourceKind: "native",
+      enabled: true,
+      transport: "sse",
+      url: "https://alerts.example.com/sse",
+      embeddedCredentials: false,
+      credentialEnv: TOOLING_FIXTURE_MCP_ENV,
+      credentialOrigin: "env-template",
+      authStyle: "header",
+      headerName: "X-Api-Key",
+      safeCustomHeaders: { "X-Client": "nemoclaw" },
+      literalSecretHeaderCount: 0,
+      oauthConfigured: false,
+    },
+    {
+      kind: "stdio",
+      name: TOOLING_FIXTURE_STDIO_SERVER,
+      sourceField: `mcp.servers.${TOOLING_FIXTURE_STDIO_SERVER}`,
+      sourceKind: "native",
+      enabled: true,
+      command: "node",
+      args: [TOOLING_FIXTURE_MISSING_STDIO_SCRIPT],
+      embeddedSecretArg: false,
+      safeEnv: { LOG_LEVEL: "info" },
+      secretEnvCount: 0,
+      requiredFiles: [TOOLING_FIXTURE_MISSING_STDIO_SCRIPT],
+      missingFiles: [TOOLING_FIXTURE_MISSING_STDIO_SCRIPT],
+    },
+  ];
+}
+
+function openClawToolingEvidence(): ObservedExportAgentTooling {
+  return emptyObservedTooling({
+    skills: {
+      enabledSkills: [
+        {
+          name: "openclaw-skill-cli-fixture",
+          path: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture",
+          files: ["SKILL.md"],
+        },
+      ],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+      bundled: { include: ["github"] },
+    },
+    mcpServers: openClawToolingMcpServers(),
+    toolSettings: {
+      enabledTools: ["read_file"],
+      blockedTools: ["web_fetch"],
+      openclawCodeMode: true,
+      openclawNotifyOnExit: false,
+      memoryCoreDreaming: true,
+      omittedToolSettings: [],
+      omittedPlugins: [
+        {
+          id: "custom-ext",
+          sourceField: "plugins.entries.custom-ext",
+          reason: "External OpenClaw plugins require manual volume migration.",
+        },
+      ],
+    },
+  });
+}
+
+function openClawToolingSnapshot() {
+  const base = snapshot({
+    registry: entry({
+      toolDisclosure: "progressive",
+      workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
+    }),
+  });
+  return {
+    ...base,
+    sandbox: {
+      ...base.sandbox,
+      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+    },
+    mcpProviders: [fixtureBookingsProvider("mcp-provider-1", "2")],
+    policy: { ...base.policy, document: toolingBridgePolicy("alpha") },
+    agentTooling: openClawToolingEvidence(),
+  };
+}
+
+function hermesToolingEvidence(): ObservedExportAgentTooling {
+  return emptyObservedTooling({
+    skills: {
+      enabledSkills: [
+        {
+          name: "user-audit",
+          path: "/sandbox/.hermes/skills/user-audit",
+          files: ["SKILL.md"],
+        },
+      ],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+      bundled: { exclude: ["bundled-core"] },
+    },
+    mcpServers: [fixtureManagedBookingsServer(`mcp_servers.${TOOLING_FIXTURE_MCP_SERVER}`)],
+    toolSettings: {
+      blockedTools: ["terminal"],
+      hermesPluginControls: { auto_apply: false },
+      omittedToolSettings: [],
+      omittedPlugins: [],
+    },
+  });
+}
+
+function hermesToolingSnapshot() {
+  const gatewayProvider = deriveHermesToolGatewayProviderName("alpha");
+  const base = hermesSnapshot({
+    toolDisclosure: "direct",
+    hermesToolGateways: ["nous-web"],
+    workload: managedWorkload(
+      {
+        ...hermesProfileInput(),
+        toolDisclosure: "direct",
+        hermesToolGateways: ["nous-web"],
+      },
+      hermesImageRef,
+    ),
+  });
+  return {
+    ...base,
+    sandbox: {
+      ...base.sandbox,
+      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings", gatewayProvider],
+    },
+    mcpProviders: [
+      fixtureBookingsProvider("mcp-provider-2", "3"),
+      {
+        gatewayName: "nemoclaw",
+        workspace: "default",
+        name: gatewayProvider,
+        id: "hermes-gw-1",
+        resourceVersion: "1",
+        type: HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+        credentialKeys: [HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV],
+        configKeys: [],
+      },
+    ],
+    policy: { ...base.policy, document: toolingBridgePolicy("alpha") },
+    agentTooling: hermesToolingEvidence(),
+  };
+}
+
+function dcodeToolingSnapshot() {
+  const base = dcodeSnapshot();
+  return {
+    ...base,
+    sandbox: {
+      ...base.sandbox,
+      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+    },
+    mcpProviders: [fixtureBookingsProvider("mcp-provider-3", "4")],
+    policy: { ...base.policy, document: toolingBridgePolicy("alpha") },
+    agentTooling: emptyObservedTooling({
+      skills: {
+        enabledSkills: [
+          {
+            name: "repo-helper",
+            path: "/sandbox/.deepagents/agent/skills/repo-helper",
+            files: ["SKILL.md"],
+          },
+        ],
+        configuredFolders: [],
+        unresolvedDirectories: [],
+        disabledSkills: [],
+      },
+      mcpServers: [fixtureManagedBookingsServer(`mcpServers.${TOOLING_FIXTURE_MCP_SERVER}`)],
+      toolSettings: {
+        blockedTools: [],
+        omittedToolSettings: [],
+        omittedPlugins: [],
+      },
+    }),
+  };
+}
+
+export function toolingSnapshot(agent: ToolingAgent) {
+  if (agent === "openclaw") return openClawToolingSnapshot();
+  if (agent === "hermes") return hermesToolingSnapshot();
+  return dcodeToolingSnapshot();
 }

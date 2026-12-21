@@ -43,7 +43,6 @@ import {
 } from "./export-tooling-evidence";
 
 export {
-  hermesToolGatewayProviderName,
   isMcpBridgeProviderCandidate,
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,

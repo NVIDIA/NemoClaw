@@ -21,9 +21,9 @@ import { namedOpenShellGateway } from "../openshell/sandbox-observer";
 import {
   EXPORT_REGISTRY_EVIDENCE_KEYS,
   exportWebSearchBinding,
-  hermesToolGatewayProviderName,
   isMcpBridgeProviderCandidate,
 } from "../../domain/config/export-evidence";
+import { deriveHermesToolGatewayProviderName } from "../../domain/mcp-credential-target";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
 import type {
   ExportSnapshotReadStage,
@@ -332,7 +332,7 @@ async function readMcpProviders(
     .filter(
       (name) =>
         isMcpBridgeProviderCandidate(sandboxName, name) ||
-        name === hermesToolGatewayProviderName(sandboxName),
+        name === deriveHermesToolGatewayProviderName(sandboxName),
     )
     .sort();
   if (candidates.length === 0) return undefined;

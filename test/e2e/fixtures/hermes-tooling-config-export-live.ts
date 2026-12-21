@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { hasExportExcludedMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
+import { load } from "../../../src/lib/state/registry/persistence.ts";
+import type {
+  HermesConfigExportLiveInput,
+  HermesPublishedToolingExpectations,
+} from "../live/config-export/config-export-hermes.ts";
+import { resultText } from "./clients/command.ts";
+import { trustedSandboxShellScript } from "./clients/sandbox.ts";
+import { redactString } from "./redaction.ts";
+
+export const HERMES_TOOLING_SKILL_NAME = "e2e-export-skill";
+export const HERMES_TOOLING_SKILL_PATH = `/sandbox/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
+export const HERMES_TOOLING_MCP_SERVER = "nous-docs";
+export const HERMES_TOOLING_MCP_ORIGIN = "https://hermes-agent.nousresearch.com";
+export const HERMES_TOOLING_MCP_URL = `${HERMES_TOOLING_MCP_ORIGIN}/mcp`;
+export const HERMES_TOOLING_MCP_ENV = "NOUS_DOCS_MCP_TOKEN";
+export const HERMES_TOOLING_SKILL_SECRET_CANARY = "test-fake-hermes-skill-body-secret-canary";
+
+export const HERMES_LIVE_PUBLISHED_TOOLING: HermesPublishedToolingExpectations = {
+  skillDirectories: [{ skill: HERMES_TOOLING_SKILL_PATH }],
+  mcpServers: [HERMES_TOOLING_MCP_SERVER],
+  mcpIntegrations: {
+    [`mcp-${HERMES_TOOLING_MCP_SERVER}`]: {
+      endpoints: [HERMES_TOOLING_MCP_ORIGIN],
+      credentialReference: `env:${HERMES_TOOLING_MCP_ENV}`,
+    },
+  },
+  reportSubstrings: [
+    "# review skills.directories",
+    `# review mcp.servers.${HERMES_TOOLING_MCP_SERVER}`,
+  ],
+};
+
+const HERMES_CONFIG_PATH = "/sandbox/.hermes/config.yaml";
+const HERMES_CONFIG_BACKUP_PATH = "/tmp/nemoclaw-e2e-hermes-config-before-tooling-export.yaml";
+const HERMES_CONFIG_ABSENT_SENTINEL = "/tmp/nemoclaw-e2e-hermes-config-was-absent";
+
+function buildStageHermesToolingScript(): string {
+  const py = [
+    "import os, pathlib, shutil, yaml",
+    `cfg_path = pathlib.Path(${JSON.stringify(HERMES_CONFIG_PATH)})`,
+    `bak_path = pathlib.Path(${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)})`,
+    `abs_path = pathlib.Path(${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)})`,
+    `skill_dir = pathlib.Path(${JSON.stringify(HERMES_TOOLING_SKILL_PATH)})`,
+    "bak_path.unlink(missing_ok=True)",
+    "abs_path.unlink(missing_ok=True)",
+    "if cfg_path.exists():",
+    "    shutil.copy2(cfg_path, bak_path)",
+    "    raw = cfg_path.read_text(encoding='utf-8')",
+    "    cfg = yaml.safe_load(raw) if raw.strip() else {}",
+    "else:",
+    "    abs_path.write_text('1', encoding='utf-8')",
+    "    cfg_path.parent.mkdir(parents=True, exist_ok=True)",
+    "    cfg = {}",
+    "if not isinstance(cfg, dict):",
+    "    cfg = {}",
+    "mcp = dict(cfg.get('mcp_servers') or {}) if isinstance(cfg.get('mcp_servers'), dict) else {}",
+    `mcp[${JSON.stringify(HERMES_TOOLING_MCP_SERVER)}] = {`,
+    "    'transport': 'streamable-http',",
+    `    'url': ${JSON.stringify(HERMES_TOOLING_MCP_URL)},`,
+    `    'headers': {'Authorization': ${JSON.stringify(`Bearer \${${HERMES_TOOLING_MCP_ENV}}`)}},`,
+    "}",
+    "cfg['mcp_servers'] = mcp",
+    "cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding='utf-8')",
+    "skill_dir.mkdir(parents=True, exist_ok=True)",
+    `(skill_dir / 'SKILL.md').write_text(${JSON.stringify(
+      `---\nname: ${HERMES_TOOLING_SKILL_NAME}\n---\nSecret canary: ${HERMES_TOOLING_SKILL_SECRET_CANARY}\n`,
+    )}, encoding='utf-8')`,
+  ].join("\n");
+  return `set -eu; if [ -x /opt/hermes/.venv/bin/python ]; then PY=/opt/hermes/.venv/bin/python; else PY=python3; fi; "$PY" -I -c ${JSON.stringify(py)}`;
+}
+
+function buildRestoreHermesToolingScript(): string {
+  return [
+    "set -eu",
+    `rm -rf ${JSON.stringify(HERMES_TOOLING_SKILL_PATH)}`,
+    `if [ -f ${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)} ]; then`,
+    `  cp -p ${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)} ${JSON.stringify(HERMES_CONFIG_PATH)}`,
+    `  rm -f ${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)} ${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)}`,
+    `elif [ -f ${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)} ]; then`,
+    `  rm -f ${JSON.stringify(HERMES_CONFIG_PATH)} ${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)}`,
+    "else",
+    "  echo 'missing Hermes config backup state' >&2",
+    "  exit 1",
+    "fi",
+  ].join("\n");
+}
+
+function shouldStagePublishedHermesTooling(input: HermesConfigExportLiveInput): boolean {
+  if (!input.enabled || !input.sandbox) return false;
+  const entry = load().sandboxes[input.sandboxName];
+  if (!entry) return false;
+  if (hasExportExcludedMessaging(entry) || entry.openshellDriver === "podman") return false;
+  const credentialHttp =
+    typeof entry.credentialEnv === "string" &&
+    entry.credentialEnv.length > 0 &&
+    entry.endpointUrl?.toLowerCase().startsWith("http:") === true;
+  return !credentialHttp;
+}
+
+export interface HermesToolingConfigExportCallerInput extends HermesConfigExportLiveInput {
+  readonly verifyExport: (input: HermesConfigExportLiveInput) => Promise<boolean>;
+}
+
+/**
+ * Stage a representative Hermes skill and policy-authorized MCP server on the
+ * live Hermes sandbox, verify candidate-CLI export + pinned-v1 parse + report
+ * entries + redaction through `assertHermesConfigExport`, and restore the exact
+ * pre-export Hermes configuration before returning.
+ */
+export async function assertHermesToolingAndConfigExport(
+  input: HermesToolingConfigExportCallerInput,
+): Promise<boolean> {
+  const { verifyExport, ...baseInput } = input;
+  if (!shouldStagePublishedHermesTooling(baseInput) || !baseInput.sandbox) {
+    return verifyExport(baseInput);
+  }
+
+  const allSecrets = [...baseInput.redactionValues, HERMES_TOOLING_SKILL_SECRET_CANARY];
+  const staged = await baseInput.sandbox.execShell(
+    baseInput.sandboxName,
+    trustedSandboxShellScript(buildStageHermesToolingScript()),
+    {
+      artifactName: "phase-6-stage-hermes-tooling-export",
+      env: baseInput.env,
+      timeoutMs: 30_000,
+    },
+  );
+  if (staged.exitCode !== 0) {
+    throw new Error(
+      `staging Hermes skill and MCP export fixture failed: ${redactString(resultText(staged), allSecrets).slice(0, 400)}`,
+    );
+  }
+
+  let primaryError: unknown;
+  let checked = false;
+  try {
+    checked = await verifyExport({
+      ...baseInput,
+      redactionValues: allSecrets,
+      publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
+    });
+  } catch (error) {
+    primaryError = error;
+  } finally {
+    const restored = await baseInput.sandbox.execShell(
+      baseInput.sandboxName,
+      trustedSandboxShellScript(buildRestoreHermesToolingScript()),
+      {
+        artifactName: "phase-6-restore-hermes-tooling-export",
+        env: baseInput.env,
+        timeoutMs: 30_000,
+      },
+    );
+    if (restored.exitCode !== 0) {
+      const msg = `restoring Hermes config after tooling export failed: ${redactString(resultText(restored), allSecrets).slice(0, 400)}`;
+      if (!primaryError) throw new Error(msg);
+    }
+  }
+  if (primaryError) throw primaryError;
+  return checked;
+}

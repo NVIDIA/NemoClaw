@@ -43,15 +43,21 @@ const OPENCLAW_BASELINE_PLUGINS = new Set([
   "x",
 ]);
 
-const OPENCLAW_KNOWN_TOOL_KEYS = new Set([
-  "alsoAllow",
-  "toolSearch",
-  "web",
-  "codeMode",
-  "exec",
-  "allow",
-  "deny",
-]);
+const OPENCLAW_EXPORTED_TOOL_KEYS = new Set(["toolSearch", "codeMode", "exec", "allow", "deny"]);
+const HOST_HEADER_TEMPLATE_RE = /\$\{|\$[A-Za-z_]|openshell:resolve:env:/iu;
+
+function toolSettingOmissionReason(
+  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  key: string,
+): string {
+  if (agent === "openclaw" && key === "alsoAllow") {
+    return "nvidia.fabric.openclaw does not accept tools.alsoAllow; configure MCP servers under agent.mcp.servers (exposure: harness_native) or list allowed tools in agent.tools.enabled on the destination deployment.";
+  }
+  if (agent === "openclaw" && key === "web") {
+    return "nvidia.fabric.openclaw does not accept tools.web; managed Brave or Tavily search exports via spec.integrations and the OpenClaw search plugin volume, and custom tools.web.fetch or search overrides require destination image configuration.";
+  }
+  return "the selected Fabric adapter schema does not accept this native tool setting.";
+}
 
 const HERMES_PLUGIN_CONTROL_KEYS = new Set([
   "auto_apply",
@@ -125,18 +131,20 @@ const NODE_MCP_HELPERS = [
   "  try { const u = new URL(raw); const embedded = Boolean(u.username || u.password || [...u.searchParams.keys()].some(isSecretKey)); const clean = `${u.protocol}//${u.host}${u.pathname === '/' && !raw.endsWith('/') ? '' : u.pathname}`; return { url: clean, embedded }; } catch { return { url: '<invalid-url>', embedded: false }; }",
   "}",
   "function parseHeaderCred(headers) {",
-  "  const safe = {}; let cred = null; let literalCount = 0;",
-  "  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return { safe, cred, literalCount };",
+  "  const safe = {}; let cred = null; let literalCount = 0; let unverifiedTemplate = false;",
+  "  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return { safe, cred, literalCount, unverifiedTemplate };",
   "  for (const [k, v] of Object.entries(headers)) {",
   "    if (typeof v !== 'string') continue;",
   "    const mOs = /^(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})$/i.exec(v.trim());",
   "    const mEnv = /^(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}$/i.exec(v.trim());",
-  "    if (mOs && !cred) { cred = { env: mOs[2], origin: 'openshell-placeholder', authStyle: mOs[1] ? 'bearer' : 'header', headerName: k }; }",
-  "    else if (mEnv && !cred) { cred = { env: mEnv[2], origin: 'env-template', authStyle: mEnv[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    const hasTpl = /\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v);",
+  "    if (mOs && !cred && !unverifiedTemplate) { cred = { env: mOs[2], origin: 'openshell-placeholder', authStyle: mOs[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    else if (mEnv && !cred && !unverifiedTemplate) { cred = { env: mEnv[2], origin: 'env-template', authStyle: mEnv[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    else if (hasTpl) { unverifiedTemplate = true; }",
   "    else if (isSecretKey(k) || isSecretVal(v)) { literalCount += 1; }",
   "    else { safe[k] = v; }",
   "  }",
-  "  return { safe, cred, literalCount };",
+  "  return { safe, cred, literalCount, unverifiedTemplate };",
   "}",
   "function inspectStdio(name, sourceField, sourceKind, enabled, cmd, rawArgs, rawEnv) {",
   "  const args = Array.isArray(rawArgs) ? rawArgs.filter((a) => typeof a === 'string') : [];",
@@ -166,8 +174,8 @@ const NODE_MCP_HELPERS = [
   "  }",
   "  if (!rawUrl) return null;",
   "  const { url, embedded } = sanitizeUrl(rawUrl);",
-  "  const { safe, cred, literalCount } = parseHeaderCred(val.headers);",
-  "  return { kind: 'remote', name, sourceField, sourceKind, enabled, transport, url, embeddedCredentials: embedded, ...(cred ? { credentialEnv: cred.env, credentialOrigin: cred.origin, authStyle: cred.authStyle, headerName: cred.headerName } : {}), safeCustomHeaders: safe, literalSecretHeaderCount: literalCount, oauthConfigured: Boolean(val.auth === 'oauth' || val.oauth || val.authentication) };",
+  "  const { safe, cred, literalCount, unverifiedTemplate } = parseHeaderCred(val.headers);",
+  "  return { kind: 'remote', name, sourceField, sourceKind, enabled, transport, url, embeddedCredentials: embedded, ...(cred ? { credentialEnv: cred.env, credentialOrigin: cred.origin, authStyle: cred.authStyle, headerName: cred.headerName } : {}), safeCustomHeaders: safe, ...(unverifiedTemplate ? { unverifiedTemplateHeader: true } : {}), literalSecretHeaderCount: literalCount, oauthConfigured: Boolean(val.auth === 'oauth' || val.oauth || val.authentication) };",
   "}",
 ];
 
@@ -310,16 +318,18 @@ const PYTHON_MCP_HELPERS = [
   "        return (f'{u.scheme}://{host}{p}', embedded)",
   "    except Exception: return ('<invalid-url>', False)",
   "def parse_headers(headers):",
-  "    safe = {}; cred = None; lit = 0",
-  "    if not isinstance(headers, dict): return (safe, cred, lit)",
+  "    safe = {}; cred = None; lit = 0; unv = False",
+  "    if not isinstance(headers, dict): return (safe, cred, lit, unv)",
   "    for k, v in headers.items():",
   "        if not isinstance(k, str) or not isinstance(v, str): continue",
   "        mos = OS_ENV_RE.match(v.strip()); mtpl = TPL_ENV_RE.match(v.strip())",
-  "        if mos and cred is None: cred = {'env': mos.group(2), 'origin': 'openshell-placeholder', 'authStyle': 'bearer' if mos.group(1) else 'header', 'headerName': k}",
-  "        elif mtpl and cred is None: cred = {'env': mtpl.group(2), 'origin': 'env-template', 'authStyle': 'bearer' if mtpl.group(1) else 'header', 'headerName': k}",
+  "        has_tpl = bool(re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I))",
+  "        if mos and cred is None and not unv: cred = {'env': mos.group(2), 'origin': 'openshell-placeholder', 'authStyle': 'bearer' if mos.group(1) else 'header', 'headerName': k}",
+  "        elif mtpl and cred is None and not unv: cred = {'env': mtpl.group(2), 'origin': 'env-template', 'authStyle': 'bearer' if mtpl.group(1) else 'header', 'headerName': k}",
+  "        elif has_tpl: unv = True",
   "        elif is_secret_key(k) or is_secret_val(v): lit += 1",
   "        else: safe[k] = v",
-  "    return (safe, cred, lit)",
+  "    return (safe, cred, lit, unv)",
   "def inspect_stdio(name, sf, sk, enabled, cmd, raw_args, raw_env):",
   "    args = [a for a in raw_args if isinstance(a, str)] if isinstance(raw_args, list) else []",
   "    emb = any(is_secret_val(a) or ('=' in a and is_secret_key(a.split('=', 1)[0].lstrip('-'))) for a in args)",
@@ -342,8 +352,9 @@ const PYTHON_MCP_HELPERS = [
   "    if cmd is not None or tr in ('stdio', 'command', 'process'):",
   "        return inspect_stdio(name, sf, sk, enabled, cmd or raw_url or '', val.get('args'), val.get('env'))",
   "    if not raw_url: return None",
-  "    url, emb = sanitize_url(raw_url); safe, cred, lit = parse_headers(val.get('headers'))",
+  "    url, emb = sanitize_url(raw_url); safe, cred, lit, unv = parse_headers(val.get('headers'))",
   "    out = {'kind': 'remote', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'transport': tr, 'url': url, 'embeddedCredentials': emb, 'safeCustomHeaders': safe, 'literalSecretHeaderCount': lit, 'oauthConfigured': bool(val.get('auth') == 'oauth' or val.get('oauth') or val.get('authentication'))}",
+  "    if unv: out['unverifiedTemplateHeader'] = True",
   "    if cred: out.update({'credentialEnv': cred['env'], 'credentialOrigin': cred['origin'], 'authStyle': cred['authStyle'], 'headerName': cred['headerName']})",
   "    return out",
 ];
@@ -518,12 +529,16 @@ function stringList(value: unknown): string[] {
     : [];
 }
 
-function sanitizeSafeRecord(raw: unknown): Readonly<Record<string, string>> {
+function sanitizeSafeRecord(
+  raw: unknown,
+  rejectTemplates = false,
+): Readonly<Record<string, string>> {
   if (!isRecord(raw)) return {};
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value !== "string") continue;
     if (isSensitiveHostKey(key) || isSensitiveHostValue(value)) continue;
+    if (rejectTemplates && HOST_HEADER_TEMPLATE_RE.test(value)) continue;
     out[key] = value;
   }
   return out;
@@ -575,7 +590,8 @@ function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServe
     url: raw.url,
     ...(raw.embeddedCredentials === true ? { embeddedCredentials: true } : {}),
     ...parseRemoteCredentialFields(raw),
-    safeCustomHeaders: sanitizeSafeRecord(raw.safeCustomHeaders),
+    safeCustomHeaders: sanitizeSafeRecord(raw.safeCustomHeaders, true),
+    ...(raw.unverifiedTemplateHeader === true ? { unverifiedTemplateHeader: true } : {}),
     literalSecretHeaderCount: literalCount,
     oauthConfigured: raw.oauthConfigured === true,
   };
@@ -778,10 +794,10 @@ function parseToolSettingsSection(
   rawPlugins: Record<string, unknown>,
 ): ObservedExportAgentTooling["toolSettings"] {
   const omittedToolSettings = stringList(rawTools.extraToolKeys)
-    .filter((k) => !(agent === "openclaw" && OPENCLAW_KNOWN_TOOL_KEYS.has(k)))
+    .filter((k) => !(agent === "openclaw" && OPENCLAW_EXPORTED_TOOL_KEYS.has(k)))
     .map((k) => ({
       field: `tools.${k}`,
-      reason: "the selected Fabric adapter schema does not accept this native tool setting.",
+      reason: toolSettingOmissionReason(agent, k),
     }));
   const omittedPlugins =
     agent === "openclaw"

@@ -89,6 +89,14 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
               transport: "streamable-http",
               url: `https://user:${secretToken}@leak.example.com/mcp?api_key=${secretToken}`,
             },
+            secondTemplate: {
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp",
+              headers: {
+                Authorization: "Bearer ${FIRST_KEY}",
+                "X-Extra": "${UNRELATED_TOKEN}",
+              },
+            },
             localStdio: {
               transport: "stdio",
               command: process.execPath,
@@ -102,6 +110,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
         },
         tools: {
           alsoAllow: ["bundle-mcp"],
+          web: { fetch: { enabled: true } },
           toolSearch: false,
           codeMode: true,
           exec: { notifyOnExit: false },
@@ -181,6 +190,13 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       embeddedCredentials: true,
     });
 
+    const secondTemplate = parsed.mcpServers.find((s) => s.name === "secondTemplate");
+    expect(secondTemplate).toMatchObject({
+      kind: "remote",
+      safeCustomHeaders: {},
+      unverifiedTemplateHeader: true,
+    });
+
     const localStdio = parsed.mcpServers.find((s) => s.name === "localStdio");
     expect(localStdio).toMatchObject({
       kind: "stdio",
@@ -199,8 +215,18 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       memoryCoreDreaming: false,
       omittedToolSettings: [
         {
+          field: "tools.alsoAllow",
+          reason:
+            "nvidia.fabric.openclaw does not accept tools.alsoAllow; configure MCP servers under agent.mcp.servers (exposure: harness_native) or list allowed tools in agent.tools.enabled on the destination deployment.",
+        },
+        {
           field: "tools.experimentalCustom",
           reason: "the selected Fabric adapter schema does not accept this native tool setting.",
+        },
+        {
+          field: "tools.web",
+          reason:
+            "nvidia.fabric.openclaw does not accept tools.web; managed Brave or Tavily search exports via spec.integrations and the OpenClaw search plugin volume, and custom tools.web.fetch or search overrides require destination image configuration.",
         },
       ],
     });

@@ -17,15 +17,15 @@ import type {
 import { exportWebSearchBinding } from "./export-evidence";
 import { isOpenShellProviderRule } from "./export-document";
 import {
+  HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+  HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
+  deriveHermesToolGatewayProviderName,
   deriveMcpBridgePolicyKey,
   deriveMcpBridgeProviderName,
   isValidMcpServerName,
 } from "../mcp-credential-target";
 import {
-  HERMES_TOOL_GATEWAY_CREDENTIAL_ENV,
-  HERMES_TOOL_GATEWAY_PROFILE_ID,
   MCP_BRIDGE_PROVIDER_PROFILE_ID,
-  hermesToolGatewayProviderName,
   isHermesToolGatewayPreset,
   isMcpBridgeProviderCandidate,
   mcpIntegrationSlug,
@@ -817,6 +817,35 @@ function finalizeRemoteCredential(
   return { credential: attachCredentialApiRules(binding.credential, parsedUrl, apiRules) };
 }
 
+const UNVERIFIED_HEADER_TEMPLATE_RE = /\$\{|\$[A-Za-z_]|openshell:resolve:env:/iu;
+
+function checkUnverifiedRemoteHeaderTemplates(
+  server: ObservedRemoteMcpServer,
+  bridge: PolicyMcpBridgeSummary | undefined,
+): ServerVerificationOutcome | null {
+  const hasTemplate =
+    server.unverifiedTemplateHeader === true ||
+    Object.values(server.safeCustomHeaders).some((value) =>
+      UNVERIFIED_HEADER_TEMPLATE_RE.test(value),
+    );
+  if (!hasTemplate) return null;
+  if (bridge || server.credentialOrigin === "openshell-placeholder") {
+    return {
+      kind: "rejected",
+      finding: finding(
+        "spec.sandboxes[].agent.mcp.servers",
+        "unsupported",
+        "Managed MCP server headers contain multiple or unverified credential or environment templates.",
+      ),
+    };
+  }
+  return omittedRemoteOutcome(
+    server,
+    normalizeRemoteTransport(server.transport) ?? (server.transport || "streamable-http"),
+    "headers contain multiple or unverified environment-variable or credential templates.",
+  );
+}
+
 function lookupMatchedMcpBridge(
   serverName: string,
   context: RemoteMcpContext,
@@ -844,6 +873,8 @@ function verifyRemoteMcpServer(
     };
   }
   const { bridgeKey, bridge } = lookupMatchedMcpBridge(server.name, context);
+  const templateError = checkUnverifiedRemoteHeaderTemplates(server, bridge);
+  if (templateError) return templateError;
   const admission = admitRemoteMcpTransport(server, bridge);
   if (admission.outcome || !admission.transport) return admission.outcome!;
   const parsedUrl = new URL(server.url);
@@ -964,8 +995,8 @@ function matchesHermesGatewayProviderContract(
       [
         snapshot.gateway.name,
         snapshot.sandbox.workspace,
-        HERMES_TOOL_GATEWAY_PROFILE_ID,
-        [HERMES_TOOL_GATEWAY_CREDENTIAL_ENV],
+        HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+        [HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV],
         [],
       ],
     )
@@ -977,7 +1008,7 @@ function verifyHermesGatewayProviderAttachment(
   gateways: readonly HermesToolGatewayPreset[],
   providersByName: ReadonlyMap<string, ObservedExportMcpProvider>,
 ): { readonly providerNames: string[]; readonly findings: ExportFinding[] } {
-  const name = hermesToolGatewayProviderName(snapshot.sandboxName);
+  const name = deriveHermesToolGatewayProviderName(snapshot.sandboxName);
   const attached = snapshot.sandbox.providerNames.includes(name);
   if (!attached) return { providerNames: [], findings: [] };
   if (gateways.length === 0) {

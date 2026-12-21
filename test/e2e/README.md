@@ -1068,10 +1068,10 @@ adapter tests own individual wire shapes and malformed responses, while successf
 export evidence remains with its owning scenarios. The assertion budget is lowered with the removed
 successful-export checks.
 
-The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
-After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
-and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
-the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
+The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 and #15306 in the `security-posture-hermes` target.
+After canonical hosted-inference onboarding, its `hermes-tooling-config-export-live` helper backs up `/sandbox/.hermes/config.yaml`, stages a representative Hermes skill and policy-authorized remote MCP server (`nous-docs`), invokes `config export` through both the `nemoclaw`
+and `nemohermes` launchers with `publishedTooling` expectations, and restores the pre-export Hermes configuration before returning. It requires the validated documents to have identical specs and checks
+the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, exported skill directory, MCP server and `kind: api` integration reference, tool disclosure, pinned-v1 consumer parse, review report entries, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.

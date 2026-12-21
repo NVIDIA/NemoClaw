@@ -11,6 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { HERMES_INTERFACE_DEFAULTS } from "../../../../src/lib/config/model.ts";
+import { deriveMcpBridgePolicyKey } from "../../../../src/lib/domain/mcp-credential-target.ts";
 import { hasExportExcludedMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
 import {
   exportedExplicitPolicy,
@@ -40,20 +41,20 @@ import {
   parseConfigExport,
 } from "./config-export-validation.ts";
 
-interface HermesExpectedMcpIntegration {
+export interface HermesExpectedMcpIntegration {
   readonly endpoints: readonly string[];
   readonly credentialReference: string;
   readonly sandboxEnv?: string;
 }
 
-interface HermesPublishedToolingExpectations {
+export interface HermesPublishedToolingExpectations {
   readonly skillDirectories?: ReadonlyArray<{ folder?: string; skill?: string }>;
   readonly mcpServers?: readonly string[];
   readonly mcpIntegrations?: Readonly<Record<string, HermesExpectedMcpIntegration>>;
   readonly reportSubstrings?: readonly string[];
 }
 
-interface HermesConfigExportLiveInput {
+export interface HermesConfigExportLiveInput {
   readonly artifacts: ArtifactSink;
   readonly cleanup: CleanupRegistry;
   readonly enabled: boolean;
@@ -505,7 +506,7 @@ export async function verifyHermesConfigExportLive(
   });
   // Compare in the export's own projection (TLS spellings, omitted sections, migrated MCP bridges), not a second copy.
   const migratedMcpPolicies = new Set(
-    (input.publishedTooling?.mcpServers ?? []).map((server) => `mcp_bridge_${server}`),
+    (input.publishedTooling?.mcpServers ?? []).map((server) => deriveMcpBridgePolicyKey(server)),
   );
   const expectedPolicy = policy.ok
     ? exportedExplicitPolicy(YAML.parse(policy.value.document), migratedMcpPolicies)
@@ -567,9 +568,12 @@ export async function verifyHermesConfigExportLive(
   const expectedSkills = input.publishedTooling?.skillDirectories ?? [];
   const observedMcpServers = Object.keys(sandbox.agent.mcp?.servers ?? {}).sort();
   const expectedMcpServers = [...(input.publishedTooling?.mcpServers ?? [])].sort();
+  const observedIntegrationRefs = sandbox.agent.integrationRefs ?? [];
+  const expectedIntegrationRefs = Object.keys(input.publishedTooling?.mcpIntegrations ?? {});
   const toolingMatches =
     isDeepStrictEqual(observedSkills, expectedSkills) &&
     isDeepStrictEqual(observedMcpServers, expectedMcpServers) &&
+    isDeepStrictEqual(observedIntegrationRefs, expectedIntegrationRefs) &&
     expectedReportSubstrings.every(
       (line) => nemoclawRaw.includes(line) && nemohermesRaw.includes(line),
     );

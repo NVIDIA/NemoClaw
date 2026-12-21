@@ -13,9 +13,6 @@ import {
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const MCP_BRIDGE_PROVIDER_PROFILE_ID = "nemoclaw-mcp-v1" as const;
-export const HERMES_TOOL_GATEWAY_PROFILE_ID = "nemoclaw-hermes-tool-gateway-v1" as const;
-export const HERMES_TOOL_GATEWAY_CREDENTIAL_ENV =
-  "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN" as const;
 
 export const HERMES_TOOL_GATEWAY_PRESETS = [
   "nous-web",
@@ -259,6 +256,7 @@ export interface ObservedRemoteMcpServer {
   readonly authStyle?: "bearer" | "header";
   readonly headerName?: string;
   readonly safeCustomHeaders: Readonly<Record<string, string>>;
+  readonly unverifiedTemplateHeader?: boolean;
   readonly literalSecretHeaderCount: number;
   readonly oauthConfigured: boolean;
 }
@@ -321,10 +319,6 @@ export interface ObservedExportMcpProvider {
   readonly type: string;
   readonly credentialKeys: readonly string[];
   readonly configKeys: readonly string[];
-}
-
-export function hermesToolGatewayProviderName(sandboxName: string): string {
-  return `${sandboxName}-hermes-tool-gateway`;
 }
 
 export function isMcpBridgeProviderCandidate(sandboxName: string, providerName: string): boolean {

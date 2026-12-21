@@ -8,25 +8,18 @@ import YAML from "yaml";
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
 import {
-  dcodeSnapshot,
+  emptyObservedTooling,
   entry,
-  hermesImageRef,
-  hermesProfileInput,
-  hermesSnapshot,
   managedWorkload,
-  mcpBridgePolicyDocument,
   policy,
   profileInput,
   snapshot,
+  toolingSnapshot,
   type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
-import type { ObservedExportAgentTooling } from "../../../src/lib/domain/config/export-tooling-evidence.ts";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import {
-  OPENCLAW_TOOLING_MCP_ENV,
-  OPENCLAW_TOOLING_MCP_SERVER,
-  OPENCLAW_TOOLING_MCP_URL,
   OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT,
   OPENCLAW_TOOLING_REMOTE_SERVER,
   OPENCLAW_TOOLING_REMOTE_URL,
@@ -36,306 +29,7 @@ import {
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
 import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 
-export type { ToolingAgent };
-
-function toolingBridgePolicyDocument(sandboxName: string): string {
-  return mcpBridgePolicyDocument({
-    sandboxName,
-    server: OPENCLAW_TOOLING_MCP_SERVER,
-    url: OPENCLAW_TOOLING_MCP_URL,
-    extraApiHosts: ["alerts.example.com", "openclaw.ai"],
-    includeProviderPolicy: true,
-  });
-}
-
-function emptyTooling(
-  overrides: Partial<ObservedExportAgentTooling> = {},
-): ObservedExportAgentTooling {
-  return {
-    skills: {
-      enabledSkills: [],
-      configuredFolders: [],
-      unresolvedDirectories: [],
-      disabledSkills: [],
-    },
-    mcpServers: [],
-    toolSettings: {
-      blockedTools: [],
-      omittedToolSettings: [],
-      omittedPlugins: [],
-    },
-    ...overrides,
-  };
-}
-
-export function toolingSnapshot(agent: ToolingAgent) {
-  if (agent === "openclaw") {
-    const base = snapshot({
-      registry: entry({
-        toolDisclosure: "progressive",
-        workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
-      }),
-    });
-    return {
-      ...base,
-      sandbox: {
-        ...base.sandbox,
-        providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-      },
-      mcpProviders: [
-        {
-          gatewayName: "nemoclaw",
-          workspace: "default",
-          name: "alpha-mcp-bookings",
-          id: "mcp-provider-1",
-          resourceVersion: "2",
-          type: "nemoclaw-mcp-v1",
-          credentialKeys: [OPENCLAW_TOOLING_MCP_ENV],
-          configKeys: [],
-        },
-      ],
-      policy: {
-        ...base.policy,
-        document: toolingBridgePolicyDocument("alpha"),
-      },
-      agentTooling: emptyTooling({
-        skills: {
-          enabledSkills: [
-            {
-              name: "openclaw-skill-cli-fixture",
-              path: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture",
-              files: ["SKILL.md"],
-            },
-          ],
-          configuredFolders: [],
-          unresolvedDirectories: [],
-          disabledSkills: [],
-          bundled: { include: ["github"] },
-        },
-        mcpServers: [
-          {
-            kind: "remote",
-            name: OPENCLAW_TOOLING_MCP_SERVER,
-            sourceField: `mcp.servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
-            sourceKind: "native",
-            enabled: true,
-            transport: "streamable-http",
-            url: OPENCLAW_TOOLING_MCP_URL,
-            embeddedCredentials: false,
-            credentialEnv: OPENCLAW_TOOLING_MCP_ENV,
-            credentialOrigin: "openshell-placeholder",
-            authStyle: "bearer",
-            headerName: "Authorization",
-            safeCustomHeaders: {},
-            literalSecretHeaderCount: 0,
-            oauthConfigured: false,
-          },
-          {
-            kind: "remote",
-            name: "alerts",
-            sourceField: "mcp.servers.alerts",
-            sourceKind: "native",
-            enabled: true,
-            transport: "sse",
-            url: "https://alerts.example.com/sse",
-            embeddedCredentials: false,
-            credentialEnv: OPENCLAW_TOOLING_MCP_ENV,
-            credentialOrigin: "env-template",
-            authStyle: "header",
-            headerName: "X-Api-Key",
-            safeCustomHeaders: { "X-Client": "nemoclaw" },
-            literalSecretHeaderCount: 0,
-            oauthConfigured: false,
-          },
-          {
-            kind: "stdio",
-            name: OPENCLAW_TOOLING_STDIO_SERVER,
-            sourceField: `mcp.servers.${OPENCLAW_TOOLING_STDIO_SERVER}`,
-            sourceKind: "native",
-            enabled: true,
-            command: "node",
-            args: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
-            embeddedSecretArg: false,
-            safeEnv: { LOG_LEVEL: "info" },
-            secretEnvCount: 0,
-            requiredFiles: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
-            missingFiles: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
-          },
-        ],
-        toolSettings: {
-          enabledTools: ["read_file"],
-          blockedTools: ["web_fetch"],
-          openclawCodeMode: true,
-          openclawNotifyOnExit: false,
-          memoryCoreDreaming: true,
-          omittedToolSettings: [],
-          omittedPlugins: [
-            {
-              id: "custom-ext",
-              sourceField: "plugins.entries.custom-ext",
-              reason: "External OpenClaw plugins require manual volume migration.",
-            },
-          ],
-        },
-      }),
-    };
-  }
-
-  if (agent === "hermes") {
-    const base = hermesSnapshot({
-      toolDisclosure: "direct",
-      hermesToolGateways: ["nous-web"],
-      workload: managedWorkload(
-        {
-          ...hermesProfileInput(),
-          toolDisclosure: "direct",
-          hermesToolGateways: ["nous-web"],
-        },
-        hermesImageRef,
-      ),
-    });
-    return {
-      ...base,
-      sandbox: {
-        ...base.sandbox,
-        providerNames: [
-          ...base.sandbox.providerNames,
-          "alpha-mcp-bookings",
-          "alpha-hermes-tool-gateway",
-        ],
-      },
-      mcpProviders: [
-        {
-          gatewayName: "nemoclaw",
-          workspace: "default",
-          name: "alpha-mcp-bookings",
-          id: "mcp-provider-2",
-          resourceVersion: "3",
-          type: "nemoclaw-mcp-v1",
-          credentialKeys: [OPENCLAW_TOOLING_MCP_ENV],
-          configKeys: [],
-        },
-        {
-          gatewayName: "nemoclaw",
-          workspace: "default",
-          name: "alpha-hermes-tool-gateway",
-          id: "hermes-gw-1",
-          resourceVersion: "1",
-          type: "nemoclaw-hermes-tool-gateway-v1",
-          credentialKeys: ["NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN"],
-          configKeys: [],
-        },
-      ],
-      policy: {
-        ...base.policy,
-        document: toolingBridgePolicyDocument("alpha"),
-      },
-      agentTooling: emptyTooling({
-        skills: {
-          enabledSkills: [
-            {
-              name: "user-audit",
-              path: "/sandbox/.hermes/skills/user-audit",
-              files: ["SKILL.md"],
-            },
-          ],
-          configuredFolders: [],
-          unresolvedDirectories: [],
-          disabledSkills: [],
-          bundled: { exclude: ["bundled-core"] },
-        },
-        mcpServers: [
-          {
-            kind: "remote",
-            name: OPENCLAW_TOOLING_MCP_SERVER,
-            sourceField: `mcp_servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
-            sourceKind: "native",
-            enabled: true,
-            transport: "streamable-http",
-            url: OPENCLAW_TOOLING_MCP_URL,
-            embeddedCredentials: false,
-            credentialEnv: OPENCLAW_TOOLING_MCP_ENV,
-            credentialOrigin: "openshell-placeholder",
-            authStyle: "bearer",
-            headerName: "Authorization",
-            safeCustomHeaders: {},
-            literalSecretHeaderCount: 0,
-            oauthConfigured: false,
-          },
-        ],
-        toolSettings: {
-          blockedTools: ["terminal"],
-          hermesPluginControls: { auto_apply: false },
-          omittedToolSettings: [],
-          omittedPlugins: [],
-        },
-      }),
-    };
-  }
-
-  const base = dcodeSnapshot();
-  return {
-    ...base,
-    sandbox: {
-      ...base.sandbox,
-      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
-    },
-    mcpProviders: [
-      {
-        gatewayName: "nemoclaw",
-        workspace: "default",
-        name: "alpha-mcp-bookings",
-        id: "mcp-provider-3",
-        resourceVersion: "4",
-        type: "nemoclaw-mcp-v1",
-        credentialKeys: [OPENCLAW_TOOLING_MCP_ENV],
-        configKeys: [],
-      },
-    ],
-    policy: {
-      ...base.policy,
-      document: toolingBridgePolicyDocument("alpha"),
-    },
-    agentTooling: emptyTooling({
-      skills: {
-        enabledSkills: [
-          {
-            name: "repo-helper",
-            path: "/sandbox/.deepagents/agent/skills/repo-helper",
-            files: ["SKILL.md"],
-          },
-        ],
-        configuredFolders: [],
-        unresolvedDirectories: [],
-        disabledSkills: [],
-      },
-      mcpServers: [
-        {
-          kind: "remote",
-          name: OPENCLAW_TOOLING_MCP_SERVER,
-          sourceField: `mcpServers.${OPENCLAW_TOOLING_MCP_SERVER}`,
-          sourceKind: "native",
-          enabled: true,
-          transport: "streamable-http",
-          url: OPENCLAW_TOOLING_MCP_URL,
-          embeddedCredentials: false,
-          credentialEnv: OPENCLAW_TOOLING_MCP_ENV,
-          credentialOrigin: "openshell-placeholder",
-          authStyle: "bearer",
-          headerName: "Authorization",
-          safeCustomHeaders: {},
-          literalSecretHeaderCount: 0,
-          oauthConfigured: false,
-        },
-      ],
-      toolSettings: {
-        blockedTools: [],
-        omittedToolSettings: [],
-        omittedPlugins: [],
-      },
-    }),
-  };
-}
+export { toolingSnapshot, type ToolingAgent };
 
 export async function renderToolingExport(agent: ToolingAgent): Promise<string> {
   const source = toolingSnapshot(agent);
@@ -361,7 +55,7 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
       ...base.policy,
       document: YAML.stringify(parsedPolicy),
     },
-    agentTooling: emptyTooling({
+    agentTooling: emptyObservedTooling({
       skills: {
         enabledSkills: [
           {

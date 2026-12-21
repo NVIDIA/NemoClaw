@@ -1646,6 +1646,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/adapters/fs/config-export-file.ts",
       "src/lib/config/",
       "src/lib/domain/config/",
+      "test/e2e/fixtures/hermes-tooling-config-export-live.ts",
       "test/e2e/live/config-export/config-export-hermes.ts",
       "test/e2e/live/hermes-skill-lifecycle.ts",
     ],

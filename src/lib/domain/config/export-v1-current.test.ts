@@ -18,9 +18,9 @@ import {
   sandboxId,
   snapshot,
   tavilySnapshot,
+  toolingSnapshot,
   tunedSnapshot,
 } from "./export-source-test-fixture";
-import { toolingSnapshot } from "../../../../test/e2e/support/config-export-tooling-fixture";
 
 const consumer = createV1ParseConsumer();
 afterAll(consumer.dispose);

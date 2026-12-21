@@ -6,6 +6,14 @@ import { createHash } from "node:crypto";
 const VALID_MCP_SERVER_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const MCP_PROVIDER_HASH_HEX_LEN = 16;
 
+export const HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE = "nemoclaw-hermes-tool-gateway-v1" as const;
+export const HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV =
+  "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN" as const;
+
+export function deriveHermesToolGatewayProviderName(sandboxName: string): string {
+  return `${sandboxName}-hermes-tool-gateway`;
+}
+
 export function isValidMcpServerName(name: string): boolean {
   return VALID_MCP_SERVER_NAME_RE.test(name);
 }
