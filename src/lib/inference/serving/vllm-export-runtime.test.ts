@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EXPORTED_VLLM_PROFILE_ID } from "../../config/model";
+import { servingCatalogDigest } from "./catalog";
 import { managedInferenceDigest } from "./catalog-integrity";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loader";
 import { servingProfileProvenance } from "./profile-provenance";
@@ -34,8 +35,18 @@ afterEach(() => {
     fs.rmSync(directory, { recursive: true, force: true });
 });
 
-function fixture(presetId: string = EXPORTED_VLLM_PROFILE_ID, architecture = "amd64") {
-  const provenance = servingProfileProvenance(loadServingCatalog(), presetId);
+function earlierBuildCatalog() {
+  const { catalogDigest: _catalogDigest, ...payload } = loadServingCatalog();
+  const previous = { ...payload, sourceRevision: "f".repeat(40) };
+  return { ...previous, catalogDigest: servingCatalogDigest(previous) };
+}
+
+function fixture(
+  presetId: string = EXPORTED_VLLM_PROFILE_ID,
+  architecture = "amd64",
+  catalog = loadServingCatalog(),
+) {
+  const provenance = servingProfileProvenance(catalog, presetId);
   const runtimeRecipe = loadManagedInferenceCatalog().recipes.find(
     ({ metadata }) => metadata.id === provenance.recipe.id,
   )!;
@@ -194,6 +205,52 @@ describe("managed vLLM export observation", () => {
     ).toThrow("could not be verified");
   });
 
+  it("retains the earlier launch catalog for a Station runtime after a CLI upgrade", () => {
+    const previous = earlierBuildCatalog();
+    const f = fixture(stationPreset, "arm64", previous);
+    f.capture.mockReturnValueOnce(JSON.stringify(stationPreset));
+    expect(previous.catalogDigest).not.toBe(loadServingCatalog().catalogDigest);
+    expect(observeManagedVllmForExport(undefined, f.options).serving).toMatchObject({
+      catalogDigest: previous.catalogDigest,
+      profile: { id: stationPreset },
+      model: f.provenance.model,
+      hardware: { profile: "dgx-station" },
+    });
+  });
+
+  it("matches recorded AMD64 provenance to the earlier launch catalog after a CLI upgrade", () => {
+    const previous = earlierBuildCatalog();
+    const f = fixture(EXPORTED_VLLM_PROFILE_ID, "amd64", previous);
+    expect(observeManagedVllmForExport(f.provenance, f.options).serving).toMatchObject({
+      catalogDigest: previous.catalogDigest,
+      profile: { id: EXPORTED_VLLM_PROFILE_ID, digest: f.provenance.preset.digest },
+      model: f.provenance.model,
+    });
+  });
+
+  it("rejects a changed runtime recipe even when the container matches its earlier receipt", () => {
+    const f = fixture(stationPreset, "arm64", earlierBuildCatalog());
+    const recipeDigest = `sha256:${"d".repeat(64)}`;
+    f.container.Config.Labels[HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL] = recipeDigest;
+    persistHostLocalVllmRuntimeReceipt(
+      {
+        containerId,
+        authFingerprint: runtimeAuthFingerprint(key),
+        serving: {
+          catalogDigest: f.provenance.catalogDigest,
+          presetId: f.provenance.preset.id,
+          presetDigest: f.provenance.preset.digest,
+          recipeId: f.provenance.recipe.id,
+          recipeDigest,
+        },
+      },
+      f.directory,
+    );
+    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
+      "The managed vLLM runtime could not be verified for export.",
+    );
+  });
+
   it.each([
     [
       "foreign container",
@@ -226,7 +283,7 @@ describe("managed vLLM export observation", () => {
       },
     ],
     [
-      "stale matching serving identity",
+      "launch catalog that differs from the recorded sandbox provenance",
       (f: ReturnType<typeof fixture>) => {
         const catalogDigest = `sha256:${"d".repeat(64)}`;
         f.container.Config.Labels[HOST_LOCAL_VLLM_CATALOG_LABEL] = catalogDigest;
@@ -334,11 +391,11 @@ describe("managed vLLM export observation", () => {
     expect(f.loadApiKey).not.toHaveBeenCalled();
   });
 
-  it("rejects stale catalog identity before Docker and credential access", () => {
+  it("rejects a changed recorded recipe before Docker and credential access", () => {
     const f = fixture();
     expect(() =>
       observeManagedVllmForExport(
-        { ...f.provenance, catalogDigest: `sha256:${"f".repeat(64)}` },
+        { ...f.provenance, recipe: { ...f.provenance.recipe, digest: `sha256:${"f".repeat(64)}` } },
         f.options,
       ),
     ).toThrow();

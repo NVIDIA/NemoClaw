@@ -23,10 +23,7 @@ import {
 import { managedInferenceDigest } from "./catalog-integrity";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loader";
 import { materializeHostLocalVllmModel } from "./host-local-vllm-selection";
-import {
-  assertServingProfileProvenanceCurrent,
-  servingProfileProvenance,
-} from "./profile-provenance";
+import { parseServingProfileProvenance, servingProfileProvenance } from "./profile-provenance";
 import { hostLocalVllmGpuMemoryUtilization } from "./host-local-vllm-materialization";
 import type {
   HostLocalInferenceServingRecipe,
@@ -135,15 +132,28 @@ function emptyArray(expression: string): string {
   return `(or ${equalJson(expression, null)} ${equalJson(expression, [])})`;
 }
 
+function recordedLaunchCatalog(
+  recorded: ServingProfileProvenance | undefined,
+  current: ServingProfileProvenance,
+): string | undefined {
+  if (recorded === undefined) return undefined;
+  const parsed = parseServingProfileProvenance(recorded);
+  // A CLI upgrade changes the catalog digest even when the serving profile is identical.
+  // Match the recorded launch catalog against the authenticated receipt below.
+  if (!parsed || !isDeepStrictEqual(parsed, { ...current, catalogDigest: parsed.catalogDigest })) {
+    fail();
+  }
+  return parsed.catalogDigest;
+}
+
 function expectedRuntime(
   recorded: ServingProfileProvenance | undefined,
   presetId: string,
   architecture: string,
 ) {
   const catalog = loadServingCatalog();
-  const current = recorded
-    ? assertServingProfileProvenanceCurrent(recorded, catalog)
-    : servingProfileProvenance(catalog, presetId);
+  const current = servingProfileProvenance(catalog, presetId);
+  const recordedCatalogDigest = recordedLaunchCatalog(recorded, current);
   const preset = catalog.presets.find(({ metadata }) => metadata.id === current.preset.id);
   const recipe = loadManagedInferenceCatalog().recipes.find(
     ({ metadata }) => metadata.id === current.recipe.id,
@@ -175,6 +185,7 @@ function expectedRuntime(
   );
   return {
     current,
+    recordedCatalogDigest,
     preset,
     recipe,
     imageRef,
@@ -433,19 +444,21 @@ export function observeManagedVllmForExport(
       resolveBridgeHost: () => bridge,
     });
     if (!recovered?.serving || recovered.containerId !== row.Id || row.Image !== image.Id) fail();
+    const launch = recovered.serving;
     if (
-      row.Config.Labels[HOST_LOCAL_VLLM_CATALOG_LABEL] !== expected.current.catalogDigest ||
-      row.Config.Labels[HOST_LOCAL_VLLM_PRESET_LABEL] !== expected.current.preset.id ||
-      row.Config.Labels[HOST_LOCAL_VLLM_PRESET_DIGEST_LABEL] !== expected.current.preset.digest ||
-      row.Config.Labels[HOST_LOCAL_VLLM_RECIPE_LABEL] !== expected.current.recipe.id ||
-      row.Config.Labels[HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL] !== expected.runtimeRecipeDigest
+      (expected.recordedCatalogDigest !== undefined &&
+        launch.catalogDigest !== expected.recordedCatalogDigest) ||
+      launch.presetId !== expected.current.preset.id ||
+      launch.presetDigest !== expected.current.preset.digest ||
+      launch.recipeId !== expected.current.recipe.id ||
+      launch.recipeDigest !== expected.runtimeRecipeDigest
     )
       fail();
     const hostPort = Number(new URL(recovered.baseUrl).port);
     const sharedMemoryGiB = expected.recipe.spec.runtime.sharedMemoryBytes / 2 ** 30;
     const serving = {
       backend: "vllm",
-      catalogDigest: expected.current.catalogDigest,
+      catalogDigest: launch.catalogDigest,
       profile: { id: expected.current.preset.id, digest: expected.current.preset.digest },
       recipe: { id: expected.current.recipe.id, digest: expected.current.recipe.digest },
       model: { ...expected.current.model, servedName: expected.recipe.spec.model.servedName },
