@@ -218,6 +218,9 @@ Use a regular file with no private keys or other material.
 The configuration and its export carry only the variable name.
 OpenTofu plans and state contain the certificates.
 NemoClaw copies the file into the gateway with read-only permissions and sets OpenShell's `openshell.supervisor.network.additional_ca_bundle` for you.
+OpenShell needs the same path to its staged certificates inside the gateway and on the Docker host.
+Use a Docker engine that supports mounting a volume subdirectory.
+The volume mountpoint can take up to 67 bytes, leaving room for OpenShell's driver socket on Linux.
 
 Every sandbox on this gateway trusts these CAs for every destination its policy permits.
 Grant access to the service separately and use a hostname that matches its certificate.
@@ -227,6 +230,7 @@ To rotate certificates, replace the file contents and run plan and apply again.
 To remove this trust, delete `additionalCaBundle` and apply.
 Either change replaces the gateway container and keeps its storage.
 OpenShell recreates the network supervisors for running sandboxes with the current trust settings.
+Wait for the sandboxes to become ready, then run plan and apply again to restart any stopped Fabric agents before making another change.
 Review the [restart behavior](#configuring-a-managed-gateway) before applying.
 
 ### Letting APF Author Sandbox Policy

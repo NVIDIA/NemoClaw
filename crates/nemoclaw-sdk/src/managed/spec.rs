@@ -134,6 +134,7 @@ fn gateway_launch(
     port: u16,
     data_path: &str,
     telemetry: Option<bool>,
+    state_home: Option<&str>,
 ) -> GatewayLaunch {
     // Docker publishes the port from the gateway network; Podman uses host networking.
     let bind_address = if driver == ComputeDriver::Docker {
@@ -154,7 +155,10 @@ fn gateway_launch(
             port.to_string(),
         ],
         env: [
-            format!("XDG_STATE_HOME={data_path}/state"),
+            state_home.map_or_else(
+                || format!("XDG_STATE_HOME={data_path}/state"),
+                |home| format!("XDG_STATE_HOME={home}"),
+            ),
             format!("OPENSHELL_DB_URL=sqlite:{data_path}/gateway.db"),
         ]
         .into_iter()
@@ -181,6 +185,7 @@ pub fn docker_gateway_launch(
     endpoint: &str,
     data_path: &str,
     telemetry: Option<bool>,
+    mountpoint: Option<&str>,
 ) -> Result<GatewayLaunch, Error> {
     check_gateway_attribute("name", name).map_err(|_| {
         Error::Conflict(
@@ -205,12 +210,34 @@ pub fn docker_gateway_launch(
             "data_path must be an absolute path without parent segments or whitespace",
         ));
     }
+    if let Some(home) = mountpoint {
+        if !home.starts_with('/')
+            || !home.ends_with(&format!("/volumes/{name}-data/_data"))
+            || home
+                .split('/')
+                .skip(1)
+                .any(|part| matches!(part, "" | "." | ".."))
+            || home.contains(|c: char| c.is_control() || c.is_whitespace() || c == ':')
+        {
+            return Err(Error::Conflict(
+                "target.docker.additionalCaBundle needs the Docker gateway volume's absolute mountpoint",
+            ));
+        }
+        // OpenShell creates a six-character launch directory. Linux reserves
+        // one of sun_path's 108 bytes for the terminating NUL.
+        if home.len() + "/openshell/run/docker/XXXXXX/driver.sock".len() >= 108 {
+            return Err(Error::Conflict(
+                "the Docker volume path is too long for the OpenShell driver socket with target.docker.additionalCaBundle",
+            ));
+        }
+    }
     Ok(gateway_launch(
         ComputeDriver::Docker,
         name,
         port,
         data_path,
         telemetry,
+        mountpoint,
     ))
 }
 /// Resource attributes of a managed gateway and its storage.
@@ -740,6 +767,7 @@ impl Spec {
                 port,
                 gateway_path,
                 self.telemetry,
+                None,
             );
             config["Env"] = json!(launch.env);
             config["Entrypoint"] = json!(launch.entrypoint);

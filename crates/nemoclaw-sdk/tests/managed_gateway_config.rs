@@ -213,6 +213,27 @@ fn docker_delivers_the_destination_ca_to_the_gateway_without_changing_storage() 
     );
     let graph = compile(&document);
     let gateway = &graph["resource"]["docker_container"]["managed_gateway_runtime"];
+    let mountpoint = "${openshell_gateway_storage.runtime.mountpoint}";
+    assert_eq!(
+        gateway["mounts"][1]["target"], mountpoint,
+        "keep the existing gateway state at the short socket path"
+    );
+    assert_eq!(
+        gateway["mounts"][1]["volume_options"][0]["subpath"],
+        "state"
+    );
+    let staged = format!("{mountpoint}/openshell/network-supervisor");
+    assert!(
+        gateway["volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|bind| bind["host_path"] == staged && bind["container_path"] == staged)
+    );
+    assert_eq!(
+        graph["data"]["openshell_docker_gateway_runtime"]["managed_gateway_runtime"]["mountpoint"],
+        mountpoint
+    );
     assert_eq!(
         graph["data"]["openshell_docker_gateway_runtime"]["managed_gateway_runtime"]["additional_ca_bundle_env"],
         "DESKTOP_CA_FILE"

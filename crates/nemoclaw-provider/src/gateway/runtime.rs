@@ -20,6 +20,7 @@ pub(crate) struct GatewayRuntimeState {
     name: Value<String>,
     endpoint: Value<String>,
     data_path: Value<String>,
+    mountpoint: Value<String>,
     config: Value<String>,
     apf_endpoint: Value<String>,
     apf_ca_env: Value<String>,
@@ -86,8 +87,17 @@ impl GatewayRuntimeState {
                 )));
             }
         };
+        let home = if known(&self.additional_ca_bundle_env)?.is_empty() {
+            None
+        } else {
+            Some(known(&self.mountpoint)?)
+        };
         Some(docker_gateway_launch(
-            &name, &endpoint, &data_path, telemetry,
+            &name,
+            &endpoint,
+            &data_path,
+            telemetry,
+            home.as_deref(),
         ))
     }
 
@@ -176,6 +186,7 @@ impl DataSource for GatewayRuntimeDataSource {
                     ("name", string(Required, "Gateway name: nc-, 16 lowercase hexadecimal characters, a hyphen, and a lowercase name.")),
                     ("endpoint", string(Required, "Gateway HTTP origin with a loopback address and an unprivileged port.")),
                     ("data_path", string(Required, "Absolute data path returned by the gateway's storage.")),
+                    ("mountpoint", string(Optional, "Docker host mountpoint of the gateway volume, required with additional_ca_bundle_env.")),
                     ("entrypoint", strings("The container's entrypoint.")),
                     ("command", strings("The container's command.")),
                     ("env", strings("The container's environment.")),
@@ -302,7 +313,24 @@ mod tests {
         gateway.additional_ca_bundle_env = Value::Unknown;
         assert!(gateway.config_file().is_none());
         gateway.additional_ca_bundle_env = Value::Value("DESKTOP_CA_FILE".into());
+        assert!(gateway.launch().unwrap().is_err(), "no mountpoint");
+        gateway.mountpoint = Value::Value("/var/lib/docker/volumes/foreign/_data".into());
+        assert!(gateway.launch().unwrap().is_err(), "foreign volume");
+        gateway.mountpoint =
+            Value::Value("/var/lib/docker/volumes/nc-0123456789abcdef-gateway-data/_data".into());
+        let launch = gateway.launch().unwrap().unwrap();
+        assert!(
+            launch.env.contains(
+                &"XDG_STATE_HOME=/var/lib/docker/volumes/nc-0123456789abcdef-gateway-data/_data"
+                    .into()
+            ),
+            "the Docker driver socket needs a short path"
+        );
         let config = gateway.config_file().unwrap().unwrap();
+        assert!(
+            !config.contains("credential_storage"),
+            "keep the existing credential store"
+        );
         assert!(
             config.contains("[openshell.supervisor.network]"),
             "{config}"

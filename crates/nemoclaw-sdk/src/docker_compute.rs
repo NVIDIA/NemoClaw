@@ -558,6 +558,22 @@ pub(crate) fn configure(
             }
             literal(&mut settings);
             settings["data_path"] = json!("${openshell_gateway_storage.runtime.data_path}");
+            if additional_ca_bundle.is_some() {
+                // Keep the same state directory through CA addition and removal.
+                // Mount its contents at the shorter XDG path so the driver
+                // socket fits. Only the supervisor's staged certificates need
+                // the same absolute source path on the Docker host.
+                let home = "${openshell_gateway_storage.runtime.mountpoint}";
+                settings["mountpoint"] = json!(home);
+                attrs["mounts"].as_array_mut().unwrap().push(json!({
+                    "type": "volume", "source": gateway.volume(), "target": home,
+                    "volume_options": [{"subpath": "state"}]
+                }));
+                let staged = format!("{home}/openshell/network-supervisor");
+                attrs["volumes"].as_array_mut().unwrap().push(json!({
+                    "host_path": staged, "container_path": staged,
+                }));
+            }
             graph["data"][&source][&logical] = settings;
             for attribute in ["entrypoint", "command", "env"] {
                 attrs[attribute] = json!(format!("${{data.{source}.{logical}.{attribute}}}"));

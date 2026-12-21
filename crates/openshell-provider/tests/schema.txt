@@ -79,6 +79,7 @@ resource openshell_gateway_storage (version 0)
   id: string, computed
   image: string, required
   image_pull_policy: string, optional, computed
+  mountpoint: string, computed
   name: string, required
   network_cidr: string, required
   owner: string, optional, computed
@@ -453,6 +454,8 @@ data openshell_docker_gateway_runtime (version 0)
     > The container's entrypoint.
   env: list(string), computed
     > The container's environment.
+  mountpoint: string, optional
+    > Docker host mountpoint of the gateway volume, required with additional_ca_bundle_env.
   name: string, required
     > Gateway name: nc-, 16 lowercase hexadecimal characters, a hyphen, and a lowercase name.
   openshell_telemetry: string, optional
