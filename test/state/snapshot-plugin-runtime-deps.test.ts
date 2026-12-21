@@ -389,6 +389,10 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
         {
           // This fixture exercises state preservation; real guard publication has separate coverage.
           prepareHermesIntegrity: async () => ({
+            begin: async () => undefined,
+            wrapRestoreCommand: (command: string) => ["bash", "-c", command],
+            release: async () => undefined,
+            assertReleased: async () => undefined,
             assertCurrent: async () => undefined,
             publish: async () => undefined,
           }),

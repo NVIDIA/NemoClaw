@@ -32,6 +32,7 @@ export interface RebuildRestorePhaseInput {
 
 export interface RebuildRestorePhaseResult {
   restoreSucceeded: boolean;
+  verifyHermesRestoredStartup?: () => Promise<void>;
   openClawDoctorWindow?: OpenClawPostRestoreDoctorWindow;
 }
 
@@ -41,6 +42,7 @@ export async function runRebuildRestorePhase(
 ): Promise<RebuildRestorePhaseResult> {
   const { sandboxName, targetAgentType, backupManifest, runtimeSelection, log } = input;
   let restoreSucceeded = true;
+  let verifyHermesRestoredStartup: (() => Promise<void>) | undefined;
   let openClawDoctorWindow: OpenClawPostRestoreDoctorWindow | undefined;
   if (targetAgentType === "openclaw") {
     log("Entering verified OpenClaw pre-restore quiesce window");
@@ -83,12 +85,16 @@ export async function runRebuildRestorePhase(
       `Restore result: success=${restore.success}, restored=${restore.restoredDirs.join(",")}; files=${restore.restoredFiles.join(",")}, failed=${restore.failedDirs.join(",")}; failedFiles=${restore.failedFiles.join(",")}${restore.error ? `; error=${restore.error}` : ""}`,
     );
     restoreSucceeded = restore.success;
+    verifyHermesRestoredStartup = restore.verifyHermesRestoredStartup;
     let hermesDashboardStateMigrationSucceeded = true;
     if (targetAgentType === "hermes" && restore.success) {
       const migrate = input.migrateHermesLegacyDashboardState ?? migrateHermesLegacyDashboardState;
       let migration: SandboxCommandResult | null = null;
       try {
-        migration = await migrate(sandboxName, runtimeSelection);
+        await verifyHermesRestoredStartup?.();
+        const migrated = await migrate(sandboxName, runtimeSelection);
+        await verifyHermesRestoredStartup?.();
+        migration = migrated;
       } catch (error) {
         log(
           `Hermes legacy dashboard-state migration transport failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -125,6 +131,7 @@ export async function runRebuildRestorePhase(
   }
   return {
     restoreSucceeded,
+    ...(verifyHermesRestoredStartup ? { verifyHermesRestoredStartup } : {}),
     ...(openClawDoctorWindow ? { openClawDoctorWindow } : {}),
   };
 }

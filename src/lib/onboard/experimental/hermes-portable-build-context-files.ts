@@ -55,6 +55,7 @@ export const HERMES_PORTABLE_BUILD_CONTEXT_FILES = [
   { path: "agents/hermes/qualify-switchyard-judge.py", mode: "100644" },
   { path: "agents/hermes/runtime-config-guard.py", mode: "100755" },
   { path: "agents/hermes/sharp-security-probes.mts", mode: "100644" },
+  { path: "agents/hermes/snapshot-maintenance.py", mode: "100644" },
   { path: "agents/hermes/start.sh", mode: "100755" },
   { path: "agents/hermes/switchyard-preflight.py", mode: "100644" },
   { path: "agents/hermes/validate-cli-adapter.py", mode: "100755" },

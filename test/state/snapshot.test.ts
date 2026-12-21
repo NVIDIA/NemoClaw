@@ -1172,6 +1172,10 @@ process.stdout.write(String(fs.lstatSync(process.argv.at(-1)).uid) + "\\n");
       }
       const restore = await sandboxState.restoreSandboxState("alpha", backup.manifest!.backupPath, {
         prepareHermesIntegrity: async () => ({
+          begin: async () => undefined,
+          wrapRestoreCommand: (command: string) => ["bash", "-c", command],
+          release: async () => undefined,
+          assertReleased: async () => undefined,
           assertCurrent: async () => undefined,
           publish: async () => undefined,
         }),

@@ -20,6 +20,7 @@ const KEYS = new Set([
   "sandboxName",
   "schemaVersion",
   "state",
+  "restoreSnapshot",
 ]);
 const LEGACY_POLICY_KEYS = new Set([
   "observedPolicyAuthority",
@@ -100,6 +101,9 @@ export function normalizePendingSandboxCreateIdentity(
       ? { managedBootstrapIdentity: value.managedBootstrapIdentity }
       : {}),
     route: value.route,
+    ...(value.restoreSnapshot === undefined
+      ? {}
+      : { restoreSnapshot: normalizeRestoreSnapshot(value.restoreSnapshot) }),
     ...(value.exactFinalHandoffCommitStarted === true
       ? { exactFinalHandoffCommitStarted: true as const }
       : {}),
@@ -110,4 +114,19 @@ export function normalizePendingSandboxCreateIdentity(
       ? { exactFinalHandoffAcknowledged: true as const }
       : {}),
   };
+}
+
+function normalizeRestoreSnapshot(value: unknown) {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 2 ||
+    typeof value.backupPath !== "string" ||
+    !path.isAbsolute(value.backupPath) ||
+    path.resolve(value.backupPath) !== value.backupPath ||
+    typeof value.manifestSha256 !== "string" ||
+    !SHA256_DIGEST_PATTERN.test(value.manifestSha256)
+  ) {
+    throw new Error("Pending sandbox restore snapshot authority is invalid.");
+  }
+  return { backupPath: value.backupPath, manifestSha256: value.manifestSha256 };
 }

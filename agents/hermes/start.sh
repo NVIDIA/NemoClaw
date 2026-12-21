@@ -66,6 +66,16 @@ source "$_SANDBOX_INIT"
 # Harden RLIMITs (nproc #809 + nofile #4527) as root PID 1, before any step-down.
 harden_resource_limits
 
+# A snapshot replacement must not open native databases or start either writer
+# until the host has restored the archive and published its integrity record.
+# OpenShell owns PID 1 and SSH transport, so this hold leaves recovery reachable.
+_HERMES_SNAPSHOT_GATE="/usr/local/lib/nemoclaw/hermes-snapshot-maintenance.py"
+if [ ! -f "$_HERMES_SNAPSHOT_GATE" ]; then
+  _HERMES_SNAPSHOT_GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/snapshot-maintenance.py"
+fi
+/usr/bin/python3 -I "$_HERMES_SNAPSHOT_GATE" startup
+unset _HERMES_SNAPSHOT_GATE
+
 if [ -d /opt/hermes/hermes_cli/web_dist ]; then
   export HERMES_WEB_DIST="${HERMES_WEB_DIST:-/opt/hermes/hermes_cli/web_dist}"
 fi

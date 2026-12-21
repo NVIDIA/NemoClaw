@@ -4,7 +4,12 @@
 import { isDeepStrictEqual } from "node:util";
 import type { DockerSandboxIdentityObservation } from "../../adapters/docker/inspect";
 import { normalizePendingSandboxCreateIdentity } from "../../state/registry-normalization";
-import type { PendingSandboxCreateIdentity } from "../../state/registry/types";
+import type {
+  PendingSandboxCreateIdentity,
+  PendingSandboxRestoreSnapshot,
+} from "../../state/registry/types";
+import type { Session } from "../../state/onboard-session";
+import * as sandboxState from "../../state/sandbox";
 import { fullDockerContainerId } from "../docker-gpu-patch-clone";
 import {
   inspectDockerSandboxNameLabeledContainers,
@@ -74,6 +79,7 @@ export function pendingSandboxCreateIdentityForBoundary(
     exactFinalHandoffCommitStarted,
     exactFinalHandoffRuntimeId,
     exactFinalHandoffAcknowledged,
+    restoreSnapshot,
     ...priorIdentity
   } = prior;
   const { managedBootstrapIdentity, ...identityBeforeManagedBootstrap } = identity;
@@ -89,6 +95,7 @@ export function pendingSandboxCreateIdentityForBoundary(
     ...(exactFinalHandoffCommitStarted ? { exactFinalHandoffCommitStarted } : {}),
     ...(exactFinalHandoffRuntimeId ? { exactFinalHandoffRuntimeId } : {}),
     ...(exactFinalHandoffAcknowledged ? { exactFinalHandoffAcknowledged } : {}),
+    ...(restoreSnapshot ? { restoreSnapshot } : {}),
   };
 }
 
@@ -113,4 +120,111 @@ export function sandboxCreateBoundaryFromPendingIdentity(
       : {}),
     route: identity.route,
   };
+}
+
+/** A qualified pending create still owns its original archive and can resume. */
+export class OnboardSnapshotRestoreIncompleteError extends Error {
+  constructor(sandboxName: string, cause?: unknown) {
+    const detail = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+    super(
+      `State restoration for '${sandboxName}' is incomplete.${detail ? ` ${detail}` : ""} The original snapshot and verified replacement were preserved. Run 'nemoclaw onboard --resume' to retry that snapshot; do not back up the partial replacement.`,
+      { cause },
+    );
+    this.name = "OnboardSnapshotRestoreIncompleteError";
+  }
+}
+
+type SnapshotDependencies = Pick<
+  typeof sandboxState,
+  "getLatestBackup" | "validateRebuildRecoveryManifest"
+>;
+
+/** Carry the selected native snapshot through create finalization and its retry. */
+export function prepareOnboardSnapshotRestore(
+  sandboxName: string,
+  agentName: string,
+  backupPath: string | null | undefined,
+  expected?: PendingSandboxRestoreSnapshot,
+): {
+  readonly restoreSnapshot?: PendingSandboxRestoreSnapshot;
+  readonly preserveSnapshotRestoreForResume?: (cause?: unknown) => never;
+} {
+  if (!backupPath) return {};
+  return {
+    restoreSnapshot: qualifyOnboardRestoreSnapshot(sandboxName, agentName, backupPath, expected),
+    preserveSnapshotRestoreForResume: (cause): never => {
+      throw new OnboardSnapshotRestoreIncompleteError(sandboxName, cause);
+    },
+  };
+}
+
+/** A failed restore can resume only while its existing create owner still matches. */
+export function assertOnboardSnapshotRestoreRetry(input: {
+  readonly sandboxName: string;
+  readonly expectedSessionId: string | undefined;
+  readonly expectedTransactionId: string | undefined;
+  readonly restoreSnapshot: PendingSandboxRestoreSnapshot | undefined;
+  readonly checkpoint: PendingSandboxCreateIdentity;
+  readonly session: Session | null;
+}): void {
+  const { sandboxName, restoreSnapshot, checkpoint, session } = input;
+  const transaction = session?.checkpoint?.sandboxRecreate;
+  if (
+    !restoreSnapshot ||
+    !isDeepStrictEqual(checkpoint.restoreSnapshot, restoreSnapshot) ||
+    checkpoint.sandboxName !== sandboxName ||
+    !session ||
+    session.sessionId !== input.expectedSessionId ||
+    session.resumable === false ||
+    (session.status !== "in_progress" && session.status !== "failed") ||
+    !transaction ||
+    transaction.id !== input.expectedTransactionId ||
+    transaction.sandboxName !== sandboxName ||
+    transaction.gatewayName !== checkpoint.gatewayName ||
+    transaction.gatewayPort !== checkpoint.gatewayPort ||
+    transaction.targetGeneration !== checkpoint.lifecycleGeneration ||
+    transaction.targetLiveIdentityFingerprint !== checkpoint.sandboxIdentityFingerprint ||
+    transaction.phase !== "created"
+  ) {
+    throw new Error(
+      "The original snapshot no longer has matching pending-create recovery authority.",
+    );
+  }
+}
+
+/** Reuse the snapshot validator and pin the complete manifest before target effects. */
+export function qualifyOnboardRestoreSnapshot(
+  sandboxName: string,
+  agentName: string,
+  backupPath: string,
+  expected?: PendingSandboxRestoreSnapshot,
+  deps: SnapshotDependencies = sandboxState,
+): PendingSandboxRestoreSnapshot {
+  const latest = deps.getLatestBackup(sandboxName);
+  if (!latest || latest.backupPath !== backupPath) {
+    throw new Error("The original onboarding restore snapshot is no longer the selected backup.");
+  }
+  const validation = deps.validateRebuildRecoveryManifest(sandboxName, agentName, latest);
+  if (!validation.ok) {
+    throw new Error(
+      `Cannot resume the original onboarding restore snapshot: ${validation.reason}.`,
+    );
+  }
+  if (!validation.manifest.nativeState) {
+    throw new Error("The original onboarding restore snapshot has no native archive authority.");
+  }
+  const authority = {
+    backupPath: validation.manifest.backupPath,
+    manifestSha256: fingerprintSandboxRecreateValue(validation.manifest),
+  };
+  if (
+    expected &&
+    (expected.backupPath !== authority.backupPath ||
+      expected.manifestSha256 !== authority.manifestSha256)
+  ) {
+    throw new Error(
+      "The original onboarding restore snapshot changed; the replacement was preserved.",
+    );
+  }
+  return authority;
 }

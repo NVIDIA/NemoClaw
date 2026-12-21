@@ -302,7 +302,14 @@ describe("managed rebuild restore authority", () => {
       async (
         _name: string,
         _resolve: () => SandboxEntry | null | Promise<SandboxEntry | null>,
-      ) => ({ assertCurrent: async () => undefined, publish: async () => undefined }),
+      ) => ({
+        begin: async () => undefined,
+        wrapRestoreCommand: (command: string) => ["bash", "-c", command],
+        release: async () => undefined,
+        assertReleased: async () => undefined,
+        assertCurrent: async () => undefined,
+        publish: async () => undefined,
+      }),
     );
     const result = await restoreRecreatedSandboxStateWithManagedAuthority(
       "alpha",

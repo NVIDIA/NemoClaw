@@ -370,6 +370,8 @@ export interface RestoreResult {
   failedFiles: string[];
   /** A safe, user-actionable explanation for a restore precondition failure. */
   error?: string;
+  /** Internal, nonserialized authority for the current offline-restored Hermes startup. */
+  verifyHermesRestoredStartup?: () => Promise<void>;
 }
 
 export interface SnapshotRestoreAuthority {
@@ -385,8 +387,12 @@ export interface HermesSnapshotIntegrityInputs {
 }
 
 export interface HermesSnapshotIntegrityAuthority {
+  begin(archiveSha256: string, selectedEnv?: NodeJS.ProcessEnv): Promise<void>;
   assertCurrent(): Promise<void>;
+  wrapRestoreCommand(command: string): readonly string[];
   publish(inputs: HermesSnapshotIntegrityInputs): Promise<void>;
+  release(): Promise<void>;
+  assertReleased(): Promise<void>;
 }
 
 export interface SnapshotRestoreOptions {
@@ -3653,13 +3659,16 @@ async function restoreNativeSandboxState(
   backupPath: string,
   options: InternalRestoreOptions,
 ): Promise<RestoreResult> {
+  let hermesMaintenanceAttempted = false;
   const failure = (error: string): RestoreResult => ({
     success: false,
     restoredDirs: [],
     failedDirs: ["."],
     restoredFiles: [],
     failedFiles: [],
-    error,
+    error: hermesMaintenanceAttempted
+      ? `${error}. Hermes startup may remain held. Keep the snapshot at '${backupPath}' and the target for recovery; do not replace this snapshot with a backup of partially restored state.`
+      : error,
   });
   const manifest = readManifest(backupPath);
   if (
@@ -3703,8 +3712,12 @@ async function restoreNativeSandboxState(
     if (
       hermesInputs &&
       (!hermesIntegrity ||
+        typeof hermesIntegrity.begin !== "function" ||
         typeof hermesIntegrity.assertCurrent !== "function" ||
-        typeof hermesIntegrity.publish !== "function")
+        typeof hermesIntegrity.wrapRestoreCommand !== "function" ||
+        typeof hermesIntegrity.publish !== "function" ||
+        typeof hermesIntegrity.release !== "function" ||
+        typeof hermesIntegrity.assertReleased !== "function")
     ) {
       return failure("Hermes snapshot preparation returned no valid runtime integrity authority");
     }
@@ -3725,6 +3738,12 @@ async function restoreNativeSandboxState(
       }
       const mutationError = await validateSnapshotRestoreMutation(backupPath, options);
       if (mutationError) return failure(mutationError);
+      if (hermesIntegrity) {
+        hermesMaintenanceAttempted = true;
+        await hermesIntegrity.begin(manifest.nativeState!.sha256, selectedEnv);
+        const heldMutationError = await validateSnapshotRestoreMutation(backupPath, options);
+        if (heldMutationError) return failure(heldMutationError);
+      }
       await hermesIntegrity?.assertCurrent();
 
       const restoreScript = [
@@ -3827,7 +3846,10 @@ async function restoreNativeSandboxState(
           : "0";
       const preserveOpenClawPluginDeps = options.targetAgentType === "openclaw" ? "1" : "0";
       const preserveHermesCache = options.targetAgentType === "hermes" ? "1" : "0";
-      const command = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)} ${keepDcodeConfig} ${preserveOpenClawPluginDeps} ${preserveHermesCache}`;
+      const restoreCommand = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)} ${keepDcodeConfig} ${preserveOpenClawPluginDeps} ${preserveHermesCache}`;
+      const command = hermesIntegrity
+        ? hermesIntegrity.wrapRestoreCommand(restoreCommand).map(shellQuote).join(" ")
+        : restoreCommand;
       const result = spawnSync("ssh", [...sshArgs(temporary.file, sandboxName), command], {
         ...(selectedEnv ? { env: selectedEnv } : {}),
         stdio: [archiveFd, "pipe", "pipe"],
@@ -3846,6 +3868,8 @@ async function restoreNativeSandboxState(
         const publicationError = await validateSnapshotRestoreMutation(backupPath, options);
         if (publicationError) return failure(publicationError);
         await hermesIntegrity.publish(hermesInputs);
+        await hermesIntegrity.release();
+        await hermesIntegrity.assertReleased();
       }
       return {
         success: true,
@@ -3853,6 +3877,7 @@ async function restoreNativeSandboxState(
         failedDirs: [],
         restoredFiles: [],
         failedFiles: [],
+        ...(hermesIntegrity ? { verifyHermesRestoredStartup: hermesIntegrity.assertReleased } : {}),
       };
     };
     return withSshCleanupResult(await runWithTempSshConfigCleanupAsync(temporary, restore));

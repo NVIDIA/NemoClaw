@@ -74,7 +74,11 @@ export async function restoreRecreatedSandboxStateWithManagedAuthority(
       ? {
           ...options,
           prepareHermesIntegrity: () =>
-            dependencies.prepareHermesIntegrity(sandboxName, resolveTarget),
+            dependencies.prepareHermesIntegrity(
+              sandboxName,
+              resolveTarget,
+              options.runtimeSelection,
+            ),
         }
       : options;
   let snapshotProfile;

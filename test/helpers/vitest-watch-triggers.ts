@@ -454,6 +454,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/onboarding/effective-policy-contracts.test.ts"),
   },
   {
+    pattern:
+      /(?:^|\/)(?:agents\/hermes\/(?:snapshot-maintenance\.py|start\.sh)|test\/agents\/hermes\/hermes-snapshot-maintenance\.fixture\.py)$/,
+    testsToRun: runTests("test/agents/hermes/hermes-snapshot-maintenance.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/runtime-config-guard\.py$/,
     testsToRun: runTests(
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",

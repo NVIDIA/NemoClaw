@@ -19,11 +19,12 @@ import {
   createOnboardCreatedSandboxCompletion,
   createOnboardCreatedSandboxRegistration,
   finalizeCreatedSandbox,
-  restoreSelectedOnboardSnapshot,
 } from "./created-sandbox-finalization";
 import * as dockerGpuLocalInference from "./docker-gpu-local-inference";
 import type { HermesPortableConfiguredReceipt } from "./experimental/hermes-portable-receipt";
 import { pendingSandboxCreateIdentityForBoundary } from "./sandbox-create/identity-boundary";
+import { restoreSelectedOnboardSnapshot } from "./sandbox-create/snapshot-restore-recovery";
+import { preparedRestoreAuthority } from "./__test-helpers__/snapshot-restore-finalization";
 import type { SandboxGpuCreateFlowResult } from "./sandbox-gpu-create-flow";
 import type { SandboxGpuConfig } from "./sandbox-gpu-mode";
 import type { CreatedSandboxRegistrationInput } from "./sandbox-registration";
@@ -49,14 +50,6 @@ beforeEach(() => {
     ok: true,
   });
 });
-
-function preparedRestoreAuthority(sandboxName: string) {
-  const prepared = { name: sandboxName } as SandboxEntry;
-  return {
-    prepareRegistration: () => prepared,
-    revalidatePreparedRegistration: (target: SandboxEntry) => target,
-  };
-}
 
 afterEach(() => {
   delete process.env.NEMOCLAW_OPENSHELL_BIN;
@@ -204,7 +197,11 @@ function makeRestoreFixture(): {
   );
 
   const archivePath = path.join(backupPath, "native-home.tar");
-  expect(spawnSync("tar", ["-C", backupSource, "-cf", archivePath, "--", "."]).status).toBe(0);
+  expect(
+    spawnSync("tar", ["-C", backupSource, "-cf", archivePath, "--", "."], {
+      env: { ...process.env, COPYFILE_DISABLE: "1" },
+    }).status,
+  ).toBe(0);
   const archiveSha256 = createHash("sha256").update(fs.readFileSync(archivePath)).digest("hex");
   fs.writeFileSync(
     path.join(backupPath, "rebuild-manifest.json"),

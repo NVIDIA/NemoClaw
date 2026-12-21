@@ -87,6 +87,7 @@ const LOCAL_COPY_SOURCES = [
   "agents/hermes/qualify-switchyard-judge.py",
   "agents/hermes/runtime-config-guard.py",
   "agents/hermes/sharp-security-probes.mts",
+  "agents/hermes/snapshot-maintenance.py",
   "agents/hermes/start.sh",
   "agents/hermes/switchyard-preflight.py",
   "agents/hermes/validate-cli-adapter.py",

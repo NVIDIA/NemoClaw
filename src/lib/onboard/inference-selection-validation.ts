@@ -287,6 +287,38 @@ export function createInferenceSelectionValidationHelpers(
     );
   }
 
+  function printOpenRouterRecoveryGuidance(probe: ProbeLike): void {
+    // Noninteractive validation exits before the recovery prompt. Use only
+    // curated text here; selected values and provider errors can contain secrets.
+    const recovery = getProbeRecovery(probe, { allowModelRetry: true });
+    switch (recovery.kind) {
+      case "credential":
+        console.error(
+          "  Verify or rotate the selected OpenRouter API key, then rerun the original onboarding command.",
+        );
+        break;
+      case "model":
+        console.error("  OpenRouter rejected the configured model or Chat Completions request.");
+        console.error(
+          "  Verify `NEMOCLAW_MODEL` against the models available to your OpenRouter account, then rerun the original onboarding command.",
+        );
+        break;
+      case "endpoint":
+        console.error(
+          "  Verify the OpenRouter endpoint configuration, then rerun the original onboarding command.",
+        );
+        break;
+      case "unknown":
+        console.error(
+          "  Check the OpenRouter provider configuration and account status before rerunning the original onboarding command.",
+        );
+        break;
+      case "transport":
+        // printValidationFailure already prints transport recovery guidance.
+        break;
+    }
+  }
+
   // DNS-backed SSRF preflight for user-supplied custom endpoints. Resolves the
   // endpoint host and fails closed before any host-side probe curl when it (or
   // a resolved address) is private/reserved, so a public-looking name that
@@ -406,6 +438,7 @@ export function createInferenceSelectionValidationHelpers(
         probe,
       );
       if (deps.isNonInteractive()) {
+        if (provider === "openrouter-api") printOpenRouterRecoveryGuidance(probe);
         await exitNonInteractiveValidationFailure();
       }
       const retry = await deps.promptValidationRecovery(

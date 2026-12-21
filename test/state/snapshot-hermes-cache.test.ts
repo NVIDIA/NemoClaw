@@ -23,6 +23,10 @@ const ORIGINAL_HOME = process.env.HOME;
 // This suite executes the real restore shell; provider trust publication is covered separately.
 const restoreOptions = {
   prepareHermesIntegrity: async () => ({
+    begin: async () => undefined,
+    wrapRestoreCommand: (command: string) => ["bash", "-c", command],
+    release: async () => undefined,
+    assertReleased: async () => undefined,
     assertCurrent: async () => undefined,
     publish: async () => undefined,
   }),

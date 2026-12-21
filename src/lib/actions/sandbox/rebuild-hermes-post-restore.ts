@@ -735,7 +735,12 @@ export function recoverHermesCronRestore(sandboxName: string): HermesCronRestore
   throw new Error("Hermes cron recover returned an invalid disposition");
 }
 
-export async function runHermesCronRestoreTransaction<T extends { restoreSucceeded: boolean }>(
+export async function runHermesCronRestoreTransaction<
+  T extends {
+    restoreSucceeded: boolean;
+    verifyHermesRestoredStartup?: () => Promise<void>;
+  },
+>(
   sandboxName: string,
   restore: () => T | Promise<T>,
   onGateTransition: (state: "acquired", identity: HermesCronRestoreIdentity) => void = () => {},
@@ -746,7 +751,26 @@ export async function runHermesCronRestoreTransaction<T extends { restoreSucceed
   if (!result.restoreSucceeded) {
     throw new HermesCronRestoreIncompleteError();
   }
-  validateHermesCronRestore(sandboxName, identity);
+  if (result.verifyHermesRestoredStartup) {
+    // Offline snapshot restore intentionally replaces both native writers.
+    // Bind observation to its exact released token and container generation;
+    // keep the original cron drain identity for the later completion fence.
+    await result.verifyHermesRestoredStartup();
+    const verification = await verifyHermesGatewayAfterStateRestoreForCronGate(
+      sandboxName,
+      "hermes",
+      "restarted",
+      identity,
+    );
+    await result.verifyHermesRestoredStartup();
+    if (!verification.replacementIdentity) {
+      throw new Error("Hermes cron restore could not verify the offline-restored startup");
+    }
+    validateHermesCronRestore(sandboxName, verification.replacementIdentity);
+    await result.verifyHermesRestoredStartup();
+  } else {
+    validateHermesCronRestore(sandboxName, identity);
+  }
   return { result, identity };
 }
 

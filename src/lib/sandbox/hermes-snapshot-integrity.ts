@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomBytes } from "node:crypto";
+import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-selection";
+import { createSdkOpenShellSandboxStateLifecycle } from "../adapters/openshell/sandbox-lifecycle-sdk";
 import { CURRENT_RUNTIME_PROVIDER_BUNDLES } from "../onboard/runtime-provider/current";
 import { requireRuntimeProviderBundleForSandbox } from "../onboard/runtime-provider/registry";
 import type { SandboxEntry } from "../state/registry/types";
@@ -13,6 +16,7 @@ export type SnapshotTargetResolver = () => SandboxEntry | null | Promise<Sandbox
 export async function prepareHermesSnapshotIntegrity(
   sandboxName: string,
   resolveTarget: SnapshotTargetResolver,
+  runtimeSelection?: OpenShellRuntimeSelection,
 ) {
   const currentTarget = async () => {
     const sandbox = await resolveTarget();
@@ -36,10 +40,25 @@ export async function prepareHermesSnapshotIntegrity(
     if (identity.providerId !== provider.identity.id) {
       throw new Error("Hermes snapshot target provider identity disagrees with runtime control");
     }
-    return { control, input, identity };
+    return { control, input, identity, sandbox };
   };
   const initial = await currentTarget();
   const pinned = initial.identity;
+  const fingerprint = initial.sandbox.lifecycleLiveIdentityFingerprint;
+  const gatewayName = initial.sandbox.gatewayName ?? "nemoclaw";
+  if (
+    !fingerprint ||
+    !/^[a-f0-9]{64}$/u.test(fingerprint) ||
+    (runtimeSelection &&
+      (runtimeSelection.gatewayName !== gatewayName || runtimeSelection.workspace !== "default"))
+  ) {
+    throw new Error("Hermes snapshot restore requires immutable OpenShell target authority");
+  }
+  const maintenanceCommand = [
+    "/usr/bin/python3",
+    "-I",
+    "/usr/local/lib/nemoclaw/hermes-snapshot-maintenance.py",
+  ];
   // Custom or retained images can predate archive-bound adoption. Discover
   // support before restore changes any files; never fall back to hash refresh.
   const capability = initial.control.execute({
@@ -65,21 +84,99 @@ export async function prepareHermesSnapshotIntegrity(
       "Hermes target image does not support verified snapshot integrity; rebuild with an updated image before restoring",
     );
   }
+  const maintenance = initial.control.execute({
+    ...initial.input,
+    expectedResourceHandle: pinned.resourceHandle,
+    sanitizeEnvironment: true,
+    timeoutMs: 15_000,
+    maxOutputBytes: 64 * 1024,
+    command: [...maintenanceCommand, "capability"],
+  });
+  if (
+    maintenance.status !== 0 ||
+    maintenance.signal ||
+    maintenance.error ||
+    maintenance.stdout.toString("utf8").trim() !== "hermes-snapshot-maintenance-v1"
+  ) {
+    throw new Error(
+      "Hermes target image does not support offline snapshot restore; rebuild with an updated image before restoring",
+    );
+  }
   const assertCurrent = async () => {
     const current = await currentTarget();
     if (
       current.identity.providerId !== pinned.providerId ||
-      current.identity.resourceHandle !== pinned.resourceHandle
+      current.identity.resourceHandle !== pinned.resourceHandle ||
+      current.sandbox.lifecycleLiveIdentityFingerprint !== fingerprint ||
+      (current.sandbox.gatewayName ?? "nemoclaw") !== gatewayName
     ) {
       throw new Error("Hermes snapshot target runtime identity changed");
     }
     return current;
   };
+  const token = randomBytes(32).toString("hex");
+  let archive: string | undefined;
+  let held = false;
+  const command = async (action: "arm" | "wait" | "check" | "release" | "verify-release") => {
+    const { control, input } = await assertCurrent();
+    const result = control.execute({
+      ...input,
+      expectedResourceHandle: pinned.resourceHandle,
+      sanitizeEnvironment: true,
+      timeoutMs: action === "wait" ? 20_000 : 15_000,
+      maxOutputBytes: 64 * 1024,
+      command: [...maintenanceCommand, action, token, archive!],
+    });
+    if (result.status !== 0 || result.signal || result.error) {
+      throw new Error(
+        `Hermes snapshot maintenance ${action} failed; retain the backup and target for recovery`,
+      );
+    }
+  };
+  const assertHeld = async () => {
+    if (!held) throw new Error("Hermes snapshot startup hold is not established");
+    await command("check");
+  };
   return {
-    assertCurrent: async () => {
+    begin: async (archiveSha256: string, selectedEnv?: NodeJS.ProcessEnv) => {
+      if (archive || !/^[a-f0-9]{64}$/u.test(archiveSha256)) {
+        throw new Error("Hermes snapshot maintenance archive authority is invalid");
+      }
+      archive = archiveSha256;
+      await command("arm");
+      const lifecycle = createSdkOpenShellSandboxStateLifecycle(
+        selectedEnv ? { env: selectedEnv } : {},
+      );
+      const request = {
+        sandboxName,
+        sandboxIdentityFingerprint: fingerprint,
+        target: { kind: "named" as const, gatewayName },
+      };
       await assertCurrent();
+      const stopped = await lifecycle.stopSandbox({ ...request, timeoutMs: 75_000 });
+      if (stopped.kind !== "accepted") {
+        throw new Error("Hermes snapshot stop failed; the startup hold and backup are retained");
+      }
+      // OpenShell Ready establishes transport, not native gateway/inference
+      // readiness. Waiting for either native service here would deadlock.
+      // Privileged provider discovery requires a running container; the SDK
+      // checks immutable sandbox identity itself before starting the stopped one.
+      const started = await lifecycle.startSandbox({ ...request, timeoutMs: 135_000 });
+      if (started.kind !== "accepted") {
+        throw new Error("Hermes snapshot start failed; the startup hold and backup are retained");
+      }
+      await command("wait");
+      held = true;
+    },
+    assertCurrent: async () => {
+      await assertHeld();
+    },
+    wrapRestoreCommand: (restoreCommand: string) => {
+      if (!held || !archive) throw new Error("Hermes snapshot startup hold is not established");
+      return [...maintenanceCommand, "restore", token, archive, restoreCommand];
     },
     publish: async (inputs: HermesSnapshotIntegrityInputs) => {
+      await assertHeld();
       const { control, input } = await assertCurrent();
       const result = control.execute({
         ...input,
@@ -89,19 +186,11 @@ export async function prepareHermesSnapshotIntegrity(
         maxOutputBytes: 1024 * 1024,
         input: inputs.config,
         command: [
-          "/opt/hermes/.venv/bin/python",
-          "-I",
-          "/usr/local/lib/nemoclaw/hermes-runtime-config-guard.py",
-          "write-config",
-          "--hermes-dir",
-          "/sandbox/.hermes",
-          "--hash-file",
-          "/etc/nemoclaw/hermes.config-hash",
-          "--state-file",
-          "/run/nemoclaw/hermes-restart-seal.json",
-          "--expected-config-sha256",
+          ...maintenanceCommand,
+          "publish",
+          token,
+          archive!,
           inputs.configSha256,
-          "--restore-snapshot-env-sha256",
           inputs.envSha256,
         ],
       });
@@ -111,7 +200,16 @@ export async function prepareHermesSnapshotIntegrity(
           "Hermes snapshot integrity publication failed; retain the snapshot and retry after checking runtime diagnostics",
         );
       }
-      await assertCurrent();
+      await assertHeld();
+    },
+    release: async () => {
+      await assertHeld();
+      await command("release");
+      held = false;
+    },
+    assertReleased: async () => {
+      if (held || !archive) throw new Error("Hermes snapshot startup has not been released");
+      await command("verify-release");
     },
   };
 }
