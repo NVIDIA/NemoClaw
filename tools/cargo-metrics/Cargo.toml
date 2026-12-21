@@ -18,6 +18,7 @@ all = "warn"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+notify-debouncer-mini = "0.5"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

@@ -8,8 +8,16 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerExit {
+    Stopped,
+    Restart,
+}
 
 #[derive(Serialize)]
 struct SourceResponse {
@@ -25,12 +33,55 @@ struct ErrorResponse {
     error: String,
 }
 
+struct Snapshot {
+    version: u64,
+    kind: String, // "data" | "page"
+    html: String,
+    json: String,
+}
+
+struct SharedState {
+    boot_id: u64,
+    port: u16,
+    workspace_root: PathBuf,
+    restart_requested: AtomicBool,
+    snapshot: Mutex<Snapshot>,
+    changed: Condvar,
+}
+
+#[derive(Clone)]
+pub struct ReportHandle {
+    state: Arc<SharedState>,
+}
+
+impl ReportHandle {
+    pub fn update(&self, html: String, json: String, kind: &str) -> u64 {
+        let mut snap = self.state.snapshot.lock().unwrap();
+        snap.version += 1;
+        snap.kind = kind.to_string();
+        snap.html = html;
+        snap.json = json;
+        let v = snap.version;
+        self.state.changed.notify_all();
+        v
+    }
+
+    pub fn current_json(&self) -> String {
+        self.state.snapshot.lock().unwrap().json.clone()
+    }
+
+    pub fn request_restart(&self) {
+        self.state.restart_requested.store(true, Ordering::SeqCst);
+        self.state.changed.notify_all();
+        // Unblock the accept loop immediately so the listener can be dropped before exec().
+        let _ = TcpStream::connect(("127.0.0.1", self.state.port));
+    }
+}
+
 pub struct ReportServer {
     listener: TcpListener,
     addr: SocketAddr,
-    workspace_root: Arc<PathBuf>,
-    html: Arc<String>,
-    json: Arc<String>,
+    state: Arc<SharedState>,
 }
 
 impl ReportServer {
@@ -46,17 +97,42 @@ impl ReportServer {
             .local_addr()
             .map_err(|e| format!("failed to read bound address: {e}"))?;
         let canonical_root = workspace_root.canonicalize().unwrap_or(workspace_root);
+        let boot_id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(1);
+        let state = Arc::new(SharedState {
+            boot_id,
+            port: addr.port(),
+            workspace_root: canonical_root,
+            restart_requested: AtomicBool::new(false),
+            snapshot: Mutex::new(Snapshot {
+                version: 1,
+                kind: "data".to_string(),
+                html,
+                json,
+            }),
+            changed: Condvar::new(),
+        });
         Ok(Self {
             listener,
             addr,
-            workspace_root: Arc::new(canonical_root),
-            html: Arc::new(html),
-            json: Arc::new(json),
+            state,
         })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.addr.port()
     }
 
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}/", self.addr.port())
+    }
+
+    pub fn handle(&self) -> ReportHandle {
+        ReportHandle {
+            state: Arc::clone(&self.state),
+        }
     }
 
     pub fn serve_one(&self) -> Result<(), String> {
@@ -64,27 +140,28 @@ impl ReportServer {
             .listener
             .accept()
             .map_err(|e| format!("accept failed: {e}"))?;
-        handle_connection(stream, &self.workspace_root, &self.html, &self.json);
+        handle_connection(stream, &self.state);
         Ok(())
     }
 
-    pub fn serve_forever(self) -> Result<(), String> {
+    pub fn serve_forever(self) -> Result<ServerExit, String> {
         for incoming in self.listener.incoming() {
+            if self.state.restart_requested.load(Ordering::SeqCst) {
+                return Ok(ServerExit::Restart);
+            }
             match incoming {
                 Ok(stream) => {
-                    let root = Arc::clone(&self.workspace_root);
-                    let html = Arc::clone(&self.html);
-                    let json = Arc::clone(&self.json);
-                    thread::spawn(move || handle_connection(stream, &root, &html, &json));
+                    let state = Arc::clone(&self.state);
+                    thread::spawn(move || handle_connection(stream, &state));
                 }
                 Err(e) => return Err(format!("accept failed: {e}")),
             }
         }
-        Ok(())
+        Ok(ServerExit::Stopped)
     }
 }
 
-fn handle_connection(mut stream: TcpStream, workspace_root: &Path, html: &str, json: &str) {
+fn handle_connection(mut stream: TcpStream, state: &SharedState) {
     let mut reader = BufReader::new(&stream);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).is_err() {
@@ -107,18 +184,21 @@ fn handle_connection(mut stream: TcpStream, workspace_root: &Path, html: &str, j
         None => (raw_target, None),
     };
 
+    if path == "/api/events" {
+        serve_sse(stream, state);
+        return;
+    }
+
     let (status, content_type, body): (&str, &str, Vec<u8>) = match path {
-        "/" | "/index.html" => (
-            "200 OK",
-            "text/html; charset=utf-8",
-            html.as_bytes().to_vec(),
-        ),
-        "/dataset.json" => (
-            "200 OK",
-            "application/json; charset=utf-8",
-            json.as_bytes().to_vec(),
-        ),
-        "/api/source" => serve_source_api(workspace_root, query.unwrap_or("")),
+        "/" | "/index.html" => {
+            let html = state.snapshot.lock().unwrap().html.as_bytes().to_vec();
+            ("200 OK", "text/html; charset=utf-8", html)
+        }
+        "/dataset.json" => {
+            let json = state.snapshot.lock().unwrap().json.as_bytes().to_vec();
+            ("200 OK", "application/json; charset=utf-8", json)
+        }
+        "/api/source" => serve_source_api(&state.workspace_root, query.unwrap_or("")),
         "/favicon.ico" => ("204 No Content", "text/plain", Vec::new()),
         _ => (
             "404 Not Found",
@@ -136,6 +216,53 @@ fn handle_connection(mut stream: TcpStream, workspace_root: &Path, html: &str, j
         let _ = stream.write_all(&body);
     }
     let _ = stream.flush();
+}
+
+fn serve_sse(mut stream: TcpStream, state: &SharedState) {
+    let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n";
+    if stream.write_all(headers.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+
+    let mut last_seen = state.snapshot.lock().unwrap().version;
+    let init_msg = format!(
+        "event: connected\ndata: {{\"version\":{last_seen},\"boot_id\":{}}}\n\n",
+        state.boot_id
+    );
+    if stream.write_all(init_msg.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+
+    loop {
+        if state.restart_requested.load(Ordering::SeqCst) {
+            break;
+        }
+        let (version, kind) = {
+            let guard = state.snapshot.lock().unwrap();
+            let (guard, timeout) = state
+                .changed
+                .wait_timeout_while(guard, Duration::from_secs(15), |s| {
+                    s.version == last_seen && !state.restart_requested.load(Ordering::SeqCst)
+                })
+                .unwrap();
+            if state.restart_requested.load(Ordering::SeqCst) {
+                break;
+            }
+            if timeout.timed_out() && guard.version == last_seen {
+                if stream.write_all(b": keepalive\n\n").is_err() || stream.flush().is_err() {
+                    break;
+                }
+                continue;
+            }
+            (guard.version, guard.kind.clone())
+        };
+
+        last_seen = version;
+        let msg = format!("event: {kind}\ndata: {{\"version\":{version}}}\n\n");
+        if stream.write_all(msg.as_bytes()).is_err() || stream.flush().is_err() {
+            break;
+        }
+    }
 }
 
 fn serve_source_api(workspace_root: &Path, query: &str) -> (&'static str, &'static str, Vec<u8>) {

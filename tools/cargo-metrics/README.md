@@ -10,9 +10,10 @@ Independent, self-contained Rust workspace analyzer and interactive HTML visuali
 From the NemoClaw workspace root:
 
 ```bash
-cargo metrics                         # analyze, serve on localhost, and open in browser
+cargo metrics                         # analyze, serve on localhost with live reload, and open in browser
 cargo metrics --port 7878             # serve on a fixed localhost port
 cargo metrics --no-open               # serve without auto-opening a browser tab
+cargo metrics --no-watch              # serve without file watching / live reload
 cargo metrics --no-serve              # write target/cargo-metrics-report.html and exit
 cargo metrics --no-serve --json target/metrics.json
 ```

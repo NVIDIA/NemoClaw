@@ -936,7 +936,7 @@ pub fn build_dataset(
         let pct = round1(hub.prod_sloc as f64 / total_prod_sloc as f64 * 100.0);
         pressure_points.push(PressurePoint {
             severity: "high".to_string(),
-            category: "Architecture Hub".to_string(),
+            category: "Hub Crate".to_string(),
             title: format!("{} is a central gravity well ({pct}% of prod SLOC)", hub.name),
             detail: format!(
                 "Fan-in={}, Fan-out={}, Instability I={:.2}, Abstractness A={:.2} (D={:.2}). High bidirectional coupling amplifies blast radius.",
@@ -955,7 +955,7 @@ pub fn build_dataset(
             .collect();
         pressure_points.push(PressurePoint {
             severity: "medium".to_string(),
-            category: "Dependency Cycles".to_string(),
+            category: "Crate Cycles".to_string(),
             title: format!(
                 "{} dev-dependency cycle(s) across workspace crates",
                 ws.dev_cycle_edges.len()
@@ -980,7 +980,7 @@ pub fn build_dataset(
             .unwrap_or(&f0.path);
         pressure_points.push(PressurePoint {
             severity: "high".to_string(),
-            category: "Evolutionary Hotspot".to_string(),
+            category: "Hotspot".to_string(),
             title: format!("Top hotspot: {fname} in {}", f0.crate_name),
             detail: format!(
                 "Score {}/100 — touched in {} commits ({} lines churned) with {} prod SLOC and {} total cognitive complexity (max fn {}).",
@@ -998,7 +998,7 @@ pub fn build_dataset(
     if let Some(hc) = hidden_crate_pairs.first() {
         pressure_points.push(PressurePoint {
             severity: "high".to_string(),
-            category: "Hidden Logical Coupling".to_string(),
+            category: "Hidden Co-Change".to_string(),
             title: format!(
                 "{} <-> {} co-change without a direct dependency",
                 hc.source, hc.target
@@ -1024,7 +1024,7 @@ pub fn build_dataset(
                     "medium"
                 }
                 .to_string(),
-                category: "Cognitive Complexity".to_string(),
+                category: "Complex Functions".to_string(),
                 title: format!(
                     "{high_cog_count} prod function(s) exceed cognitive complexity 25 (max {})",
                     fn0.cognitive
@@ -1049,7 +1049,7 @@ pub fn build_dataset(
     if !cross_clones.is_empty() {
         pressure_points.push(PressurePoint {
             severity: "medium".to_string(),
-            category: "Code Duplication".to_string(),
+            category: "Code Clones".to_string(),
             title: format!(
                 "{} cross-crate clone cluster(s) ({} total)",
                 cross_clones.len(),
@@ -1079,7 +1079,7 @@ pub fn build_dataset(
             .collect();
         pressure_points.push(PressurePoint {
             severity: "medium".to_string(),
-            category: "Intra-Crate Tangles".to_string(),
+            category: "Module Cycles".to_string(),
             title: format!(
                 "Internal module cycles found in {} crate(s)",
                 crates_with_mod_cycles.len()

@@ -8,6 +8,7 @@ pub mod highlight;
 pub mod model;
 pub mod report;
 pub mod server;
+pub mod watch;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

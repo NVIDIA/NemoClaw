@@ -178,8 +178,20 @@ select, input[type="text"], .btn {
   width: 100%;
   background: var(--surface); color: var(--ink);
   border: 1px solid var(--border); border-radius: 6px;
-  padding: 6px 9px; font-size: 12px; outline: none;
+  padding: 6px 10px; font-size: 12px; outline: none;
   transition: border-color 140ms ease, background 140ms ease;
+}
+select {
+  appearance: none; -webkit-appearance: none;
+  padding: 6px 28px 6px 10px;
+  cursor: pointer;
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23525b6a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:root[data-theme="dark"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%239aa6b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 select:hover, input[type="text"]:hover, .btn:hover { border-color: var(--border-strong); }
 select:focus, input[type="text"]:focus { border-color: var(--accent); }
@@ -582,7 +594,7 @@ th[data-metric] { cursor: pointer; }
         <span>Co-Change</span><span class="nav-count" id="nc-cochange"></span>
       </button>
       <button class="nav-btn" data-tab="smells">
-        <span>Offenders &amp; Clones</span><span class="nav-count" id="nc-smells"></span>
+        <span>Code Health</span><span class="nav-count" id="nc-smells"></span>
       </button>
       <button class="nav-btn" data-tab="glossary">
         <span>Glossary</span><span class="nav-count" id="nc-glossary"></span>
@@ -607,7 +619,10 @@ th[data-metric] { cursor: pointer; }
     </div>
 
     <div class="rail-footer">
-      <span class="mono" id="rail-commits"></span>
+      <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+        <span class="mono" id="rail-commits"></span>
+        <span id="live-status" style="font-size:10.5px;color:var(--ink-3);"></span>
+      </div>
       <button class="btn" id="theme-btn" style="padding:4px 8px;font-size:11.5px;">Dark</button>
     </div>
   </aside>
@@ -618,8 +633,8 @@ th[data-metric] { cursor: pointer; }
     <section id="tab-overview" class="tab-panel active">
       <div class="page-head">
         <div>
-          <h1>Codebase Health &amp; Pressure Points</h1>
-          <p class="lead">Static AST complexity, crate &amp; module coupling, and git evolutionary hotspots across the Rust workspace.</p>
+          <h1>Overview</h1>
+          <p class="lead">Workspace summary, detected pressure points, and crate scorecard across Hotspots, Architecture, Co-Change, and Code Health.</p>
         </div>
       </div>
 
@@ -627,8 +642,8 @@ th[data-metric] { cursor: pointer; }
 
       <div class="section">
         <div class="sec-head">
-          <h2>Detected Design Pressure Points</h2>
-          <span class="sub">Ranked structural and complexity risks — select a row to inspect</span>
+          <h2>Pressure Points</h2>
+          <span class="sub">Highest-signal structural and complexity risks — select a row to open its view</span>
         </div>
         <div class="ledger" id="pp-ledger"></div>
       </div>
@@ -670,7 +685,7 @@ th[data-metric] { cursor: pointer; }
     <section id="tab-hotspots" class="tab-panel">
       <div class="page-head">
         <div>
-          <h1>Evolutionary Hotspots</h1>
+          <h1>Hotspots</h1>
           <p class="lead">Where high code complexity meets frequent git churn (Tornhill model). Click any file to inspect its functions and co-change partners.</p>
         </div>
         <div class="inline-controls">
@@ -722,8 +737,8 @@ th[data-metric] { cursor: pointer; }
     <section id="tab-arch" class="tab-panel">
       <div class="page-head">
         <div>
-          <h1>Architecture &amp; Coupling</h1>
-          <p class="lead">Workspace crate hierarchy, dev-dependency cycles, intra-crate module tangles, Robert Martin main sequence, and symbol import width.</p>
+          <h1>Architecture</h1>
+          <p class="lead">Crate dependency graph, dev-dependency cycles, intra-crate module cycles, Main Sequence stability, and cross-crate symbol imports.</p>
         </div>
         <div class="inline-controls">
           <label class="check-lbl"><input type="checkbox" id="dag-show-dev" checked /> Dev-dep cycles</label>
@@ -777,8 +792,8 @@ th[data-metric] { cursor: pointer; }
     <section id="tab-cochange" class="tab-panel">
       <div class="page-head">
         <div>
-          <h1>Temporal Co-Change &amp; Hidden Coupling</h1>
-          <p class="lead">Modules and crates that repeatedly change in the same commits (excluding bulk commits &gt;25 files). Red chords indicate coupling without a direct Cargo dependency.</p>
+          <h1>Co-Change</h1>
+          <p class="lead">Files and crates that repeatedly change in the same commits (excluding bulk commits &gt;25 files). Red chords mark hidden co-change without a direct Cargo dependency.</p>
         </div>
         <div class="inline-controls">
           <label class="check-lbl"><input type="checkbox" id="chord-hidden-only" /> Hidden coupling only</label>
@@ -805,8 +820,8 @@ th[data-metric] { cursor: pointer; }
 
         <div>
           <div class="sec-head">
-            <h2>Shotgun Surgery: Commit Crate Spread</h2>
-            <span class="sub">Crates modified per commit</span>
+            <h2>Commit Crate Spread</h2>
+            <span class="sub">Crates modified per commit (shotgun surgery)</span>
           </div>
           <div class="viz-frame" id="spread-box" style="margin-bottom:18px;"></div>
           <div class="sec-head"><h2>Widest Non-Bulk Commits</h2></div>
@@ -839,25 +854,25 @@ th[data-metric] { cursor: pointer; }
       </div>
     </section>
 
-    <!-- SMELLS, CLONES & OFFENDERS -->
+    <!-- CODE HEALTH -->
     <section id="tab-smells" class="tab-panel">
       <div class="page-head">
         <div>
-          <h1>Offenders, Clones &amp; Rust Hygiene</h1>
-          <p class="lead">Function-level cognitive complexity outliers, oversized files, normalized token clones, and production panic or lint-suppression density.</p>
+          <h1>Code Health</h1>
+          <p class="lead">Function-level complexity outliers, oversized files, normalized token clones, and production panic or lint-suppression density.</p>
         </div>
       </div>
 
       <div class="subtabs" id="smell-subtabs">
-        <button data-sub="funcs" class="active">Complex Functions</button>
-        <button data-sub="godfiles">God Files &amp; Maintainability</button>
-        <button data-sub="clones">Code Clones</button>
-        <button data-sub="panics">Panic / Unwrap &amp; #[allow]</button>
+        <button data-sub="funcs" class="active">Functions</button>
+        <button data-sub="godfiles">Files</button>
+        <button data-sub="clones">Clones</button>
+        <button data-sub="panics">Panics &amp; Allows</button>
       </div>
 
       <div id="sub-funcs" class="subpanel active">
         <div class="sec-head">
-          <h2>Top Complex Functions</h2>
+          <h2>Complex Functions</h2>
           <input type="text" id="fn-search" placeholder="Search function or path..." style="width:240px;" />
         </div>
         <div class="table-wrap">
@@ -883,7 +898,7 @@ th[data-metric] { cursor: pointer; }
 
       <div id="sub-godfiles" class="subpanel">
         <div class="sec-head">
-          <h2>God Files &amp; Low Maintainability</h2>
+          <h2>Oversized &amp; Low-Maintainability Files</h2>
           <input type="text" id="gf-search" placeholder="Filter file path..." style="width:240px;" />
         </div>
         <div class="table-wrap">
@@ -954,8 +969,8 @@ th[data-metric] { cursor: pointer; }
     <section id="tab-glossary" class="tab-panel">
       <div class="page-head">
         <div>
-          <h1>Metric Glossary &amp; Interpretation Guide</h1>
-          <p class="lead">Definitions, formulas, and practical thresholds for every static AST, architecture, and evolutionary metric in this report. Hover any dotted metric label anywhere in the UI for a quick summary.</p>
+          <h1>Glossary</h1>
+          <p class="lead">Definitions, formulas, and practical thresholds for every metric, grouped by the four analysis views. Hover any dotted label anywhere in the UI for a quick summary.</p>
         </div>
         <div class="inline-controls">
           <input type="text" id="glossary-search" placeholder="Search metrics..." style="width:240px;" />
@@ -999,7 +1014,7 @@ th[data-metric] { cursor: pointer; }
 
 <script id="dataset-json" type="application/json">__DATASET_JSON__</script>
 <script>
-const DATA = JSON.parse(document.getElementById('dataset-json').textContent);
+let DATA = JSON.parse(document.getElementById('dataset-json').textContent);
 
 const STATE = {
   scope: 'prod',
@@ -1112,9 +1127,18 @@ function hideTip() { tooltipEl.style.display = 'none'; }
 // =========================================================================
 // Metric Glossary (Single Source of Truth for Tooltips & Glossary View)
 // =========================================================================
+const TAB_LABELS = {
+  overview: 'Overview',
+  hotspots: 'Hotspots',
+  arch: 'Architecture',
+  cochange: 'Co-Change',
+  smells: 'Code Health',
+  glossary: 'Glossary',
+};
+
 const GLOSSARY = {
   sloc: {
-    cat: 'Complexity & Size',
+    cat: 'Code Health',
     title: 'SLOC (Source Lines of Code)',
     formula: 'Non-empty, non-comment (`//`) lines',
     short: 'Effective lines of Rust code, separated into production code vs. test code (`tests/`, `*_tests.rs`, test crates, and inline `#[cfg(test)]` blocks).',
@@ -1122,7 +1146,7 @@ const GLOSSARY = {
     why: 'Separating inline `#[cfg(test)]` spans prevents large unit-test modules from distorting production complexity and size hotspots.'
   },
   cognitive: {
-    cat: 'Complexity & Size',
+    cat: 'Code Health',
     title: 'Cognitive Complexity',
     formula: 'Sum of control-flow breaks + nesting penalties + boolean op switches + recursion',
     short: 'SonarSource-style measure of how hard a function is for a human to read and mentally simulate.',
@@ -1130,7 +1154,7 @@ const GLOSSARY = {
     why: 'Unlike Cyclomatic Complexity, nested loops/conditionals penalize deeply indented code heavily while flat `match` statements stay affordable.'
   },
   cyclomatic: {
-    cat: 'Complexity & Size',
+    cat: 'Code Health',
     title: 'Cyclomatic Complexity (McCabe)',
     formula: '1 + decision points (if, loop, for, while, match arms, guards, &&, ||)',
     short: 'Counts the number of linearly independent execution paths through a function.',
@@ -1138,7 +1162,7 @@ const GLOSSARY = {
     why: 'Indicates minimum branch coverage needed to test a function thoroughly. Rust `?` operators are tracked separately so idiomatic error propagation does not inflate McCabe.'
   },
   nesting: {
-    cat: 'Complexity & Size',
+    cat: 'Code Health',
     title: 'Max Nesting Depth',
     formula: 'Deepest nested control-flow level (if, match, loop, for, while, closure)',
     short: 'Maximum indentation depth of control-flow structures inside a function.',
@@ -1146,7 +1170,7 @@ const GLOSSARY = {
     why: 'Deep nesting forces readers to hold multiple simultaneous conditions in working memory.'
   },
   mi: {
-    cat: 'Complexity & Size',
+    cat: 'Code Health',
     title: 'Maintainability Index (MI)',
     formula: 'clamp((171 - 5.2 ln(V) - 0.23 CC_avg - 16.2 ln(SLOC)) / 171 × 100, 0, 100)',
     short: 'Composite 0–100 readability index combining Halstead token volume (V), average cyclomatic complexity, and SLOC.',
@@ -1154,111 +1178,15 @@ const GLOSSARY = {
     why: 'Surfaces large, dense files even when no single function crosses a cognitive complexity threshold.'
   },
   try_ops: {
-    cat: 'Complexity & Size',
+    cat: 'Code Health',
     title: 'Try Operators (`?`)',
     formula: 'Count of `?` early-return error propagation expressions per function',
     short: 'Tracks idiomatic Rust error propagation separately from control-flow branching.',
     thresholds: 'Informational — high counts indicate orchestration functions with many fallible steps.',
     why: 'Separating `?` from Cyclomatic Complexity avoids false positives on clean linear Rust error handling.'
   },
-  layer: {
-    cat: 'Architecture & Coupling',
-    title: 'Topological Layer',
-    formula: '0 for leaf crates; 1 + max(layer of normal workspace dependencies)',
-    short: 'Height of a crate in the workspace normal-dependency DAG.',
-    thresholds: 'Layer 0 = foundational leaves; higher layers = orchestrators, providers, CLIs.',
-    why: 'Changes in low-layer crates ripple upward across every dependent layer.'
-  },
-  fan_in: {
-    cat: 'Architecture & Coupling',
-    title: 'Fan-In (Afferent Coupling, Ca)',
-    formula: 'Number of workspace crates that normally depend on this crate',
-    short: 'Measures how many other crates in the workspace depend on this crate.',
-    thresholds: 'High Fan-In crates should be stable, well-encapsulated, and change infrequently.',
-    why: 'High Fan-In amplifies the blast radius of any breaking API or behavior change.'
-  },
-  fan_out: {
-    cat: 'Architecture & Coupling',
-    title: 'Fan-Out (Efferent Coupling, Ce + External)',
-    formula: 'Workspace normal dependencies (+ direct third-party crates shown as +N)',
-    short: 'Measures how many other workspace and external crates this crate depends on.',
-    thresholds: 'High Fan-Out + High Fan-In indicates a central hub / gravity well.',
-    why: 'Tracking external dependencies separately prevents third-party crates from inflating internal architecture coupling.'
-  },
-  instability: {
-    cat: 'Architecture & Coupling',
-    title: 'Instability (I)',
-    formula: 'I = Ce / (Ca + Ce)  ∈ [0, 1]',
-    short: 'Robert Martin’s stability metric: 0 = maximally stable (many dependents, few deps); 1 = maximally unstable (depends on others, nothing depends on it).',
-    thresholds: 'Stable cores near 0.0; leaf apps/CLIs near 1.0. Dependencies should flow from higher I → lower I.',
-    why: 'A low-I crate that changes frequently creates churn across the entire workspace.'
-  },
-  abstractness: {
-    cat: 'Architecture & Coupling',
-    title: 'Abstractness (A)',
-    formula: 'A = pub traits / (pub traits + pub structs + pub enums)  ∈ [0, 1]',
-    short: 'Ratio of public trait abstractions to total public nominal types exported by a crate.',
-    thresholds: '0.0 = purely concrete data/impls; higher values = trait-driven extension boundaries.',
-    why: 'Used with Instability (I) to evaluate whether heavily depended-on crates expose flexible abstractions.'
-  },
-  distance: {
-    cat: 'Architecture & Coupling',
-    title: 'Distance from Main Sequence (D)',
-    formula: 'D = |A + I - 1|  ∈ [0, 1]',
-    short: 'Distance from Robert Martin’s ideal balance line (A + I = 1).',
-    thresholds: '0.0–0.40 balanced · 0.45–0.69 watch · ≥ 0.70 Zone of Pain (low A, low I) or Zone of Uselessness (high A, high I).',
-    why: 'Crates in the Zone of Pain are both concrete and heavily depended on — rigid and costly to evolve.'
-  },
-  module_cycles: {
-    cat: 'Architecture & Coupling',
-    title: 'Dependency & Module Cycles',
-    formula: 'Tarjan strongly connected components (|SCC| > 1) over internal `use crate::` edges; dev-dep edges closing normal DAG paths',
-    short: 'Detects cyclic dependencies between top-level modules inside a crate and dev-dependency cycles between workspace crates.',
-    thresholds: '0 ideal; any cycle indicates blurred module boundaries.',
-    why: 'Cyclic modules cannot be understood, tested, or extracted independently.'
-  },
-  symbol_matrix: {
-    cat: 'Architecture & Coupling',
-    title: 'Cross-Crate Symbol Import Width',
-    formula: 'Distinct `use target_crate::...` symbol paths imported in production code',
-    short: 'Proxy for Khononov’s Integration Strength: how wide a surface crate A pulls from crate B.',
-    thresholds: 'Narrow imports = clean contract boundary; wide imports = tight model/stamp coupling.',
-    why: 'A single Cargo dependency edge can hide 50+ imported internal types.'
-  },
-  hotspot: {
-    cat: 'Evolutionary Hotspots & Co-Change',
-    title: 'Hotspot Score (Tornhill)',
-    formula: '100 × norm_log(commits) × norm_log(prod_cognitive_sum + 0.15 × prod_sloc)',
-    short: 'Identifies files where high complexity coincides with frequent git change.',
-    thresholds: '< 45 low · 45–69 elevated · ≥ 70 prime refactoring target',
-    why: 'Complex code that never changes is low risk; complex code touched every week is where defects and velocity drag concentrate.'
-  },
-  churn: {
-    cat: 'Evolutionary Hotspots & Co-Change',
-    title: 'Commit Frequency & Line Churn',
-    formula: 'Commits touching file; Churn = lines added + lines deleted across history',
-    short: 'Measures how often and how heavily a file has evolved in git history.',
-    thresholds: 'Interpret relative to workspace peers; high churn + low MI signals design friction.',
-    why: 'Code-centric evolutionary signal (not a delivery or author metric) revealing unstable design boundaries.'
-  },
-  cochange: {
-    cat: 'Evolutionary Hotspots & Co-Change',
-    title: 'Temporal Co-Change & Hidden Coupling',
-    formula: 'Coupling % = shared_commits / min(commits_A, commits_B) (excluding bulk commits > 25 files)',
-    short: 'Pairs of files or crates that repeatedly change together in the same commits. Marked Hidden when no direct Cargo dependency exists.',
-    thresholds: '≥ 4 shared commits & ≥ 20% coupling; Hidden cross-crate pairs are prime architectural smells.',
-    why: 'Exposes implicit contracts, duplicated protocols, or shotgun surgery that static dependency graphs miss.'
-  },
-  spread: {
-    cat: 'Evolutionary Hotspots & Co-Change',
-    title: 'Commit Crate-Spread (Shotgun Surgery)',
-    formula: 'Number of distinct workspace crates modified in a single commit',
-    short: 'Distribution of how many crate boundaries a single change crosses.',
-    thresholds: '1–2 crates = well-encapsulated; 4+ crates frequently = leaky boundaries.',
-    why: 'Shows whether crate boundaries actually contain changes or force synchronized edits everywhere.'
-  },
   clones: {
-    cat: 'Rust Hygiene & Duplication',
+    cat: 'Code Health',
     title: 'Token-Based Code Clones',
     formula: 'Rolling hash over ≥ 65 normalized production AST tokens (literals normalized, boilerplate filtered)',
     short: 'Detects copy-pasted or near-duplicate production logic within or across crates.',
@@ -1266,7 +1194,7 @@ const GLOSSARY = {
     why: 'Surfaces missing shared abstractions across sibling crates (e.g. providers or CLI flows).'
   },
   panic_density: {
-    cat: 'Rust Hygiene & Duplication',
+    cat: 'Code Health',
     title: 'Production Panic / Unwrap Density',
     formula: '(unwrap + expect + panic! + unreachable!) / (prod_sloc / 1000)',
     short: 'Rate of potential panic sites per 1,000 lines of production code (strictly excluding tests).',
@@ -1274,12 +1202,124 @@ const GLOSSARY = {
     why: 'Concentrated unwraps in library or runtime crates risk avoidable crashes under unexpected inputs.'
   },
   allows: {
-    cat: 'Rust Hygiene & Duplication',
+    cat: 'Code Health',
     title: 'Lint Suppressions (`#[allow]` / `#[expect]`)',
     formula: 'Count of suppressed lints in production code + missing-reason check',
     short: 'Tracks where compiler or Clippy warnings are suppressed.',
     thresholds: 'Watch for clusters of complexity or dead-code suppressions in the same file.',
     why: 'Recurring `#[allow]` attributes often mark deferred design debt.'
+  },
+  hotspot: {
+    cat: 'Hotspots',
+    title: 'Hotspot Score (Tornhill)',
+    formula: '100 × norm_log(commits) × norm_log(prod_cognitive_sum + 0.15 × prod_sloc)',
+    short: 'Identifies files where high complexity coincides with frequent git change.',
+    thresholds: '< 45 low · 45–69 elevated · ≥ 70 prime refactoring target',
+    why: 'Complex code that never changes is low risk; complex code touched every week is where defects and velocity drag concentrate.'
+  },
+  churn: {
+    cat: 'Hotspots',
+    title: 'Commit Frequency & Line Churn',
+    formula: 'Commits touching file; Churn = lines added + lines deleted across history',
+    short: 'Measures how often and how heavily a file has evolved in git history.',
+    thresholds: 'Interpret relative to workspace peers; high churn + low MI signals design friction.',
+    why: 'Code-centric evolutionary signal (not a delivery or author metric) revealing unstable design boundaries.'
+  },
+  layer: {
+    cat: 'Architecture',
+    title: 'Topological Layer',
+    formula: '0 for leaf crates; 1 + max(layer of normal workspace dependencies)',
+    short: 'Height of a crate in the workspace normal-dependency DAG.',
+    thresholds: 'Layer 0 = foundational leaves; higher layers = orchestrators, providers, CLIs.',
+    why: 'Changes in low-layer crates ripple upward across every dependent layer.'
+  },
+  fan_in: {
+    cat: 'Architecture',
+    title: 'Fan-In (Afferent Coupling, Ca)',
+    formula: 'Number of workspace crates that normally depend on this crate',
+    short: 'Measures how many other crates in the workspace depend on this crate.',
+    thresholds: 'High Fan-In crates should be stable, well-encapsulated, and change infrequently.',
+    why: 'High Fan-In amplifies the blast radius of any breaking API or behavior change.'
+  },
+  fan_out: {
+    cat: 'Architecture',
+    title: 'Fan-Out (Efferent Coupling, Ce + External)',
+    formula: 'Workspace normal dependencies (+ direct third-party crates shown as +N)',
+    short: 'Measures how many other workspace and external crates this crate depends on.',
+    thresholds: 'High Fan-Out + High Fan-In indicates a central hub crate.',
+    why: 'Tracking external dependencies separately prevents third-party crates from inflating internal architecture coupling.'
+  },
+  instability: {
+    cat: 'Architecture',
+    title: 'Instability (I)',
+    formula: 'I = Ce / (Ca + Ce)  ∈ [0, 1]',
+    short: 'Robert Martin’s stability metric: 0 = maximally stable (many dependents, few deps); 1 = maximally unstable (depends on others, nothing depends on it).',
+    thresholds: 'Stable cores near 0.0; leaf apps/CLIs near 1.0. Dependencies should flow from higher I → lower I.',
+    why: 'A low-I crate that changes frequently creates churn across the entire workspace.'
+  },
+  abstractness: {
+    cat: 'Architecture',
+    title: 'Abstractness (A)',
+    formula: 'A = pub traits / (pub traits + pub structs + pub enums)  ∈ [0, 1]',
+    short: 'Ratio of public trait abstractions to total public nominal types exported by a crate.',
+    thresholds: '0.0 = purely concrete data/impls; higher values = trait-driven extension boundaries.',
+    why: 'Used with Instability (I) to evaluate whether heavily depended-on crates expose flexible abstractions.'
+  },
+  distance: {
+    cat: 'Architecture',
+    title: 'Distance from Main Sequence (D)',
+    formula: 'D = |A + I - 1|  ∈ [0, 1]',
+    short: 'Distance from Robert Martin’s ideal balance line (A + I = 1).',
+    thresholds: '0.0–0.40 balanced · 0.45–0.69 watch · ≥ 0.70 Zone of Pain (low A, low I) or Zone of Uselessness (high A, high I).',
+    why: 'Crates in the Zone of Pain are both concrete and heavily depended on — rigid and costly to evolve.'
+  },
+  hub_crate: {
+    cat: 'Architecture',
+    title: 'Hub Crate',
+    formula: 'Ranked by (Fan-In × Fan-Out) + (prod_sloc / 5000)',
+    short: 'A central crate that both depends on many workspace crates and is depended on by many others while holding a large share of production code.',
+    thresholds: 'Watch when one crate exceeds ~20% of workspace prod SLOC with both high Fan-In and high Fan-Out.',
+    why: 'Hub crates act as architectural bottlenecks: unrelated changes collide in the same crate and ripple outward to every dependent.'
+  },
+  crate_cycles: {
+    cat: 'Architecture',
+    title: 'Crate Cycles (Dev-Dependencies)',
+    formula: 'Dev-dependency edges B → A where A already reaches B through normal dependencies',
+    short: 'Cargo forbids normal dependency cycles, but dev-dependencies can still loop back into downstream crates.',
+    thresholds: '0 ideal; dev-dep cycles couple a lower-layer crate’s test suite to higher-layer consumers.',
+    why: 'Breaks clean layering during testing and slows incremental workspace compilation when downstream crates change.'
+  },
+  module_cycles: {
+    cat: 'Architecture',
+    title: 'Module Cycles (Intra-Crate)',
+    formula: 'Tarjan strongly connected components (|SCC| > 1) over internal `use crate::` edges',
+    short: 'Detects cyclic dependencies between top-level modules inside a single crate.',
+    thresholds: '0 ideal; any cycle indicates blurred module boundaries.',
+    why: 'Cyclic modules cannot be understood, tested, or extracted independently.'
+  },
+  symbol_matrix: {
+    cat: 'Architecture',
+    title: 'Cross-Crate Symbol Import Width',
+    formula: 'Distinct `use target_crate::...` symbol paths imported in production code',
+    short: 'Proxy for Khononov’s Integration Strength: how wide a surface crate A pulls from crate B.',
+    thresholds: 'Narrow imports = clean contract boundary; wide imports = tight model/stamp coupling.',
+    why: 'A single Cargo dependency edge can hide 50+ imported internal types.'
+  },
+  cochange: {
+    cat: 'Co-Change',
+    title: 'Temporal Co-Change & Hidden Coupling',
+    formula: 'Coupling % = shared_commits / min(commits_A, commits_B) (excluding bulk commits > 25 files)',
+    short: 'Pairs of files or crates that repeatedly change together in the same commits. Marked Hidden when no direct Cargo dependency exists.',
+    thresholds: '≥ 4 shared commits & ≥ 20% coupling; Hidden cross-crate pairs are prime architectural smells.',
+    why: 'Exposes implicit contracts, duplicated protocols, or shotgun surgery that static dependency graphs miss.'
+  },
+  spread: {
+    cat: 'Co-Change',
+    title: 'Commit Crate Spread',
+    formula: 'Number of distinct workspace crates modified in a single commit',
+    short: 'Distribution of how many crate boundaries a single change crosses.',
+    thresholds: '1–2 crates = well-encapsulated; 4+ crates frequently = leaky boundaries (shotgun surgery).',
+    why: 'Shows whether crate boundaries actually contain changes or force synchronized edits everywhere.'
   }
 };
 
@@ -1351,14 +1391,19 @@ document.addEventListener('mouseout', (e) => {
 // Syntax-Highlighted Source Code Viewer Modal
 // =========================================================================
 let activeCodePath = null;
-async function openCodeViewer(path, startLine = null, endLine = null) {
+let activeCodeRange = [null, null];
+async function openCodeViewer(path, startLine = null, endLine = null, preserveScroll = false) {
   activeCodePath = path;
+  activeCodeRange = [startLine, endLine];
+  const prevScroll = preserveScroll ? $('#code-modal-body').scrollTop : 0;
   $('#code-modal-path').textContent = path;
   const rangeLabel = startLine
     ? (endLine && endLine > startLine ? `Lines ${startLine}–${endLine}` : `Line ${startLine}`)
     : 'Full file';
-  $('#code-modal-meta').textContent = `Loading ${rangeLabel}…`;
-  $('#code-modal-body').innerHTML = `<div style="padding:24px;color:var(--ink-2)">Loading syntax-highlighted source…</div>`;
+  if (!preserveScroll) {
+    $('#code-modal-meta').textContent = `Loading ${rangeLabel}…`;
+    $('#code-modal-body').innerHTML = `<div style="padding:24px;color:var(--ink-2)">Loading syntax-highlighted source…</div>`;
+  }
   $('#code-modal-backdrop').style.display = 'block';
   $('#code-modal').classList.add('open');
 
@@ -1375,7 +1420,9 @@ async function openCodeViewer(path, startLine = null, endLine = null) {
     const payload = await res.json();
     $('#code-modal-meta').textContent = `${fmt(payload.total_lines)} lines · ${rangeLabel}`;
     $('#code-modal-body').innerHTML = payload.highlighted_html;
-    if (startLine) {
+    if (preserveScroll) {
+      $('#code-modal-body').scrollTop = prevScroll;
+    } else if (startLine) {
       const target = document.getElementById(`L${startLine}`);
       if (target) target.scrollIntoView({ block: 'center' });
     } else {
@@ -1403,7 +1450,7 @@ $('#code-modal-inspect').onclick = () => {
 };
 
 // File Inspector Drawer
-const fileMap = new Map(DATA.files.map(f => [f.path, f]));
+let fileMap = new Map(DATA.files.map(f => [f.path, f]));
 let activeDrawerPath = null;
 function openFileDrawer(path) {
   const f = fileMap.get(path);
@@ -1582,6 +1629,23 @@ function switchTab(tab) {
 // =========================================================================
 // VIEW 1: OVERVIEW
 // =========================================================================
+const PP_METRIC_MAP = {
+  'Hub Crate': 'hub_crate',
+  'Architecture Hub': 'hub_crate',
+  'Crate Cycles': 'crate_cycles',
+  'Dependency Cycles': 'crate_cycles',
+  'Module Cycles': 'module_cycles',
+  'Intra-Crate Tangles': 'module_cycles',
+  'Hotspot': 'hotspot',
+  'Evolutionary Hotspot': 'hotspot',
+  'Hidden Co-Change': 'cochange',
+  'Hidden Logical Coupling': 'cochange',
+  'Complex Functions': 'cognitive',
+  'Cognitive Complexity': 'cognitive',
+  'Code Clones': 'clones',
+  'Code Duplication': 'clones',
+};
+
 function renderOverview() {
   const crates = visibleCrates();
   const files = visibleFiles();
@@ -1627,17 +1691,21 @@ function renderOverview() {
     </div>
   `;
 
-  $('#pp-ledger').innerHTML = DATA.pressure_points.map(pp => `
+  $('#pp-ledger').innerHTML = DATA.pressure_points.map(pp => {
+    const mKey = PP_METRIC_MAP[pp.category] || '';
+    const mAttr = mKey ? ` data-metric="${mKey}"` : '';
+    return `
     <div class="ledger-row" onclick="jumpToPressure('${pp.target_tab}', '${esc(pp.target_crate || '')}')">
       <span class="sev-dot ${pp.severity}" title="${pp.severity} severity"></span>
-      <span class="ledger-cat">${esc(pp.category)}</span>
+      <span class="ledger-cat"${mAttr}>${esc(pp.category)}</span>
       <div>
         <div class="ledger-title">${esc(pp.title)}</div>
         <div class="ledger-detail">${esc(pp.detail)}</div>
       </div>
-      <span class="ledger-action">Inspect &rarr;</span>
+      <span class="ledger-action">${esc(TAB_LABELS[pp.target_tab] || 'Inspect')} &rarr;</span>
     </div>
-  `).join('');
+  `;
+  }).join('');
 
   renderCrateTable();
 }
@@ -2603,6 +2671,65 @@ window.addEventListener('resize', () => {
 });
 
 renderAll();
+
+// Live Reload via Server-Sent Events (active when served by `cargo metrics`)
+if (location.protocol !== 'file:' && typeof EventSource !== 'undefined') {
+  const statusEl = $('#live-status');
+  let serverBootId = null;
+  const es = new EventSource('/api/events');
+  es.addEventListener('connected', (ev) => {
+    try {
+      const info = JSON.parse(ev.data || '{}');
+      if (serverBootId !== null && info.boot_id && info.boot_id !== serverBootId) {
+        location.reload();
+        return;
+      }
+      if (info.boot_id) serverBootId = info.boot_id;
+    } catch (_) {}
+    if (statusEl) statusEl.innerHTML = `<span style="color:var(--ok)">●</span> Live reload`;
+  });
+  es.addEventListener('page', () => {
+    location.reload();
+  });
+  es.addEventListener('data', async () => {
+    try {
+      const res = await fetch('/dataset.json', { cache: 'no-store' });
+      if (!res.ok) return;
+      DATA = await res.json();
+      fileMap = new Map(DATA.files.map(f => [f.path, f]));
+      DATA.crates.forEach((c, i) => {
+        if (!CRATE_COLORS[c.name]) CRATE_COLORS[c.name] = PALETTE[i % PALETTE.length];
+      });
+      // Refresh rail metadata & counters without resetting filters or active tab
+      const m = DATA.meta;
+      const datePart = m.total_commits > 0 && m.oldest_ts > 0
+        ? ` · ${new Date(m.oldest_ts * 1000).toISOString().slice(0, 10)} → ${new Date(m.head_ts * 1000).toISOString().slice(0, 10)}`
+        : ' · static only';
+      $('#rail-meta').textContent = `${m.total_files} Rust files · ${fmt(m.prod_sloc)} prod SLOC${datePart}`;
+      $('#rail-commits').textContent = m.total_commits > 0 ? `${fmt(m.total_commits)} commits` : 'no git';
+      $('#nc-overview').textContent = DATA.pressure_points.length;
+      $('#nc-hotspots').textContent = m.prod_files;
+      $('#nc-arch').textContent = DATA.crates.length;
+      $('#nc-cochange').textContent = DATA.cochange.crate_pairs.filter(p => p.is_hidden).length + ' hid';
+      $('#nc-smells').textContent = DATA.clones.length + ' cln';
+
+      renderAll();
+      if ($('#drawer').classList.contains('open') && activeDrawerPath && fileMap.has(activeDrawerPath)) {
+        openFileDrawer(activeDrawerPath);
+      }
+      if ($('#code-modal').classList.contains('open') && activeCodePath) {
+        openCodeViewer(activeCodePath, activeCodeRange[0], activeCodeRange[1], true);
+      }
+      if (statusEl) {
+        const ts = new Date().toTimeString().slice(0, 8);
+        statusEl.innerHTML = `<span style="color:var(--ok)">●</span> Updated ${ts}`;
+      }
+    } catch (_) {}
+  });
+  es.onerror = () => {
+    if (statusEl) statusEl.textContent = 'Reconnecting…';
+  };
+}
 </script>
 </body>
 </html>

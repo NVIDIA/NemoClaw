@@ -5,14 +5,29 @@ use crate::model::Dataset;
 use std::fs;
 use std::path::Path;
 
-const TEMPLATE: &str = include_str!("template.html");
+const EMBEDDED_TEMPLATE: &str = include_str!("template.html");
 
 pub fn render_html(dataset: &Dataset) -> Result<String, String> {
+    render_html_with_template(dataset, None)
+}
+
+pub fn render_html_with_template(
+    dataset: &Dataset,
+    template_override: Option<&str>,
+) -> Result<String, String> {
     let raw_json =
         serde_json::to_string(dataset).map_err(|e| format!("failed to serialize dataset: {e}"))?;
+    render_html_from_json(&raw_json, template_override)
+}
+
+pub fn render_html_from_json(
+    raw_json: &str,
+    template_override: Option<&str>,
+) -> Result<String, String> {
     // Prevent `</script>` inside code clone snippets from prematurely closing the JSON script tag.
     let safe_json = raw_json.replace("</", "<\\/");
-    Ok(TEMPLATE.replace("__DATASET_JSON__", &safe_json))
+    let tpl = template_override.unwrap_or(EMBEDDED_TEMPLATE);
+    Ok(tpl.replace("__DATASET_JSON__", &safe_json))
 }
 
 pub fn write_html_report(dataset: &Dataset, out_path: &Path) -> Result<usize, String> {

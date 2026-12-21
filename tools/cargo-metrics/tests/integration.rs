@@ -258,3 +258,69 @@ fn report_server_serves_html_dataset_and_highlighted_source() {
     assert!(hl.contains("hl-str"));
     assert!(hl.contains("id=\"L2\""));
 }
+
+#[test]
+fn report_server_pushes_sse_updates_on_reload() {
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+
+    let dir = tempdir().expect("tempdir");
+    let srv = ReportServer::bind(
+        0,
+        dir.path().to_path_buf(),
+        "<h1>v1</h1>".to_string(),
+        r#"{"v":1}"#.to_string(),
+    )
+    .expect("bind");
+    let handle = srv.handle();
+    let host_port = srv
+        .url()
+        .strip_prefix("http://")
+        .unwrap()
+        .trim_end_matches('/')
+        .to_string();
+
+    let server_thread = thread::spawn(move || {
+        let _ = srv.serve_one();
+    });
+
+    let mut client = TcpStream::connect(&host_port).expect("connect sse");
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    client
+        .write_all(b"GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+
+    let mut reader = BufReader::new(client);
+    let mut buf = String::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        buf.push_str(&line);
+        if buf.contains("event: connected") && line == "\n" {
+            break;
+        }
+    }
+    assert!(buf.contains("Content-Type: text/event-stream"));
+
+    handle.update("<h1>v2</h1>".to_string(), r#"{"v":2}"#.to_string(), "data");
+    let mut event_buf = String::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        event_buf.push_str(&line);
+        if event_buf.contains("event: data") && line == "\n" {
+            break;
+        }
+    }
+    assert!(event_buf.contains(r#"data: {"version":2}"#));
+
+    drop(reader);
+    // Two writes ensure the loopback socket observes RST/EPIPE immediately instead of waiting for keepalive.
+    for v in 3..=4 {
+        thread::sleep(Duration::from_millis(15));
+        handle.update(format!("<h1>v{v}</h1>"), format!("{{\"v\":{v}}}"), "data");
+    }
+    let _ = server_thread.join();
+}

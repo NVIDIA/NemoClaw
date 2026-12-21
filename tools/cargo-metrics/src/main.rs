@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use cargo_metrics::{AnalysisConfig, analyze, report, server::ReportServer};
+use cargo_metrics::{
+    AnalysisConfig, analyze, report,
+    server::{ReportServer, ServerExit},
+    watch::{SelfRebuildConfig, WatchConfig, spawn_watcher},
+};
 use clap::Parser;
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// Static AST complexity, crate/module coupling, and git hotspot visualizer for Rust workspaces.
@@ -51,6 +55,14 @@ struct Cli {
     /// Start the local HTTP server without automatically opening the browser.
     #[arg(long)]
     no_open: bool,
+
+    /// Disable live file watching / hot reload while serving.
+    #[arg(long)]
+    no_watch: bool,
+
+    /// Optional path to a live HTML template file for hot-reloading UI edits without recompiling.
+    #[arg(long)]
+    template: Option<PathBuf>,
 }
 
 fn open_url(url: &str) -> Result<(), String> {
@@ -65,6 +77,74 @@ fn open_url(url: &str) -> Result<(), String> {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("browser opener exited with {s}")),
         Err(e) => Err(format!("failed to open browser: {e}")),
+    }
+}
+
+fn resolve_live_template(explicit: Option<PathBuf>, workspace_root: &Path) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        return Some(p);
+    }
+    let candidate = workspace_root.join("tools/cargo-metrics/src/template.html");
+    if candidate.is_file() {
+        return Some(candidate);
+    }
+    None
+}
+
+fn resolve_self_rebuild(workspace_root: &Path) -> Option<SelfRebuildConfig> {
+    let manifest_path = workspace_root.join("tools/cargo-metrics/Cargo.toml");
+    if !manifest_path.is_file() {
+        return None;
+    }
+    let target_dir = workspace_root.join("target/cargo-metrics");
+    Some(SelfRebuildConfig {
+        manifest_path,
+        target_dir,
+    })
+}
+
+fn restart_in_place(bound_port: u16) -> ExitCode {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+
+        let exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("error: failed to locate current executable: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+
+        // Preserve original arguments while pinning the same port and suppressing duplicate browser tabs.
+        let mut next_args: Vec<String> = Vec::new();
+        let orig: Vec<String> = std::env::args().skip(1).collect();
+        let mut i = 0;
+        while i < orig.len() {
+            if orig[i] == "--port" {
+                i += 2;
+                continue;
+            }
+            if orig[i].starts_with("--port=") || orig[i] == "--no-open" {
+                i += 1;
+                continue;
+            }
+            next_args.push(orig[i].clone());
+            i += 1;
+        }
+        next_args.push("--port".to_string());
+        next_args.push(bound_port.to_string());
+        next_args.push("--no-open".to_string());
+
+        let err = Command::new(&exe).args(&next_args).exec();
+        eprintln!("error: failed to exec {}: {err}", exe.display());
+        ExitCode::FAILURE
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = bound_port;
+        eprintln!("warning: automatic in-place restart is only supported on Unix");
+        ExitCode::SUCCESS
     }
 }
 
@@ -113,7 +193,20 @@ fn main() -> ExitCode {
         }
     }
 
-    let html = match report::render_html(&dataset) {
+    let workspace_root = cfg
+        .workspace_path
+        .canonicalize()
+        .unwrap_or_else(|_| cfg.workspace_path.clone());
+    let live_template = if !cli.no_serve && !cli.no_watch {
+        resolve_live_template(cli.template, &workspace_root)
+    } else {
+        cli.template
+    };
+    let tpl_override = live_template
+        .as_ref()
+        .and_then(|p| fs::read_to_string(p).ok());
+
+    let html = match report::render_html_from_json(&dataset_json, tpl_override.as_deref()) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("error: {e}");
@@ -153,10 +246,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let workspace_root = cfg
-        .workspace_path
-        .canonicalize()
-        .unwrap_or_else(|_| cfg.workspace_path.clone());
+    let self_rebuild = if !cli.no_serve && !cli.no_watch {
+        resolve_self_rebuild(&workspace_root)
+    } else {
+        None
+    };
+
     let srv = match ReportServer::bind(cli.port, workspace_root, html, dataset_json) {
         Ok(s) => s,
         Err(e) => {
@@ -164,6 +259,33 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let bound_port = srv.port();
+
+    if !cli.no_watch {
+        let watch_cfg = WatchConfig {
+            analysis: cfg,
+            output_path: cli.output.clone(),
+            template_path: live_template.clone(),
+            self_rebuild: self_rebuild.clone(),
+        };
+        match spawn_watcher(watch_cfg, srv.handle()) {
+            Ok(()) => {
+                if self_rebuild.is_some() {
+                    println!(
+                        "Watching workspace, template, and cargo-metrics Rust sources for hot reload"
+                    );
+                } else if let Some(tpl) = &live_template {
+                    println!(
+                        "Watching workspace + live template ({}) for hot reload",
+                        tpl.display()
+                    );
+                } else {
+                    println!("Watching workspace for hot reload");
+                }
+            }
+            Err(e) => eprintln!("warning: file watcher disabled ({e})"),
+        }
+    }
 
     let url = srv.url();
     println!("Serving report at {url} (Press Ctrl+C to stop)");
@@ -174,10 +296,12 @@ fn main() -> ExitCode {
         eprintln!("warning: {e}");
     }
 
-    if let Err(e) = srv.serve_forever() {
-        eprintln!("error: {e}");
-        return ExitCode::FAILURE;
+    match srv.serve_forever() {
+        Ok(ServerExit::Restart) => restart_in_place(bound_port),
+        Ok(ServerExit::Stopped) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
     }
-
-    ExitCode::SUCCESS
 }
