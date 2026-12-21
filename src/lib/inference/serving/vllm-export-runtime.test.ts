@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EXPORTED_VLLM_PROFILE_ID, EXPORTED_VLLM_RECIPE_ID } from "../../config/model";
+import { EXPORTED_VLLM_PROFILE_ID } from "../../config/model";
 import { managedInferenceDigest } from "./catalog-integrity";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loader";
 import { servingProfileProvenance } from "./profile-provenance";
@@ -26,17 +26,18 @@ const temporaryDirectories: string[] = [];
 const key = "e".repeat(64);
 const containerId = "a".repeat(64);
 const imageId = `sha256:${"b".repeat(64)}`;
-const profile = () => servingProfileProvenance(loadServingCatalog(), EXPORTED_VLLM_PROFILE_ID);
+const stationPreset = "vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4";
+const musePreset = "vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4";
 
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0))
     fs.rmSync(directory, { recursive: true, force: true });
 });
 
-function fixture() {
-  const provenance = profile();
+function fixture(presetId: string = EXPORTED_VLLM_PROFILE_ID, architecture = "amd64") {
+  const provenance = servingProfileProvenance(loadServingCatalog(), presetId);
   const runtimeRecipe = loadManagedInferenceCatalog().recipes.find(
-    ({ metadata }) => metadata.id === EXPORTED_VLLM_RECIPE_ID,
+    ({ metadata }) => metadata.id === provenance.recipe.id,
   )!;
   const runtimeRecipeDigest = managedInferenceDigest(runtimeRecipe);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-vllm-export-"));
@@ -56,7 +57,12 @@ function fixture() {
     },
     directory,
   );
-  const image = { Id: imageId, Os: "linux", Architecture: "amd64", Environment: ["PATH=/usr/bin"] };
+  const image = {
+    Id: imageId,
+    Os: "linux",
+    Architecture: architecture,
+    Environment: ["PATH=/usr/bin"],
+  };
   const network = {
     Id: "c".repeat(64),
     Name: "openshell-docker",
@@ -100,15 +106,17 @@ function fixture() {
   const options = {
     capture,
     platform: "linux",
-    architecture: "x64",
+    architecture: architecture === "amd64" ? "x64" : "arm64",
+    stationGpuIndices: () => [0],
     authentication: { stateDir: directory, loadApiKey },
   };
   return { provenance, directory, image, network, container, capture, loadApiKey, options };
 }
 
-describe("fixed managed vLLM export observation", () => {
+describe("managed vLLM export observation", () => {
   it("binds one running runtime without retained provenance to the current catalog", () => {
     const f = fixture();
+    f.capture.mockReturnValueOnce(JSON.stringify(f.provenance.preset.id));
     const result = observeManagedVllmForExport(undefined, f.options);
     expect(result).toMatchObject({
       containerId,
@@ -132,11 +140,13 @@ describe("fixed managed vLLM export observation", () => {
     expect(serialized).not.toContain("VLLM_API_KEY");
     expect(serialized).not.toContain(f.directory);
     expect(f.capture.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([
+      ["container", "inspect"],
       ["image", "inspect"],
       ["network", "inspect"],
       ["container", "inspect"],
     ]);
     expect(f.capture.mock.calls.map(([args]) => args[2])).toEqual([
+      "--format",
       "--format",
       "--format",
       "--format",
@@ -151,7 +161,37 @@ describe("fixed managed vLLM export observation", () => {
       boundedCapture,
       boundedCapture,
       boundedCapture,
+      boundedCapture,
     ]);
+  });
+
+  it.each([
+    { preset: stationPreset, arch: "arm64", contextTokens: 49152, toolParser: "hermes" },
+    { preset: musePreset, arch: "amd64", contextTokens: 32768, toolParser: "muse_glimmer" },
+  ])(
+    "reads the verified catalog settings for $preset",
+    ({ preset, arch, contextTokens, toolParser }) => {
+      const f = fixture(preset, arch);
+      f.capture.mockReturnValueOnce(JSON.stringify(preset));
+      expect(observeManagedVllmForExport(undefined, f.options).serving).toMatchObject({
+        profile: { id: preset },
+        model: f.provenance.model,
+        settings: { contextTokens, toolParser },
+      });
+    },
+  );
+
+  it("keeps the Station launcher bound to the host's one GB300 device", () => {
+    const f = fixture(stationPreset, "arm64");
+    const result = observeManagedVllmForExport(f.provenance, f.options);
+    expect(result.serving.container.gpuDevices).toEqual(["0"]);
+    const format = f.capture.mock.calls.find(([args]) => args[0] === "container")?.[0][3];
+    expect(format).toContain(
+      '(eq (json (index .HostConfig.DeviceRequests 0).DeviceIDs) "[\\"0\\"]")',
+    );
+    expect(() =>
+      observeManagedVllmForExport(f.provenance, { ...f.options, stationGpuIndices: () => [0, 1] }),
+    ).toThrow("could not be verified");
   });
 
   it.each([
@@ -270,7 +310,7 @@ describe("fixed managed vLLM export observation", () => {
     const f = fixture();
     change(f);
     expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
-      "The fixed managed vLLM runtime could not be verified for export.",
+      "The managed vLLM runtime could not be verified for export.",
     );
   });
 
@@ -278,7 +318,7 @@ describe("fixed managed vLLM export observation", () => {
     const f = fixture();
     f.capture.mockReturnValue(value);
     expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
-      "The fixed managed vLLM runtime could not be verified for export.",
+      "The managed vLLM runtime could not be verified for export.",
     );
     expect(f.loadApiKey).not.toHaveBeenCalled();
   });
@@ -289,7 +329,7 @@ describe("fixed managed vLLM export observation", () => {
       throw new Error("timeout credential-canary");
     });
     expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
-      "The fixed managed vLLM runtime could not be verified for export.",
+      "The managed vLLM runtime could not be verified for export.",
     );
     expect(f.loadApiKey).not.toHaveBeenCalled();
   });

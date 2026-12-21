@@ -3,6 +3,7 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
@@ -53,6 +54,70 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
         "execution.heartbeatEvery",
         "v1 has no equivalent setting.",
         source.execution.heartbeatEvery,
+      ),
+    );
+  }
+  if ("serving" in source.inference && source.inference.serving.backend === "vllm") {
+    found.push(...vllmOmissions(source.inference.serving));
+  }
+  return found;
+}
+
+type VerifiedVllmServing = Extract<
+  Extract<VerifiedExportSource["inference"], { provider: "vllm-local" }>["serving"],
+  { backend: "vllm" }
+>;
+
+function vllmOmissions(serving: VerifiedVllmServing): ExportOmission[] {
+  const { settings, hardware, unmappedArguments, mediaLimits } = serving;
+  const service = `services.${VLLM_SERVICE_NAME}`;
+  const found: ExportOmission[] = [];
+  if (settings.speculativeTokens > 0) {
+    found.push({
+      field: `${service}.serving.speculativeTokens`,
+      kind: "changed",
+      before: String(settings.speculativeTokens),
+      after: "0",
+      message:
+        "The v1 export turns off MTP. Enabling MTP requires a compatible v1 recipe and runtime image.",
+    });
+  }
+  for (const name of Object.keys(V1_VLLM_SERVING_MAX) as (keyof typeof V1_VLLM_SERVING_MAX)[]) {
+    const value = settings[name];
+    const limit = V1_VLLM_SERVING_MAX[name];
+    if (value !== undefined && value > limit) {
+      found.push({
+        field: `${service}.serving.${name}`,
+        kind: "changed",
+        before: String(value),
+        after: String(limit),
+        message: `The v1 export caps ${name} at ${limit}.`,
+      });
+    }
+  }
+  if (!("minGpuMemoryBytes" in hardware)) {
+    found.push(
+      omitted(
+        `${service}.memory.gpuMemoryUtilization`,
+        "v1 uses its hardware profile memory policy.",
+        settings.gpuMemoryUtilization,
+      ),
+    );
+  }
+  if (serving.container.gpuDevices) {
+    found.push({
+      field: `${service}.container.gpuDevices`,
+      kind: "review",
+      message: "Verify the GPU index on the destination host.",
+      value: serving.container.gpuDevices,
+    });
+  }
+  for (const flag of unmappedArguments) {
+    found.push(
+      omitted(
+        `${service}.serving.${flag}`,
+        "v1 has no equivalent setting in this service form.",
+        flag === "--limit-mm-per-prompt" ? mediaLimits : undefined,
       ),
     );
   }

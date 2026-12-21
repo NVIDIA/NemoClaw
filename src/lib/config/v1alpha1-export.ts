@@ -39,32 +39,50 @@ export interface V1Alpha1OllamaProxyService {
   }>;
 }
 
+export type V1Alpha1VllmHardware = Readonly<
+  | { profile: "dgx-station" | "dgx-spark" | "rtx-spark" }
+  | {
+      architecture: "amd64";
+      minComputeCapability: number;
+      minGpuMemoryBytes: number;
+      minDriverMajor: number;
+    }
+>;
+
+// Authored-input limits at the pinned v1 consumer revision.
+export const V1_VLLM_SERVING_MAX = {
+  contextTokens: 65_536,
+  maxSequences: 2,
+  batchTokens: 4096,
+  startupTimeoutSeconds: 3600,
+} as const;
+
 export interface V1Alpha1VllmService {
   readonly kind: "vllm";
   readonly authentication: "bearer";
-  readonly hardware: Readonly<{
-    architecture: "amd64";
-    minComputeCapability: 90;
-    minGpuMemoryBytes: 96_000_000_000;
-    minDriverMajor: 580;
+  readonly hardware: V1Alpha1VllmHardware;
+  readonly container: Readonly<{
+    ipc: "host";
+    sharedMemoryGiB?: number;
+    gpuDevices?: readonly string[];
   }>;
-  readonly container: Readonly<{ ipc: "host"; sharedMemoryGiB: 32 }>;
   /** A digest-pinned placeholder: v0 has no v1 service image. */
   readonly image: string;
   readonly model: Readonly<{ repository: string; revision: string }>;
   readonly serving: Readonly<{
     modelName: string;
-    mambaBackend: "flashinfer";
-    enforceEager: false;
-    toolParser: "qwen3_coder";
-    reasoningParser: "nemotron_v3";
+    mambaBackend?: "flashinfer";
+    enforceEager: boolean;
+    toolParser?: string;
+    reasoningParser?: string;
     port: number;
-    contextTokens: 65_536;
-    maxSequences: 1;
-    batchTokens: 4096;
-    startupTimeoutSeconds: 1800;
+    contextTokens: number;
+    maxSequences?: number;
+    batchTokens?: number;
+    speculativeTokens: 0;
+    startupTimeoutSeconds: number;
   }>;
-  readonly memory: Readonly<{ gpuMemoryUtilization: 0.75 }>;
+  readonly memory?: Readonly<{ gpuMemoryUtilization: number }>;
 }
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;

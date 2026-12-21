@@ -315,6 +315,7 @@ const VllmServiceSchema = Type.Object(
         contextTokens: Type.Literal(65_536),
         maxSequences: Type.Literal(1),
         batchTokens: Type.Literal(4096),
+        speculativeTokens: Type.Literal(0),
         startupTimeoutSeconds: Type.Literal(1800),
       },
       { additionalProperties: false },

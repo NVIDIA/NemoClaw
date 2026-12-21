@@ -209,8 +209,92 @@ export interface ObservedExportWebSearchProvider {
   };
 }
 
+const VllmServingIdentitySchema = Type.Object(
+  {
+    id: Type.String({ pattern: "^[a-z][a-z0-9.-]{0,199}$" }),
+    digest: NemoClawManagedVllmServingSchema.properties.catalogDigest,
+  },
+  { additionalProperties: false },
+);
+const VllmParserSchema = Type.String({ pattern: "^[a-z0-9_]+$", maxLength: 80 });
+
+/** Receipt-bound source fields. The ordinary Classic configuration schema is independent. */
+export const ManagedVllmExportServingSchema = Type.Object(
+  {
+    ...NemoClawManagedVllmServingSchema.properties,
+    profile: VllmServingIdentitySchema,
+    recipe: VllmServingIdentitySchema,
+    model: Type.Object(
+      {
+        id: Type.String({
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+          maxLength: 200,
+        }),
+        revision: NemoClawManagedVllmServingSchema.properties.model.properties.revision,
+        servedName: Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$" }),
+      },
+      { additionalProperties: false },
+    ),
+    hardware: Type.Union([
+      Type.Object(
+        { profile: Type.Enum(["dgx-station", "dgx-spark", "rtx-spark"]) },
+        { additionalProperties: false },
+      ),
+      Type.Object(
+        {
+          architecture: Type.Literal("amd64"),
+          minComputeCapability: Type.Integer({ minimum: 10, maximum: 999 }),
+          minGpuMemoryBytes: Type.Integer({ minimum: 4 * 2 ** 30, maximum: 4 * 2 ** 40 }),
+          minDriverMajor: Type.Integer({ minimum: 1, maximum: 9999 }),
+        },
+        { additionalProperties: false },
+      ),
+    ]),
+    container: Type.Object(
+      {
+        ipc: Type.Literal("host"),
+        sharedMemoryGiB: Type.Optional(Type.Integer({ minimum: 1, maximum: 64 })),
+        gpuDevices: Type.Optional(
+          Type.Array(Type.String({ pattern: "^(0|[1-9][0-9]{0,2})$" }), {
+            minItems: 1,
+            maxItems: 1,
+          }),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    settings: Type.Object(
+      {
+        contextTokens: Type.Integer({ minimum: 8192 }),
+        maxSequences: Type.Optional(Type.Integer({ minimum: 1 })),
+        batchTokens: Type.Optional(Type.Integer({ minimum: 512 })),
+        startupTimeoutSeconds: Type.Integer({ minimum: 60 }),
+        speculativeTokens: Type.Integer({ minimum: 0 }),
+        mambaBackend: Type.Optional(Type.Literal("flashinfer")),
+        toolParser: Type.Optional(VllmParserSchema),
+        reasoningParser: Type.Optional(VllmParserSchema),
+        enforceEager: Type.Boolean(),
+        gpuMemoryUtilization: Type.Number({ minimum: 0.05, maximum: 0.95 }),
+      },
+      { additionalProperties: false },
+    ),
+    unmappedArguments: Type.Array(Type.String({ pattern: "^--[a-z][a-z0-9-]{0,79}$" }), {
+      maxItems: 128,
+    }),
+    mediaLimits: Type.Optional(
+      Type.Record(Type.String({ pattern: "^[a-z]{1,20}$" }), Type.Integer({ minimum: 0 }), {
+        additionalProperties: false,
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type ManagedVllmExportServing = TypeBoxModule.Type.Static<
+  typeof ManagedVllmExportServingSchema
+>;
+
 export interface ObservedManagedVllmRuntime {
-  readonly serving: import("../../config/model").NemoClawManagedVllmServing;
+  readonly serving: ManagedVllmExportServing;
   readonly containerId: string;
   readonly imageId: string;
   readonly networkId: string;
@@ -339,7 +423,7 @@ const ExportInferenceSchema = Type.Union([
       provider: Type.Literal("vllm-local"),
       model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
       api: Type.Literal("openai-completions"),
-      serving: NemoClawManagedVllmServingSchema,
+      serving: ManagedVllmExportServingSchema,
       overrides: Type.Optional(NemoClawInferenceTuningSchema),
     },
     { additionalProperties: false },
