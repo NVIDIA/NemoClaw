@@ -185,6 +185,22 @@ describe("Classic export release image pins", () => {
     await expect(lookupV1ImagePin(release, adapter)).resolves.toEqual({ kind: "no-suitable-pin" });
   });
 
+  const ollamaProxy = V1_RELEASE_PINS.components["ollama-proxy"].image;
+  it.each([
+    ["the published image", ollamaProxy, { ollamaProxyReference: ollamaProxy }],
+    ["a mutable image", "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy:latest", {}],
+    ["a foreign registry", ollamaProxy.replace("ghcr.io", "example.com"), {}],
+    ["another image", ollamaProxy.replace("/ollama-proxy@", "/ollama@"), {}],
+  ])("reads the ollama-proxy pin only from %s", async (_label, image, expected) => {
+    const pins = { ...V1_RELEASE_PINS, components: { "ollama-proxy": { image } } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
+    await expect(lookupV1ImagePin(release, adapter)).resolves.toEqual({
+      kind: "pinned",
+      reference,
+      ...expected,
+    });
+  });
+
   it("does not follow redirects to other origins", async () => {
     const fetchPins = vi.fn().mockResolvedValue(Response.redirect("https://example.com/pins", 302));
     vi.stubGlobal("fetch", fetchPins);

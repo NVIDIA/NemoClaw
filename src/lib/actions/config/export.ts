@@ -100,14 +100,30 @@ export type ConfigExportOutcome =
     }
   | { readonly ok: false; readonly failure: ConfigExportFailure };
 
+type PinnedReleaseImages = Extract<V1ImagePin, { kind: "pinned" }> & { readonly release: string };
+
+/** The image references for the document, and which ones the report no longer lists. */
+function releaseImages(image: PinnedReleaseImages | undefined) {
+  return {
+    refs: {
+      ...(image === undefined ? {} : { agentImageRef: image.reference }),
+      ...(image?.ollamaProxyReference === undefined
+        ? {}
+        : { ollamaProxyImageRef: image.ollamaProxyReference }),
+    },
+    pins: {
+      agentImage: image !== undefined,
+      ollamaProxyImage: image?.ollamaProxyReference !== undefined,
+    },
+  };
+}
+
 async function resolveV1ExportImage(
   agent: VerifiedExportSource["agent"],
   requestedRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Promise<
-  | { readonly kind: "pinned"; readonly release: string; readonly reference: string }
-  | Extract<ConfigExportFailure, { kind: "release-image" }>
-  | undefined
+  PinnedReleaseImages | Extract<ConfigExportFailure, { kind: "release-image" }> | undefined
 > {
   if (lookup === undefined && requestedRelease === undefined) return undefined;
 
@@ -199,13 +215,14 @@ export async function runConfigExport(
   );
   if (unreadable) return { ok: false, failure: unreadable };
   const documentUid = dependencies.createDocumentUid();
+  const images = releaseImages(image);
   const config = buildExportConfig(observation.source, {
     documentName: request.documentName,
     documentUid,
-    ...(image === undefined ? {} : { agentImageRef: image.reference }),
+    ...images.refs,
   });
   const rendered = renderCanonicalNemoClawConfig(config);
-  const omissions = exportOmissions(observation.source, documentUid, image !== undefined);
+  const omissions = exportOmissions(observation.source, documentUid, images.pins);
   // Only documentDigest covers the report comments. specDigest covers the configuration.
   const yaml =
     renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image?.release) +

@@ -9,8 +9,9 @@ import {
 } from "../../../../test/support/config-export-harness";
 import os from "node:os";
 import YAML from "yaml";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
+import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 
 import { asExportedConfig } from "../../../../test/support/config-export-document";
@@ -20,6 +21,8 @@ import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
 import { captureSanitizedResolvedOpenshell } from "../openshell/sanitized-capture";
+import { V1_IMAGE_REF_PLACEHOLDER } from "../../domain/config/export-document";
+import { lookupV1ImagePin } from "./v1-release-pins";
 import {
   readFailureCanary,
   inventory,
@@ -235,6 +238,42 @@ describe("attached Ollama export pipeline", () => {
       expect(yaml).toContain("# review services.ollama-auth.endpoint value=11440: ");
       expect(yaml).toContain("present" in expected ? expected.present : "");
       expect(absent.filter((text) => yaml.includes(text))).toEqual([]);
+    },
+  );
+
+  const { components, ...pinsWithoutOllamaProxy } = V1_RELEASE_PINS;
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([
+    {
+      pins: "an",
+      body: V1_RELEASE_PINS,
+      image: components["ollama-proxy"].image,
+      placeholder: false,
+    },
+    {
+      pins: "no",
+      body: pinsWithoutOllamaProxy,
+      image: V1_IMAGE_REF_PLACEHOLDER,
+      placeholder: true,
+    },
+  ])(
+    "exports the proxy image from release pins with $pins ollama-proxy component (#15307)",
+    async ({ body, image, placeholder }) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json(body)),
+      );
+      mockOllamaSource("qwen3.5:9b", "hermes", {});
+      const { result, writeStdout } = await exportLiveSource({ lookupV1ImagePin });
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+      const yaml = writeStdout.mock.calls[0]![0];
+      const document = asExportedConfig(YAML.parse(yaml));
+      expect(document.spec.services?.["ollama-auth"]?.image).toBe(image);
+      expect(document.spec.sandboxes.alpha!.image.ref).toBe(
+        V1_RELEASE_PINS.agentImages[0]!.reference,
+      );
+      expect(yaml).toContain(`# release tag="${V1_RELEASE_PINS.release}"\n`);
+      expect(yaml.includes("# placeholder services.ollama-auth.image: ")).toBe(placeholder);
     },
   );
 

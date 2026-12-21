@@ -3,7 +3,10 @@
 
 import { expect, vi } from "vitest";
 import YAML from "yaml";
-import { runConfigExport } from "../../src/lib/actions/config/export";
+import {
+  runConfigExport,
+  type ConfigExportDependencies,
+} from "../../src/lib/actions/config/export";
 import {
   parseNemoClawConfigDocumentName,
   parseNemoClawConfigDocumentUid,
@@ -84,7 +87,9 @@ export function mockSupportedLiveSource(
   raw.getSandboxConfig.mockResolvedValue(configuration(appliedRevision));
 }
 
-export async function exportLiveSource() {
+export async function exportLiveSource(
+  releaseLookup: Pick<ConfigExportDependencies, "lookupV1ImagePin"> = {},
+) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
   const publish = vi.fn();
   const result = await runConfigExport(
@@ -99,6 +104,7 @@ export async function exportLiveSource() {
         parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174001"),
       writeStdout,
       publish,
+      ...releaseLookup,
     },
   );
   return { result, writeStdout, publish };
