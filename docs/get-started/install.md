@@ -17,7 +17,7 @@ OpenShell 0.1.12 does not provide a native Windows CLI.
 
 On Linux AMD64 or ARM64 with glibc 2.35 or later, including Ubuntu under WSL2, or on Apple silicon macOS, one command installs the latest release for your user and then starts [onboarding](onboard.md).
 It requires `curl`.
-Releases after v0.1.0 attach the installer as `nemoclaw-install.sh`; until one is published, use one of the [procedures below](#choosing-your-operating-system).
+Releases attach the installer as `nemoclaw-install.sh` starting with v0.1.2; v0.1.0 and v0.1.1 don't include it, so until v0.1.2 is published, use one of the [procedures below](#choosing-your-operating-system).
 
 1. Change to the directory where onboarding should save `deployment.yaml`.
 2. Run the installer.
