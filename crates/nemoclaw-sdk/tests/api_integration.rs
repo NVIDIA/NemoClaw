@@ -220,3 +220,56 @@ fn an_unattached_api_creates_nothing() {
     let rows = targets(&doc, &generations()).unwrap();
     assert!(rows.iter().all(|r| r.kind != "api"));
 }
+
+fn booking_tools() -> Value {
+    let mut api = bookings();
+    api["mcp"] = json!({"rules": [
+        {"allow": {"method": "initialize"}},
+        {"allow": {"method": "notifications/initialized"}},
+        {"allow": {"method": "tools/list"}},
+        {"allow": {"method": "tools/call", "tool": "get_quote"}}
+    ]});
+    api
+}
+
+#[test]
+fn the_credential_profile_limits_mcp_calls_without_a_second_rest_grant() {
+    let api = booking_tools();
+    let document = Document::parse(input(api.clone(), true).to_string().as_bytes())
+        .expect("the booking API accepts an MCP policy");
+    let exported = Document::parse(document.yaml().unwrap().as_bytes()).unwrap();
+    let registrations = targets(&exported, &generations())
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "api")
+        .collect::<Vec<_>>();
+    let [profile] = registrations.as_slice() else {
+        panic!("expected one credential profile");
+    };
+    assert_eq!(profile.values["credential_env"], "BOOKINGS_API_KEY");
+    assert_eq!(
+        serde_json::from_str::<Value>(&profile.values["mcp_json"]).unwrap(),
+        api["mcp"]
+    );
+    assert!(!profile.values.contains_key("rest_json"));
+}
+
+#[test]
+fn combining_rest_and_mcp_explains_which_fields_conflict() {
+    let mut api = booking_tools();
+    api["rules"] = json!([{"allow":{"method":"POST","path":"/mcp"}}]);
+    let error = Document::parse(input(api, true).to_string().as_bytes())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("rules") && error.contains("mcp"), "{error}");
+}
+
+#[test]
+fn a_governed_gateway_rejects_attached_mcp_rules_that_apf_would_override() {
+    let mut value = input(booking_tools(), true);
+    value["spec"]["gateway"]["policyAuthority"] = json!({"apf":{"registration":"external"}});
+    let error = Document::parse(value.to_string().as_bytes())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("APF") && error.contains("mcp"), "{error}");
+}

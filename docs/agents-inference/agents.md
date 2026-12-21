@@ -247,7 +247,8 @@ agent:
 
 NemoClaw registers the API with OpenShell for each image and harness that attaches it, as `openshell_api` does in HCL.
 The profile grants access to the harness's executables.
-OpenShell replaces the placeholder on requests to each endpoint's host, port, and path subtree, and the sandbox never sees the key.
+By default, OpenShell replaces the placeholder on requests to each endpoint's host, port, and path subtree.
+The sandbox never sees the key.
 When one key serves several hosts or path subtrees, list each URL in `endpoints`.
 One registration then covers them all.
 
@@ -301,6 +302,8 @@ When a client also sends the key in WebSocket messages, such as a chat bot that 
 ```
 
 A `wss://` URL grants WebSocket connections to its host, port, and path subtree, and OpenShell also replaces the placeholder in the client's text messages.
+OpenShell closes such a connection when the client sends a binary message, which it can't inspect for the key.
+A `wss://` URL takes no query, so list the gateway's host and path without query parameters.
 
 To send the key only with some requests, list them in `rules`, each an OpenShell allow rule with a method and a path glob:
 
@@ -319,22 +322,56 @@ To send the key only with some requests, list them in `rules`, each an OpenShell
 
 Rules take exactly one HTTPS endpoint that names only a host, and OpenShell validates them when you plan.
 OpenShell sends the key with the requests the rules admit and denies the harness's other requests to that host.
-Without `rules`, the key reaches each endpoint's whole path subtree.
-OpenShell closes such a connection when the client sends a binary message, which it can't inspect for the key.
-A `wss://` URL takes no query, so list the gateway's host and path, not the URL with its connection parameters.
 
 Set the referenced variable on the applying host.
 Exported YAML and OpenTofu state retain only the reference.
 Registering a key doesn't configure the harness to send it.
-The HCL travel team configures Hermes to send the placeholder in its MCP `Authorization` header and gives the credential profile an enforced MCP tool allowlist.
-A smaller Docker deployment verified that the MCP service received the key on both the quote and booking requests.
-See the [HCL travel-team test result](../../examples/features/travel-team/hcl/README.md#booking-authentication).
-The YAML `kind: api` integration creates a full-access REST rule for each HTTPS endpoint's path subtree.
-An additional sandbox MCP allowlist doesn't restrict that rule.
-Use the HCL example when OpenShell must enforce which tools the agent can call on a key-authenticated endpoint.
 
 For OAuth-refresh credentials, use an [operator-managed OpenShell provider](oauth-refresh.md).
 NemoClaw doesn't wrap its refresh contract, and manual sandbox attachments affect drift checks.
+
+### Restricting an Authenticated MCP Server
+
+Use `mcp.rules` on the API integration to allow specific MCP methods and tools at one exact endpoint.
+The following Hermes agent can initialize a session, list tools, and call only `get_quote` on the booking server.
+Add this fragment to a Hermes sandbox and replace `chat` with your inference configuration's name.
+
+```yaml
+agent:
+  name: buyer
+  inferenceRef: chat
+  integrations:
+    bookings:
+      kind: api
+      endpoints: [https://bookings.example.com/mcp]
+      credential: {env: BOOKINGS_API_KEY}
+      sandboxEnv: BOOKINGS_KEY
+      mcp:
+        rules:
+          - allow: {method: initialize}
+          - allow: {method: notifications/initialized}
+          - allow: {method: tools/list}
+          - allow: {method: tools/call, tool: get_quote}
+  mcp:
+    servers:
+      bookings:
+        transport: streamable-http
+        url: https://bookings.example.com/mcp
+        exposure: harness_native
+        custom_headers:
+          Authorization: "Bearer ${BOOKINGS_KEY}"
+```
+
+The [MCP client](#configuring-mcp-servers) sends the placeholder in `BOOKINGS_KEY`.
+OpenShell enforces the credential profile's rules and substitutes the key on allowed requests.
+Use the same path in both URLs, including any trailing slash.
+Omit REST `rules` on this integration and avoid other grants for this endpoint.
+A broader grant can allow additional requests.
+If APF serves the credential profile, configure the rules in APF and omit the integration's `mcp` field.
+
+The HCL travel team configures Hermes to send the placeholder in its MCP `Authorization` header and gives the credential profile an enforced MCP tool allowlist.
+A smaller Docker deployment verified that the MCP service received the key on both the quote and booking requests.
+See the [HCL travel-team test result](../../examples/features/travel-team/hcl/README.md#booking-authentication).
 
 ## GPU Access for Agent Tools
 
