@@ -437,7 +437,7 @@ Documentation previews publish only for PRs targeting `v1`.
 
 The `v1` ruleset requires the four `Test /` checks, the two `Build /` checks, `Policy`, and `Validate`.
 Keep the ruleset's check names aligned when renaming jobs; workflow display names do not identify required checks.
-A `Test / PLATFORM` check succeeds only when every job of that platform that runs succeeds: its unit, contract, and integration tests, and, on Linux, its selected live suites. A job the plan doesn't select is skipped.
+A `Test / PLATFORM` check succeeds only when every job of that platform that runs succeeds: its unit, contract, and integration tests, and, on Linux, its selected live suites. A job the plan doesn't select is skipped; on pull requests where the validation plan selects no bundle, lifecycle, or installer work, `darwin_arm64` is skipped to preserve enterprise macOS runner capacity while Linux and Windows still run the workspace unit checks.
 
 Each bundle or image workflow calls the [shared planner](../../.github/workflows/validation-plan.yml) once on Linux before its platform jobs.
 It builds without the SDK, protoc, or nextest, reads old and new Cargo metadata once, and reports the decisions in the job summary.
@@ -692,7 +692,7 @@ Before saving, the cache action keeps target artifacts by crate name only, so a 
 Within a month, manifest and lockfile changes restore the platform's previous cache and rebuild only the changed dependencies.
 The test job's cache keeps third-party debug build artifacts; the bundle job's `native-bundle-v4` cache keeps those of its debug build tool and the target-specific release profile. On Windows, each `Build bundle` part restores and saves its own cache, `native-bundle-v4-PART`, because a key that every part saved kept only the dependencies of the part that finished first.
 On Linux, those jobs run on Ubuntu 22.04 and write the platform's caches, which the Ubuntu 24.04 `E2E build images` job restores.
-A cache written on a newer Ubuntu would carry its glibc headers' requirements into the bundle, because Cargo does not rebuild C objects when the system headers change; `native-deps-v5` and `native-bundle-v4` started fresh for that reason.
+A cache written on a newer Ubuntu would carry its glibc headers' requirements into the bundle, because Cargo does not rebuild C objects when the system headers change; `native-bundle-v4` and `native-deps-v6` started fresh for that reason (`native-deps-v6` also clears `PKG_CONFIG_PATH` on hosted runners).
 Workspace libraries, test executables, workspace binaries, and installed Cargo binaries are excluded.
 Only `v1` writes Rust dependency caches; PRs restore the base branch cache and skip uploads.
 This avoids spending PR time saving caches scoped to individual pull requests.
@@ -703,7 +703,7 @@ On GitHub-hosted runners, the shared Rust setup and the shared planner therefore
 The native build-and-test job, the other unit partitions, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
 Only the native build-and-test job writes that shared cache; the other unit partitions and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
 A key keeps its first save, and the other unit partitions finish first, without the artifacts that the lint check compiles.
-Both unit jobs set up Python before the shared Rust setup: `actions/setup-python` exports `PKG_CONFIG_PATH`, which `aws-lc-sys` watches, and a Cargo call that sees a different value than the cached build rebuilds `aws-lc-sys` and every crate that depends on it.
+The shared Rust setup clears `PKG_CONFIG_PATH` on GitHub-hosted runners for `native-deps-v6` after `actions/setup-python`, so Python patch updates on hosted runner images and jobs without Python (such as `E2E build images`) all see the same empty value and never trigger `aws-lc-sys` rebuilds.
 The live suites' Docker, Kind, and HCL jobs compile nothing, so they restore no Rust cache.
 Documentation restores the bundle job's cache without saving one.
 The shared key causes a one-time cold build when first enabled; old job-specific entries can expire normally.

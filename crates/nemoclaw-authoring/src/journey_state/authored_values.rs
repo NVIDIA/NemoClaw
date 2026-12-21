@@ -112,20 +112,20 @@ impl AuthoredValues {
             }
         }
         harness.insert("kind".into(), Value::String(next.clone()));
-        if previous.as_deref() == Some(&next) {
-            return Ok(());
-        }
-        // The previous harness's starting values leave with it unless the
-        // person changed them; the next harness's fill what is unset.
-        for (path, value) in previous
-            .and_then(|previous| starting_values.get(&previous))
-            .into_iter()
-            .flatten()
-        {
-            if self.values.pointer(path) == Some(value) {
-                self.remove_pruning_empty(path);
+        if previous.as_deref() != Some(&next) {
+            // The previous harness's starting values leave with it unless the
+            // person changed them.
+            for (path, value) in previous
+                .and_then(|previous| starting_values.get(&previous))
+                .into_iter()
+                .flatten()
+            {
+                if self.values.pointer(path) == Some(value) {
+                    self.remove_pruning_empty(path);
+                }
             }
         }
+        // The chosen harness's starting values fill what is unset.
         for (path, value) in starting_values.get(&next).into_iter().flatten() {
             if self.values.pointer(path).is_none() {
                 self.put_sdk_field(path, Some(value.clone()))?;

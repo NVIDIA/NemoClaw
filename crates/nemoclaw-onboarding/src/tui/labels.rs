@@ -18,6 +18,8 @@ struct Text {
 struct QuestionText {
     title: Option<String>,
     description: Option<String>,
+    /// The short name of the step on the rail of answers.
+    step: Option<String>,
 }
 
 /// Friendly text for questions and choices from `text.json`, keyed by
@@ -87,13 +89,35 @@ pub(super) fn title(question: &JourneyQuestion) -> String {
         .unwrap_or_else(|| label(question))
 }
 
+/// The step's short name on the rail of answers: map text first, then a
+/// title that already reads as a short label, then a label from the ID.
+pub(super) fn step(question: &JourneyQuestion) -> String {
+    if let Some(step) = question_text(question.id()).and_then(|text| text.step.clone()) {
+        return step;
+    }
+    let title = title(question);
+    if title.chars().count() <= 24 && !title.ends_with('?') {
+        title
+    } else {
+        label(question)
+    }
+}
+
+/// Canonical short step label for a configuration or journey question ID,
+/// read from `text.json` so the progressive rail and review summary share
+/// one source of truth.
+pub(super) fn step_for_id(id: &str) -> String {
+    question_text(id)
+        .and_then(|text| text.step.clone())
+        .unwrap_or_else(|| readable(id))
+}
+
 /// Map text first, then the schema's description.
 pub(super) fn description(question: &JourneyQuestion) -> Option<String> {
     if keys(question.id())[1] == "/spec/sandboxes/*/image/ref" {
         return Some(format!(
-            "Immutable image reference, pinned by SHA-256 digest. Required on every gateway target. Build: {}. For a release, use its listed image digest; draft images require registry access: {}.",
+            "The container image that runs your agent inside the sandbox. Choose a local or release image, or build one from source: {}",
             nemoclaw_sdk::documentation_url(nemoclaw_authoring::BUILD_AGENT_IMAGES),
-            nemoclaw_sdk::documentation_url("docs/get-started/install.md"),
         ));
     }
     question_text(question.id())

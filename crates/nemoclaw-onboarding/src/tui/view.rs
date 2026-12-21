@@ -2,51 +2,50 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    app::{AutomaticImageKind, ExpressChoice, JourneyWizard},
+    app::{AutomaticImageKind, ExpressChoice, JourneyWizard, RailStep, filterable, numbered},
+    choices::{
+        CheckState, ChoiceItem, ImageGroup, checkbox_line, choice_line_with_badge, is_real_tag,
+        short_digest,
+    },
+    hero,
     labels::{self, terminal_text},
     logo::BrandImage,
+    motion::Scene,
+    prism::{LIME, rgb},
+    rail::{
+        MUTED_VALUE, decode_line, decode_spans, focus_bar, loading_lines, rail_label_width,
+        rail_lines, rail_row_prefix, rule_line, wave,
+    },
     summary::{self, Facts},
 };
+pub(super) use super::{choices::friendly_image_name, rail::render_loading};
 use nemoclaw_authoring::{
     AgentImageSource, CompatibilityStatus, DiscoveryAssessment, JourneyQuestion,
     JourneyQuestionKind,
+};
+use nemoclaw_sdk::{
+    config::ComputeDriver,
+    discovery::{AgentImagesObservation, ObservationStatus},
 };
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
+    widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
 };
 use serde_json::Value;
 
-/// Terminals shorter than this get the one-line wordmark, so questions and
-/// the review keep their room.
-const FULL_WORDMARK_HEIGHT: u16 = 50;
-const NVIDIA_GREEN: Color = Color::Rgb(118, 185, 0);
+/// Terminals shorter than this get the compact header, so questions, the
+/// rail of answers, and the review keep their room.
+const FULL_WORDMARK_HEIGHT: u16 = 42;
+pub(super) const NVIDIA_GREEN: Color = Color::Rgb(118, 185, 0);
 const BRIGHT_GREEN: Color = Color::Rgb(163, 230, 53);
-const DIM: Color = Color::Rgb(82, 121, 84);
+pub(super) const DIM: Color = Color::Rgb(82, 121, 84);
 pub(super) const MUTED: Color = Color::Rgb(126, 145, 128);
-const WHITE: Color = Color::Rgb(238, 245, 238);
+pub(super) const WHITE: Color = Color::Rgb(238, 245, 238);
 pub(super) const WARNING: Color = Color::Rgb(255, 170, 70);
 pub(super) const ERROR: Color = Color::Rgb(255, 95, 95);
-const LOGO_GRADIENT: [Color; 6] = [
-    Color::Rgb(180, 246, 72),
-    Color::Rgb(154, 226, 51),
-    Color::Rgb(128, 205, 31),
-    Color::Rgb(105, 183, 24),
-    Color::Rgb(82, 157, 28),
-    Color::Rgb(61, 128, 31),
-];
-const TEXTURE_GRADIENT: [Color; 7] = [
-    Color::Rgb(35, 75, 38),
-    Color::Rgb(49, 105, 39),
-    Color::Rgb(70, 139, 36),
-    Color::Rgb(95, 174, 31),
-    Color::Rgb(118, 185, 0),
-    Color::Rgb(145, 213, 37),
-    Color::Rgb(174, 238, 72),
-];
 
 impl JourneyWizard {
     #[cfg(test)]
@@ -54,12 +53,31 @@ impl JourneyWizard {
         self.render_with_brand(frame, None);
     }
 
+    #[cfg(test)]
     pub(super) fn render_with_brand(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>) {
+        self.render_scene(frame, brand, &Scene::settled());
+    }
+
+    /// Draw the screen for one frame of `scene`. Nothing fills the
+    /// background, so the terminal's own theme and transparency show; without
+    /// colour every cell keeps the terminal's colours.
+    pub(super) fn render_scene(
+        &self,
+        frame: &mut Frame<'_>,
+        brand: Option<BrandImage>,
+        scene: &Scene,
+    ) {
+        self.render_frame(frame, brand, scene);
+        if !scene.color {
+            for cell in frame.buffer_mut().content.iter_mut() {
+                cell.set_fg(Color::Reset).set_bg(Color::Reset);
+            }
+        }
+    }
+
+    fn render_frame(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>, scene: &Scene) {
         let area = frame.area();
-        frame.render_widget(
-            Block::new().style(Style::new().bg(Color::Rgb(5, 10, 7))),
-            area,
-        );
+        self.hero.set(None);
         if area.width < 72 || area.height < 24 {
             frame.render_widget(
                 Paragraph::new(
@@ -79,16 +97,29 @@ impl JourneyWizard {
         );
         let current = self.question();
         let reviewing = self.reviewing();
-        // The review leads with what it saves, so it always takes the room.
-        let compact = reviewing || area.height < FULL_WORDMARK_HEIGHT;
+        // Keep the full wordmark steady across questions and review (including
+        // when YAML is expanded, since the review scrolls cleanly).
+        let compact = area.height < FULL_WORDMARK_HEIGHT;
         let rows = Layout::vertical([
-            Constraint::Length(if compact { 2 } else { 8 }),
+            Constraint::Length(if compact {
+                hero::COMPACT_HEIGHT
+            } else {
+                hero::FULL_HEIGHT
+            }),
             Constraint::Length(1),
             Constraint::Min(10),
             Constraint::Length(2),
         ])
         .split(body);
-        self.render_logo(frame, rows[0], brand.filter(|_| body.width >= 80), compact);
+        self.hero.set(Some((rows[0], compact)));
+        self.loading.set(None);
+        hero::render(
+            frame.buffer_mut(),
+            rows[0],
+            scene,
+            brand.filter(|_| body.width >= 80),
+            compact,
+        );
         let asking = self.started && matches!(&current, Ok(Some(_)));
         // The line of the active choice, which must stay on screen, and the
         // question's title line, which stays above it when the list scrolls.
@@ -109,12 +140,13 @@ impl JourneyWizard {
                 )),
             ]
         } else if let Ok(Some(question)) = current.as_ref() {
-            let (lines, active) = self.question_lines(question, rows[2].width);
+            let (lines, active) =
+                self.question_lines(question, rows[2].width.saturating_sub(GUTTER), scene);
             focus = active;
             title = Some(0);
             lines
         } else {
-            self.review_lines(review_text_area(rows[2]).width)
+            self.review_lines_with_scene(review_text_area(rows[2]).width, scene)
         };
         // Review lists them after the target, so the verdict opens the screen.
         if self.started
@@ -133,8 +165,17 @@ impl JourneyWizard {
                 rows[2],
                 Paragraph::new(lines).wrap(Wrap { trim: false }),
             );
+        } else if asking {
+            self.render_asking(frame, rows[2], lines, focus, title, scene);
         } else {
             render_question(frame, rows[2], lines, focus, title);
+        }
+        if let Some(progress) = scene.wave {
+            wave(
+                frame,
+                Rect::new(area.x, area.y, area.width, rows[3].y),
+                progress,
+            );
         }
         let optional = matches!(&current, Ok(Some(question)) if question.omittable());
         let entry = match &current {
@@ -177,20 +218,13 @@ impl JourneyWizard {
         &self,
         question: &JourneyQuestion,
         width: u16,
+        scene: &Scene,
     ) -> (Vec<Line<'static>>, Option<usize>) {
-        let mut title = vec![Span::styled(
-            terminal_text(&labels::title(question)),
+        let title = decode_spans(
+            &terminal_text(&labels::title(question)),
+            scene,
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-        )];
-        // The resolver reveals later questions as answers arrive, so there is
-        // no stable total to show.
-        title.extend([
-            Span::raw("  "),
-            Span::styled(
-                format!("⟦ {} ⟧", self.history.len() + 1),
-                Style::new().fg(DIM),
-            ),
-        ]);
+        );
         let mut lines = vec![Line::from(title)];
         if let Some(image) = &self.automatic_image {
             // The release's image comes with the harness; a local or runtime
@@ -253,18 +287,12 @@ impl JourneyWizard {
                 Style::new().fg(MUTED),
             )));
         }
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{}  ·  {}",
-                if question.required() {
-                    "Required"
-                } else {
-                    "Optional"
-                },
-                terminal_text(question.id())
-            ),
-            Style::new().fg(DIM),
-        )));
+        if question.omittable() {
+            lines.push(Line::from(Span::styled(
+                "Optional · Ctrl+O to skip",
+                Style::new().fg(DIM),
+            )));
+        }
         if let Some(cause) = question.reopened_because() {
             lines.push(Line::from(Span::styled(
                 format!(
@@ -282,6 +310,14 @@ impl JourneyWizard {
         }
         lines.push(Line::from(""));
         let mut focus = None;
+        let loading_options = (scene.pose.scanning || scene.status.is_some())
+            && (question.id().ends_with("/image/ref")
+                || question.kind() == JourneyQuestionKind::Image
+                || question.kind() == JourneyQuestionKind::InferenceModel);
+        if loading_options {
+            lines.extend(loading_lines(scene, usize::from(width)));
+            return (lines, None);
+        }
         if question.choices().is_empty() || self.custom_answer {
             let cursor = Span::styled("▌", Style::new().fg(BRIGHT_GREEN));
             let suggested = self.placeholder(question);
@@ -301,29 +337,27 @@ impl JourneyWizard {
                     })
                 }
                 (suggested, _) => {
-                    lines.push(Line::from(vec![
-                        Span::styled(terminal_text(&self.input), Style::new().fg(WHITE)),
-                        cursor,
-                    ]));
+                    lines.push(self.input_line(cursor));
                     suggested
                         .is_some()
                         .then_some("Delete the text to use the suggestion again.")
                 }
             };
-            lines.push(Line::from(Span::styled(
-                "─".repeat(width as usize),
-                Style::new().fg(BRIGHT_GREEN),
-            )));
+            lines.push(rule_line(width, scene));
             if let Some(hint) = hint {
                 lines.push(Line::from(Span::styled(hint, Style::new().fg(MUTED))));
             }
         } else {
             let selected = self.choice_index(question);
+            let is_multi = question.kind() == JourneyQuestionKind::MultipleSelection;
             let images = self
                 .state()
                 .agent_images_request(question.id())
                 .and_then(|request| self.observations().get(&request));
-            let mut choices = question
+            let is_image_question = question.kind() == JourneyQuestionKind::Image
+                || images.is_some()
+                || question.id().ends_with("/image/ref");
+            let mut choices: Vec<ChoiceItem> = question
                 .choices()
                 .iter()
                 .map(|value| {
@@ -341,50 +375,152 @@ impl JourneyWizard {
                             .iter()
                             .find(|preset| value.as_str() == Some(preset.name.as_str()))
                             .map_or("", |preset| preset.description.as_str());
-                        return format!("[{marker}] {label} · {description}");
+                        return ChoiceItem::plain(format!("[{marker}] {label} · {description}"));
                     }
-                    match images {
-                        Some(images) => {
-                            let tags = value
-                                .as_str()
-                                .and_then(|reference| images.details.get(reference))
-                                .map(|details| details.tags.join(", "))
-                                .filter(|tags| !tags.is_empty())
-                                .unwrap_or_else(|| "tags not advertised".into());
-                            // The digest leads, so a row whose tags fill the
-                            // screen still shows which image it is.
-                            match value.as_str().and_then(short_digest) {
-                                Some(digest) => format!("{digest} · {tags} · {label}"),
-                                None => format!("{tags} · {label}"),
-                            }
-                        }
-                        None => label,
+                    if question.id() == "/spec/gateway/target" {
+                        let badge = value
+                            .as_str()
+                            .and_then(|choice| self.engine_target_badge(choice))
+                            .map(|(text, color)| (text.to_owned(), color));
+                        return ChoiceItem {
+                            label,
+                            badge,
+                            group: None,
+                        };
                     }
+                    if is_image_question {
+                        let (label, badge, group) =
+                            self.image_choice_parts(question.id(), value, &label, images);
+                        return ChoiceItem {
+                            label,
+                            badge,
+                            group: Some(group),
+                        };
+                    }
+                    ChoiceItem::plain(label)
                 })
-                .collect::<Vec<_>>();
+                .collect();
+            let choice_count = choices.len();
+            if is_image_question {
+                // Hide the right-hand SHA column whenever each choice has a
+                // distinct human-readable label; keep it only as a tie-breaker
+                // when two images would otherwise look identical.
+                let mut counts = std::collections::HashMap::<String, usize>::new();
+                for item in &choices {
+                    if item.group.is_some() {
+                        *counts.entry(item.label.clone()).or_insert(0) += 1;
+                    }
+                }
+                for item in &mut choices {
+                    if item.group.is_some() && counts.get(&item.label).copied().unwrap_or(0) <= 1 {
+                        item.badge = None;
+                    }
+                }
+            }
             if question.allows_custom_answer() {
                 let label = match question.kind() {
                     JourneyQuestionKind::Image => "Type another image",
                     _ => "Type another model",
                 };
-                choices.push(label.into());
+                choices.push(ChoiceItem::plain(label.into()));
             }
             if question.omittable() {
-                choices.push("Omit".into());
+                choices.push(ChoiceItem::plain("Omit".into()));
             }
-            focus = Some(lines.len() + selected);
-            lines.extend(
-                choices
-                    .iter()
-                    .enumerate()
-                    .map(|(index, value)| choice_line(value, index == selected)),
-            );
+            let badge_col = usize::from(width).min(72);
+            let hotkeys = numbered(question);
+            if filterable(question) {
+                lines.push(self.filter_line(question));
+            }
+            let mut current_group: Option<ImageGroup> = None;
+            let mut visible_row = 0usize;
+            for (index, item) in choices.iter().enumerate() {
+                if !self.entry_visible(question, index) {
+                    continue;
+                }
+                let row_decode = if scene.choices_reveal < 1.0 {
+                    let row_start = (visible_row as f32 * 0.07).min(0.58);
+                    if scene.choices_reveal <= row_start {
+                        break;
+                    }
+                    ((scene.choices_reveal - row_start) / 0.42).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                visible_row += 1;
+                if is_image_question {
+                    if let Some(group) = item.group {
+                        if current_group != Some(group) {
+                            if current_group.is_some() {
+                                lines.push(Line::from(""));
+                            }
+                            let heading = match group {
+                                ImageGroup::Official => "  Official release",
+                                ImageGroup::Local => "  Local images",
+                            };
+                            lines.push(Line::from(Span::styled(
+                                heading,
+                                Style::new().fg(DIM).add_modifier(Modifier::BOLD),
+                            )));
+                            current_group = Some(group);
+                        }
+                    } else if index == choice_count && current_group.is_some() {
+                        lines.push(Line::from(""));
+                    }
+                }
+                if index == selected {
+                    focus = Some(lines.len());
+                }
+                if is_multi && index < choice_count {
+                    let raw = &question.choices()[index];
+                    let label = labels::choice(question, raw);
+                    let description = nemoclaw_authoring::network_presets()
+                        .iter()
+                        .find(|preset| raw.as_str() == Some(preset.name.as_str()))
+                        .map_or("", |preset| preset.description.as_str());
+                    let state = if !question.choice_enabled(raw) {
+                        CheckState::Disabled
+                    } else if self.checked(question).contains(raw) {
+                        CheckState::Checked
+                    } else {
+                        CheckState::Unchecked
+                    };
+                    let col_w = question
+                        .choices()
+                        .iter()
+                        .map(|v| Span::raw(labels::choice(question, v)).width())
+                        .max()
+                        .unwrap_or(12);
+                    lines.push(checkbox_line(
+                        &label,
+                        description,
+                        state,
+                        index == selected,
+                        col_w,
+                        hotkeys.then_some(index + 1),
+                        scene.selection,
+                    ));
+                } else {
+                    lines.push(choice_line_with_badge(
+                        &item.label,
+                        item.badge
+                            .as_ref()
+                            .map(|(text, color)| (text.as_str(), *color)),
+                        index == selected,
+                        badge_col,
+                        hotkeys.then_some(index + 1),
+                        scene.selection,
+                    ));
+                }
+                if row_decode < 1.0
+                    && let Some(line) = lines.last_mut()
+                {
+                    *line = decode_line(line, scene, row_decode, index, 3);
+                }
+            }
             if let Some(images) = images {
-                let detail = question
-                    .choices()
-                    .get(selected)
-                    .and_then(Value::as_str)
-                    .and_then(|reference| images.details.get(reference));
+                let selected_ref = question.choices().get(selected).and_then(Value::as_str);
+                let detail = selected_ref.and_then(|reference| images.details.get(reference));
                 let created = detail
                     .and_then(|detail| detail.created)
                     .and_then(|created| time::OffsetDateTime::from_unix_timestamp(created).ok())
@@ -392,42 +528,141 @@ impl JourneyWizard {
                         created
                             .format(&time::format_description::well_known::Rfc3339)
                             .ok()
-                    })
-                    .unwrap_or_else(|| "not advertised".into());
-                let revision = detail
-                    .and_then(|detail| detail.revision.as_deref())
-                    .unwrap_or("not advertised");
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(
-                    terminal_text(&format!(
-                        "Selected image: created {created} · revision label {revision}"
-                    )),
-                    Style::new().fg(MUTED),
-                )));
+                    });
+                let revision = detail.and_then(|detail| detail.revision.as_deref());
+                let mut parts = Vec::new();
+                if let Some(digest) = selected_ref.and_then(short_digest) {
+                    parts.push(digest);
+                }
+                if let Some(created) = created {
+                    parts.push(format!("created {created}"));
+                }
+                if let Some(revision) = revision {
+                    parts.push(format!("revision {revision}"));
+                }
+                if !parts.is_empty() {
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(Span::styled(
+                        terminal_text(&format!("Selected image: {}", parts.join(" · "))),
+                        Style::new().fg(MUTED),
+                    )));
+                }
             }
         }
         (lines, focus)
     }
 
+    /// Observed status for a local container engine target (docker / podman),
+    /// shown right-aligned beside the choice when discovery has probed it.
+    fn engine_target_badge(&self, choice: &str) -> Option<(&'static str, Color)> {
+        let driver = match choice {
+            "docker" => ComputeDriver::Docker,
+            "podman" => ComputeDriver::Podman,
+            _ => return None,
+        };
+        let mut saw_unavailable = false;
+        let mut saw_unknown = false;
+        for candidate in self
+            .local_engine_candidates
+            .iter()
+            .filter(|candidate| candidate.compute_driver == driver)
+        {
+            if let Some(observed) = self.observations().get(candidate) {
+                match observed.status {
+                    ObservationStatus::Available => return Some(("✓ detected", BRIGHT_GREEN)),
+                    ObservationStatus::Unavailable => saw_unavailable = true,
+                    ObservationStatus::Unknown => saw_unknown = true,
+                }
+            }
+        }
+        if saw_unknown {
+            Some(("◌ not verified", WARNING))
+        } else if saw_unavailable {
+            Some(("○ not detected", DIM))
+        } else {
+            None
+        }
+    }
+
+    /// Readable primary label for an image choice, with its short digest as a
+    /// right-aligned secondary badge so long tags never push the digest away
+    /// and the SHA never appears twice.
+    fn image_choice_parts(
+        &self,
+        question_id: &str,
+        value: &Value,
+        fallback: &str,
+        images: Option<&AgentImagesObservation>,
+    ) -> (String, Option<(String, Color)>, ImageGroup) {
+        let Some(reference) = value.as_str() else {
+            return (fallback.to_owned(), None, ImageGroup::Local);
+        };
+        let digest = short_digest(reference).map(|digest| (digest, DIM));
+        let tags = images
+            .and_then(|images| images.details.get(reference))
+            .map(|details| details.tags.as_slice())
+            .unwrap_or(&[]);
+        let agent = self.sandbox_harness_label(Some(question_id));
+        if self.capabilities.image_release(reference).is_some() {
+            return (
+                summary::format_image_value(reference, agent.as_deref(), &self.capabilities),
+                digest,
+                ImageGroup::Official,
+            );
+        }
+        if reference.starts_with("ghcr.io/nvidia/nemoclaw/") {
+            let version = tags
+                .iter()
+                .find_map(|tag| tag.rsplit_once(':').map(|(_, version)| version))
+                .filter(|version| is_real_tag(version));
+            let base = summary::format_image_value(reference, agent.as_deref(), &self.capabilities);
+            let label = match version {
+                Some(version) => format!("{base} · {version}"),
+                None => base,
+            };
+            return (label, digest, ImageGroup::Official);
+        }
+        let primary = if let Some((first, rest)) = tags.split_first() {
+            let short = friendly_image_name(first);
+            if rest.is_empty() {
+                short
+            } else {
+                format!("{short} (+{} more)", rest.len())
+            }
+        } else {
+            friendly_image_name(reference)
+        };
+        (primary, digest, ImageGroup::Local)
+    }
+
     /// The review, with the open configuration file wrapped to `width`.
+    #[cfg(test)]
     pub(super) fn review_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let mut lines = vec![
-            Line::from(Span::styled(
-                "Review your deployment",
-                Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(""),
-        ];
+        self.review_lines_with_scene(width, &Scene::settled())
+    }
+
+    fn review_lines_with_scene(&self, width: u16, scene: &Scene) -> Vec<Line<'static>> {
         let resolution = match self.resolution() {
             Ok(resolution) => resolution,
             Err(error) => {
-                lines.push(Line::from(Span::styled(
-                    terminal_text(&error.to_string()),
-                    Style::new().fg(WARNING),
-                )));
-                return lines;
+                return vec![
+                    Line::from(Span::styled(
+                        "Ready to set up your agent",
+                        Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(""),
+                    Line::from(Span::styled(
+                        terminal_text(&error.to_string()),
+                        Style::new().fg(WARNING),
+                    )),
+                ];
             }
         };
+        let heading = resolution
+            .materialized_document()
+            .map(|doc| format!("Ready to set up {}", terminal_text(&doc.metadata.name)))
+            .unwrap_or_else(|| "Ready to set up your agent".to_owned());
+        let mut lines = Vec::new();
         let assessment = resolution.target_assessment();
         // A target that blocks saving without a conflict is one the journey
         // requires compatible evidence from.
@@ -472,16 +707,44 @@ impl JourneyWizard {
             return lines;
         };
         let facts = Facts {
+            capabilities: &self.capabilities,
             observations: self.observations(),
             target: assessment.map(|assessment| assessment.status),
-            output: self.output.as_deref(),
         };
+        let rows = summary::rows(document, &facts);
+        let label_width = rail_label_width(rows.iter().map(|row| row.label.as_str()));
         lines.extend(
-            summary::rows(document, &facts)
-                .iter()
-                .flat_map(|row| summary_lines(row, width.into())),
+            rows.iter()
+                .flat_map(|row| summary_lines(row, label_width, width.into())),
         );
+        // Connect the completed ◇ stack directly into the Ready checkpoint with
+        // the same │ -> ● rail geometry so nothing jumps when entering review.
+        let checkpoint_start = lines.len();
+        lines.push(Line::from(Span::styled("│", Style::new().fg(DIM))));
+        lines.push(Line::from(vec![
+            Span::styled(
+                "● ",
+                Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(heading, Style::new().fg(WHITE).add_modifier(Modifier::BOLD)),
+        ]));
         lines.push(Line::from(""));
+        let next_steps = summary::next_steps(document, &facts);
+        if !next_steps.is_empty() {
+            for step in &next_steps {
+                lines.push(Line::from(Span::styled(
+                    terminal_text(&step.headline),
+                    Style::new().fg(WHITE),
+                )));
+                if let Some(detail) = &step.detail {
+                    lines.push(Line::from(Span::styled(
+                        terminal_text(detail),
+                        Style::new().fg(MUTED),
+                    )));
+                }
+            }
+            lines.push(Line::from(""));
+        }
         if let Some(assessment) = assessment.filter(|_| !blocked)
             && !assessment.reasons.is_empty()
         {
@@ -489,6 +752,33 @@ impl JourneyWizard {
             lines.push(Line::from(""));
         }
         lines.extend(information_lines(&resolution));
+        if scene.status.is_some() {
+            lines.extend(loading_lines(scene, usize::from(width)));
+            lines.push(Line::from(""));
+        } else if self.saveable() {
+            let mut cta = vec![
+                Span::styled("Press ", Style::new().fg(WHITE)),
+                Span::styled(
+                    "Enter",
+                    Style::new().fg(BRIGHT_GREEN).add_modifier(Modifier::BOLD),
+                ),
+            ];
+            match &self.output {
+                Some(path) => {
+                    cta.push(Span::styled(" to save to ", Style::new().fg(WHITE)));
+                    cta.push(Span::styled(
+                        terminal_text(&path.display().to_string()),
+                        Style::new().fg(MUTED),
+                    ));
+                    cta.push(Span::styled(".", Style::new().fg(MUTED)));
+                }
+                None => {
+                    cta.push(Span::styled(" to save.", Style::new().fg(WHITE)));
+                }
+            }
+            lines.push(Line::from(cta));
+            lines.push(Line::from(""));
+        }
         match self.configuration() {
             Some(Ok(yaml)) => lines.extend(self.configuration_lines(&yaml, width)),
             Some(Err(reason)) => lines.push(Line::from(Span::styled(
@@ -498,12 +788,21 @@ impl JourneyWizard {
             None => {}
         }
         lines.extend(template_value_lines(resolution.kept()));
-        if self.saveable() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                "Press Enter to save.",
-                Style::new().fg(MUTED),
-            )));
+        if scene.decode < 1.0 && checkpoint_start < lines.len() {
+            let mut revealed = lines[..checkpoint_start].to_vec();
+            for (offset, line) in lines[checkpoint_start..].iter().enumerate() {
+                let row_start = (offset as f32 * 0.06).min(0.58);
+                if scene.decode <= row_start {
+                    break;
+                }
+                let row_decode = ((scene.decode - row_start) / 0.42).clamp(0.0, 1.0);
+                if row_decode >= 1.0 || line.spans.is_empty() {
+                    revealed.push(line.clone());
+                } else {
+                    revealed.push(decode_line(line, scene, row_decode, offset, 0));
+                }
+            }
+            return revealed;
         }
         lines
     }
@@ -511,16 +810,15 @@ impl JourneyWizard {
     /// The saved YAML as a box under the summary: one line while collapsed,
     /// the complete file behind a rule while open.
     fn configuration_lines(&self, yaml: &str, width: u16) -> Vec<Line<'static>> {
-        let count = yaml.lines().count();
         let (marker, hint) = if self.show_configuration {
-            ("▾", "Tab hides it".to_owned())
+            ("▾", "Tab hides it")
         } else {
-            ("▸", format!("{count} lines · Tab shows it"))
+            ("▸", "Tab shows it")
         };
         let mut lines = vec![Line::from(vec![
             Span::styled(format!("{marker} "), Style::new().fg(BRIGHT_GREEN)),
             Span::styled(
-                "Configuration file",
+                "Show YAML",
                 Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
             ),
             Span::styled(format!("  {hint}"), Style::new().fg(DIM)),
@@ -547,13 +845,13 @@ impl JourneyWizard {
         let rows = Layout::vertical([Constraint::Length(1); 2]).split(area);
         let controls = if !self.started {
             if matches!(self.express, Some(ExpressChoice::Offered { .. })) {
-                "Enter  Express     G  guided questions     Esc  exit".to_owned()
+                "Enter  Express     G  choose step by step     Esc  quit".to_owned()
             } else {
-                "Enter  begin     Esc  exit".to_owned()
+                "Enter  start     Esc  quit".to_owned()
             }
         } else if reviewing {
             format!(
-                "{}↑/↓  scroll     Tab  file     ←  back     Esc  exit",
+                "{}↑/↓  scroll     Tab  YAML     ←  back     Esc  quit",
                 if self.saveable() {
                     "Enter  save     "
                 } else {
@@ -561,7 +859,13 @@ impl JourneyWizard {
                 }
             )
         } else {
-            format!("{entry}     Enter  continue     ←  back     Esc  exit")
+            // While text is typed, ← moves the cursor, so back is ⇧Tab.
+            let back = if self.input.is_empty() {
+                "←"
+            } else {
+                "⇧Tab"
+            };
+            format!("{entry}     Enter  continue     {back}  back     Esc  quit")
         };
         let (controls, color) = match &self.error {
             Some(error) => (terminal_text(error), WARNING),
@@ -575,68 +879,13 @@ impl JourneyWizard {
         if asking {
             frame.render_widget(
                 Paragraph::new(format!(
-                    "{}Ctrl+D  choose remaining settings and review",
-                    if optional { "Ctrl+O  omit     " } else { "" }
+                    "{}Ctrl+D  use defaults for the rest and review",
+                    if optional { "Ctrl+O  skip     " } else { "" }
                 ))
                 .style(Style::new().fg(MUTED)),
                 rows[1],
             );
         }
-    }
-
-    fn render_logo(
-        &self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        brand: Option<BrandImage>,
-        compact: bool,
-    ) {
-        if compact {
-            // The brand image spans two rows: the wordmark and the texture.
-            let mut wordmark = Vec::new();
-            let mut texture = Vec::new();
-            if let Some(brand) = brand {
-                wordmark.extend([brand.placeholder(0), Span::raw("  ")]);
-                texture.extend([brand.placeholder(1), Span::raw("  ")]);
-            }
-            wordmark.push(Span::styled(
-                "NEMOCLAW",
-                Style::new()
-                    .fg(LOGO_GRADIENT[0])
-                    .add_modifier(Modifier::BOLD),
-            ));
-            let used = texture.iter().map(Span::width).sum::<usize>();
-            texture.extend(texture_line(usize::from(area.width).saturating_sub(used)).spans);
-            frame.render_widget(
-                Paragraph::new(vec![Line::from(wordmark), Line::from(texture)]),
-                area,
-            );
-            return;
-        }
-        let rows = [
-            "███╗   ██╗███████╗███╗   ███╗ ██████╗  ██████╗██╗      █████╗ ██╗    ██╗",
-            "████╗  ██║██╔════╝████╗ ████║██╔═══██╗██╔════╝██║     ██╔══██╗██║    ██║",
-            "██╔██╗ ██║█████╗  ██╔████╔██║██║   ██║██║     ██║     ███████║██║ █╗ ██║",
-            "██║╚██╗██║██╔══╝  ██║╚██╔╝██║██║   ██║██║     ██║     ██╔══██║██║███╗██║",
-            "██║ ╚████║███████╗██║ ╚═╝ ██║╚██████╔╝╚██████╗███████╗██║  ██║╚███╔███╔╝",
-            "╚═╝  ╚═══╝╚══════╝╚═╝     ╚═╝ ╚═════╝  ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝ ",
-        ];
-        let mut lines = vec![Line::from("")];
-        for (index, row) in rows.into_iter().enumerate() {
-            let mut spans = Vec::new();
-            if let Some(brand) = brand {
-                if (2..=3).contains(&index) {
-                    spans.push(brand.placeholder(index - 2));
-                } else {
-                    spans.push(Span::raw("      "));
-                }
-                spans.push(Span::raw("  "));
-            }
-            spans.push(Span::styled(row, Style::new().fg(LOGO_GRADIENT[index])));
-            lines.push(Line::from(spans));
-        }
-        lines.push(texture_line(area.width as usize));
-        frame.render_widget(Paragraph::new(lines), area);
     }
 }
 
@@ -648,7 +897,7 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
             Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        muted("Create desired state for an isolated sandbox.".into()),
+        muted("Set up an AI agent in an isolated sandbox on this machine.".into()),
         Line::from(""),
     ];
     match express {
@@ -663,13 +912,12 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
                     Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
                 )),
                 muted(format!(
-                    "Express writes the OpenClaw deployment that CI runs on {platform}: managed vLLM serves {} on this GPU.",
+                    "Express sets up OpenClaw with {} running locally on this GPU — no API key needed.",
                     terminal_text(&express.model)
                 )),
-                muted("Images come from this Docker engine or the release; review shows the file before saving.".into()),
-                muted("Nothing is installed or started yet. Apply downloads the model weights.".into()),
+                muted("You'll review everything before saving. Nothing is installed or started yet.".into()),
                 Line::from(""),
-                muted("Press Enter for Express, or G for the guided questions.".into()),
+                muted("Press Enter for Express, or G to choose step by step.".into()),
             ]);
         }
         Some(ExpressChoice::Unavailable { platform, reason }) => {
@@ -680,44 +928,23 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
                     terminal_text(reason)
                 )),
                 Line::from(""),
-                muted("Review deployment settings and author deployment YAML.".into()),
-                muted("Nothing is installed or started yet.".into()),
+                muted("Answer a few quick questions: which agent, which model, and what it may reach.".into()),
+                muted("Nothing is installed or started until you run it.".into()),
                 Line::from(""),
-                muted("Press Enter to begin.".into()),
+                muted("Press Enter to start.".into()),
             ]);
         }
         None => lines.extend([
-            muted("Review deployment settings and author deployment YAML.".into()),
-            muted("Nothing is installed or started yet.".into()),
+            muted(
+                "Answer a few quick questions: which agent, which model, and what it may reach."
+                    .into(),
+            ),
+            muted("Nothing is installed or started until you run it.".into()),
             Line::from(""),
-            muted("Press Enter to begin.".into()),
+            muted("Press Enter to start.".into()),
         ]),
     }
     lines
-}
-
-/// The algorithm and first 12 hex digits of `reference`'s digest, as Docker
-/// abbreviates image IDs, or `None` when it names no digest.
-fn short_digest(reference: &str) -> Option<String> {
-    let (_, hex) = reference.rsplit_once("@sha256:")?;
-    Some(format!("sha256:{}", hex.get(..12)?))
-}
-
-fn choice_line(value: &str, active: bool) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(
-            if active { "  ●  " } else { "  ○  " },
-            Style::new().fg(if active { BRIGHT_GREEN } else { MUTED }),
-        ),
-        Span::styled(
-            terminal_text(value),
-            if active {
-                Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
-            } else {
-                Style::new().fg(MUTED)
-            },
-        ),
-    ])
 }
 
 /// Draw a question's `lines` in `area`. When they don't fit, scroll just far
@@ -941,26 +1168,20 @@ fn yaml_line(line: &str) -> Line<'static> {
     }
 }
 
-fn texture_line(width: usize) -> Line<'static> {
-    const CELLS: [char; 14] = [
-        '⠁', '⠃', '⠇', '⡇', '⣇', '⣧', '⣷', '⣿', '⣾', '⣼', '⣸', '⢸', '⠸', '⠘',
-    ];
-    Line::from(
-        (0..width)
-            .map(|column| {
-                let wave = column % CELLS.len();
-                let color = TEXTURE_GRADIENT[(column / 7) % TEXTURE_GRADIENT.len()];
-                Span::styled(CELLS[wave].to_string(), Style::new().fg(color))
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-
 /// The target's status and every reason. A reason that blocks saving is an
 /// error; one that only leaves the target unverified is a warning.
 fn target_lines(assessment: &DiscoveryAssessment, blocked: bool) -> Vec<Line<'static>> {
+    let headline = match (blocked, assessment.status) {
+        (true, _) | (_, CompatibilityStatus::Conflict) => {
+            "This setup can't run on this machine yet:"
+        }
+        (_, CompatibilityStatus::Unverified) => {
+            "Couldn't check this machine yet — NemoClaw will check again when you start the agent."
+        }
+        (_, CompatibilityStatus::Compatible) => "This machine is ready for this setup.",
+    };
     let mut lines = vec![Line::from(Span::styled(
-        format!("Target: {:?}", assessment.status),
+        headline,
         Style::new()
             .fg(target_color(assessment, blocked))
             .add_modifier(Modifier::BOLD),
@@ -987,12 +1208,11 @@ fn target_color(assessment: &DiscoveryAssessment, blocked: bool) -> Color {
 }
 
 /// A summary row: the label in a column, the value, then its status.
-fn summary_lines(row: &summary::Row, width: usize) -> Vec<Line<'static>> {
-    const LABEL_WIDTH: usize = 10;
-    let hang = [Span::raw(" ".repeat(2 + LABEL_WIDTH + 1))];
+fn summary_lines(row: &summary::Row, label_width: usize, width: usize) -> Vec<Line<'static>> {
+    let hang = [Span::raw(" ".repeat(2 + label_width + 2))];
     let mut content = vec![Span::styled(
         terminal_text(&row.value),
-        Style::new().fg(WHITE),
+        Style::new().fg(MUTED_VALUE),
     )];
     if let Some(status) = &row.status {
         content.push(Span::styled(" · ", Style::new().fg(MUTED)));
@@ -1001,11 +1221,8 @@ fn summary_lines(row: &summary::Row, width: usize) -> Vec<Line<'static>> {
             Style::new().fg(if status.attention { WARNING } else { MUTED }),
         ));
     }
-    let label = Span::styled(
-        format!("  {:<LABEL_WIDTH$} ", row.label),
-        Style::new().fg(MUTED),
-    );
-    let mut lines = hanging_lines(vec![label], &hang, content, width);
+    let label = rail_row_prefix(&row.label, label_width, NVIDIA_GREEN);
+    let mut lines = hanging_lines(label, &hang, content, width);
     if let Some(detail) = &row.detail {
         lines.extend(hanging_lines(
             hang.to_vec(),
@@ -1041,4 +1258,107 @@ fn template_value_lines(kept: &[(String, Value)]) -> Vec<Line<'static>> {
         ))
     }));
     lines
+}
+
+/// The columns the focus bar takes beside the active question.
+const GUTTER: u16 = 2;
+
+impl JourneyWizard {
+    /// Draw the rail of completed steps above the active question, with the
+    /// luminous focus bar beside the question. The question keeps the room
+    /// it needs; the rail shows the latest steps that fit.
+    fn render_asking(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        lines: Vec<Line<'static>>,
+        focus: Option<usize>,
+        title: Option<usize>,
+        scene: &Scene,
+    ) {
+        let width = area.width.saturating_sub(GUTTER);
+        let needed = Paragraph::new(lines.clone())
+            .wrap(Wrap { trim: false })
+            .line_count(width);
+        let steps: Vec<&RailStep> = self.rail.iter().flatten().collect();
+        let room = usize::from(area.height).saturating_sub(needed + 1);
+        let floor = if area.height >= 18 { 2 } else { 0 };
+        let rows = steps
+            .len()
+            .min(room.max(floor))
+            .min(usize::from(area.height / 2));
+        let mut question = area;
+        if rows > 0 {
+            let rail = rail_lines(&steps, rows, area.width, scene);
+            let height = u16::try_from(rail.len()).unwrap_or(0).min(area.height);
+            frame.render_widget(Paragraph::new(rail), Rect { height, ..area });
+            question.y += height;
+            question.height = question.height.saturating_sub(height);
+        }
+        let text = Rect {
+            x: question.x + GUTTER,
+            width,
+            ..question
+        };
+        render_question(frame, text, lines, focus, title);
+        if (scene.pose.scanning || scene.status.is_some()) && needed >= 1 {
+            let start_y = text.y + u16::try_from(needed.saturating_sub(1)).unwrap_or(0);
+            if start_y < text.bottom() {
+                self.loading
+                    .set(Some(Rect::new(text.x, start_y, text.width, 1)));
+            }
+        }
+        let bar = Rect {
+            width: 1,
+            height: question.height.min(17),
+            ..question
+        };
+        focus_bar(frame.buffer_mut(), bar, scene);
+    }
+
+    /// The typed answer with its cursor: a bar after the text, or the
+    /// character under it shown in reverse.
+    fn input_line(&self, cursor: Span<'static>) -> Line<'static> {
+        let at = self.cursor_index();
+        let characters: Vec<char> = self.input.chars().collect();
+        let text = |range: &[char]| terminal_text(&range.iter().collect::<String>());
+        if at >= characters.len() {
+            return Line::from(vec![
+                Span::styled(terminal_text(&self.input), Style::new().fg(WHITE)),
+                cursor,
+            ]);
+        }
+        Line::from(vec![
+            Span::styled(text(&characters[..at]), Style::new().fg(WHITE)),
+            Span::styled(
+                text(&characters[at..=at]),
+                Style::new()
+                    .fg(BRIGHT_GREEN)
+                    .add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            ),
+            Span::styled(text(&characters[at + 1..]), Style::new().fg(WHITE)),
+        ])
+    }
+
+    /// The filter prompt over a long menu, or how to open it.
+    fn filter_line(&self, question: &JourneyQuestion) -> Line<'static> {
+        let Some(filter) = &self.filter else {
+            return Line::from(Span::styled("/  filter", Style::new().fg(DIM)));
+        };
+        let matches = (0..question.choices().len())
+            .filter(|&index| self.entry_visible(question, index))
+            .count();
+        Line::from(vec![
+            Span::styled(
+                "/ ",
+                Style::new().fg(rgb(LIME)).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(terminal_text(filter), Style::new().fg(WHITE)),
+            Span::styled("▌", Style::new().fg(BRIGHT_GREEN)),
+            Span::styled(
+                format!("  {matches} of {} · Esc clears", question.choices().len()),
+                Style::new().fg(DIM),
+            ),
+        ])
+    }
 }

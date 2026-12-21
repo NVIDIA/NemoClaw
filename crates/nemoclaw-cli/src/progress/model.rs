@@ -64,9 +64,17 @@ struct Active {
 pub(super) struct Model {
     active: BTreeMap<Identity, Active>,
     phase: Option<&'static str>,
+    concise: bool,
 }
 
 impl Model {
+    pub(super) fn concise() -> Self {
+        Self {
+            concise: true,
+            ..Self::default()
+        }
+    }
+
     /// Byte and elapsed updates refresh active work without repeating transcript milestones.
     pub(super) fn observe(
         &mut self,
@@ -129,8 +137,9 @@ impl Model {
                     operation_label(operation)
                         .or((outcome != StepOutcome::Succeeded).then_some(operation))
                 };
-                let visible =
-                    verbose || !infrastructure_step(operation) || outcome != StepOutcome::Succeeded;
+                let visible = verbose
+                    || !infrastructure_step(operation)
+                    || (!self.concise && outcome != StepOutcome::Succeeded);
                 let (status, tone) = match outcome {
                     StepOutcome::Succeeded => ("complete", Tone::Success),
                     StepOutcome::Failed => ("failed", Tone::Error),
@@ -281,6 +290,11 @@ fn supporting_resource(address: &str) -> bool {
         "data.docker_image.image_",
         "docker_image.image_",
         "openshell_inference.inference_",
+        "data.host_engine.",
+        "data.openshell_gateway_prerequisites.",
+        "data.openshell_docker_gateway_runtime.",
+        "data.fabric_harness.",
+        "data.fabric_harnesses.",
     ]
     .iter()
     .any(|prefix| address.starts_with(prefix))

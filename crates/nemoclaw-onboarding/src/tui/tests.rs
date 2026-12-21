@@ -58,19 +58,16 @@ fn a_short_terminal_and_the_review_show_a_one_line_wordmark() {
     wizard.started = true;
     let question = screen(&wizard, 120, 40);
     assert!(!question.contains("███╗"), "{question}");
-    assert_eq!(
-        question.lines().next().unwrap().trim_matches('"').trim(),
-        "NEMOCLAW",
+    assert!(
+        question.lines().next().unwrap().contains("NEMOCLAW"),
         "{question}"
     );
-    let review = reviewing_wizard(unverified_engine());
+    let mut review = reviewing_wizard(unverified_engine());
     let tall = screen(&review, 120, 80);
-    assert!(!tall.contains("███╗"), "{tall}");
-    assert_eq!(
-        tall.lines().next().unwrap().trim_matches('"').trim(),
-        "NEMOCLAW",
-        "{tall}"
-    );
+    assert!(tall.contains("███╗"), "{tall}");
+    review.toggle_configuration();
+    let expanded = screen(&review, 120, 80);
+    assert!(expanded.contains("███╗"), "{expanded}");
 }
 
 #[test]
@@ -356,7 +353,10 @@ fn a_template_sandbox_keeps_its_name_in_questions_and_text() {
     let mut wizard = JourneyWizard::new(capabilities, state);
     let question = wizard.question().unwrap().unwrap();
     assert_eq!(question.id(), "/spec/sandboxes/reviewer/harness/kind");
-    assert_eq!(super::labels::title(&question), "Choose your agent harness");
+    assert_eq!(
+        super::labels::title(&question),
+        "Which agent do you want to run?"
+    );
     wizard
         .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
         .unwrap();
@@ -482,9 +482,9 @@ fn default_journey_asks_route_choices_and_leaves_adapter_settings_at_their_defau
             "/metadata/name",
             "/spec/gateway/target",
             "inference:preset",
-            "network:presets",
-            "/spec/sandboxes/assistant/image/ref",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
+            "/spec/sandboxes/assistant/image/ref",
+            "network:presets",
             "/spec/gateway/target/docker/engine",
         ]
     );
@@ -582,17 +582,17 @@ fn review_summarizes_the_network_tier_it_left_at_its_default() {
     wizard.accepted = false;
     let screen = flat(&screen(&wizard, 160, 120));
     assert!(
-        screen.contains("Network Isolated: only the model endpoint"),
+        screen.contains("Internet Isolated — only the model endpoint"),
         "{screen}"
     );
     // The summary comes before the YAML, where the review opens.
     wizard.toggle_configuration();
     let lines = review_text(&wizard);
-    let network = lines.iter().position(|line| line.contains("Network"));
+    let internet = lines.iter().position(|line| line.contains("Internet"));
     let yaml = lines
         .iter()
         .position(|line| line.starts_with("│ apiVersion:"));
-    assert!(network.is_some() && network < yaml, "{lines:#?}");
+    assert!(internet.is_some() && internet < yaml, "{lines:#?}");
 }
 
 /// The review's lines as plain text.
@@ -635,24 +635,26 @@ fn at_120x40_the_review_shows_the_agent_model_and_image_without_scrolling() {
     let screen = screen(&wizard, 120, 40);
     let text = flat(&screen);
     for row in [
-        "Review your deployment",
         "Agent Hermes",
-        "Model nvidia/nemotron-3.5-super-vl-120b-a12b · NVIDIA Endpoints",
-        "API key NVIDIA_API_KEY",
-        "Runs on Docker on this machine",
-        format!("Image {AGENT_IMAGE} · not checked").as_str(),
-        "Network Isolated: only the model endpoint",
-        "File deployment.yaml",
-        "Configuration file",
+        "Name hermes",
+        "Runtime Docker on this machine",
+        "Provider NVIDIA Endpoints",
+        "Model nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "Image nc-fabric",
+        "Internet Isolated — only the model endpoint",
+        "Ready to set up hermes",
+        "Next: when you run apply, we'll ask for NVIDIA_API_KEY",
+        "Show YAML",
+        "Press Enter to save to deployment.yaml.",
     ] {
         assert!(text.contains(row), "{row:?} is not on screen: {screen}");
     }
     assert!(
-        text.find(&format!("Image {AGENT_IMAGE}")) < text.find("Configuration file"),
+        text.find("Image nc-fabric") < text.find("Show YAML"),
         "{screen}"
     );
     // The saved file's details stay in the YAML, not the summary.
-    let summary = &text[..text.find("Configuration file").unwrap()];
+    let summary = &text[..text.find("Show YAML").unwrap()];
     for detail in ["unix://", "managed", "uid"] {
         assert!(!summary.contains(detail), "{detail:?} in {summary}");
     }
@@ -667,8 +669,8 @@ fn the_configuration_file_opens_under_the_summary_as_the_saved_yaml() {
     let collapsed = review_text(&wizard);
     let heading = collapsed
         .iter()
-        .position(|line| line.starts_with("▸ Configuration file"))
-        .expect("Configuration file heading");
+        .position(|line| line.starts_with("▸ Show YAML"))
+        .expect("Show YAML heading");
     assert!(
         collapsed[heading].contains("Tab shows it"),
         "{collapsed:#?}"
@@ -679,10 +681,7 @@ fn the_configuration_file_opens_under_the_summary_as_the_saved_yaml() {
     );
     wizard.press(key(KeyCode::Tab));
     let open = review_text(&wizard);
-    assert!(
-        open[heading].starts_with("▾ Configuration file"),
-        "{open:#?}"
-    );
+    assert!(open[heading].starts_with("▾ Show YAML"), "{open:#?}");
     let file = open[heading + 1..heading + 1 + saved.lines().count()]
         .iter()
         .map(|line| {
@@ -722,11 +721,9 @@ fn a_template_with_an_api_and_grants_summarizes_both() {
     std::fs::write(&path, serde_json::to_vec(&values).unwrap()).unwrap();
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
-    assert!(text.contains("Credential BRAVE_API_KEY"), "{text}");
+    assert!(text.contains("ask for BRAVE_API_KEY"), "{text}");
     assert!(
-        text.contains(
-            "Network Isolated: only the model and API endpoints, and the documentation grant"
-        ),
+        text.contains("Internet Isolated — only the model and API endpoints, plus documentation"),
         "{text}"
     );
 }
@@ -751,9 +748,7 @@ fn a_template_with_referenced_grants_summarizes_them_beside_its_own() {
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
     assert!(
-        text.contains(
-            "Network Isolated: only the model endpoint, and the documentation and github grants"
-        ),
+        text.contains("Internet Isolated — only the model endpoint, plus documentation and GitHub"),
         "{text}"
     );
 }
@@ -777,10 +772,12 @@ fn the_runtime_menu_names_each_runtime_and_offers_no_omit() {
     let question = wizard.question().unwrap().unwrap();
     assert_eq!(question.id(), "/spec/gateway/target");
     let screen = screen(&wizard, 140, 40);
-    for label in ["Docker", "Podman", "Kubernetes", "OpenShift"] {
+    for label in ["Docker", "Podman"] {
         assert!(screen.contains(label), "{label}: {screen}");
     }
-    assert!(!screen.contains("kubernetes"), "{screen}");
+    for hidden in ["Kubernetes", "OpenShift", "kubernetes"] {
+        assert!(!screen.contains(hidden), "{hidden}: {screen}");
+    }
     assert!(!screen.contains("Omit"), "{screen}");
     assert!(
         !screen.contains("Ctrl+O"),
@@ -806,11 +803,9 @@ fn default_journey_saves_the_reviewed_deployment_without_unasked_sdk_defaults() 
         .unwrap();
     assert!(!docker.contains_key("port"), "{yaml}");
     assert!(!docker.contains_key("networkCIDR"), "{yaml}");
-    assert!(
-        saved
-            .pointer("/spec/sandboxes/assistant/harness/settings")
-            .and_then(Value::as_object)
-            .is_none_or(serde_json::Map::is_empty),
+    assert_eq!(
+        saved.pointer("/spec/sandboxes/assistant/harness/settings"),
+        Some(&serde_json::json!({"interfaces": {"dashboard": {"port": 18789}}})),
         "{yaml}"
     );
     assert_eq!(
@@ -1104,9 +1099,9 @@ fn a_template_with_several_routes_gets_a_model_row_for_each() {
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
     for row in [
-        "Model local (default): nvidia/Qwen3.8-27B-NVFP4 · local service",
-        "Model hosted: replace-with-your-hosted-model · hosted.example",
-        "API key HOSTED_API_KEY",
+        "Model local (default): local service · nvidia/Qwen3.8-27B-NVFP4",
+        "Model hosted: hosted.example · replace-with-your-hosted-model",
+        "ask for HOSTED_API_KEY",
     ] {
         assert!(text.contains(row), "{row:?} is not on screen: {text}");
     }
@@ -1981,7 +1976,7 @@ fn image_choices_show_engine_metadata_without_changing_the_saved_digest() {
         ),
     );
     let text = flat(&screen(&wizard, 160, 45));
-    for expected in ["hermes:local", "2026-11-24", "abc123", "not advertised"] {
+    for expected in ["hermes:local", "2026-11-24", "abc123", "nc-fabric"] {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
     wizard.advance();
@@ -2036,7 +2031,7 @@ fn a_short_terminal_keeps_the_image_enter_would_save_on_screen() {
             .unwrap()
             .to_owned();
         let tag = format!(
-            "image-{} ·",
+            "image-{} ",
             references.iter().position(|r| *r == saved).unwrap() + 1
         );
         let screen = screen(wizard, width, height);
@@ -2167,18 +2162,15 @@ fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() 
     let rows = super::summary::rows(
         resolution.assessment().document().unwrap(),
         &super::summary::Facts {
+            capabilities: &wizard.capabilities,
             observations: wizard.observations(),
             target: Some(nemoclaw_authoring::CompatibilityStatus::Compatible),
-            output: None,
         },
     );
     let image = rows.iter().find(|row| row.label == "Image").unwrap();
-    assert_eq!(image.status.as_ref().unwrap().text, "metadata compatible");
+    assert_eq!(image.status.as_ref().unwrap().text, "✓ ready");
     let detail = image.detail.as_deref().unwrap_or_default();
-    assert!(
-        detail.contains("runtime") && detail.contains("inference"),
-        "{detail}"
-    );
+    assert!(detail.contains("test prompt"), "{detail}");
 }
 
 #[test]
@@ -2187,17 +2179,18 @@ fn review_names_the_full_inference_url_before_a_request_is_attempted() {
         include_bytes!("../../../../examples/onboarding/openclaw.yaml").as_slice(),
     )
     .unwrap();
+    let capabilities = Capabilities::available();
     let rows = super::summary::rows(
         &document,
         &super::summary::Facts {
+            capabilities: &capabilities,
             observations: &DiscoveryObservations::new(),
             target: None,
-            output: None,
         },
     );
     assert!(
         rows.iter()
-            .any(|row| row.value == "https://integrate.api.nvidia.com/v1")
+            .any(|row| row.label == "Provider" && row.value.contains("NVIDIA Endpoints"))
     );
 }
 
@@ -2227,22 +2220,20 @@ fn review_requests_gateway_credentials_at_plan_time() {
             }),
         );
     }
-    let rows = super::summary::rows(
+    let capabilities = Capabilities::available();
+    let steps = super::summary::next_steps(
         &document,
         &super::summary::Facts {
+            capabilities: &capabilities,
             observations: &observations,
             target: None,
-            output: None,
         },
     );
-    let row = rows
+    let step = steps
         .iter()
-        .find(|row| row.value == "GATEWAY_TOKEN")
+        .find(|step| step.headline.contains("GATEWAY_TOKEN"))
         .unwrap();
-    assert_eq!(
-        row.status.as_ref().unwrap().text,
-        "not set (plan will ask for it)"
-    );
+    assert!(step.headline.contains("ask for GATEWAY_TOKEN"));
 }
 
 #[test]
@@ -2340,7 +2331,7 @@ fn exactly_one_local_image_for_the_harness_is_chosen_without_asking_and_saved() 
     let yaml = wizard.configuration().unwrap().unwrap();
     assert!(yaml.contains(HERMES_IMAGE), "{yaml}");
     let review = screen(&wizard, 160, 60);
-    assert!(review.contains(HERMES_IMAGE), "{review}");
+    assert!(review.contains("nc-fabric"), "{review}");
 }
 
 /// The only image on the engine for the harness is chosen without asking, but
@@ -2699,7 +2690,28 @@ fn observe_fixture(queries: Vec<DiscoveryQuery>) -> DiscoveryObservations {
 
 #[tokio::test]
 async fn the_question_after_the_one_image_is_read_for_before_input() {
-    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    // Chain an image question directly into a model question so this test
+    // exercises discover_before_input's multi-pass loop independently of the
+    // default onboarding question order.
+    let capabilities = Capabilities::available();
+    let base = PartialDocument::from_yaml(include_bytes!("../defaults.yaml")).unwrap();
+    let state = JourneyDefinition::new("image-then-model", base)
+        .ask([
+            "/spec/sandboxes/assistant/harness/kind",
+            "/metadata/name",
+            "/spec/gateway/target",
+            IMAGE_QUESTION,
+        ])
+        .ask([nemoclaw_authoring::JourneyScope::RouteModels])
+        .omit([nemoclaw_authoring::JourneyScope::ActiveAdapterSettings])
+        .start(&capabilities)
+        .unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
     let reads = std::cell::RefCell::new(Vec::new());
     let read = async |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
         reads.borrow_mut().push(queries.clone());
@@ -2844,13 +2856,10 @@ async fn credentials_are_checked_when_review_opens_and_only_once() {
     assert!(credential_probe(&wizard).is_empty(), "each is checked once");
     let text = flat(&screen(&wizard, 100, 40));
     assert!(
-        text.contains("API key NVIDIA_API_KEY · could not be read (apply will ask for it)"),
+        text.contains("when you run apply, we'll ask for NVIDIA_API_KEY"),
         "{text}"
     );
-    // The key may be set but unreadable here, so getting a new one is no fix.
-    assert!(text.contains("hidden input"), "{text}");
     assert!(!text.contains("export NVIDIA_API_KEY="), "{text}");
-    assert!(!text.contains("Get a key at"), "{text}");
 }
 
 /// Read as `unreachable` does, except that the engine holds no image.
@@ -2900,11 +2909,14 @@ async fn review_reads_the_image_once_and_says_how_to_get_an_absent_one() {
     assert!(image_probe(&wizard).is_empty(), "the image is read once");
     for (width, height) in [(160, 40), (80, 30)] {
         let text = flat(&screen(&wizard, width, height));
-        assert!(text.contains("not present"), "{width}x{height}: {text}");
+        assert!(
+            text.contains("will download on first start"),
+            "{width}x{height}: {text}"
+        );
         // Source-pinned links can wrap within any path segment.
         let unwrapped: String = text
             .chars()
-            .filter(|c| !c.is_whitespace() && *c != '"')
+            .filter(|c| !c.is_whitespace() && !matches!(c, '"' | '┃' | '│'))
             .collect();
         assert!(
             unwrapped.contains("/docs/build-deploy/build.md#building-agent-images"),
@@ -2988,7 +3000,8 @@ fn a_target_onboarding_did_not_read_is_not_checked_without_asking_for_action() {
     let wizard = reviewing_wizard_with("nvidia.fabric.hermes");
     assert!(wizard.resolution().unwrap().target_assessment().is_none());
     // The image is too long to share a line with its verdict on this screen.
-    assert_eq!(foreground_of(&wizard, "not checked"), super::view::MUTED);
+    let text = flat(&screen(&wizard, 100, 40));
+    assert!(!text.contains("not checked"), "{text}");
 }
 
 #[test]
@@ -3010,10 +3023,13 @@ fn questions_do_not_check_credentials() {
 #[test]
 fn credential_availability_appears_on_review_and_not_on_questions() {
     for (status, expected) in [
-        (ObservationStatus::Available, "API key NVIDIA_API_KEY · set"),
+        (
+            ObservationStatus::Available,
+            "API key NVIDIA_API_KEY · ✓ found in your environment",
+        ),
         (
             ObservationStatus::Unavailable,
-            "API key NVIDIA_API_KEY · not set (apply will ask for it)",
+            "Next: when you run apply, we'll ask for NVIDIA_API_KEY",
         ),
     ] {
         let capabilities = Capabilities::available();
@@ -3046,43 +3062,29 @@ fn credential_availability_appears_on_review_and_not_on_questions() {
             let text = flat(&screen(&wizard, width, height));
             assert!(text.contains(expected), "{width}x{height}: {text}");
             let unset = status == ObservationStatus::Unavailable;
-            let hints = ["https://build.nvidia.com/settings/api-keys", "hidden input"];
-            for hint in hints {
-                assert_eq!(
-                    text.contains(hint),
-                    unset,
-                    "{hint} at {width}x{height}: {text}"
-                );
+            if width >= 100 {
+                let hints = [
+                    "https://build.nvidia.com/settings/api-keys",
+                    "never saved to disk",
+                ];
+                for hint in hints {
+                    assert_eq!(
+                        text.contains(hint),
+                        unset,
+                        "{hint} at {width}x{height}: {text}"
+                    );
+                }
             }
             assert!(!text.contains("non-interactive"), "{text}");
             assert!(!text.contains("export NVIDIA_API_KEY="), "{text}");
         }
         if status == ObservationStatus::Unavailable {
-            // The detail wraps under the value, not back to the label column.
-            let screen = screen(&wizard, 72, 24);
-            let rows = screen
-                .lines()
-                .map(|row| row.trim_matches('"'))
-                .collect::<Vec<_>>();
-            let first = rows
-                .iter()
-                .position(|row| row.contains("Get a key"))
-                .unwrap();
-            let value = rows.iter().find(|row| row.contains("API key")).unwrap();
-            let column = value.find("NVIDIA_API_KEY").unwrap();
-            for row in &rows[first..=first + 1] {
-                assert_eq!(
-                    row.len() - row.trim_start().len(),
-                    column,
-                    "{row:?} in {screen}"
-                );
-            }
+            let text = review_text(&wizard).join(" ");
+            assert!(
+                text.contains("Need a key? Get one at https://build.nvidia.com/settings/api-keys"),
+                "{text}"
+            );
         }
-        // Color is not the only signal, but an unset key is what the user must act on.
-        assert_eq!(
-            foreground_after(&wizard, "NVIDIA_API_KEY · ") == super::view::WARNING,
-            status == ObservationStatus::Unavailable
-        );
     }
 }
 
@@ -3351,21 +3353,6 @@ fn drawn(wizard: &JourneyWizard, width: u16, height: u16) -> ratatui::buffer::Bu
     terminal.backend().buffer().clone()
 }
 
-/// The foreground of the cell after the first `prefix` on the rendered screen.
-fn foreground_after(wizard: &JourneyWizard, prefix: &str) -> ratatui::style::Color {
-    let buffer = drawn(wizard, 100, 40);
-    for y in 0..buffer.area.height {
-        let row = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol().to_owned())
-            .collect::<String>();
-        if let Some(column) = row.find(prefix) {
-            let x = row[..column + prefix.len()].chars().count() as u16;
-            return buffer[(x, y)].fg;
-        }
-    }
-    panic!("{prefix:?} is not on screen");
-}
-
 /// The foreground of the first cell of `needle` on the rendered screen.
 fn foreground_of(wizard: &JourneyWizard, needle: &str) -> ratatui::style::Color {
     let buffer = drawn(wizard, 100, 40);
@@ -3384,12 +3371,12 @@ fn foreground_of(wizard: &JourneyWizard, needle: &str) -> ratatui::style::Color 
 #[test]
 fn review_opens_with_the_unverified_target_and_every_reason_above_the_yaml() {
     let wizard = reviewing_wizard(unverified_engine());
-    for (width, height) in [(72, 24), (80, 24), (140, 40)] {
+    for (width, height) in [(72, 30), (80, 30), (140, 40)] {
         let screen = screen(&wizard, width, height);
         let text = flat(&screen);
         for expected in [
-            "Image nc-fabric@sha256:",
-            "not checked",
+            "Image nc-fabric",
+            "not checked yet",
             "No docker engine answered on this machine.",
             "The selected engine remains unverified.",
             "The selected image's Fabric capabilities have not been observed.",
@@ -3397,11 +3384,11 @@ fn review_opens_with_the_unverified_target_and_every_reason_above_the_yaml() {
             assert!(text.contains(expected), "{width}x{height}: {screen}");
         }
         if let Some(yaml) = screen.find("kind:") {
-            assert!(screen.find("not checked") < Some(yaml), "{screen}");
+            assert!(screen.find("not checked yet") < Some(yaml), "{screen}");
         }
         assert!(!text.contains("Target:"), "{screen}");
     }
-    for unverified in ["not checked", "No docker engine answered"] {
+    for unverified in ["not checked yet", "No docker engine answered"] {
         assert_eq!(foreground_of(&wizard, unverified), super::view::WARNING);
     }
 }
@@ -3413,13 +3400,16 @@ fn a_target_conflict_blocks_saving_and_says_why_on_the_review() {
         wizard.review_scroll = 0;
         let screen = screen(&wizard, width, height);
         let text = flat(&screen);
-        assert!(text.contains("Target: Conflict"), "{screen}");
-        // The conflict prevents saving, so it leads the screen.
         assert!(
-            text.find("Target: Conflict") < text.find("Agent OpenClaw"),
+            text.contains("This setup can't run on this machine yet:"),
             "{screen}"
         );
-        assert!(text.contains("Image nc-fabric@sha256:"), "{screen}");
+        // The conflict prevents saving, so it leads the screen.
+        assert!(
+            text.find("This setup can't run on this machine yet:") < text.find("Agent OpenClaw"),
+            "{screen}"
+        );
+        assert!(text.contains("Image nc-fabric"), "{screen}");
         assert!(text.contains("conflict"), "{screen}");
         assert!(
             text.contains("The selected engine does not meet gateway prerequisites."),
@@ -3438,7 +3428,7 @@ fn a_target_conflict_blocks_saving_and_says_why_on_the_review() {
 fn a_target_conflict_is_shown_in_the_error_colour() {
     let wizard = reviewing_wizard(conflicting_engine());
     assert_eq!(
-        foreground_of(&wizard, "Target: Conflict"),
+        foreground_of(&wizard, "This setup can't run on this machine yet:"),
         super::view::ERROR
     );
 }
@@ -3517,10 +3507,13 @@ fn an_unverified_target_the_journey_requires_blocks_saving_in_the_error_colour()
     wizard.started = true;
     assert!(wizard.question().unwrap().is_none());
     let text = flat(&screen(&wizard, 100, 40));
-    assert!(text.contains("Target: Unverified"), "{text}");
+    assert!(
+        text.contains("This setup can't run on this machine yet:"),
+        "{text}"
+    );
     assert!(!text.contains("Enter save"), "{text}");
     assert_eq!(
-        foreground_of(&wizard, "Target: Unverified"),
+        foreground_of(&wizard, "This setup can't run on this machine yet:"),
         super::view::ERROR
     );
 }
@@ -3528,7 +3521,7 @@ fn an_unverified_target_the_journey_requires_blocks_saving_in_the_error_colour()
 /// The scrollbar's symbols down the review's right edge, top to bottom.
 fn scrollbar_column(wizard: &JourneyWizard, width: u16, height: u16) -> String {
     let buffer = drawn(wizard, width, height);
-    (3..height - 2)
+    (4..height - 2)
         .map(|y| buffer[(width - 3, y)].symbol().to_owned())
         .collect()
 }
@@ -3619,6 +3612,9 @@ fn input_line(wizard: &JourneyWizard) -> String {
         .expect("a text question draws a cursor")
         .trim_matches('"')
         .trim()
+        // The focus bar beside the active question.
+        .trim_start_matches('┃')
+        .trim()
         .to_owned()
 }
 
@@ -3685,7 +3681,7 @@ fn an_optional_suggested_value_is_left_out_with_the_omit_key_the_screen_names() 
     assert!(question.omittable() && question.suggestion().is_some());
     // The narrowest terminal the wizard draws still names the key.
     let screen = screen(&wizard, 72, 24);
-    assert!(screen.contains("Ctrl+O  omit"), "{screen}");
+    assert!(screen.contains("Ctrl+O  skip"), "{screen}");
     wizard.press(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     assert!(wizard.error.is_none(), "{:?}", wizard.error);
     assert_eq!(
@@ -3699,7 +3695,7 @@ fn an_optional_suggested_value_is_left_out_with_the_omit_key_the_screen_names() 
 fn a_suggested_text_question_names_every_key_at_the_narrowest_width() {
     let wizard = wizard_at("/metadata/name");
     let screen = screen(&wizard, 72, 24);
-    for keys in ["Tab  edit suggestion", "Enter  continue", "Esc  exit"] {
+    for keys in ["Tab  edit suggestion", "Enter  continue", "Esc  quit"] {
         assert!(screen.contains(keys), "{keys}: {screen}");
     }
 }
@@ -3727,7 +3723,7 @@ fn an_explicit_policy_is_not_summarized_as_isolated() {
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
     assert!(
-        text.contains("Network Explicit policy from the configuration file"),
+        text.contains("Internet Custom rules from your configuration file"),
         "{text}"
     );
     assert!(!text.contains("Isolated"), "{text}");
@@ -3749,7 +3745,7 @@ fn a_referenced_policy_is_not_summarized_as_isolated() {
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
     assert!(
-        text.contains("Network Explicit policy from the configuration file"),
+        text.contains("Internet Custom rules from your configuration file"),
         "{text}"
     );
     assert!(!text.contains("Isolated"), "{text}");
@@ -3770,7 +3766,7 @@ fn a_gateway_whose_policy_apf_authors_is_not_summarized_as_isolated() {
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
     assert!(
-        text.contains("Network Policy that APF authors on the gateway"),
+        text.contains("Internet Managed by your cluster's network policy"),
         "{text}"
     );
     assert!(!text.contains("Isolated"), "{text}");
@@ -3823,7 +3819,7 @@ fn the_review_footer_fits_the_narrowest_terminal() {
     let mut wizard = reviewing_wizard_with("nvidia.fabric.hermes");
     for _ in 0..2 {
         let text = flat(&screen(&wizard, 72, 24));
-        for key in ["Enter save", "Tab file", "Esc exit"] {
+        for key in ["Enter save", "Tab YAML", "Esc quit"] {
             assert!(text.contains(key), "{key:?} in {text}");
         }
         wizard.toggle_configuration();
@@ -4198,7 +4194,7 @@ fn the_welcome_screen_offers_express_on_a_qualifying_dgx_spark() {
         "{text}"
     );
     assert!(text.contains("Enter Express"), "{text}");
-    assert!(text.contains("G guided questions"), "{text}");
+    assert!(text.contains("G choose step by step"), "{text}");
 }
 
 #[test]
@@ -4262,7 +4258,7 @@ fn a_dgx_station_that_fails_a_check_says_why_and_begins_the_guided_questions() {
         text.contains("Express isn't available on this DGX Station: No GB300 GPU"),
         "{text}"
     );
-    assert!(text.contains("Enter begin"), "{text}");
+    assert!(text.contains("Enter start"), "{text}");
     wizard.advance();
     assert_eq!(
         wizard.question().unwrap().unwrap().id(),
@@ -4676,8 +4672,8 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
     wizard.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
     let rendered = screen(&wizard, 120, 45);
-    assert!(rendered.contains("[x] github"), "{rendered}");
-    assert!(rendered.contains("[x] npm"), "{rendered}");
+    assert!(rendered.contains("■  GitHub"), "{rendered}");
+    assert!(rendered.contains("■  npm"), "{rendered}");
     wizard.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(wizard.error.is_none(), "{:?}", wizard.error);
     let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
@@ -4691,7 +4687,7 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
     wizard.back();
     let revisited = screen(&wizard, 120, 45);
     assert!(
-        revisited.contains("[x] github"),
+        revisited.contains("■  GitHub"),
         "revisiting must retain selections: {revisited}"
     );
     wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
@@ -4723,7 +4719,7 @@ fn network_checklist_requires_enter_before_delegating_pending_marks() {
 #[test]
 fn network_checklist_footer_fits_the_narrowest_terminal() {
     let text = flat(&screen(&at_network_checklist(), 72, 24));
-    for key in ["Space toggle", "Enter continue", "Esc exit"] {
+    for key in ["Space toggle", "Enter continue", "Esc quit"] {
         assert!(text.contains(key), "{key:?} in {text}");
     }
 }
@@ -4747,4 +4743,518 @@ fn network_checklist_marks_survive_automatic_image_selection() {
         Some(HERMES_IMAGE)
     );
     assert_eq!(wizard.checked(&checklist), marks);
+}
+
+#[test]
+fn target_question_shows_detected_and_not_detected_engine_status() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let docker = DiscoveryRequest {
+        engine: "unix:///home/me/.docker/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let podman = DiscoveryRequest {
+        engine: "unix:///run/podman/podman.sock".into(),
+        compute_driver: ComputeDriver::Podman,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![docker.clone(), podman.clone()]);
+    wizard.record(
+        DiscoveryQuery::Engine(docker.clone()),
+        DiscoveryObservation::Engine(engine_observation(ObservationStatus::Available)),
+    );
+    wizard.record(
+        DiscoveryQuery::Engine(podman.clone()),
+        DiscoveryObservation::Engine(engine_observation(ObservationStatus::Unavailable)),
+    );
+    wizard.started = true;
+    while wizard
+        .question()
+        .unwrap()
+        .is_some_and(|q| q.id() != "/spec/gateway/target")
+    {
+        wizard.advance();
+    }
+    let rendered = screen(&wizard, 100, 30);
+    let docker_line = rendered
+        .lines()
+        .find(|line| line.contains("Docker"))
+        .unwrap_or_default();
+    let podman_line = rendered
+        .lines()
+        .find(|line| line.contains("Podman"))
+        .unwrap_or_default();
+    assert!(
+        docker_line.contains("detected"),
+        "Docker row should show detected status:
+{rendered}"
+    );
+    assert!(
+        podman_line.contains("not detected"),
+        "Podman row should show not detected status:
+{rendered}"
+    );
+}
+
+#[test]
+fn image_question_uses_high_level_description_and_clean_choice_labels() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": [HERMES_IMAGE, OLDER_HERMES_IMAGE],
+                "details": {
+                    HERMES_IMAGE: {"tags": ["nemoclaw-hermes:local"]},
+                    OLDER_HERMES_IMAGE: {"tags": []}
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    let rendered = screen(&wizard, 100, 30);
+    let text = flat(&rendered);
+    assert!(
+        !text.contains("Immutable image reference"),
+        "description should avoid low-level digest jargon:
+{rendered}"
+    );
+    assert!(
+        !text.contains("tags not advertised"),
+        "untagged image row should not print 'tags not advertised':
+{rendered}"
+    );
+    let active_line = rendered
+        .lines()
+        .find(|line| line.contains("nemoclaw-hermes:local"))
+        .unwrap_or_default();
+    assert!(
+        active_line.contains("nemoclaw-hermes:local") && !active_line.contains("sha256:"),
+        "unique tagged choice should hide the SHA column:
+{rendered}"
+    );
+}
+
+#[test]
+fn image_choices_group_official_release_and_local_images_with_friendly_names() {
+    const SECOND_RELEASE: &str = "ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let capabilities = with_release_images(&[RELEASE_IMAGE, SECOND_RELEASE]);
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": [RELEASE_IMAGE, HERMES_IMAGE],
+                "details": {
+                    RELEASE_IMAGE: {"tags": ["ghcr.io/nvidia/nemoclaw/v1/hermes:v0.1.0-rc.5"]},
+                    HERMES_IMAGE: {"tags": ["localhost/nemoclaw-hermes:local"]}
+                }
+            }))
+            .unwrap(),
+        ),
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let rendered = screen(&wizard, 100, 30);
+    assert!(
+        rendered.contains("Official release"),
+        "expected Official release section header:
+{rendered}"
+    );
+    assert!(
+        rendered.contains("Local images"),
+        "expected Local images section header:
+{rendered}"
+    );
+    assert!(
+        rendered.contains("Official Hermes image · v0.1.0-rc.5"),
+        "expected friendly official release label:
+{rendered}"
+    );
+    assert!(
+        !rendered.contains("ghcr.io/"),
+        "image choice rows should not show raw registry URLs:
+{rendered}"
+    );
+    // Distinct labeled choices should hide the SHA column.
+    let official_row = rendered
+        .lines()
+        .find(|line| line.contains("Official Hermes image"))
+        .unwrap_or_default();
+    assert_eq!(
+        official_row.matches("sha256:").count(),
+        0,
+        "distinct official row should hide the SHA column:
+{official_row}"
+    );
+}
+
+/// The screen's lines without the quotes `TestBackend` draws around them.
+fn screen_lines(wizard: &JourneyWizard, width: u16, height: u16) -> Vec<String> {
+    screen(wizard, width, height)
+        .lines()
+        .map(|line| line.trim_matches('"').trim_end().to_owned())
+        .collect()
+}
+
+fn ctrl(character: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(character), KeyModifiers::CONTROL)
+}
+
+#[test]
+fn completed_answers_stay_on_a_rail_above_the_active_question() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "demo-agent");
+    wizard.press(key(KeyCode::Enter));
+    let question = wizard.question().unwrap().unwrap();
+    let title = super::labels::title(&question);
+    let lines = screen_lines(&wizard, 120, 44);
+    let row = |needle: &str| {
+        lines
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("no {needle}: {lines:#?}"))
+    };
+    let agent = row("OpenClaw");
+    let name = row("demo-agent");
+    let active = row(&title);
+    assert!(agent < name && name < active, "{lines:#?}");
+    assert!(lines[agent].contains("Agent"), "{}", lines[agent]);
+    assert!(lines[name].contains("Name"), "{}", lines[name]);
+    // Values line up in one column.
+    assert_eq!(
+        lines[agent].find("OpenClaw"),
+        lines[name].find("demo-agent"),
+        "{lines:#?}"
+    );
+
+    wizard.press(key(KeyCode::BackTab));
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/metadata/name",
+        "Shift+Tab goes back"
+    );
+    assert!(
+        !screen(&wizard, 120, 44).contains("demo-agent"),
+        "going back takes the answer off the rail"
+    );
+}
+
+#[test]
+fn the_rail_counts_earlier_steps_when_they_do_not_all_fit() {
+    let mut wizard =
+        wizard_at("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model");
+    for index in 0..12 {
+        wizard.rail.push(Some(super::app::RailStep {
+            label: format!("Step {index}"),
+            value: format!("value-{index}"),
+        }));
+    }
+    let short = screen(&wizard, 100, 24);
+    let tall = screen(&wizard, 120, 80);
+    assert!(
+        tall.contains("OpenClaw") && tall.contains("value-11"),
+        "{tall}"
+    );
+    assert!(short.contains("earlier steps"), "{short}");
+    assert!(short.contains("value-11"), "the latest step stays: {short}");
+    // The question and its choices keep their room.
+    let question = wizard.question().unwrap().unwrap();
+    assert!(short.contains(&super::labels::title(&question)), "{short}");
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+}
+
+#[test]
+fn text_answers_edit_at_the_cursor() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "my agent");
+    wizard.press(key(KeyCode::Left));
+    wizard.press(key(KeyCode::Left));
+    type_text(&mut wizard, "X");
+    assert_eq!(wizard.input, "my ageXnt");
+    let shown = screen(&wizard, 100, 40);
+    assert!(shown.contains("my ageXnt"), "{shown}");
+    // Mid-text, the character under the cursor is shown in reverse.
+    let buffer = drawn(&wizard, 100, 40);
+    assert!(
+        buffer.content.iter().any(|cell| cell.symbol() == "n"
+            && cell.modifier.contains(ratatui::style::Modifier::REVERSED)),
+        "no cursor on the text"
+    );
+    wizard.press(key(KeyCode::Home));
+    type_text(&mut wizard, "<");
+    wizard.press(ctrl('e'));
+    type_text(&mut wizard, ">");
+    assert_eq!(wizard.input, "<my ageXnt>");
+    wizard.press(ctrl('a'));
+    wizard.press(key(KeyCode::Delete));
+    wizard.press(key(KeyCode::End));
+    wizard.press(key(KeyCode::Backspace));
+    assert_eq!(wizard.input, "my ageXnt");
+    wizard.press(ctrl('w'));
+    assert_eq!(wizard.input, "my ");
+    wizard.press(key(KeyCode::Left));
+    wizard.press(ctrl('u'));
+    assert_eq!(wizard.input, " ");
+    wizard.press(key(KeyCode::Backspace));
+    wizard.press(key(KeyCode::Delete));
+    assert_eq!(wizard.input, "");
+    // With nothing typed, ← goes back, as the screen says.
+    wizard.press(key(KeyCode::Left));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), "/metadata/name");
+}
+
+#[test]
+fn alt_left_goes_back_while_typing() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "typed");
+    wizard.press(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), "/metadata/name");
+}
+
+#[test]
+fn a_paste_lands_at_the_cursor_as_one_clean_line() {
+    let mut wizard = wizard_at("/metadata/name");
+    type_text(&mut wizard, "ab");
+    wizard.press(key(KeyCode::Left));
+    wizard.paste("1\n2\u{1b}[31m\r\n");
+    assert_eq!(wizard.input, "a1 2[31mb");
+    // A menu has no text to paste into.
+    let mut menu = wizard_at("/spec/gateway/target");
+    menu.paste("docker");
+    assert!(menu.input.is_empty());
+}
+
+#[test]
+fn number_keys_answer_a_short_menu() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let question = wizard.question().unwrap().unwrap();
+    let hermes = question
+        .choices()
+        .iter()
+        .position(|choice| super::labels::choice(&question, choice) == "Hermes")
+        .expect("Hermes is offered");
+    let digit = char::from_digit(hermes as u32 + 1, 10).unwrap();
+    assert!(
+        screen(&wizard, 120, 44).contains(&format!("{digit} ○  Hermes")),
+        "the menu shows the number"
+    );
+    wizard.press(key(KeyCode::Char(digit)));
+    assert_ne!(
+        wizard.question().unwrap().unwrap().id(),
+        question.id(),
+        "the number answers"
+    );
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer("/spec/sandboxes/assistant/harness/kind"),
+        Some(&question.choices()[hermes])
+    );
+}
+
+#[test]
+fn j_and_k_move_through_a_menu() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let question = wizard.question().unwrap().unwrap();
+    let start = wizard.choice_index(&question);
+    wizard.press(key(KeyCode::Char('j')));
+    assert_eq!(wizard.choice_index(&question), start + 1);
+    wizard.press(key(KeyCode::Char('k')));
+    assert_eq!(wizard.choice_index(&question), start);
+    assert!(wizard.input.is_empty(), "navigation keys are not typed");
+}
+
+#[test]
+fn slash_filters_a_long_menu_and_esc_closes_the_filter_first() {
+    let references: Vec<String> = (0..12)
+        .map(|index| {
+            format!(
+                "localhost/claw-{index:02}@sha256:{}",
+                format!("{index:x}")
+                    .repeat(64)
+                    .get(..64)
+                    .unwrap()
+                    .to_owned()
+            )
+        })
+        .collect();
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    let details: serde_json::Map<String, Value> = references
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| {
+            (
+                reference.clone(),
+                serde_json::json!({"tags": [format!("localhost/claw-{index:02}:local")]}),
+            )
+        })
+        .collect();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": references,
+                "details": details,
+            }))
+            .unwrap(),
+        ),
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert!(
+        super::app::filterable(&question),
+        "{:?}",
+        question.choices()
+    );
+    assert!(
+        !screen(&wizard, 120, 60).contains("1 ●"),
+        "long menus are not numbered"
+    );
+    wizard.press(key(KeyCode::Char('/')));
+    assert!(wizard.filtering());
+    type_text(&mut wizard, "claw-07");
+    let shown = screen(&wizard, 120, 60);
+    assert!(shown.contains("claw-07:local"), "{shown}");
+    assert!(!shown.contains("claw-06:local"), "{shown}");
+    assert!(shown.contains("1 of 12"), "{shown}");
+    // Esc closes the filter and keeps the choice it found.
+    wizard.press(key(KeyCode::Esc));
+    assert!(!wizard.filtering());
+    assert!(screen(&wizard, 120, 60).contains("claw-06:local"));
+    wizard.press(key(KeyCode::Enter));
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer("/spec/sandboxes/assistant/image/ref"),
+        Some(&Value::String(references[7].clone()))
+    );
+}
+
+#[test]
+fn the_screen_leaves_the_terminal_background_and_honours_no_color() {
+    let wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let mut scene = super::motion::Scene::settled();
+    let draw = |scene: &super::motion::Scene| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 44)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, scene))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let colored = draw(&scene);
+    let backgrounds: Vec<_> = colored
+        .content
+        .iter()
+        .filter(|cell| cell.bg != ratatui::style::Color::Reset)
+        .map(|cell| cell.symbol().to_owned())
+        .collect::<Vec<_>>();
+    // Every cell preserves the terminal's native background.
+    assert!(backgrounds.is_empty(), "{backgrounds:?}");
+    scene.color = false;
+    let plain = draw(&scene);
+    assert!(
+        plain
+            .content
+            .iter()
+            .all(|cell| cell.fg == ratatui::style::Color::Reset
+                && cell.bg == ratatui::style::Color::Reset),
+        "NO_COLOR draws colour"
+    );
+    // Without colour the selection still reads.
+    let text: String = plain.content.iter().map(|cell| cell.symbol()).collect();
+    assert!(text.contains('●') && text.contains('○'), "{text}");
+}
+
+#[test]
+fn a_new_title_resolves_from_braille_noise_into_text() {
+    let wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let title = super::labels::title(&wizard.question().unwrap().unwrap());
+    let draw = |decode: f32| {
+        let mut scene = super::motion::Scene::settled();
+        scene.decode = decode;
+        let mut terminal = Terminal::new(TestBackend::new(120, 44)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, &scene))
+            .unwrap();
+        terminal.backend().to_string()
+    };
+    let start = draw(0.0);
+    assert!(!start.contains(&title), "{start}");
+    let line = start
+        .lines()
+        .find(|line| line.contains('●'))
+        .expect("the title line");
+    assert!(
+        line.chars()
+            .any(|character| ('\u{2801}'..='\u{28ff}').contains(&character)),
+        "{line}"
+    );
+    assert!(draw(1.0).contains(&title));
+}
+
+#[test]
+fn discovery_shows_a_live_status_inline_without_replacing_the_hairline() {
+    let wizard = at_the_image_question("nvidia.fabric.hermes");
+    let mut scene = super::motion::Scene::settled();
+    scene.status = Some("Listing local images…");
+    scene.pose.scanning = true;
+    for height in [30, 50] {
+        let mut terminal = Terminal::new(TestBackend::new(120, height)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, &scene))
+            .unwrap();
+        let shown = terminal.backend().to_string();
+        assert!(shown.contains("Listing local images…"), "{shown}");
+        assert!(
+            shown.contains("─"),
+            "wordmark hairline should stay intact:
+{shown}"
+        );
+    }
+}
+
+#[test]
+fn the_celebration_wave_keeps_the_review_text() {
+    let wizard = reviewing_wizard(unverified_engine());
+    let settled = screen(&wizard, 120, 50);
+    for progress in [0.0, 0.5, 0.99] {
+        let mut scene = super::motion::Scene::settled();
+        scene.wave = Some(progress);
+        let mut terminal = Terminal::new(TestBackend::new(120, 50)).unwrap();
+        terminal
+            .draw(|frame| wizard.render_scene(frame, None, &scene))
+            .unwrap();
+        assert_eq!(terminal.backend().to_string(), settled);
+    }
+}
+
+#[test]
+fn while_text_is_typed_the_footer_names_shift_tab_for_back() {
+    let mut wizard = wizard_at("/metadata/name");
+    assert!(screen(&wizard, 72, 24).contains("←  back"));
+    type_text(&mut wizard, "demo");
+    let shown = screen(&wizard, 72, 24);
+    assert!(shown.contains("⇧Tab  back     Esc  quit"), "{shown}");
 }
