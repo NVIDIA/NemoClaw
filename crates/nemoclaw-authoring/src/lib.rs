@@ -36,7 +36,9 @@ pub use journey_state::{
     AgentImageSource, DecisionStatus, JourneyQuestion, JourneyQuestionKind, JourneyQuestionReason,
     JourneyResolution, JourneyState,
 };
-pub use network_presets::{NetworkPreset, network_presets};
+pub use network_presets::{
+    DEFAULT_NETWORK_TIER, NETWORK_TIERS, NetworkPreset, NetworkTier, network_presets,
+};
 pub use partial_document::{PartialAssessment, PartialDocument, PartialIssue, PartialIssueKind};
 pub use provider_presets::ProviderPreset;
 pub use target_assessment::{CompatibilityStatus, DiscoveryAssessment, assess_target};

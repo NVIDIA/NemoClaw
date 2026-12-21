@@ -95,6 +95,10 @@ impl JourneyState {
                 candidate
                     .put_network_presets(value.clone().unwrap_or_else(|| serde_json::json!([])))?;
             }
+            QuestionTarget::NetworkTier => {
+                candidate
+                    .put_network_tier(value.as_ref().and_then(Value::as_str).expect("required"))?;
+            }
             QuestionTarget::DeploymentName => {
                 candidate.authored.put_name(value.expect("required"))?;
                 if PartialDocument::from_value(candidate.authored.values.clone())
@@ -285,6 +289,7 @@ impl JourneyState {
             QuestionTarget::NetworkPresets => {
                 Some(serde_json::json!(self.decisions.network_presets))
             }
+            QuestionTarget::NetworkTier => self.decisions.network_tier.clone().map(Value::String),
             QuestionTarget::DeploymentName => {
                 let value = previous.authored.values.pointer(NAME).cloned();
                 previous

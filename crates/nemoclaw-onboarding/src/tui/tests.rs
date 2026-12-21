@@ -484,6 +484,7 @@ fn default_journey_asks_route_choices_and_leaves_adapter_settings_at_their_defau
             "inference:preset",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
             "/spec/sandboxes/assistant/image/ref",
+            "network:tier",
             "network:presets",
             "/spec/gateway/target/docker/engine",
         ]
@@ -910,7 +911,7 @@ fn review_shows_the_configuration_that_will_be_saved() {
     questions_until_review(&mut wizard);
     wizard.accepted = false;
     wizard.toggle_configuration();
-    let screen = screen(&wizard, 160, 120);
+    let screen = screen(&wizard, 160, 400);
     for line in wizard.saved_yaml().unwrap().lines() {
         assert!(screen.contains(line), "{line:?} is not on screen: {screen}");
     }
@@ -3459,7 +3460,7 @@ fn review_scroll_stops_at_the_last_line_and_shows_a_scrollbar() {
     wizard.previous();
     assert_eq!(wizard.review_scroll, capped - 1);
     assert!(
-        !screen(&wizard, 80, 200).contains('┃'),
+        !screen(&wizard, 80, 400).contains('┃'),
         "a short review needs no scrollbar"
     );
 }
@@ -3784,13 +3785,20 @@ fn an_open_configuration_file_marks_and_rules_its_wrapped_lines() {
         .max()
         .unwrap();
     assert!(longest > 72, "no line wraps at 72 columns");
-    scroll_to_end(&mut wizard, 72, 24);
+    // Scroll to the first screen that shows a wrapped line.
+    screen(&wizard, 72, 24);
+    for _ in 0..500 {
+        if screen(&wizard, 72, 24).contains('↪') {
+            break;
+        }
+        wizard.next();
+    }
     let screen = screen(&wizard, 72, 24);
     let rows = screen
         .lines()
         .map(|line| line.trim_matches('"').trim_start())
         .skip_while(|line| !line.starts_with('│'))
-        .take_while(|line| !line.starts_with("╰─"))
+        .take_while(|line| line.starts_with('│'))
         .collect::<Vec<_>>();
     assert!(rows.len() > 5, "{screen}");
     let yaml = wizard.saved_yaml().unwrap();
@@ -4651,12 +4659,13 @@ fn at_network_checklist() -> JourneyWizard {
     let mut wizard = JourneyWizard::new(capabilities, state);
     wizard.started = true;
     for _ in 0..40 {
-        if wizard
-            .question()
-            .unwrap()
-            .is_some_and(|q| q.id() == "network:presets")
-        {
+        let id = wizard.question().unwrap().map(|q| q.id().to_owned());
+        if id.as_deref() == Some("network:presets") {
             break;
+        }
+        if id.as_deref() == Some("network:tier") {
+            wizard.submit(Some(serde_json::json!("custom"))).unwrap();
+            continue;
         }
         wizard.advance();
         assert!(wizard.error.is_none(), "{:?}", wizard.error);
@@ -4702,6 +4711,33 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
         "deselection removes the tool grant"
     );
     assert!(grants.get("npm").is_some(), "other selections survive");
+}
+
+#[test]
+fn the_default_balanced_tier_prechecks_its_presets() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    for _ in 0..40 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|q| q.id() == "network:presets")
+        {
+            break;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let rendered = screen(&wizard, 120, 45);
+    for checked in ["npm", "PyPI", "Hugging Face", "Brave Search"] {
+        assert!(rendered.contains(&format!("■  {checked}")), "{rendered}");
+    }
+    assert!(!rendered.contains("■  GitHub"), "{rendered}");
+    wizard.advance();
+    let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+    assert_eq!(grants.as_object().unwrap().len(), 8, "{grants}");
 }
 
 #[test]

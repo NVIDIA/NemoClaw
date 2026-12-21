@@ -197,7 +197,7 @@ fn load_journey(
         // keep theirs too; Fabric-required and invalid ones are still asked.
         .omit([JourneyScope::ActiveAdapterSettings])
         .ask(image)
-        .ask(["network:presets"])
+        .ask(["network:tier", "network:presets"])
         .ask([JourneyScope::DeploymentFields])
         .omit([
             "/spec/gateway/target/docker/port",
@@ -269,6 +269,17 @@ mod tests {
                 .is_some(),
             "onboarding must offer network presets"
         );
+    }
+
+    #[test]
+    fn onboarding_asks_the_network_tier_before_the_presets() {
+        let capabilities = Capabilities::available();
+        let journey = load_journey(Source::Defaults, &capabilities).unwrap();
+        let resolution = journey.resolve(&capabilities).unwrap();
+        let ids: Vec<_> = resolution.questions().iter().map(|q| q.id()).collect();
+        let tier = ids.iter().position(|id| *id == "network:tier");
+        let presets = ids.iter().position(|id| *id == "network:presets");
+        assert!(tier.is_some() && tier < presets, "{ids:?}");
     }
 
     #[test]

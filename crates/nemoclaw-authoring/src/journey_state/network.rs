@@ -2,9 +2,58 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::network_presets;
+use crate::{DEFAULT_NETWORK_TIER, NETWORK_TIERS, network_presets};
+
+/// Presets a template already defines under `<preset>` or `<preset>-tools`,
+/// with the name it uses. The checklist disables them and tiers skip them.
+fn preset_conflicts(baseline: Option<&Value>, refs: Option<&Value>) -> Vec<(String, String)> {
+    network_presets()
+        .iter()
+        .filter_map(|preset| {
+            [preset.name.clone(), format!("{}-tools", preset.name)]
+                .into_iter()
+                .find(|name| {
+                    baseline.and_then(|grants| grants.get(name)).is_some()
+                        || refs
+                            .and_then(Value::as_array)
+                            .is_some_and(|refs| refs.contains(&Value::String(name.clone())))
+                })
+                .map(|name| (preset.name.clone(), name))
+        })
+        .collect()
+}
 
 impl JourneyState {
+    /// Start the checklist from `tier`'s presets, leaving out any the template
+    /// already defines, and ask the checklist again so the user can adjust it.
+    pub(super) fn put_network_tier(&mut self, tier: &str) -> Result<(), Diagnostics> {
+        let tier = NETWORK_TIERS
+            .iter()
+            .find(|candidate| candidate.name == tier)
+            .ok_or_else(|| diagnostic(NETWORK_TIER, "Unknown network tier."))?;
+        let sandbox = sandbox_path(&self.authored.values)
+            .ok_or_else(|| diagnostic(NETWORK_TIER, "Select one sandbox first."))?;
+        let conflicts = preset_conflicts(
+            self.definition
+                .base
+                .supplied()
+                .pointer(&format!("{sandbox}/network/grants")),
+            self.authored
+                .values
+                .pointer(&format!("{sandbox}/network/grantRefs")),
+        );
+        let selected: Vec<&str> = tier
+            .presets
+            .iter()
+            .copied()
+            .filter(|name| !conflicts.iter().any(|(preset, _)| preset == name))
+            .collect();
+        self.put_network_presets(serde_json::json!(selected))?;
+        self.decisions.network_tier = Some(tier.name.into());
+        self.decisions.reopen(NETWORK_PRESETS, NETWORK_TIER);
+        Ok(())
+    }
+
     pub(super) fn put_network_presets(&mut self, selected: Value) -> Result<(), Diagnostics> {
         let sandbox = sandbox_path(&self.authored.values)
             .ok_or_else(|| diagnostic(NETWORK_PRESETS, "Select one sandbox first."))?;
@@ -89,7 +138,6 @@ impl resolver::QuestionResolver<'_> {
 
     pub(super) fn collect_network_presets(&self, work: &mut resolver::ResolutionWork) {
         if !self.definition.ask.contains(NETWORK_PRESETS)
-            || self.decisions.accepted.contains(NETWORK_PRESETS)
             || !matches!(
                 harness_kind(&self.authored.values),
                 Some("nvidia.fabric.openclaw" | "nvidia.fabric.hermes")
@@ -110,23 +158,54 @@ impl resolver::QuestionResolver<'_> {
             .authored
             .values
             .pointer(&format!("{sandbox}/network/grantRefs"));
-        let mut allowed = Vec::new();
-        let mut conflicts = Vec::new();
-        for preset in network_presets() {
-            let names = [preset.name.clone(), format!("{}-tools", preset.name)];
-            if let Some(name) = names.iter().find(|name| {
-                baseline.and_then(|grants| grants.get(*name)).is_some()
-                    || refs
-                        .and_then(Value::as_array)
-                        .is_some_and(|refs| refs.contains(&Value::String((*name).clone())))
-            }) {
-                conflicts.push(format!(
-                    "{} unavailable: template already defines {name}",
-                    preset.name
-                ));
-            } else {
-                allowed.push(preset.name.clone());
-            }
+        let conflicts = preset_conflicts(baseline, refs);
+        let allowed: Vec<String> = network_presets()
+            .iter()
+            .map(|preset| preset.name.clone())
+            .filter(|name| !conflicts.iter().any(|(preset, _)| preset == name))
+            .collect();
+        let conflicts: Vec<String> = conflicts
+            .iter()
+            .map(|(preset, name)| format!("{preset} unavailable: template already defines {name}"))
+            .collect();
+        if self.definition.ask.contains(NETWORK_TIER)
+            && !self.decisions.accepted.contains(NETWORK_TIER)
+        {
+            // A template that adds access of its own keeps it as is unless the
+            // user picks a tier.
+            let supplies_access = baseline
+                .and_then(Value::as_object)
+                .is_some_and(|grants| !grants.is_empty())
+                || refs
+                    .and_then(Value::as_array)
+                    .is_some_and(|refs| !refs.is_empty());
+            let suggested = self.decisions.network_tier.clone().unwrap_or_else(|| {
+                if supplies_access {
+                    "custom"
+                } else {
+                    DEFAULT_NETWORK_TIER
+                }
+                .into()
+            });
+            let choices: Vec<Value> = NETWORK_TIERS
+                .iter()
+                .map(|tier| Value::String(tier.name.into()))
+                .collect();
+            work.questions.push(JourneyQuestion {
+                id: NETWORK_TIER.into(), target: QuestionTarget::NetworkTier,
+                reason: JourneyQuestionReason::ExplicitAsk, reopened_because: None,
+                note: None,
+                required: true,
+                schema: serde_json::json!({"type":"string", "enum": choices}),
+                choices,
+                kind: JourneyQuestionKind::Field,
+                suggestion: Some(Value::String(suggested)),
+                title: Some("Network tier".into()),
+                description: Some("Restricted adds no access. Balanced adds package registries, model downloads and Brave Search, like NemoClaw v0's default. Custom starts with nothing selected. The next step lets you adjust the selection.".into()),
+            });
+        }
+        if self.decisions.accepted.contains(NETWORK_PRESETS) {
+            return;
         }
         work.questions.push(JourneyQuestion {
             id: NETWORK_PRESETS.into(), target: QuestionTarget::NetworkPresets,
@@ -339,5 +418,171 @@ mod tests {
                 .question(NETWORK_PRESETS)
                 .is_none()
         );
+    }
+
+    fn tiered(change: impl FnOnce(&mut Value)) -> (Capabilities, JourneyState) {
+        let mut values: Value = serde_saphyr::from_str(include_str!(
+            "../../../nemoclaw-onboarding/src/defaults.yaml"
+        ))
+        .unwrap();
+        change(&mut values);
+        let capabilities = Capabilities::available();
+        let state = JourneyDefinition::new("network", PartialDocument::from_value(values))
+            .ask([NETWORK_TIER, NETWORK_PRESETS])
+            .start(&capabilities)
+            .unwrap();
+        (capabilities, state)
+    }
+
+    fn checklist(state: &JourneyState, capabilities: &Capabilities) -> Value {
+        state
+            .resolve(capabilities)
+            .unwrap()
+            .question(NETWORK_PRESETS)
+            .expect("the checklist follows the tier")
+            .suggestion()
+            .cloned()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_tier_comes_first_and_suggests_balanced() {
+        for harness in ["nvidia.fabric.openclaw", "nvidia.fabric.hermes"] {
+            let (capabilities, state) = tiered(|values| {
+                values["spec"]["sandboxes"]["assistant"]["harness"]["kind"] = json!(harness);
+            });
+            let resolution = state.resolve(&capabilities).unwrap();
+            let ids: Vec<_> = resolution.questions().iter().map(|q| q.id()).collect();
+            let tier = ids.iter().position(|id| *id == NETWORK_TIER).unwrap();
+            let presets = ids.iter().position(|id| *id == NETWORK_PRESETS).unwrap();
+            assert!(
+                tier < presets,
+                "the tier seeds the checklist, so it comes first"
+            );
+            let question = resolution.question(NETWORK_TIER).unwrap();
+            assert_eq!(
+                question.choices(),
+                &[json!("restricted"), json!("balanced"), json!("custom")]
+            );
+            assert_eq!(question.suggestion(), Some(&json!("balanced")));
+        }
+    }
+
+    #[test]
+    fn each_tier_seeds_the_checklist_and_writes_ordinary_grants() {
+        for (tier, presets) in [
+            ("restricted", json!([])),
+            ("balanced", json!(["npm", "pypi", "huggingface", "brave"])),
+            ("custom", json!([])),
+        ] {
+            let (capabilities, mut state) = tiered(|_| {});
+            state
+                .answer(&capabilities, NETWORK_TIER, Some(json!(tier)))
+                .unwrap();
+            assert_eq!(checklist(&state, &capabilities), presets, "{tier}");
+            let network = &state.values()["spec"]["sandboxes"]["assistant"]["network"];
+            let grants = network["grants"].as_object().cloned().unwrap_or_default();
+            assert_eq!(
+                grants.len(),
+                presets.as_array().unwrap().len() * 2,
+                "{tier}"
+            );
+            assert!(network.get("tier").is_none(), "no tier name is saved");
+        }
+    }
+
+    #[test]
+    fn the_checklist_can_still_change_a_tier_selection() {
+        let (capabilities, mut state) = tiered(|_| {});
+        state
+            .answer(&capabilities, NETWORK_TIER, Some(json!("balanced")))
+            .unwrap();
+        state
+            .answer(
+                &capabilities,
+                NETWORK_PRESETS,
+                Some(json!(["npm", "github"])),
+            )
+            .unwrap();
+        let grants = &state.values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+        assert!(grants.get("github").is_some());
+        assert!(grants.get("pypi").is_none());
+    }
+
+    #[test]
+    fn changing_the_tier_reopens_the_checklist_with_the_new_selection() {
+        let (capabilities, mut state) = tiered(|_| {});
+        state
+            .answer(&capabilities, NETWORK_TIER, Some(json!("balanced")))
+            .unwrap();
+        state
+            .answer(&capabilities, NETWORK_PRESETS, Some(json!(["npm"])))
+            .unwrap();
+        state
+            .answer(&capabilities, NETWORK_TIER, Some(json!("restricted")))
+            .unwrap();
+        assert_eq!(checklist(&state, &capabilities), json!([]));
+        assert!(
+            state.values()["spec"]["sandboxes"]["assistant"]
+                .get("network")
+                .is_none_or(|network| network.get("grants").is_none())
+        );
+    }
+
+    #[test]
+    fn a_tier_skips_presets_the_template_already_defines() {
+        let (capabilities, mut state) = tiered(|values| {
+            values["spec"]["sandboxes"]["assistant"]["network"] = json!({"grants":{
+                "npm": {"endpoints":[{"host":"registry.example.com","port":443}]}
+            }});
+        });
+        assert_eq!(
+            state
+                .resolve(&capabilities)
+                .unwrap()
+                .question(NETWORK_TIER)
+                .unwrap()
+                .suggestion(),
+            Some(&json!("custom")),
+            "a template with its own grants keeps them unless the user picks a tier"
+        );
+        state
+            .answer(&capabilities, NETWORK_TIER, Some(json!("balanced")))
+            .unwrap();
+        assert_eq!(
+            checklist(&state, &capabilities),
+            json!(["pypi", "huggingface", "brave"])
+        );
+        let grants = &state.values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+        assert_eq!(
+            grants["npm"]["endpoints"][0]["host"],
+            "registry.example.com"
+        );
+    }
+
+    #[test]
+    fn the_tier_is_skipped_wherever_presets_are() {
+        let skip: [fn(&mut Value); 3] = [
+            |values| {
+                values["spec"]["sandboxes"]["assistant"]["harness"]["kind"] = json!("example.agent")
+            },
+            |values| {
+                values["spec"]["sandboxes"]["assistant"]["network"] = json!({"policyRef":"custom"})
+            },
+            |values| {
+                values["spec"]["gateway"]["policyAuthority"] =
+                    json!({"apf":{"endpoint":"https://apf.example.com"}})
+            },
+        ];
+        for change in skip {
+            let (capabilities, state) = tiered(change);
+            assert!(
+                state
+                    .resolve(&capabilities)
+                    .unwrap()
+                    .question(NETWORK_TIER)
+                    .is_none()
+            );
+        }
     }
 }

@@ -33,3 +33,31 @@ pub fn network_presets() -> &'static [NetworkPreset] {
     });
     &PRESETS
 }
+
+/// A Classic network tier: the presets it starts the onboarding checklist with.
+/// Saved deployments keep only the resulting grants, never the tier name.
+#[derive(Debug)]
+pub struct NetworkTier {
+    pub name: &'static str,
+    pub presets: &'static [&'static str],
+}
+
+/// Classic's tiers that fit in a sandbox's policy today. Open waits on #15363,
+/// because its presets exceed the policy snapshot's size limit.
+pub const NETWORK_TIERS: &[NetworkTier] = &[
+    NetworkTier {
+        name: "restricted",
+        presets: &[],
+    },
+    NetworkTier {
+        name: "balanced",
+        presets: &["npm", "pypi", "huggingface", "brave"],
+    },
+    NetworkTier {
+        name: "custom",
+        presets: &[],
+    },
+];
+
+/// The tier onboarding suggests when the template adds no access of its own.
+pub const DEFAULT_NETWORK_TIER: &str = "balanced";
