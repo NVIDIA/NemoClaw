@@ -202,6 +202,7 @@ Help the user choose the files to carry, and leave the copying to the platform o
 2. Ask the user which OpenClaw workspace and memory files, scripts, and skills to keep, and whether other paths hold files that the work needs.
 3. Write one handoff entry for each chosen location: the NemoClaw v0 path, the destination volume or PVC and its target, whether the mount is read-only or writable, the owner, and the checks from [Copying and Checking the Files](../../../docs/get-started/migration.md#copying-and-checking-the-files).
    Replace a host mount with a read-only mount at the same target.
+   If that target is `/sandbox/workspace`, `/sandbox/artifacts`, or `/sandbox/plugins`, choose another target or copy the files into a subfolder of the writable workspace volume.
    Give the operator the OpenShell workspace that `nemoclaw plan` prints for the volume labels.
 4. When the operator names the volumes, add them to the sandbox's `driverConfig`, after any mounts the export already wrote, and allow driver configuration on the gateway, as [Declaring the Destination Storage](../../../docs/get-started/migration.md#declaring-the-destination-storage) shows.
    Don't invent volume names.

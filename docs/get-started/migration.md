@@ -149,6 +149,7 @@ sandboxes:
 Mount the workspace writable so that the agent can update its files.
 To also keep the new deployment's native state across sandbox replacement, mount `/sandbox/artifacts` as [mounted volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) describes.
 Mount storage that replaces a host mount read-only at the same target, as NemoClaw v0 did.
+If that target is `/sandbox/workspace`, `/sandbox/artifacts`, or `/sandbox/plugins`, which the deployment can already mount, choose another target or copy the files into a subfolder of the writable workspace volume.
 The copy is a snapshot: unlike a host mount, it doesn't show later changes to the host directory.
 The deployment YAML names only the volumes; keep file contents and credential values out of it.
 
@@ -166,6 +167,7 @@ If the NemoClaw v0 host is another machine, move the downloaded folder to the Do
 1. On the NemoClaw v0 host, download each chosen path into a private folder with the NemoClaw v0 CLI, as the [NemoClaw v0 documentation](#finding-earlier-documentation) describes:
 
    ```sh
+   mkdir -p -m 700 v0-files
    nemoclaw SANDBOX download /sandbox/.openclaw/workspace/ v0-files/workspace/
    ```
 
@@ -202,7 +204,9 @@ If the NemoClaw v0 host is another machine, move the downloaded folder to the Do
    (cd v0-files/workspace && find . -type f -exec shasum -a 256 {} + | sort -k 2) > workspace.sha256
    ```
 
-6. [Apply the deployment](#reviewing-and-applying-the-evaluation-plan), then compare the files in the sandbox with the record:
+   The operator hands the checksum files back to you for step 6.
+
+6. [Apply the deployment](#reviewing-and-applying-the-evaluation-plan), then, before the first agent request, compare the files in the sandbox with the record:
 
    ```sh
    nemoclaw osh --state-dir STATE -- sandbox exec -n assistant --no-tty --no-login-shell -- sh -c \
@@ -221,6 +225,8 @@ If the NemoClaw v0 host is another machine, move the downloaded folder to the Do
 
    Expect no output from the first command, and `ro` as the first mount option from the second.
 8. Run the [retention check](../build-deploy/state.md#verifying-retention-before-relying-on-it) on each writable mount before relying on the volumes.
+
+After every check passes, delete `v0-files` and the checksum files on each host that holds a copy.
 
 If a check fails, keep `v0-files`, the NemoClaw v0 deployment, the volumes, and the state directory.
 Correct the copy, ownership, labels, or mount settings, then rerun the checks.
