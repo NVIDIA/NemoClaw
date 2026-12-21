@@ -6,7 +6,7 @@
 This directory carries the reviewed `@nvidia/openshell-sdk@0.1.10` compatibility package under its upstream Apache-2.0 license.
 The archive matches the GitHub Packages URL and SHA-512 integrity in the root `package-lock.json`.
 Its source is ai-openshell/openshell tag `v0.1.10`, commit `152c59d3178039e3fbb4a5595f9fff7216a6be92`.
-It re-exports the public `@ai-openshell/sdk`, pinned to `0.1.10` in the root manifest and lockfile.
+It re-exports the public `@ai-openshell/sdk`, pinned to `0.1.13` in the root manifest and lockfile.
 The public SDK and its pinned protobuf and Connect dependencies are bundled into the NemoClaw package.
 The included `LICENSE.v0.1.10` is copied from that source.
 
@@ -34,11 +34,11 @@ Do not substitute a locally repacked archive: its compressed bytes can differ fr
 Run the SDK installation package contract after each update.
 Remove this archive and cache preparation when the pinned SDK is available through the public npm registry.
 
-The `0.0.116`, `0.1.5`, `0.1.7`, and `0.1.9` archives and their license files remain for historical packaging evidence.
+The `0.0.116` archive and its license remain for baseline packaging.
 
 ## Trusted E2E Setup
 
-The production SDK is `0.1.10`.
+The production SDK is `@ai-openshell/sdk@0.1.13`, re-exported by the `@nvidia/openshell-sdk@0.1.10` compatibility package.
 `ci/reviewed-npm-audit.json` admits the `0.0.116` baseline and the reviewed `0.1.10` replacement for the OpenShell upgrade.
 When compiling the candidate CLI and plugin, the E2E planner requires successful SDK packaging, downloads that run's archive bundle, and uses explicit artifact mode.
 Explicit candidate dispatches that select only `llama-cpp-dgx-spark-qualification` or `native-runtime-qualification-producer`, with no target selector, skip SDK packaging and candidate compilation.

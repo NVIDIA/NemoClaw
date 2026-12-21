@@ -144,8 +144,6 @@ def verify_profile_policy() -> None:
 
 
 def verify_gateway_runtime_metadata() -> None:
-    import json
-
     from gateway.channel_directory import _directory_path
     from gateway.status import (
         _get_gateway_lock_path,
