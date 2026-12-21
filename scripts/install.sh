@@ -3333,10 +3333,13 @@ install_nodejs() {
     error "nvm installer integrity check failed\n  Expected: $NVM_SHA256\n  Actual:   $actual_hash"
   fi
   info "nvm installer integrity verified"
-  spin "Installing nvm..." bash "$nvm_tmp"
+  # Newly created nvm and Node directories must pass the executable-path checks.
+  # shellcheck disable=SC2016 # The child shell expands its positional argument.
+  spin "Installing nvm..." bash -c 'umask g-w,o-w; exec bash "$1"' _ "$nvm_tmp"
   rm -f "$nvm_tmp"
   ensure_nvm_loaded --force
-  spin "Installing Node.js 22..." bash -c ". \"$NVM_DIR/nvm.sh\" && nvm install 22 --no-progress"
+  # shellcheck disable=SC2016 # The child shell expands its nvm environment.
+  spin "Installing Node.js 22..." bash -c 'umask g-w,o-w; . "$NVM_DIR/nvm.sh" && nvm install 22 --no-progress'
   ensure_nvm_loaded --force
   nvm use 22 --silent
   nvm alias default 22 2>/dev/null || true

@@ -3,41 +3,42 @@
 
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { expect } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 
 import YAML from "yaml";
 
-import { HERMES_INTERFACE_DEFAULTS } from "../../../src/lib/config/model.ts";
-import { hasExportExcludedMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
+import { HERMES_INTERFACE_DEFAULTS } from "../../../../src/lib/config/model.ts";
+import { hasExportExcludedMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
 import {
   exportedExplicitPolicy,
   V1_IMAGE_REF_PLACEHOLDER,
-} from "../../../src/lib/domain/config/export-document.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
-import { fingerprintOpenShellSandboxId } from "../../../src/lib/adapters/openshell/sandbox-identity.ts";
+} from "../../../../src/lib/domain/config/export-document.ts";
+import { V1ALPHA1_CHECKED_REVISION } from "../../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
+import { fingerprintOpenShellSandboxId } from "../../../../src/lib/adapters/openshell/sandbox-identity.ts";
 import {
   namedOpenShellGateway,
   cliOpenShellSandboxPolicyReader,
-} from "../../../src/lib/adapters/openshell/sandbox-policy-cli.ts";
-import { load, save } from "../../../src/lib/state/registry/persistence.ts";
-import type { ArtifactSink } from "./artifacts.ts";
-import type { HostCliClient } from "./clients/host.ts";
-import { trustedSandboxShellScript, type SandboxClient } from "./clients/sandbox.ts";
-import type { CleanupRegistry } from "./cleanup.ts";
-import { expectedExportImageRef } from "./config-export-image-evidence.ts";
-import { redactString } from "./redaction.ts";
-import { CLI_ENTRYPOINT, REPO_ROOT } from "./paths.ts";
+} from "../../../../src/lib/adapters/openshell/sandbox-policy-cli.ts";
+import { load, save } from "../../../../src/lib/state/registry/persistence.ts";
+import type { ArtifactSink } from "../../fixtures/artifacts.ts";
+import type { HostCliClient } from "../../fixtures/clients/host.ts";
+import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
+import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
+import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import { redactString } from "../../fixtures/redaction.ts";
+import { CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
 import {
   createV1ParseConsumer,
   summarizeV1Parse,
   type V1ParseSummary,
-} from "../../support/v1-parse-consumer.ts";
+} from "../../../support/v1-parse-consumer.ts";
 import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
-} from "./phases/config-export-validation.ts";
+} from "./config-export-validation.ts";
 
 interface HermesConfigExportLiveInput {
   readonly artifacts: ArtifactSink;
@@ -556,4 +557,12 @@ export async function verifyHermesConfigExportLive(
   await input.artifacts.writeJson("hermes-config-export-live-evidence.json", evidence);
   if (passed) await input.artifacts.writeText("hermes-config-export.yaml", nemoclawRaw);
   return { checked: true, passed };
+}
+
+export async function assertHermesConfigExport(
+  input: HermesConfigExportLiveInput,
+): Promise<boolean> {
+  const result = await verifyHermesConfigExportLive(input);
+  expect(result.passed, "see hermes-config-export-live-evidence.json").toBe(true);
+  return result.checked;
 }

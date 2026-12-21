@@ -1098,10 +1098,10 @@ Both jobs verify that the SDK connection API loads before running tests.
 This keeps the private optional dependency available for SDK-backed commands such as configuration export.
 
 For Docker, the shared fake messaging API fixture publishes its credential-free proxy on
-`127.0.0.1` for the default OpenShell 0.1.9 host networking. Podman retains `0.0.0.0` publication.
+`127.0.0.1` for the default OpenShell 0.1.13 host networking. Podman retains `0.0.0.0` publication.
 The API container remains on an internal network without published ports.
 
-The `network-policy` target also owns live configuration-export evidence for #10938, #11854, and PR #11065.
+The `config-export-sandbox-policy` checks run in the `network-policy` target for #10938, #11854, and PR #11065.
 After restricted OpenClaw onboarding with two read-only agents, it invokes the candidate `config export` command through the real SDK connection.
 It requires the command to reject the secondary-agent roster without producing a document.
 It then changes the fixture's recorded sandbox fingerprint and again requires export to fail without creating a file.
@@ -1112,7 +1112,7 @@ adapter tests own individual wire shapes and malformed responses, while successf
 export evidence remains with its owning scenarios. The assertion budget is lowered with the removed
 successful-export checks.
 
-The `security-posture-hermes` target owns the corresponding live Hermes export evidence for #11286.
+The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
 After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
 and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
 the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
@@ -3202,6 +3202,24 @@ child environment does not inherit the active gateway selection.
 Source tests own receipt validation, endpoint selection, configuration, and
 lifecycle handoffs. The live cases own consumer execution, credential
 substitution, and sandbox isolation.
+
+## Config export E2E
+
+The `config-export-*` selector aliases run existing E2E jobs and reuse their sandbox setup.
+The job entry points remain directly under `live/`.
+The shared export validation helpers live under [`live/config-export/`](live/config-export/).
+
+| Migration feature | Selector or job | Export evidence |
+| --- | --- | --- |
+| Hosted inference | `config-export-inference-hosted-hermes` and the typed E2E targets | OpenAI-compatible hosted route YAML and Hermes launcher parity |
+| Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
+| Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
+| Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | Base policy in the exported YAML, plus refusal for secondary agents or identity drift |
+| v1 validation | [Typed E2E targets](live/registry-targets.test.ts) | Required v1 parsing on Docker, export refusal on Podman, and evidence for targets that produce no sandbox |
+
+The local inference, Hermes, messaging, and policy selectors reuse the `gpu-e2e`,
+`security-posture-hermes`, `hermes-discord`, and `network-policy` jobs.
+The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on success.
 
 ## Fixed hosted provider qualification
 

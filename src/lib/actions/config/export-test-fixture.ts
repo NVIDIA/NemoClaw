@@ -19,6 +19,7 @@ export async function exportSnapshots(
   releaseLookup?: {
     v1Release?: string;
     lookupV1ImagePin: NonNullable<ConfigExportDependencies["lookupV1ImagePin"]>;
+    latestV1Release?: ConfigExportDependencies["latestV1Release"];
   },
 ) {
   let index = 0;
@@ -38,6 +39,7 @@ export async function exportSnapshots(
       writeStdout,
       publish,
       lookupV1ImagePin: releaseLookup?.lookupV1ImagePin,
+      latestV1Release: releaseLookup?.latestV1Release,
     },
   );
   return { outcome, read, writeStdout, publish };
