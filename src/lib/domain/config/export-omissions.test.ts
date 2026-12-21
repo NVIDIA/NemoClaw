@@ -5,20 +5,29 @@ import { describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import {
+  braveSnapshot,
   dcodeSnapshot,
   entry,
   hermesSnapshot,
   proxySnapshot,
+  sandboxId,
   snapshot,
+  tavilySnapshot,
   tunedSnapshot,
 } from "./export-source-test-fixture";
 
-async function omittedFields(source: Parameters<typeof exportSnapshots>[0][number]) {
+async function exportedOmissions(source: Parameters<typeof exportSnapshots>[0][number]) {
   const result = await exportSnapshots([source]);
   expect(result.outcome.ok).toBe(true);
-  return (result.outcome as unknown as { omissions: { field: string }[] }).omissions.map(
-    ({ field }) => field,
-  );
+  return (
+    result.outcome as unknown as {
+      omissions: { field: string; kind: string; message: string }[];
+    }
+  ).omissions;
+}
+
+async function omittedFields(source: Parameters<typeof exportSnapshots>[0][number]) {
+  return (await exportedOmissions(source)).map(({ field }) => field);
 }
 
 describe("export omissions (#14580)", () => {
@@ -48,6 +57,33 @@ describe("export omissions (#14580)", () => {
     expect(await omittedFields(source())).toEqual(
       expect.arrayContaining(["interfaces", "image.ref"]),
     );
+  });
+
+  it.each([
+    { provider: "brave", source: braveSnapshot, label: "Brave" },
+    { provider: "tavily", source: () => tavilySnapshot("openclaw"), label: "Tavily" },
+  ])(
+    "flags the OpenClaw $provider plugin volume and the unpinned provider for review (#15388)",
+    async ({ provider, source, label }) => {
+      const search = (await exportedOmissions(source())).filter(({ field }) =>
+        field.startsWith("webSearch"),
+      );
+      expect(search.map(({ field, kind }) => [field, kind])).toEqual([
+        ["webSearch", "review"],
+        ["webSearch.provider", "review"],
+      ]);
+      expect(search[0]!.message).toContain(
+        `${label} search plugin, so the export loads it from the openclaw-search-plugins-${sandboxId} volume at /sandbox/plugins/${provider}`,
+      );
+      expect(search[0]!.message).toContain(`@openclaw/${provider}-plugin`);
+      expect(search[1]!.message).toContain("tools.web.search.provider");
+      expect(search[1]!.message).toContain(`Keep ${label} the agent's only search key`);
+    },
+  );
+
+  it("needs no search review for Hermes, whose Tavily client ships in its image (#15388)", async () => {
+    const fields = await omittedFields(tavilySnapshot("hermes"));
+    expect(fields.filter((field) => field.startsWith("webSearch"))).toEqual([]);
   });
 
   it("stays quiet about fields a Deep Agents source does not have", async () => {

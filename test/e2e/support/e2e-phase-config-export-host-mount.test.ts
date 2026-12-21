@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { document } from "./config-export-consumer-evidence-fixture.ts";
-import { hostMountVerifications } from "../fixtures/phases/config-export-validation.ts";
+import { hostMountVerifications } from "../live/config-export/config-export-validation.ts";
 
 const mount = {
   source: "/tmp/e2e-host-mount-AbC123",

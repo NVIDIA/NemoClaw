@@ -744,7 +744,7 @@ describe("config export source verification (#10938)", () => {
         "spec.sandboxes[].runtime.customImage",
         "spec.sandboxes[].runtime.gpu",
         "spec.sandboxes[].observability",
-        "spec.sandboxes[].integrations.webSearch",
+        "source.webSearch",
         "spec.sandboxes[].integrations.messaging",
         "spec.sandboxes[].harness.kind",
         "spec.inferenceProviders",

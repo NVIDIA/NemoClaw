@@ -96,6 +96,13 @@ export function reviewedOpenShellMcpRuntime(version: string) {
       gateway = "865e8c5ae15a599ca001d023efc137527ff8e102b0cccb90a85184a1c6e33978";
       standaloneSandbox = "6c3afd40f40922c9c84be19460779c951b61c6c542aaa95e4c2c8a4b0e7f48c4";
       break;
+    case "0.1.13":
+      sourceSha = "18fae6bd0f145b6dcff94069478f2f5163e4f3de";
+      supervisorDigest = "ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433";
+      cli = "8df83f1bd01a8a18b2fe02503d2edd29fc573a6a2c843178b435a2e62361c401";
+      gateway = "b17c9b19447af99aa0b0158160d6ca1eb02842c87d32995e6f9e78233452f1a3";
+      standaloneSandbox = "cfed25ebeb6162ac770a467fbb996d567a41ba520b635e9eae6c6b43a338a1c5";
+      break;
     case "0.1.12":
       sourceSha = "2b9b535669d7348d109ca3193a8114eb30d53435";
       supervisorDigest = "3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f";

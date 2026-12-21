@@ -11,7 +11,7 @@ import type { HostCliClient, SandboxClient } from "../fixtures/clients/index.ts"
 import { sandboxAccessEnv, validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { applyFixtureProviderPolicyEndpoint } from "../fixtures/gateway-providers.ts";
-import { verifyHermesConfigExportLive } from "../fixtures/hermes-config-export-live.ts";
+import { assertHermesConfigExport } from "./config-export/config-export-hermes.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import { buildProcessTokenProbe } from "../fixtures/process-token-probe.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
@@ -498,7 +498,7 @@ test(
     ).toBe(true);
 
     progress.phase("verify config export refuses persisted Discord messaging");
-    const configExport = await verifyHermesConfigExportLive({
+    await assertHermesConfigExport({
       artifacts,
       cleanup,
       enabled: true,
@@ -507,7 +507,6 @@ test(
       redactionValues,
       sandboxName: SANDBOX_NAME,
     });
-    expect(configExport.passed).toBe(true);
 
     progress.phase("exercise native Discord gateway rewrite");
     const fakeGateway = await startHermesFakeDiscordGateway(

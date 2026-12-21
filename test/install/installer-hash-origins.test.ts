@@ -84,7 +84,14 @@ cp "$FIXTURE_ROOT/\u0024{url##*/}" "$output"
 }
 
 describe("installer release origins", () => {
-  it.each(["0.0.116", "0.1.9", "0.1.10", "0.1.11"])(
+  it("binds OpenShell 0.1.13 to its official release and supervisor repositories", () => {
+    expect(openShellReleaseOrigins("0.1.13")).toEqual({
+      repository: "ai-openshell/openshell",
+      supervisor: "quay.io/ai-openshell/supervisor",
+    });
+  });
+
+  it.each(["0.0.116", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13"])(
     "checks manifests and formula at the official %s origin",
     (version) => {
       const repository = openShellReleaseOrigins(version).repository;
@@ -130,6 +137,8 @@ describe("installer release origins", () => {
     ["0.1.10", "other/openshell"],
     ["0.1.11", "NVIDIA/OpenShell"],
     ["0.1.11", "other/openshell"],
+    ["0.1.13", "NVIDIA/OpenShell"],
+    ["0.1.13", "other/openshell"],
   ])("rejects a formula from the wrong %s origin %s", (version, repository) => {
     const release = structuredClone(readOpenShellTrustRegistry().releases[0]!);
     release.version = version;

@@ -27,7 +27,8 @@ Keep fail-closed enforcement and preserve `best_effort` unchanged.
 
 Web-search export preserves Brave for OpenClaw and admits Tavily for OpenClaw and Hermes.
 The verifier checks the registered provider, its actual profile binding, credential names, and sandbox attachments.
-Hermes source deployments use the `tavily-hermes-v1` profile; exported intent selects `provider: tavily`.
+Hermes source deployments use the `tavily-hermes-v1` profile; both Tavily profiles export as one Tavily `kind: api` integration.
+Each search integration keeps its source profile's endpoint, key placement, and allowed requests, and a test compares the mapping with the shipped profiles.
 Only the primary agent receives the named integration grant. Disabled search creates no grant, and
 Deep Agents keeps its explicitly disabled export baseline. Missing or mismatched provider evidence
 must prevent publication. Export does not read provider credential values.

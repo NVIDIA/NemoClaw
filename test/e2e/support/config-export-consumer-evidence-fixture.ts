@@ -6,7 +6,7 @@ import { encodeManagedStartupProfile } from "../../../src/lib/onboard/managed-st
 import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
-import type { ConfigExportDocument } from "../fixtures/phases/config-export-validation.ts";
+import type { ConfigExportDocument } from "../live/config-export/config-export-validation.ts";
 import type { NemoClawInstance } from "../fixtures/phases/onboarding.ts";
 import type { NemoClawInstanceManifest } from "../registry/types.ts";
 
@@ -57,6 +57,37 @@ export function manifest(
   };
 }
 
+const SEARCH_ENDPOINTS = {
+  brave: "https://api.search.brave.com",
+  tavily: "https://api.tavily.com",
+} as const;
+
+/** The search API definition an export writes for each provider. */
+function searchApi(provider: "brave" | "tavily") {
+  return provider === "brave"
+    ? {
+        kind: "api",
+        endpoints: [SEARCH_ENDPOINTS.brave],
+        credential: { env: "BRAVE_API_KEY" },
+        sandboxEnv: "BRAVE_API_KEY",
+        authStyle: "header",
+        headerName: "X-Subscription-Token",
+        rules: ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].map((method) => ({
+          allow: { method, path: "/**" },
+        })),
+      }
+    : {
+        kind: "api",
+        endpoints: [SEARCH_ENDPOINTS.tavily],
+        credential: { env: "TAVILY_API_KEY" },
+        sandboxEnv: "TAVILY_API_KEY",
+        rules: [
+          { allow: { method: "POST", path: "/search" } },
+          { allow: { method: "POST", path: "/extract" } },
+        ],
+      };
+}
+
 export function document(
   overrides: {
     model?: string;
@@ -89,11 +120,7 @@ export function document(
       ...(overrides.searchProvider
         ? {
             integrations: {
-              [`${overrides.searchProvider}-search`]: {
-                kind: "webSearch",
-                provider: overrides.searchProvider,
-                credential: { env: `${overrides.searchProvider.toUpperCase()}_API_KEY` },
-              },
+              [`${overrides.searchProvider}-search`]: searchApi(overrides.searchProvider),
             },
           }
         : {}),
@@ -174,7 +201,10 @@ export function searchConsumerEvidence(
       },
     },
     integrations: {
-      [integration]: { provider: search.provider, credentialReference: search.credentialReference },
+      [integration]: {
+        endpoints: [SEARCH_ENDPOINTS[search.provider]],
+        credentialReference: search.credentialReference,
+      },
     },
   };
 }
