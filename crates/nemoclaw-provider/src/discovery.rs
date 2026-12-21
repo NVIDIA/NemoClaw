@@ -3,7 +3,7 @@
 //! Whether an engine meets a managed gateway's prerequisites for a compute
 //! driver. `host_engine` reads the engine's facts.
 
-use crate::provider::ConfiguredBackend;
+use crate::configured_backend::ConfiguredBackend;
 use async_trait::async_trait;
 use nemoclaw_discovery::{
     DiscoveryRequest, Engines, GATEWAY_PORT_TAKEN, ObservationStatus, check_gateway_port,

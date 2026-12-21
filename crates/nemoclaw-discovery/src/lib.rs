@@ -32,12 +32,12 @@ pub use facts::{
     observe_gateway_prerequisites, observe_hardware, observe_host,
 };
 pub use hardware::{EngineFeatures, GpuObservation, HardwareObservation, engine_features};
-#[cfg(feature = "client")]
-pub use inference::observe_endpoint;
 pub use inference::{
     AuthenticationStatus, CredentialObservation, EndpointObservation, EndpointRequest,
     observe_credential,
 };
+#[cfg(feature = "client")]
+pub use inference_catalog::observe_endpoint;
 #[cfg(feature = "client")]
 pub use local::local_engine_candidates;
 #[cfg(feature = "client")]
