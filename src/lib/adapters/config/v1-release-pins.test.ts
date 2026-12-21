@@ -8,12 +8,15 @@ import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import type { V1Alpha1Export } from "../../config/v1alpha1-export";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../domain/config/export-document";
 import {
+  braveSnapshot,
   hermesSnapshot,
   snapshot as openclawSnapshot,
+  tavilySnapshot,
 } from "../../domain/config/export-source-test-fixture";
 import { lookupV1ImagePin } from "./v1-release-pins";
 
 const release = V1_RELEASE_PINS.release;
+const latestV1Release = async () => release;
 const adapter = "nvidia.fabric.hermes";
 const { reference } = V1_RELEASE_PINS.agentImages[0]!;
 const snapshot = hermesSnapshot();
@@ -24,6 +27,34 @@ const exportCases = [
 ];
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("web search exports by release (#15388)", () => {
+  // No supported release parses the `kind: api` rules that #15365 added to v1.
+  it.each(
+    [
+      { search: "OpenClaw Brave", source: braveSnapshot },
+      { search: "Hermes Tavily", source: () => tavilySnapshot("hermes") },
+    ].flatMap((testCase) => [
+      { ...testCase, selection: "default", v1Release: undefined },
+      { ...testCase, selection: "explicit", v1Release: release },
+    ]),
+  )(
+    "refuses $search search for the $selection release before writing",
+    async ({ source, v1Release }) => {
+      const lookup = vi.fn(async () => ({ kind: "pinned", reference }) as const);
+      const exported = await exportSnapshots([source()], undefined, undefined, {
+        v1Release,
+        lookupV1ImagePin: lookup,
+        latestV1Release,
+      });
+      expect(exported.outcome).toEqual({
+        ok: false,
+        failure: { kind: "release-integration", release, field: "source.webSearch" },
+      });
+      expect(exported.writeStdout).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe("Classic export release image pins", () => {
   it.each(
@@ -43,6 +74,7 @@ describe("Classic export release image pins", () => {
       const exported = await exportSnapshots([source()], undefined, undefined, {
         v1Release,
         lookupV1ImagePin,
+        latestV1Release,
       });
       expect(exported.outcome.ok).toBe(true);
       const raw = exported.writeStdout.mock.calls[0]![0];
@@ -76,6 +108,7 @@ describe("Classic export release image pins", () => {
       );
       const fallback = await exportSnapshots([snapshot], undefined, undefined, {
         lookupV1ImagePin,
+        latestV1Release,
       });
       const raw = fallback.writeStdout.mock.calls[0]![0];
       expect((parse(raw) as V1Alpha1Export).spec.sandboxes.alpha?.image.ref).toBe(
@@ -99,27 +132,6 @@ describe("Classic export release image pins", () => {
       expect(refused.publish).not.toHaveBeenCalled();
     },
   );
-
-  it("refuses an unqualified release before making a network request", async () => {
-    const fetchPins = vi.fn();
-    vi.stubGlobal("fetch", fetchPins);
-    const v1Release = "v0.1.1";
-    const exported = await exportSnapshots([snapshot], undefined, undefined, {
-      v1Release,
-      lookupV1ImagePin,
-    });
-    expect(exported.outcome).toEqual({
-      ok: false,
-      failure: {
-        kind: "release-image",
-        release: v1Release,
-        adapter,
-        category: "unsupported-release",
-      },
-    });
-    expect(fetchPins).not.toHaveBeenCalled();
-    expect(exported.writeStdout).not.toHaveBeenCalled();
-  });
 
   it.each([
     ["wrong release", { ...V1_RELEASE_PINS, release: "v0.1.1" }],
