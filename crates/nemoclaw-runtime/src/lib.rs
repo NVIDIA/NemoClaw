@@ -22,6 +22,8 @@ mod execution;
 #[cfg(test)]
 #[path = "../../test-support/http.rs"]
 mod http_fixture;
+#[cfg(any(test, all(feature = "execution", target_os = "linux")))]
+mod readiness;
 #[cfg(all(feature = "execution", target_os = "linux"))]
 pub use execution::run;
 

@@ -64,6 +64,16 @@ fn owned(driver: &str) -> Vec<String> {
         .iter()
         .map(|key| (*key).to_owned())
         .chain(
+            [
+                "openshell.supervisor.network.additional_ca_bundle",
+                // OpenShell maps this legacy key to the same setting.
+                "openshell.drivers.podman.additional_ca_bundle",
+            ]
+            .into_iter()
+            .filter(|_| driver == "docker")
+            .map(String::from),
+        )
+        .chain(
             driver_keys
                 .iter()
                 .map(|key| format!("openshell.drivers.{driver}.{key}")),

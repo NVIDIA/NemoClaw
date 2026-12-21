@@ -59,6 +59,7 @@ pub(crate) fn definitions() -> [crate::Definition; 2] {
         )
         .optional(&["endpoint"])
         .reset_when_omitted(&["endpoint"])
-        .computed("data_path", carry_prior),
+        .computed("data_path", carry_prior)
+        .computed("mountpoint", carry_prior),
     ]
 }

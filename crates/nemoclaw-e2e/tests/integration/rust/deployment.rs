@@ -425,7 +425,7 @@ async fn shell_restriction_and_restore_replace_only_the_target_sandbox() {
 }
 
 /// One document carries the authored settings that export must reproduce:
-/// a search API with REST rules and an MCP API, an authored inference API, native harness
+/// a search API with REST rules and a booking API with MCP rules, an inference API, native harness
 /// settings, network grants, service exposures, and a second sandbox's tool
 /// limit and middleware binding. The bundle's CLI exports what the SDK
 /// applied, and reapplying the export changes nothing. Each kind of observed
@@ -444,7 +444,8 @@ async fn authored_settings_survive_cli_export_and_drift_stops_plan_and_export() 
             "rules":[{"allow":{"method":"POST","path":"/search"}},
                 {"allow":{"method":"POST","path":"/extract"}}]},
         "bookings": {"kind":"api", "endpoints":["https://bookings.example.com/mcp"],
-            "credential":{"env":"BOOKINGS_API_KEY"}}
+            "credential":{"env":"BOOKINGS_API_KEY"}, "sandboxEnv":"BOOKINGS_KEY",
+            "mcp":{"rules":[{"allow":{"method":"tools/call","tool":"get_quote"}}]}}
     }))
     .unwrap();
     document
@@ -478,6 +479,12 @@ async fn authored_settings_survive_cli_export_and_drift_stops_plan_and_export() 
     .unwrap();
     let sandbox = document.spec.sandboxes.get_mut("assistant").unwrap();
     sandbox.agent.integration_refs = vec!["search".into(), "bookings".into()];
+    sandbox.agent.mcp = serde_json::json!({"servers":{"bookings":{
+        "transport":"streamable-http", "url":"https://bookings.example.com/mcp",
+        "exposure":"harness_native", "custom_headers":{"Authorization":"Bearer ${BOOKINGS_KEY}"}
+    }}})
+    .as_object()
+    .cloned();
     sandbox.harness.as_mut().unwrap().settings =
         Some(serde_json::from_value(serde_json::json!({"tools":{"toolSearch":true}})).unwrap());
     sandbox.network = serde_json::from_value(serde_json::json!({
@@ -497,6 +504,33 @@ async fn authored_settings_survive_cli_export_and_drift_stops_plan_and_export() 
     let lifecycle = Lifecycle::start(&document.yaml().unwrap()).await;
     let created = lifecycle.apply_result().await;
     let effects = lifecycle.fixture.state.lock().unwrap().effects;
+    {
+        let state = lifecycle.fixture.state.lock().unwrap();
+        let profile = state
+            .profiles
+            .values()
+            .find(|profile| profile.id.starts_with("nemoclaw-api-bookings-"))
+            .expect("the gateway received the booking profile");
+        let [endpoint] = profile.endpoints.as_slice() else {
+            panic!("the credential must have one exact endpoint");
+        };
+        assert_eq!(endpoint.path, "/mcp");
+        assert_eq!(endpoint.protocol, "mcp");
+        assert_eq!(
+            endpoint.access(),
+            openshell_core::proto::NetworkAccessPreset::Unspecified
+        );
+        assert_eq!(
+            endpoint.enforcement(),
+            openshell_core::proto::NetworkEnforcementMode::Enforce
+        );
+        let [rule] = endpoint.rules.as_slice() else {
+            panic!("the booking profile must allow only one tool");
+        };
+        let allow = rule.allow.as_ref().unwrap();
+        assert_eq!(allow.method, "tools/call");
+        assert_eq!(allow.params["name"].glob, "get_quote");
+    }
     // The assistant's creation carries its exposures; an omitted mode stays
     // omitted, so OpenShell applies its own default.
     let mut seen: Vec<_> = lifecycle

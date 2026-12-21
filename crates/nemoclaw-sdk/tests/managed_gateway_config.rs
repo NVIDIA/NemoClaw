@@ -187,3 +187,80 @@ fn an_external_gateway_takes_no_config() {
         "{error}"
     );
 }
+
+#[test]
+fn docker_delivers_the_destination_ca_to_the_gateway_without_changing_storage() {
+    let mut input: Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/platforms/docker/gateway-only.yaml"
+    ))
+    .unwrap();
+    let generations: Generations = [("managed_gateway".into(), "a".repeat(32))].into();
+    let compile = |document: &Document| {
+        nemoclaw_sdk::compile::compile_runtime(document, &generations, "0.1.0").unwrap()
+    };
+    let without = compile(&Document::parse(input.to_string().as_bytes()).unwrap());
+    input["spec"]["gateway"]["target"]["docker"]["additionalCaBundle"] =
+        json!({"env": "DESKTOP_CA_FILE"});
+    let document = Document::parse(input.to_string().as_bytes()).expect("a Docker destination CA");
+    assert!(
+        document
+            .plan_credential_names()
+            .contains(&"DESKTOP_CA_FILE")
+    );
+    assert_eq!(
+        Document::parse(document.yaml().unwrap().as_bytes()).unwrap(),
+        document
+    );
+    let graph = compile(&document);
+    let gateway = &graph["resource"]["docker_container"]["managed_gateway_runtime"];
+    let mountpoint = "${openshell_gateway_storage.runtime.mountpoint}";
+    assert_eq!(
+        gateway["mounts"][1]["target"], mountpoint,
+        "keep the existing gateway state at the short socket path"
+    );
+    assert_eq!(
+        gateway["mounts"][1]["volume_options"][0]["subpath"],
+        "state"
+    );
+    let staged = format!("{mountpoint}/openshell/network-supervisor");
+    assert!(
+        gateway["volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|bind| bind["host_path"] == staged && bind["container_path"] == staged)
+    );
+    assert_eq!(
+        graph["data"]["openshell_docker_gateway_runtime"]["managed_gateway_runtime"]["mountpoint"],
+        mountpoint
+    );
+    assert_eq!(
+        graph["data"]["openshell_docker_gateway_runtime"]["managed_gateway_runtime"]["additional_ca_bundle_env"],
+        "DESKTOP_CA_FILE"
+    );
+    assert!(gateway["upload"].as_array().unwrap().iter().any(|file|
+        file["content"] == "${data.openshell_docker_gateway_runtime.managed_gateway_runtime.additional_ca_bundle}"
+        && file["permissions"] == "0444"
+    ), "Docker must install a read-only copy before starting the gateway");
+    assert_eq!(
+        graph["resource"]["openshell_gateway_storage"],
+        without["resource"]["openshell_gateway_storage"]
+    );
+    let target = &mut input["spec"]["gateway"]["target"];
+    *target = json!({"podman": target["docker"].take()});
+    target["podman"]["engine"] = json!("unix:///run/user/1000/podman/podman.sock");
+    let error = Document::parse(input.to_string().as_bytes()).unwrap_err();
+    assert!(error.to_string().contains("podman"), "{error}");
+}
+
+#[test]
+fn docker_reserves_the_destination_ca_setting_even_when_the_bundle_is_omitted() {
+    for config in [
+        json!({"openshell.supervisor.network": {"additional_ca_bundle": "/other"}}),
+        json!({"openshell": {"supervisor": {"network": {"additional_ca_bundle": "/other"}}}}),
+        json!({"openshell.drivers.podman": {"additional_ca_bundle": "/other"}}),
+    ] {
+        let error = managed("docker", Some(config)).unwrap_err();
+        assert!(error.contains("additional_ca_bundle"), "{error}");
+    }
+}

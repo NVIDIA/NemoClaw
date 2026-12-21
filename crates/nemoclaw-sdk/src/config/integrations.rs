@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 use super::{ConfigError, Document, NamedSandbox, SecretRef};
+pub use nemoclaw_openshell::api::McpPolicy;
 use nemoclaw_openshell::policy::PolicyAllowRule;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,14 +41,17 @@ pub struct Api {
     pub path_template: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "Vec<PolicyAllowRule>", length(min = 1))]
-    /// The only requests the key is sent with, as OpenShell allow rules that name a method and a path glob, such as GET /res/v1/web/search. OpenShell validates the rules, and they take exactly one HTTPS endpoint that names only a host. Without rules, the key reaches each endpoint's whole path subtree.
+    /// REST requests that can use the key, selected by method and path glob on one HTTPS host. Without rules or mcp, the key reaches each endpoint's whole path subtree.
     pub rules: Option<Vec<PolicyAllowRule>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "McpPolicy")]
+    /// MCP methods and tools that can use the key on one exact HTTP(S) endpoint. Omit rules at the integration level. Unavailable when APF serves the credential profile.
+    pub mcp: Option<McpPolicy>,
 }
 
 impl Api {
     /// The REST policy OpenShell enforces for the API's endpoint: the
-    /// requests its rules list, or none, which admits each endpoint's path
-    /// subtree.
+    /// requests its REST rules list, if present.
     pub(crate) fn rest_policy(&self) -> Option<String> {
         self.rules
             .as_ref()

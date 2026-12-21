@@ -1361,3 +1361,35 @@ fn editors_read_the_message_the_parser_reports_for_each_rule() {
     unread(&schema, "", &mut found);
     assert!(found.is_empty(), "{found:#?}");
 }
+
+#[test]
+fn an_mcp_credential_requires_one_endpoint_and_nonempty_rules_without_rest_rules() {
+    let validator = jsonschema::validator_for(&input_schema()).unwrap();
+    let mut document = input("agents/fabric-openclaw.yaml");
+    let api = json!({
+        "kind": "api",
+        "endpoints": ["https://bookings.example.com/mcp"],
+        "credential": {"env": "BOOKINGS_API_KEY"},
+        "mcp": {"rules": [{"allow":{"method":"tools/call", "tool":"get_quote"}}]}
+    });
+    let mut check = |api: &Value, accepted| {
+        document["spec"]["sandboxes"]["assistant"]["agent"]["integrations"] =
+            json!({"bookings": api});
+        agrees(&validator, &document, accepted);
+    };
+    check(&api, true);
+    for (key, value) in [
+        ("rules", json!([{"allow":{"method":"POST","path":"/mcp"}}])),
+        (
+            "endpoints",
+            json!(["https://one.example/mcp", "https://two.example/mcp"]),
+        ),
+        ("endpoints", json!(["wss://bookings.example.com/mcp"])),
+        ("mcp", json!({"rules":[]})),
+        ("mcp", json!({})),
+    ] {
+        let mut invalid = api.clone();
+        invalid[key] = value;
+        check(&invalid, false);
+    }
+}

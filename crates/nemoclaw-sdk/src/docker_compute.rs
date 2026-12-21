@@ -338,7 +338,11 @@ fn push_label(attrs: &mut Value, label: &str, value: impl ToString) {
         .expect("container attributes start with an owner label")
         .push(json!({"label": label, "value": value.to_string()}));
 }
-pub(crate) fn configure(graph: &mut Value, raw: &[Target]) -> Result<(), Error> {
+pub(crate) fn configure(
+    graph: &mut Value,
+    raw: &[Target],
+    additional_ca_bundle: Option<&crate::config::FileRef>,
+) -> Result<(), Error> {
     let mut providers = BTreeMap::new();
     for target in targets(raw)?.iter().filter(|target| {
         matches!(
@@ -549,15 +553,33 @@ pub(crate) fn configure(graph: &mut Value, raw: &[Target]) -> Result<(), Error> 
                     settings["apf_ca_env"] = json!(tls.ca.env);
                 }
             }
+            if let Some(ca) = additional_ca_bundle {
+                settings["additional_ca_bundle_env"] = json!(ca.env);
+            }
             literal(&mut settings);
             settings["data_path"] = json!("${openshell_gateway_storage.runtime.data_path}");
+            if additional_ca_bundle.is_some() {
+                // Keep the same state directory through CA addition and removal.
+                // Mount its contents at the shorter XDG path so the driver
+                // socket fits. Only the supervisor's staged certificates need
+                // the same absolute source path on the Docker host.
+                let home = "${openshell_gateway_storage.runtime.mountpoint}";
+                settings["mountpoint"] = json!(home);
+                attrs["mounts"].as_array_mut().unwrap().push(json!({
+                    "type": "volume", "source": gateway.volume(), "target": home,
+                    "volume_options": [{"subpath": "state"}]
+                }));
+                let staged = format!("{home}/openshell/network-supervisor");
+                attrs["volumes"].as_array_mut().unwrap().push(json!({
+                    "host_path": staged, "container_path": staged,
+                }));
+            }
             graph["data"][&source][&logical] = settings;
             for attribute in ["entrypoint", "command", "env"] {
                 attrs[attribute] = json!(format!("${{data.{source}.{logical}.{attribute}}}"));
             }
-            // Each new container receives the configuration file, and APF's
-            // CA when one verifies APF, before it starts. Docker replaces the
-            // container when either changes and keeps the storage.
+            // Docker replaces the gateway when an upload changes, including
+            // new certificates at the same client path, and keeps storage.
             let mut upload = vec![json!({
                 "file": "${openshell_gateway_storage.runtime.data_path}/gateway.toml",
                 "content": format!("${{data.{source}.{logical}.config_file}}"),
@@ -569,6 +591,13 @@ pub(crate) fn configure(graph: &mut Value, raw: &[Target]) -> Result<(), Error> 
                         crate::managed::APF_CA_FILE
                     ),
                     "content": format!("${{data.{source}.{logical}.apf_ca}}"),
+                }));
+            }
+            if additional_ca_bundle.is_some() {
+                upload.push(json!({
+                    "file": crate::managed::DESTINATION_CA_FILE,
+                    "content": format!("${{data.{source}.{logical}.additional_ca_bundle}}"),
+                    "permissions": "0444",
                 }));
             }
             attrs["upload"] = json!(upload);
@@ -1014,7 +1043,7 @@ mod tests {
         {
             service.as_object_mut().unwrap().remove("lifecycle");
         }
-        configure(&mut graph, &raw).unwrap();
+        configure(&mut graph, &raw, None).unwrap();
         let container = &graph["resource"]["docker_container"]["inference_service_inference_qwen"];
         assert_eq!(container["gpus"], "all");
         assert_eq!(container["must_run"], true);
@@ -1155,7 +1184,7 @@ mod tests {
                 .count(),
             1
         );
-        configure(&mut graph, &raw).unwrap();
+        configure(&mut graph, &raw, None).unwrap();
         let image = graph["resource"]["docker_image"]
             .as_object()
             .unwrap()

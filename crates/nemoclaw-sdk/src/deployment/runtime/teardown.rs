@@ -7,6 +7,15 @@ use super::*;
 // retained document and resource graph intact; narrow only subprocess secrets.
 pub(super) fn destroy_environment(document: &Document) -> Document {
     let mut environment = crate::deployment::opentofu::plan_environment(document);
+    // No gateway launches during destroy, even if its CA file is gone.
+    if let Some(local) = environment
+        .spec
+        .gateway
+        .as_managed_mut()
+        .and_then(|gateway| gateway.target.local_mut())
+    {
+        local.additional_ca_bundle = None;
+    }
     for sandbox in environment.spec.sandboxes.values_mut() {
         // Destroy never reads the image, so it needs no metadata path.
         sandbox.image.metadata = None;
@@ -280,6 +289,19 @@ fn validate_teardown_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn teardown_never_uploads_destination_ca_certificates() {
+        let mut input: Value = serde_saphyr::from_str(include_str!(
+            "../../../../../examples/platforms/docker/gateway-only.yaml"
+        ))
+        .unwrap();
+        input["spec"]["gateway"]["target"]["docker"]["additionalCaBundle"] =
+            json!({"env":"DESKTOP_CA_FILE"});
+        let document = Document::parse(input.to_string().as_bytes()).unwrap();
+        assert_eq!(document.credential_names(), ["DESKTOP_CA_FILE"]);
+        assert!(destroy_environment(&document).credential_names().is_empty());
+    }
 
     #[test]
     fn teardown_keeps_provisioning_identity_without_requesting_image_metadata() {
