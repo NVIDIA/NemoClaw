@@ -432,6 +432,45 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(fs.existsSync(path.join(root, "refused-duplicate-legacy.yaml"))).toBe(false);
   });
 
+  it("rejects Host: ${MCP_TOKEN} as a credential binding and omits the token reference from YAML", async () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    fs.mkdirSync(openclawDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({
+        mcp: {
+          servers: {
+            hostPlaceholder: {
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp",
+              headers: { Host: "${MCP_TOKEN}" },
+            },
+          },
+        },
+      }),
+    );
+
+    const command = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.mcpServers[0]).toMatchObject({
+      kind: "remote",
+      name: "hostPlaceholder",
+      safeCustomHeaders: {},
+      unverifiedTemplateHeader: true,
+    });
+    expect(parsed.mcpServers[0]).not.toHaveProperty("credentialEnv");
+
+    const { exportSnapshots } = await import("../../actions/config/export-test-fixture");
+    const { snapshot } = await import("../../domain/config/export-source-test-fixture");
+    const exported = await exportSnapshots([{ ...snapshot(), agentTooling: parsed }]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    expect(raw).not.toContain("MCP_TOKEN");
+    expect(raw).toContain("# omitted mcp.servers.hostPlaceholder ");
+  });
+
   it("retains a required non-secret query parameter from sandbox inspection through exported YAML", async () => {
     const root = makeSandboxRoot();
     const openclawDir = path.join(root, ".openclaw");

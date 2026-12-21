@@ -3,8 +3,21 @@
 
 import { raisePromptInterrupt } from "../core/prompt-terminal";
 import { pendingStdinEofError, takePendingStdinEof } from "../core/pending-stdin-eof";
+import {
+  HERMES_TOOL_GATEWAY_PRESET_IDS,
+  HERMES_TOOL_GATEWAY_PRESET_NAMES,
+  isHermesToolGatewayPreset,
+  type HermesToolGatewayPreset,
+} from "../domain/mcp-credential-target";
 import type { HermesAuthMethod } from "../hermes-provider-auth";
 import * as hermesProviderAuth from "../hermes-provider-auth";
+
+export {
+  HERMES_TOOL_GATEWAY_PRESET_IDS,
+  HERMES_TOOL_GATEWAY_PRESET_NAMES,
+  isHermesToolGatewayPreset,
+  type HermesToolGatewayPreset,
+};
 
 type PromptFn = (message: string) => Promise<string>;
 type RawInput = NodeJS.ReadStream & {
@@ -52,11 +65,12 @@ export const HERMES_TOOL_GATEWAY_PRESETS = [
     description: "Modal via Nous managed gateway",
     defaultSelected: false,
   },
-] as const;
-
-export const HERMES_TOOL_GATEWAY_PRESET_NAMES = new Set<string>(
-  HERMES_TOOL_GATEWAY_PRESETS.map((preset) => preset.name),
-);
+] as const satisfies readonly Readonly<{
+  name: HermesToolGatewayPreset;
+  label: string;
+  description: string;
+  defaultSelected: boolean;
+}>[];
 
 export function parseHermesToolGatewayPresetEnv(raw: string | null | undefined): string[] {
   const values = String(raw || "")

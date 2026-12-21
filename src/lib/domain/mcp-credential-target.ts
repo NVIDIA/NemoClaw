@@ -12,6 +12,43 @@ export const HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE = "nemoclaw-hermes-tool-g
 export const HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV =
   "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN" as const;
 
+export const HERMES_TOOL_GATEWAY_PRESET_IDS = [
+  "nous-web",
+  "nous-image",
+  "nous-audio",
+  "nous-browser",
+  "nous-code",
+] as const;
+export type HermesToolGatewayPreset = (typeof HERMES_TOOL_GATEWAY_PRESET_IDS)[number];
+
+export const HERMES_TOOL_GATEWAY_PRESET_NAMES: ReadonlySet<string> = new Set<string>(
+  HERMES_TOOL_GATEWAY_PRESET_IDS,
+);
+
+export function isHermesToolGatewayPreset(value: unknown): value is HermesToolGatewayPreset {
+  return typeof value === "string" && HERMES_TOOL_GATEWAY_PRESET_NAMES.has(value);
+}
+
+const ALLOWED_MCP_CREDENTIAL_HEADER_NAMES = new Set([
+  "authorization",
+  "api-key",
+  "x-api-key",
+  "x-auth-token",
+  "x-access-token",
+  "x-mcp-api-key",
+  "x-subscription-key",
+  "x-subscription-token",
+]);
+
+export function isAllowedMcpCredentialHeaderName(
+  headerName: string,
+  authStyle: "bearer" | "header" = "header",
+): boolean {
+  const lower = headerName.toLowerCase();
+  if (!ALLOWED_MCP_CREDENTIAL_HEADER_NAMES.has(lower)) return false;
+  return authStyle === "bearer" ? lower === "authorization" : true;
+}
+
 export function deriveHermesToolGatewayProviderName(sandboxName: string): string {
   return `${sandboxName}-hermes-tool-gateway`;
 }

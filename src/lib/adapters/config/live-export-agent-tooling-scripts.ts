@@ -9,6 +9,7 @@ import type {
   ObservedStdioMcpServer,
 } from "../../domain/config/export-tooling-evidence";
 import {
+  isAllowedMcpCredentialHeaderName,
   isProvenSafeMcpLiteralHeader,
   isProvenSafeMcpStdioEnv,
 } from "../../domain/mcp-credential-target";
@@ -83,10 +84,12 @@ const NODE_IO_HELPERS = [
   "const CRED_KEY_RE = /(?:^|[_.-])(?:api[_-]?key|access[_-]?key|client[_-]?key|secret[_-]?key|auth[_-]?key|key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key|sig|signature|jwt)s?$/i;",
   "const SECRET_VAL_RE = /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\\.|Bearer\\s+[A-Za-z0-9_.+/=-]{8,})/;",
   "const SAFE_HDR_NAMES = new Set(['accept','accept-encoding','accept-language','cache-control','content-type','mcp-protocol-version','user-agent','x-client','x-client-name','x-client-version','x-trace']);",
+  "const SAFE_CRED_HDR_NAMES = new Set(['authorization','api-key','x-api-key','x-auth-token','x-access-token','x-mcp-api-key','x-subscription-key','x-subscription-token']);",
   "const SAFE_ENV_NAMES = new Set(['CI','COLORTERM','DEBUG','HOST','LANG','LC_ALL','LOG_FORMAT','LOG_LEVEL','MODE','NO_COLOR','NODE_ENV','PORT','PYTHONUNBUFFERED','RUST_LOG','SAFE_MODE','TERM','TZ']);",
   "function isSecretKey(k) { return !/(?:^|[_.-])public[_-]?keys?$/i.test(k) && CRED_KEY_RE.test(k); }",
   "function isSecretVal(v) { return typeof v === 'string' && (SECRET_VAL_RE.test(v) || v.includes('openshell:resolve:env:')); }",
   "function isSafeQueryVal(v) { return typeof v === 'string' && v.length <= 64 && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/,:-]*$/.test(v) && !/^[A-Za-z0-9_.+/=-]{20,}$/.test(v); }",
+  "function isSafeCredHdr(k, bearer) { if (typeof k !== 'string') return false; const l = k.toLowerCase(); return SAFE_CRED_HDR_NAMES.has(l) && (!bearer || l === 'authorization'); }",
   "function isSafeHeaderPair(k, v) { return typeof k === 'string' && SAFE_HDR_NAMES.has(k.toLowerCase()) && typeof v === 'string' && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/+;, -]{1,64}$/.test(v) && !/^[A-Za-z0-9_.+/=-]{20,}$/.test(v); }",
   "function isSafeEnvPair(k, v) { return typeof k === 'string' && SAFE_ENV_NAMES.has(k) && typeof v === 'string' && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/:-]{1,32}$/.test(v) && !/^[A-Za-z0-9_.-]{16,}$/.test(v); }",
   "function readNoFollow(p) {",
@@ -138,8 +141,8 @@ const NODE_MCP_HELPERS = [
   "    const mOs = /^(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})$/i.exec(v.trim());",
   "    const mEnv = /^(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}$/i.exec(v.trim());",
   "    const hasTpl = /\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v);",
-  "    if (mOs && !cred && !unverifiedTemplate) { cred = { env: mOs[2], origin: 'openshell-placeholder', authStyle: mOs[1] ? 'bearer' : 'header', headerName: k }; }",
-  "    else if (mEnv && !cred && !unverifiedTemplate) { cred = { env: mEnv[2], origin: 'env-template', authStyle: mEnv[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    if (mOs && isSafeCredHdr(k, Boolean(mOs[1])) && !cred && !unverifiedTemplate) { cred = { env: mOs[2], origin: 'openshell-placeholder', authStyle: mOs[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    else if (mEnv && isSafeCredHdr(k, Boolean(mEnv[1])) && !cred && !unverifiedTemplate) { cred = { env: mEnv[2], origin: 'env-template', authStyle: mEnv[1] ? 'bearer' : 'header', headerName: k }; }",
   "    else if (hasTpl) { unverifiedTemplate = true; }",
   "    else if (isSafeHeaderPair(k, v)) { safe[k] = v; }",
   "    else { literalCount += 1; }",
@@ -272,10 +275,12 @@ const PYTHON_IO_HELPERS = [
   "OS_ENV_RE = re.compile(r'^(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})$', re.I)",
   "TPL_ENV_RE = re.compile(r'^(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}$', re.I)",
   "SAFE_HDR_NAMES = {'accept','accept-encoding','accept-language','cache-control','content-type','mcp-protocol-version','user-agent','x-client','x-client-name','x-client-version','x-trace'}",
+  "SAFE_CRED_HDR_NAMES = {'authorization','api-key','x-api-key','x-auth-token','x-access-token','x-mcp-api-key','x-subscription-key','x-subscription-token'}",
   "SAFE_ENV_NAMES = {'CI','COLORTERM','DEBUG','HOST','LANG','LC_ALL','LOG_FORMAT','LOG_LEVEL','MODE','NO_COLOR','NODE_ENV','PORT','PYTHONUNBUFFERED','RUST_LOG','SAFE_MODE','TERM','TZ'}",
   "def is_secret_key(k): return isinstance(k, str) and not PUB_KEY_RE.search(k) and bool(CRED_KEY_RE.search(k))",
   "def is_secret_val(v): return isinstance(v, str) and (bool(SECRET_VAL_RE.search(v)) or 'openshell:resolve:env:' in v)",
   "def is_safe_query_val(v): return isinstance(v, str) and len(v) <= 64 and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/,:-]*$', v)) and not bool(re.match(r'^[A-Za-z0-9_.+/=-]{20,}$', v))",
+  "def is_safe_cred_hdr(k, bearer): return isinstance(k, str) and k.lower() in SAFE_CRED_HDR_NAMES and (not bearer or k.lower() == 'authorization')",
   "def is_safe_hdr_pair(k, v): return isinstance(k, str) and k.lower() in SAFE_HDR_NAMES and isinstance(v, str) and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/+;, -]{1,64}$', v)) and not bool(re.match(r'^[A-Za-z0-9_.+/=-]{20,}$', v))",
   "def is_safe_env_pair(k, v): return isinstance(k, str) and k in SAFE_ENV_NAMES and isinstance(v, str) and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/:-]{1,32}$', v)) and not bool(re.match(r'^[A-Za-z0-9_.-]{16,}$', v))",
   "def read_no_follow(p):",
@@ -331,8 +336,8 @@ const PYTHON_MCP_HELPERS = [
   "        if not isinstance(k, str) or not isinstance(v, str): continue",
   "        mos = OS_ENV_RE.match(v.strip()); mtpl = TPL_ENV_RE.match(v.strip())",
   "        has_tpl = bool(re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I))",
-  "        if mos and cred is None and not unv: cred = {'env': mos.group(2), 'origin': 'openshell-placeholder', 'authStyle': 'bearer' if mos.group(1) else 'header', 'headerName': k}",
-  "        elif mtpl and cred is None and not unv: cred = {'env': mtpl.group(2), 'origin': 'env-template', 'authStyle': 'bearer' if mtpl.group(1) else 'header', 'headerName': k}",
+  "        if mos and is_safe_cred_hdr(k, bool(mos.group(1))) and cred is None and not unv: cred = {'env': mos.group(2), 'origin': 'openshell-placeholder', 'authStyle': 'bearer' if mos.group(1) else 'header', 'headerName': k}",
+  "        elif mtpl and is_safe_cred_hdr(k, bool(mtpl.group(1))) and cred is None and not unv: cred = {'env': mtpl.group(2), 'origin': 'env-template', 'authStyle': 'bearer' if mtpl.group(1) else 'header', 'headerName': k}",
   "        elif has_tpl: unv = True",
   "        elif is_safe_hdr_pair(k, v): safe[k] = v",
   "        else: lit += 1",
@@ -577,18 +582,27 @@ function parseCredentialOrigin(
   return value === "openshell-placeholder" || value === "env-template" ? value : undefined;
 }
 
-function parseRemoteCredentialFields(
-  raw: Record<string, unknown>,
-): Partial<
-  Pick<ObservedRemoteMcpServer, "credentialEnv" | "credentialOrigin" | "authStyle" | "headerName">
-> {
-  if (typeof raw.credentialEnv !== "string") return {};
+function parseRemoteCredentialFields(raw: Record<string, unknown>): {
+  readonly fields: Partial<
+    Pick<ObservedRemoteMcpServer, "credentialEnv" | "credentialOrigin" | "authStyle" | "headerName">
+  >;
+  readonly rejectedHeader: boolean;
+} {
+  if (typeof raw.credentialEnv !== "string") return { fields: {}, rejectedHeader: false };
+  const authStyle = raw.authStyle === "header" ? "header" : "bearer";
+  const headerName = typeof raw.headerName === "string" ? raw.headerName : "Authorization";
+  if (!isAllowedMcpCredentialHeaderName(headerName, authStyle)) {
+    return { fields: {}, rejectedHeader: true };
+  }
   const origin = parseCredentialOrigin(raw.credentialOrigin);
   return {
-    credentialEnv: raw.credentialEnv,
-    ...(origin ? { credentialOrigin: origin } : {}),
-    authStyle: raw.authStyle === "header" ? "header" : "bearer",
-    ...(typeof raw.headerName === "string" ? { headerName: raw.headerName } : {}),
+    fields: {
+      credentialEnv: raw.credentialEnv,
+      ...(origin ? { credentialOrigin: origin } : {}),
+      authStyle,
+      ...(typeof raw.headerName === "string" ? { headerName: raw.headerName } : {}),
+    },
+    rejectedHeader: false,
   };
 }
 
@@ -603,6 +617,8 @@ function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServe
   const literalCount =
     typeof raw.literalSecretHeaderCount === "number" ? raw.literalSecretHeaderCount : 0;
   const headerCheck = sanitizeAllowedRemoteHeaders(raw.safeCustomHeaders);
+  const credCheck = parseRemoteCredentialFields(raw);
+  const unverified = raw.unverifiedTemplateHeader === true || credCheck.rejectedHeader;
   return {
     kind: "remote",
     name: raw.name,
@@ -612,9 +628,9 @@ function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServe
     transport: typeof raw.transport === "string" ? raw.transport : "",
     url: raw.url,
     ...(raw.embeddedCredentials === true ? { embeddedCredentials: true } : {}),
-    ...parseRemoteCredentialFields(raw),
+    ...credCheck.fields,
     safeCustomHeaders: headerCheck.safe,
-    ...(raw.unverifiedTemplateHeader === true ? { unverifiedTemplateHeader: true } : {}),
+    ...(unverified ? { unverifiedTemplateHeader: true } : {}),
     literalSecretHeaderCount: literalCount + headerCheck.droppedCount,
     oauthConfigured: raw.oauthConfigured === true,
   };

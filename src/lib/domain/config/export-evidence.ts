@@ -35,8 +35,8 @@ import type { SandboxEntry } from "../../state/registry/types";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { webSearchEnvFor } from "../../inference/web-search";
 import { webSearchProviderProfileId } from "../../inference/web-search/provider-profile";
+import { HERMES_TOOL_GATEWAY_PRESET_IDS } from "../mcp-credential-target";
 import {
-  HERMES_TOOL_GATEWAY_PRESETS,
   VerifiedExportAgentToolingSchema,
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,
@@ -373,9 +373,9 @@ const ExportAgentToolsSchema = Type.Object(
   {
     ...NemoClawAgentToolDisclosureSchema.properties,
     enabledGateways: Type.Optional(
-      Type.Array(Type.Union(HERMES_TOOL_GATEWAY_PRESETS.map((preset) => Type.Literal(preset))), {
+      Type.Array(Type.Union(HERMES_TOOL_GATEWAY_PRESET_IDS.map((preset) => Type.Literal(preset))), {
         minItems: 1,
-        maxItems: HERMES_TOOL_GATEWAY_PRESETS.length,
+        maxItems: HERMES_TOOL_GATEWAY_PRESET_IDS.length,
         uniqueItems: true,
       }),
     ),

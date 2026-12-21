@@ -11,7 +11,9 @@ import {
 } from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import { formatConfigExportFailure } from "../../cli/config-export-diagnostics";
+import { parseHermesToolGatewayPresetEnv } from "../../onboard/hermes-managed-tools";
 import {
+  HERMES_TOOL_GATEWAY_PRESET_IDS,
   HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
   HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
   deriveHermesToolGatewayProviderName,
@@ -424,17 +426,20 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
   });
 
   it("exports Hermes tool gateways, blocked toolsets, and plugin controls with report entries", async () => {
+    const onboardedGateways = parseHermesToolGatewayPresetEnv(
+      `${HERMES_TOOL_GATEWAY_PRESET_IDS[0]},${HERMES_TOOL_GATEWAY_PRESET_IDS[4]}`,
+    ) as Array<(typeof HERMES_TOOL_GATEWAY_PRESET_IDS)[number]>;
     const workload = managedWorkload(
       {
         ...hermesProfileInput(),
         toolDisclosure: "direct",
-        hermesToolGateways: ["nous-web", "nous-code"],
+        hermesToolGateways: onboardedGateways,
       },
       hermesImageRef,
     );
     const base = hermesSnapshot({
       toolDisclosure: "direct",
-      hermesToolGateways: ["nous-code", "nous-web"],
+      hermesToolGateways: [...onboardedGateways].reverse(),
       workload,
     });
     const gatewayProvider = deriveHermesToolGatewayProviderName("alpha");

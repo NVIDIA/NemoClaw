@@ -108,13 +108,8 @@ function sourceUsesMcpApiRules(source: VerifiedExportSource): boolean {
   );
 }
 
-function selectDefaultV1Release(source: VerifiedExportSource): string | undefined {
-  if (!sourceUsesMcpApiRules(source)) return SUPPORTED_V1_RELEASES[0];
-  return SUPPORTED_V1_RELEASES.find((release) => V1_RELEASES_WITH_API_RULES.includes(release));
-}
-
 async function resolveV1ExportImage(
-  source: VerifiedExportSource,
+  agent: VerifiedExportSource["agent"],
   requestedRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Promise<
@@ -124,9 +119,8 @@ async function resolveV1ExportImage(
 > {
   if (lookup === undefined && requestedRelease === undefined) return undefined;
 
-  const release = requestedRelease ?? selectDefaultV1Release(source);
-  if (release === undefined) return undefined;
-  const adapter = exportFabricAdapter(source.agent);
+  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  const adapter = exportFabricAdapter(agent);
   if (!SUPPORTED_V1_RELEASES.some((supported) => supported === release)) {
     return { kind: "release-image", release, adapter, category: "unsupported-release" };
   }
@@ -138,28 +132,21 @@ async function resolveV1ExportImage(
 }
 
 /**
- * A release whose parser predates `kind: api` rules rejects an export that emits `rules`. Explicit
- * incompatible releases always fail; default selection for MCP rules falls back to the unpinned
- * placeholder until a published release in `SUPPORTED_V1_RELEASES` supports `kind: api` rules.
+ * A release whose parser predates `kind: api` rules rejects an export that emits `rules`. The
+ * export targets the requested release, or the default one when it looks up release image pins.
  */
 function apiRulesReleaseFailure(
   source: VerifiedExportSource,
   requestedRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
+  if (!source.webSearch && !sourceUsesMcpApiRules(source)) return undefined;
   if (lookup === undefined && requestedRelease === undefined) return undefined;
-  if (source.webSearch !== undefined) {
-    const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
-    if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
-    return { kind: "release-integration", release, field: "source.webSearch" };
-  }
-  if (!sourceUsesMcpApiRules(source) || requestedRelease === undefined) return undefined;
-  if (V1_RELEASES_WITH_API_RULES.includes(requestedRelease)) return undefined;
-  return {
-    kind: "release-integration",
-    release: requestedRelease,
-    field: "spec.sandboxes[].agent.mcp.servers",
-  };
+  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
+  const field =
+    source.webSearch !== undefined ? "source.webSearch" : "spec.sandboxes[].agent.mcp.servers";
+  return { kind: "release-integration", release, field };
 }
 
 async function writeExport(
@@ -210,7 +197,7 @@ export async function runConfigExport(
     };
   }
   const image = await resolveV1ExportImage(
-    observation.source,
+    observation.source.agent,
     request.v1Release,
     dependencies.lookupV1ImagePin,
   );

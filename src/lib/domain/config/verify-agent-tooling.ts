@@ -25,16 +25,17 @@ import {
   deriveMcpBridgeProviderName,
   hasCredentialBearingMcpUrl,
   hasMcpHeaderTemplateSyntax,
+  isAllowedMcpCredentialHeaderName,
+  isHermesToolGatewayPreset,
   isMcpBridgeProviderCandidate,
   isProvenSafeMcpLiteralHeader,
   isProvenSafeMcpStdioEnv,
   isValidMcpServerName,
+  type HermesToolGatewayPreset,
 } from "../mcp-credential-target";
 import {
   MCP_BRIDGE_PROVIDER_PROFILE_ID,
-  isHermesToolGatewayPreset,
   mcpIntegrationSlug,
-  type HermesToolGatewayPreset,
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,
   type ObservedMcpServer,
@@ -480,11 +481,34 @@ function isSafeHttpsIntegrationUrl(rawUrl: string): boolean {
   }
 }
 
+function checkCredentialHeaderPrecondition(
+  server: ObservedRemoteMcpServer,
+  managed: boolean,
+): { readonly error?: ExportFinding; readonly omitReason?: string } | null {
+  const headerName = server.headerName ?? "Authorization";
+  const authStyle = server.authStyle ?? "bearer";
+  if (isAllowedMcpCredentialHeaderName(headerName, authStyle)) return null;
+  return managed
+    ? {
+        error: finding(
+          "spec.sandboxes[].agent.mcp.servers",
+          "unsupported",
+          "Managed MCP server credential header name is not supported by v1 API integrations.",
+        ),
+      }
+    : {
+        omitReason:
+          "credential header name is not supported by v1 API integrations; use Authorization or an allowed API-key header",
+      };
+}
+
 function checkCredentialPreconditions(
   server: ObservedRemoteMcpServer,
   credentialEnv: string,
 ): { readonly error?: ExportFinding; readonly omitReason?: string } | null {
   const managed = server.credentialOrigin === "openshell-placeholder";
+  const headerErr = checkCredentialHeaderPrecondition(server, managed);
+  if (headerErr) return headerErr;
   if (!isCredentialEnvironmentReferenceName(credentialEnv)) {
     return managed
       ? {

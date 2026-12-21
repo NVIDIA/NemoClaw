@@ -22,12 +22,6 @@ export const HERMES_TOOLING_SKILL_SECRET_CANARY = "test-fake-hermes-skill-body-s
 export const HERMES_LIVE_PUBLISHED_TOOLING: HermesPublishedToolingExpectations = {
   skillDirectories: [{ skill: HERMES_TOOLING_SKILL_PATH }],
   mcpServers: [HERMES_TOOLING_MCP_SERVER],
-  mcpIntegrations: {
-    [`mcp-${HERMES_TOOLING_MCP_SERVER}`]: {
-      endpoints: [HERMES_TOOLING_MCP_ORIGIN],
-      credentialReference: `env:${HERMES_TOOLING_MCP_ENV}`,
-    },
-  },
   reportSubstrings: [
     "# review skills.directories",
     `# review mcp.servers.${HERMES_TOOLING_MCP_SERVER}`,
@@ -61,7 +55,6 @@ function buildStageHermesToolingScript(): string {
     `mcp[${JSON.stringify(HERMES_TOOLING_MCP_SERVER)}] = {`,
     "    'transport': 'streamable-http',",
     `    'url': ${JSON.stringify(HERMES_TOOLING_MCP_URL)},`,
-    `    'headers': {'Authorization': ${JSON.stringify(`Bearer \${${HERMES_TOOLING_MCP_ENV}}`)}},`,
     "}",
     "cfg['mcp_servers'] = mcp",
     "cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding='utf-8')",

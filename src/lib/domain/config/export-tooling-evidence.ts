@@ -14,21 +14,6 @@ const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const MCP_BRIDGE_PROVIDER_PROFILE_ID = "nemoclaw-mcp-v1" as const;
 
-export const HERMES_TOOL_GATEWAY_PRESETS = [
-  "nous-web",
-  "nous-image",
-  "nous-audio",
-  "nous-browser",
-  "nous-code",
-] as const;
-export type HermesToolGatewayPreset = (typeof HERMES_TOOL_GATEWAY_PRESETS)[number];
-
-const HERMES_TOOL_GATEWAY_SET = new Set<string>(HERMES_TOOL_GATEWAY_PRESETS);
-
-export function isHermesToolGatewayPreset(value: unknown): value is HermesToolGatewayPreset {
-  return typeof value === "string" && HERMES_TOOL_GATEWAY_SET.has(value);
-}
-
 const BoundedString = Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText);
 const BoundedProseString = Type.String({
   minLength: 1,
