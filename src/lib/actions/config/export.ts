@@ -31,8 +31,6 @@ import type { ExportObservationResult } from "./observe-export-source";
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const CONFIG_EXPORT_RESULT_VERSION = 1 as const;
-// Add a release after its parser accepts the exported configuration. List the latest first.
-const SUPPORTED_V1_RELEASES = ["v0.1.0"] as const;
 // Web search exports write `kind: api` integrations with REST `rules`, which v1 added in
 // NVIDIA/NemoClaw#15365. List each supported release whose parser reads them.
 const V1_RELEASES_WITH_API_RULES: readonly string[] = [];
@@ -74,6 +72,7 @@ export interface ConfigExportDependencies {
     release: string,
     adapter: V1Alpha1FabricHarnessKind,
   ) => Promise<V1ImagePin>;
+  readonly latestV1Release?: () => Promise<string | undefined>;
   readonly createDocumentUid: () => NemoClawConfigDocumentUid;
   readonly publish: (path: string, contents: string, force: boolean) => YamlExportPublication;
   readonly writeStdout: (contents: string) => Promise<void>;
@@ -93,7 +92,7 @@ export type ConfigExportFailure =
       readonly kind: "release-image";
       readonly release: string;
       readonly adapter: V1Alpha1FabricHarnessKind;
-      readonly category: Exclude<V1ImagePin["kind"], "pinned"> | "unsupported-release";
+      readonly category: Exclude<V1ImagePin["kind"], "pinned">;
     }
   | {
       readonly kind: "release-integration";
@@ -112,23 +111,29 @@ export type ConfigExportOutcome =
     }
   | { readonly ok: false; readonly failure: ConfigExportFailure };
 
+/** The requested release, or the latest published one when release pins are looked up. */
+async function targetV1Release(
+  requestedRelease: string | undefined,
+  dependencies: ConfigExportDependencies,
+): Promise<string | undefined> {
+  if (requestedRelease !== undefined || dependencies.lookupV1ImagePin === undefined) {
+    return requestedRelease;
+  }
+  return dependencies.latestV1Release?.();
+}
+
 async function resolveV1ExportImage(
   agent: VerifiedExportSource["agent"],
   requestedRelease: string | undefined,
+  release: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Promise<
   | { readonly kind: "pinned"; readonly release: string; readonly reference: string }
   | Extract<ConfigExportFailure, { kind: "release-image" }>
   | undefined
 > {
-  if (lookup === undefined && requestedRelease === undefined) return undefined;
-
-  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  if (release === undefined) return undefined;
   const adapter = exportFabricAdapter(agent);
-  if (!SUPPORTED_V1_RELEASES.some((supported) => supported === release)) {
-    return { kind: "release-image", release, adapter, category: "unsupported-release" };
-  }
-
   const pin = (await lookup?.(release, adapter)) ?? { kind: "asset-unavailable" as const };
   if (pin.kind === "pinned") return { ...pin, release };
   if (requestedRelease === undefined) return undefined;
@@ -137,16 +142,17 @@ async function resolveV1ExportImage(
 
 /**
  * A release whose parser predates `kind: api` rules rejects a web search export. The export
- * targets the requested release, or the default one when it looks up release image pins.
+ * targets the requested release, or the latest published one when it looks up release image pins.
  */
 function webSearchReleaseFailure(
   source: VerifiedExportSource,
-  requestedRelease: string | undefined,
+  targetRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
   if (source.webSearch === undefined) return undefined;
-  if (lookup === undefined && requestedRelease === undefined) return undefined;
-  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  if (lookup === undefined && targetRelease === undefined) return undefined;
+  // Without a known latest release, still refuse rather than guess.
+  const release = targetRelease ?? "latest";
   if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
   return { kind: "release-integration", release, field: "source.webSearch" };
 }
@@ -157,13 +163,14 @@ function webSearchReleaseFailure(
  */
 function messagingReleaseFailure(
   messaging: MessagingExport,
-  requestedRelease: string | undefined,
+  targetRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
   // A channel that the export leaves out writes nothing for the release to read.
   if (Object.keys(messaging.integrations).length === 0) return undefined;
-  if (lookup === undefined && requestedRelease === undefined) return undefined;
-  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  if (lookup === undefined && targetRelease === undefined) return undefined;
+  // Without a known latest release, still refuse rather than guess.
+  const release = targetRelease ?? "latest";
   if (V1_RELEASES_WITH_CHANNEL_SETTINGS.includes(release)) return undefined;
   return { kind: "release-integration", release, field: "source.messaging" };
 }
@@ -215,17 +222,20 @@ export async function runConfigExport(
       },
     };
   }
+  const lookup = dependencies.lookupV1ImagePin;
+  const release = await targetV1Release(request.v1Release, dependencies);
   const image = await resolveV1ExportImage(
     observation.source.agent,
     request.v1Release,
-    dependencies.lookupV1ImagePin,
+    release,
+    lookup,
   );
   if (image?.kind === "release-image") return { ok: false, failure: image };
   // The release check, the YAML, and the report all read this one mapping of the channels.
   const messaging = exportMessaging(observation.source);
   const unreadable =
-    webSearchReleaseFailure(observation.source, request.v1Release, dependencies.lookupV1ImagePin) ??
-    messagingReleaseFailure(messaging, request.v1Release, dependencies.lookupV1ImagePin);
+    webSearchReleaseFailure(observation.source, release, lookup) ??
+    messagingReleaseFailure(messaging, release, lookup);
   if (unreadable) return { ok: false, failure: unreadable };
   const documentUid = dependencies.createDocumentUid();
   const config = buildExportConfig(

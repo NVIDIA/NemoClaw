@@ -208,8 +208,12 @@ async function setupDestroy(port = 19260) {
   };
 }
 
-async function setupJournaledRebuild(openshellDriver?: string) {
-  const h = await setup(19260, undefined, true, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+async function setupJournaledRebuild(
+  openshellDriver?: string,
+  port = 19260,
+  captureAuthority = true,
+) {
+  const h = await setup(port, undefined, captureAuthority, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
   h.registry.updateSandbox("alpha", {
     agent: "openclaw",
     ...(openshellDriver ? { openshellDriver } : {}),
@@ -264,6 +268,144 @@ describe("journaled rebuild recovery", () => {
   type JournalHarness = Awaited<ReturnType<typeof setupJournaledRebuild>>;
   beforeEach(() => {
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+  });
+
+  it("recovers a managed-service journaled rebuild after runtime.json is cleared (#14323)", async () => {
+    const h = await setupJournaledRebuild(undefined, 8080, false);
+    h.clearRuntime();
+
+    const gatewayService = await import("../../../onboard/docker-driver-gateway-service");
+    const procEntry = await import("../../../onboard/gateway/process-proc-entry");
+    const procEnv = await import("../../../onboard/gateway/process-environment");
+    const { resolveGatewayStateDirForPort } = await import("../../../onboard/gateway-binding");
+    const stateDir = resolveGatewayStateDirForPort({
+      home: testHome,
+      port: h.record.gatewayPort,
+    });
+    const gatewayBin = "/usr/bin/openshell-gateway";
+    const recordedMs = Date.parse(h.record.recordedAt);
+    const serviceEvidenceSpy = vi
+      .spyOn(gatewayService, "getTrustedActiveLinuxOpenShellGatewayUserServiceRuntimeEvidence")
+      .mockReturnValue({
+        pid: 4242,
+        executablePath: gatewayBin,
+        startedAtMs: recordedMs - 5_000,
+      });
+    const realStatSync = fs.statSync;
+    const statSpy = vi
+      .spyOn(fs, "statSync")
+      .mockImplementation(((target: fs.PathLike, opts?: never) =>
+        String(target) === "/proc/4242"
+          ? ({ uid: process.getuid?.() ?? 0 } as fs.Stats)
+          : realStatSync(target, opts)) as typeof fs.statSync);
+    const exeSpy = vi
+      .spyOn(procEntry, "readGatewayProcEntry")
+      .mockImplementation((pid, entry) => (pid === 4242 && entry === "exe" ? gatewayBin : null));
+    const envSpy = vi.spyOn(procEnv, "readGatewayProcessEnvironment").mockReturnValue({
+      OPENSHELL_DRIVERS: "docker",
+      OPENSHELL_SERVER_PORT: String(h.record.gatewayPort),
+      OPENSHELL_GRPC_ENDPOINT: `https://127.0.0.1:${h.record.gatewayPort}`,
+      OPENSHELL_DB_URL: `sqlite:${path.join(stateDir, "openshell.db")}`,
+      [procEnv.NEMOCLAW_OPENSHELL_SANDBOX_NAMESPACE_ENV]: procEnv.gatewayIdForStateDir(stateDir),
+    });
+
+    try {
+      // Un-authored recovery must fail closed if the managed service restarted after the failure.
+      serviceEvidenceSpy.mockReturnValueOnce({
+        pid: 4242,
+        executablePath: gatewayBin,
+        startedAtMs: recordedMs + 5_000,
+      });
+      const before = h.snapshot();
+      expect(() => h.run()).toThrow("runtime-ownership evidence is missing or inconsistent");
+      expect(h.snapshot()).toEqual(before);
+
+      // An unrestarted managed service predating the failure establishes ownership and resumes rebuild.
+      expect(h.run()).toBe(true);
+      expect(h.session.listRetainedSandboxRecoveryRecords()).toEqual([]);
+      expect(h.registry.getSandbox("alpha")).toEqual(h.source);
+    } finally {
+      serviceEvidenceSpy.mockRestore();
+      statSpy.mockRestore();
+      exeSpy.mockRestore();
+      envSpy.mockRestore();
+    }
+  });
+
+  it("captures createAuthority without runtime.json and survives a managed-service restart (#14323)", async () => {
+    const h = await setupJournaledRebuild(undefined, 8080, false);
+    h.clearRuntime();
+
+    const gatewayService = await import("../../../onboard/docker-driver-gateway-service");
+    const procEntry = await import("../../../onboard/gateway/process-proc-entry");
+    const procEnv = await import("../../../onboard/gateway/process-environment");
+    const { resolveGatewayStateDirForPort } = await import("../../../onboard/gateway-binding");
+    const { captureNativeDockerRecoveryAuthority } =
+      await import("../../../onboard/gateway/state-ownership");
+    const stateDir = resolveGatewayStateDirForPort({
+      home: testHome,
+      port: h.record.gatewayPort,
+    });
+    const gatewayBin = "/usr/bin/openshell-gateway";
+    let startedAtMs = Date.parse(h.record.recordedAt) - 10_000;
+    const serviceEvidenceSpy = vi
+      .spyOn(gatewayService, "getTrustedActiveLinuxOpenShellGatewayUserServiceRuntimeEvidence")
+      .mockImplementation(() => ({
+        pid: 4242,
+        executablePath: gatewayBin,
+        startedAtMs,
+      }));
+    const realStatSync = fs.statSync;
+    const statSpy = vi
+      .spyOn(fs, "statSync")
+      .mockImplementation(((target: fs.PathLike, opts?: never) =>
+        String(target) === "/proc/4242"
+          ? ({ uid: process.getuid?.() ?? 0 } as fs.Stats)
+          : realStatSync(target, opts)) as typeof fs.statSync);
+    const exeSpy = vi
+      .spyOn(procEntry, "readGatewayProcEntry")
+      .mockImplementation((pid, entry) => (pid === 4242 && entry === "exe" ? gatewayBin : null));
+    const envSpy = vi.spyOn(procEnv, "readGatewayProcessEnvironment").mockReturnValue({
+      OPENSHELL_DRIVERS: "docker",
+      OPENSHELL_SERVER_PORT: String(h.record.gatewayPort),
+      OPENSHELL_GRPC_ENDPOINT: `https://127.0.0.1:${h.record.gatewayPort}`,
+      OPENSHELL_DB_URL: `sqlite:${path.join(stateDir, "openshell.db")}`,
+      [procEnv.NEMOCLAW_OPENSHELL_SANDBOX_NAMESPACE_ENV]: procEnv.gatewayIdForStateDir(stateDir),
+    });
+
+    try {
+      const authority = captureNativeDockerRecoveryAuthority(
+        h.record.gatewayName,
+        h.record.gatewayPort,
+        h.session.loadSession()!.sessionId,
+      );
+      expect(authority).toEqual({
+        schemaVersion: 1,
+        runtime: "native-linux-default-docker",
+        reservationSessionId: h.session.loadSession()!.sessionId,
+        gatewayStateDir: stateDir,
+        daemonId: "original-daemon-id",
+      });
+      h.session.resolveRetainedSandboxRecovery(h.record, { preserveSession: true });
+      h.session.markRetainedSandboxRecovery("alpha", "identity lookup failed", undefined, {
+        gatewayName: h.record.gatewayName,
+        gatewayPort: h.record.gatewayPort,
+        lifecycleGeneration: h.record.lifecycleGeneration!,
+        createAttemptNonce: "a".repeat(62),
+        ...(authority ? { createAuthority: authority } : {}),
+      });
+      // Simulate a managed-service restart after the failure on the same default Docker daemon.
+      startedAtMs = Date.parse(h.record.recordedAt) + 30_000;
+
+      expect(h.run()).toBe(true);
+      expect(h.session.listRetainedSandboxRecoveryRecords()).toEqual([]);
+      expect(h.registry.getSandbox("alpha")).toEqual(h.source);
+    } finally {
+      serviceEvidenceSpy.mockRestore();
+      statSpy.mockRestore();
+      exeSpy.mockRestore();
+      envSpy.mockRestore();
+    }
   });
 
   it("preserves the rebuild journal and registry when runtime ownership evidence is missing (#14323)", async () => {

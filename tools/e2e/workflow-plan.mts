@@ -108,6 +108,7 @@ const REGISTRY_OWNING_PATHS = [
   "nemoclaw-blueprint/",
   "src/lib/onboard/",
   "test/e2e/fixtures/",
+  "test/e2e/live/config-export/config-export-validation.ts",
   "test/e2e/live/registry-targets.test.ts",
   "test/e2e/registry/",
   "tools/e2e/onboard-timeout-contract.mts",

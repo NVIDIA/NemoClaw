@@ -439,13 +439,14 @@ describe("messaging export (#15389)", () => {
     expect(text + JSON.stringify(omissions)).not.toContain(CREDENTIAL_HASH);
   });
 
-  // No supported release ships the Fabric adapters that accept channel settings. A stopped
+  // No published release ships the Fabric adapters that accept channel settings. A stopped
   // channel is left out of the export, so nothing in it needs them.
   it.each([
     {
       result: "refuses",
       channels: "a running channel",
       channel: { id: "discord" },
+      latest: V1_RELEASE_PINS.release,
       writes: 0,
       outcome: {
         ok: false,
@@ -457,15 +458,27 @@ describe("messaging export (#15389)", () => {
       },
     },
     {
+      result: "refuses",
+      channels: "a running channel and the latest release is unknown",
+      channel: { id: "discord" },
+      latest: undefined,
+      writes: 0,
+      outcome: {
+        ok: false,
+        failure: { kind: "release-integration", release: "latest", field: "source.messaging" },
+      },
+    },
+    {
       result: "still writes",
       channels: "only a stopped channel",
       channel: { id: "telegram", stopped: true },
+      latest: V1_RELEASE_PINS.release,
       writes: 1,
       outcome: { ok: true },
     },
   ] as const)(
-    "$result the export for a release image when the sandbox has $channels",
-    async ({ channel, writes, outcome }) => {
+    "$result the export with a release lookup when the sandbox has $channels",
+    async ({ channel, latest, writes, outcome }) => {
       const exported = await exportSnapshots(
         [messagingSnapshot("hermes", [channel])],
         undefined,
@@ -475,6 +488,7 @@ describe("messaging export (#15389)", () => {
             kind: "pinned",
             reference: V1_RELEASE_PINS.agentImages[0]!.reference,
           }),
+          latestV1Release: async () => latest,
         },
       );
 

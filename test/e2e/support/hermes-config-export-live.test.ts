@@ -13,7 +13,7 @@ import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
 import { messagingSnapshot } from "../../../src/lib/domain/config/export-messaging-test-fixture.ts";
-import { parseConfigExport } from "../fixtures/phases/config-export-validation.ts";
+import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 
@@ -43,7 +43,7 @@ import {
   type HermesConfigExportLiveEvidence,
   passesHermesConfigExportLiveEvidence,
   verifyHermesConfigExportLive,
-} from "../fixtures/hermes-config-export-live.ts";
+} from "../live/config-export/config-export-hermes.ts";
 
 const IMAGE_REF = "nvcr.io/nvidia/nemoclaw@sha256:" + "a".repeat(64);
 const EMPTY_MESSAGING_PLAN = MessagingSetupApplier.emptyPlan("hermes", "hermes");
@@ -302,7 +302,8 @@ describe("Hermes config export live evidence", () => {
     },
   );
 
-  // No supported release reads channel settings yet, so the live target expects this refusal.
+  // No published release reads channel settings yet, so the live target expects this refusal,
+  // whichever release the installed CLI names in it.
   // The first case is the CLI's stderr for a sandbox with a running channel, on Node 22.
   it.each([
     {
@@ -310,7 +311,7 @@ describe("Hermes config export live evidence", () => {
       stderr:
         "(node:4242) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n" +
         "(Use `node --trace-warnings ...` to show where the warning was created)\n" +
-        '  Config export failed for Agent Configs release "v0.1.0". source.messaging: this release can\'t read the channel settings that the exported messaging channels use.\n',
+        '  Config export failed for Agent Configs release "v0.1.1". source.messaging: this release can\'t read the channel settings that the exported messaging channels use.\n',
       passed: true,
     },
     {
