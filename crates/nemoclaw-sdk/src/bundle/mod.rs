@@ -12,6 +12,14 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// `directory`'s canonical path. On Windows it keeps a plain drive path, such
+/// as `C:\NemoClaw`, rather than the verbatim `\\?\C:\NemoClaw` that
+/// [`Path::canonicalize`] returns: the bundle's paths appear in generated
+/// READMEs and messages, and cmd.exe can't run a program at a verbatim path.
+fn canonical(directory: &Path) -> Result<PathBuf, Error> {
+    dunce::canonicalize(directory).map_err(|_| Error::Bundle("bundle directory is unavailable"))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct Manifest {
@@ -28,9 +36,7 @@ pub struct Bundle {
 }
 impl Bundle {
     pub fn open(directory: &Path) -> Result<Self, Error> {
-        let directory = directory
-            .canonicalize()
-            .map_err(|_| Error::Bundle("bundle directory is unavailable"))?;
+        let directory = canonical(directory)?;
         let bytes = fs::read(directory.join("manifest.json"))
             .map_err(|_| Error::Bundle("bundle manifest is unavailable"))?;
         let manifest: Manifest =
@@ -172,9 +178,7 @@ impl VerifiedBundle {
     /// # Errors
     /// Returns the verification error; failures are not remembered.
     pub fn open(&self, directory: &Path) -> Result<Bundle, Error> {
-        let directory = directory
-            .canonicalize()
-            .map_err(|_| Error::Bundle("bundle directory is unavailable"))?;
+        let directory = canonical(directory)?;
         let mut state = self
             .state
             .lock()
