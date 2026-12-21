@@ -1008,7 +1008,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
                 sourceKind: "native",
                 enabled: true,
                 transport: "streamable-http",
-                url: "https://bookings.example.com/mcp",
+                url: "https://bookings.example.com/mcp?tenant=acme&version=2",
                 credentialEnv: "BOOKINGS_API_KEY",
                 credentialOrigin: "openshell-placeholder",
                 authStyle: "bearer",
@@ -1065,7 +1065,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       });
       expect(parsedOpenClaw.document.spec.sandboxes.alpha.agent.mcp.servers.bookings).toEqual({
         transport: "streamable-http",
-        url: "https://bookings.example.com/mcp",
+        url: "https://bookings.example.com/mcp?tenant=acme&version=2",
         exposure: "harness_native",
         custom_headers: { Authorization: "Bearer ${BOOKINGS_API_KEY}" },
       });
@@ -1352,11 +1352,11 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     expect(raw).not.toContain(opaqueCanary);
     expect(JSON.stringify(result.outcome)).not.toContain(opaqueCanary);
     expect(raw).toContain("# omitted mcp.servers.opaque-vendor ");
-    const parsed = consumer.parse(raw);
-    expect(parsed.document.spec.sandboxes.alpha.agent.mcp.servers["tenant-docs"].url).toBe(
+    const doc = asExportedConfig(YAML.parse(raw));
+    expect(doc.spec.sandboxes.alpha!.agent.mcp?.servers["tenant-docs"]?.url).toBe(
       "https://api.example.com/mcp?tenant=acme&version=2",
     );
-    expect(parsed.document.spec.integrations["mcp-tenant-docs"].endpoints).toEqual([
+    expect(doc.spec.integrations?.["mcp-tenant-docs"]?.endpoints).toEqual([
       "https://api.example.com/mcp",
     ]);
   });
