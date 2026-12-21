@@ -6,7 +6,7 @@ import { encodeManagedStartupProfile } from "../../../src/lib/onboard/managed-st
 import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
-import type { ConfigExportDocument } from "../fixtures/phases/config-export-validation.ts";
+import type { ConfigExportDocument } from "../live/config-export/config-export-validation.ts";
 import type { NemoClawInstance } from "../fixtures/phases/onboarding.ts";
 import type { NemoClawInstanceManifest } from "../registry/types.ts";
 

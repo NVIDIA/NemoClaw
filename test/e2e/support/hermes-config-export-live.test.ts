@@ -40,7 +40,7 @@ import {
   type HermesConfigExportLiveEvidence,
   passesHermesConfigExportLiveEvidence,
   verifyHermesConfigExportLive,
-} from "../fixtures/hermes-config-export-live.ts";
+} from "../live/config-export/config-export-hermes.ts";
 
 const IMAGE_REF = "nvcr.io/nvidia/nemoclaw@sha256:" + "a".repeat(64);
 const EMPTY_MESSAGING_PLAN = MessagingSetupApplier.emptyPlan("hermes", "hermes");

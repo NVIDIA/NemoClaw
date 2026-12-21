@@ -910,6 +910,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     restoreCli: true,
     exposeCliBin: true,
     owningPaths: [
+      "test/e2e/live/config-export/config-export-validation.ts",
+      "test/e2e/live/config-export/config-export-inference-local.ts",
       "test/e2e/live/gpu-e2e-helpers.ts",
       "test/e2e/live/gpu-e2e-ollama.ts",
       "test/e2e/fixtures/native-local-chat.ts",
@@ -971,7 +973,10 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     runnerKey: "hermes-discord",
     hostPreparation: "hermes-swap",
     runnerComparison: true,
-    owningPaths: ["test/e2e/fixtures/hermes-config-export-live.ts"],
+    owningPaths: [
+      "test/e2e/live/config-export/config-export-hermes.ts",
+      "test/e2e/live/config-export/config-export-validation.ts",
+    ],
     environment: {
       ...hostedInference,
       NEMOCLAW_AGENT: "hermes",
@@ -1207,6 +1212,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     selector: "^network-policy:",
     shard: "live-probes",
     owningPaths: [
+      "test/e2e/live/config-export/config-export-sandbox-policy.ts",
       "test/e2e/live/network-policy-transient-provider.ts",
       "test/e2e/live/restricted-onboard-helpers.ts",
       "src/commands/config/",
@@ -1625,6 +1631,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     shard: "hermes",
     artifactLayout: "flat-shard",
     owningPaths: [
+      "test/e2e/live/config-export/config-export-validation.ts",
       ...SKILL_LIFECYCLE_OWNING_PATHS,
       "agents/hermes/manifest.yaml",
       "schemas/nemoclaw-config-v1.schema.json",
@@ -1634,7 +1641,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/adapters/fs/config-export-file.ts",
       "src/lib/config/",
       "src/lib/domain/config/",
-      "test/e2e/fixtures/hermes-config-export-live.ts",
+      "test/e2e/live/config-export/config-export-hermes.ts",
       "test/e2e/live/hermes-skill-lifecycle.ts",
     ],
     environment: {
