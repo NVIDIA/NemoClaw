@@ -40,6 +40,12 @@ describe("standard E2E execution profile", () => {
       },
     ],
     [
+      "hermes-only protoc scope",
+      (steps, index) => {
+        steps[index]!.if = "${{ inputs.catalogue_id == 'security-posture-hermes' }}";
+      },
+    ],
+    [
       "unconditional",
       (steps, index) => {
         delete steps[index]!.if;

@@ -38,10 +38,11 @@ export function mcpBridgePolicyDocument(
   sandboxName: string,
   server = OPENCLAW_TOOLING_MCP_SERVER,
   url = OPENCLAW_TOOLING_MCP_URL,
-  denyTools: readonly string[] = ["cancel_booking"],
+  denyTools: readonly string[] = [],
 ): string {
   const parsedUrl = new URL(url);
   const parsed = YAML.parse(policy) as Record<string, any>;
+  parsed.network_policies.api.endpoints.push({ host: "alerts.example.com", port: 443 });
   parsed.network_policies[`_provider_${sandboxName}_mcp_${server}`] = {
     name: `_provider_${sandboxName}_mcp_${server}`,
   };
@@ -468,14 +469,15 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
   return {
     outcome: "published",
     agentMatches: true,
+    cleanupSucceeded: true,
     consumerChecked: true,
     consumerPassed: true,
     credentialValuesOmitted: true,
     driftedMcpPreventedPublication: true,
     driftedMcpReported: true,
     harnessToolSettingsMatch: true,
+    mcpBridgePolicyMigrated: true,
     mcpIntegrationMatches: true,
-    mcpPolicyStrippedCredentialBinding: true,
     mcpProviderRulesOmitted: true,
     mcpServersMatch: true,
     reportLinesMatch: true,
@@ -487,6 +489,9 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly endpointUrl?: string;
   readonly mutatePublishedRaw?: (raw: string) => string;
   readonly driftedSucceeds?: boolean;
+  readonly stageToolingFails?: boolean;
+  readonly restoreFails?: boolean;
+  readonly mcpRemoveFails?: boolean;
 }) {
   const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-e2e-home-"));
   const disposables: Array<() => void> = [];
@@ -517,76 +522,113 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
     const baseRaw = await renderOpenClawLiveFixtureExport();
     const publishedRaw = options.mutatePublishedRaw ? options.mutatePublishedRaw(baseRaw) : baseRaw;
     let exportCount = 0;
+    let shellCount = 0;
+    let result: { passed: boolean } | null = null;
+    let error: Error | null = null;
 
-    const result = await verifyOpenClawToolingConfigExportLive({
-      artifacts: {
-        writeJson: async (name: string, payload: unknown) => {
-          writtenJson.push({ name, payload });
-        },
-        writeText: async (name: string, content: string) => {
-          writtenText.push({ name, content });
-        },
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["artifacts"],
-      cleanup: {
-        trackDisposable: (_label: string, fn: () => void) => {
-          disposables.push(fn);
-        },
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["cleanup"],
-      env: { HOME: home },
-      expectedSkillPath: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture/SKILL.md",
-      host: {
-        command: async (_bin: string, args: string[]) => {
-          hostCalls.push(args);
-          if (args[1] === "config" && args[2] === "export") {
-            exportCount += 1;
-            const outIdx = args.indexOf("--output");
-            const outPath = args[outIdx + 1]!;
-            if ((options.endpointUrl ?? "https://").startsWith("http:")) {
+    try {
+      result = await verifyOpenClawToolingConfigExportLive({
+        artifacts: {
+          writeJson: async (name: string, payload: unknown) => {
+            writtenJson.push({ name, payload });
+          },
+          writeText: async (name: string, content: string) => {
+            writtenText.push({ name, content });
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["artifacts"],
+        cleanup: {
+          trackDisposable: (_label: string, fn: () => void) => {
+            disposables.push(fn);
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["cleanup"],
+        env: { HOME: home },
+        expectedSkillPath:
+          "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture/SKILL.md",
+        host: {
+          command: async (_bin: string, args: string[]) => {
+            hostCalls.push(args);
+            if (args[2] === "mcp" && args[3] === "remove" && options.mcpRemoveFails) {
+              return {
+                exitCode: 1,
+                signal: null,
+                timedOut: false,
+                stdout: "",
+                stderr: "mcp remove failed",
+              };
+            }
+            if (args[1] === "config" && args[2] === "export") {
+              exportCount += 1;
+              const outIdx = args.indexOf("--output");
+              const outPath = args[outIdx + 1]!;
+              if ((options.endpointUrl ?? "https://").startsWith("http:")) {
+                return {
+                  exitCode: 2,
+                  signal: null,
+                  timedOut: false,
+                  stdout: "",
+                  stderr:
+                    "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): HTTPS required.",
+                };
+              }
+              if (exportCount === 1) {
+                fs.writeFileSync(outPath, publishedRaw);
+                return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+              }
+              if (options.driftedSucceeds) {
+                fs.writeFileSync(outPath, publishedRaw);
+                return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+              }
               return {
                 exitCode: 2,
                 signal: null,
                 timedOut: false,
                 stdout: "",
                 stderr:
-                  "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): HTTPS required.",
+                  "Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): MCP server URL disagrees with OpenShell provider.",
               };
             }
-            if (exportCount === 1) {
-              fs.writeFileSync(outPath, publishedRaw);
-              return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+            return { exitCode: 0, signal: null, timedOut: false, stdout: "ok", stderr: "" };
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["host"],
+        redactionValues: ["nvapi-testHostedInferenceKey999"],
+        sandbox: {
+          execShell: async (_sandboxName: string, script: unknown) => {
+            shellCount += 1;
+            const text = String(script);
+            sandboxShellCalls.push(text);
+            if (shellCount === 2 && options.stageToolingFails) {
+              return {
+                exitCode: 1,
+                signal: null,
+                timedOut: false,
+                stdout: "",
+                stderr: "stage failed after backup",
+              };
             }
-            if (options.driftedSucceeds) {
-              fs.writeFileSync(outPath, publishedRaw);
-              return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+            if (text.includes("mv -f") && options.restoreFails) {
+              return {
+                exitCode: 1,
+                signal: null,
+                timedOut: false,
+                stdout: "",
+                stderr: "restore failed",
+              };
             }
-            return {
-              exitCode: 2,
-              signal: null,
-              timedOut: false,
-              stdout: "",
-              stderr:
-                "Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): MCP server URL disagrees with OpenShell provider.",
-            };
-          }
-          return { exitCode: 0, signal: null, timedOut: false, stdout: "ok", stderr: "" };
-        },
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["host"],
-      redactionValues: ["nvapi-testHostedInferenceKey999"],
-      sandbox: {
-        execShell: async (_sandboxName: string, script: unknown) => {
-          sandboxShellCalls.push(String(script));
-          return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
-        },
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
-      sandboxName: "alpha",
-      validateWithPinnedV1: (raw: string): V1ParseSummary =>
-        summarizeV1Parse({
-          revision: V1ALPHA1_CHECKED_REVISION,
-          document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-        }),
-    });
+            return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
+        sandboxName: "alpha",
+        validateWithPinnedV1: (raw: string): V1ParseSummary =>
+          summarizeV1Parse({
+            revision: V1ALPHA1_CHECKED_REVISION,
+            document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
+          }),
+      });
+    } catch (caught) {
+      error = caught instanceof Error ? caught : new Error(String(caught));
+    }
 
-    return { result, writtenJson, writtenText, hostCalls, sandboxShellCalls };
+    return { result, error, writtenJson, writtenText, hostCalls, sandboxShellCalls };
   } finally {
     for (const dispose of disposables) dispose();
     fs.rmSync(home, { force: true, recursive: true });

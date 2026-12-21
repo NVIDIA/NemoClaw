@@ -1092,10 +1092,10 @@ any earlier successful launcher result. A diagnostic containing encoded credenti
 with a fixed non-sensitive message. Support tests cover exceptions from each alias, redaction,
 bounded evidence, private-file cleanup, and parsed-document mismatches.
 
-The Hermes security catalogue profile installs the checksum-verified pinned V1 `protoc` through
-a first-party action pinned to a reviewed main commit, before candidate checkout and Docker Hub
-authentication. The installer runs from the action directory, not the candidate workspace. The pinned
-consumer compiler finds this binary through `PATH`.
+The `security-posture-hermes` and `openclaw-skill-cli` catalogue profiles install the checksum-verified
+pinned V1 `protoc` through a first-party action pinned to a reviewed main commit, before candidate
+checkout and Docker Hub authentication. The installer runs from the action directory, not the candidate
+workspace. The pinned consumer compiler finds this binary through `PATH`.
 
 The `hermes-discord` target owns the live messaging refusal boundary for #12987. After Discord
 onboarding, it requires the persisted sandbox state to contain the configured Discord channel, then
@@ -1111,15 +1111,17 @@ increases.
 
 The `openclaw-skill-cli` target also owns the live skills, MCP, and tool-settings export boundary for
 Issue #15306. After `nemoclaw skill install` and agent verification on the live OpenClaw sandbox, its shared
-`openclaw-tooling-config-export-live` fixture adds a managed OpenShell MCP bridge with a denied tool,
-stages a local `stdio` MCP server referencing a missing script alongside `tools.codeMode`, runs
-`nemoclaw config export`, validates the published v1alpha1 YAML, report entries, secret omission, and
-pinned-v1 parse when `protoc` is present, then introduces live MCP URL drift and requires export to
-refuse without publishing a file before restoring `openclaw.json` and removing the temporary MCP bridge.
+`openclaw-tooling-config-export-live` fixture adds a managed OpenShell MCP bridge, backs up
+`openclaw.json` before staging a local `stdio` MCP server referencing a missing script alongside
+`tools.codeMode`, runs `nemoclaw config export`, validates the published v1alpha1 YAML, single-authority
+`mcp_bridge_*` policy migration, report entries, secret omission, and required pinned-v1 parse, then
+introduces live MCP URL drift and requires export to refuse without publishing a file before verifying
+that both `openclaw.json` restoration and `mcp remove` succeed.
 Domain, CLI integration (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
 (`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic transport/header/skill
-mapping, schema boundaries, and pinned-v1 parsing across OpenClaw, Hermes, and Deep Agents. The target
-retires its redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent live commands invoke
+mapping, `denyTools` refusal, ungranted remote MCP omission, schema boundaries, cleanup-failure
+rejection, and pinned-v1 parsing across OpenClaw, Hermes, and Deep Agents. The target retires its
+redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent live commands invoke
 `CLI_ENTRYPOINT` directly and package-contract tests own CLI entrypoint presence; no live assertion
 count increases.
 

@@ -331,7 +331,7 @@ The report has one line for each setting the export left out, replaced with a pl
 ```
 
 - `kind` is `omitted`, `placeholder`, `changed`, or `review`.
-  A `review` line names exported values that come from the source image and may not exist in the v1 image.
+  A `review` line names an exported value, file reference, or external dependency that requires destination verification or preparation before deployment; source-image path compatibility is one such case.
 - `value` is the setting's value in the source sandbox.
 - `before` and `after` appear on `changed` lines and show the source value and its exported form.
   `after=omitted` means the export drops the field to get the same v1 behavior.
@@ -405,8 +405,10 @@ Export verifies the source's provider and profile binding, including the Hermes-
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
-The export translates supported OpenClaw and Hermes tool disclosure (`harness.settings.tools.toolSearch` and `harness.settings.tools.tool_search.enabled`), supported native tool settings, enabled skills (`agent.skills`), and supported remote or local `stdio` MCP servers (`agent.mcp.servers`, with `kind: api` credential references in `spec.integrations` for HTTPS bearer or header credentials).
-It flags user-supplied skill directories, externally operated MCP services, local `stdio` MCP file dependencies, and per-server MCP tool restrictions as `review` entries in the export report.
+The export translates supported OpenClaw and Hermes tool disclosure (`harness.settings.tools.toolSearch` and `harness.settings.tools.tool_search.enabled`), supported native tool settings, enabled skills (`agent.skills`), and supported remote or local `stdio` MCP servers (`agent.mcp.servers`, with `kind: api` credential references in `spec.integrations` for HTTPS bearer or header credentials whose endpoints are authorized by the source policy).
+Managed OpenShell MCP bridge policies (`mcp_bridge_*`) without tool-denial rules are migrated into `spec.integrations` (`changed`) so the exported configuration keeps one authorization authority; bridges that declare OpenShell `deny_rules` fail export (`unsupported`) rather than weakening those restrictions.
+Remote MCP servers whose host and port are absent from the source `network_policies` are omitted into the export report (`omitted`) without creating an API integration.
+It flags user-supplied skill directories, externally operated MCP services, and local `stdio` MCP file dependencies as `review` entries in the export report.
 The export leaves out settings that have no confirmed v1 equivalent or require manual preparation and lists each one in the export report.
 These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, Deep Agents progressive tool disclosure, enabled Hermes Nous tool gateways, external or user-installed plugins, unsupported MCP transports or literal headers, OpenClaw OTLP observability, and the OpenClaw and Hermes interface settings.
 For hosted inference, each route keeps its model and maximum-token setting.

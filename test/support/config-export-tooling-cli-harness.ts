@@ -34,6 +34,7 @@ export const CLI_EMBEDDED_URL_SECRET_CANARY = "test-fake-embedded-url-secret-can
 
 export type CliToolingScenario =
   | "valid"
+  | "deny-tools-bridge"
   | "drifted-mcp-url"
   | "embedded-url-secret"
   | "orphan-mcp-provider";
@@ -253,6 +254,7 @@ function rewriteSandboxPaths(
 function buildRawSnapshotForFilesystem(
   agent: ToolingAgent,
   sandboxRoot: string,
+  scenario: CliToolingScenario,
 ): ObservedExportSnapshot {
   const agentTooling = rewriteSandboxPaths(
     executeRealSandboxInspect(agent, sandboxRoot),
@@ -274,7 +276,7 @@ function buildRawSnapshotForFilesystem(
     "alpha",
     "bookings",
     "https://api.githubcopilot.com/mcp",
-    ["cancel_booking"],
+    scenario === "deny-tools-bridge" ? ["cancel_booking"] : [],
   );
 
   if (agent === "openclaw") {
@@ -379,7 +381,7 @@ export async function runConfigExportCliRoundtrip(
   installReader({
     read: async () => {
       readCount += 1;
-      return buildRawSnapshotForFilesystem(options.agent, sandboxRoot);
+      return buildRawSnapshotForFilesystem(options.agent, sandboxRoot, scenario);
     },
   });
 

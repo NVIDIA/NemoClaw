@@ -416,18 +416,35 @@ function targetEndpoint(endpoint: Record<string, unknown>): void {
   if (endpoint.tls === "terminate") delete endpoint.tls;
 }
 
+export function migratedMcpPolicyKeys(source: VerifiedExportSource): ReadonlySet<string> {
+  const dropped = new Set<string>();
+  for (const server of source.agentTooling?.mcp.servers ?? []) {
+    if (server.kind === "remote" && server.migratedBridgePolicyKey) {
+      dropped.add(server.migratedBridgePolicyKey);
+    }
+  }
+  return dropped;
+}
+
 /**
  * Project an OpenShell sandbox policy to the explicit v1 policy the export writes. Live checks
  * reuse it so their expected policy cannot drift from the export. The input is not changed.
  */
-export function exportedExplicitPolicy(sourcePolicy: unknown): Record<string, unknown> {
+export function exportedExplicitPolicy(
+  sourcePolicy: unknown,
+  droppedPolicies: ReadonlySet<string> = new Set(),
+): Record<string, unknown> {
   const policy = structuredClone(sourcePolicy) as Record<string, unknown>;
   const composed = policy.network_policies as
     | Record<string, { endpoints?: Record<string, unknown>[] }>
     | undefined;
   const networks =
     composed &&
-    Object.fromEntries(Object.entries(composed).filter(([name]) => !isOpenShellProviderRule(name)));
+    Object.fromEntries(
+      Object.entries(composed).filter(
+        ([name]) => !isOpenShellProviderRule(name) && !droppedPolicies.has(name),
+      ),
+    );
   if (networks) policy.network_policies = networks;
   for (const network of Object.values(networks ?? {})) network.endpoints?.forEach(targetEndpoint);
   // These sections describe the V0 image (its run_as identity and writable paths). The v1 image
@@ -443,7 +460,11 @@ function exportSandbox(
   documentUid: NemoClawConfigDocumentUid,
 ): V1Alpha1ExportSandbox {
   return {
-    network: { policy: { explicit: exportedExplicitPolicy(source.policy) } },
+    network: {
+      policy: {
+        explicit: exportedExplicitPolicy(source.policy, migratedMcpPolicyKeys(source)),
+      },
+    },
     image: { ref: agentImageRef },
     ...(exportsOpenClawSearch(source)
       ? {

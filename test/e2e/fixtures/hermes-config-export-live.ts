@@ -502,9 +502,12 @@ export async function verifyHermesConfigExportLive(
     sandboxName: input.sandboxName,
     scope: "base",
   });
-  // Compare in the export's own projection (TLS spellings, omitted sections), not a second copy.
+  // Compare in the export's own projection (TLS spellings, omitted sections, migrated MCP bridges), not a second copy.
+  const migratedMcpPolicies = new Set(
+    (input.publishedTooling?.mcpServers ?? []).map((server) => `mcp_bridge_${server}`),
+  );
   const expectedPolicy = policy.ok
-    ? exportedExplicitPolicy(YAML.parse(policy.value.document))
+    ? exportedExplicitPolicy(YAML.parse(policy.value.document), migratedMcpPolicies)
     : null;
   const consumer = validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
 

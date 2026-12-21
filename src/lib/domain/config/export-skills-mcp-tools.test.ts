@@ -118,7 +118,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           configKeys: [],
         },
       ],
-      policy: { ...base.policy, document: mcpPolicyWithBridge("bookings", ["cancel_booking"]) },
+      policy: { ...base.policy, document: mcpPolicyWithBridge("bookings") },
       agentTooling: emptyTooling({
         skills: {
           enabledSkills: [
@@ -269,19 +269,15 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
         },
       },
     });
-    // Static credential_binding was stripped from ExplicitPolicy and reported.
-    const bridgePolicy = (sandbox.network.policy.explicit.network_policies as Record<string, any>)
-      .mcp_bridge_bookings;
-    expect(bridgePolicy.endpoints[0]).not.toHaveProperty("credential_binding");
-    expect(bridgePolicy.endpoints[0].deny_rules).toEqual([
-      { method: "tools/call", tool: "cancel_booking" },
-    ]);
+    // Managed MCP bridge policy is migrated into spec.integrations.mcp-bookings (single authority).
+    expect(sandbox.network.policy.explicit.network_policies).not.toHaveProperty(
+      "mcp_bridge_bookings",
+    );
 
     expect(header).toContain("# review skills.directories ");
     expect(header).toContain('# omitted skills.load.extraDirs value="/sandbox/missing-skills": ');
     expect(header).toContain('# omitted skills.entries.draft value="draft": ');
     expect(header).toContain("# review mcp.servers.bookings ");
-    expect(header).toContain('# review mcp.servers.bookings.denyTools value=["cancel_booking"]: ');
     expect(header).toContain("# review mcp.servers.local-notes ");
     expect(header).toContain('"missingFiles":["/sandbox/notes.sqlite"]');
     expect(header).toContain('# omitted mcp.servers.local-notes.env value={"omittedCount":1}: ');
@@ -289,7 +285,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     expect(header).toContain("# omitted tools.customExperimental: ");
     expect(header).toContain("# omitted plugins.entries.acme-helper ");
     expect(header).toContain(
-      '# changed network_policies[].endpoints[].credential_binding before="provider" after=omitted: ',
+      '# changed network_policies.mcp_bridge_bookings before="mcp_bridge" after="spec.integrations.mcp-bookings": ',
     );
     expect(header).not.toMatch(
       /API_KEY|TOKEN|SECRET|password|canary|credentialEnv|:\/\/[^/\s"]*@|\?/i,
@@ -309,7 +305,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
             sourceKind: "native",
             enabled: true,
             transport: "sse",
-            url: "https://mcp.search.example.com/sse",
+            url: "https://api.example.com/sse",
             credentialEnv: "BRAVE_API_KEY",
             credentialOrigin: "env-template",
             authStyle: "header",
@@ -339,7 +335,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       },
       "mcp-search-mcp": {
         kind: "api",
-        endpoints: ["https://mcp.search.example.com/sse"],
+        endpoints: ["https://api.example.com/sse"],
         credential: { env: "BRAVE_API_KEY" },
         sandboxEnv: "MCP_SEARCH_MCP_KEY",
         authStyle: "header",
@@ -348,10 +344,50 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     });
     expect(document.spec.sandboxes.alpha!.agent.mcp?.servers["search-mcp"]).toEqual({
       transport: "sse",
-      url: "https://mcp.search.example.com/sse",
+      url: "https://api.example.com/sse",
       exposure: "harness_native",
       custom_headers: { "X-Subscription-Key": "${MCP_SEARCH_MCP_KEY}" },
     });
+  });
+
+  it("omits a credentialed env-template remote MCP server whose host and port are absent from source network_policies", async () => {
+    const base = snapshot();
+    const observed = {
+      ...base,
+      agentTooling: emptyTooling({
+        mcpServers: [
+          {
+            kind: "remote",
+            name: "ungranted-api",
+            sourceField: "mcp.servers.ungranted-api",
+            sourceKind: "native",
+            enabled: true,
+            transport: "streamable-http",
+            url: "https://ungranted.example.com/mcp",
+            credentialEnv: "UNGRANTED_MCP_KEY",
+            credentialOrigin: "env-template",
+            authStyle: "bearer",
+            headerName: "Authorization",
+            safeCustomHeaders: {},
+            literalSecretHeaderCount: 0,
+            oauthConfigured: false,
+          },
+        ],
+      }),
+    };
+
+    const exported = await exportSnapshots([observed]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    const header = headerLines(raw);
+    const document = asExportedConfig(YAML.parse(raw));
+
+    expect(document.spec.integrations).toBeUndefined();
+    expect(document.spec.sandboxes.alpha!.agent.integrationRefs).toBeUndefined();
+    expect(document.spec.sandboxes.alpha!.agent.mcp).toBeUndefined();
+    expect(header).toContain("# omitted mcp.servers.ungranted-api ");
+    expect(header).toContain("not authorized by the source sandbox's network_policies");
+    expect(header).not.toContain("UNGRANTED_MCP_KEY");
   });
 
   it("exports Hermes tool gateways, blocked toolsets, and plugin controls with report entries", async () => {
@@ -399,7 +435,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
             sourceKind: "native",
             enabled: true,
             transport: "streamable-http",
-            url: "https://docs.example.com/mcp",
+            url: "https://api.example.com/mcp",
             safeCustomHeaders: {},
             literalSecretHeaderCount: 1,
             oauthConfigured: true,
@@ -441,13 +477,13 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       servers: {
         docs: {
           transport: "streamable-http",
-          url: "https://docs.example.com/mcp",
+          url: "https://api.example.com/mcp",
           exposure: "harness_native",
         },
       },
     });
     expect(header).toContain('# omitted tools.enabledGateways value=["nous-code","nous-web"]: ');
-    expect(header).toContain('"networkGranted":false');
+    expect(header).toContain('"networkGranted":true');
     expect(header).toContain('# omitted mcp_servers.docs.headers value={"omittedCount":1}: ');
     expect(header).toContain("# omitted mcp_servers.docs.oauth: ");
     expect(header).toContain("# omitted .hermes/plugins/custom-plugin ");
@@ -660,6 +696,57 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       category: "drifted",
     },
     {
+      label: "managed MCP bridge with OpenShell denyTools",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+          },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "id-deny-1",
+              resourceVersion: "1",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: {
+            ...base.policy,
+            document: mcpPolicyWithBridge("bookings", ["cancel_booking"]),
+          },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder" as const,
+                authStyle: "bearer" as const,
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
       label: "Hermes tool gateway drift against startup profile",
       mutate: () => hermesSnapshot({ hermesToolGateways: ["nous-web"] }),
       field: "spec.sandboxes[].agent.tools",
@@ -716,7 +803,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           ],
           policy: {
             ...openclawBase.policy,
-            document: mcpPolicyWithBridge("bookings", ["drop_db"]),
+            document: mcpPolicyWithBridge("bookings"),
           },
           agentTooling: emptyTooling({
             skills: {
@@ -820,7 +907,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
                 sourceKind: "native",
                 enabled: true,
                 transport: "sse",
-                url: "https://events.example.com/sse",
+                url: "https://api.example.com/sse",
                 safeCustomHeaders: {},
                 literalSecretHeaderCount: 0,
                 oauthConfigured: false,
@@ -846,10 +933,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
 
   it("accepts and omits endpointless _provider_* entries composed by OpenShell for nemoclaw-mcp-v1", async () => {
     const base = snapshot();
-    const policyObj = YAML.parse(mcpPolicyWithBridge("bookings", ["cancel_booking"])) as Record<
-      string,
-      any
-    >;
+    const policyObj = YAML.parse(mcpPolicyWithBridge("bookings")) as Record<string, any>;
     policyObj.network_policies._provider_alpha_mcp_bookings = {
       name: "_provider_alpha_mcp_bookings",
     };

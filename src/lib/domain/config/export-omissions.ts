@@ -11,6 +11,7 @@ import type {
 import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
+  migratedMcpPolicyKeys,
   OLLAMA_SERVICE_NAME,
   OPENCLAW_SEARCH_PLUGIN_MOUNT,
   openClawSearchPluginVolume,
@@ -170,12 +171,13 @@ function remoteMcpEntries(server: VerifiedRemoteMcpServer): ExportOmission[] {
       },
     },
   ];
-  if (server.denyTools.length > 0) {
+  if (server.migratedBridgePolicyKey && server.credential) {
     found.push({
-      field: `${server.sourceField}.denyTools`,
-      kind: "review",
-      message: `${server.sourceField}.denyTools: YAML api integrations admit full path-subtree requests on authenticated endpoints and the selected Fabric adapter does not declare per-server MCP tool filters. Use agent.tools.blocked or HCL openshell_api MCP rules when tool-level enforcement is required.`,
-      value: server.denyTools,
+      field: `network_policies.${server.migratedBridgePolicyKey}`,
+      kind: "changed",
+      before: "mcp_bridge",
+      after: `spec.integrations.${server.credential.integrationName}`,
+      message: `network_policies.${server.migratedBridgePolicyKey}: V0 OpenShell MCP bridge policy and provider binding are migrated to spec.integrations.${server.credential.integrationName} so v1 keeps a single authorization authority.`,
     });
   }
   if (server.omittedHeadersCount > 0) {
@@ -330,13 +332,14 @@ function endpointMarkers(source: VerifiedExportSource): {
   readonly tls: Set<unknown>;
   readonly hasCredentialBinding: boolean;
 } {
+  const dropped = migratedMcpPolicyKeys(source);
   const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
     .network_policies;
   const tls = new Set<unknown>();
   let hasCredentialBinding = false;
   for (const [name, network] of Object.entries(networks ?? {})) {
-    // Provider-composed entries are not exported, so their TLS spelling is not changed.
-    if (isOpenShellProviderRule(name)) continue;
+    // Provider-composed and migrated MCP bridge entries are not exported, so their markers are not changed.
+    if (isOpenShellProviderRule(name) || dropped.has(name)) continue;
     for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
       const record = endpoint as { tls?: unknown; credential_binding?: unknown };
       tls.add(record.tls);
@@ -371,11 +374,17 @@ function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
 }
 
 function binaryReview(source: VerifiedExportSource): ExportOmission[] {
-  const networks = (source.policy as { network_policies?: Record<string, { binaries?: unknown }> })
-    .network_policies;
+  const dropped = migratedMcpPolicyKeys(source);
+  const networks = (
+    source.policy as {
+      network_policies?: Record<string, { endpoints?: unknown; binaries?: unknown }>;
+    }
+  ).network_policies;
   const paths = new Set<string>();
   for (const [name, network] of Object.entries(networks ?? {})) {
-    if (isOpenShellProviderRule(name) || !Array.isArray(network.binaries)) continue;
+    if (isOpenShellProviderRule(name) || dropped.has(name) || !Array.isArray(network.binaries)) {
+      continue;
+    }
     for (const binary of network.binaries) {
       const path = (binary as { path?: unknown }).path;
       if (typeof path === "string") paths.add(path);

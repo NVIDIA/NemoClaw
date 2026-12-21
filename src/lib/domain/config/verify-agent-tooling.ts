@@ -82,6 +82,7 @@ interface PolicyMcpBridgeSummary {
   readonly port: number;
   readonly path: string;
   readonly providerName?: string;
+  readonly hasDenyRules: boolean;
   readonly denyTools: readonly string[];
 }
 
@@ -103,6 +104,7 @@ function parsePolicyEndpointSummary(
     port,
     path,
     ...(providerName ? { providerName } : {}),
+    hasDenyRules: rawDeny.length > 0,
     denyTools,
   };
 }
@@ -460,8 +462,7 @@ function buildVerifiedRemoteServer(
   server: ObservedRemoteMcpServer,
   transport: "streamable-http" | "sse",
   credential: VerifiedRemoteMcpServer["credential"],
-  context: RemoteMcpContext,
-  bridge: PolicyMcpBridgeSummary | undefined,
+  migratedBridgePolicyKey: string | undefined,
 ): VerifiedRemoteMcpServer {
   return {
     kind: "remote",
@@ -470,12 +471,48 @@ function buildVerifiedRemoteServer(
     transport,
     url: server.url,
     ...(credential ? { credential } : {}),
+    ...(migratedBridgePolicyKey ? { migratedBridgePolicyKey } : {}),
     customHeaders: composeRemoteHeaders(server, credential),
-    networkGranted: Boolean(credential) || policyCoversUrl(context.policy, server.url),
-    denyTools: bridge ? [...bridge.denyTools] : [],
+    networkGranted: true,
     omittedHeadersCount: server.literalSecretHeaderCount,
     oauthOmitted: server.oauthConfigured,
   };
+}
+
+function authorizeRemoteMcpPolicy(
+  server: ObservedRemoteMcpServer,
+  transport: "streamable-http" | "sse",
+  context: RemoteMcpContext,
+  bridge: PolicyMcpBridgeSummary | undefined,
+): ServerVerificationOutcome | null {
+  if (bridge?.hasDenyRules) {
+    return {
+      kind: "rejected",
+      finding: finding(
+        "spec.sandboxes[].agent.mcp.servers",
+        "unsupported",
+        "Managed MCP server declares OpenShell tool-denial rules that v1 API integrations and harness-native MCP servers cannot enforce.",
+      ),
+    };
+  }
+  if (server.credentialOrigin === "openshell-placeholder" && !bridge) {
+    return {
+      kind: "rejected",
+      finding: finding(
+        "spec.sandboxes[].agent.mcp.servers",
+        "drifted",
+        "Live OpenShell MCP policy rule is missing for the managed MCP server.",
+      ),
+    };
+  }
+  if (!bridge && !policyCoversUrl(context.policy, server.url)) {
+    return omittedRemoteOutcome(
+      server,
+      transport,
+      "host and port are not authorized by the source sandbox's network_policies; add an explicit policy rule or api integration on v1.",
+    );
+  }
+  return null;
 }
 
 function verifyRemoteMcpServer(
@@ -497,6 +534,8 @@ function verifyRemoteMcpServer(
   if (bridge) context.matchedBridges.add(bridgeKey);
   const admission = admitRemoteMcpTransport(server, bridge);
   if (admission.outcome || !admission.transport) return admission.outcome!;
+  const policyDenial = authorizeRemoteMcpPolicy(server, admission.transport, context, bridge);
+  if (policyDenial) return policyDenial;
   const binding = buildCredentialBinding(server, context, bridge);
   if (binding.error) return { kind: "rejected", finding: binding.error };
   if (binding.omitReason)
@@ -507,8 +546,7 @@ function verifyRemoteMcpServer(
       server,
       admission.transport,
       binding.credential,
-      context,
-      bridge,
+      bridge ? bridgeKey : undefined,
     ),
   };
 }

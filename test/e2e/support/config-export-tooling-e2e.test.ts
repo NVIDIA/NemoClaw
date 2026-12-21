@@ -246,7 +246,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       expect.objectContaining({
         toolDisclosureMatches: true,
         toolingMatches: passed,
-        policyMatches: true,
+        policyMatches: passed,
         credentialValuesOmitted: true,
       }),
     );
@@ -267,6 +267,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     }));
     const run = await runMockedOpenClawToolingLiveFixture({});
 
+    expect(run.error).toBeNull();
     expect(run.result).toEqual({ passed: true });
     expect(run.writtenJson[0]?.payload).toEqual(passingOpenClawToolingEvidence());
     expect(run.writtenText).toHaveLength(1);
@@ -276,7 +277,58 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       ["config", "export", "alpha"],
       ["alpha", "mcp", "remove"],
     ]);
+    expect(run.sandboxShellCalls).toHaveLength(4);
+  });
+
+  it("restores openclaw.json and removes MCP bridge when staging fails after backup creation", async () => {
+    mocks.load.mockImplementation(() => ({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "https://inference.example/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    }));
+    const run = await runMockedOpenClawToolingLiveFixture({ stageToolingFails: true });
+
+    expect(run.error?.message).toContain("staging OpenClaw stdio MCP + codeMode failed");
     expect(run.sandboxShellCalls).toHaveLength(3);
+    expect(run.sandboxShellCalls.at(-1)).toContain("mv -f");
+    expect(run.hostCalls.map((args) => args.slice(1, 4))).toEqual([
+      ["alpha", "mcp", "add"],
+      ["alpha", "mcp", "remove"],
+    ]);
+  });
+
+  it.each([
+    { label: "restore openclaw.json fails", options: { restoreFails: true } },
+    { label: "mcp remove fails", options: { mcpRemoveFails: true } },
+  ])("fails OpenClaw live tooling evidence when $label during cleanup", async ({ options }) => {
+    mocks.load.mockImplementation(() => ({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "https://inference.example/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    }));
+    const run = await runMockedOpenClawToolingLiveFixture(options);
+
+    expect(run.error).toBeNull();
+    expect(run.result).toEqual({ passed: false });
+    expect(run.writtenText).toHaveLength(0);
+    expect(run.writtenJson[0]?.payload).toMatchObject({
+      cleanupSucceeded: false,
+    });
+    expect(run.hostCalls.at(-1)?.slice(1, 4)).toEqual(["alpha", "mcp", "remove"]);
   });
 
   it("fails OpenClaw live tooling evidence when drifted MCP state unexpectedly publishes", async () => {
@@ -330,13 +382,15 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
 
   it.each([
     "agentMatches",
+    "cleanupSucceeded",
+    "consumerChecked",
     "consumerPassed",
     "credentialValuesOmitted",
     "driftedMcpPreventedPublication",
     "driftedMcpReported",
     "harnessToolSettingsMatch",
+    "mcpBridgePolicyMigrated",
     "mcpIntegrationMatches",
-    "mcpPolicyStrippedCredentialBinding",
     "mcpProviderRulesOmitted",
     "mcpServersMatch",
     "reportLinesMatch",
