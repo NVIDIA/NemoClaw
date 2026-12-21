@@ -42,8 +42,11 @@ const omitted = (field: string, why: string, value?: ExportOmission["value"]): E
 
 function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
   const overrides = "overrides" in source.inference ? source.inference.overrides : undefined;
+  // The Ollama review entry reports the Hermes context window that the daemon must serve.
+  const daemonContext = source.agent === "hermes" && hasOllamaServing(source);
   const found = (["contextWindow", "reasoning", "reasoningEffort"] as const)
     .filter((key) => overrides?.[key] !== undefined)
+    .filter((key) => !(daemonContext && key === "contextWindow"))
     .map((key) =>
       omitted(`inference.${key}`, "v1 route overrides do not accept it.", overrides?.[key]),
     );
@@ -56,7 +59,56 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
+  if (hasOllamaServing(source)) {
+    found.push(...ollamaOmissions(source));
+  }
   return found;
+}
+
+type VerifiedOllamaInference = Extract<
+  VerifiedExportSource["inference"],
+  { provider: "ollama-local" }
+>;
+
+function hasOllamaServing(
+  source: VerifiedExportSource,
+): source is VerifiedExportSource & { inference: VerifiedOllamaInference } {
+  return "serving" in source.inference && source.inference.serving.backend === "ollama";
+}
+
+function ollamaOmissions(
+  source: VerifiedExportSource & { inference: VerifiedOllamaInference },
+): ExportOmission[] {
+  const service = `services.${OLLAMA_SERVICE_NAME}`;
+  const { daemon, proxy, model } = source.inference.serving;
+  const contextWindow =
+    source.agent === "hermes" ? source.inference.overrides?.contextWindow : undefined;
+  const context =
+    contextWindow === undefined
+      ? ""
+      : ` Hermes reads its context window from the daemon: keep it serving at least ${contextWindow} tokens, which Classic sets with OLLAMA_CONTEXT_LENGTH.`;
+  return [
+    {
+      field: `${service}.upstream`,
+      kind: "review",
+      message:
+        "v1 manages only the Ollama proxy. Keep the Ollama daemon running and the pinned model installed after you retire Classic. `nemoclaw uninstall --delete-models` deletes the model, and the v1 proxy then refuses every request." +
+        context,
+      value: {
+        daemonPort: daemon.hostPort,
+        model: model.servedName,
+        digest: model.digest,
+        ...(contextWindow === undefined ? {} : { contextWindow }),
+      },
+    },
+    {
+      field: `${service}.endpoint`,
+      kind: "review",
+      message:
+        "The proxy port is the Classic Ollama auth proxy port. Choose a free port while Classic still runs on the destination host.",
+      value: proxy.hostPort,
+    },
+  ];
 }
 
 function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
