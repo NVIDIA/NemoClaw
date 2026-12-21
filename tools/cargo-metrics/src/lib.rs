@@ -3,6 +3,7 @@
 
 pub mod ast;
 pub mod cargo_meta;
+pub mod cli_output;
 pub mod git_evo;
 pub mod highlight;
 pub mod model;

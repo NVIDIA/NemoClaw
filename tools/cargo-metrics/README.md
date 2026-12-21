@@ -10,12 +10,16 @@ Independent, self-contained Rust workspace analyzer and interactive HTML visuali
 From the NemoClaw workspace root:
 
 ```bash
-cargo metrics                         # analyze, serve on localhost with live reload, and open in browser
-cargo metrics --port 7878             # serve on a fixed localhost port
-cargo metrics --no-open               # serve without auto-opening a browser tab
-cargo metrics --no-watch              # serve without file watching / live reload
-cargo metrics --no-serve              # write target/cargo-metrics-report.html and exit
-cargo metrics --no-serve --json target/metrics.json
+cargo metrics                                 # CLI overview + Pressure Points (fast, exits immediately)
+cargo metrics --skill                         # full CLI & agent investigation guide
+cargo metrics serve                           # live-reloading local HTML dashboard (alias: dashboard)
+cargo metrics report -o target/metrics.html   # static HTML export and exit
+cargo metrics hotspots --limit 10 --json      # top evolutionary hotspots
+cargo metrics arch cycles                     # dev-dep crate cycles + intra-crate module cycles
+cargo metrics arch modules nemoclaw-sdk       # internal module graph for one crate
+cargo metrics cochange --hidden               # hidden cross-crate temporal co-change
+cargo metrics health functions --min-cognitive 25
+cargo metrics inspect crates/nemoclaw-sdk/src/compile.rs
 ```
 
 Or run against any Cargo workspace:

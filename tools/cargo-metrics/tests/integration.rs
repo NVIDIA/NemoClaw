@@ -324,3 +324,65 @@ fn report_server_pushes_sse_updates_on_reload() {
     }
     let _ = server_thread.join();
 }
+
+#[test]
+fn cli_skill_and_query_subcommands_work_end_to_end() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_cargo-metrics");
+
+    // --skill exits 0 without needing a workspace
+    let skill_out = Command::new(bin)
+        .arg("--skill")
+        .output()
+        .expect("run --skill");
+    assert!(skill_out.status.success());
+    let skill_txt = String::from_utf8_lossy(&skill_out.stdout);
+    assert!(skill_txt.contains("cargo metrics serve"));
+    assert!(skill_txt.contains("cargo metrics inspect"));
+
+    // Run CLI queries against the cargo-metrics crate itself (fast, self-contained)
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+
+    let ov = Command::new(bin)
+        .args(["--path", manifest_dir, "--no-git"])
+        .output()
+        .expect("run overview");
+    assert!(ov.status.success());
+    let ov_txt = String::from_utf8_lossy(&ov.stdout);
+    assert!(ov_txt.contains("Workspace Overview"));
+    assert!(ov_txt.contains("cargo metrics --skill"));
+
+    let fns_json = Command::new(bin)
+        .args([
+            "--path",
+            manifest_dir,
+            "--no-git",
+            "--json",
+            "health",
+            "functions",
+            "--limit",
+            "3",
+        ])
+        .output()
+        .expect("run health functions --json");
+    assert!(fns_json.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&fns_json.stdout).expect("valid json array");
+    assert!(parsed.as_array().map(|a| !a.is_empty()).unwrap_or(false));
+
+    let insp = Command::new(bin)
+        .args([
+            "--path",
+            manifest_dir,
+            "--no-git",
+            "--json",
+            "inspect",
+            "cargo-metrics",
+        ])
+        .output()
+        .expect("run inspect");
+    assert!(insp.status.success());
+    let insp_val: serde_json::Value = serde_json::from_slice(&insp.stdout).expect("valid json");
+    assert_eq!(insp_val["crate_summary"]["name"], "cargo-metrics");
+}

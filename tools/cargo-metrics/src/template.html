@@ -456,7 +456,7 @@ pre.snippet {
 }
 th[data-metric] { cursor: pointer; }
 
-/* Inline Code Link */
+/* Inline Code & Prompt Action Links */
 .code-link {
   display: inline-flex; align-items: center; gap: 3px;
   border: 1px solid var(--border); background: var(--surface-subtle);
@@ -465,6 +465,16 @@ th[data-metric] { cursor: pointer; }
   cursor: pointer; text-decoration: none; white-space: nowrap;
 }
 .code-link:hover { border-color: var(--accent); background: var(--accent-soft); }
+.prompt-btn {
+  display: inline-flex; align-items: center; gap: 3px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--ink-2); border-radius: 4px;
+  padding: 1px 6px; font-size: 11px; font-weight: 500;
+  cursor: pointer; white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.prompt-btn:hover { border-color: var(--border-strong); color: var(--ink); background: var(--hover); }
+.prompt-btn.copied { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
 
 /* Glossary View */
 .glossary-group { margin-top: 26px; }
@@ -846,7 +856,7 @@ th[data-metric] { cursor: pointer; }
         <div class="table-wrap">
           <table id="file-cochange-table">
             <thead>
-              <tr><th>Relation</th><th>File A</th><th>File B</th><th class="num">Shared</th><th data-metric="cochange" class="num">Coupling</th></tr>
+              <tr><th>Relation</th><th>File A</th><th>File B</th><th class="num">Shared</th><th data-metric="cochange" class="num">Coupling</th><th></th></tr>
             </thead>
             <tbody></tbody>
           </table>
@@ -990,6 +1000,7 @@ th[data-metric] { cursor: pointer; }
       <div id="drawer-sub" style="font-size:12px;color:var(--ink-2);margin-top:3px;"></div>
     </div>
     <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+      <button class="prompt-btn" id="drawer-copy-prompt" style="padding:4px 9px;font-size:11.5px;">Copy prompt</button>
       <button class="code-link" id="drawer-view-code" style="padding:4px 9px;font-size:11.5px;">View source</button>
       <button class="btn" id="drawer-close" aria-label="Close inspector" style="padding:4px 9px;">Esc</button>
     </div>
@@ -1388,6 +1399,119 @@ document.addEventListener('mouseout', (e) => {
 });
 
 // =========================================================================
+// Agent Prompt Templates (Investigate & Propose before Editing)
+// =========================================================================
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(ta);
+  return ok;
+}
+
+async function copyPrompt(btn, text) {
+  await copyText(text);
+  const orig = btn.textContent;
+  btn.textContent = 'Copied';
+  btn.classList.add('copied');
+  setTimeout(() => { btn.textContent = orig; btn.classList.remove('copied'); }, 1500);
+}
+
+function buildPressurePrompt(pp) {
+  const cmdHint = pp.target_tab === 'arch'
+    ? (pp.target_crate ? `cargo metrics arch modules ${pp.target_crate} --json` : 'cargo metrics arch cycles --json')
+    : pp.target_tab === 'cochange' ? 'cargo metrics cochange --hidden --json'
+    : pp.target_tab === 'hotspots' ? `cargo metrics hotspots --crate ${pp.target_crate} --json`
+    : 'cargo metrics health functions --min-cognitive 25 --json';
+  return [
+    `Investigate this ${pp.category} pressure point in ${DATA.meta.repo_name} and propose a concrete refactoring plan before making any code edits:`,
+    '',
+    `- Signal: ${pp.category} (${pp.severity})`,
+    `- Finding: ${pp.title}`,
+    `- Evidence: ${pp.detail}`,
+    '',
+    `Please inspect the relevant code and run \`${cmdHint}\` (and \`cargo metrics --skill\` if you want more queries).`,
+    `Explain the root design cause, present 2–3 options with tradeoffs and blast radius, and recommend the smallest safe first step. Wait for approval before editing code.`
+  ].join('\n');
+}
+
+function buildFilePrompt(f) {
+  const topFns = (f.top_functions || []).slice(0, 4)
+    .map(fn => `  - \`${fn.name}\` (line ${fn.line}: cognitive=${fn.cognitive}, cyclomatic=${fn.cyclomatic}, nesting=${fn.nesting}, ${fn.sloc} SLOC)`)
+    .join('\n');
+  const partners = (f.cochange_partners || []).slice(0, 3)
+    .map(p => `  - \`${p.file}\` (${p.shared} shared commits, ${Math.round(p.strength * 100)}%${p.hidden ? ', HIDDEN' : ''})`)
+    .join('\n');
+  return [
+    `Investigate this high-pressure file in ${DATA.meta.repo_name} and propose a decomposition / simplification plan before making edits:`,
+    '',
+    `- File: \`${f.path}\` (crate \`${f.crate_name}\`)`,
+    `- Metrics: hotspot=${f.hotspot_score}/100, ${f.prod_sloc} prod SLOC, ${f.commits} commits (${f.churn} lines churned), cognitive sum=${f.prod_cognitive_sum} (max ${f.prod_cognitive_max}), MI=${f.maintainability_index}`,
+    topFns ? `- Top complex functions:\n${topFns}` : '',
+    partners ? `- Temporal co-change partners:\n${partners}` : '',
+    '',
+    `Inspect \`${f.path}\` and run \`cargo metrics inspect ${f.path} --json\`. Identify why complexity and churn are concentrating here, propose concrete refactoring options with tradeoffs, and state how we would verify improvement with \`cargo metrics inspect ${f.path} --no-git\`. Wait for approval before editing.`
+  ].filter(Boolean).join('\n');
+}
+
+function buildFunctionPrompt(fn) {
+  return [
+    `Investigate this complex function in ${DATA.meta.repo_name} and propose a refactoring plan before making edits:`,
+    '',
+    `- Function: \`${fn.qualified_name}\` in \`${fn.file}:${fn.line_start}-${fn.line_end}\` (crate \`${fn.crate_name}\`)`,
+    `- Metrics: cognitive=${fn.cognitive}, cyclomatic=${fn.cyclomatic}, max_nesting=${fn.max_nesting}, ${fn.sloc} SLOC, ${fn.params} params, ${fn.try_ops} '?' ops`,
+    '',
+    `Read \`${fn.file}\` around lines ${fn.line_start}–${fn.line_end} and check \`cargo metrics inspect ${fn.file}\`.`,
+    `Explain what drives the cognitive load, propose how to decompose it cleanly without changing behavior (and which tests cover it), and note the target cognitive complexity we can verify via \`cargo metrics inspect ${fn.file} --no-git\`. Wait for approval before editing.`
+  ].join('\n');
+}
+
+function buildClonePrompt(c) {
+  const locs = c.occurrences.map(o => `  - \`${o.file}:${o.line_start}-${o.line_end}\``).join('\n');
+  return [
+    `Investigate this ${c.cross_crate ? 'cross-crate' : 'intra-crate'} code clone in ${DATA.meta.repo_name} and advise whether it should be unified before making edits:`,
+    '',
+    `- Clone cluster #${c.id}: ${c.token_count} normalized tokens across ${c.occurrences.length} occurrences (${c.crates.join(', ')})`,
+    `- Locations:\n${locs}`,
+    '',
+    `Read each occurrence and assess whether this is accidental duplication (worth extracting into a shared helper/crate) or intentional independence. Propose the cleanest boundary and wait for approval before editing.`
+  ].join('\n');
+}
+
+function buildModuleCyclePrompt(crateName, cycles) {
+  const cycList = cycles.map(c => `  - [${c.join(' <-> ')}]`).join('\n');
+  return [
+    `Investigate the internal module cycle(s) inside crate \`${crateName}\` and propose a plan to break them before making edits:`,
+    '',
+    `- Crate: \`${crateName}\``,
+    `- Strongly connected module cycles:\n${cycList}`,
+    '',
+    `Run \`cargo metrics arch modules ${crateName} --json\` and inspect the \`use crate::\` edges between these modules.`,
+    `Explain what shared types or responsibilities create the cycle, propose 1–2 ways to restore an acyclic module graph, and note how to verify 0 cycles with \`cargo metrics arch modules ${crateName} --no-git\`. Wait for approval before editing.`
+  ].join('\n');
+}
+
+function buildCochangePrompt(p) {
+  return [
+    `Investigate this ${p.is_hidden ? 'hidden cross-crate' : 'temporal'} co-change pair in ${DATA.meta.repo_name} and propose whether a cleaner boundary is needed before making edits:`,
+    '',
+    `- File A: \`${p.file_a}\` (crate \`${p.crate_a}\`)`,
+    `- File B: \`${p.file_b}\` (crate \`${p.crate_b}\`)`,
+    `- History: ${p.shared_commits} shared non-bulk commits (${Math.round(p.strength * 100)}% coupling${p.is_hidden ? ', NO direct Cargo dependency' : ''})`,
+    '',
+    `Inspect both files and recent shared commits (\`git log --oneline -- ${p.file_a} ${p.file_b}\`) plus \`cargo metrics cochange --files --hidden --json\`.`,
+    `Explain why these files keep changing together, assess whether this reflects an implicit contract or duplication, and propose options. Wait for approval before editing.`
+  ].join('\n');
+}
+
+// =========================================================================
 // Syntax-Highlighted Source Code Viewer Modal
 // =========================================================================
 let activeCodePath = null;
@@ -1459,6 +1583,7 @@ function openFileDrawer(path) {
   $('#drawer-path').textContent = f.path;
   $('#drawer-sub').textContent = `${f.crate_name}  ·  module ${f.module_path}  ·  ${f.is_test_file ? 'Test' : 'Production'}`;
   $('#drawer-view-code').onclick = () => openCodeViewer(f.path);
+  $('#drawer-copy-prompt').onclick = (e) => copyPrompt(e.currentTarget, buildFilePrompt(f));
 
   let html = `<div class="drawer-metrics">
     <div><div class="dm-l" data-metric="sloc">Prod / Total SLOC</div><div class="dm-v">${fmt(f.prod_sloc)} <span class="t-dim" style="font-size:12px">/ ${fmt(f.sloc)}</span></div></div>
@@ -1691,7 +1816,7 @@ function renderOverview() {
     </div>
   `;
 
-  $('#pp-ledger').innerHTML = DATA.pressure_points.map(pp => {
+  $('#pp-ledger').innerHTML = DATA.pressure_points.map((pp, idx) => {
     const mKey = PP_METRIC_MAP[pp.category] || '';
     const mAttr = mKey ? ` data-metric="${mKey}"` : '';
     return `
@@ -1702,7 +1827,10 @@ function renderOverview() {
         <div class="ledger-title">${esc(pp.title)}</div>
         <div class="ledger-detail">${esc(pp.detail)}</div>
       </div>
-      <span class="ledger-action">${esc(TAB_LABELS[pp.target_tab] || 'Inspect')} &rarr;</span>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <button class="prompt-btn" onclick="event.stopPropagation();copyPrompt(this, buildPressurePrompt(DATA.pressure_points[${idx}]))">Prompt</button>
+        <span class="ledger-action">${esc(TAB_LABELS[pp.target_tab] || 'Inspect')} &rarr;</span>
+      </div>
     </div>
   `;
   }).join('');
@@ -2174,7 +2302,10 @@ function renderModuleGraph() {
   const cycleNodes = new Set();
   mg.cycles.forEach(cyc => cyc.forEach(m => cycleNodes.add(m)));
   $('#mod-cycle-banner').innerHTML = mg.cycles.length
-    ? `<span class="tag tag-crit">Cycles</span> ` + mg.cycles.map(c => `<span class="mono" style="margin-left:6px;">${esc(c.join(' ↔ '))}</span>`).join('')
+    ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div><span class="tag tag-crit">Cycles</span> ` + mg.cycles.map(c => `<span class="mono" style="margin-left:6px;">${esc(c.join(' ↔ '))}</span>`).join('') + `</div>
+        <button class="prompt-btn" onclick="copyPrompt(this, buildModuleCyclePrompt('${esc(cname)}', DATA.module_graphs['${esc(cname)}'].cycles))">Copy prompt</button>
+       </div>`
     : `<span class="tag tag-muted">Acyclic</span> <span style="color:var(--ink-2);margin-left:6px;">No internal module cycles in ${esc(cname)}.</span>`;
 
   const W = Math.max(box.clientWidth || 520, 400);
@@ -2471,15 +2602,17 @@ function renderFileCochangeTable() {
     return true;
   });
 
-  $('#file-cochange-table tbody').innerHTML = rows.slice(0, 120).map(p => `
+  window.__visibleFileCochange = rows.slice(0, 120);
+  $('#file-cochange-table tbody').innerHTML = window.__visibleFileCochange.map((p, idx) => `
     <tr>
       <td>${p.is_hidden ? '<span class="tag tag-crit">Hidden</span>' : p.cross_crate ? '<span class="tag tag-info">Cross-Dep</span>' : '<span class="tag tag-muted">Same Crate</span>'}</td>
       <td class="mono clickable" style="font-size:11.5px" onclick="openFileDrawer('${esc(p.file_a)}')">${esc(p.file_a)}</td>
       <td class="mono clickable" style="font-size:11.5px" onclick="openFileDrawer('${esc(p.file_b)}')">${esc(p.file_b)}</td>
       <td class="num"><b>${p.shared_commits}</b></td>
       <td class="num">${Math.round(p.strength * 100)}%</td>
+      <td class="num"><button class="prompt-btn" onclick="copyPrompt(this, buildCochangePrompt(window.__visibleFileCochange[${idx}]))">Prompt</button></td>
     </tr>
-  `).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--ink-2);padding:20px;">No matching file pairs.</td></tr>`;
+  `).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--ink-2);padding:20px;">No matching file pairs.</td></tr>`;
 }
 
 // =========================================================================
@@ -2504,7 +2637,8 @@ function renderFnTable() {
   });
   $$('#fn-table thead th').forEach(th => th.classList.toggle('sorted', th.dataset.sort === col));
 
-  $('#fn-table tbody').innerHTML = rows.slice(0, 150).map(fn => {
+  window.__visibleFns = rows.slice(0, 150);
+  $('#fn-table tbody').innerHTML = window.__visibleFns.map((fn, idx) => {
     const cls = fn.cognitive >= 40 ? 't-crit' : fn.cognitive >= 25 ? 't-warn' : '';
     return `<tr class="clickable" onclick="openCodeViewer('${esc(fn.file)}', ${fn.line_start}, ${fn.line_end})">
       <td class="mono" style="font-weight:600">${esc(fn.qualified_name)}${fn.is_async ? ' <span class="tag tag-muted">async</span>' : ''}${fn.is_test ? ' <span class="tag tag-muted">test</span>' : ''}</td>
@@ -2516,7 +2650,10 @@ function renderFnTable() {
       <td class="num">${fn.sloc}</td>
       <td class="num">${fn.params}</td>
       <td class="num t-dim">${fn.try_ops}</td>
-      <td class="num"><button class="code-link" onclick="event.stopPropagation();openCodeViewer('${esc(fn.file)}', ${fn.line_start}, ${fn.line_end})">Code</button></td>
+      <td class="num" style="white-space:nowrap;">
+        <button class="prompt-btn" onclick="event.stopPropagation();copyPrompt(this, buildFunctionPrompt(window.__visibleFns[${idx}]))">Prompt</button>
+        <button class="code-link" style="margin-left:4px;" onclick="event.stopPropagation();openCodeViewer('${esc(fn.file)}', ${fn.line_start}, ${fn.line_end})">Code</button>
+      </td>
     </tr>`;
   }).join('');
 }
@@ -2558,7 +2695,8 @@ function renderClones() {
     return true;
   });
 
-  $('#clones-list').innerHTML = list.map(c => `
+  window.__visibleClones = list;
+  $('#clones-list').innerHTML = list.map((c, idx) => `
     <div class="clone-item">
       <div class="clone-meta">
         <div>
@@ -2566,7 +2704,10 @@ function renderClones() {
           <b style="margin-left:8px;">Cluster #${c.id}</b>
           <span class="t-dim" style="margin-left:8px;">${c.token_count} tokens · ${c.occurrences.length} occurrences</span>
         </div>
-        <div>${c.crates.map(cr => `<span class="tag tag-muted mono" style="margin-left:4px;">${esc(cr)}</span>`).join('')}</div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          ${c.crates.map(cr => `<span class="tag tag-muted mono">${esc(cr)}</span>`).join('')}
+          <button class="prompt-btn" onclick="copyPrompt(this, buildClonePrompt(window.__visibleClones[${idx}]))">Copy prompt</button>
+        </div>
       </div>
       <div class="clone-locs">
         ${c.occurrences.map(o => `<span class="clone-loc mono" onclick="openCodeViewer('${esc(o.file)}', ${o.line_start}, ${o.line_end})">${esc(o.file)}:${o.line_start}-${o.line_end}</span>`).join('')}
