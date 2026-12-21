@@ -17,6 +17,7 @@ Build the selected harness images, copy the YAML, replace deployment identity an
 | [openclaw.yaml](../agents/openclaw.yaml) | Select the Responses API and output-token limit | A compatible Responses endpoint and model; the agent receives the declared limit. |
 | [hermes-auth.yaml](hermes-auth.yaml) | Explicit Hermes API-key authentication | A compatible Nous endpoint and `NOUS_API_KEY`; Hermes uses the declared API-key method. |
 | [mcp.yaml](mcp.yaml) | Connect OpenClaw and Hermes to MCP | Local Docker and an existing unauthenticated Streamable HTTP server; creates a managed gateway. Replace the endpoint and allowed tool name. |
+| [noca.yaml](noca.yaml) | Ask Pi which window has focus on a separate desktop | An existing Docker gateway, a tool-calling model, and a [NOCA computer controller](#observe-a-desktop-with-noca) with an observation-only token. |
 | [plugins.yaml](plugins.yaml) | Configure bundled and external plugins | Local Docker, OpenClaw and Hermes images, and two prepared, approved volumes; creates a managed gateway. Replace the external plugin IDs and folders. |
 | [explicit-policy.yaml](explicit-policy.yaml) | Declare a sandbox network policy | The named endpoint and executable must match your workload; the sandbox receives the explicit policy. |
 | [web-search-openclaw.yaml](web-search-openclaw.yaml) | Search the web with Brave from OpenClaw | Local Docker, an OpenClaw image, `BRAVE_API_KEY`, and a prepared, approved volume holding OpenClaw's Brave plugin; creates a managed gateway. The [OpenClaw search guide](../../docs/agents-inference/agents.md#searching-with-openclaw) prepares the volume and shows the Tavily variant. |
@@ -32,6 +33,34 @@ Declaring a team does not itself orchestrate its tasks.
 
 The [single-agent travel example](travel/README.md) combines Pi, managed Ollama, travel instructions, and a restricted network policy.
 The [travel-team overview](travel-team/README.md) explains its YAML and HCL variants, requirements, and manual handoffs.
+
+## Observe a Desktop With NOCA
+
+[noca.yaml](noca.yaml) runs Pi in a NemoClaw sandbox.
+Pi queries the [NOCA computer controller](https://github.com/NVIDIA/NOCA/blob/main/controllers/docs/computer.md#standalone-startup) directly over HTTPS.
+The example uses Pi's Bash tool inside the sandbox. It requires neither a shell on the target nor the NOCA planner.
+The prompt asks Pi to run one command, but Bash can run other commands in the sandbox.
+
+1. Start the controller on an isolated test desktop with two nonsensitive windows.
+   Use a hostname the OpenShell supervisor can reach and a matching certificate it trusts.
+   For a private CA, configure the external gateway's [additional destination CAs](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas) before starting the gateway.
+2. In the controller's `NOCA_SERVICE_AUTH_TOKEN_FILE`, give a dedicated token only the [`computer.observe.visual` scope](https://github.com/NVIDIA/NOCA/blob/main/controllers/docs/computer.md#authentication-and-limits).
+   Separate the token and scope with a tab. Omitting the scope grants all computer permissions.
+   Supply only the token to the applying host as `NOCA_OBSERVER_TOKEN`.
+   OpenShell stores the token and supplies `NOCA_OBSERVER_PLACEHOLDER` to Pi.
+   OpenShell permits only `GET /accessibility/windows` on the controller endpoint.
+3. Follow the [shared run procedure](../README.md#prepare-and-run-a-yaml-example) with the Pi image.
+   Replace both occurrences of `desktop.example.com:8000` in your copy.
+   Set the gateway endpoint, Docker engine, and inference endpoint. Choose a model that can call tools.
+4. Focus one window and [send an agent request](../../docs/agents-inference/agents.md#running-one-agent-request) to `observer` asking “Which window has focus?”
+   Switch to the other window and repeat the question.
+   Check for a successful `GET /accessibility/windows` request for each question in the controller log and compare each reply with the focused window.
+   The controller returns the window list to the sandbox. The example command sends only the focused application name and title to the model.
+   If the model prints the command without calling Bash, try a different tool-calling model.
+   If the controller returns no focused window, check whether the window supports visual observation.
+5. Remove the token from the controller's file and repeat the question. Check the controller log for HTTP 401.
+   Destroy the deployment and unset `NOCA_OBSERVER_TOKEN` on the applying host.
+   The external gateway and desktop remain running.
 
 ## HCL Projects
 
