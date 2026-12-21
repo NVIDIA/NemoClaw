@@ -243,7 +243,7 @@ describe("onboard dashboard-port exhaustion exits non-zero (#5974)", () => {
     binDir = path.join(home, "bin");
     fs.mkdirSync(binDir, { recursive: true });
 
-    // Fake one coherent OpenShell release: onboard probes the CLI with `-V`,
+    // Fake the supported core/driver pairing: onboard probes the CLI with `-V`,
     // validates the sibling gateway/sandbox versions with `--version`, and
     // scans the component set for all required capability markers. Keeping
     // those contracts current prevents this fixture from reaching the network
@@ -265,7 +265,7 @@ describe("onboard dashboard-port exhaustion exits non-zero (#5974)", () => {
           'if [ "${1:-}" = gateway ] && [ "${2:-}" = info ]; then printf "No gateway metadata found\\n"; exit 1; fi',
           'if [ "${1:-}" = gateway ] && [ "${2:-}" = list ]; then printf "[]\\n"; exit 0; fi',
           'case "${1:-}" in',
-          '  -V|--version) printf "%s 0.1.13\\n" "${0##*/}"; exit 0;;',
+          `  -V|--version) printf "%s ${component.startsWith("openshell-driver-") ? "0.1.12" : "0.1.13"}\\n" "\${0##*/}"; exit 0;;`,
           "esac",
           "exit 1",
         ].join("\n"),

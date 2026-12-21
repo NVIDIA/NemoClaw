@@ -144,6 +144,9 @@ def verify_profile_policy() -> None:
 
 
 def verify_gateway_runtime_metadata() -> None:
+    import json
+
+    from gateway.channel_directory import _directory_path
     from gateway.status import (
         _get_gateway_lock_path,
         _get_pid_path,
@@ -165,6 +168,21 @@ def verify_gateway_runtime_metadata() -> None:
         )
     )
     assert isinstance(home, Path)
+    assert _directory_path() == runtime / "channel_directory.json"
+    runtime.mkdir(parents=True, exist_ok=True)
+    link = home / "channel_directory.json"
+    link.symlink_to("runtime/channel_directory.json")
+    from utils import atomic_json_write
+
+    # Exercise Hermes's real temporary-file placement through its path helper.
+    # The image retains the top-level link for existing readers and backups.
+    before = home.stat()
+    payload = {"platforms": {}}
+    atomic_json_write(_directory_path(), payload)
+    after = home.stat()
+    assert (before.st_ctime_ns, before.st_mtime_ns) == (after.st_ctime_ns, after.st_mtime_ns)
+    assert link.is_symlink()
+    assert json.loads(link.read_text()) == payload
 
 
 def verify_gateway_process_identity() -> None:

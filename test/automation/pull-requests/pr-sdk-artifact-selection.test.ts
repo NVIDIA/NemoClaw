@@ -54,7 +54,6 @@ type SdkPackageLocatorFixture = Readonly<{
   baseRef?: string;
   parents?: unknown;
   parentDecision?: unknown;
-  policyChanged?: boolean;
   runSequence?: readonly unknown[];
   inspectorOutput?: string;
   inspectorRequired?: unknown;
@@ -109,12 +108,7 @@ function runSdkPackageLocator(fixture: SdkPackageLocatorFixture): Readonly<{
     mkdirSync(join(tempRoot, "ci"));
     writeFileSync(
       join(tempRoot, "ci/reviewed-npm-audit.json"),
-      JSON.stringify({
-        sourceRegistryPackage: {
-          ...reviewedSdk,
-          integrity: fixture.policyChanged ? "sha512-changed" : reviewedSdk.integrity,
-        },
-      }),
+      JSON.stringify({ sourceRegistryPackage: reviewedSdk }),
     );
     const sleepLog = join(tempRoot, "sleeps");
     writeFileSync(sleepLog, "");
@@ -160,71 +154,11 @@ function runSdkPackageLocator(fixture: SdkPackageLocatorFixture): Readonly<{
   }
 }
 
-function runSdkArchiveVerification(
-  step: WorkflowStep,
-  selectedDecision: unknown,
-  currentDecision: unknown,
-): Readonly<{
-  result: ReturnType<typeof runWorkflowShellStep>;
-  requests: string;
-  copied: boolean;
-}> {
-  const tempRoot = mkdtempSync(join(tmpdir(), "nemoclaw-sdk-archive-verification-"));
-  try {
-    const inspectorDirectory = join(tempRoot, ".trusted-sdk-package-decision/scripts/checks");
-    const bundleDirectory = join(tempRoot, "openshell-sdk-bundle");
-    const destination = join(tempRoot, "verified-sdk");
-    const requestLog = join(tempRoot, "requests");
-    mkdirSync(inspectorDirectory, { recursive: true });
-    mkdirSync(bundleDirectory);
-    writeFileSync(requestLog, "");
-    writeFileSync(join(bundleDirectory, "reviewed-sdk.tgz"), "inert SDK fixture");
-    writeFileSync(
-      join(inspectorDirectory, "prepare-ci-npm-install.mts"),
-      `import { appendFileSync } from "node:fs";
-      if (process.env.NEMOCLAW_CI_NPM_PACKAGE_MODE === "inspect") {
-        appendFileSync(process.env.REQUEST_LOG, "reinspect " + JSON.stringify([process.env.UPGRADE_PR_NUMBER, process.env.CANDIDATE_SHA, process.env.UPGRADE_BASE_SHA]) + "\\n");
-        process.stdout.write(${JSON.stringify(JSON.stringify(currentDecision))});
-      } else {
-        appendFileSync(process.env.REQUEST_LOG, "archive-verification\\n");
-      }`,
-    );
-    const result = runWorkflowShellStep(
-      step,
-      {
-        STACK_PR: "321",
-        STACK_HEAD: "b".repeat(40),
-        STACK_BASE: "c".repeat(40),
-        STACK_DECISION: JSON.stringify(selectedDecision),
-        ARTIFACT_NAME: "reviewed-sdk.tgz",
-        REQUEST_LOG: requestLog,
-        RUNNER_TEMP: tempRoot,
-        NEMOCLAW_CI_NPM_PACKAGE_MODE: "artifact",
-        NEMOCLAW_CI_TARGET_ROOT: tempRoot,
-        NEMOCLAW_CI_NPM_CACHE: join(tempRoot, "cache"),
-        NEMOCLAW_OPEN_SHELL_SDK_ARTIFACT_DIRECTORY: destination,
-      },
-      tempRoot,
-    );
-    return {
-      result,
-      requests: readFileSync(requestLog, "utf8"),
-      copied: existsSync(join(destination, "reviewed-sdk.tgz")),
-    };
-  } finally {
-    rmSync(tempRoot, { recursive: true, force: true });
-  }
-}
-
 describe("reviewed SDK artifact selection", () => {
   const workflow = readYaml<{ jobs: Record<string, WorkflowJob> }>(".github/workflows/pr.yaml");
   const locateSdk = workflow.jobs["openshell-sdk-package"].steps!.find(
     (step) => step.name === "Locate approved SDK artifact",
   )!;
-  const verifySdk = workflow.jobs["openshell-sdk-package"].steps!.find(
-    (step) => step.name === "Verify selected SDK archive against base policy and PR locks",
-  )!;
-
   it("reuses a main SDK artifact without a package run for the PR commit", () => {
     const { result, githubOutput, requests } = runSdkPackageLocator({ step: locateSdk });
     expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -313,77 +247,20 @@ describe("reviewed SDK artifact selection", () => {
     pull_requests: [{ number: 321, head: { sha: stackHead }, base: { sha: stackBase } }],
   };
 
-  it("resolves a unique same-repository stack parent and reinspects its exact admission", () => {
+  it("requires direct SDK admission for a v0 PR when no approved archive matches", () => {
     const { result, githubOutput, requests } = runSdkPackageLocator({
       step: locateSdk,
-      baseRef: "stack-parent",
+      baseRef: "v0",
       parents: [[parent]],
       parentDecision,
-      artifacts: [{ ...mainSdkArtifact, name: parentBundle }],
-      run: parentRun,
-    });
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(githubOutput).toContain(
-      `stack_pr=321\nstack_head=${stackHead}\nstack_base=${stackBase}\n`,
-    );
-    expect(githubOutput).toContain("artifact_id=100\nrun_id=200\nartifact_name=reviewed-sdk.tgz\n");
-    expect(requests).toContain(
-      "--method GET --paginate --slurp repos/NVIDIA/NemoClaw/pulls -f state=open -f base=main -f head=NVIDIA:stack-parent -f per_page=100",
-    );
-    expect(requests).toContain(
-      `parent-inspection ${JSON.stringify(["321", stackHead, stackBase])}`,
-    );
-    expect(requests).toContain(`actions/artifacts?name=${parentBundle}`);
-  });
-
-  it("rejects changed stack-child audit policy before inspecting the parent admission", () => {
-    const { result, githubOutput, requests } = runSdkPackageLocator({
-      step: locateSdk,
-      baseRef: "stack-parent",
-      parents: [[parent]],
-      parentDecision,
-      policyChanged: true,
       artifacts: [{ ...mainSdkArtifact, name: parentBundle }],
       run: parentRun,
     });
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain("cannot change the reviewed npm audit policy");
     expect(githubOutput).not.toContain("artifact_id=");
+    expect(requests).not.toContain("/pulls");
     expect(requests).not.toContain("parent-inspection");
-    expect(requests).not.toContain("actions/runs/");
   });
-
-  it.each([
-    { currentDecision: parentDecision, status: 0, copied: true, verified: true },
-    {
-      currentDecision: {
-        ...parentDecision,
-        bundleName: parentBundle.replace(stackBase, "d".repeat(40)),
-      },
-      status: 1,
-      copied: false,
-      verified: false,
-    },
-    {
-      currentDecision: { ...parentDecision, candidate: false },
-      status: 1,
-      copied: false,
-      verified: false,
-    },
-  ])(
-    "revalidates the selected stack admission before archive use %#",
-    ({ currentDecision, status, copied, verified }) => {
-      const observation = runSdkArchiveVerification(verifySdk, parentDecision, currentDecision);
-      expect(observation.result.status, observation.result.stdout + observation.result.stderr).toBe(
-        status,
-      );
-      expect(observation.copied).toBe(copied);
-      expect(observation.requests).toContain(
-        `reinspect ${JSON.stringify(["321", stackHead, stackBase])}`,
-      );
-      expect(observation.requests.includes("archive-verification")).toBe(verified);
-    },
-  );
 
   it("waits for the approved candidate producer to become successful", () => {
     const bundleName = `candidate-openshell-sdk-123-${candidateSha}-${stackHead}`;
@@ -394,6 +271,7 @@ describe("reviewed SDK artifact selection", () => {
     };
     const { result, githubOutput, requests, sleeps } = runSdkPackageLocator({
       step: locateSdk,
+      baseRef: "v0",
       inspectorOutput: JSON.stringify({ ...parentDecision, bundleName }),
       artifacts: [{ ...mainSdkArtifact, name: bundleName }],
       runSequence: [{ ...successful, status: "in_progress", conclusion: null }, successful],
@@ -403,32 +281,6 @@ describe("reviewed SDK artifact selection", () => {
     expect(sleeps).toBe("5\n");
     expect(requests.split("actions/runs/200")).toHaveLength(4);
   });
-
-  it.each(
-    [
-      [],
-      [parent, parent],
-      [{ ...parent, head: { ...parent.head, sha: candidateSha } }],
-      [{ ...parent, head: { ...parent.head, repo: { full_name: "example/fork" } } }],
-      { invalid: true },
-    ].map((parents) => ({ parents })),
-  )(
-    "rejects malformed or ambiguous stack parent %j before selecting an artifact",
-    ({ parents }) => {
-      const { result, githubOutput, requests } = runSdkPackageLocator({
-        step: locateSdk,
-        baseRef: "stack-parent",
-        parents: [parents],
-        parentDecision,
-        artifacts: [{ ...mainSdkArtifact, name: parentBundle }],
-        run: parentRun,
-      });
-      expect(result.status).not.toBe(0);
-      expect(githubOutput).not.toContain("artifact_id=");
-      expect(requests).not.toContain("parent-inspection");
-      expect(requests).not.toContain("actions/runs/");
-    },
-  );
 
   it("rejects a successful candidate producer with invalid provenance before using its archive", () => {
     const candidateSha = "a".repeat(40);

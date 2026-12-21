@@ -720,7 +720,8 @@
         }
       },
       "featureGateTemplateSha256": [
-        "da2240ef2252288c5e9656ada27362cc2278c2b1c2dc992e7f23e350c84c0dda"
+        "da2240ef2252288c5e9656ada27362cc2278c2b1c2dc992e7f23e350c84c0dda",
+        "ae9a2e44bd07e2dc7d4906f8162f0067ad0a2cecee3e22053f100ac23d34b339"
       ],
       "version": "0.1.13"
     }

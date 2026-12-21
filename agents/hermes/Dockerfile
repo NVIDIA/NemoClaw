@@ -411,7 +411,7 @@ COPY --from=hermes-agent-payload / /
 # published base can carry the expected Hermes version while omitting either
 # optional dependency group. This is a build-time package/import guard; live
 # protocol behavior remains a separate E2E concern.
-ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=ceae2679bbf37895c00f6878e7fec4ec41324af05621152c25a342fcd4c64441
+ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=83389235047b3f8efb39c2c7f39a48560ddea464c48ffe89b213aed36b9f6e1e
 # hadolint ignore=DL3059,DL4006
 RUN printf '%s  %s\n' \
         "$NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256" /opt/nemoclaw-hermes-config/image-build-probes.py \
@@ -438,7 +438,7 @@ RUN find /opt/nemoclaw-hermes-config -type d -exec chmod 755 {} + \
         /ci/reviewed-npm-audit.json \
     && chmod -R a+rX /src/lib/messaging
 
-ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=ceae2679bbf37895c00f6878e7fec4ec41324af05621152c25a342fcd4c64441
+ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=83389235047b3f8efb39c2c7f39a48560ddea464c48ffe89b213aed36b9f6e1e
 
 # hadolint ignore=DL3067
 COPY --from=hermes-runtime-payload / /
@@ -586,12 +586,12 @@ RUN /usr/bin/python3 -I \
 
 # Hermes v0.21.3 writes gateway lifecycle metadata directly below HERMES_HOME.
 # Managed stop/start recovery needs this metadata in the writable runtime
-# boundary. Relocate only Hermes's central PID and status path helpers; the lock
+# boundary. Relocate Hermes's central PID, status, and channel-directory helpers; the lock
 # already follows the PID helper. Keep them in the existing writable runtime
 # directory while preserving Hermes's process-scoped home selection. Direct
 # upstream --replace/stop and named-profile consumers remain the documented
 # inherited residual; this probe does not claim a complete upstream relocation.
-ARG NEMOCLAW_HERMES_GATEWAY_RUNTIME_METADATA_PATCHER_SHA256=dd33ebcc8839923d7d671c4f53a5927a1af553a94a56da0cc7c1e538a07c16b6
+ARG NEMOCLAW_HERMES_GATEWAY_RUNTIME_METADATA_PATCHER_SHA256=547440e479bc8aa2fa220dfbb46a323c89899ad53fe40c6e02ba8289ee3a729d
 # hadolint ignore=DL4006
 RUN printf '%s  %s\n' \
         "$NEMOCLAW_HERMES_GATEWAY_RUNTIME_METADATA_PATCHER_SHA256" /opt/nemoclaw-hermes-config/patch-gateway-runtime-metadata.py \
@@ -599,7 +599,7 @@ RUN printf '%s  %s\n' \
     || { echo "ERROR: patch-gateway-runtime-metadata.py hash mismatch (update NEMOCLAW_HERMES_GATEWAY_RUNTIME_METADATA_PATCHER_SHA256)" >&2; exit 1; }
 RUN /usr/bin/python3 -I \
         /opt/nemoclaw-hermes-config/patch-gateway-runtime-metadata.py \
-        /opt/hermes/gateway/status.py \
+        /opt/hermes/gateway/status.py /opt/hermes/gateway/channel_directory.py \
     && HERMES_HOME="$(mktemp -d)" /opt/hermes/.venv/bin/python -I \
         /opt/nemoclaw-hermes-config/image-build-probes.py gateway-runtime-metadata
 

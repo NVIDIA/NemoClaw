@@ -221,7 +221,7 @@ process.exit(0);
       path.join(homeLocalBin, component),
       `#!${process.execPath}
 const requiredFeatures = "request-body-credential-rewrite websocket-credential-rewrite allow_all_known_mcp_methods";
-if (process.argv[2] === "-V" || process.argv[2] === "--version") process.stdout.write("${component} ${OPENSHELL_FIXTURE_VERSION}\\n");
+if (process.argv[2] === "-V" || process.argv[2] === "--version") process.stdout.write("${component} ${component.startsWith("openshell-driver-") ? "0.1.12" : OPENSHELL_FIXTURE_VERSION}\\n");
 process.exit(0);
 `,
       { mode: 0o755 },

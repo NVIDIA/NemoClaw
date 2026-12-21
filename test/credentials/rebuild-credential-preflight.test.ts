@@ -287,7 +287,7 @@ process.exit(0);
       path.join(tmpDir, component),
       `#!/usr/bin/env node
 const requiredFeatures = "request-body-credential-rewrite websocket-credential-rewrite allow_all_known_mcp_methods";
-if (process.argv[2] === "-V" || process.argv[2] === "--version") process.stdout.write("${component} 0.1.13\\n");
+if (process.argv[2] === "-V" || process.argv[2] === "--version") process.stdout.write("${component} ${component.startsWith("openshell-driver-") ? "0.1.12" : "0.1.13"}\\n");
 process.exit(0);
 `,
       { mode: 0o755 },

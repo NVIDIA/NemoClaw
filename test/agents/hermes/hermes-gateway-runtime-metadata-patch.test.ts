@@ -36,23 +36,37 @@ if __name__ == "__main__":
     print(_get_runtime_status_path())
 `;
 
-function runPatcher(fixture: string) {
+const DIRECTORY_FIXTURE = `from pathlib import Path
+
+HOME = Path(__file__).parent / "hermes-home"
+DIRECTORY_PATH = None
+
+def get_hermes_home() -> Path:
+    return HOME
+
+def _directory_path() -> Path:
+    return DIRECTORY_PATH or get_hermes_home() / "channel_directory.json"
+`;
+
+function runPatcher(fixture: string, directoryFixture = DIRECTORY_FIXTURE) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-runtime-metadata-"));
   const statusPath = path.join(tmp, "status.py");
+  const directoryPath = path.join(tmp, "channel_directory.py");
   fs.writeFileSync(statusPath, fixture);
-  const result = spawnSync("python3", ["-I", PATCHER, statusPath], {
+  fs.writeFileSync(directoryPath, directoryFixture);
+  const result = spawnSync("python3", ["-I", PATCHER, statusPath, directoryPath], {
     encoding: "utf-8",
     timeout: 5000,
   });
-  return { result, statusPath, tmp };
+  return { result, statusPath, directoryPath, tmp };
 }
 
 describe("Hermes writable gateway runtime metadata", () => {
   it("relocates every central gateway metadata reader and remains idempotent", () => {
-    const { result, statusPath, tmp } = runPatcher(UPSTREAM_FIXTURE);
+    const { result, statusPath, directoryPath, tmp } = runPatcher(UPSTREAM_FIXTURE);
     try {
       expect(result.status, result.stderr).toBe(0);
-      const second = spawnSync("python3", ["-I", PATCHER, statusPath], {
+      const second = spawnSync("python3", ["-I", PATCHER, statusPath, directoryPath], {
         encoding: "utf-8",
         timeout: 5000,
       });
@@ -73,6 +87,49 @@ describe("Hermes writable gateway runtime metadata", () => {
         "hermes-home/runtime/gateway.lock",
         "hermes-home/runtime/gateway_state.json",
       ]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps channel refreshes in runtime and preserves explicit paths and home selection", () => {
+    const { result, directoryPath, tmp } = runPatcher(UPSTREAM_FIXTURE);
+    try {
+      expect(result.status, result.stderr).toBe(0);
+      const probe = spawnSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          `import runpy, sys
+from pathlib import Path
+namespace = runpy.run_path(sys.argv[1])
+get_path = namespace["_directory_path"]
+state = get_path.__globals__
+assert get_path() == state["HOME"] / "runtime" / "channel_directory.json"
+state["HOME"] = Path(sys.argv[1]).parent / "other-home"
+assert get_path() == state["HOME"] / "runtime" / "channel_directory.json"
+state["DIRECTORY_PATH"] = Path(sys.argv[1]).parent / "override.json"
+assert get_path() == state["DIRECTORY_PATH"]
+`,
+          directoryPath,
+        ],
+        { encoding: "utf8", timeout: 5000 },
+      );
+      expect(probe.status, probe.stderr).toBe(0);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects channel helper drift before changing either module", () => {
+    const drifted = DIRECTORY_FIXTURE.replace('"channel_directory.json"', '"changed.json"');
+    const { result, statusPath, directoryPath, tmp } = runPatcher(UPSTREAM_FIXTURE, drifted);
+    try {
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("unpatched channel directory helper");
+      expect(fs.readFileSync(statusPath, "utf8")).toBe(UPSTREAM_FIXTURE);
+      expect(fs.readFileSync(directoryPath, "utf8")).toBe(drifted);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
