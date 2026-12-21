@@ -39,7 +39,7 @@ import { buildSelectedOpenShellSubprocessEnv } from "../adapters/openshell/comma
 import { resolveOpenshell } from "../adapters/openshell/resolve.js";
 import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-selection.js";
 import { OPENSHELL_PROBE_TIMEOUT_MS } from "../adapters/openshell/timeouts.js";
-import type { AgentMcpAdapter } from "../agent/defs.js";
+import type { AgentHealthProbe, AgentMcpAdapter } from "../agent/defs.js";
 import { loadAgent } from "../agent/defs.js";
 import { isObjectRecord } from "../core/json-types.js";
 import { GATEWAY_PORT } from "../core/ports.js";
@@ -405,7 +405,9 @@ export interface SnapshotRestoreOptions {
   /** Internal provider fence invoked at the same last-safe mutation edge. */
   readonly validateBeforeMutation?: () => void | Promise<void>;
   /** Runtime authority supplied by the orchestration owner, including before registration. */
-  readonly prepareHermesIntegrity?: () => Promise<HermesSnapshotIntegrityAuthority>;
+  readonly prepareHermesIntegrity?: (
+    healthProbe: AgentHealthProbe | null | undefined,
+  ) => Promise<HermesSnapshotIntegrityAuthority>;
 }
 
 export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
@@ -3708,7 +3710,9 @@ async function restoreNativeSandboxState(
     if (hermesInputs && !options.prepareHermesIntegrity) {
       return failure("Hermes snapshot restore requires prepared runtime integrity authority");
     }
-    const hermesIntegrity = hermesInputs ? await options.prepareHermesIntegrity!() : null;
+    const hermesIntegrity = hermesInputs
+      ? await options.prepareHermesIntegrity!(loadAgent(options.targetAgentType).healthProbe)
+      : null;
     if (
       hermesInputs &&
       (!hermesIntegrity ||

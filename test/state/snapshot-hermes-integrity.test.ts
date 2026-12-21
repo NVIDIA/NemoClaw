@@ -251,6 +251,11 @@ console.log(fs.lstatSync(target).uid);
         prepareHermesIntegrity: mocks.prepare,
       });
       expect(restored.success, restored.error).toBe(true);
+      expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith({
+        url: "http://localhost:8642/health",
+        port: 8642,
+        timeout_seconds: 90,
+      });
       expect(mocks.publish).toHaveBeenCalledOnce();
       expect(fs.readFileSync(path.join(target, "workspace/marker"), "utf8")).toBe("keep me");
       expect(fs.readFileSync(path.join(target, ".hermes/config.yaml"), "utf8")).toBe(config);

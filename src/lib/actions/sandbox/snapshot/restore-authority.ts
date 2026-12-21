@@ -73,10 +73,13 @@ export async function restoreRecreatedSandboxStateWithManagedAuthority(
     options.targetAgentType === "hermes"
       ? {
           ...options,
-          prepareHermesIntegrity: () =>
+          prepareHermesIntegrity: (
+            healthProbe: Parameters<typeof prepareHermesSnapshotIntegrity>[2],
+          ) =>
             dependencies.prepareHermesIntegrity(
               sandboxName,
               resolveTarget,
+              healthProbe,
               options.runtimeSelection,
             ),
         }

@@ -318,8 +318,14 @@ describe("managed rebuild restore authority", () => {
       { getSandbox: () => current, requireProvider, restore, prepareHermesIntegrity },
     );
     expect(result.success).toBe(true);
-    await restore.mock.calls[0]![2].prepareHermesIntegrity?.();
-    expect(prepareHermesIntegrity).toHaveBeenCalledOnce();
+    const healthProbe = { url: "http://localhost:8642/health", port: 8642, timeout_seconds: 90 };
+    await restore.mock.calls[0]![2].prepareHermesIntegrity?.(healthProbe);
+    expect(prepareHermesIntegrity).toHaveBeenCalledExactlyOnceWith(
+      "alpha",
+      expect.any(Function),
+      healthProbe,
+      undefined,
+    );
     const resolveTarget = prepareHermesIntegrity.mock.calls[0]![1];
     expect(resolveTarget).toBeTypeOf("function");
     expect(await resolveTarget?.()).toBe(current);

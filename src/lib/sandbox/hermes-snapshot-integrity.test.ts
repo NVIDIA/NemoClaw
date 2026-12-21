@@ -1,9 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SandboxEntry } from "../state/registry/types";
-import { prepareHermesSnapshotIntegrity } from "./hermes-snapshot-integrity";
+import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-selection";
+import {
+  prepareHermesSnapshotIntegrity as prepareIntegrity,
+  type SnapshotTargetResolver,
+} from "./hermes-snapshot-integrity";
 
 const mocks = vi.hoisted(() => ({
   resolveTarget: vi.fn(),
@@ -12,6 +16,10 @@ const mocks = vi.hoisted(() => ({
   startSandbox: vi.fn(),
   stopSandbox: vi.fn(),
   lifecycle: vi.fn(),
+  probe: vi.fn(),
+}));
+vi.mock("../adapters/sandbox/ordinary-command", () => ({
+  executeOrdinarySandboxArgvCommand: mocks.probe,
 }));
 vi.mock("../onboard/runtime-provider/current", () => ({ CURRENT_RUNTIME_PROVIDER_BUNDLES: [] }));
 vi.mock("../onboard/runtime-provider/registry", () => ({
@@ -22,6 +30,17 @@ vi.mock("../adapters/openshell/sandbox-lifecycle-sdk", () => ({
 }));
 vi.mock("./privileged-exec", () => ({ registeredSandboxNames: () => ["alpha"] }));
 
+const healthProbe = { url: "http://localhost:8642/health", port: 8642, timeout_seconds: 90 };
+const prepareHermesSnapshotIntegrity = (
+  name: string,
+  resolve: SnapshotTargetResolver,
+  selection?: OpenShellRuntimeSelection,
+) => prepareIntegrity(name, resolve, healthProbe, selection);
+const probeResponse = (stdout = '{"status":"ok"}', exitCode = 0) => ({
+  status: exitCode,
+  stdout,
+  stderr: "",
+});
 const fingerprint = "f".repeat(64);
 const archive = "c".repeat(64);
 const sandbox = {
@@ -51,6 +70,7 @@ async function begin() {
 }
 
 describe("Hermes snapshot target authority", () => {
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.requireProvider.mockReturnValue({
@@ -73,6 +93,7 @@ describe("Hermes snapshot target authority", () => {
     mocks.lifecycle.mockReturnValue(mocks);
     mocks.stopSandbox.mockResolvedValue({ kind: "accepted" });
     mocks.startSandbox.mockResolvedValue({ kind: "accepted" });
+    mocks.probe.mockResolvedValue(probeResponse());
   });
 
   it("holds fresh startup before archive copy and publishes exact bytes before release", async () => {
@@ -283,5 +304,154 @@ describe("Hermes snapshot target authority", () => {
     mocks.execute.mockReturnValue(result("", 1));
     await expect(prepared.release()).rejects.toThrow("maintenance check failed");
     expect(actions()).not.toContain("release");
+  });
+
+  it("keeps post-restore writers pending until released native startup is healthy", async () => {
+    const prepared = await begin();
+    await prepared.publish(inputs);
+    await prepared.release();
+    let finishProbe!: (value: ReturnType<typeof probeResponse>) => void;
+    mocks.probe.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishProbe = resolve;
+        }),
+    );
+    const writeRestoredCredential = vi.fn();
+    const verification = prepared.assertReleased().then(writeRestoredCredential);
+    try {
+      await vi.waitFor(() => {
+        expect(
+          mocks.probe.mock.calls.length + writeRestoredCredential.mock.calls.length,
+        ).toBeGreaterThan(0);
+      });
+      expect(writeRestoredCredential).not.toHaveBeenCalled();
+      expect(mocks.probe).toHaveBeenCalledOnce();
+      finishProbe(probeResponse());
+      await verification;
+      expect(writeRestoredCredential).toHaveBeenCalledOnce();
+      expect(actions().at(-1)).toBe("verify-release");
+    } finally {
+      finishProbe?.(probeResponse());
+      await verification;
+    }
+  });
+
+  it("observes a prepared unregistered target through its selected gateway, environment and API port", async () => {
+    const selection = {
+      gatewayName: "selected-gateway",
+      workspace: "default",
+      localTlsDir: "/fixture/tls",
+    };
+    const env = {
+      OPENSHELL_GATEWAY: selection.gatewayName,
+      OPENSHELL_LOCAL_TLS_DIR: selection.localTlsDir,
+    };
+    const prepared = await prepareHermesSnapshotIntegrity(
+      "alpha",
+      () => ({ ...sandbox, hermesApiPort: 8647 }),
+      selection,
+    );
+    await prepared.begin(archive, env);
+    await prepared.publish(inputs);
+    await prepared.release();
+    await prepared.assertReleased();
+    expect(mocks.probe).toHaveBeenCalledExactlyOnceWith(
+      "alpha",
+      ["curl", "-sf", "--max-time", "3", "http://localhost:8647/health"],
+      expect.any(Number),
+      {
+        gatewayName: selection.gatewayName,
+        runtimeSelection: selection,
+        runtimeEnv: env,
+        honorCallerTimeout: true,
+      },
+    );
+    expect(mocks.probe.mock.calls[0][2]).toBeLessThanOrEqual(5_000);
+    const before = actions().filter((value) => value === "verify-release").length;
+    await prepared.assertReleased();
+    expect(mocks.probe).toHaveBeenCalledOnce();
+    expect(actions().filter((value) => value === "verify-release")).toHaveLength(before + 1);
+  });
+
+  it("retries only read-only unhealthy observations within the original readiness budget", async () => {
+    vi.useFakeTimers();
+    const prepared = await begin();
+    await prepared.publish(inputs);
+    await prepared.release();
+    mocks.probe
+      .mockResolvedValueOnce(probeResponse('{"status":"ok"}', 1))
+      .mockResolvedValueOnce(probeResponse("not ready"))
+      .mockRejectedValueOnce(new Error("transport unavailable"))
+      .mockResolvedValueOnce(probeResponse("ok"));
+    const verification = prepared.assertReleased();
+    await vi.runAllTimersAsync();
+    await expect(verification).resolves.toBeUndefined();
+    expect(mocks.probe).toHaveBeenCalledTimes(4);
+    expect(mocks.startSandbox).toHaveBeenCalledOnce();
+    expect(actions().filter((value) => value === "release")).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      name: "resource",
+      mutate: () =>
+        mocks.resolveTarget.mockReturnValue({
+          providerId: "provider-a",
+          resourceHandle: "replacement-2",
+        }),
+    },
+    { name: "released generation", mutate: () => mocks.execute.mockReturnValue(result("", 1)) },
+  ])("rejects a changed $name even when the API responds healthy", async ({ mutate }) => {
+    const prepared = await begin();
+    await prepared.publish(inputs);
+    await prepared.release();
+    mocks.probe.mockImplementation(async () => {
+      mutate();
+      return probeResponse();
+    });
+    await expect(prepared.assertReleased()).rejects.toThrow(
+      /identity changed|verify-release failed/,
+    );
+  });
+
+  it("rejects an allocated API port change before probing the restored target", async () => {
+    let entry = sandbox;
+    const prepared = await prepareHermesSnapshotIntegrity("alpha", () => entry);
+    await prepared.begin(archive);
+    await prepared.publish(inputs);
+    await prepared.release();
+    entry = { ...sandbox, hermesApiPort: 8647 };
+    await expect(prepared.assertReleased()).rejects.toThrow("identity changed");
+    expect(mocks.probe).not.toHaveBeenCalled();
+  });
+
+  it("does not reset the declared startup deadline after an unhealthy release", async () => {
+    vi.useFakeTimers();
+    const prepared = await begin();
+    await prepared.publish(inputs);
+    await prepared.release();
+    mocks.probe.mockResolvedValue(probeResponse("", 1));
+    const verification = expect(prepared.assertReleased()).rejects.toThrow("did not become ready");
+    await vi.advanceTimersByTimeAsync(90_000);
+    await verification;
+    const calls = mocks.probe.mock.calls.length;
+    expect(calls).toBeGreaterThan(1);
+    expect(mocks.probe.mock.calls.every((call) => call[2] > 0 && call[2] <= 5_000)).toBe(true);
+    await expect(prepared.assertReleased()).rejects.toThrow("did not become ready");
+    expect(mocks.probe).toHaveBeenCalledTimes(calls);
+  });
+
+  it("rejects health observed after the original release deadline", async () => {
+    vi.useFakeTimers();
+    const prepared = await begin();
+    await prepared.publish(inputs);
+    await prepared.release();
+    mocks.probe.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 90_001);
+      return probeResponse();
+    });
+    await expect(prepared.assertReleased()).rejects.toThrow("deadline expired");
+    expect(mocks.probe).toHaveBeenCalledOnce();
   });
 });

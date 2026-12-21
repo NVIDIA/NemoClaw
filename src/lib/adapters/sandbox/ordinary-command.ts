@@ -3,5 +3,6 @@
 
 export {
   executeSandboxExecCommand as executeOrdinarySandboxCommand,
+  executeSandboxArgvCommand as executeOrdinarySandboxArgvCommand,
   SandboxCommandTransportError,
 } from "./command-transport";
