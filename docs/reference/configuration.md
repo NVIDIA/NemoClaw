@@ -283,6 +283,7 @@ Paths:
 
 | Field | Input type | Required | Default | Description and constraints |
 |---|---|---|---|---|
+| `additionalCaBundle` | [FileRef](#fileref) | No | — | PEM file of additional certificate authorities that OpenShell trusts for allowed HTTPS destinations across every sandbox on this Docker gateway. Use public certificates only. OpenTofu stores them in deployment state. |
 | `engine` | string | No | `"unix:///var/run/docker.sock"` | The local engine's API service, which NemoClaw installs the gateway with and which runs every sandbox: a Unix socket, or on Windows a local engine's named pipe such as `npipe:////./pipe/docker_engine`, in which case the gateway binds `/var/run/docker.sock` in the engine's VM, as it does on macOS for Docker Desktop's, Colima's, Rancher Desktop's, or a Podman machine's socket. Constraints: `""` or pattern `^(unix:///\|npipe:////\./pipe/)`. Omitted or empty selects Docker's default socket. |
 | `imagePullPolicy` | [ImagePullPolicy](#imagepullpolicy) | No | — | Image acquisition before local container creation: IfNotPresent, the default, or Never. Constraints: `"IfNotPresent"` or `"Never"`. |
 | `networkCIDR` | string | No | — | Canonical private IPv4 /24 of the network the gateway and its sandboxes share. Constraints: `""` or pattern `/24$`. Omitted or empty selects 172.30.N.0/24, where N is the first byte of SHA-256(metadata.uid). |
@@ -2073,6 +2074,7 @@ Guide: [Configuration and credentials](../build-deploy/usage.md#configuration-an
 Paths:
 
 - `spec.gateway.policyAuthority.apf.tls.ca`
+- `spec.gateway.target.docker.additionalCaBundle`
 - `spec.gateway.target.kubernetes.kubeconfig`
 - `spec.gateway.target.openshift.kubeconfig`
 - `spec.gateway.tls.ca`

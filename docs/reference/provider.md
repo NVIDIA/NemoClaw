@@ -372,7 +372,7 @@ It provides these gateway installation types:
 
 `openshell_podman_gateway` also requires the gateway `endpoint`, an HTTP origin with an unprivileged loopback port.
 `openshell_gateway_storage` requires `endpoint` for Podman and rejects it for Docker, whose gateway data does not depend on the listen port.
-It returns the volume's `data_path`.
+It returns the default container path `data_path` and the volume's absolute `mountpoint` on the engine host.
 The Podman gateway's computed `storage_migration` is empty when sandbox storage is exposed at the engine host path.
 For a gateway with the older container-only storage path, planning reports a reason and replaces the gateway container.
 Apply the original configuration with its retained state directory to recover; replacement keeps the storage volume, bridge, signing identity, and credential encryption key.
@@ -915,6 +915,15 @@ resource "docker_container" "gateway" {
   env        = data.openshell_docker_gateway_runtime.gateway.env
 }
 ```
+
+For [additional destination CAs](../build-deploy/usage.md#trusting-private-https-destinations-on-docker), set `additional_ca_bundle_env` to the name of a client environment variable holding the path of the PEM file.
+Keep the default data mount and pass `openshell_gateway_storage.gateway.mountpoint` as the data source's `mountpoint`.
+Mount the same volume's `state` subdirectory at that path.
+This gives OpenShell a short socket path and keeps its credential store and sandbox state in place when you add or remove the bundle.
+Bind `<mountpoint>/openshell/network-supervisor` from the host to the same absolute path inside the gateway.
+OpenShell stages the certificates there and asks Docker to mount them into each network supervisor.
+Upload the resulting `additional_ca_bundle` to `/nemoclaw-destination-ca.pem` with permissions `0444` alongside the gateway's `config_file` at `data_path/gateway.toml`.
+OpenTofu stores these public certificates in state.
 
 The gateway reads its configuration and database under `data_path` and listens on all container addresses at the endpoint's port.
 Generated graphs also run the container as `0:0` and give it:

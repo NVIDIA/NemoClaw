@@ -79,6 +79,7 @@ resource openshell_gateway_storage (version 0)
   id: string, computed
   image: string, required
   image_pull_policy: string, optional, computed
+  mountpoint: string, computed
   name: string, required
   network_cidr: string, required
   owner: string, optional, computed
@@ -429,6 +430,10 @@ data openshell_docker_gateway_readiness (version 0)
 
 data openshell_docker_gateway_runtime (version 0)
   > Computes a Docker gateway container's launch from typed settings without contacting any host.
+  additional_ca_bundle: string, computed
+    > Public certificates for the Docker gateway upload, empty when omitted. OpenTofu stores them in state.
+  additional_ca_bundle_env: string, optional
+    > Caller environment variable naming a PEM file of additional CAs for sandbox HTTPS destinations.
   apf_ca: string, computed
     > APF's CA certificate, copied into the gateway's storage; empty without one.
   apf_ca_env: string, optional
@@ -449,6 +454,8 @@ data openshell_docker_gateway_runtime (version 0)
     > The container's entrypoint.
   env: list(string), computed
     > The container's environment.
+  mountpoint: string, optional
+    > Docker host mountpoint of the gateway volume, required with additional_ca_bundle_env.
   name: string, required
     > Gateway name: nc-, 16 lowercase hexadecimal characters, a hyphen, and a lowercase name.
   openshell_telemetry: string, optional

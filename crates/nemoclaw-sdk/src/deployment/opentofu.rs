@@ -269,6 +269,15 @@ impl Deployment {
         } else {
             command_environment(document, self.secrets.as_ref(), directory)?
         };
+        if !gateway_only && let Some(ca) = document.spec.gateway.additional_ca_bundle() {
+            // The first plan can defer the runtime data source until storage
+            // exists. Validate before creating it and resolve relative paths
+            // before OpenTofu runs in the deployment's state directory.
+            let path = std::path::absolute(&environment[&ca.env])
+                .map_err(|_| Error::Conflict("cannot resolve target.docker.additionalCaBundle"))?;
+            crate::managed::read_destination_ca(&path)?;
+            environment.insert(ca.env.clone(), path.to_string_lossy().into_owned());
+        }
         // Providers keep backends' own messages about failed operations here,
         // in the deployment's private state, and diagnostics name the file.
         let diagnostics = std::path::absolute(&self.state_directory)

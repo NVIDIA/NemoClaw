@@ -24,8 +24,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    38,
-    "99b36794e46e7f991dae4cb5dd43f7243365d71992d258440deb3377fad62c5a",
+    39,
+    "2514b181320d5db2d8467135d0ccfc692c469bef559375c5336e2d6a2c3fec47",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 

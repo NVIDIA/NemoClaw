@@ -599,6 +599,10 @@ fn targets(defs: &mut serde_json::Map<String, Value>, normalized: bool) {
                 }),
             );
         } else {
+            target["properties"]
+                .as_object_mut()
+                .expect("local target properties")
+                .remove("additionalCaBundle");
             property(
                 &mut target,
                 "imagePullPolicy",
