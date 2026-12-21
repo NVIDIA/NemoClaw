@@ -15,6 +15,8 @@ import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import YAML from "yaml";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { runConfigExport } from "../../actions/config/export";
+import { V1_RELEASE_PINS as olderRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
+import { V1_RELEASE_PINS as latestRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.1-image-pins";
 import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import {
   parseNemoClawConfigDocumentName,
@@ -36,6 +38,7 @@ import type { SandboxEntry } from "../../state/registry/types";
 import { observeStableExportSource } from "../../actions/config/observe-export-source";
 import { captureSanitizedResolvedOpenshell } from "../openshell/sanitized-capture";
 import { createLiveExportSnapshotReader } from "./live-export-source";
+import { lookupV1ImagePins } from "./v1-release-pins";
 import {
   braveProvider,
   readFailureCanary,
@@ -283,6 +286,80 @@ describe("managed vLLM export pipeline", () => {
     expect(search.readCredential).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { hardware: "ARM64 Station", station: true, pins: latestRelease, v1Release: undefined },
+    {
+      hardware: "AMD64 Docker",
+      station: false,
+      pins: olderRelease,
+      v1Release: olderRelease.release,
+    },
+  ])(
+    "exports the selected release's vLLM image on $hardware",
+    async ({ station, pins, v1Release }) => {
+      mockManagedVllmSource({}, null, "progressive", station);
+      const fetchPins = vi.fn(async () => Response.json(pins));
+      vi.stubGlobal("fetch", fetchPins);
+      try {
+        const { result, writeStdout } = await exportLiveSource({ v1Release, lookupV1ImagePins });
+        expect(result).toMatchObject({ ok: true });
+        const yaml = writeStdout.mock.calls[0]![0];
+        const document = asExportedConfig(YAML.parse(yaml));
+        expect(document.spec.services?.vllm).toMatchObject({ image: pins.components.vllm.image });
+        expect(document.spec.sandboxes.alpha?.image.ref).toBe(
+          pins.agentImages.find(({ adapters }) => adapters.includes("nvidia.fabric.openclaw"))
+            ?.reference,
+        );
+        expect(yaml).toContain(`# release tag="${pins.release}"`);
+        expect(yaml).not.toContain("# placeholder services.vllm.image");
+        expect(fetchPins).toHaveBeenCalledExactlyOnceWith(
+          `https://github.com/NVIDIA/NemoClaw/releases/download/${pins.release}/version-pins.json`,
+          expect.objectContaining({ credentials: "omit" }),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    {
+      label: "default",
+      v1Release: undefined,
+      outcome: { ok: true },
+      writes: [[expect.stringContaining("# placeholder services.vllm.image:")]],
+    },
+    {
+      label: "explicit",
+      v1Release: latestRelease.release,
+      outcome: {
+        ok: false,
+        failure: {
+          kind: "release-vllm-image",
+          release: latestRelease.release,
+          category: "no-suitable-pin",
+        },
+      },
+      writes: [],
+    },
+  ])(
+    "handles a missing vLLM image pin for the $label release",
+    async ({ v1Release, outcome, writes }) => {
+      mockManagedVllmSource();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ ...latestRelease, components: {} })),
+      );
+      try {
+        const { result, writeStdout } = await exportLiveSource({ v1Release, lookupV1ImagePins });
+        expect(result).toMatchObject(outcome);
+        expect(writeStdout.mock.calls).toEqual(writes);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("exports receipt-bound ARM64 vLLM settings and reports changed serving options", async () => {
     const { source } = mockManagedVllmSource({}, null, "progressive", true);
@@ -567,11 +644,20 @@ describe("managed vLLM export on the pinned v1 SDK (#14580)", () => {
     testTimeoutOptions(15 * 60_000),
     async (station) => {
       mockManagedVllmSource({}, null, "progressive", station);
-      const { result, writeStdout } = await exportLiveSource();
-      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
-      const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
-      expect(Object.values(document.spec.services)).toHaveLength(1);
-      expect(document.spec.services.vllm.serving.speculativeTokens).toBe(0);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json(latestRelease)),
+      );
+      try {
+        const { result, writeStdout } = await exportLiveSource({ lookupV1ImagePins });
+        expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+        const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
+        expect(Object.values(document.spec.services)).toHaveLength(1);
+        expect(document.spec.services.vllm.image).toBe(latestRelease.components.vllm.image);
+        expect(document.spec.services.vllm.serving.speculativeTokens).toBe(0);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     },
   );
 });

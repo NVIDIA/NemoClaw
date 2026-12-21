@@ -96,7 +96,7 @@ describe.skipIf(!dockerClientAvailable)("managed vLLM Docker format boundary", (
     ],
   ])("rejects changed %s at the Docker format boundary", (_name, change) => {
     change(fixture);
-    expect(fixture.run).toThrow("The fixed managed vLLM runtime could not be verified for export.");
+    expect(fixture.run).toThrow("The managed vLLM runtime could not be verified for export.");
   });
 
   it("keeps quoted image defaults literal and private authentication out of observations", () => {

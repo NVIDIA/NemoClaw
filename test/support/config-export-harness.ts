@@ -3,7 +3,10 @@
 
 import { expect, vi } from "vitest";
 import YAML from "yaml";
-import { runConfigExport } from "../../src/lib/actions/config/export";
+import {
+  runConfigExport,
+  type ConfigExportDependencies,
+} from "../../src/lib/actions/config/export";
 import {
   parseNemoClawConfigDocumentName,
   parseNemoClawConfigDocumentUid,
@@ -84,7 +87,10 @@ export function mockSupportedLiveSource(
   raw.getSandboxConfig.mockResolvedValue(configuration(appliedRevision));
 }
 
-export async function exportLiveSource() {
+export async function exportLiveSource(releaseLookup?: {
+  readonly v1Release?: string;
+  readonly lookupV1ImagePins: NonNullable<ConfigExportDependencies["lookupV1ImagePins"]>;
+}) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
   const publish = vi.fn();
   const result = await runConfigExport(
@@ -92,6 +98,7 @@ export async function exportLiveSource() {
       sandboxName: "alpha",
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target: { kind: "stdout" },
+      v1Release: releaseLookup?.v1Release,
     },
     {
       observe: (name) => observeStableExportSource(name, createLiveExportSnapshotReader()),
@@ -99,6 +106,7 @@ export async function exportLiveSource() {
         parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174001"),
       writeStdout,
       publish,
+      lookupV1ImagePins: releaseLookup?.lookupV1ImagePins,
     },
   );
   return { result, writeStdout, publish };

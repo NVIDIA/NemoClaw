@@ -103,6 +103,7 @@ function ollamaService(
 
 function vllmService(
   source: VerifiedExportSource,
+  imageRef: string | undefined,
 ): NonNullable<V1Alpha1Export["spec"]["services"]>[string] {
   if (!("serving" in source.inference) || source.inference.serving.backend !== "vllm") {
     throw new Error("Only verified managed vLLM inference can create a vLLM service.");
@@ -113,7 +114,7 @@ function vllmService(
     authentication: "bearer",
     hardware,
     container,
-    image: V1_IMAGE_REF_PLACEHOLDER,
+    image: imageRef ?? V1_IMAGE_REF_PLACEHOLDER,
     model: { repository: model.id, revision: model.revision },
     serving: {
       modelName: model.servedName,
@@ -144,12 +145,13 @@ function vllmService(
 function exportServices(
   source: VerifiedExportSource,
   bridgeAddress: string,
+  vllmImageRef: string | undefined,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
   if (source.inference.serving.backend === "ollama") {
     return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress) };
   }
-  return { [VLLM_SERVICE_NAME]: vllmService(source) };
+  return { [VLLM_SERVICE_NAME]: vllmService(source, vllmImageRef) };
 }
 
 const FABRIC_HARNESS_KIND: Readonly<
@@ -340,15 +342,21 @@ function exportIntegrations(
 export interface ExportConfigBuildIdentity {
   readonly documentName: NemoClawConfigDocumentName;
   readonly documentUid: NemoClawConfigDocumentUid;
+  readonly agentImageRef?: string;
+  readonly vllmImageRef?: string;
 }
 
 /** Map one verified export source to an unbound aggregate document. */
 export function buildExportConfig(
   source: VerifiedExportSource,
-  identity: ExportConfigBuildIdentity & { readonly agentImageRef?: string },
+  identity: ExportConfigBuildIdentity,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
-  const services = exportServices(source, targetBridgeAddress(identity.documentUid));
+  const services = exportServices(
+    source,
+    targetBridgeAddress(identity.documentUid),
+    identity.vllmImageRef,
+  );
   const sandbox = exportSandbox(
     source,
     providerName,

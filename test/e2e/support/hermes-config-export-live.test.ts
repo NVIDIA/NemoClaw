@@ -11,7 +11,7 @@ import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
-import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
+import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.1-image-pins.ts";
 import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 
 const mocks = vi.hoisted(() => ({

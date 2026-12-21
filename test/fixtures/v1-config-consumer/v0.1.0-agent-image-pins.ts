@@ -21,4 +21,11 @@ export const V1_RELEASE_PINS = {
         "ghcr.io/nvidia/nemoclaw/v1/deepagents@sha256:f05516e38a296c1e2f7d81ee0eec90cb4cfbe193b57bc4ec688edece97bcbec3",
     },
   ],
+  components: {
+    vllm: {
+      image:
+        "ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:ee181924bce5697bf2b329f16237ec8b7658f30b01fedea19969cc6ef73e4b4f",
+      version: "v0.1.0",
+    },
+  },
 };

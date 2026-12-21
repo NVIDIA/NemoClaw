@@ -154,6 +154,7 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
 function fabricImageOmissions(
   source: VerifiedExportSource,
   hasAgentImage: boolean,
+  hasVllmImage: boolean,
 ): ExportOmission[] {
   const found: ExportOmission[] = [];
   if (source.agent !== "langchain-deepagents-code") {
@@ -165,13 +166,19 @@ function fabricImageOmissions(
       ),
     );
   }
-  if ("serving" in source.inference) {
+  if (
+    "serving" in source.inference &&
+    (source.inference.serving.backend === "ollama" || !hasVllmImage)
+  ) {
     const backend = source.inference.serving.backend;
     const field = `services.${backend === "ollama" ? OLLAMA_SERVICE_NAME : VLLM_SERVICE_NAME}.image`;
     found.push({
       field,
       kind: "placeholder",
-      message: `${field} is a placeholder: v0 has no v1 ${backend === "ollama" ? "Ollama proxy" : "vLLM"} service image. Replace it with a v1 service image digest.`,
+      message:
+        backend === "vllm"
+          ? `${field} is a placeholder: automatic lookup found no published vLLM image pin. Replace it with the full reference from the release's version-pins.json.`
+          : `${field} is a placeholder: v0 has no v1 Ollama proxy service image. Replace it with a v1 service image digest.`,
     });
   }
   if (!hasAgentImage) {
@@ -309,11 +316,12 @@ export function exportOmissions(
   source: VerifiedExportSource,
   documentUid: NemoClawConfigDocumentUid,
   hasAgentImage = false,
+  hasVllmImage = false,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
     ...tuningOmissions(source),
-    ...fabricImageOmissions(source, hasAgentImage),
+    ...fabricImageOmissions(source, hasAgentImage, hasVllmImage),
     ...openClawSearchReview(source, documentUid),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),

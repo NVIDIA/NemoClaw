@@ -18,7 +18,7 @@ export async function exportSnapshots(
     ({ ok: true, outputPath: "/tmp/alpha.yaml" }) as const,
   releaseLookup?: {
     v1Release?: string;
-    lookupV1ImagePin: NonNullable<ConfigExportDependencies["lookupV1ImagePin"]>;
+    lookupV1ImagePins: NonNullable<ConfigExportDependencies["lookupV1ImagePins"]>;
   },
 ) {
   let index = 0;
@@ -37,7 +37,7 @@ export async function exportSnapshots(
       createDocumentUid: () => parseNemoClawConfigDocumentUid(sandboxId),
       writeStdout,
       publish,
-      lookupV1ImagePin: releaseLookup?.lookupV1ImagePin,
+      lookupV1ImagePins: releaseLookup?.lookupV1ImagePins,
     },
   );
   return { outcome, read, writeStdout, publish };

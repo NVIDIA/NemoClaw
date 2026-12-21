@@ -3,7 +3,7 @@
 
 import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import" };
 import type * as TypeBoxValue from "typebox/value" with { "resolution-mode": "import" };
-import { isImmutableImageReference } from "../../config/model";
+import { isImmutableImageReference, type ImmutableImageReference } from "../../config/model";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
@@ -15,16 +15,30 @@ const RELEASE_IMAGE_PREFIX = "ghcr.io/nvidia/nemoclaw/v1/";
 const MAX_PINS_BYTES = 1024 * 1024;
 const PINS_TIMEOUT_MS = 5_000;
 
-const ReleasePinsSchema = Type.Object({
-  release: Type.String(),
+const ReleasePinsSchema = Type.Object({ release: Type.String() });
+const AgentPinsSchema = Type.Object({
   agentImages: Type.Array(
     Type.Object({ reference: Type.String(), adapters: Type.Array(Type.String()) }),
   ),
 });
 
+const VllmPinSchema = Type.Object({
+  components: Type.Object({
+    vllm: Type.Object({ version: Type.String(), image: Type.String() }),
+  }),
+});
+
 export type V1ImagePin =
-  | { readonly kind: "pinned"; readonly reference: string }
+  | { readonly kind: "pinned"; readonly reference: ImmutableImageReference }
   | { readonly kind: "asset-unavailable" | "no-suitable-pin" };
+
+const noSuitablePin = { kind: "no-suitable-pin" } as const;
+const assetUnavailable = { kind: "asset-unavailable" } as const;
+
+export interface V1ImagePins {
+  readonly agent: V1ImagePin;
+  readonly vllm: V1ImagePin;
+}
 
 async function downloadPins(release: string): Promise<unknown> {
   const options = {
@@ -70,33 +84,44 @@ async function parsePinsBody(body: NonNullable<Response["body"]>): Promise<unkno
   return JSON.parse(Buffer.concat(chunks, size).toString("utf8")) as unknown;
 }
 
-export async function lookupV1ImagePin(
-  release: string,
-  adapter: V1Alpha1FabricHarnessKind,
-): Promise<V1ImagePin> {
-  let pins: unknown;
-  try {
-    pins = await downloadPins(release);
-  } catch {
-    return { kind: "asset-unavailable" };
-  }
-  if (pins === undefined) return { kind: "asset-unavailable" };
-  if (!Check(ReleasePinsSchema, pins) || pins.release !== release) {
-    return { kind: "no-suitable-pin" };
-  }
-
+function agentImagePin(pins: unknown, adapter: V1Alpha1FabricHarnessKind): V1ImagePin {
+  if (!Check(AgentPinsSchema, pins)) return noSuitablePin;
   const matches = new Set(
     pins.agentImages
       .filter(({ adapters }) => adapters.includes(adapter))
       .map(({ reference }) => reference),
   );
   const [reference] = matches;
-  if (
-    matches.size !== 1 ||
-    !isImmutableImageReference(reference) ||
-    !reference.startsWith(RELEASE_IMAGE_PREFIX)
-  ) {
-    return { kind: "no-suitable-pin" };
+  return matches.size === 1 &&
+    isImmutableImageReference(reference) &&
+    reference.startsWith(RELEASE_IMAGE_PREFIX)
+    ? { kind: "pinned", reference }
+    : noSuitablePin;
+}
+
+function vllmImagePin(pins: unknown, release: string): V1ImagePin {
+  if (!Check(VllmPinSchema, pins)) return noSuitablePin;
+  const { image, version } = pins.components.vllm;
+  return version === release &&
+    isImmutableImageReference(image) &&
+    image.startsWith(`${RELEASE_IMAGE_PREFIX}vllm@sha256:`)
+    ? { kind: "pinned", reference: image }
+    : noSuitablePin;
+}
+
+export async function lookupV1ImagePins(
+  release: string,
+  adapter: V1Alpha1FabricHarnessKind,
+): Promise<V1ImagePins> {
+  let pins: unknown;
+  try {
+    pins = await downloadPins(release);
+  } catch {
+    return { agent: assetUnavailable, vllm: assetUnavailable };
   }
-  return { kind: "pinned", reference };
+  if (pins === undefined) return { agent: assetUnavailable, vllm: assetUnavailable };
+  if (!Check(ReleasePinsSchema, pins) || pins.release !== release) {
+    return { agent: noSuitablePin, vllm: noSuitablePin };
+  }
+  return { agent: agentImagePin(pins, adapter), vllm: vllmImagePin(pins, release) };
 }
