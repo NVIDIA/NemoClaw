@@ -19,8 +19,8 @@ pub fn docker_lines(command: &mut std::process::Command) -> Option<Vec<String>> 
 }
 
 /// Remove the test deployment objects that `filter` selects. Only `force`, for
-/// a cancelled deployment, removes a running container; it leaves volumes and
-/// networks until the model cache is released.
+/// a cancelled or forcibly terminated deployment, removes a running container;
+/// it leaves volumes and networks until the model cache is released.
 pub fn remove_retained(
     docker: impl Fn() -> std::process::Command,
     filter: &str,
