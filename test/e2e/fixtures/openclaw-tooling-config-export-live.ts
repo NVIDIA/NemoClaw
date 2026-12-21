@@ -23,7 +23,7 @@ import { CLI_ENTRYPOINT, REPO_ROOT } from "./paths.ts";
 import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
-} from "./phases/config-export-validation.ts";
+} from "../live/config-export/config-export-validation.ts";
 import { redactString } from "./redaction.ts";
 
 export const OPENCLAW_TOOLING_REMOTE_SERVER = "remote-docs";

@@ -32,7 +32,7 @@ import {
   type OpenClawToolingConfigExportPublishedEvidence,
   verifyOpenClawToolingConfigExportLive,
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
-import { parseConfigExport } from "../fixtures/phases/config-export-validation.ts";
+import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 
 export type ToolingAgent = "openclaw" | "hermes" | "langchain-deepagents-code";
 

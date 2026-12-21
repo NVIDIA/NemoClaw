@@ -20,7 +20,7 @@ vi.mock("../../src/lib/adapters/config/v1-release-pins", () => ({
 import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
-} from "../e2e/fixtures/phases/config-export-validation.ts";
+} from "../e2e/live/config-export/config-export-validation.ts";
 import { testTimeoutOptions } from "../helpers/timeouts.ts";
 import {
   CLI_EMBEDDED_URL_SECRET_CANARY,

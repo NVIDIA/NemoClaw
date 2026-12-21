@@ -33,7 +33,7 @@ vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
   cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
 }));
 
-import { verifyHermesConfigExportLive } from "../fixtures/hermes-config-export-live.ts";
+import { verifyHermesConfigExportLive } from "../live/config-export/config-export-hermes.ts";
 import {
   OPENCLAW_TOOLING_MCP_ENV,
   OPENCLAW_TOOLING_MCP_SECRET,
@@ -44,7 +44,7 @@ import {
 import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
-} from "../fixtures/phases/config-export-validation.ts";
+} from "../live/config-export/config-export-validation.ts";
 
 beforeEach(() => {
   vi.clearAllMocks();

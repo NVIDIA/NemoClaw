@@ -36,21 +36,21 @@ import type {
   ConfigExportRefusalCategory,
   TargetDefinition,
 } from "../../registry/types.ts";
-import type { ArtifactSink } from "../artifacts.ts";
-import { buildAvailabilityProbeEnv } from "../availability-env.ts";
-import { expectedExportImageRef } from "../config-export-image-evidence.ts";
-import type { CleanupRegistry } from "../cleanup.ts";
-import { resultText } from "../clients/command.ts";
-import type { HostCliClient } from "../clients/host.ts";
+import type { ArtifactSink } from "../../fixtures/artifacts.ts";
+import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
+import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
+import { resultText } from "../../fixtures/clients/command.ts";
+import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import {
   HOSTED_INFERENCE_CREDENTIAL_ENV,
   HOSTED_INFERENCE_PROVIDER_NAME,
   HOSTED_INFERENCE_SECRET,
-} from "../hosted-inference.ts";
-import { CLI_DIST_ENTRYPOINT, REPO_ROOT } from "../paths.ts";
-import type { SecretStore } from "../secrets.ts";
-import type { ShellProbeResult } from "../shell-probe.ts";
-import type { NemoClawInstance } from "./onboarding.ts";
+} from "../../fixtures/hosted-inference.ts";
+import { CLI_DIST_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
+import type { SecretStore } from "../../fixtures/secrets.ts";
+import type { ShellProbeResult } from "../../fixtures/shell-probe.ts";
+import type { NemoClawInstance } from "../../fixtures/phases/onboarding.ts";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
 const { Check } = require("typebox/value") as typeof TypeBoxValueModule;
