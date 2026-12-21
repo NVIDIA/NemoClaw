@@ -105,6 +105,34 @@ export function isProvenSafeMcpLiteralHeader(key: string, value: string): boolea
   return SAFE_MCP_LITERAL_HEADER_VAL_RE.test(value) && !OPAQUE_TOKEN_VAL_RE.test(value);
 }
 
+const SAFE_MCP_STDIO_ENV_NAMES = new Set([
+  "CI",
+  "COLORTERM",
+  "DEBUG",
+  "HOST",
+  "LANG",
+  "LC_ALL",
+  "LOG_FORMAT",
+  "LOG_LEVEL",
+  "MODE",
+  "NO_COLOR",
+  "NODE_ENV",
+  "PORT",
+  "PYTHONUNBUFFERED",
+  "RUST_LOG",
+  "SAFE_MODE",
+  "TERM",
+  "TZ",
+]);
+const SAFE_MCP_STDIO_ENV_VAL_RE = /^[A-Za-z0-9._/:-]{1,32}$/u;
+const OPAQUE_STDIO_ENV_VAL_RE = /^[A-Za-z0-9_.-]{16,}$/u;
+
+export function isProvenSafeMcpStdioEnv(key: string, value: string): boolean {
+  if (!SAFE_MCP_STDIO_ENV_NAMES.has(key)) return false;
+  if (isSensitiveMcpFieldValue(value) || hasMcpHeaderTemplateSyntax(value)) return false;
+  return SAFE_MCP_STDIO_ENV_VAL_RE.test(value) && !OPAQUE_STDIO_ENV_VAL_RE.test(value);
+}
+
 export function isProvenSafeMcpQueryEntry(key: string, value: string): boolean {
   if (isSensitiveMcpFieldKey(key)) return false;
   if (isSensitiveMcpFieldValue(value) || hasMcpHeaderTemplateSyntax(value)) return false;

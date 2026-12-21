@@ -110,6 +110,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
               args: [localScript, `${root}/missing.db`],
               env: {
                 SAFE_MODE: "1",
+                VENDOR_CFG: "vendor-short-cred-9x",
                 MCP_API_KEY: secretToken,
               },
             },
@@ -147,6 +148,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(stdout).not.toContain(secretToken);
     expect(stdout).not.toContain("sk-secret-file-body");
     expect(stdout).not.toContain("opaque-custom-val-9f8e7d6c5b4a");
+    expect(stdout).not.toContain("vendor-short-cred-9x");
 
     const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
     expect(parsed.skills).toEqual({
@@ -219,7 +221,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       command: process.execPath,
       args: [localScript, `${root}/missing.db`],
       safeEnv: { SAFE_MODE: "1" },
-      secretEnvCount: 1,
+      secretEnvCount: 2,
       missingFiles: [`${root}/missing.db`],
     });
 
@@ -463,6 +465,97 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(exported.outcome.ok).toBe(true);
     const raw = exported.writeStdout.mock.calls[0]![0];
     expect(raw).toContain("https://api.example.com/mcp?tenant=acme&version=2");
+  });
+
+  it("aborts a stalled SDK tooling stream on signal expiry and fails export without YAML output", async () => {
+    const originalCreate = sandboxCommandSdk.createSdkOpenShellSandboxCommandExecutor;
+    const stalledStream = () => ({
+      [Symbol.asyncIterator]: () => ({
+        next: () => new Promise<never>(() => {}),
+        return: async () => ({ done: true as const, value: undefined }),
+      }),
+    });
+    const sdkSpy = vi
+      .spyOn(sandboxCommandSdk, "createSdkOpenShellSandboxCommandExecutor")
+      .mockImplementation((deps) =>
+        originalCreate({
+          ...deps,
+          connect: async () => ({ sandbox: { execStream: stalledStream } }),
+        }),
+      );
+    const cliSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell");
+
+    try {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 20);
+      await expect(
+        observeLiveAgentTooling({
+          sandboxName: "alpha",
+          gatewayName: "nemoclaw",
+          agent: "openclaw",
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow("The live agent tooling inspection command could not be executed.");
+      expect(cliSpy).not.toHaveBeenCalled();
+
+      const { observeStableExportSource } =
+        await import("../../actions/config/observe-export-source");
+      const { runConfigExport } = await import("../../actions/config/export");
+      const { parseNemoClawConfigDocumentName, parseNemoClawConfigDocumentUid } =
+        await import("../../config/model");
+      const publish = vi.fn();
+      const writeStdout = vi.fn();
+      const reader = {
+        read: async (sandboxName: string) =>
+          observeLiveAgentTooling({
+            sandboxName,
+            gatewayName: "nemoclaw",
+            agent: "openclaw",
+            signal: AbortSignal.timeout(25),
+          }).then(
+            () => {
+              throw new Error("expected stalled SDK stream to fail");
+            },
+            () => ({ kind: "read-failed" as const, stage: "agent-tooling" as const }),
+          ),
+      };
+      const outcome = await runConfigExport(
+        {
+          sandboxName: "alpha",
+          documentName: parseNemoClawConfigDocumentName("alpha"),
+          target: { kind: "file", outputPath: "/tmp/refused-stalled-sdk.yaml", force: true },
+        },
+        {
+          observe: (name) => observeStableExportSource(name, reader),
+          createDocumentUid: () =>
+            parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174000"),
+          publish,
+          writeStdout,
+        },
+      );
+      expect(outcome.ok).toBe(false);
+      expect(cliSpy).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(writeStdout).not.toHaveBeenCalled();
+      expect(outcome).toEqual({
+        ok: false,
+        failure: {
+          kind: "observation",
+          attempts: 1,
+          findings: [
+            {
+              field: "source.live",
+              category: "live-verification-failed",
+              diagnostic:
+                "The live agent skills, MCP, and tool configuration could not be read or verified.",
+            },
+          ],
+        },
+      });
+    } finally {
+      sdkSpy.mockRestore();
+      cliSpy.mockRestore();
+    }
   });
 
   it("executes SDK streaming inspection and falls back to CLI when SDK is unavailable", async () => {

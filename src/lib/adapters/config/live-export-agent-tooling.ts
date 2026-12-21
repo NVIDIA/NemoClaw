@@ -80,6 +80,7 @@ export async function observeLiveAgentTooling(
     command,
     tty: false,
     timeoutSeconds: INSPECT_TIMEOUT_SECONDS,
+    signal: input.signal,
   });
   let stdout: string;
   try {

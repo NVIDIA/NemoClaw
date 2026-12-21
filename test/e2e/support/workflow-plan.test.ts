@@ -895,12 +895,17 @@ describe("E2E workflow plan", () => {
     ).toContain("security-posture-hermes");
   });
 
-  it("selects the Hermes export owner when atomic publication changes (#11286)", () => {
+  it("selects the Hermes and OpenClaw export owners when shared config export changes (#11286, #15306)", () => {
     expect(
       catalogueTargetsForChangedFiles(["src/lib/adapters/fs/config-export-file.ts"]).map(
         (target) => target.id,
       ),
-    ).toContain("security-posture-hermes");
+    ).toEqual(expect.arrayContaining(["openclaw-skill-cli", "security-posture-hermes"]));
+    expect(
+      catalogueTargetsForChangedFiles(["src/lib/actions/config/export.ts"]).map(
+        (target) => target.id,
+      ),
+    ).toEqual(expect.arrayContaining(["openclaw-skill-cli", "security-posture-hermes"]));
   });
 
   it.each([

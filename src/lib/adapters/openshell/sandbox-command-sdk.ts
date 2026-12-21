@@ -36,7 +36,7 @@ type SdkSandboxClient = Readonly<{
 type SdkClient = Readonly<{ sandbox: SdkSandboxClient }>;
 
 export type SdkOpenShellSandboxCommandExecutorDeps = Readonly<{
-  connect?: (target: OpenShellGatewayTarget) => Promise<SdkClient>;
+  connect?: (target: OpenShellGatewayTarget, signal?: AbortSignal) => Promise<SdkClient>;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
   loadSdk?: OpenShellSdkConnectionDeps["loadSdk"];
@@ -44,26 +44,83 @@ export type SdkOpenShellSandboxCommandExecutorDeps = Readonly<{
   stdout?: (data: Buffer) => void;
 }>;
 
+function abortCommandError(): Error {
+  return Object.assign(new Error("OpenShell SDK command was cancelled."), { code: "ABORT_ERR" });
+}
+
+async function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) throw abortCommandError();
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_, reject) => {
+    onAbort = () => reject(abortCommandError());
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, abortPromise]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function classifySdkErrorKind(
+  error: unknown,
+  code: string,
+  message: string,
+): OpenShellSandboxCommandError["kind"] {
+  if (
+    error instanceof OpenShellSdkPreflightUnavailableError ||
+    /Cannot find (?:module|package) ['"]@nvidia\/openshell-sdk['"]/u.test(message)
+  ) {
+    return "unavailable";
+  }
+  if (code === "ABORT_ERR" || (error instanceof Error && error.name === "AbortError")) {
+    return "cancelled";
+  }
+  if (/timeout|deadline/iu.test(`${code} ${message}`)) return "timeout";
+  return "invocation";
+}
+
 function commandFailure(error: unknown): OpenShellSandboxCommandOutcome {
   const message = error instanceof Error ? error.message : String(error);
   const code =
     typeof error === "object" && error !== null && "code" in error
       ? String((error as { code?: unknown }).code)
       : "";
-  let kind: OpenShellSandboxCommandError["kind"] = "invocation";
-  if (
-    error instanceof OpenShellSdkPreflightUnavailableError ||
-    /Cannot find (?:module|package) ['"]@nvidia\/openshell-sdk['"]/u.test(message)
-  ) {
-    kind = "unavailable";
-  } else if (/timeout|deadline/iu.test(`${code} ${message}`)) {
-    kind = "timeout";
-  }
+  const kind = classifySdkErrorKind(error, code, message);
   return { kind: "failed", error: { kind, message } };
 }
 
 function assertRequestName(name: string, label: string): void {
   if (!isValidName(name)) throw new Error(`Invalid OpenShell ${label} name`);
+}
+
+async function consumeExecStream(
+  stream: AsyncIterable<SdkExecEvent>,
+  signal: AbortSignal | undefined,
+  stdout: (data: Buffer) => void,
+  stderr: (data: Buffer) => void,
+): Promise<number> {
+  const iterator = stream[Symbol.asyncIterator]();
+  let exitCode: number | undefined;
+  try {
+    while (true) {
+      const step = await raceWithSignal(iterator.next(), signal);
+      if (step.done) break;
+      const event = step.value;
+      if ("type" in event) exitCode = event.exitCode;
+      else if (event.stream === "stdout") stdout(event.data);
+      else stderr(event.data);
+    }
+  } finally {
+    if (signal?.aborted) {
+      void Promise.resolve(iterator.return?.()).catch(() => {});
+    }
+  }
+  if (exitCode === undefined) {
+    throw new Error("OpenShell SDK exec stream ended without an exit event");
+  }
+  return exitCode;
 }
 
 /** SDK-backed streaming executor used by non-interactive sandbox actions. */
@@ -74,7 +131,11 @@ export function createSdkOpenShellSandboxCommandExecutor(
 }> {
   const connect =
     deps.connect ??
-    (async (target) => (await connectManagedOpenShellSdk(target, deps)) as SdkClient);
+    (async (target, signal) =>
+      (await connectManagedOpenShellSdk(target, {
+        ...deps,
+        ...(signal ? { signal } : {}),
+      })) as SdkClient);
   const stdout = deps.stdout ?? ((data: Buffer) => process.stdout.write(data));
   const stderr = deps.stderr ?? ((data: Buffer) => process.stderr.write(data));
 
@@ -97,26 +158,17 @@ export function createSdkOpenShellSandboxCommandExecutor(
       }
 
       try {
-        const client = await connect(request.target);
-        let exitCode: number | undefined;
-        for await (const event of client.sandbox.execStream(
-          request.sandboxName,
-          [...request.command],
-          {
-            noLoginShell: true,
-            ...(request.timeoutSeconds !== undefined
-              ? { timeoutSecs: request.timeoutSeconds }
-              : {}),
-            ...(request.workdir ? { workdir: request.workdir } : {}),
-          },
-        )) {
-          if ("type" in event) exitCode = event.exitCode;
-          else if (event.stream === "stdout") stdout(event.data);
-          else stderr(event.data);
-        }
-        if (exitCode === undefined) {
-          throw new Error("OpenShell SDK exec stream ended without an exit event");
-        }
+        const client = await raceWithSignal(
+          connect(request.target, request.signal),
+          request.signal,
+        );
+        const stream = client.sandbox.execStream(request.sandboxName, [...request.command], {
+          noLoginShell: true,
+          ...(request.signal ? { signal: request.signal } : {}),
+          ...(request.timeoutSeconds !== undefined ? { timeoutSecs: request.timeoutSeconds } : {}),
+          ...(request.workdir ? { workdir: request.workdir } : {}),
+        });
+        const exitCode = await consumeExecStream(stream, request.signal, stdout, stderr);
         return { outcome: { kind: "completed", exitCode }, release: () => {} };
       } catch (error) {
         return { outcome: commandFailure(error), release: () => {} };

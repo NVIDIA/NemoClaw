@@ -10,8 +10,7 @@ import type {
 } from "../../domain/config/export-tooling-evidence";
 import {
   isProvenSafeMcpLiteralHeader,
-  isSensitiveMcpFieldKey,
-  isSensitiveMcpFieldValue,
+  isProvenSafeMcpStdioEnv,
 } from "../../domain/mcp-credential-target";
 
 export const AGENT_TOOLING_OUTPUT_MAX_BYTES = 262_144;
@@ -84,10 +83,12 @@ const NODE_IO_HELPERS = [
   "const CRED_KEY_RE = /(?:^|[_.-])(?:api[_-]?key|access[_-]?key|client[_-]?key|secret[_-]?key|auth[_-]?key|key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key|sig|signature|jwt)s?$/i;",
   "const SECRET_VAL_RE = /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\\.|Bearer\\s+[A-Za-z0-9_.+/=-]{8,})/;",
   "const SAFE_HDR_NAMES = new Set(['accept','accept-encoding','accept-language','cache-control','content-type','mcp-protocol-version','user-agent','x-client','x-client-name','x-client-version','x-trace']);",
+  "const SAFE_ENV_NAMES = new Set(['CI','COLORTERM','DEBUG','HOST','LANG','LC_ALL','LOG_FORMAT','LOG_LEVEL','MODE','NO_COLOR','NODE_ENV','PORT','PYTHONUNBUFFERED','RUST_LOG','SAFE_MODE','TERM','TZ']);",
   "function isSecretKey(k) { return !/(?:^|[_.-])public[_-]?keys?$/i.test(k) && CRED_KEY_RE.test(k); }",
   "function isSecretVal(v) { return typeof v === 'string' && (SECRET_VAL_RE.test(v) || v.includes('openshell:resolve:env:')); }",
   "function isSafeQueryVal(v) { return typeof v === 'string' && v.length <= 64 && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/,:-]*$/.test(v) && !/^[A-Za-z0-9_.+/=-]{20,}$/.test(v); }",
   "function isSafeHeaderPair(k, v) { return typeof k === 'string' && SAFE_HDR_NAMES.has(k.toLowerCase()) && typeof v === 'string' && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/+;, -]{1,64}$/.test(v) && !/^[A-Za-z0-9_.+/=-]{20,}$/.test(v); }",
+  "function isSafeEnvPair(k, v) { return typeof k === 'string' && SAFE_ENV_NAMES.has(k) && typeof v === 'string' && !isSecretVal(v) && !/\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:/i.test(v) && /^[A-Za-z0-9._/:-]{1,32}$/.test(v) && !/^[A-Za-z0-9_.-]{16,}$/.test(v); }",
   "function readNoFollow(p) {",
   "  let fd; try { fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return null; }",
   "  try { const st = fs.fstatSync(fd); if (!st.isFile() || st.size > MAX_BYTES) return null; const buf = Buffer.alloc(st.size); fs.readSync(fd, buf, 0, st.size, 0); return buf.toString('utf8'); } finally { fs.closeSync(fd); }",
@@ -153,8 +154,8 @@ const NODE_MCP_HELPERS = [
   "  if (rawEnv && typeof rawEnv === 'object' && !Array.isArray(rawEnv)) {",
   "    for (const [k, v] of Object.entries(rawEnv)) {",
   "      if (typeof v !== 'string') continue;",
-  "      if (isSecretKey(k) || isSecretVal(v)) secretEnvCount += 1;",
-  "      else safeEnv[k] = v;",
+  "      if (isSafeEnvPair(k, v)) safeEnv[k] = v;",
+  "      else secretEnvCount += 1;",
   "    }",
   "  }",
   "  const candidates = [cmd, ...safeArgs].filter((s) => typeof s === 'string' && s.startsWith('/'));",
@@ -271,10 +272,12 @@ const PYTHON_IO_HELPERS = [
   "OS_ENV_RE = re.compile(r'^(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})$', re.I)",
   "TPL_ENV_RE = re.compile(r'^(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}$', re.I)",
   "SAFE_HDR_NAMES = {'accept','accept-encoding','accept-language','cache-control','content-type','mcp-protocol-version','user-agent','x-client','x-client-name','x-client-version','x-trace'}",
+  "SAFE_ENV_NAMES = {'CI','COLORTERM','DEBUG','HOST','LANG','LC_ALL','LOG_FORMAT','LOG_LEVEL','MODE','NO_COLOR','NODE_ENV','PORT','PYTHONUNBUFFERED','RUST_LOG','SAFE_MODE','TERM','TZ'}",
   "def is_secret_key(k): return isinstance(k, str) and not PUB_KEY_RE.search(k) and bool(CRED_KEY_RE.search(k))",
   "def is_secret_val(v): return isinstance(v, str) and (bool(SECRET_VAL_RE.search(v)) or 'openshell:resolve:env:' in v)",
   "def is_safe_query_val(v): return isinstance(v, str) and len(v) <= 64 and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/,:-]*$', v)) and not bool(re.match(r'^[A-Za-z0-9_.+/=-]{20,}$', v))",
   "def is_safe_hdr_pair(k, v): return isinstance(k, str) and k.lower() in SAFE_HDR_NAMES and isinstance(v, str) and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/+;, -]{1,64}$', v)) and not bool(re.match(r'^[A-Za-z0-9_.+/=-]{20,}$', v))",
+  "def is_safe_env_pair(k, v): return isinstance(k, str) and k in SAFE_ENV_NAMES and isinstance(v, str) and not is_secret_val(v) and not re.search(r'\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:', v, re.I) and bool(re.match(r'^[A-Za-z0-9._/:-]{1,32}$', v)) and not bool(re.match(r'^[A-Za-z0-9_.-]{16,}$', v))",
   "def read_no_follow(p):",
   "    try: fd = os.open(str(p), os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOFOLLOW)",
   "    except OSError: return None",
@@ -342,8 +345,8 @@ const PYTHON_MCP_HELPERS = [
   "    if isinstance(raw_env, dict):",
   "        for k, v in raw_env.items():",
   "            if not isinstance(k, str) or not isinstance(v, str): continue",
-  "            if is_secret_key(k) or is_secret_val(v): sec_cnt += 1",
-  "            else: safe_env[k] = v",
+  "            if is_safe_env_pair(k, v): safe_env[k] = v",
+  "            else: sec_cnt += 1",
   "    req = sorted({s for s in [cmd, *safe_args] if isinstance(s, str) and s.startswith('/')})",
   "    miss = [f for f in req if not os.path.exists(f)]",
   "    return {'kind': 'stdio', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'command': cmd, 'args': safe_args, 'embeddedSecretArg': emb, 'safeEnv': safe_env, 'secretEnvCount': sec_cnt, 'requiredFiles': req, 'missingFiles': miss}",
@@ -533,15 +536,19 @@ function stringList(value: unknown): string[] {
     : [];
 }
 
-function sanitizeSafeRecord(raw: unknown): Readonly<Record<string, string>> {
-  if (!isRecord(raw)) return {};
-  const out: Record<string, string> = {};
+function sanitizeAllowedStdioEnv(raw: unknown): {
+  readonly safe: Readonly<Record<string, string>>;
+  readonly droppedCount: number;
+} {
+  if (!isRecord(raw)) return { safe: {}, droppedCount: 0 };
+  const safe: Record<string, string> = {};
+  let droppedCount = 0;
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value !== "string") continue;
-    if (isSensitiveMcpFieldKey(key) || isSensitiveMcpFieldValue(value)) continue;
-    out[key] = value;
+    if (isProvenSafeMcpStdioEnv(key, value)) safe[key] = value;
+    else droppedCount += 1;
   }
-  return out;
+  return { safe, droppedCount };
 }
 
 function sanitizeAllowedRemoteHeaders(raw: unknown): {
@@ -621,6 +628,8 @@ function parseStdioServer(raw: Record<string, unknown>): ObservedStdioMcpServer 
   ) {
     return null;
   }
+  const envCheck = sanitizeAllowedStdioEnv(raw.safeEnv);
+  const rawSecretEnvCount = typeof raw.secretEnvCount === "number" ? raw.secretEnvCount : 0;
   return {
     kind: "stdio",
     name: raw.name,
@@ -630,8 +639,8 @@ function parseStdioServer(raw: Record<string, unknown>): ObservedStdioMcpServer 
     command: raw.command,
     args: stringList(raw.args),
     ...(raw.embeddedSecretArg === true ? { embeddedSecretArg: true } : {}),
-    safeEnv: sanitizeSafeRecord(raw.safeEnv),
-    secretEnvCount: typeof raw.secretEnvCount === "number" ? raw.secretEnvCount : 0,
+    safeEnv: envCheck.safe,
+    secretEnvCount: rawSecretEnvCount + envCheck.droppedCount,
     requiredFiles: stringList(raw.requiredFiles),
     missingFiles: stringList(raw.missingFiles),
   };

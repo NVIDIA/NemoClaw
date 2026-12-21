@@ -1306,8 +1306,9 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     expect(doc.spec.sandboxes.alpha!.agent.mcp).toBeUndefined();
   });
 
-  it("omits an unmanaged remote MCP server with an opaque custom header value and retains non-secret query parameters on valid servers", async () => {
+  it("omits unapproved custom header and stdio env values while retaining non-secret query parameters", async () => {
     const opaqueCanary = "opaque-custom-val-9f8e7d6c5b4a";
+    const vendorStdioSecret = "vendor-short-cred-9x";
     const base = snapshot();
     const result = await exportSnapshots([
       {
@@ -1342,6 +1343,19 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
               literalSecretHeaderCount: 0,
               oauthConfigured: false,
             },
+            {
+              kind: "stdio",
+              name: "local-vendor",
+              sourceField: "mcp.servers.local-vendor",
+              sourceKind: "native",
+              enabled: true,
+              command: "node",
+              args: ["/sandbox/vendor.mjs"],
+              safeEnv: { LOG_LEVEL: "info", VENDOR_CFG: vendorStdioSecret },
+              secretEnvCount: 0,
+              requiredFiles: ["/sandbox/vendor.mjs"],
+              missingFiles: [],
+            },
           ],
         }),
       },
@@ -1350,9 +1364,15 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     expect(result.outcome.ok).toBe(true);
     const raw = result.writeStdout.mock.calls[0]![0];
     expect(raw).not.toContain(opaqueCanary);
+    expect(raw).not.toContain(vendorStdioSecret);
     expect(JSON.stringify(result.outcome)).not.toContain(opaqueCanary);
+    expect(JSON.stringify(result.outcome)).not.toContain(vendorStdioSecret);
     expect(raw).toContain("# omitted mcp.servers.opaque-vendor ");
+    expect(raw).toContain('# omitted mcp.servers.local-vendor.env value={"omittedCount":1}: ');
     const doc = asExportedConfig(YAML.parse(raw));
+    expect(doc.spec.sandboxes.alpha!.agent.mcp?.servers["local-vendor"]?.env).toEqual({
+      LOG_LEVEL: "info",
+    });
     expect(doc.spec.sandboxes.alpha!.agent.mcp?.servers["tenant-docs"]?.url).toBe(
       "https://api.example.com/mcp?tenant=acme&version=2",
     );

@@ -27,6 +27,7 @@ import {
   hasMcpHeaderTemplateSyntax,
   isMcpBridgeProviderCandidate,
   isProvenSafeMcpLiteralHeader,
+  isProvenSafeMcpStdioEnv,
   isValidMcpServerName,
 } from "../mcp-credential-target";
 import {
@@ -943,6 +944,19 @@ function verifyRemoteMcpServer(
   };
 }
 
+function filterSafeStdioEnv(rawEnv: Readonly<Record<string, string>>): {
+  readonly env: Record<string, string>;
+  readonly droppedCount: number;
+} {
+  const env: Record<string, string> = {};
+  let droppedCount = 0;
+  for (const [key, value] of Object.entries(rawEnv)) {
+    if (isProvenSafeMcpStdioEnv(key, value)) env[key] = value;
+    else droppedCount += 1;
+  }
+  return { env, droppedCount };
+}
+
 function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificationOutcome {
   if (server.embeddedSecretArg) {
     return {
@@ -965,6 +979,7 @@ function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificatio
       },
     };
   }
+  const envCheck = filterSafeStdioEnv(server.safeEnv);
   return {
     kind: "verified",
     server: {
@@ -973,8 +988,8 @@ function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificatio
       sourceField: server.sourceField,
       command: server.command,
       args: [...server.args],
-      env: { ...server.safeEnv },
-      omittedEnvCount: server.secretEnvCount,
+      env: envCheck.env,
+      omittedEnvCount: server.secretEnvCount + envCheck.droppedCount,
       requiredFiles: [...server.requiredFiles],
       missingFiles: [...server.missingFiles],
     },
