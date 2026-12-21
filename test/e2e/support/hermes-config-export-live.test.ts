@@ -157,6 +157,7 @@ async function runEnabledFixture(
   dashboardEnabled = false,
   environment: NodeJS.ProcessEnv = {},
   consumerEvidence?: V1ParseSummary,
+  verifyTerminalChoice = false,
 ) {
   let dispose: (() => void) | undefined;
   const env = {
@@ -181,6 +182,7 @@ async function runEnabledFixture(
       },
       enabled: true,
       dashboardEnabled,
+      verifyTerminalChoice,
       sandbox: { exec: mocks.exec, execShell: mocks.execShell },
       env,
       host: { command: mocks.command },
@@ -1214,6 +1216,99 @@ describe("Hermes interface runtime evidence", () => {
         "hermes-config-export-live-evidence.json",
         expect.objectContaining({ interfacesOmitted: true, dashboardRuntimeMatches: expected }),
       );
+    },
+  );
+
+  it.each([
+    {
+      label: "disabled dashboard using --terminal",
+      dashboardEnabled: false,
+      expectedFlag: "--terminal",
+    },
+    {
+      label: "enabled dual-port dashboard using --terminal-port",
+      dashboardEnabled: true,
+      expectedFlag: "--terminal-port",
+    },
+  ])(
+    "verifies default omission and $label export (#15438)",
+    async ({ dashboardEnabled, expectedFlag }) => {
+      const defaultRaw = exportedHermesYaml();
+      const terminalDoc = exportedHermesDocument();
+      Object.assign(terminalDoc.spec.sandboxes.hermes.harness, {
+        settings: { interfaces: { terminal: { port: 9119 } } },
+      });
+      const terminalRaw = JSON.stringify(terminalDoc);
+      const writeDefault = async (_command: string, args: string[]) => {
+        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, defaultRaw);
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      const writeTerminal = async (_command: string, args: string[]) => {
+        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, terminalRaw);
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      mocks.execShell.mockResolvedValue({ exitCode: 0, stdout: "19120 true\n", stderr: "" });
+      mocks.exec.mockResolvedValue({ exitCode: 0, stdout: "200", stderr: "" });
+      mocks.command
+        .mockImplementationOnce(writeDefault)
+        .mockImplementationOnce(writeDefault)
+        .mockResolvedValueOnce({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" })
+        .mockResolvedValueOnce({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" })
+        .mockImplementationOnce(writeTerminal);
+
+      await expect(
+        runEnabledFixture(["nvapi-hermes-terminal-secret"], dashboardEnabled, {}, undefined, true),
+      ).resolves.toEqual({ checked: true, passed: true });
+      expect(mocks.command.mock.calls[4]?.[1]).toContain(expectedFlag);
+      expect(mocks.writeJson).toHaveBeenCalledWith(
+        "hermes-config-export-live-evidence.json",
+        expect.objectContaining({ interfacesOmitted: true, terminalChoicePassed: true }),
+      );
+    },
+  );
+
+  it.each([
+    {
+      label: "missing terminal interface in YAML",
+      prefix: "",
+      includeTerminal: false,
+    },
+    {
+      label: "secret leaked in terminal export comment",
+      prefix: "# leaked nvapi-hermes-terminal-secret\n",
+      includeTerminal: true,
+    },
+  ])(
+    "rejects terminal-choice live evidence on $label (#15438)",
+    async ({ prefix, includeTerminal }) => {
+      const defaultRaw = exportedHermesYaml();
+      const terminalDoc = exportedHermesDocument();
+      Object.assign(
+        terminalDoc.spec.sandboxes.hermes.harness,
+        includeTerminal ? { settings: { interfaces: { terminal: { port: 9119 } } } } : {},
+      );
+      const writeDefault = async (_command: string, args: string[]) => {
+        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, defaultRaw);
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      const writeBadTerminal = async (_command: string, args: string[]) => {
+        fs.writeFileSync(
+          args.at(args.indexOf("--output") + 1)!,
+          `${prefix}${JSON.stringify(terminalDoc)}`,
+        );
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      mocks.command
+        .mockImplementationOnce(writeDefault)
+        .mockImplementationOnce(writeDefault)
+        .mockResolvedValueOnce({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" })
+        .mockResolvedValueOnce({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" })
+        .mockImplementationOnce(writeBadTerminal);
+
+      await expect(
+        runEnabledFixture(["nvapi-hermes-terminal-secret"], false, {}, undefined, true),
+      ).resolves.toEqual({ checked: true, passed: false });
+      expect(passesHermesConfigExportLiveEvidence(mocks.writeJson.mock.calls[0]?.[1])).toBe(false);
     },
   );
 });

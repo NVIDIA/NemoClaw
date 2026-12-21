@@ -8,15 +8,17 @@ import type {
   V1Alpha1ExportAgent,
   V1Alpha1ExportIntegration,
   V1Alpha1ExportSandbox,
-  V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
 import {
+  exportFabricAdapter,
   mapExportInterfaces,
   type ExportInterfaceMappingOptions,
   type ExportTerminalChoice,
 } from "./export-interfaces";
+
+export { exportFabricAdapter };
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -151,15 +153,6 @@ function exportServices(
   return { [VLLM_SERVICE_NAME]: vllmService(source) };
 }
 
-const FABRIC_HARNESS_KIND: Readonly<
-  Record<VerifiedExportSource["agent"], V1Alpha1FabricHarnessKind>
-> = {
-  openclaw: "nvidia.fabric.openclaw",
-  hermes: "nvidia.fabric.hermes",
-  pi: "nvidia.fabric.pi",
-  "langchain-deepagents-code": "nvidia.fabric.langchain.deepagents",
-};
-
 /**
  * OpenShell's REST `read-write` access preset (`AccessPreset::methods` in openshell-policy-schema).
  * v0's Brave profile grants it on every path of its endpoint.
@@ -222,12 +215,6 @@ function searchPluginSettings(
       },
     },
   };
-}
-
-export function exportFabricAdapter(
-  agent: VerifiedExportSource["agent"],
-): V1Alpha1FabricHarnessKind {
-  return FABRIC_HARNESS_KIND[agent];
 }
 
 function mergeBaseHarnessSettings(

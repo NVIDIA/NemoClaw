@@ -13,9 +13,13 @@ import {
   getHermesDashboardRegistryFields,
   resolveHermesDashboardOnboardState,
 } from "../../onboard/hermes-dashboard";
-import { buildExportConfig } from "./export-document";
+import { buildExportConfig, exportFabricAdapter } from "./export-document";
 import { ExportSourceValuesSchema, type VerifiedExportSource } from "./export-evidence";
-import { HERMES_TERMINAL_DEFAULT_PORT, mapExportInterfaces } from "./export-interfaces";
+import {
+  exportFabricAdapter as interfaceFabricAdapter,
+  HERMES_TERMINAL_DEFAULT_PORT,
+  mapExportInterfaces,
+} from "./export-interfaces";
 import { exportOmissions } from "./export-omissions";
 import {
   braveSnapshot,
@@ -363,6 +367,40 @@ describe("Hermes terminal interface export (#15438)", () => {
       expect.objectContaining({ field: expectedField, kind: "omitted" }),
     );
   });
+
+  it("omits --terminal default 9119 with a conflict report when enabled v1 api.port uses 9119", () => {
+    const source = admittedSource("hermes", { dashboard: { enabled: false } });
+    const mapped = mapExportInterfaces(source, {
+      terminal: { enabled: true },
+      existingSettings: { interfaces: { api: { port: 9119 } } },
+    });
+    expect(mapped.harnessSettings).toEqual({ interfaces: { api: { port: 9119 } } });
+    expect(mapped.omissions).toContainEqual(
+      expect.objectContaining({
+        field: "interfaces.terminal.port",
+        kind: "omitted",
+        value: 9119,
+        message: expect.stringContaining("conflicts with enabled interfaces.api.port (9119)"),
+      }),
+    );
+  });
+
+  it.each(["openclaw", "hermes", "pi", "langchain-deepagents-code"] as const)(
+    "uses one canonical Fabric adapter mapping across buildExportConfig and omissions for %s",
+    (agent) => {
+      const source = admittedSource(agent, { unknownUi: { port: 9090 } });
+      const config = buildExportConfig(source, { documentName: docName, documentUid: docUid });
+      const expectedAdapter = exportFabricAdapter(agent);
+      expect(interfaceFabricAdapter(agent)).toBe(expectedAdapter);
+      expect(config.spec.sandboxes.alpha?.harness.kind).toBe(expectedAdapter);
+      expect(mapExportInterfaces(source).omissions).toContainEqual(
+        expect.objectContaining({
+          field: "interfaces.unknownUi",
+          message: expect.stringContaining(expectedAdapter),
+        }),
+      );
+    },
+  );
 });
 
 describe("Pi refusal and admitted Pi terminal mapping (#15438, #15130)", () => {

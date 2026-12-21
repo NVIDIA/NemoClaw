@@ -29,13 +29,20 @@ const KNOWN_SOURCE_INTERFACES: Readonly<Record<VerifiedExportSource["agent"], re
     "langchain-deepagents-code": [],
   };
 
-const ADAPTER_BY_AGENT: Readonly<Record<VerifiedExportSource["agent"], V1Alpha1FabricHarnessKind>> =
-  {
-    openclaw: "nvidia.fabric.openclaw",
-    hermes: "nvidia.fabric.hermes",
-    pi: "nvidia.fabric.pi",
-    "langchain-deepagents-code": "nvidia.fabric.langchain.deepagents",
-  };
+const FABRIC_HARNESS_KIND: Readonly<
+  Record<VerifiedExportSource["agent"], V1Alpha1FabricHarnessKind>
+> = {
+  openclaw: "nvidia.fabric.openclaw",
+  hermes: "nvidia.fabric.hermes",
+  pi: "nvidia.fabric.pi",
+  "langchain-deepagents-code": "nvidia.fabric.langchain.deepagents",
+};
+
+export function exportFabricAdapter(
+  agent: VerifiedExportSource["agent"],
+): V1Alpha1FabricHarnessKind {
+  return FABRIC_HARNESS_KIND[agent];
+}
 
 export interface ExportTerminalChoice {
   readonly enabled?: boolean;
@@ -132,7 +139,7 @@ function unknownInterfaceOmissions(
 ): ExportOmission[] {
   if (!isPlainObject(rawInterfaces)) return [];
   const known = new Set(KNOWN_SOURCE_INTERFACES[agent]);
-  const adapter = ADAPTER_BY_AGENT[agent];
+  const adapter = exportFabricAdapter(agent);
   return Object.entries(rawInterfaces)
     .filter(([name, value]) => !known.has(name) && value !== undefined)
     .sort(([left], [right]) => left.localeCompare(right))
@@ -365,8 +372,8 @@ function resolveHermesDefaultPort(
   choiceEnabled: boolean | undefined,
   v1ApiPort: number | undefined,
 ): PortResolution {
-  if (choiceEnabled === true && v1ApiPort !== HERMES_TERMINAL_DEFAULT_PORT) {
-    return { port: HERMES_TERMINAL_DEFAULT_PORT };
+  if (choiceEnabled === true) {
+    return validateExplicitHermesPort(HERMES_TERMINAL_DEFAULT_PORT, undefined, v1ApiPort);
   }
   return {
     omission: omitted(
