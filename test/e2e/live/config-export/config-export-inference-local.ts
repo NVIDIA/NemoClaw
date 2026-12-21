@@ -47,7 +47,146 @@ function vllmExportEnv(): NodeJS.ProcessEnv {
   });
 }
 
+/** The Ollama daemon context window that Classic Hermes onboarding records and requires. */
+const HERMES_OLLAMA_CONTEXT_FLOOR = 64_000;
+const UPSTREAM_REVIEW = /^# review services\.ollama-auth\.upstream value=(\{[^\n]*?\}): /mu;
+
 export function registerLocalInferenceExportCases(): void {
+  // Runs before the OpenClaw case, which moves the Ollama service to port 11439.
+  test(
+    "Hermes exports attached Ollama with the context window onboarding recorded (#15307)",
+    {
+      timeout: TIMEOUT_MS,
+      meta: {
+        e2ePhases: [
+          "prepare the Hermes Ollama export host",
+          "onboard Hermes on Ollama without sandbox GPU",
+          "export the Hermes Ollama configuration",
+        ],
+      },
+    },
+    async ({ artifacts, cleanup, host, lifecycle, progress, runtimeProvider, sandbox }) => {
+      await artifacts.target.declare({
+        id: "gpu-e2e",
+        boundary:
+          "native Linux Docker + host Ollama at the Hermes context floor + NemoClaw proxy + managed Hermes + SDK configuration export",
+        credentialBoundary:
+          "The existing proxy owner authenticates observation; exported inference providers omit credentials and internal endpoints.",
+      });
+      // The SDK rejects gateway state below a world-writable ancestor such as /tmp.
+      const directory = createGpuPrivateHome(os.homedir());
+      const exportEnv = env({
+        HOME: directory,
+        NEMOCLAW_AGENT: "hermes",
+        NEMOCLAW_SANDBOX_GPU: "0",
+        NEMOCLAW_SANDBOX_GPU_DEVICE: "",
+        NEMOCLAW_WEB_SEARCH_PROVIDER: "none",
+      });
+      const modelName = exportEnv.NEMOCLAW_MODEL!;
+      trackGpuGatewayCleanup(
+        cleanup,
+        host,
+        lifecycle,
+        exportEnv,
+        "hermes-export-cleanup-gateway",
+        () => fs.rmSync(directory, { recursive: true, force: true }),
+      );
+      cleanup.trackDisposable(
+        "stop Ollama processes after Hermes export qualification",
+        async () => {
+          const result = await cleanupOllama(host, "hermes-export-cleanup-ollama-processes");
+          expect(result.exitCode, resultText(result)).toBe(0);
+        },
+      );
+      await cleanupGpu(host, lifecycle, sandbox, exportEnv);
+      await runtimeProvider.requireAvailable({
+        artifactName: "hermes-export-runtime-info",
+        scenarioLabel: "Hermes attached Ollama export",
+      });
+      await ensureOllama(host);
+      const preparedModel = await host.command(
+        "bash",
+        [
+          "-c",
+          `set -e
+sudo -n systemctl start ollama.service
+curl -q --noproxy '*' -fsS --max-time 2 --retry 20 --retry-connrefused --retry-delay 1 --retry-max-time 60 http://127.0.0.1:11434/api/tags
+exec ollama pull "$1"`,
+          "prepare-model",
+          modelName,
+        ],
+        {
+          artifactName: "hermes-export-prepare-model",
+          env: env({ OLLAMA_HOST: "127.0.0.1:11434" }),
+          timeoutMs: execTimeout(20 * 60000),
+        },
+      );
+      expect(preparedModel.exitCode, resultText(preparedModel)).toBe(0);
+      cleanup.trackDisposable("delete the Hermes export sandbox", () =>
+        sandbox.cleanupSandbox(SANDBOX_NAME, {
+          artifactName: "hermes-export-cleanup-openshell",
+          env: exportEnv,
+          timeoutMs: 60000,
+        }),
+      );
+      cleanup.trackSandbox(host, SANDBOX_NAME, {
+        artifactName: "hermes-export-cleanup-sandbox",
+        env: exportEnv,
+        timeoutMs: 120000,
+      });
+      progress.phase("onboard Hermes on Ollama without sandbox GPU");
+      const onboard = await host.command(
+        "node",
+        [CLI, "onboard", "--fresh", "--non-interactive", "--yes-i-accept-third-party-software"],
+        {
+          artifactName: "hermes-export-onboard-ollama",
+          cwd: REPO_ROOT,
+          env: exportEnv,
+          timeoutMs: execTimeout(30 * 60000),
+        },
+      );
+      expect(onboard.exitCode, resultText(onboard)).toBe(0);
+      progress.phase("export the Hermes Ollama configuration");
+      const tags = await host.command(
+        "curl",
+        ["-q", "--noproxy", "*", "-fsS", "--max-time", "5", "http://127.0.0.1:11434/api/tags"],
+        { artifactName: "hermes-export-model-identity", env: exportEnv, timeoutMs: 10000 },
+      );
+      const model = (
+        JSON.parse(tags.stdout) as { models: Array<{ name: string; digest: string }> }
+      ).models.find(({ name }) => name === modelName);
+      const outputPath = path.join(directory, "hermes-ollama.yaml");
+      const exported = await host.command(
+        "node",
+        [CLI, "config", "export", SANDBOX_NAME, "--output", outputPath, "--json"],
+        { artifactName: "hermes-export-ollama", cwd: REPO_ROOT, env: exportEnv, timeoutMs: 60000 },
+      );
+      expect(exported.exitCode, resultText(exported)).toBe(0);
+      const yaml = fs.readFileSync(outputPath, "utf8");
+      const document = parseConfigExport(yaml);
+      expect(Object.values(document.spec.sandboxes).map(({ harness }) => harness.kind)).toEqual([
+        "nvidia.fabric.hermes",
+      ]);
+      const service = document.spec.services?.["ollama-auth"] as
+        | V1Alpha1OllamaProxyService
+        | undefined;
+      expect(service?.upstream.model).toEqual({
+        name: modelName,
+        digest: model!.digest.replace(/^sha256:/u, ""),
+      });
+      const upstreamReview = JSON.parse(UPSTREAM_REVIEW.exec(yaml)?.[1] ?? "null") as {
+        contextWindow?: number;
+      } | null;
+      expect(upstreamReview?.contextWindow).toBeGreaterThanOrEqual(HERMES_OLLAMA_CONTEXT_FLOOR);
+      const proxyToken = readTokenFileChecked(ollamaProxyTokenFile(directory)).token;
+      artifacts.addRedactionValues([proxyToken]);
+      expect(
+        yaml.includes(proxyToken) || /credential|NEMOCLAW_|openshell:resolve:env/u.test(yaml),
+      ).toBe(false);
+      await artifacts.writeText("hermes-ollama-config-export.yaml", yaml);
+    },
+  );
+
   test(
     "OpenClaw exports attached Ollama through a named proxy service (#11435, #11977, #12012)",
     {
