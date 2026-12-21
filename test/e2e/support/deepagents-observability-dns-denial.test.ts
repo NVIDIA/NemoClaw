@@ -15,10 +15,35 @@ const port = 4319;
 const mappingEvent = `[2.0] [sandbox] [OCSF ] NET:OPEN [MED] DENIED /opt/venv/bin/python3(0) -> 198.18.0.11:${port} [reason:transparent_tcp_mapping_denied]`;
 const mappingFailure = `NEMOCLAW_OTLP_PROBE_DNS=${JSON.stringify({ hostname, port, addresses: ["198.18.0.11"] })}\nFAILED:URLError:<urlopen error [Errno 13] Permission denied>`;
 const policyEvent = `[2.0] [sandbox] [OCSF ] NET:OPEN [MED] DENIED /opt/venv/bin/python3(0) -> ${hostname}:${port} [reason:transparent_tcp_policy_denied]`;
+const attributedPolicyEvent = `[1797656738.743] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /opt/venv/bin/python3(7503) -> ${hostname}:${port} [policy:- engine:opa] [reason:transparent_tcp_policy_denied]`;
 
 describe("Deep Agents observability TCP policy denial evidence", () => {
   it.each([
     ["fresh matching denial", "", policyEvent, true],
+    ["fresh attributed denial", "", attributedPolicyEvent, true],
+    ["stale attributed denial", attributedPolicyEvent, attributedPolicyEvent, false],
+    [
+      "attributed different host",
+      "",
+      attributedPolicyEvent.replace(hostname, "other.example.test"),
+      false,
+    ],
+    ["attributed different port", "", attributedPolicyEvent.replace(":4319", ":4318"), false],
+    [
+      "attributed different executable",
+      "",
+      attributedPolicyEvent.replace("/opt/venv/bin/python3", "/usr/bin/python3"),
+      false,
+    ],
+    [
+      "attributed unrelated reason",
+      "",
+      attributedPolicyEvent.replace("transparent_tcp_policy_denied", "identity_unavailable"),
+      false,
+    ],
+    ["allowed event", "", attributedPolicyEvent.replace("DENIED", "ALLOWED"), false],
+    ["invalid PID", "", attributedPolicyEvent.replace("(7503)", "(unknown)"), false],
+    ["missing engine", "", attributedPolicyEvent.replace(" engine:opa", ""), false],
     ["stale denial", policyEvent, policyEvent, false],
     ["missing denial", "", "", false],
     ["different host", "", policyEvent.replace(hostname, "other.example.test"), false],
@@ -52,6 +77,28 @@ describe("Deep Agents observability native mapping denial evidence", () => {
         after: mappingEvent,
       }),
     ).toBe(true);
+  });
+
+  it("accepts an attributed mapping denial only for the resolved synthetic destination", () => {
+    const event = attributedPolicyEvent
+      .replace(`${hostname}:${port}`, `198.18.0.11:${port}`)
+      .replace("transparent_tcp_policy_denied", "transparent_tcp_mapping_denied");
+    expect(
+      hasConfirmedOpenShellPolicyDenial(mappingFailure, 7, {
+        hostname,
+        port,
+        before: "",
+        after: event,
+      }),
+    ).toBe(true);
+    expect(
+      hasConfirmedOpenShellPolicyDenial(mappingFailure, 7, {
+        hostname,
+        port,
+        before: "",
+        after: event.replace("198.18.0.11", "198.18.0.12"),
+      }),
+    ).toBe(false);
   });
 
   it.each([
@@ -202,6 +249,7 @@ ${source}
     ["DNS", dnsFailure, dnsEvent],
     ["mapping", mappingFailure, mappingEvent],
     ["TCP policy", mappingFailure, policyEvent],
+    ["attributed TCP policy", mappingFailure, attributedPolicyEvent],
   ])("reads %s audit files through the live classifier command", (_label, input, event) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "dcode-dns-audit-"));
     const before = path.join(directory, "before.log");

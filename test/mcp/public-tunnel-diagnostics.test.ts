@@ -1,15 +1,66 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 
 import { expect, it, vi } from "vitest";
 
+import { createMcpFixtureTls } from "../e2e/fixtures/mcp-fixture-tls.ts";
 import { startTestProgress } from "../e2e/fixtures/progress.ts";
 import { createPublicTunnelProbeDiagnostics } from "../e2e/fixtures/public-tunnel-probe-diagnostics.ts";
-import { startPublicMcpHttpsTunnel } from "../e2e/live/mcp-bridge-servers";
+import {
+  buildPublicTunnelProbeArgs,
+  startPublicMcpHttpsTunnel,
+} from "../e2e/live/mcp-bridge-servers";
+
+it("separates real curl headers and status over Node subprocess pipes", async () => {
+  const fixture = createMcpFixtureTls();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-curl-probe-"));
+  const certificate = path.join(directory, "ca.pem");
+  fs.writeFileSync(certificate, fixture.tls.cert);
+  const server = https.createServer(fixture.tls, (_request, response) => {
+    response.writeHead(405, {
+      server: "envoy",
+      "content-type": "text/html",
+      "set-cookie": "session=PRIVATE_COOKIE",
+    });
+    response.end();
+  });
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert(address && typeof address !== "string", "fixture did not bind TCP");
+    const child = spawn(
+      "curl",
+      [
+        ...buildPublicTunnelProbeArgs(`https://127.0.0.1:${address.port}/mcp`),
+        "--cacert",
+        certificate,
+      ],
+      { env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const diagnostics = createPublicTunnelProbeDiagnostics();
+    let status = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => diagnostics.inspect(chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (status += chunk));
+    const [code] = await once(child, "close");
+    expect(code, status).toBe(0);
+    expect(status).toBe("405");
+    expect(diagnostics.categories()).toEqual(["envoy-response", "html-response"]);
+    expect(JSON.stringify(diagnostics.categories())).not.toContain("PRIVATE_COOKIE");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fixture.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 it("classifies split response headers without retaining credentials or private values", () => {
   const diagnostic = createPublicTunnelProbeDiagnostics();
@@ -112,9 +163,9 @@ function startReadinessExitFixture(recover: boolean) {
       '  process.stderr.write("https://readiness-exit.trycloudflare.com\\n");',
       "  setInterval(() => {}, 1_000);",
       "} else {",
-      '  process.stderr.write("HTTP/2 502\\r\\nServer: cloudflare\\r\\nSet-Cookie: PRIVATE_COOKIE\\r\\n\\r\\n");',
+      '  process.stdout.write("HTTP/2 502\\r\\nServer: cloudflare\\r\\nSet-Cookie: PRIVATE_COOKIE\\r\\n\\r\\n");',
       `  const fail = !${recover} || Number(fs.readFileSync(countFile, "utf8")) === 1;`,
-      '  process.stdout.write(fail ? "502" : "405", () => {',
+      '  process.stderr.write(fail ? "502" : "405", () => {',
       '    if (fail) process.kill(Number(fs.readFileSync(pidFile, "utf8")), "SIGTERM");',
       "  });",
       "}",

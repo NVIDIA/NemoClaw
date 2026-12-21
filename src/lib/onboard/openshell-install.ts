@@ -144,6 +144,7 @@ export type OpenShellInstallDeps = {
   resolveOpenShellGatewayBinary: () => string | null;
   resolveOpenShellSandboxBinary: () => string | null;
   resolveOpenShellComputeDriverBinary: () => string | null;
+  getOpenShellComputeDriverVersion: (binary: string) => string | null;
   isOpenshellInstalled: () => boolean;
   installOpenshell: () => OpenShellInstallResult;
   getInstalledOpenshellVersion: (versionOutput?: string | null) => string | null;
@@ -170,6 +171,7 @@ export function areRequiredDockerDriverBinariesPresent(
     | "resolveOpenShellGatewayBinary"
     | "resolveOpenShellSandboxBinary"
     | "resolveOpenShellComputeDriverBinary"
+    | "getOpenShellComputeDriverVersion"
   >,
   platform: NodeJS.Platform = process.platform,
   binaries: DockerDriverBinaryOverrides = {},
@@ -187,7 +189,8 @@ export function areRequiredDockerDriverBinariesPresent(
     : deps.resolveOpenShellComputeDriverBinary();
   if (!gatewayBinary || !computeDriverBinary) return false;
   if (platform === "linux" && !sandboxBinary) return false;
-  return true;
+  // Official OpenShell 0.1.13 uses the separately released 0.1.12 compute drivers.
+  return deps.getOpenShellComputeDriverVersion(computeDriverBinary) === "0.1.12";
 }
 
 export function ensureOpenshellForOnboard(
@@ -254,7 +257,7 @@ export function ensureOpenshellForOnboard(
               ? "gateway, sandbox, and selected compute-driver"
               : "gateway and selected compute-driver";
           deps.log(
-            `  OpenShell Docker-driver gateway onboarding requires the ${required} binaries. Reinstalling...`,
+            `  OpenShell Docker-driver gateway onboarding requires the ${required} binaries and compute-driver version 0.1.12. Reinstalling...`,
           );
         } else if (needsMessagingFeatures) {
           deps.log(
@@ -347,7 +350,7 @@ export function ensureOpenshellForOnboard(
 
   if (!areRequiredDockerDriverBinariesPresent(deps, platform, {}, arch)) {
     deps.error(
-      "  ✗ OpenShell is missing a required gateway, supervisor, or selected compute-driver binary after installation.",
+      "  ✗ OpenShell requires gateway and supervisor binaries plus a selected compute driver at version 0.1.12 after installation.",
     );
     deps.error("    Reinstall exact stable OpenShell 0.1.13 and retry.");
     deps.exit(1);

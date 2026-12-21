@@ -169,6 +169,15 @@ function writeDenialAuditDiagnostics(audit: DnsDenialAudit): void {
   }
 }
 
+function matchesPythonTcpDenial(line: string, endpoint: string, reason: string): boolean {
+  // OpenShell includes the observed PID and optional firewall-rule metadata.
+  // Keep the executable, destination, decision, and reason bound to this probe.
+  const event = line.match(
+    /(?:^|\] )NET:OPEN \[MED\] DENIED \/opt\/venv\/bin\/python3\(\d+\) -> (\S+)(?: \[policy:[^\]\s]+ engine:[^\]\s]+\])? \[reason:(transparent_tcp_(?:policy|mapping)_denied)\]$/u,
+  );
+  return event?.[1] === endpoint && event[2] === reason;
+}
+
 function hasFreshPythonTcpDenial(output: string, audit?: DnsDenialAudit): boolean {
   if (
     !audit?.port ||
@@ -200,8 +209,10 @@ function hasFreshPythonTcpDenial(output: string, audit?: DnsDenialAudit): boolea
       .some(
         (line) =>
           !previous.has(line) &&
-          line.endsWith(
-            `NET:OPEN [MED] DENIED /opt/venv/bin/python3(0) -> ${audit.hostname}:${audit.port} [reason:transparent_tcp_policy_denied]`,
+          matchesPythonTcpDenial(
+            line,
+            `${audit.hostname}:${audit.port}`,
+            "transparent_tcp_policy_denied",
           ),
       )
   ) {
@@ -219,8 +230,10 @@ function hasFreshPythonTcpDenial(output: string, audit?: DnsDenialAudit): boolea
         .some(
           (line) =>
             !previous.has(line) &&
-            line.endsWith(
-              `NET:OPEN [MED] DENIED /opt/venv/bin/python3(0) -> ${address}:${audit.port} [reason:transparent_tcp_mapping_denied]`,
+            matchesPythonTcpDenial(
+              line,
+              `${address}:${audit.port}`,
+              "transparent_tcp_mapping_denied",
             ),
         ),
   );

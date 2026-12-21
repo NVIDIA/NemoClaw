@@ -32,6 +32,7 @@ const {
   resolveCompatibleEndpointSelection,
   selectFeaturedModelAfterCredentialPrompt,
 }: typeof import("./onboard/setup-nim-selection") = require("./onboard/setup-nim-selection");
+const openshellFeatureGate: typeof import("./onboard/openshell-feature-gate") = require("./onboard/openshell-feature-gate");
 const setupNimFlow: typeof import("./onboard/setup-nim-flow") = require("./onboard/setup-nim-flow");
 const openrouterSelection: typeof import("./onboard/openrouter-selection") = require("./onboard/openrouter-selection");
 const setupNimOllama: typeof import("./onboard/setup-nim-ollama") = require("./onboard/setup-nim-ollama");
@@ -983,6 +984,7 @@ function getOpenShellInstallDeps(
     resolveOpenShellGatewayBinary,
     resolveOpenShellSandboxBinary,
     resolveOpenShellComputeDriverBinary,
+    getOpenShellComputeDriverVersion: openshellFeatureGate.resolveOpenShellComputeDriverVersion,
     isOpenshellInstalled,
     installOpenshell,
     getInstalledOpenshellVersion,
@@ -993,9 +995,7 @@ function getOpenShellInstallDeps(
     isOpenshellDevVersion,
     versionGte,
     hasRequiredOpenshellMessagingFeatures: () =>
-      (
-        require("./onboard/openshell-feature-gate") as typeof import("./onboard/openshell-feature-gate")
-      ).hasRequiredOpenshellMessagingFeatures({
+      openshellFeatureGate.hasRequiredOpenshellMessagingFeatures({
         openshellBin: resolveOpenshell(),
         gatewayBin: resolveOpenShellGatewayBinary(),
         sandboxBin: resolveOpenShellSandboxBinary(),

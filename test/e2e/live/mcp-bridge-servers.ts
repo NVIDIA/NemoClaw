@@ -351,7 +351,7 @@ function buildPublicTunnelSubprocessEnv(): Record<string, string> {
   return env;
 }
 
-function buildPublicTunnelProbeArgs(url: string): string[] {
+export function buildPublicTunnelProbeArgs(url: string): string[] {
   return [
     "--disable",
     "--silent",
@@ -366,10 +366,12 @@ function buildPublicTunnelProbeArgs(url: string): string[] {
     "5",
     "--output",
     "/dev/null",
+    // Use curl's streams directly: reopening /dev/stderr fails for Node's
+    // socket-backed subprocess pipes on Linux. Keep headers separate from status.
     "--dump-header",
-    "/dev/stderr",
+    "-",
     "--write-out",
-    "%{http_code}",
+    "%{stderr}%{http_code}",
     url,
   ];
 }
@@ -557,8 +559,8 @@ export async function startPublicMcpHttpsTunnel(options: {
         );
         probeChild.stdout?.setEncoding("utf8");
         probeChild.stderr?.setEncoding("utf8");
-        probeChild.stderr?.on("data", (chunk: string) => responseDiagnostics.inspect(chunk));
-        probeChild.stdout?.on("data", (chunk: string) => {
+        probeChild.stdout?.on("data", (chunk: string) => responseDiagnostics.inspect(chunk));
+        probeChild.stderr?.on("data", (chunk: string) => {
           if (probeOutputExceededLimit) return;
           probeOutput += chunk;
           if (probeOutput.length > 16) {

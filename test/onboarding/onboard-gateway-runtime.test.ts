@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { hasOpenShellVmDriverChildProcessFromPsOutput } from "../../src/lib/onboard/vm-driver-process.js";
 
@@ -107,11 +107,17 @@ describe("onboard gateway runtime helpers", () => {
   });
 
   it("requires platform-specific standalone gateway binaries", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "onboard-driver-version-"));
+    onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const driver = path.join(directory, "openshell-driver-docker");
+    fs.writeFileSync(driver, '#!/bin/sh\necho "openshell-driver-docker 0.1.12"\n', {
+      mode: 0o755,
+    });
     expect(
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
-          computeDriverBin: "/tmp/openshell-driver-docker",
+          computeDriverBin: driver,
           gatewayBin: "/tmp/openshell-gateway",
           sandboxBin: null,
           vmDriverBin: "/tmp/openshell-driver-vm",
@@ -121,7 +127,7 @@ describe("onboard gateway runtime helpers", () => {
     ).toBe(true);
     expect(
       areRequiredDockerDriverBinariesPresent("linux", {
-        computeDriverBin: "/tmp/openshell-driver-docker",
+        computeDriverBin: driver,
         gatewayBin: "/tmp/openshell-gateway",
         sandboxBin: null,
         vmDriverBin: null,
@@ -129,7 +135,7 @@ describe("onboard gateway runtime helpers", () => {
     ).toBe(false);
     expect(
       areRequiredDockerDriverBinariesPresent("linux", {
-        computeDriverBin: "/tmp/openshell-driver-docker",
+        computeDriverBin: driver,
         gatewayBin: "/tmp/openshell-gateway",
         sandboxBin: "/tmp/openshell-sandbox",
         vmDriverBin: null,
@@ -139,7 +145,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
-          computeDriverBin: "/tmp/openshell-driver-docker",
+          computeDriverBin: driver,
           gatewayBin: "/tmp/openshell-gateway",
           sandboxBin: null,
           vmDriverBin: null,
@@ -151,7 +157,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
-          computeDriverBin: "/tmp/openshell-driver-docker",
+          computeDriverBin: driver,
           gatewayBin: null,
           sandboxBin: "/tmp/openshell-sandbox",
           vmDriverBin: "/tmp/openshell-driver-vm",
@@ -163,7 +169,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
-          computeDriverBin: "/tmp/openshell-driver-docker",
+          computeDriverBin: driver,
           gatewayBin: null,
           sandboxBin: null,
           vmDriverBin: null,
@@ -175,7 +181,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
-          computeDriverBin: "/tmp/openshell-driver-docker",
+          computeDriverBin: driver,
           gatewayBin: null,
           sandboxBin: null,
         },

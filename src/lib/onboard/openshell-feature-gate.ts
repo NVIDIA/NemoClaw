@@ -108,7 +108,7 @@ function executableSha256(candidate: string): string | null {
 
 export function resolveOpenShellComponentBuildVersion(
   candidate: string,
-  componentRole: "cli" | "gateway" | "sandbox",
+  componentRole: "cli" | "gateway" | "sandbox" | "compute-driver",
   digestFile: (path: string) => string | null = executableSha256,
 ): string | null {
   const result = spawnSync(candidate, ["--version"], {
@@ -125,6 +125,10 @@ export function resolveOpenShellComponentBuildVersion(
   if (componentRole !== "sandbox") return null;
   const digest = digestFile(candidate);
   return digest ? pinnedOpenShellSandboxBuildVersion(digest) : null;
+}
+
+export function resolveOpenShellComputeDriverVersion(candidate: string): string | null {
+  return resolveOpenShellComponentBuildVersion(candidate, "compute-driver");
 }
 
 function componentBuildVersionsMatch(left: string, right: string): boolean {
