@@ -221,12 +221,13 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
   });
 
-  it("checks that both launchers export the Hermes image for the reported release", async () => {
+  it("pins both launchers to the release qualified by the image fixture", async () => {
     const pin = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
       adapters.includes("nvidia.fabric.hermes"),
     )!;
     const raw = `# release tag="${V1_RELEASE_PINS.release}"\n${JSON.stringify(exportedHermesDocument(pin.reference))}`;
     const writeExport = async (_command: string, args: string[]) => {
+      expect(args.at(args.indexOf("--v1-release") + 1)).toBe(V1_RELEASE_PINS.release);
       fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
       return { exitCode: 0, stderr: "", stdout: "" };
     };

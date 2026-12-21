@@ -28,6 +28,7 @@ import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
 import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import { V1_RELEASE_PINS } from "../../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import { redactString } from "../../fixtures/redaction.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
 import {
@@ -324,7 +325,16 @@ export async function verifyHermesConfigExportLive(
   };
   const nemoclaw = await input.host.command(
     "node",
-    [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawPath],
+    [
+      CLI_ENTRYPOINT,
+      "config",
+      "export",
+      input.sandboxName,
+      "--v1-release",
+      V1_RELEASE_PINS.release,
+      "--output",
+      nemoclawPath,
+    ],
     { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw" },
   );
   const nemohermes = await input.host.command(
@@ -334,6 +344,8 @@ export async function verifyHermesConfigExportLive(
       "config",
       "export",
       input.sandboxName,
+      "--v1-release",
+      V1_RELEASE_PINS.release,
       "--output",
       nemohermesPath,
     ],
@@ -497,7 +509,16 @@ export async function verifyHermesConfigExportLive(
     });
     const nemoclawDrift = await input.host.command(
       "node",
-      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawMismatchPath],
+      [
+        CLI_ENTRYPOINT,
+        "config",
+        "export",
+        input.sandboxName,
+        "--v1-release",
+        V1_RELEASE_PINS.release,
+        "--output",
+        nemoclawMismatchPath,
+      ],
       { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw-drift" },
     );
     const nemohermesDrift = await input.host.command(
@@ -507,6 +528,8 @@ export async function verifyHermesConfigExportLive(
         "config",
         "export",
         input.sandboxName,
+        "--v1-release",
+        V1_RELEASE_PINS.release,
         "--output",
         nemohermesMismatchPath,
       ],

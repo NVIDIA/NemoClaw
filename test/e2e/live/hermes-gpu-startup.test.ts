@@ -28,6 +28,7 @@ import {
   assertHermesGpuStartupProof,
   buildHermesGpuInferenceCommand,
 } from "./hermes-gpu-startup-proof.ts";
+import { chatContent, hermesApiCommand } from "../fixtures/hermes-api-probe.ts";
 
 const GATEWAY_CLEANUP_MODULE = path.join(REPO_ROOT, "dist/lib/actions/sandbox/destroy-gateway.js");
 // Clean runners do not have OpenShell until install.sh runs. Tool absence is
@@ -616,6 +617,36 @@ test.runIf(GPU_STARTUP_SCENARIO === "native")(
     expect(inferencePosts.filter((request) => request.auth !== "ok")).toEqual([]);
     expect(inferencePosts.filter((request) => request.authorizationSent !== true)).toEqual([]);
 
+    const requestsBeforeHermes = fake.requests().length;
+    const hermesTurn = await sandbox.execShell(
+      SANDBOX_NAME,
+      trustedSandboxShellScript(
+        hermesApiCommand(
+          JSON.stringify({
+            model: FAKE_MODEL,
+            messages: [{ role: "user", content: "Reply with OK" }],
+            max_tokens: 8,
+          }),
+        ),
+      ),
+      {
+        artifactName: "phase-4-hermes-native-inference-turn",
+        env: commandEnv(),
+        timeoutMs: 150_000,
+        redactionValues: [FAKE_API_KEY],
+      },
+    );
+    expect(hermesTurn.exitCode, resultText(hermesTurn)).toBe(0);
+    expect(chatContent(hermesTurn.stdout)).toBe("ok");
+    expect(fake.requests().slice(requestsBeforeHermes)).toContainEqual(
+      expect.objectContaining({
+        method: "POST",
+        model: FAKE_MODEL,
+        auth: "ok",
+        authorizationSent: true,
+      }),
+    );
+
     progress.phase("remove Hermes GPU resources");
     await cleanupHermes(host, runtimeProvider, sandbox, "phase-5-clean-teardown");
     cleanTeardownVerified = true;
@@ -634,6 +665,7 @@ test.runIf(GPU_STARTUP_SCENARIO === "native")(
         startupConfigHashesValid: true,
         supervisorTopologyValid: true,
         authenticatedInferenceRequestVerified: true,
+        hermesNativeInferenceTurnVerified: true,
         cleanTeardownVerified,
       },
     });

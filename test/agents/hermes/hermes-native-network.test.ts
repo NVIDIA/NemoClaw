@@ -128,6 +128,45 @@ describe("Hermes native network environment", () => {
 });
 
 describe("Hermes Browser Use TLS connection", () => {
+  it.each([
+    ["wss://session.cdp1.browser-use.com/devtools/browser", true],
+    ["wss://session.cdp10.browser-use.com/devtools/browser", true],
+    ["wss://evil.browser-use.com/devtools/browser", false],
+    ["wss://session.cdp11.browser-use.com/devtools/browser", false],
+    ["wss://session.cdp1.browser-use.com.evil.test/devtools/browser", false],
+    ["ws://session.cdp1.browser-use.com/devtools/browser", false],
+  ])("creates a CDP bridge only for approved hosts: %s", (url, allowed) => {
+    const output = execFileSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        `
+import ast, io, json, os, pathlib, re, subprocess, sys
+from types import SimpleNamespace
+from urllib.parse import urlparse, urlunparse
+from unittest.mock import patch
+tree = ast.parse(pathlib.Path(sys.argv[1]).read_text())
+function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+    and node.name == "_start_browser_use_cdp_tunnel")
+namespace = dict(globals(), _BROWSER_USE_CDP_TUNNELS={}, _BROWSER_USE_CDP_TUNNEL_SCRIPT="fixture")
+exec(compile(ast.Module(body=[function], type_ignores=[]), "cdp-bridge", "exec"), namespace)
+process = SimpleNamespace(stdout=io.StringIO("41234\\n"), poll=lambda: None)
+with patch.object(subprocess, "Popen", return_value=process) as spawn:
+    result = namespace["_start_browser_use_cdp_tunnel"](sys.argv[2])
+    print(json.dumps({"started": spawn.called, "result": result}))
+`,
+        path.join(ROOT, "agents/hermes/plugin/__init__.py"),
+        url,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(output)).toEqual({
+      started: allowed,
+      result: allowed ? "ws://127.0.0.1:41234/devtools/browser" : url,
+    });
+  });
+
   it.each([false, true])("uses the remote host and propagates TLS failure=%s", (rejectTls) => {
     const output = execFileSync(
       "python3",

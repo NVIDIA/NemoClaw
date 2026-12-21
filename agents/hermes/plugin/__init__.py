@@ -697,7 +697,11 @@ def _start_browser_use_cdp_tunnel(cdp_url):
 
     parsed = urlparse(str(cdp_url or ""))
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "wss" or not host.endswith(".browser-use.com"):
+    # Match the CDP hosts in the nous-browser policy before creating a bridge.
+    if parsed.scheme != "wss" or not re.fullmatch(
+        r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+cdp(?:[1-9]|10)\.browser-use\.com",
+        host,
+    ):
         return cdp_url
 
     existing = _BROWSER_USE_CDP_TUNNELS.get(cdp_url)

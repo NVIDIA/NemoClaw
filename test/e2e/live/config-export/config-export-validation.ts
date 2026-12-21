@@ -39,6 +39,7 @@ import type {
 import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
 import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import { V1_RELEASE_PINS } from "../../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
 import { resultText } from "../../fixtures/clients/command.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
@@ -1163,7 +1164,16 @@ export class ConfigExportValidationPhaseFixture {
       }
       failureStage = "transport";
       const result = await this.host.nemoclaw(
-        ["config", "export", instance.sandboxName, "--output", outputPath, "--json"],
+        [
+          "config",
+          "export",
+          instance.sandboxName,
+          "--v1-release",
+          V1_RELEASE_PINS.release,
+          "--output",
+          outputPath,
+          "--json",
+        ],
         {
           artifactName: "config-export-automatic",
           env: buildAvailabilityProbeEnv(),

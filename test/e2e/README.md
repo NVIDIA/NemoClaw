@@ -1115,10 +1115,15 @@ successful-export checks.
 The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
 After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
 and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
-the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
+the Hermes agent type, image digest for the selected Agent Configs release, hosted route, effective policy, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
+
+The Hermes and automatic export fixtures pass `--v1-release v0.1.0` to match their checked-in
+image-pin expectations. They continue parsing exports with the pinned V1 consumer.
+Adapter tests own latest-release selection and the fallback when automatic lookup is unavailable.
+An unavailable explicitly selected release fails the live check.
 
 The shared Hermes export fixture checks refusal exit status 2, matching expected category sets,
 a matching field for each active refusal cause, absence of output files, and omission of credential
@@ -1649,6 +1654,10 @@ The optional `native_hermes_gpu_diagnostic` workflow input selects only the exis
 It requires `jobs=hermes-gpu-startup` and empty `targets`. It defaults to false.
 Use it to diagnose native startup without running the retired-control rejection cases.
 It qualifies only native GPU startup. The fallback and compatibility-only matrix identities now verify rejection of retired GPU controls. They no longer prove a successful compatibility container replacement.
+
+Native GPU startup also sends a request through the running Hermes API and requires the fixture's
+reply plus a new authenticated request for the configured model. The separate direct request checks
+the sandbox credential boundary; it does not establish that Hermes loaded its inference route.
 Record the selection in the dispatch grant and preserve it for base replay.
 Native diagnostics use a separate concurrency group from full qualification.
 The run’s E2E Execution Plan summary identifies native-only scope and the two unqualified scenarios.
