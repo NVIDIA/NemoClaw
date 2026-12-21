@@ -333,26 +333,6 @@ export function isMcpBridgeProviderCandidate(sandboxName: string, providerName: 
   );
 }
 
-export function mcpBridgePolicyKey(serverName: string): string {
-  return `mcp_bridge_${serverName.toLowerCase().replace(/[^a-z0-9]+/gu, "_")}`;
-}
-
-export function defaultMcpBridgeProviderName(sandboxName: string, server: string): string {
-  const serverSlug = server
-    .toLowerCase()
-    .replace(/_/gu, "-")
-    .replace(/[^a-z0-9-]/gu, "-");
-  const rawBase = `${sandboxName}-mcp-${server}`;
-  const base = `${sandboxName}-mcp-${serverSlug}`.replace(/-+/gu, "-").replace(/^-|-$/gu, "");
-  if (base.length <= 63 && base === rawBase) return base;
-  const hash = createHash("sha256")
-    .update(`${sandboxName}:${server}:stable`)
-    .digest("hex")
-    .slice(0, 16);
-  const suffix = `-${hash}`;
-  return `${base.slice(0, 63 - suffix.length).replace(/-+$/gu, "")}${suffix}`;
-}
-
 export function mcpIntegrationSlug(serverName: string, taken: ReadonlySet<string>): string {
   const normalized = serverName
     .toLowerCase()

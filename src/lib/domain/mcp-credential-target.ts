@@ -1,6 +1,45 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
+
+const VALID_MCP_SERVER_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
+const MCP_PROVIDER_HASH_HEX_LEN = 16;
+
+export function isValidMcpServerName(name: string): boolean {
+  return VALID_MCP_SERVER_NAME_RE.test(name);
+}
+
+export function deriveMcpBridgePolicyName(server: string): string {
+  return `mcp-bridge-${server.toLowerCase().replace(/_/gu, "-")}`;
+}
+
+export function deriveMcpBridgePolicyKey(server: string): string {
+  return deriveMcpBridgePolicyName(server).replace(/-/gu, "_");
+}
+
+export function deriveMcpBridgeProviderName(
+  sandboxName: string,
+  server: string,
+  instanceId?: string,
+): string {
+  const serverSlug = server
+    .toLowerCase()
+    .replace(/_/gu, "-")
+    .replace(/[^a-z0-9-]/gu, "-");
+  const rawBase = `${sandboxName}-mcp-${server}${instanceId ? `-${instanceId}` : ""}`;
+  const base = `${sandboxName}-mcp-${serverSlug}${instanceId ? `-${instanceId}` : ""}`
+    .replace(/-+/gu, "-")
+    .replace(/^-|-$/gu, "");
+  if (base.length <= 63 && base === rawBase) return base;
+  const hash = createHash("sha256")
+    .update(`${sandboxName}:${server}:${instanceId ?? "stable"}`)
+    .digest("hex")
+    .slice(0, MCP_PROVIDER_HASH_HEX_LEN);
+  const suffix = `-${hash}`;
+  return `${base.slice(0, 63 - suffix.length).replace(/-+$/gu, "")}${suffix}`;
+}
+
 export type McpCredentialTarget = {
   server: string;
   url: string;

@@ -11,6 +11,7 @@ import {
 } from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import { formatConfigExportFailure } from "../../cli/config-export-diagnostics";
+import { deriveMcpBridgePolicyKey, deriveMcpBridgeProviderName } from "../mcp-credential-target";
 import type { ObservedExportAgentTooling } from "./export-tooling-evidence";
 import {
   braveSnapshot,
@@ -957,6 +958,168 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       category: "drifted",
     },
     {
+      label: "managed MCP bridge with DNS/IP pins (allowed_ips)",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+          },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "id-allowed-ips-1",
+              resourceVersion: "1",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: {
+            ...base.policy,
+            document: mcpBridgePolicyDocument({
+              server: "bookings",
+              allowedIps: ["93.184.216.34"],
+            }),
+          },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder" as const,
+                authStyle: "bearer" as const,
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "managed MCP bridge with enforcement mode",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+          },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "id-enforce-1",
+              resourceVersion: "1",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: {
+            ...base.policy,
+            document: mcpBridgePolicyDocument({
+              server: "bookings",
+              enforcement: "enforce",
+            }),
+          },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder" as const,
+                authStyle: "bearer" as const,
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "managed MCP bridge with binary restrictions",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+          },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "id-binaries-1",
+              resourceVersion: "1",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: {
+            ...base.policy,
+            document: mcpBridgePolicyDocument({
+              server: "bookings",
+              binaries: [{ path: "/usr/local/bin/openclaw" }],
+            }),
+          },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder" as const,
+                authStyle: "bearer" as const,
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
       label: "Hermes tool gateway drift against startup profile",
       mutate: () => hermesSnapshot({ hermesToolGateways: ["nous-web"] }),
       field: "spec.sandboxes[].agent.tools",
@@ -1202,6 +1365,96 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     const doc = asExportedConfig(YAML.parse(raw));
     expect(doc.spec.sandboxes.alpha!.network.policy.explicit.network_policies).not.toHaveProperty(
       "_provider_alpha_mcp_bookings",
+    );
+  });
+
+  it("associates and removes only the lifecycle-derived bridge policy key for underscore MCP server names", async () => {
+    const base = snapshot();
+    const serverName = "team__bookings";
+    const siblingServer = "ops_alerts";
+    const lifecyclePolicyKey = deriveMcpBridgePolicyKey(serverName);
+    const siblingPolicyKey = deriveMcpBridgePolicyKey(siblingServer);
+    const providerName = deriveMcpBridgeProviderName("alpha", serverName);
+    const policyObj = YAML.parse(
+      mcpBridgePolicyDocument({
+        server: serverName,
+        url: "https://bookings.example.com/mcp",
+      }),
+    ) as Record<string, any>;
+    const siblingPolicyObj = YAML.parse(
+      mcpBridgePolicyDocument({
+        server: siblingServer,
+        url: "https://alerts.example.com/mcp",
+      }),
+    ) as Record<string, any>;
+    policyObj.network_policies[siblingPolicyKey] =
+      siblingPolicyObj.network_policies[siblingPolicyKey];
+
+    const result = await exportSnapshots([
+      {
+        ...base,
+        sandbox: {
+          ...base.sandbox,
+          providerNames: [...base.sandbox.providerNames, providerName],
+        },
+        mcpProviders: [
+          {
+            gatewayName: "nemoclaw",
+            workspace: "default",
+            name: providerName,
+            id: "mcp-provider-u1",
+            resourceVersion: "1",
+            type: "nemoclaw-mcp-v1",
+            credentialKeys: ["BOOKINGS_API_KEY"],
+            configKeys: [],
+          },
+        ],
+        policy: { ...base.policy, document: YAML.stringify(policyObj) },
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote",
+              name: serverName,
+              sourceField: `mcp.servers.${serverName}`,
+              sourceKind: "native",
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://bookings.example.com/mcp",
+              credentialEnv: "BOOKINGS_API_KEY",
+              credentialOrigin: "openshell-placeholder",
+              authStyle: "bearer",
+              headerName: "Authorization",
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+            {
+              kind: "remote",
+              name: siblingServer,
+              sourceField: `mcp.servers.${siblingServer}`,
+              sourceKind: "native",
+              enabled: false,
+              transport: "streamable-http",
+              url: "https://alerts.example.com/mcp",
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      },
+    ]);
+
+    expect(lifecyclePolicyKey).toBe("mcp_bridge_team__bookings");
+    expect(result.outcome.ok).toBe(true);
+    const raw = result.writeStdout.mock.calls[0]![0];
+    expect(raw).toContain(`# changed network_policies.${lifecyclePolicyKey}`);
+    const doc = asExportedConfig(YAML.parse(raw));
+    expect(doc.spec.sandboxes.alpha!.network.policy.explicit.network_policies).not.toHaveProperty(
+      lifecyclePolicyKey,
+    );
+    expect(doc.spec.sandboxes.alpha!.network.policy.explicit.network_policies).toHaveProperty(
+      siblingPolicyKey,
     );
   });
 });

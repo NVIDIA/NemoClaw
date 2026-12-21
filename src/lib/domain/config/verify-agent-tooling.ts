@@ -17,14 +17,17 @@ import type {
 import { exportWebSearchBinding } from "./export-evidence";
 import { isOpenShellProviderRule } from "./export-document";
 import {
+  deriveMcpBridgePolicyKey,
+  deriveMcpBridgeProviderName,
+  isValidMcpServerName,
+} from "../mcp-credential-target";
+import {
   HERMES_TOOL_GATEWAY_CREDENTIAL_ENV,
   HERMES_TOOL_GATEWAY_PROFILE_ID,
   MCP_BRIDGE_PROVIDER_PROFILE_ID,
-  defaultMcpBridgeProviderName,
   hermesToolGatewayProviderName,
   isHermesToolGatewayPreset,
   isMcpBridgeProviderCandidate,
-  mcpBridgePolicyKey,
   mcpIntegrationSlug,
   type HermesToolGatewayPreset,
   type ObservedExportAgentTooling,
@@ -132,12 +135,59 @@ function parseExplicitRuleArray(
   return parsed;
 }
 
+const REPRESENTABLE_BRIDGE_RULE_KEYS = new Set(["name", "endpoints", "binaries"]);
+const REPRESENTABLE_BRIDGE_ENDPOINT_KEYS = new Set([
+  "host",
+  "port",
+  "path",
+  "protocol",
+  "credential_binding",
+  "provider_credentialed",
+  "tls",
+  "rules",
+]);
+
+function isRepresentableCredentialBinding(raw: unknown): boolean {
+  if (raw === undefined) return true;
+  const record = asObjectRecord(raw);
+  return Boolean(record && Object.keys(record).every((key) => key === "provider"));
+}
+
+function isRepresentableBridgeEndpointSurface(endpoint: Record<string, unknown>): boolean {
+  if (!Object.keys(endpoint).every((key) => REPRESENTABLE_BRIDGE_ENDPOINT_KEYS.has(key))) {
+    return false;
+  }
+  if (endpoint.protocol !== undefined && endpoint.protocol !== "rest") return false;
+  if (endpoint.tls !== undefined && endpoint.tls !== "terminate") return false;
+  return isRepresentableCredentialBinding(endpoint.credential_binding);
+}
+
+function isUnrestrictedBinaryAllowlist(raw: unknown): boolean {
+  if (!Array.isArray(raw) || raw.length === 0) return false;
+  return raw.some((item) => {
+    const record = asObjectRecord(item);
+    return Boolean(record && Object.keys(record).length === 1 && record.path === "/**");
+  });
+}
+
+function isRepresentableBridgeRuleContainer(rule: Record<string, unknown>): boolean {
+  if (!Object.keys(rule).every((key) => REPRESENTABLE_BRIDGE_RULE_KEYS.has(key))) return false;
+  return isUnrestrictedBinaryAllowlist(rule.binaries);
+}
+
 function parseRepresentableEndpointRules(
   endpoint: Record<string, unknown>,
   fallbackPath: string,
 ): { readonly representable: boolean; readonly apiRules?: readonly ApiAllowRule[] } {
   const hasDeny = Array.isArray(endpoint.deny_rules) && endpoint.deny_rules.length > 0;
-  if (hasDeny || endpoint.mcp !== undefined) return { representable: false };
+  if (
+    hasDeny ||
+    endpoint.mcp !== undefined ||
+    endpoint.protocol === "mcp" ||
+    endpoint.allowed_ips !== undefined
+  ) {
+    return { representable: false };
+  }
   if (!Array.isArray(endpoint.rules)) {
     const defaultRules =
       fallbackPath === "/"
@@ -169,7 +219,7 @@ function parsePolicyEndpointSummary(
     path,
     ...(providerName ? { providerName } : {}),
     singleEndpoint: true,
-    representable: rulesSummary.representable,
+    representable: isRepresentableBridgeEndpointSurface(endpoint) && rulesSummary.representable,
     ...(rulesSummary.apiRules ? { apiRules: rulesSummary.apiRules } : {}),
   };
 }
@@ -192,23 +242,25 @@ function summarizeMultiEndpointBridge(endpoints: readonly unknown[]): PolicyMcpB
   return invalidPolicyBridgeSummary(first ? extractBindingProvider(first) : undefined);
 }
 
-function summarizePolicyMcpBridge(endpoints: unknown): PolicyMcpBridgeSummary {
-  if (!Array.isArray(endpoints)) return invalidPolicyBridgeSummary();
+function summarizePolicyMcpBridge(rule: Record<string, unknown> | null): PolicyMcpBridgeSummary {
+  const endpoints = rule?.endpoints;
+  if (!rule || !Array.isArray(endpoints)) return invalidPolicyBridgeSummary();
   if (endpoints.length !== 1) return summarizeMultiEndpointBridge(endpoints);
   const single = asObjectRecord(endpoints[0]);
-  return (single && parsePolicyEndpointSummary(single)) ?? invalidPolicyBridgeSummary();
+  const parsed = single ? parsePolicyEndpointSummary(single) : null;
+  if (!parsed) return invalidPolicyBridgeSummary();
+  return isRepresentableBridgeRuleContainer(rule) ? parsed : { ...parsed, representable: false };
 }
 
 function readPolicyMcpBridges(
   policy: CanonicalExportPolicy | undefined,
 ): ReadonlyMap<string, PolicyMcpBridgeSummary> {
   const result = new Map<string, PolicyMcpBridgeSummary>();
-  const networks = (
-    policy as { network_policies?: Record<string, { endpoints?: unknown }> } | undefined
-  )?.network_policies;
+  const networks = (policy as { network_policies?: Record<string, unknown> } | undefined)
+    ?.network_policies;
   for (const [key, rule] of Object.entries(networks ?? {})) {
     if (!key.startsWith("mcp_bridge_")) continue;
-    result.set(key, summarizePolicyMcpBridge(rule.endpoints));
+    result.set(key, summarizePolicyMcpBridge(asObjectRecord(rule)));
   }
   return result;
 }
@@ -465,7 +517,7 @@ function buildCredentialBinding(
   if (server.credentialOrigin === "openshell-placeholder") {
     const providerName =
       bridge?.providerName ??
-      defaultMcpBridgeProviderName(context.snapshot.sandboxName, server.name);
+      deriveMcpBridgeProviderName(context.snapshot.sandboxName, server.name);
     const providerError = verifyManagedMcpProvider(
       context.snapshot,
       providerName,
@@ -626,7 +678,7 @@ function authorizeBridgePolicy(
       error: finding(
         "spec.sandboxes[].agent.mcp.servers",
         "unsupported",
-        "Managed MCP server policy declares OpenShell MCP method, tool-name, or body-size restrictions that v1 API integrations cannot enforce.",
+        "Managed MCP server policy declares DNS pins, binary restrictions, enforcement mode, or OpenShell MCP controls that v1 API integrations cannot enforce.",
       ),
     };
   }
@@ -765,6 +817,18 @@ function finalizeRemoteCredential(
   return { credential: attachCredentialApiRules(binding.credential, parsedUrl, apiRules) };
 }
 
+function lookupMatchedMcpBridge(
+  serverName: string,
+  context: RemoteMcpContext,
+): { readonly bridgeKey?: string; readonly bridge?: PolicyMcpBridgeSummary } {
+  if (!isValidMcpServerName(serverName)) return {};
+  const bridgeKey = deriveMcpBridgePolicyKey(serverName);
+  const bridge = context.bridges.get(bridgeKey);
+  if (!bridge) return {};
+  context.matchedBridges.add(bridgeKey);
+  return { bridgeKey, bridge };
+}
+
 function verifyRemoteMcpServer(
   server: ObservedRemoteMcpServer,
   context: RemoteMcpContext,
@@ -779,9 +843,7 @@ function verifyRemoteMcpServer(
       ),
     };
   }
-  const bridgeKey = mcpBridgePolicyKey(server.name);
-  const bridge = context.bridges.get(bridgeKey);
-  if (bridge) context.matchedBridges.add(bridgeKey);
+  const { bridgeKey, bridge } = lookupMatchedMcpBridge(server.name, context);
   const admission = admitRemoteMcpTransport(server, bridge);
   if (admission.outcome || !admission.transport) return admission.outcome!;
   const parsedUrl = new URL(server.url);
@@ -808,7 +870,7 @@ function verifyRemoteMcpServer(
       server,
       admission.transport,
       credResult.credential,
-      bridge && credResult.credential ? bridgeKey : undefined,
+      credResult.credential ? bridgeKey : undefined,
     ),
   };
 }
