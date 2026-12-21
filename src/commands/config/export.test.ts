@@ -463,7 +463,7 @@ describe("config export command", () => {
       ).resolves.toBeUndefined();
       expect(mocks.buildExportConfig).toHaveBeenCalledWith(
         { sandboxName: "alpha" },
-        expect.objectContaining({ terminal: expected, v1Release: "v0.1.0" }),
+        expect.objectContaining({ terminal: expected }),
       );
     },
   );

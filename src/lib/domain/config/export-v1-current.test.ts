@@ -4,27 +4,15 @@
 import { Check } from "typebox/value";
 import { afterAll, describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
-import { renderCanonicalNemoClawConfig } from "../../config/canonical";
-import {
-  parseNemoClawConfigDocumentName,
-  parseNemoClawConfigDocumentUid,
-} from "../../config/model";
-import {
-  buildExportConfig,
-  SEARCH_API_DEFINITIONS,
-  V1_IMAGE_REF_PLACEHOLDER,
-} from "./export-document";
-import type { VerifiedExportSource } from "./export-evidence";
-import { exportOmissions } from "./export-omissions";
-import { renderExportReportHeader } from "./export-report";
+import { SEARCH_API_DEFINITIONS, V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
 import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import {
   braveSnapshot,
-  canonicalPolicy,
   dcodeSnapshot,
   hermesManagedAuthSnapshot,
   hermesSnapshot,
+  piSnapshot,
   proxySnapshot,
   sandboxId,
   snapshot,
@@ -47,6 +35,7 @@ const cases = [
   { name: "openclaw", source: snapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes", source: hermesSnapshot, example: V1_EXAMPLE.hermes },
   { name: "deepagents", source: dcodeSnapshot, example: V1_EXAMPLE.deepagents },
+  { name: "pi", source: piSnapshot, example: V1_EXAMPLE.pi },
   { name: "openclaw tuned", source: tunedSnapshot, example: V1_EXAMPLE.openclaw },
   { name: "openclaw brave", source: braveSnapshot, example: V1_EXAMPLE.openclaw },
   {
@@ -58,37 +47,6 @@ const cases = [
   { name: "openclaw proxy", source: proxySnapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
 ];
-
-function admittedPiYaml(explicitTerminal: boolean): string {
-  const uid = parseNemoClawConfigDocumentUid(sandboxId);
-  const source = {
-    sandboxName: "alpha",
-    agent: "pi",
-    runtime: {
-      provider: "docker",
-      imageRef: "ghcr.io/nvidia/nemoclaw/pi-sandbox@sha256:" + "e".repeat(64),
-    },
-    gateway: { name: "nemoclaw", port: 8080 },
-    inference: {
-      provider: "openai-api",
-      model: "gpt-5",
-      api: "openai-completions",
-      endpoint: "https://api.openai.com/v1",
-      credentialEnv: "OPENAI_API_KEY",
-    },
-    ...(explicitTerminal ? { interfaces: { terminal: {} } } : {}),
-    policy: canonicalPolicy,
-  } as unknown as VerifiedExportSource;
-  const config = buildExportConfig(source, {
-    documentName: parseNemoClawConfigDocumentName("alpha"),
-    documentUid: uid,
-  });
-  const rendered = renderCanonicalNemoClawConfig(config);
-  return (
-    renderExportReportHeader(exportOmissions(source, uid), config.spec.gateway.target.docker.port) +
-    rendered.yaml
-  );
-}
 
 describe("parsed web-search shape (#14580, #15388)", () => {
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
@@ -178,20 +136,27 @@ describe("parsed terminal interface shape and Fabric adapter schemas (#15438)", 
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
     {
       label: "without explicit terminal intent",
-      explicitTerminal: false,
+      terminal: undefined,
       expectedSettings: undefined,
     },
     {
-      label: "with explicit terminal intent",
-      explicitTerminal: true,
+      label: "with explicit terminal intent (--terminal)",
+      terminal: { enabled: true as const },
       expectedSettings: { interfaces: { terminal: {} }, sdk: { enabled: false } },
     },
   ] as const)(
-    "parses admitted Pi export $label and matches nvidia.fabric.pi schema",
+    "parses Classic Pi export $label and matches nvidia.fabric.pi schema",
     testTimeoutOptions(15 * 60_000),
-    ({ explicitTerminal, expectedSettings }) => {
-      const yaml = admittedPiYaml(explicitTerminal);
-      const { document } = consumer.parse(yaml);
+    async ({ terminal, expectedSettings }) => {
+      const exported = await exportSnapshots(
+        [piSnapshot()],
+        undefined,
+        undefined,
+        undefined,
+        terminal,
+      );
+      expect(exported.outcome.ok).toBe(true);
+      const { document } = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
       const sandbox = document.spec.sandboxes.alpha;
       expect(sandbox.harness.kind).toBe(consumer.exampleHarnessKinds(V1_EXAMPLE.pi)[0]);
       expect(sandbox.harness.settings).toEqual(expectedSettings);

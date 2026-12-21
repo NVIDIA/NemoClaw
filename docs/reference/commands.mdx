@@ -265,7 +265,7 @@ Start a new shell session to refresh the cached sandbox names after creating or 
 
 ### `$$nemoclaw config export <sandbox>`
 
-Export a supported registered OpenClaw, Hermes, or LangChain Deep Agents Code sandbox as a credential-value-free `nemoclaw.nvidia.com/v1alpha1` `NemoClawConfig` document.
+Export a supported registered OpenClaw, Hermes, Pi, or LangChain Deep Agents Code sandbox as a credential-value-free `nemoclaw.nvidia.com/v1alpha1` `NemoClawConfig` document.
 Version 1 accepts valid empty messaging plans, including plans left after removing the last channel.
 It rejects plans that retain channels or messaging effects and writes no YAML or output file.
 The command reads the registry and current OpenShell state without changing the sandbox.
@@ -412,10 +412,22 @@ These include the managed proxy, the context-window, reasoning, and reasoning-ef
 For OpenClaw, export emits `harness.settings.interfaces.dashboard.port` when the retained OpenClaw dashboard port is an unprivileged in-sandbox loopback port from `1024` through `65425`.
 OpenClaw reserves `port` through `port + 110` in v1; v1 `apply` prints the `openclaw tui` command and dashboard token lookup, and `--no-terminal` omits `interfaces.dashboard` into the report.
 For Hermes, the retained `dashboard.tui` flag controls the browser Chat tab rather than the native TUI, so export leaves `harness.settings.interfaces.terminal` disabled unless source terminal evidence or `--terminal` / `--terminal-port <port>` selects it.
-When enabled, Hermes export writes `harness.settings.interfaces.terminal.port` (defaulting to `9119` when the Classic dashboard is disabled and no enabled v1 API interface uses `9119`, or matching an enabled v1 `dashboard.port`) while keeping embedded SDK execution enabled; pass `--terminal-port <port>` to choose another port when `9119` conflicts with an enabled v1 API interface.
+When enabled, Hermes export writes `harness.settings.interfaces.terminal.port` (defaulting to `9119` when the Classic dashboard is disabled, or matching an enabled Classic dashboard port) while keeping embedded SDK execution enabled; pass `--terminal-port <port>` to choose another port.
 If a Classic Hermes dashboard records distinct public and internal ports without `--terminal-port`, or if a port is outside the adapter's supported range, export leaves the interface out and records the ambiguity in the report.
-Classic Pi sandboxes remain unsupported by `config export` and fail with `spec.sandboxes[].harness.kind (unsupported)`.
-Users who need Pi must author separate Pi YAML with a compatible bundle and image instead of running `config export`.
+For Pi, export writes `harness.kind: nvidia.fabric.pi` with embedded SDK execution enabled by default and records a `review` line in the report.
+Pass `--terminal` (without `--terminal-port`, since Pi uses a socket launcher) to emit `harness.settings.interfaces.terminal: {}` and `harness.settings.sdk.enabled: false`, which disables `fabric-agent-ctl invoke` requests:
+
+```yaml
+harness:
+  kind: nvidia.fabric.pi
+  settings:
+    interfaces:
+      terminal: {}
+    sdk:
+      enabled: false
+```
+
+Agent Configs `v0.1.0` publishes no `nvidia.fabric.pi` image pin and predates Pi TUI support, so Pi exports write the `image.ref` placeholder for replacement with a `v0.1.2-rc.3` or later `pi` image digest and fail when `--version v0.1.0` is requested explicitly.
 
 For hosted inference, each route keeps its model and maximum-token setting.
 A retained agent timeout is exported as `harness.runtime.timeout_seconds`.

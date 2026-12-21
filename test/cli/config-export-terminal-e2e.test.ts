@@ -119,22 +119,52 @@ describe("CLI config export terminal UI end-to-end (#15438)", () => {
     expect(hermesSandbox.harness.settings).not.toHaveProperty("sdk");
   });
 
-  it("refuses Classic Pi CLI export without writing output and explains v1 Pi TUI YAML", async () => {
-    const outcome = await runConfigExportTerminalCliRoundtrip(
+  it("exports Classic Pi with SDK enabled by default and emits terminal: {} + sdk.enabled: false with --terminal", async () => {
+    const defaultPi = await runConfigExportTerminalCliRoundtrip(
       (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
-      { scenario: "pi-unsupported", extraArgs: ["--terminal"] },
+      { scenario: "pi-default" },
     );
+    expect(defaultPi.exitError).toBeNull();
+    expect(defaultPi.outputExists).toBe(true);
+    const defaultParsed = parseConfigExport(defaultPi.publishedYaml);
+    expect(defaultParsed.spec.sandboxes.alpha?.harness).toEqual({
+      kind: "nvidia.fabric.pi",
+    });
+    expect(defaultPi.publishedYaml).toContain("# review interfaces.terminal:");
 
-    expect(outcome.exitError).not.toBeNull();
-    expect(outcome.outputExists).toBe(false);
-    const diagnostic = `${outcome.stdout}\n${outcome.stderr}\n${outcome.exitError?.message ?? ""}`;
-    expect(diagnostic).toContain("spec.sandboxes[].harness.kind (unsupported):");
-    expect(diagnostic).toContain("nvidia.fabric.pi");
-    expect(diagnostic).toContain("harness.settings.interfaces.terminal to {}");
-    expect(diagnostic).toContain("harness.settings.sdk.enabled to false");
+    const terminalPi = await runConfigExportTerminalCliRoundtrip(
+      (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
+      { scenario: "pi-default", extraArgs: ["--terminal"] },
+    );
+    expect(terminalPi.exitError).toBeNull();
+    const terminalParsed = parseConfigExport(terminalPi.publishedYaml);
+    expect(terminalParsed.spec.sandboxes.alpha?.harness).toEqual({
+      kind: "nvidia.fabric.pi",
+      settings: {
+        interfaces: { terminal: {} },
+        sdk: { enabled: false },
+      },
+    });
+    expect(terminalPi.publishedYaml).toContain(
+      '# changed sdk.enabled before="true" after="false":',
+    );
     expect(
-      inspectConfigExportArtifactSafety(diagnostic, [CLI_TERMINAL_SECRET_CANARY], diagnostic),
+      inspectConfigExportArtifactSafety(
+        `${terminalPi.stdout}\n${terminalPi.stderr}\n${terminalPi.publishedYaml}`,
+        [CLI_TERMINAL_SECRET_CANARY],
+        terminalParsed,
+      ),
     ).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
+
+    const portPi = await runConfigExportTerminalCliRoundtrip(
+      (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
+      { scenario: "pi-default", extraArgs: ["--terminal-port", "9119"] },
+    );
+    expect(portPi.exitError).toBeNull();
+    expect(parseConfigExport(portPi.publishedYaml).spec.sandboxes.alpha?.harness).toEqual({
+      kind: "nvidia.fabric.pi",
+    });
+    expect(portPi.publishedYaml).toContain("# omitted interfaces.terminal.port value=9119:");
   });
 
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
@@ -151,6 +181,20 @@ describe("CLI config export terminal UI end-to-end (#15438)", () => {
       extraArgs: ["--terminal-port", "9200"] as const,
       adapter: "nvidia.fabric.hermes",
       expectedSettings: { interfaces: { terminal: { port: 9200 } } },
+    },
+    {
+      label: "Pi default (SDK enabled)",
+      scenario: "pi-default" as const,
+      extraArgs: [] as const,
+      adapter: "nvidia.fabric.pi",
+      expectedSettings: undefined,
+    },
+    {
+      label: "Pi --terminal",
+      scenario: "pi-default" as const,
+      extraArgs: ["--terminal"] as const,
+      adapter: "nvidia.fabric.pi",
+      expectedSettings: { interfaces: { terminal: {} }, sdk: { enabled: false } },
     },
     {
       label: "Deep Agents --terminal omitted",

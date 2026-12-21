@@ -18,6 +18,7 @@ import {
   hermesProfileInput,
   hermesSnapshot,
   managedWorkload,
+  piSnapshot,
   profileInput,
   snapshot,
 } from "../../src/lib/domain/config/export-source-test-fixture";
@@ -36,9 +37,7 @@ export type CliTerminalScenario =
   | "hermes-default"
   | "hermes-dual-port"
   | "deepagents-default"
-  | "pi-unsupported";
-
-const piImageRef = "ghcr.io/nvidia/nemoclaw/pi-sandbox@sha256:" + "e".repeat(64);
+  | "pi-default";
 
 function buildScenarioSnapshot(scenario: CliTerminalScenario): ObservedExportSnapshot {
   switch (scenario) {
@@ -120,11 +119,8 @@ function buildScenarioSnapshot(scenario: CliTerminalScenario): ObservedExportSna
     }
     case "deepagents-default":
       return dcodeSnapshot();
-    case "pi-unsupported":
-      return snapshot({
-        registry: entry({ agent: "pi", imageTag: piImageRef }),
-        sandbox: { ...snapshot().sandbox, imageRef: piImageRef },
-      });
+    case "pi-default":
+      return piSnapshot();
     default:
       scenario satisfies never;
       throw new Error("Unexpected CLI terminal scenario.");

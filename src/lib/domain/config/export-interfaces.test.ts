@@ -9,12 +9,17 @@ import {
   parseNemoClawConfigDocumentName,
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
+import { nativeLocalIdentity } from "../../inference/native-local/contract";
 import {
   getHermesDashboardRegistryFields,
   resolveHermesDashboardOnboardState,
 } from "../../onboard/hermes-dashboard";
 import { buildExportConfig, exportFabricAdapter } from "./export-document";
-import { ExportSourceValuesSchema, type VerifiedExportSource } from "./export-evidence";
+import {
+  exportNativeInferenceReceipt,
+  ExportSourceValuesSchema,
+  type VerifiedExportSource,
+} from "./export-evidence";
 import {
   exportFabricAdapter as interfaceFabricAdapter,
   HERMES_TERMINAL_DEFAULT_PORT,
@@ -30,6 +35,9 @@ import {
   hermesProfileInput,
   hermesSnapshot,
   managedWorkload,
+  piImageRef,
+  piProfileInput,
+  piSnapshot,
   profileInput,
   sandboxId,
   snapshot,
@@ -37,8 +45,11 @@ import {
 } from "./export-source-test-fixture";
 
 const docName = parseNemoClawConfigDocumentName("alpha");
-const docUid = parseNemoClawConfigDocumentUid(sandboxId);
-const piImageRef = "ghcr.io/nvidia/nemoclaw/pi-sandbox@sha256:" + "e".repeat(64);
+const docUid = parseNemoClawConfigConfigUid();
+
+function parseNemoClawConfigConfigUid() {
+  return parseNemoClawConfigDocumentUid(sandboxId);
+}
 
 function admittedSource(
   agent: VerifiedExportSource["agent"],
@@ -97,7 +108,7 @@ function hermesDualPortDashboardSnapshot(publicPort = 19_000, internalPort = 19_
 
 describe("OpenClaw terminal interface export (#15438)", () => {
   it.each([1024, 18_789, 65_425])(
-    "emits interfaces.dashboard.port %s and merges with existing harness settings",
+    "emits interfaces.dashboard.port %s without interface omissions",
     (port) => {
       const source = admittedSource("openclaw", {
         dashboard: { port, bind: "127.0.0.1" },
@@ -106,17 +117,9 @@ describe("OpenClaw terminal interface export (#15438)", () => {
       const config = buildExportConfig(source, {
         documentName: docName,
         documentUid: docUid,
-        harnessSettings: {
-          tools: { toolSearch: true },
-          interfaces: { terminal: { enabled: true } },
-        },
       });
       expect(config.spec.sandboxes.alpha?.harness.settings).toEqual({
-        tools: { toolSearch: true },
-        interfaces: {
-          terminal: { enabled: true },
-          dashboard: { port },
-        },
+        interfaces: { dashboard: { port } },
       });
       expect(exportOmissions(source, docUid)).not.toContainEqual(
         expect.objectContaining({ field: expect.stringMatching(/^interfaces/) }),
@@ -162,8 +165,8 @@ describe("OpenClaw terminal interface export (#15438)", () => {
       const source = admittedSource("openclaw", {
         dashboard: { port, bind: "127.0.0.1" },
       });
-      const mapped = mapExportInterfaces(source, { existingSettings: { tools: { allow: [] } } });
-      expect(mapped.harnessSettings).toEqual({ tools: { allow: [] } });
+      const mapped = mapExportInterfaces(source);
+      expect(mapped.harnessSettings).toBeUndefined();
       expect(mapped.omissions).toContainEqual(
         expect.objectContaining({
           field: "interfaces.dashboard.port",
@@ -199,7 +202,7 @@ describe("OpenClaw terminal interface export (#15438)", () => {
     expect(raw).toContain("# omitted interfaces.dashboard.port value=65500:");
   });
 
-  it("omits and reports disabled, unknown, and conflicting OpenClaw interfaces", () => {
+  it("omits and reports disabled, unknown, and missing-port OpenClaw interfaces", () => {
     const disabled = admittedSource("openclaw", {
       dashboard: { enabled: false, port: 18_789 },
       webui: { port: 9000 },
@@ -214,17 +217,6 @@ describe("OpenClaw terminal interface export (#15438)", () => {
     const missingPort = admittedSource("openclaw", { dashboard: { bind: "127.0.0.1" } });
     expect(mapExportInterfaces(missingPort).omissions).toContainEqual(
       expect.objectContaining({ field: "interfaces.dashboard", kind: "omitted" }),
-    );
-
-    const conflicting = admittedSource("openclaw", { dashboard: { port: 18_789 } });
-    const conflictResult = mapExportInterfaces(conflicting, {
-      existingSettings: { interfaces: { dashboard: { port: 19_000 } } },
-    });
-    expect(conflictResult.harnessSettings).toEqual({
-      interfaces: { dashboard: { port: 19_000 } },
-    });
-    expect(conflictResult.omissions).toContainEqual(
-      expect.objectContaining({ field: "interfaces.dashboard.port", value: 18_789 }),
     );
   });
 
@@ -265,31 +257,19 @@ describe("Hermes terminal interface export (#15438)", () => {
     expect(raw).toContain("# omitted interfaces value=");
   });
 
-  it("uses the enabled v1 dashboard port when merging Hermes terminal settings", () => {
+  it("reuses an unambiguous single-port Hermes dashboard when --terminal is passed", () => {
     const source = admittedSource("hermes", {
       api: { port: 8642 },
-      dashboard: { enabled: false },
-      terminal: { enabled: true },
+      dashboard: { enabled: true, port: 19_000 },
     });
     expect(Check(ExportSourceValuesSchema, source)).toBe(true);
-    const existingSettings = {
-      tools: { tool_search: { enabled: true } },
-      sdk: { enabled: true },
-      interfaces: { api: { port: 8642 }, dashboard: { port: 9119 } },
-    };
     const config = buildExportConfig(source, {
       documentName: docName,
       documentUid: docUid,
-      harnessSettings: existingSettings,
+      terminal: { enabled: true },
     });
     expect(config.spec.sandboxes.alpha?.harness.settings).toEqual({
-      tools: { tool_search: { enabled: true } },
-      sdk: { enabled: true },
-      interfaces: {
-        api: { port: 8642 },
-        dashboard: { port: 9119 },
-        terminal: { port: 9119 },
-      },
+      interfaces: { terminal: { port: 19_000 } },
     });
   });
 
@@ -327,61 +307,28 @@ describe("Hermes terminal interface export (#15438)", () => {
     {
       label: "port below 1024",
       source: admittedSource("hermes", { terminal: { port: 80 } }),
-      existingSettings: undefined,
       expectedField: "interfaces.terminal.port",
     },
     {
-      label: "port conflicting with enabled v1 dashboard",
-      source: admittedSource("hermes", { terminal: { port: 9200 } }),
-      existingSettings: { interfaces: { dashboard: { port: 9119 } } },
-      expectedField: "interfaces.terminal.port",
-    },
-    {
-      label: "port conflicting with enabled v1 api",
-      source: admittedSource("hermes", { terminal: { port: 8642 } }),
-      existingSettings: { interfaces: { api: { port: 8642 } } },
-      expectedField: "interfaces.terminal.port",
-    },
-    {
-      label: "source terminal without port when v1 dashboard is disabled",
+      label: "source terminal without port when Classic dashboard is disabled",
       source: admittedSource("hermes", { terminal: { enabled: true } }),
-      existingSettings: undefined,
       expectedField: "interfaces.terminal.port",
     },
     {
       label: "disabled source terminal",
       source: admittedSource("hermes", { terminal: { enabled: false, port: 9119 } }),
-      existingSettings: undefined,
       expectedField: "interfaces.terminal",
     },
     {
       label: "unknown source interface",
       source: admittedSource("hermes", { customUi: { port: 9999 } }),
-      existingSettings: undefined,
       expectedField: "interfaces.customUi",
     },
-  ])("omits and reports $label on Hermes", ({ source, existingSettings, expectedField }) => {
-    const mapped = mapExportInterfaces(source, { existingSettings });
-    expect(mapped.harnessSettings).toEqual(existingSettings);
+  ])("omits and reports $label on Hermes", ({ source, expectedField }) => {
+    const mapped = mapExportInterfaces(source);
+    expect(mapped.harnessSettings).toBeUndefined();
     expect(mapped.omissions).toContainEqual(
       expect.objectContaining({ field: expectedField, kind: "omitted" }),
-    );
-  });
-
-  it("omits --terminal default 9119 with a conflict report when enabled v1 api.port uses 9119", () => {
-    const source = admittedSource("hermes", { dashboard: { enabled: false } });
-    const mapped = mapExportInterfaces(source, {
-      terminal: { enabled: true },
-      existingSettings: { interfaces: { api: { port: 9119 } } },
-    });
-    expect(mapped.harnessSettings).toEqual({ interfaces: { api: { port: 9119 } } });
-    expect(mapped.omissions).toContainEqual(
-      expect.objectContaining({
-        field: "interfaces.terminal.port",
-        kind: "omitted",
-        value: 9119,
-        message: expect.stringContaining("conflicts with enabled interfaces.api.port (9119)"),
-      }),
     );
   });
 
@@ -403,69 +350,146 @@ describe("Hermes terminal interface export (#15438)", () => {
   );
 });
 
-describe("Pi refusal and admitted Pi terminal mapping (#15438, #15130)", () => {
-  it("preserves the Classic Pi refusal and explains how to enable Pi's TUI in v1 YAML", () => {
-    const piCandidate = snapshot({
-      registry: entry({ agent: "pi", imageTag: piImageRef }),
-      sandbox: { ...snapshot().sandbox, imageRef: piImageRef },
+describe("Classic Pi export and terminal mapping (#15438, #15130)", () => {
+  it("verifies and exports a Classic Pi sandbox with SDK invocation preserved by default", async () => {
+    const observed = piSnapshot();
+    expect(verify(observed)).toMatchObject({
+      kind: "verified",
+      source: {
+        agent: "pi",
+        runtime: { provider: "docker", imageRef: piImageRef },
+        inference: { api: "openai-completions", model: "gpt-5" },
+      },
     });
-    const verified = verify(piCandidate);
-    expect(verified.kind).toBe("rejected");
-    const findings = (verified as Extract<typeof verified, { kind: "rejected" }>).findings;
-    const harnessFinding = findings.find(({ field }) => field === "spec.sandboxes[].harness.kind");
-    expect(harnessFinding).toMatchObject({
-      field: "spec.sandboxes[].harness.kind",
-      category: "unsupported",
-    });
-    expect(harnessFinding?.diagnostic).toContain("nvidia.fabric.pi");
-    expect(harnessFinding?.diagnostic).toContain("harness.settings.interfaces.terminal to {}");
-    expect(harnessFinding?.diagnostic).toContain("harness.settings.sdk.enabled to false");
+
+    const exported = await exportSnapshots([observed]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    const parsed = YAML.parse(raw);
+    expect(parsed.spec.sandboxes.alpha.harness).toEqual({ kind: "nvidia.fabric.pi" });
+    expect(raw).toContain("# review interfaces.terminal:");
+    expect(raw).toContain("# placeholder image.ref:");
   });
 
-  it("keeps SDK invocation enabled for an admitted Pi source without explicit terminal intent", () => {
-    const source = admittedSource("pi");
-    expect(Check(ExportSourceValuesSchema, source)).toBe(true);
-    const config = buildExportConfig(source, {
-      documentName: docName,
-      documentUid: docUid,
-      harnessSettings: { custom_setting: "kept" },
+  it("emits interfaces.terminal: {} and sdk.enabled: false on Classic Pi when --terminal is passed", async () => {
+    const exported = await exportSnapshots([piSnapshot()], undefined, undefined, undefined, {
+      enabled: true,
     });
-    expect(config.spec.sandboxes.alpha?.harness).toEqual({
-      kind: "nvidia.fabric.pi",
-      settings: { custom_setting: "kept" },
-    });
-    expect(exportOmissions(source, docUid)).toContainEqual(
-      expect.objectContaining({ field: "interfaces.terminal", kind: "review" }),
-    );
-  });
-
-  it("maps an admitted Pi source with explicit terminal intent to terminal: {} and sdk.enabled: false", () => {
-    const source = admittedSource("pi", { terminal: {} });
-    expect(Check(ExportSourceValuesSchema, source)).toBe(true);
-    const config = buildExportConfig(source, {
-      documentName: docName,
-      documentUid: docUid,
-      harnessSettings: { custom_setting: "kept" },
-    });
-    expect(config.spec.sandboxes.alpha?.harness).toEqual({
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    const parsed = YAML.parse(raw);
+    expect(parsed.spec.sandboxes.alpha.harness).toEqual({
       kind: "nvidia.fabric.pi",
       settings: {
-        custom_setting: "kept",
         interfaces: { terminal: {} },
         sdk: { enabled: false },
       },
     });
-    expect(exportOmissions(source, docUid)).toContainEqual(
-      expect.objectContaining({
-        field: "sdk.enabled",
-        kind: "changed",
-        before: "true",
-        after: "false",
-      }),
-    );
+    expect(raw).toContain('# changed sdk.enabled before="true" after="false":');
   });
 
-  it("omits and reports Pi terminal settings when targeting pre-0.8.0 release v0.1.0 or an unsupported port", () => {
+  it("preserves maxTokens and reports unsupported contextWindow and reasoning tuning on Classic Pi", async () => {
+    const tunedPi = piSnapshot({
+      workload: managedWorkload(
+        piProfileInput({
+          environment: {
+            NEMOCLAW_CONTEXT_WINDOW: "131072",
+            NEMOCLAW_MAX_TOKENS: "4096",
+            NEMOCLAW_REASONING: "true",
+          },
+        }),
+        piImageRef,
+      ),
+    });
+    const exported = await exportSnapshots([tunedPi]);
+    expect(exported.outcome.ok).toBe(true);
+    const raw = exported.writeStdout.mock.calls[0]![0];
+    const parsed = YAML.parse(raw);
+    expect(parsed.spec.sandboxes.alpha.agent.inference.routes[0].overrides).toEqual({
+      model: "gpt-5",
+      maxTokens: 4096,
+    });
+    expect(raw).toContain("# omitted inference.contextWindow value=131072:");
+    expect(raw).toContain("# omitted inference.reasoning value=true:");
+  });
+
+  it.each([
+    {
+      label: "non-completions inference API",
+      overrides: { preferredInferenceApi: "openai-responses" as const },
+      field: "spec.inferenceProviders[].api",
+      category: "unsupported",
+    },
+    {
+      label: "missing inference API provenance",
+      overrides: { preferredInferenceApi: undefined },
+      field: "spec.inferenceProviders[].api",
+      category: "missing-provenance",
+    },
+    {
+      label: "non-default tool disclosure",
+      overrides: { toolDisclosure: "direct" as const },
+      field: "spec.sandboxes[].agent.tools",
+      category: "unsupported",
+    },
+    {
+      label: "persisted dashboard port",
+      overrides: { dashboardPort: 18_789 },
+      field: "spec.sandboxes[].harness.interfaces.dashboard",
+      category: "unsupported",
+    },
+  ])("rejects Classic Pi source with $label", ({ overrides, field, category }) => {
+    expect(verify(piSnapshot(overrides))).toMatchObject({
+      kind: "rejected",
+      findings: expect.arrayContaining([expect.objectContaining({ field, category })]),
+    });
+  });
+
+  it("rejects cross-agent native-local receipts on Pi", () => {
+    const binding = {
+      agent: "openclaw" as const,
+      provider: "ollama-local" as const,
+      endpointUrl: "http://host.openshell.internal:11434/v1",
+      credentialEnv: "NEMOCLAW_LOCAL_INFERENCE_TOKEN",
+      authMode: "authenticated" as const,
+      sandboxName: "alpha",
+      gatewayName: "nemoclaw",
+    };
+    const foreignReceipt = {
+      ...binding,
+      ...nativeLocalIdentity(binding),
+      schemaVersion: 1 as const,
+      providerId: "fixture-provider",
+    };
+    expect(
+      exportNativeInferenceReceipt(
+        entry({
+          agent: "pi",
+          provider: "ollama-local",
+          credentialEnv: undefined,
+          nativeLocalProviderAttachment: foreignReceipt,
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it.each(["v0.1.2-rc.3", "v0.1.2"] as const)(
+    "emits Pi terminal settings when targeting %s",
+    (supportedRelease) => {
+      const source = admittedSource("pi", { terminal: { enabled: true } });
+      const supported = buildExportConfig(source, {
+        documentName: docName,
+        documentUid: docUid,
+        v1Release: supportedRelease,
+      });
+      expect(supported.spec.sandboxes.alpha?.harness).toEqual({
+        kind: "nvidia.fabric.pi",
+        settings: { interfaces: { terminal: {} }, sdk: { enabled: false } },
+      });
+    },
+  );
+
+  it("omits and reports Pi terminal settings for v0.1.0 or an unsupported port", () => {
     const source = admittedSource("pi", { terminal: { enabled: true } });
     const releaseChecked = buildExportConfig(source, {
       documentName: docName,
@@ -483,7 +507,6 @@ describe("Pi refusal and admitted Pi terminal mapping (#15438, #15130)", () => {
 
     const withPort = admittedSource("pi", { terminal: { port: 9119 } });
     expect(mapExportInterfaces(withPort)).toEqual({
-      harnessSettings: undefined,
       omissions: [
         expect.objectContaining({
           field: "interfaces.terminal.port",
@@ -492,14 +515,6 @@ describe("Pi refusal and admitted Pi terminal mapping (#15438, #15130)", () => {
         }),
       ],
     });
-
-    const sdkConflict = mapExportInterfaces(source, {
-      existingSettings: { sdk: { enabled: true } },
-    });
-    expect(sdkConflict.harnessSettings).toEqual({ sdk: { enabled: true } });
-    expect(sdkConflict.omissions).toContainEqual(
-      expect.objectContaining({ field: "interfaces.terminal", kind: "omitted" }),
-    );
   });
 
   it("reports unsupported --terminal on Deep Agents without emitting interfaces", async () => {

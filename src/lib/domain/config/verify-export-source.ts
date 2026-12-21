@@ -73,7 +73,7 @@ const EMPTY_MESSAGING_WORKFLOWS = {
   rebuild: true,
 } satisfies Record<MessagingCompilerWorkflow, true>;
 
-type SupportedExportAgent = "hermes" | "langchain-deepagents-code" | "openclaw";
+type SupportedExportAgent = "hermes" | "langchain-deepagents-code" | "openclaw" | "pi";
 type ManagedStartupInferenceRoute = ReturnType<typeof resolveManagedStartupInferenceRoute>;
 interface ExportAgentProfileProjection {
   readonly compatibility: Readonly<Record<string, unknown>> | null;
@@ -110,6 +110,11 @@ const EXPORT_AGENT_PROFILE_PROJECTIONS: Record<
       tuiEnabled: false,
     },
   }),
+  pi: (_route) => ({
+    primaryModelRef: null,
+    compatibility: null,
+    dashboard: { agent: "pi", mode: "disabled" },
+  }),
   "langchain-deepagents-code": (_route) => ({
     primaryModelRef: null,
     compatibility: null,
@@ -119,7 +124,8 @@ const EXPORT_AGENT_PROFILE_PROJECTIONS: Record<
 
 function isSupportedExportAgent(value: unknown): value is SupportedExportAgent {
   return (
-    typeof value === "string" && ["hermes", "langchain-deepagents-code", "openclaw"].includes(value)
+    typeof value === "string" &&
+    ["hermes", "langchain-deepagents-code", "openclaw", "pi"].includes(value)
   );
 }
 
@@ -387,6 +393,45 @@ function validateHermesAuthentication(snapshot: QualifiedExportSnapshot): Export
   return [];
 }
 
+function classifyPiBaseline(entry: ObservedExportRegistry): ExportFinding[] {
+  if (entry.agent !== "pi") return [];
+  const findings: ExportFinding[] = [];
+  if (entry.preferredInferenceApi !== "openai-completions") {
+    findings.push(
+      finding(
+        "spec.inferenceProviders[].api",
+        entry.preferredInferenceApi === undefined || entry.preferredInferenceApi === null
+          ? "missing-provenance"
+          : "unsupported",
+        "Pi export requires OpenAI-completions inference.",
+      ),
+    );
+  }
+  if (entry.toolDisclosure !== undefined && entry.toolDisclosure !== "progressive") {
+    findings.push(
+      finding(
+        "spec.sandboxes[].agent.tools",
+        "unsupported",
+        "Pi export does not support retained tool disclosure settings.",
+      ),
+    );
+  }
+  if (
+    entry.dashboardPort !== undefined &&
+    entry.dashboardPort !== null &&
+    entry.dashboardPort !== 0
+  ) {
+    findings.push(
+      finding(
+        "spec.sandboxes[].harness.interfaces.dashboard",
+        "unsupported",
+        "Pi export does not support persisted dashboard ports.",
+      ),
+    );
+  }
+  return findings;
+}
+
 function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFinding[] {
   const excluded: Array<[string, unknown, string]> = [
     [
@@ -422,6 +467,7 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
     ...findings,
     ...classifyHermesExcludedCapabilities(entry),
     ...classifyDeepAgentsBaseline(entry),
+    ...classifyPiBaseline(entry),
   ];
 }
 
@@ -528,9 +574,7 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
       finding(
         "spec.sandboxes[].harness.kind",
         "unsupported",
-        entry.agent === "pi"
-          ? "V1alpha1 export does not support Classic Pi sandboxes yet; OpenClaw, Hermes, or Deep Agents is required. To enable Pi's terminal UI in a separate v1 configuration, use a bundle and image with Fabric 0.8.0+ Pi TUI support and set harness.kind to nvidia.fabric.pi, harness.settings.interfaces.terminal to {}, and harness.settings.sdk.enabled to false."
-          : "V1alpha1 export requires OpenClaw, Hermes, or Deep Agents.",
+        "V1alpha1 export requires OpenClaw, Hermes, Pi, or Deep Agents.",
       ),
     );
   if (entry.pendingRouteReservation === true)
@@ -655,8 +699,21 @@ function exportedObservability(
   return Check(NemoClawOpenClawObservabilitySchema, value) ? value : undefined;
 }
 
+function compactPiTuning(tuning: ManagedStartupProfile["tuning"]) {
+  const overrides = {
+    ...(tuning.contextWindow === null ? {} : { contextWindow: tuning.contextWindow }),
+    ...(tuning.maxTokens === null ? {} : { maxTokens: tuning.maxTokens }),
+    ...(tuning.reasoning === null ? {} : { reasoning: tuning.reasoning }),
+  };
+  return Object.keys(overrides).length > 0 ? overrides : undefined;
+}
+
 /** Pass the observed v0 tuning and execution values through; the exporter decides what v1 keeps. */
 function projectAgentSettings(profile: ManagedStartupProfile) {
+  if (profile.agentConfig.agent === "pi") {
+    const overrides = compactPiTuning(profile.tuning);
+    return overrides === undefined ? {} : { overrides };
+  }
   if (profile.agentConfig.agent !== "openclaw") {
     return {};
   }
@@ -712,24 +769,30 @@ function classifyToolDisclosureAgreement(
   ];
 }
 
-function supportedAgentSettingsProfile(
+function supportedPiSettingsProfile(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
+  settings: ReturnType<typeof projectAgentSettings>,
 ): ManagedStartupProfile | null {
-  const agent = profile.agentConfig.agent;
   if (
-    agent === expected.agentConfig.agent &&
-    (agent === "hermes" || agent === "langchain-deepagents-code")
+    profile.tuning.reasoningEffort !== null ||
+    (settings.overrides !== undefined && !Check(NemoClawInferenceTuningSchema, settings.overrides))
   ) {
-    return expected;
+    return null;
   }
-  const settings = projectAgentSettings(profile);
+  return { ...expected, tuning: profile.tuning };
+}
+
+function supportedOpenClawSettingsProfile(
+  profile: ManagedStartupProfile,
+  expected: ManagedStartupProfile,
+  settings: ReturnType<typeof projectAgentSettings>,
+): ManagedStartupProfile | null {
   if (
-    !Check(NemoClawInferenceTuningSchema, profile.tuning) ||
-    (settings.execution !== undefined &&
-      !Check(NemoClawAgentExecutionSchema, settings.execution)) ||
     profile.agentConfig.agent !== "openclaw" ||
-    expected.agentConfig.agent !== "openclaw"
+    expected.agentConfig.agent !== "openclaw" ||
+    !Check(NemoClawInferenceTuningSchema, profile.tuning) ||
+    (settings.execution !== undefined && !Check(NemoClawAgentExecutionSchema, settings.execution))
   )
     return null;
   return {
@@ -746,6 +809,18 @@ function supportedAgentSettingsProfile(
       heartbeatEvery: profile.agentConfig.heartbeatEvery,
     },
   };
+}
+
+function supportedAgentSettingsProfile(
+  profile: ManagedStartupProfile,
+  expected: ManagedStartupProfile,
+): ManagedStartupProfile | null {
+  const agent = profile.agentConfig.agent;
+  if (agent !== expected.agentConfig.agent) return null;
+  if (agent === "hermes" || agent === "langchain-deepagents-code") return expected;
+  const settings = projectAgentSettings(profile);
+  if (agent === "pi") return supportedPiSettingsProfile(profile, expected, settings);
+  return supportedOpenClawSettingsProfile(profile, expected, settings);
 }
 
 function supportedHostProfile(

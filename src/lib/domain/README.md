@@ -77,14 +77,15 @@ Export does not establish that a dashboard listener is currently running.
 
 `config/verify-agent-interfaces.ts` owns retained dashboard and API checks for OpenClaw and Hermes,
 and `config/export-interfaces.ts` maps verified source interfaces and `--terminal` /
-`--terminal-port` choices against the selected release and Fabric adapter schema while merging with
-existing `harness.settings`. Hermes's Classic `dashboard.tui` flag describes browser Chat tab
-behavior, so `harness.settings.interfaces.terminal.port` is emitted only from native terminal
-evidence or user choice, matching any enabled v1 `dashboard.port` and preserving embedded SDK
-execution. Classic Pi sandboxes remain refused at source verification with instructions for
-authoring `nvidia.fabric.pi` YAML; an admitted Pi source enables `interfaces.terminal: {}` and
-`sdk.enabled: false` only for explicit terminal intent on a release with Fabric 0.8.0+ Pi TUI
-support.
+`--terminal-port` choices against the selected release and Fabric adapter schema while
+`config/export-document.ts` merges them with OpenClaw search `plugins` settings. Hermes's Classic
+`dashboard.tui` flag describes browser Chat tab behavior, so `harness.settings.interfaces.terminal.port`
+is emitted only from native terminal evidence or user choice, matching an enabled Classic dashboard
+port and preserving embedded SDK execution. Classic Pi sandboxes require OpenAI-completions
+inference and export `nvidia.fabric.pi` with SDK execution preserved by default; explicit terminal
+intent (`--terminal` or source terminal evidence) emits `interfaces.terminal: {}` and
+`sdk.enabled: false` for Agent Configs `v0.1.2-rc.3` / `v0.1.2` or unpinned exports while omitting
+it for `v0.1.0`.
 
 OpenClaw telemetry supports an enabled local OTLP/HTTP collector at
 `http://host.openshell.internal:4318`, a printable ASCII service name of 1–256 characters without

@@ -175,12 +175,9 @@ async function writeExport(
 
 function resolveInterfaceOptions(
   request: ConfigExportRequest,
-  lookup: ConfigExportDependencies["lookupV1ImagePin"],
+  image: { readonly release: string; readonly reference: string } | undefined,
 ): { readonly v1Release?: string; readonly terminal?: ExportTerminalChoice } | undefined {
-  const targetRelease =
-    request.v1Release !== undefined || lookup !== undefined
-      ? (request.v1Release ?? SUPPORTED_V1_RELEASES[0])
-      : undefined;
+  const targetRelease = request.v1Release ?? image?.release;
   if (targetRelease === undefined && request.terminal === undefined) return undefined;
   return {
     ...(targetRelease === undefined ? {} : { v1Release: targetRelease }),
@@ -193,9 +190,8 @@ function renderExportArtifact(
   request: ConfigExportRequest,
   documentUid: NemoClawConfigDocumentUid,
   image: { readonly release: string; readonly reference: string } | undefined,
-  lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ) {
-  const interfaceOptions = resolveInterfaceOptions(request, lookup);
+  const interfaceOptions = resolveInterfaceOptions(request, image);
   const config = buildExportConfig(source, {
     documentName: request.documentName,
     documentUid,
@@ -246,7 +242,6 @@ export async function runConfigExport(
     request,
     dependencies.createDocumentUid(),
     image,
-    dependencies.lookupV1ImagePin,
   );
   const output = await writeExport(request, dependencies, artifact.yaml, artifact.specDigest);
   if (output.kind === "output") return { ok: false, failure: output };

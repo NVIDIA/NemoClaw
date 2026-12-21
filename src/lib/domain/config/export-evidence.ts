@@ -113,19 +113,24 @@ function hasNativeLocalExportCredential(
   );
 }
 
+function isMatchingNativeLocalReceipt(
+  entry: ObservedExportRegistry,
+  receipt: NonNullable<ReturnType<typeof normalizeNativeLocalProviderAttachment>>,
+): boolean {
+  return (
+    ["ollama-local", "vllm-local", "compatible-endpoint"].includes(receipt.provider) &&
+    (receipt.agent === undefined || receipt.agent === entry.agent) &&
+    receipt.provider === entry.provider &&
+    receipt.sandboxName === entry.name &&
+    receipt.gatewayName === entry.gatewayName &&
+    hasNativeLocalExportCredential(entry, receipt.credentialEnv)
+  );
+}
+
 export function exportNativeInferenceReceipt(entry: ObservedExportRegistry) {
   if (entry.nativeLocalProviderAttachment !== undefined) {
     const receipt = normalizeNativeLocalProviderAttachment(entry.nativeLocalProviderAttachment);
-    if (
-      !receipt ||
-      !["ollama-local", "vllm-local", "compatible-endpoint"].includes(receipt.provider) ||
-      receipt.provider !== entry.provider ||
-      receipt.sandboxName !== entry.name ||
-      receipt.gatewayName !== entry.gatewayName ||
-      !hasNativeLocalExportCredential(entry, receipt.credentialEnv)
-    )
-      return null;
-    return receipt;
+    return receipt && isMatchingNativeLocalReceipt(entry, receipt) ? receipt : null;
   }
   return entry.provider?.trim() === "nvidia-prod"
     ? entry.nativeNvidiaProviderAttachment

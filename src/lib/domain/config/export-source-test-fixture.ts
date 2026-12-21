@@ -24,6 +24,7 @@ export const imageRef = "ghcr.io/nvidia/nemoclaw/openclaw-sandbox@sha256:" + "a"
 export const hermesImageRef = "ghcr.io/nvidia/nemoclaw/hermes-sandbox@sha256:" + "c".repeat(64);
 export const dcodeImageRef =
   "ghcr.io/nvidia/nemoclaw/langchain-deepagents-code-sandbox@sha256:" + "d".repeat(64);
+export const piImageRef = "ghcr.io/nvidia/nemoclaw/pi-sandbox@sha256:" + "e".repeat(64);
 export const policy =
   "version: 1\nprocess:\n  run_as_user: sandbox\n  run_as_group: sandbox\nnetwork_policies:\n  api:\n    name: api\n    endpoints: [{host: api.example.com, port: 443}]\n    binaries: [{path: /usr/bin/curl}]\nfilesystem_policy:\n  include_workdir: false\n  read_only: [/usr]\n  read_write: [/sandbox]\n";
 export const canonicalPolicy = {
@@ -120,6 +121,34 @@ export function dcodeProfileInput(
     dashboard: { agent: "langchain-deepagents-code", mode: "disabled" },
     dcodeAutoApprovalMode: "disabled",
     observabilityEnabled: false,
+    ...overrides,
+  };
+}
+
+export function piProfileInput(
+  overrides: Partial<ManagedStartupProfileBuilderInput> = {},
+): ManagedStartupProfileBuilderInput {
+  const route = resolveManagedStartupInferenceRoute(
+    "pi",
+    "openai-api",
+    "gpt-5",
+    "openai-completions",
+    false,
+  );
+  return {
+    ...profileInput(),
+    agent: "pi",
+    inference: {
+      routeProvider: route.providerKey,
+      upstreamProvider: "openai-api",
+      model: "gpt-5",
+      routedBaseUrl: route.inferenceBaseUrl,
+      upstreamEndpointUrl: null,
+      api: "openai-completions",
+      primaryModelRef: null,
+      compatibility: null,
+    },
+    dashboard: { agent: "pi", mode: "disabled" },
     ...overrides,
   };
 }
@@ -377,6 +406,29 @@ export function dcodeSnapshot(
       ...registryOverrides,
     }),
     sandbox: { ...base.sandbox, imageRef: dcodeImageRef },
+    inference: {
+      ...base.inference,
+      api: "openai-completions",
+      endpointEvidence: {
+        ...base.inference.endpointEvidence!,
+        source: { kind: "provider-config", key: "OPENAI_BASE_URL" },
+      },
+    },
+  });
+}
+
+export function piSnapshot(registryOverrides: Partial<SandboxEntry> = {}): ObservedExportSnapshot {
+  const base = snapshot();
+  const workload = managedWorkload(piProfileInput(), piImageRef);
+  return snapshot({
+    registry: entry({
+      agent: "pi",
+      preferredInferenceApi: "openai-completions",
+      imageTag: piImageRef,
+      workload,
+      ...registryOverrides,
+    }),
+    sandbox: { ...base.sandbox, imageRef: piImageRef },
     inference: {
       ...base.inference,
       api: "openai-completions",

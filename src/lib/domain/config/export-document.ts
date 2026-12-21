@@ -217,33 +217,16 @@ function searchPluginSettings(
   };
 }
 
-function mergeBaseHarnessSettings(
-  callerSettings: Readonly<Record<string, unknown>> | undefined,
-  pluginSettings: V1Alpha1ExportSandbox["harness"]["settings"],
-): Readonly<Record<string, unknown>> | undefined {
-  if (!callerSettings) return pluginSettings;
-  if (!pluginSettings?.plugins) return callerSettings;
-  const base = structuredClone(callerSettings) as Record<string, unknown>;
-  const existingPlugins =
-    base.plugins !== null && typeof base.plugins === "object" && !Array.isArray(base.plugins)
-      ? (base.plugins as Record<string, unknown>)
-      : {};
-  base.plugins = { ...existingPlugins, ...pluginSettings.plugins };
-  return base;
-}
-
 function exportHarness(
   source: VerifiedExportSource,
   interfaceOptions?: ExportInterfaceMappingOptions,
 ): V1Alpha1ExportSandbox["harness"] {
-  const existingSettings = mergeBaseHarnessSettings(
-    interfaceOptions?.existingSettings,
-    searchPluginSettings(source),
-  );
-  const { harnessSettings: settings } = mapExportInterfaces(source, {
-    ...interfaceOptions,
-    ...(existingSettings === undefined ? {} : { existingSettings }),
-  });
+  const pluginSettings = searchPluginSettings(source);
+  const { harnessSettings: interfaceSettings } = mapExportInterfaces(source, interfaceOptions);
+  const settings =
+    pluginSettings === undefined && interfaceSettings === undefined
+      ? undefined
+      : { ...pluginSettings, ...interfaceSettings };
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
@@ -359,7 +342,6 @@ export interface BuildExportConfigOptions extends ExportConfigBuildIdentity {
   readonly agentImageRef?: string;
   readonly v1Release?: string;
   readonly terminal?: ExportTerminalChoice;
-  readonly harnessSettings?: Readonly<Record<string, unknown>>;
 }
 
 /** Map one verified export source to an unbound aggregate document. */
@@ -377,9 +359,6 @@ export function buildExportConfig(
     {
       ...(identity.v1Release === undefined ? {} : { v1Release: identity.v1Release }),
       ...(identity.terminal === undefined ? {} : { terminal: identity.terminal }),
-      ...(identity.harnessSettings === undefined
-        ? {}
-        : { existingSettings: identity.harnessSettings }),
     },
   );
   const integrations = exportIntegrations(source);
