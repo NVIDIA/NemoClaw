@@ -21,14 +21,12 @@ import {
   hermesProfileInput,
   hermesSnapshot,
   managedWorkload,
+  mcpBridgePolicyDocument,
   policy,
   profileInput,
   snapshot,
-} from "../../src/lib/domain/config/export-source-test-fixture.ts";
-import {
-  mcpBridgePolicyDocument,
   type ToolingAgent,
-} from "../e2e/support/config-export-tooling-fixture.ts";
+} from "../../src/lib/domain/config/export-source-test-fixture.ts";
 
 export const CLI_SKILL_SECRET_CANARY = "test-fake-skill-body-secret-canary";
 export const CLI_STDIO_SECRET_CANARY = "sk-test-stdio-secret-canary-000000000000";
@@ -292,7 +290,12 @@ function buildRawSnapshotForFilesystem(
     { host: "alerts.example.com", port: 443 },
   );
   const policyDocument = usesManagedBridge
-    ? mcpBridgePolicyDocument("alpha", "bookings", "https://api.githubcopilot.com/mcp", {
+    ? mcpBridgePolicyDocument({
+        sandboxName: "alpha",
+        server: "bookings",
+        url: "https://api.githubcopilot.com/mcp",
+        extraApiHosts: ["alerts.example.com", "openclaw.ai"],
+        includeProviderPolicy: true,
         denyTools: scenario === "deny-tools-bridge" ? ["cancel_booking"] : [],
         restRepresentable: scenario !== "mcp-restricted-bridge",
       })

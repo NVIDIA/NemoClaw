@@ -92,6 +92,7 @@ interface PolicyMcpBridgeSummary {
   readonly port: number;
   readonly path: string;
   readonly providerName?: string;
+  readonly singleEndpoint: boolean;
   readonly representable: boolean;
   readonly apiRules?: readonly ApiAllowRule[];
 }
@@ -167,19 +168,35 @@ function parsePolicyEndpointSummary(
     port,
     path,
     ...(providerName ? { providerName } : {}),
+    singleEndpoint: true,
     representable: rulesSummary.representable,
     ...(rulesSummary.apiRules ? { apiRules: rulesSummary.apiRules } : {}),
   };
 }
 
-function firstMcpEndpointSummary(endpoints: unknown): PolicyMcpBridgeSummary | null {
-  if (!Array.isArray(endpoints)) return null;
-  for (const candidate of endpoints) {
-    if (!candidate || typeof candidate !== "object") continue;
-    const summary = parsePolicyEndpointSummary(candidate as Record<string, unknown>);
-    if (summary) return summary;
-  }
-  return null;
+function invalidPolicyBridgeSummary(providerName?: string): PolicyMcpBridgeSummary {
+  return {
+    host: "",
+    port: 0,
+    path: "/",
+    ...(providerName ? { providerName } : {}),
+    singleEndpoint: false,
+    representable: false,
+  };
+}
+
+function summarizeMultiEndpointBridge(endpoints: readonly unknown[]): PolicyMcpBridgeSummary {
+  const first = asObjectRecord(endpoints[0]);
+  const parsedFirst = first ? parsePolicyEndpointSummary(first) : null;
+  if (parsedFirst) return { ...parsedFirst, singleEndpoint: false };
+  return invalidPolicyBridgeSummary(first ? extractBindingProvider(first) : undefined);
+}
+
+function summarizePolicyMcpBridge(endpoints: unknown): PolicyMcpBridgeSummary {
+  if (!Array.isArray(endpoints)) return invalidPolicyBridgeSummary();
+  if (endpoints.length !== 1) return summarizeMultiEndpointBridge(endpoints);
+  const single = asObjectRecord(endpoints[0]);
+  return (single && parsePolicyEndpointSummary(single)) ?? invalidPolicyBridgeSummary();
 }
 
 function readPolicyMcpBridges(
@@ -191,8 +208,7 @@ function readPolicyMcpBridges(
   )?.network_policies;
   for (const [key, rule] of Object.entries(networks ?? {})) {
     if (!key.startsWith("mcp_bridge_")) continue;
-    const summary = firstMcpEndpointSummary(rule.endpoints);
-    if (summary) result.set(key, summary);
+    result.set(key, summarizePolicyMcpBridge(rule.endpoints));
   }
   return result;
 }
@@ -510,7 +526,7 @@ function parseRemoteServerUrl(
       ),
     };
   }
-  if (bridge && !matchesMcpBridgeUrl(parsedUrl, bridge)) {
+  if (bridge && bridge.singleEndpoint && !matchesMcpBridgeUrl(parsedUrl, bridge)) {
     return {
       error: finding(
         "spec.sandboxes[].agent.mcp.servers",
@@ -596,6 +612,15 @@ function authorizeBridgePolicy(
   bridge: PolicyMcpBridgeSummary,
   parsedUrl: URL,
 ): { readonly error?: ExportFinding; readonly apiRules?: readonly ApiAllowRule[] } {
+  if (!bridge.singleEndpoint) {
+    return {
+      error: finding(
+        "spec.sandboxes[].agent.mcp.servers",
+        "unsupported",
+        "Managed MCP server policy must declare a single representable endpoint for v1 cutover.",
+      ),
+    };
+  }
   if (!bridge.representable) {
     return {
       error: finding(
@@ -1038,7 +1063,19 @@ function collectVerifiedMcpServers(
   const verifiedServers: Array<VerifiedRemoteMcpServer | VerifiedStdioMcpServer> = [];
   const omittedServers: Array<VerifiedExportAgentTooling["mcp"]["omittedServers"][number]> = [];
   const findings: ExportFinding[] = [];
+  const seenNames = new Set<string>();
   for (const server of servers) {
+    if (seenNames.has(server.name)) {
+      findings.push(
+        finding(
+          "spec.sandboxes[].agent.mcp.servers",
+          "drifted",
+          "Agent MCP configuration sources define duplicate server names.",
+        ),
+      );
+      continue;
+    }
+    seenNames.add(server.name);
     const outcome =
       server.kind === "remote"
         ? verifyRemoteMcpServer(server, context)
@@ -1073,7 +1110,7 @@ export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentTool
           finding(
             "spec.sandboxes[].agent.mcp.servers",
             "drifted",
-            "Legacy and native MCP configurations conflict.",
+            "Agent MCP configuration sources define duplicate server names.",
           ),
         ]
       : []),

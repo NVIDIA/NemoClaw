@@ -20,7 +20,7 @@ import {
   hermesProfileInput,
   hermesSnapshot,
   managedWorkload,
-  policy,
+  mcpBridgePolicyDocument,
   profileInput,
   snapshot,
 } from "./export-source-test-fixture";
@@ -57,62 +57,6 @@ function emptyTooling(
   };
 }
 
-function mcpPolicyWithBridge(
-  server = "bookings",
-  options: { readonly denyTools?: readonly string[]; readonly restRepresentable?: boolean } = {
-    restRepresentable: true,
-  },
-): string {
-  const parsed = YAML.parse(policy) as Record<string, any>;
-  const denyTools = options.denyTools ?? [];
-  const restRepresentable = options.restRepresentable ?? false;
-  parsed.network_policies[`mcp_bridge_${server}`] = {
-    name: `mcp_bridge_${server}`,
-    endpoints: [
-      restRepresentable
-        ? {
-            host: "bookings.example.com",
-            port: 443,
-            path: "/mcp",
-            protocol: "rest",
-            enforcement: "enforce",
-            credential_binding: { provider: `alpha-mcp-${server}` },
-            rules: [
-              { allow: { method: "GET", path: "/mcp" } },
-              { allow: { method: "POST", path: "/mcp" } },
-            ],
-            ...(denyTools.length > 0
-              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
-              : {}),
-          }
-        : {
-            host: "bookings.example.com",
-            port: 443,
-            path: "/mcp",
-            protocol: "mcp",
-            enforcement: "enforce",
-            allowed_ips: ["93.184.216.34"],
-            credential_binding: { provider: `alpha-mcp-${server}` },
-            mcp: {
-              max_body_bytes: 131_072,
-              strict_tool_names: true,
-              allow_all_known_mcp_methods: false,
-            },
-            rules: [
-              { allow: { method: "initialize" } },
-              { allow: { method: "tools/list" } },
-              { allow: { method: "tools/call" } },
-            ],
-            ...(denyTools.length > 0
-              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
-              : {}),
-          },
-    ],
-    binaries: [{ path: "/usr/local/bin/openclaw" }, { path: "/usr/local/bin/node" }],
-  };
-  return YAML.stringify(parsed);
-}
-
 describe("Classic skills, MCP, and tool settings export (#15306)", () => {
   it("exports OpenClaw skills, managed remote MCP, stdio MCP, and adapter tool settings", async () => {
     const base = snapshot({
@@ -141,7 +85,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           configKeys: [],
         },
       ],
-      policy: { ...base.policy, document: mcpPolicyWithBridge("bookings") },
+      policy: { ...base.policy, document: mcpBridgePolicyDocument({ server: "bookings" }) },
       agentTooling: emptyTooling({
         skills: {
           enabledSkills: [
@@ -674,7 +618,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
               configKeys: [],
             },
           ],
-          policy: { ...base.policy, document: mcpPolicyWithBridge("bookings") },
+          policy: { ...base.policy, document: mcpBridgePolicyDocument({ server: "bookings" }) },
           agentTooling: emptyTooling({
             mcpServers: [
               {
@@ -746,7 +690,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           ],
           policy: {
             ...base.policy,
-            document: mcpPolicyWithBridge("bookings", { restRepresentable: false }),
+            document: mcpBridgePolicyDocument({ server: "bookings", restRepresentable: false }),
           },
           agentTooling: emptyTooling({
             mcpServers: [
@@ -797,7 +741,8 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           ],
           policy: {
             ...base.policy,
-            document: mcpPolicyWithBridge("bookings", {
+            document: mcpBridgePolicyDocument({
+              server: "bookings",
               denyTools: ["cancel_booking"],
               restRepresentable: false,
             }),
@@ -835,7 +780,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           ...base,
           policy: {
             ...base.policy,
-            document: mcpPolicyWithBridge("bookings"),
+            document: mcpBridgePolicyDocument({ server: "bookings" }),
           },
           agentTooling: emptyTooling({
             mcpServers: [
@@ -922,6 +867,96 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       category: "drifted",
     },
     {
+      label: "managed MCP bridge policy with multiple endpoints",
+      mutate: () => {
+        const base = snapshot();
+        return {
+          ...base,
+          sandbox: {
+            ...base.sandbox,
+            providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+          },
+          mcpProviders: [
+            {
+              gatewayName: "nemoclaw",
+              workspace: "default",
+              name: "alpha-mcp-bookings",
+              id: "id-multi-ep-1",
+              resourceVersion: "1",
+              type: "nemoclaw-mcp-v1",
+              credentialKeys: ["BOOKINGS_API_KEY"],
+              configKeys: [],
+            },
+          ],
+          policy: {
+            ...base.policy,
+            document: mcpBridgePolicyDocument({
+              server: "bookings",
+              extraUrls: ["https://backup-bookings.example.com/mcp"],
+            }),
+          },
+          agentTooling: emptyTooling({
+            mcpServers: [
+              {
+                kind: "remote" as const,
+                name: "bookings",
+                sourceField: "mcp.servers.bookings",
+                sourceKind: "native" as const,
+                enabled: true,
+                transport: "streamable-http",
+                url: "https://bookings.example.com/mcp",
+                credentialEnv: "BOOKINGS_API_KEY",
+                credentialOrigin: "openshell-placeholder" as const,
+                authStyle: "bearer" as const,
+                headerName: "Authorization",
+                safeCustomHeaders: {},
+                literalSecretHeaderCount: 0,
+                oauthConfigured: false,
+              },
+            ],
+          }),
+        };
+      },
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "duplicate MCP server names in observed agent tooling",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote" as const,
+              name: "shared",
+              sourceField: "mcporter.mcpServers.shared",
+              sourceKind: "legacy" as const,
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp-one",
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+            {
+              kind: "remote" as const,
+              name: "shared",
+              sourceField: ".mcp.mcpServers.shared",
+              sourceKind: "legacy" as const,
+              enabled: true,
+              transport: "streamable-http",
+              url: "https://api.example.com/mcp-two",
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "drifted",
+    },
+    {
       label: "Hermes tool gateway drift against startup profile",
       mutate: () => hermesSnapshot({ hermesToolGateways: ["nous-web"] }),
       field: "spec.sandboxes[].agent.tools",
@@ -978,7 +1013,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           ],
           policy: {
             ...openclawBase.policy,
-            document: mcpPolicyWithBridge("bookings"),
+            document: mcpBridgePolicyDocument({ server: "bookings" }),
           },
           agentTooling: emptyTooling({
             skills: {
@@ -1112,7 +1147,10 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
 
   it("accepts and omits endpointless _provider_* entries composed by OpenShell for nemoclaw-mcp-v1", async () => {
     const base = snapshot();
-    const policyObj = YAML.parse(mcpPolicyWithBridge("bookings")) as Record<string, any>;
+    const policyObj = YAML.parse(mcpBridgePolicyDocument({ server: "bookings" })) as Record<
+      string,
+      any
+    >;
     policyObj.network_policies._provider_alpha_mcp_bookings = {
       name: "_provider_alpha_mcp_bookings",
     };

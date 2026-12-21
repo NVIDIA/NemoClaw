@@ -341,6 +341,53 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     });
   });
 
+  it("refuses export without YAML output when workspace/config/mcporter.json and .mcp.json define the same MCP server name", async () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    const mcporterDir = path.join(openclawDir, "workspace", "config");
+    fs.mkdirSync(mcporterDir, { recursive: true });
+    fs.writeFileSync(path.join(openclawDir, "openclaw.json"), JSON.stringify({}));
+    fs.writeFileSync(
+      path.join(mcporterDir, "mcporter.json"),
+      JSON.stringify({
+        mcpServers: {
+          shared: {
+            transport: "streamable-http",
+            url: "https://api.example.com/mcp-one",
+          },
+        },
+      }),
+    );
+    fs.writeFileSync(
+      path.join(openclawDir, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          shared: {
+            transport: "streamable-http",
+            url: "https://api.example.com/mcp-two",
+          },
+        },
+      }),
+    );
+
+    const command = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.legacyMcpConflict).toBe("shared");
+    expect(parsed.mcpServers).toHaveLength(1);
+
+    const { exportSnapshots } = await import("../../actions/config/export-test-fixture");
+    const { snapshot } = await import("../../domain/config/export-source-test-fixture");
+    const exported = await exportSnapshots([{ ...snapshot(), agentTooling: parsed }], {
+      kind: "file",
+      outputPath: path.join(root, "refused-duplicate-legacy.yaml"),
+      force: true,
+    });
+    expect(exported.outcome.ok).toBe(false);
+    expect(exported.writeStdout).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(root, "refused-duplicate-legacy.yaml"))).toBe(false);
+  });
+
   it("executes SDK streaming inspection and falls back to CLI when SDK is unavailable", async () => {
     const emptyJson = JSON.stringify({
       skills: {

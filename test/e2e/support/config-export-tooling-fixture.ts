@@ -14,9 +14,11 @@ import {
   hermesProfileInput,
   hermesSnapshot,
   managedWorkload,
+  mcpBridgePolicyDocument,
   policy,
   profileInput,
   snapshot,
+  type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
 import type { ObservedExportAgentTooling } from "../../../src/lib/domain/config/export-tooling-evidence.ts";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
@@ -34,72 +36,16 @@ import {
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
 import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 
-export type ToolingAgent = "openclaw" | "hermes" | "langchain-deepagents-code";
+export type { ToolingAgent };
 
-export function mcpBridgePolicyDocument(
-  sandboxName: string,
-  server = OPENCLAW_TOOLING_MCP_SERVER,
-  url = OPENCLAW_TOOLING_MCP_URL,
-  options: { readonly denyTools?: readonly string[]; readonly restRepresentable?: boolean } = {
-    restRepresentable: true,
-  },
-): string {
-  const parsedUrl = new URL(url);
-  const parsed = YAML.parse(policy) as Record<string, any>;
-  const denyTools = options.denyTools ?? [];
-  const restRepresentable = options.restRepresentable ?? false;
-  parsed.network_policies.api.endpoints.push(
-    { host: "alerts.example.com", port: 443 },
-    { host: "openclaw.ai", port: 443 },
-  );
-  parsed.network_policies[`_provider_${sandboxName}_mcp_${server}`] = {
-    name: `_provider_${sandboxName}_mcp_${server}`,
-  };
-  parsed.network_policies[`mcp_bridge_${server}`] = {
-    name: `mcp_bridge_${server}`,
-    endpoints: [
-      restRepresentable
-        ? {
-            host: parsedUrl.hostname,
-            port: 443,
-            path: parsedUrl.pathname,
-            protocol: "rest",
-            enforcement: "enforce",
-            credential_binding: { provider: `${sandboxName}-mcp-${server}` },
-            rules: [
-              { allow: { method: "GET", path: parsedUrl.pathname } },
-              { allow: { method: "POST", path: parsedUrl.pathname } },
-            ],
-            ...(denyTools.length > 0
-              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
-              : {}),
-          }
-        : {
-            host: parsedUrl.hostname,
-            port: 443,
-            path: parsedUrl.pathname,
-            protocol: "mcp",
-            enforcement: "enforce",
-            allowed_ips: ["140.82.112.22"],
-            credential_binding: { provider: `${sandboxName}-mcp-${server}` },
-            mcp: {
-              max_body_bytes: 131_072,
-              strict_tool_names: true,
-              allow_all_known_mcp_methods: false,
-            },
-            rules: [
-              { allow: { method: "initialize" } },
-              { allow: { method: "tools/list" } },
-              { allow: { method: "tools/call" } },
-            ],
-            ...(denyTools.length > 0
-              ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
-              : {}),
-          },
-    ],
-    binaries: [{ path: "/usr/local/bin/node" }],
-  };
-  return YAML.stringify(parsed);
+function toolingBridgePolicyDocument(sandboxName: string): string {
+  return mcpBridgePolicyDocument({
+    sandboxName,
+    server: OPENCLAW_TOOLING_MCP_SERVER,
+    url: OPENCLAW_TOOLING_MCP_URL,
+    extraApiHosts: ["alerts.example.com", "openclaw.ai"],
+    includeProviderPolicy: true,
+  });
 }
 
 function emptyTooling(
@@ -150,7 +96,7 @@ export function toolingSnapshot(agent: ToolingAgent) {
       ],
       policy: {
         ...base.policy,
-        document: mcpBridgePolicyDocument("alpha"),
+        document: toolingBridgePolicyDocument("alpha"),
       },
       agentTooling: emptyTooling({
         skills: {
@@ -282,7 +228,7 @@ export function toolingSnapshot(agent: ToolingAgent) {
       ],
       policy: {
         ...base.policy,
-        document: mcpBridgePolicyDocument("alpha"),
+        document: toolingBridgePolicyDocument("alpha"),
       },
       agentTooling: emptyTooling({
         skills: {
@@ -348,7 +294,7 @@ export function toolingSnapshot(agent: ToolingAgent) {
     ],
     policy: {
       ...base.policy,
-      document: mcpBridgePolicyDocument("alpha"),
+      document: toolingBridgePolicyDocument("alpha"),
     },
     agentTooling: emptyTooling({
       skills: {

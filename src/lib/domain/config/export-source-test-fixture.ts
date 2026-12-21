@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
+import YAML from "yaml";
 import { verifyExportSource } from "./verify-export-source";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
@@ -562,4 +563,106 @@ export function proxySnapshot(
     ...snapshot(),
     registry: { ...entry(), workload: managedWorkload(profileInput({ environment })) },
   } satisfies ObservedExportSnapshot;
+}
+
+export type ToolingAgent = "openclaw" | "hermes" | "langchain-deepagents-code";
+
+export interface McpBridgePolicyFixtureOptions {
+  readonly sandboxName?: string;
+  readonly server?: string;
+  readonly url?: string;
+  readonly extraUrls?: readonly string[];
+  readonly extraApiHosts?: readonly string[];
+  readonly includeProviderPolicy?: boolean;
+  readonly denyTools?: readonly string[];
+  readonly restRepresentable?: boolean;
+}
+
+function buildMcpBridgeFixtureEndpoint(
+  targetUrl: string,
+  providerName: string,
+  restRepresentable: boolean,
+  denyTools: readonly string[],
+): Record<string, unknown> {
+  const parsedUrl = new URL(targetUrl);
+  const denyPart =
+    denyTools.length > 0
+      ? { deny_rules: denyTools.map((tool) => ({ method: "tools/call", tool })) }
+      : {};
+  if (restRepresentable) {
+    return {
+      host: parsedUrl.hostname,
+      port: 443,
+      path: parsedUrl.pathname,
+      protocol: "rest",
+      enforcement: "enforce",
+      credential_binding: { provider: providerName },
+      rules: [
+        { allow: { method: "GET", path: parsedUrl.pathname } },
+        { allow: { method: "POST", path: parsedUrl.pathname } },
+      ],
+      ...denyPart,
+    };
+  }
+  return {
+    host: parsedUrl.hostname,
+    port: 443,
+    path: parsedUrl.pathname,
+    protocol: "mcp",
+    enforcement: "enforce",
+    allowed_ips: ["93.184.216.34"],
+    credential_binding: { provider: providerName },
+    mcp: {
+      max_body_bytes: 131_072,
+      strict_tool_names: true,
+      allow_all_known_mcp_methods: false,
+    },
+    rules: [
+      { allow: { method: "initialize" } },
+      { allow: { method: "tools/list" } },
+      { allow: { method: "tools/call" } },
+    ],
+    ...denyPart,
+  };
+}
+
+const DEFAULT_MCP_BRIDGE_FIXTURE: Required<McpBridgePolicyFixtureOptions> = {
+  sandboxName: "alpha",
+  server: "bookings",
+  url: "https://bookings.example.com/mcp",
+  extraUrls: [],
+  extraApiHosts: [],
+  includeProviderPolicy: false,
+  denyTools: [],
+  restRepresentable: true,
+};
+
+export function mcpBridgePolicyDocument(options: McpBridgePolicyFixtureOptions = {}): string {
+  const resolved = { ...DEFAULT_MCP_BRIDGE_FIXTURE, ...options };
+  const parsed = YAML.parse(policy) as {
+    network_policies: Record<string, Record<string, unknown>> & {
+      api: { endpoints: Array<{ host: string; port: number }> };
+    };
+  };
+  for (const host of resolved.extraApiHosts) {
+    parsed.network_policies.api.endpoints.push({ host, port: 443 });
+  }
+  if (resolved.includeProviderPolicy) {
+    const providerPolicy = `_provider_${resolved.sandboxName}_mcp_${resolved.server}`;
+    parsed.network_policies[providerPolicy] = { name: providerPolicy };
+  }
+  const providerName = `${resolved.sandboxName}-mcp-${resolved.server}`;
+  parsed.network_policies[`mcp_bridge_${resolved.server}`] = {
+    name: `mcp_bridge_${resolved.server}`,
+    endpoints: [resolved.url, ...resolved.extraUrls].map((target) =>
+      buildMcpBridgeFixtureEndpoint(
+        target,
+        providerName,
+        resolved.restRepresentable,
+        resolved.denyTools,
+      ),
+    ),
+    binaries: [{ path: "/usr/local/bin/openclaw" }, { path: "/usr/local/bin/node" }],
+  };
+  return YAML.stringify(parsed);
 }
