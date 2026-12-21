@@ -7,7 +7,7 @@ The [OpenCode Bun guide](fabric/BUN-SOURCES.md) describes the runtime relink mat
 
 ## CLI runner
 
-The [runner Dockerfile](cli/Dockerfile) pins Ubuntu 24.04 and the image supplying the CA certificates.
+The [runner Dockerfile](cli/Dockerfile) pins Ubuntu 24.04, the `login` and `passwd` security updates, and the image supplying the CA certificates.
 `/opt/nemoclaw` contains the matching Linux release bundle, including `LICENSE`, `licenses/`, and `manifest.json`.
 To build from the release's source revision, [build the native bundle](../docs/build-deploy/build.md#building-a-native-bundle), then [package it as the runner](../docs/build-deploy/build.md#building-the-cli-runner-image).
 

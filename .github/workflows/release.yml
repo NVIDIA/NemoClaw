@@ -1114,8 +1114,8 @@ jobs:
             (cd "$cli" && sha256sum SHA256SUMS)
             echo CHECKSUMS
           } >> "$GITHUB_OUTPUT"
-      # Only the tag's archives contain its stamped executables and provider
-      # paths. The Dockerfile needs no emulation: it only copies files.
+      # BuildKit installs the base OS updates for each architecture. Only
+      # the tag's archives supply the stamped executables and provider paths.
       - name: Package the checked Linux archives as the CLI runner
         env:
           GH_TOKEN: ${{ github.token }}
