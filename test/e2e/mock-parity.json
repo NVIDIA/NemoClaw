@@ -1306,6 +1306,7 @@
         "test/e2e/support/e2e-progress-outcome.test.ts",
         "test/e2e/support/e2e-semantic-phase-check.test.ts",
         "test/e2e/support/deepagents-observability-contract.test.ts",
+        "test/e2e/support/hermes-config-export-live.test.ts",
         "test/e2e/support/onboard-timeout-contract.test.ts",
         "test/e2e/support/platform-parity-cloud-experimental.test.ts",
         "test/e2e/support/workflow-plan.test.ts",
