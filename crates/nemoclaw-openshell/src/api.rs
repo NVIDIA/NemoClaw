@@ -20,11 +20,14 @@ pub const MCP_POLICY: &str = "mcp_json";
 pub const REST_POLICY: &str = "rest_json";
 
 /// An enforced MCP policy for the API's exact path.
-#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct McpPolicy {
     /// The only MCP requests this endpoint admits.
-    rules: Vec<crate::policy::PolicyAllowRule>,
+    #[schemars(length(min = 1))]
+    pub rules: Vec<crate::policy::PolicyAllowRule>,
 }
 
 /// An enforced REST policy for the API's host. OpenShell validates the rules.

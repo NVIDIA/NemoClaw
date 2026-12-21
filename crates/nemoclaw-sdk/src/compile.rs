@@ -61,7 +61,7 @@ pub struct Target {
 }
 
 /// The `openshell_api` resource that registers `api` under `registration`,
-/// with its rules as a REST policy in JSON.
+/// with its REST or MCP policy in JSON.
 fn api_target(
     workspace: &str,
     owner: &str,
@@ -95,6 +95,12 @@ fn api_target(
     }
     if let Some(rest) = api.rest_policy() {
         values.insert(nemoclaw_openshell::api::REST_POLICY.into(), rest);
+    }
+    if let Some(mcp) = &api.mcp {
+        values.insert(
+            nemoclaw_openshell::api::MCP_POLICY.into(),
+            serde_json::to_string(mcp).expect("MCP policy"),
+        );
     }
     Target {
         kind: "api".into(),
