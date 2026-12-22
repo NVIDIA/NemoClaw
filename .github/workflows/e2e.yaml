@@ -4,7 +4,7 @@
 # Select v0 to execute its workflow; this branch only registers the manual inputs.
 # Inputs copied from v0 at 973e7bbfbfee272b3564aa2e26e01c5d09617bdb.
 
-name: E2E / Main and Manual Suite
+name: E2E / Classic (v0)
 
 on:
   workflow_dispatch:
