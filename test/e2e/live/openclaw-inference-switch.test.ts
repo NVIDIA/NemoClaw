@@ -93,6 +93,10 @@ import {
   nativeLocalIpv6DeniedCommand,
 } from "../fixtures/native-local-ipv6-evidence.ts";
 import { nativeLocalChatCommand } from "../fixtures/native-local-chat.ts";
+import {
+  assertHostedInferenceExport,
+  onboardNativeNvidiaEndpointsSandbox,
+} from "./config-export/config-export-inference-hosted.ts";
 import { assertAgentExecutionSucceeded } from "./gpu-e2e-helpers.ts";
 import { hostedCredentialScanCommand } from "./inference-routing-credential-scan.ts";
 import {
@@ -1144,6 +1148,48 @@ test(
         inferenceLocalModelMatched: true,
         openClawGatewayInferencePong: true,
       },
+    });
+  },
+);
+
+// Runs only in the native NVIDIA variant, which supplies the public NVIDIA Endpoints key.
+test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
+  "openclaw-inference-switch: exports native NVIDIA Endpoints to v1 YAML (#15307)",
+  {
+    timeout: testTimeout(30 * 60_000),
+    meta: {
+      e2ePhases: [
+        "onboard openclaw on native NVIDIA Endpoints",
+        "export the openclaw NVIDIA Endpoints configuration",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox, secrets }) => {
+    await artifacts.target.declare({
+      id: "openclaw-nvidia-endpoints-config-export",
+      contract: [
+        "Classic config export carries the native NVIDIA Endpoints route, model, and credential reference to v1",
+      ],
+    });
+    const apiKey = requirePublicNvidiaSwitchKey(secrets.required("NVIDIA_API_KEY"));
+    progress.phase("onboard openclaw on native NVIDIA Endpoints");
+    const expected = await onboardNativeNvidiaEndpointsSandbox({
+      agent: "openclaw",
+      apiKey,
+      artifacts,
+      cleanup,
+      host,
+      progress,
+      runtimeProvider,
+      sandbox,
+    });
+    progress.phase("export the openclaw NVIDIA Endpoints configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected,
+      secretValues: [apiKey],
+      artifactName: "nvidia-endpoints-export-openclaw",
     });
   },
 );

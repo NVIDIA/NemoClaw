@@ -25,6 +25,10 @@ import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { buildChildEnv } from "../fixtures/redaction.ts";
 import {
+  assertHostedInferenceExport,
+  openRouterExportExpectation,
+} from "./config-export/config-export-inference-hosted.ts";
+import {
   cleanupSandbox,
   expectOnboardSuccess,
   inferenceSandboxName,
@@ -248,6 +252,7 @@ test(
         "rebuild without a host credential",
         "verify the rebuilt sandbox connect probe",
         "verify the first Hermes turn after rebuild",
+        "export the Hermes OpenRouter configuration",
       ],
     },
   },
@@ -272,6 +277,7 @@ test(
       contract: [
         "Hermes completes a native OpenRouter turn before rebuild",
         "the first Hermes turn after rebuild authenticates without a fresh host credential",
+        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
       ],
     });
 
@@ -358,6 +364,15 @@ test(
       turnSucceeded,
       `Hermes OpenRouter first post-rebuild turn failed: ${JSON.stringify(diagnostic)}`,
     ).toBe(true);
+
+    progress.phase("export the Hermes OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.hermes", model),
+      secretValues: [apiKey],
+      artifactName: "tc-inf-07h-config-export",
+    });
   },
 );
 
@@ -496,6 +511,7 @@ test(
         "onboard the hosted provider",
         "exercise the selected hosted lifecycle",
         "verify native agent configuration",
+        "export the OpenClaw OpenRouter configuration",
         "verify hosted credential isolation",
         "switch OpenRouter models when selected",
         "request a fresh agent response",
@@ -525,6 +541,7 @@ test(
         "hosted provider onboards",
         "OpenRouter remains usable after rebuild without a fresh host credential",
         "agent uses the native endpoint with a credential placeholder",
+        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
         "selected credential is absent from sandbox environment, process arguments, and sampled files",
         "fresh agent request answers with the selected model",
         "both OpenRouter model switches preserve a fresh agent response",
@@ -608,6 +625,14 @@ console.log(JSON.stringify({
     expect(providerConfig).toMatchObject({
       endpointMatches: true,
       credentialHandleMatches: true,
+    });
+    progress.phase("export the OpenClaw OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.openclaw", model),
+      secretValues: [apiKey],
+      artifactName: `${selected.id}-config-export`,
     });
     progress.phase("verify hosted credential isolation");
     const isolation = await sandbox.exec(sandboxName, hostedCredentialScanCommand(apiKey), {
