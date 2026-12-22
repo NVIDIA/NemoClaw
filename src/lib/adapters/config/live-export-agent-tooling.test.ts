@@ -796,4 +796,244 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       cliSyncSpy.mockRestore();
     }
   });
+
+  it("enforces identical MCP header, environment, and query policy across host and all agent collectors", async () => {
+    const {
+      hasCredentialBearingMcpUrl,
+      isAllowedMcpCredentialHeaderName,
+      isProvenSafeMcpLiteralHeader,
+      isProvenSafeMcpQueryEntry,
+      isProvenSafeMcpStdioEnv,
+    } = await import("../../domain/mcp-credential-target");
+
+    const canarySecret = `sk-${"0".repeat(20)}`;
+    expect([
+      isAllowedMcpCredentialHeaderName("Authorization", "bearer"),
+      isAllowedMcpCredentialHeaderName("X-Api-Key", "header"),
+      isAllowedMcpCredentialHeaderName("X-Api-Key", "bearer"),
+      isAllowedMcpCredentialHeaderName("Host", "header"),
+      isProvenSafeMcpLiteralHeader("X-Trace", "enabled"),
+      isProvenSafeMcpLiteralHeader("X-Vendor-Gate", "opaque-custom-val-9f8e7d6c5b4a"),
+      isProvenSafeMcpStdioEnv("SAFE_MODE", "1"),
+      isProvenSafeMcpStdioEnv("MCP_API_KEY", canarySecret),
+      isProvenSafeMcpStdioEnv("TZ", "opaque_secret_value_123456"),
+      isProvenSafeMcpQueryEntry("tenant", "acme"),
+      isProvenSafeMcpQueryEntry("api_key", "leak123"),
+      isProvenSafeMcpQueryEntry("tenant", "opaque_secret_value_123456"),
+      hasCredentialBearingMcpUrl("https://mcp.example.com/v1?tenant=acme&version=2"),
+      hasCredentialBearingMcpUrl("https://mcp.example.com/v1?tenant=acme&api_key=leak123"),
+    ]).toEqual([
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ]);
+
+    const root = makeSandboxRoot();
+    const localCmd = process.execPath;
+    const parityServers = {
+      bearerAuthOk: {
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1?tenant=acme&version=2",
+        headers: {
+          Authorization: "Bearer ${BOOKINGS_API_KEY}",
+          "X-Trace": "enabled",
+          "X-Vendor-Gate": "opaque-custom-val-9f8e7d6c5b4a",
+        },
+      },
+      openshellHeaderOk: {
+        transport: "sse",
+        url: "https://mcp.example.com/events",
+        headers: { "X-Api-Key": "openshell:resolve:env:v2_SERVICE_API_KEY" },
+      },
+      bearerWrongHeaderRejected: {
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1",
+        headers: { "X-Api-Key": "Bearer ${WRONG_BEARER_HEADER}" },
+      },
+      hostHeaderTemplateRejected: {
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1",
+        headers: { Host: "${DISALLOWED_HOST_CRED}" },
+      },
+      rejectedQueryKey: {
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1?tenant=acme&api_key=leak123",
+      },
+      rejectedQueryOpaqueVal: {
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1?tenant=opaque_secret_value_123456",
+      },
+      stdioEnvAndPublicArg: {
+        transport: "stdio",
+        command: localCmd,
+        args: ["--public-key=ed25519_pub"],
+        env: {
+          SAFE_MODE: "1",
+          LOG_LEVEL: "info",
+          MCP_API_KEY: canarySecret,
+          UNLISTED_FLAG: "1",
+          TZ: "opaque_secret_value_123456",
+        },
+      },
+      stdioSecretArgRejected: {
+        transport: "stdio",
+        command: localCmd,
+        args: ["--api-key=inline_secret"],
+        env: { SAFE_MODE: "1" },
+      },
+    };
+
+    fs.mkdirSync(path.join(root, ".openclaw"), { recursive: true });
+    fs.mkdirSync(path.join(root, ".hermes"), { recursive: true });
+    fs.mkdirSync(path.join(root, ".deepagents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".openclaw", "openclaw.json"),
+      JSON.stringify({ mcp: { servers: parityServers } }),
+    );
+    fs.writeFileSync(
+      path.join(root, ".hermes", "config.yaml"),
+      JSON.stringify({ mcp_servers: parityServers }),
+    );
+    fs.writeFileSync(
+      path.join(root, ".deepagents", ".mcp.json"),
+      JSON.stringify({ mcpServers: parityServers }),
+    );
+
+    const openclawCmd = buildAgentToolingInspectCommand("openclaw", root);
+    const openclawParsed = parseAgentToolingInspectOutput(
+      "openclaw",
+      execFileSync(openclawCmd[0]!, openclawCmd.slice(1), { encoding: "utf8" }),
+    );
+    const hermesParsed = parseAgentToolingInspectOutput(
+      "hermes",
+      runPythonInspect(buildAgentToolingInspectCommand("hermes", root)[4]!, true),
+    );
+    const deepAgentsParsed = parseAgentToolingInspectOutput(
+      "langchain-deepagents-code",
+      runPythonInspect(buildAgentToolingInspectCommand("langchain-deepagents-code", root)[4]!),
+    );
+
+    const stripSourceField = (servers: typeof openclawParsed.mcpServers) =>
+      servers.map(({ sourceField: _sourceField, ...rest }) => rest);
+
+    const openclawNormalized = stripSourceField(openclawParsed.mcpServers);
+    expect(stripSourceField(hermesParsed.mcpServers)).toEqual(openclawNormalized);
+    expect(stripSourceField(deepAgentsParsed.mcpServers)).toEqual(openclawNormalized);
+    expect(openclawNormalized).toEqual([
+      {
+        kind: "remote",
+        name: "bearerAuthOk",
+        sourceKind: "native",
+        enabled: true,
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1?tenant=acme&version=2",
+        credentialEnv: "BOOKINGS_API_KEY",
+        credentialOrigin: "env-template",
+        authStyle: "bearer",
+        headerName: "Authorization",
+        safeCustomHeaders: { "X-Trace": "enabled" },
+        literalSecretHeaderCount: 1,
+        oauthConfigured: false,
+      },
+      {
+        kind: "remote",
+        name: "bearerWrongHeaderRejected",
+        sourceKind: "native",
+        enabled: true,
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1",
+        safeCustomHeaders: {},
+        unverifiedTemplateHeader: true,
+        literalSecretHeaderCount: 0,
+        oauthConfigured: false,
+      },
+      {
+        kind: "remote",
+        name: "hostHeaderTemplateRejected",
+        sourceKind: "native",
+        enabled: true,
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1",
+        safeCustomHeaders: {},
+        unverifiedTemplateHeader: true,
+        literalSecretHeaderCount: 0,
+        oauthConfigured: false,
+      },
+      {
+        kind: "remote",
+        name: "openshellHeaderOk",
+        sourceKind: "native",
+        enabled: true,
+        transport: "sse",
+        url: "https://mcp.example.com/events",
+        credentialEnv: "SERVICE_API_KEY",
+        credentialOrigin: "openshell-placeholder",
+        authStyle: "header",
+        headerName: "X-Api-Key",
+        safeCustomHeaders: {},
+        literalSecretHeaderCount: 0,
+        oauthConfigured: false,
+      },
+      {
+        kind: "remote",
+        name: "rejectedQueryKey",
+        sourceKind: "native",
+        enabled: true,
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1",
+        embeddedCredentials: true,
+        safeCustomHeaders: {},
+        literalSecretHeaderCount: 0,
+        oauthConfigured: false,
+      },
+      {
+        kind: "remote",
+        name: "rejectedQueryOpaqueVal",
+        sourceKind: "native",
+        enabled: true,
+        transport: "streamable-http",
+        url: "https://mcp.example.com/v1",
+        embeddedCredentials: true,
+        safeCustomHeaders: {},
+        literalSecretHeaderCount: 0,
+        oauthConfigured: false,
+      },
+      {
+        kind: "stdio",
+        name: "stdioEnvAndPublicArg",
+        sourceKind: "native",
+        enabled: true,
+        command: localCmd,
+        args: ["--public-key=ed25519_pub"],
+        safeEnv: { LOG_LEVEL: "info", SAFE_MODE: "1" },
+        secretEnvCount: 3,
+        requiredFiles: [localCmd],
+        missingFiles: [],
+      },
+      {
+        kind: "stdio",
+        name: "stdioSecretArgRejected",
+        sourceKind: "native",
+        enabled: true,
+        command: localCmd,
+        args: [],
+        embeddedSecretArg: true,
+        safeEnv: { SAFE_MODE: "1" },
+        secretEnvCount: 0,
+        requiredFiles: [localCmd],
+        missingFiles: [],
+      },
+    ]);
+  });
 });

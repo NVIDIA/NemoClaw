@@ -29,16 +29,94 @@ export function isHermesToolGatewayPreset(value: unknown): value is HermesToolGa
   return typeof value === "string" && HERMES_TOOL_GATEWAY_PRESET_NAMES.has(value);
 }
 
-const ALLOWED_MCP_CREDENTIAL_HEADER_NAMES = new Set([
-  "authorization",
-  "api-key",
-  "x-api-key",
-  "x-auth-token",
-  "x-access-token",
-  "x-mcp-api-key",
-  "x-subscription-key",
-  "x-subscription-token",
-]);
+export const MCP_EXPORT_CLASSIFIER_SPEC = Object.freeze({
+  bearerCredentialHeaderName: "authorization",
+  credentialHeaderNames: Object.freeze([
+    "authorization",
+    "api-key",
+    "x-api-key",
+    "x-auth-token",
+    "x-access-token",
+    "x-mcp-api-key",
+    "x-subscription-key",
+    "x-subscription-token",
+  ]),
+  safeLiteralHeaderNames: Object.freeze([
+    "accept",
+    "accept-encoding",
+    "accept-language",
+    "cache-control",
+    "content-type",
+    "mcp-protocol-version",
+    "user-agent",
+    "x-client",
+    "x-client-name",
+    "x-client-version",
+    "x-trace",
+  ]),
+  safeStdioEnvNames: Object.freeze([
+    "CI",
+    "COLORTERM",
+    "DEBUG",
+    "HOST",
+    "LANG",
+    "LC_ALL",
+    "LOG_FORMAT",
+    "LOG_LEVEL",
+    "MODE",
+    "NO_COLOR",
+    "NODE_ENV",
+    "PORT",
+    "PYTHONUNBUFFERED",
+    "RUST_LOG",
+    "SAFE_MODE",
+    "TERM",
+    "TZ",
+  ]),
+  safeQueryKeys: Object.freeze([
+    "channel",
+    "env",
+    "format",
+    "lang",
+    "locale",
+    "mode",
+    "namespace",
+    "org",
+    "project",
+    "region",
+    "role",
+    "schema",
+    "scope",
+    "tenant",
+    "tier",
+    "toolset",
+    "transport",
+    "v",
+    "version",
+    "workspace",
+  ]),
+  patterns: Object.freeze({
+    credentialKeySuffixI:
+      "(?:^|[_.-])(?:api[_-]?key|access[_-]?key|client[_-]?key|secret[_-]?key|auth[_-]?key|key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key|sig|signature|jwt)s?",
+    publicKeySuffixI: "(?:^|[_.-])public[_-]?keys?",
+    secretValuePrefix:
+      "(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\\.|Bearer\\s+[A-Za-z0-9_.+/=-]{8,})",
+    openshellResolveTokenLower: "openshell:resolve:env:",
+    templateSyntaxSearchI: "\\$\\{|\\$[A-Za-z_]|openshell:resolve:env:",
+    openshellHeaderPlaceholderFullI:
+      "(Bearer\\s+)?openshell:resolve:env:(?:(?:v\\d{1,20}|s[a-f0-9]{64})_)?([A-Za-z_][A-Za-z0-9_]{0,127})",
+    envTemplateHeaderPlaceholderFullI: "(Bearer\\s+)?\\$\\{([A-Za-z_][A-Za-z0-9_]{0,127})\\}",
+    safeLiteralHeaderValueFull: "[A-Za-z0-9._/+;, -]{1,64}",
+    opaqueHeaderTokenFull: "[A-Za-z0-9_.+/=-]{20,}",
+    safeStdioEnvValueFull: "[A-Za-z0-9._/:-]{1,32}",
+    opaqueShortTokenFull: "[A-Za-z0-9_.-]{16,}",
+    safeQueryValueFull: "[A-Za-z0-9._-]{1,32}",
+  }),
+});
+
+const ALLOWED_MCP_CREDENTIAL_HEADER_NAMES: ReadonlySet<string> = new Set(
+  MCP_EXPORT_CLASSIFIER_SPEC.credentialHeaderNames,
+);
 
 export function isAllowedMcpCredentialHeaderName(
   headerName: string,
@@ -46,7 +124,9 @@ export function isAllowedMcpCredentialHeaderName(
 ): boolean {
   const lower = headerName.toLowerCase();
   if (!ALLOWED_MCP_CREDENTIAL_HEADER_NAMES.has(lower)) return false;
-  return authStyle === "bearer" ? lower === "authorization" : true;
+  return authStyle === "bearer"
+    ? lower === MCP_EXPORT_CLASSIFIER_SPEC.bearerCredentialHeaderName
+    : true;
 }
 
 export function deriveHermesToolGatewayProviderName(sandboxName: string): string {
@@ -101,34 +181,44 @@ export function isMcpBridgeProviderCandidate(sandboxName: string, providerName: 
   return rest.length > 0 && !rest.includes("--") && MCP_PROVIDER_SUFFIX_RE.test(rest);
 }
 
-const SAFE_MCP_LITERAL_HEADER_NAMES = new Set([
-  "accept",
-  "accept-encoding",
-  "accept-language",
-  "cache-control",
-  "content-type",
-  "mcp-protocol-version",
-  "user-agent",
-  "x-client",
-  "x-client-name",
-  "x-client-version",
-  "x-trace",
-]);
-const SAFE_MCP_LITERAL_HEADER_VAL_RE = /^[A-Za-z0-9._/+;, -]{1,64}$/u;
-const OPAQUE_TOKEN_VAL_RE = /^[A-Za-z0-9_.+/=-]{20,}$/u;
-const MCP_TEMPLATE_OR_PLACEHOLDER_RE = /\$\{|\$[A-Za-z_]|openshell:resolve:env:/iu;
-const MCP_SECRET_VALUE_PREFIX_RE =
-  /(?:nvapi-|nvcf-|ghp_|github_pat_|sk-|xox[bpas]-|xapp-|AKIA|ASIA|hf_|glpat_|gsk_|pypi-|tvly-|lsv2_|eyJ[A-Za-z0-9_-]+\.|Bearer\s+[A-Za-z0-9_.+/=-]{8,}|openshell:resolve:env:)/u;
-const MCP_CREDENTIAL_KEY_RE =
-  /(?:^|[_.-])(?:api[_-]?key|access[_-]?key|client[_-]?key|secret[_-]?key|auth[_-]?key|key|token|secret|password|passwd|pass|passphrase|credential|auth|authorization|bearer|cookie|private[_-]?key|sig|signature|jwt)s?$/iu;
-const MCP_PUBLIC_KEY_RE = /(?:^|[_.-])public[_-]?keys?$/iu;
+const SAFE_MCP_LITERAL_HEADER_NAMES: ReadonlySet<string> = new Set(
+  MCP_EXPORT_CLASSIFIER_SPEC.safeLiteralHeaderNames,
+);
+const SAFE_MCP_LITERAL_HEADER_VAL_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeLiteralHeaderValueFull})$`,
+  "u",
+);
+const OPAQUE_TOKEN_VAL_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.opaqueHeaderTokenFull})$`,
+  "u",
+);
+const MCP_TEMPLATE_OR_PLACEHOLDER_RE = new RegExp(
+  MCP_EXPORT_CLASSIFIER_SPEC.patterns.templateSyntaxSearchI,
+  "iu",
+);
+const MCP_SECRET_VALUE_PREFIX_RE = new RegExp(
+  MCP_EXPORT_CLASSIFIER_SPEC.patterns.secretValuePrefix,
+  "u",
+);
+const MCP_CREDENTIAL_KEY_RE = new RegExp(
+  `${MCP_EXPORT_CLASSIFIER_SPEC.patterns.credentialKeySuffixI}$`,
+  "iu",
+);
+const MCP_PUBLIC_KEY_RE = new RegExp(
+  `${MCP_EXPORT_CLASSIFIER_SPEC.patterns.publicKeySuffixI}$`,
+  "iu",
+);
 
 export function isSensitiveMcpFieldKey(key: string): boolean {
+  if (/[\r\n]/u.test(key)) return false;
   return !MCP_PUBLIC_KEY_RE.test(key) && MCP_CREDENTIAL_KEY_RE.test(key);
 }
 
 export function isSensitiveMcpFieldValue(value: string): boolean {
-  return MCP_SECRET_VALUE_PREFIX_RE.test(value);
+  return (
+    MCP_SECRET_VALUE_PREFIX_RE.test(value) ||
+    value.toLowerCase().includes(MCP_EXPORT_CLASSIFIER_SPEC.patterns.openshellResolveTokenLower)
+  );
 }
 
 export function hasMcpHeaderTemplateSyntax(value: string): boolean {
@@ -141,27 +231,17 @@ export function isProvenSafeMcpLiteralHeader(key: string, value: string): boolea
   return SAFE_MCP_LITERAL_HEADER_VAL_RE.test(value) && !OPAQUE_TOKEN_VAL_RE.test(value);
 }
 
-const SAFE_MCP_STDIO_ENV_NAMES = new Set([
-  "CI",
-  "COLORTERM",
-  "DEBUG",
-  "HOST",
-  "LANG",
-  "LC_ALL",
-  "LOG_FORMAT",
-  "LOG_LEVEL",
-  "MODE",
-  "NO_COLOR",
-  "NODE_ENV",
-  "PORT",
-  "PYTHONUNBUFFERED",
-  "RUST_LOG",
-  "SAFE_MODE",
-  "TERM",
-  "TZ",
-]);
-const SAFE_MCP_STDIO_ENV_VAL_RE = /^[A-Za-z0-9._/:-]{1,32}$/u;
-const OPAQUE_STDIO_ENV_VAL_RE = /^[A-Za-z0-9_.-]{16,}$/u;
+const SAFE_MCP_STDIO_ENV_NAMES: ReadonlySet<string> = new Set(
+  MCP_EXPORT_CLASSIFIER_SPEC.safeStdioEnvNames,
+);
+const SAFE_MCP_STDIO_ENV_VAL_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeStdioEnvValueFull})$`,
+  "u",
+);
+const OPAQUE_STDIO_ENV_VAL_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.opaqueShortTokenFull})$`,
+  "u",
+);
 
 export function isProvenSafeMcpStdioEnv(key: string, value: string): boolean {
   if (!SAFE_MCP_STDIO_ENV_NAMES.has(key)) return false;
@@ -169,29 +249,11 @@ export function isProvenSafeMcpStdioEnv(key: string, value: string): boolean {
   return SAFE_MCP_STDIO_ENV_VAL_RE.test(value) && !OPAQUE_STDIO_ENV_VAL_RE.test(value);
 }
 
-const SAFE_MCP_QUERY_KEYS = new Set([
-  "channel",
-  "env",
-  "format",
-  "lang",
-  "locale",
-  "mode",
-  "namespace",
-  "org",
-  "project",
-  "region",
-  "role",
-  "schema",
-  "scope",
-  "tenant",
-  "tier",
-  "toolset",
-  "transport",
-  "v",
-  "version",
-  "workspace",
-]);
-const SAFE_MCP_QUERY_STRICT_VAL_RE = /^[A-Za-z0-9._-]{1,32}$/u;
+const SAFE_MCP_QUERY_KEYS: ReadonlySet<string> = new Set(MCP_EXPORT_CLASSIFIER_SPEC.safeQueryKeys);
+const SAFE_MCP_QUERY_STRICT_VAL_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeQueryValueFull})$`,
+  "u",
+);
 
 export function isProvenSafeMcpQueryEntry(key: string, value: string): boolean {
   if (!SAFE_MCP_QUERY_KEYS.has(key.toLowerCase())) return false;
