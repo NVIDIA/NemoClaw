@@ -37,6 +37,10 @@ use std::{
 pub use nemoclaw_fabric::interfaces::{InterfaceAccess, SignIn};
 pub use timing::StepOutcome;
 
+/// The [`Error::Conflict`] message for a document whose UID or gateway kind
+/// differs from the deployment its state directory already holds.
+pub const STATE_BOUND_ELSEWHERE: &str = "state is bound to a different deployment UID or gateway";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
     /// An authored deployment condition that requires operator attention.
@@ -341,9 +345,7 @@ impl Deployment {
             || std::mem::discriminant(&record.document.spec.gateway)
                 != std::mem::discriminant(&document.spec.gateway)
         {
-            return Err(Error::Conflict(
-                "state is bound to a different deployment UID or gateway",
-            ));
+            return Err(Error::Conflict(STATE_BOUND_ELSEWHERE));
         }
         // The target selects the engine or cluster, and the compute driver,
         // that hold every resource this state binds.

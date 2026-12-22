@@ -43,7 +43,7 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
    Ctrl+D confirms the image only when the image is already on the engine, and a release image usually is not pulled yet.
    While you type a custom answer, **Esc** leaves the text field.
-   At a question, **Esc** asks you to confirm before onboarding quits; onboarding then exits without saving and says that nothing was saved.
+   Before you answer anything, **Esc** quits. After you answer a question, **Esc** asks you to confirm first. Either way, onboarding exits without saving and says that nothing was saved.
 
 ## Using Express on DGX Spark and DGX Station
 

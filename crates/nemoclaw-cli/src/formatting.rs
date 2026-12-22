@@ -1198,14 +1198,10 @@ fn error_in_chain<'a, T: std::error::Error + 'static>(
     None
 }
 
-/// The SDK's refusal to plan or apply a document in state bound to another
-/// deployment UID or gateway kind.
-const STATE_BOUND_ELSEWHERE: &str = "state is bound to a different deployment UID or gateway";
-
 fn binds_another_deployment(error: &(dyn std::error::Error + 'static)) -> bool {
     matches!(
         error_in_chain::<Error>(error),
-        Some(Error::Conflict(message)) if *message == STATE_BOUND_ELSEWHERE
+        Some(Error::Conflict(message)) if *message == nemoclaw_sdk::STATE_BOUND_ELSEWHERE
     )
 }
 
@@ -1298,7 +1294,7 @@ pub(crate) fn render_error(
         Some(Error::SandboxStartup { .. }) => Some(Cow::Borrowed(
             "Inspect the sandbox with OpenShell using this deployment's gateway and workspace; collect gateway and supervisor logs before cleanup.",
         )),
-        Some(Error::Conflict(STATE_BOUND_ELSEWHERE)) => Some(Cow::Owned(format!(
+        Some(Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE)) => Some(Cow::Owned(format!(
             "This state directory holds a deployment with a different UID or gateway kind. To create a separate deployment, plan this YAML with its own state directory{}; to change the existing deployment, use the YAML that created it.",
             if context.detail == Detail::Concise {
                 ", as Retry shows".to_owned()

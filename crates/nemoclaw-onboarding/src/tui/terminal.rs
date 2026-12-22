@@ -653,6 +653,10 @@ fn local_docker_engine(wizard: &JourneyWizard) -> Result<String, String> {
     }
     let refused = local.iter().find_map(|candidate| {
         let reason = wizard.observations().get(*candidate)?.reason.as_deref()?;
+        // The engine's own error already names the endpoint and the fix.
+        if reason.starts_with("Cannot connect to engine") {
+            return Some(format!("{}.", reason.trim_end_matches('.')));
+        }
         let mut message = format!(
             "The Docker engine at {} didn't answer: {}.",
             candidate.engine,

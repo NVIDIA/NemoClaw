@@ -1007,9 +1007,7 @@ mod tests {
             cli.verbose = verbose;
             let doc = openclaw_document();
             let mut executor = FakeExecutor::succeeding();
-            executor.plan_error = Some(Error::Conflict(
-                "state is bound to a different deployment UID or gateway",
-            ));
+            executor.plan_error = Some(Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE));
             let mut input = tokio::io::BufReader::new(&b"test-key\n"[..]).lines();
             let mut stdout = Vec::new();
             let mut stderr = Vec::new();

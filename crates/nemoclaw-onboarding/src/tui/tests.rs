@@ -4365,6 +4365,38 @@ fn express_on_a_docker_engine_that_refused_the_user_names_the_refusal() {
     assert!(text.contains("docker group"), "{text}");
 }
 
+#[test]
+fn express_on_an_engine_whose_error_names_the_fix_says_it_once() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: "unix:///var/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    wizard.remember(DiscoveryObservations::new().with(
+        DiscoveryQuery::Engine(candidate),
+        DiscoveryObservation::Engine(EngineObservation {
+            reason: Some(
+                "Cannot connect to engine unix:///var/run/docker.sock: permission denied on the \
+                 engine's socket; for Docker, add your user to the docker group (sudo usermod -aG \
+                 docker $USER), then start a new login shell and retry"
+                    .into(),
+            ),
+            ..engine_observation(ObservationStatus::Unknown)
+        }),
+    ));
+    check_express(&mut wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&wizard, 240, 40));
+    assert_eq!(text.matches("docker group").count(), 1, "{text}");
+    assert_eq!(
+        text.matches("unix:///var/run/docker.sock").count(),
+        1,
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn required_express_discovers_images_before_accepting_input() {
     let candidate = DiscoveryRequest {
