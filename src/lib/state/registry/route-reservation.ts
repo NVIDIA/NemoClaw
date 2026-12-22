@@ -31,11 +31,17 @@ import { hostedNativeProvider } from "../../inference/native-provider/hosted";
 import { requireHostedProviderAttachment } from "../../inference/native-provider/hosted-attachment";
 import { normalizeNativeNvidiaProviderAttachment } from "../../inference/native-nvidia";
 import { isWebSearchProvider } from "../../inference/web-search/provider";
-import { normalizePendingSandboxCreateIdentity } from "./pending-create-identity";
-import type { PendingSandboxCreateIdentity, SandboxEntry } from "./types";
+import {
+  normalizePendingSandboxCreateIdentity,
+  pendingCreateCleanupAuthorityMatches,
+  withVerifiedCreateCheckpoint,
+} from "./pending-create-identity";
+import type { SandboxEntry } from "./types";
 
 const ROUTE_RESERVATION_KEYS = new Set<keyof SandboxEntry>([
   "credentialEnv",
+  "agent",
+  "hostMounts",
   "dashboardPort",
   "endpointSource",
   "endpointUrl",
@@ -73,8 +79,18 @@ function verifiedCreateCheckpointClass(
     return "malformed";
   }
   const hasLifecycleAuthority =
-    entry.lifecycleGeneration !== undefined || entry.lifecycleLiveIdentityFingerprint !== undefined;
+    entry.lifecycleGeneration !== undefined ||
+    entry.lifecycleLiveIdentityFingerprint !== undefined ||
+    entry.agent !== undefined ||
+    entry.hostMounts !== undefined;
   if (!checkpoint) return hasLifecycleAuthority ? "sandbox-authority" : "absent";
+  if (
+    !pendingCreateCleanupAuthorityMatches(checkpoint, entry) ||
+    (checkpoint.cleanupAuthority === undefined &&
+      (entry.agent !== undefined || entry.hostMounts !== undefined)) ||
+    (checkpoint.cleanupAuthority !== undefined && entry.hostMounts === undefined)
+  )
+    return "malformed";
   return entry.name === checkpoint.sandboxName &&
     entry.gatewayName === checkpoint.gatewayName &&
     entry.gatewayPort === checkpoint.gatewayPort &&
@@ -82,19 +98,6 @@ function verifiedCreateCheckpointClass(
     entry.lifecycleLiveIdentityFingerprint === checkpoint.sandboxIdentityFingerprint
     ? "valid"
     : "malformed";
-}
-
-function withVerifiedCreateCheckpoint(
-  entry: SandboxEntry,
-  checkpoint: PendingSandboxCreateIdentity,
-): SandboxEntry {
-  return {
-    ...entry,
-    gatewayPort: checkpoint.gatewayPort,
-    lifecycleGeneration: checkpoint.lifecycleGeneration,
-    lifecycleLiveIdentityFingerprint: checkpoint.sandboxIdentityFingerprint,
-    pendingCreateIdentity: checkpoint,
-  };
 }
 
 function validCarriedRouteMetadata(entry: SandboxEntry): boolean {
@@ -392,10 +395,14 @@ export function isCurrentSandboxInferenceRouteReservation(
   if (admittedCheckpoint) {
     return isDeepStrictEqual(current.reservation.entry, reservation.entry);
   }
-  const expected = checkpoint
-    ? withVerifiedCreateCheckpoint(reservation.entry, checkpoint)
-    : reservation.entry;
-  return isDeepStrictEqual(current.reservation.entry, expected);
+  try {
+    const expected = checkpoint
+      ? withVerifiedCreateCheckpoint(reservation.entry, checkpoint)
+      : reservation.entry;
+    return isDeepStrictEqual(current.reservation.entry, expected);
+  } catch {
+    return false;
+  }
 }
 
 /** Require the final registration to preserve the route selected by the reservation. */

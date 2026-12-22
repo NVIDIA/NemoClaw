@@ -47,6 +47,12 @@ export interface PendingSandboxCreateIdentity {
   /** OpenShell acknowledged the exact replacement handoff for this identity. */
   readonly exactFinalHandoffAcknowledged?: true;
   readonly restoreSnapshot?: PendingSandboxRestoreSnapshot;
+  /** Selected cleanup inputs captured only after verifying the created sandbox. */
+  readonly cleanupAuthority?: {
+    readonly openshellDriver: string;
+    readonly agent: string;
+    readonly hostMounts: SandboxHostMount[];
+  };
 }
 
 // Outcome of the last live sandbox GPU proof run during onboarding/recovery.

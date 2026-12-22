@@ -1084,6 +1084,7 @@ describe("created sandbox completion actions", () => {
         reservation: inferenceRouteReservation,
         checkpoint: {
           ...pendingSandboxCreateIdentityForBoundary(verifiedCreateBoundary),
+          cleanupAuthority: { openshellDriver: "docker", agent: "hermes", hostMounts: [] },
           ...(schema5
             ? {}
             : {

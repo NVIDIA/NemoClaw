@@ -4,6 +4,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { DockerSandboxIdentityObservation } from "../../adapters/docker/inspect";
 import { normalizePendingSandboxCreateIdentity } from "../../state/registry-normalization";
+import {
+  normalizePendingCreateCleanupAuthority,
+  pendingCreateCleanupAuthorityMatches,
+} from "../../state/registry/pending-create-identity";
 import type {
   PendingSandboxCreateIdentity,
   PendingSandboxRestoreSnapshot,
@@ -55,6 +59,7 @@ export function resolveLegacyCompatibilityFinalHandoffRuntime(input: {
 export function pendingSandboxCreateIdentityForBoundary(
   boundary: VerifiedSandboxCreateBoundary,
   prior?: PendingSandboxCreateIdentity | null,
+  initialCleanupAuthority?: PendingSandboxCreateIdentity["cleanupAuthority"],
 ): PendingSandboxCreateIdentity {
   const identity: PendingSandboxCreateIdentity = {
     schemaVersion: 1,
@@ -73,13 +78,20 @@ export function pendingSandboxCreateIdentityForBoundary(
       : {}),
     route: boundary.route,
   };
-  if (!prior) return identity;
+  if (!prior)
+    return {
+      ...identity,
+      ...(initialCleanupAuthority
+        ? { cleanupAuthority: structuredClone(initialCleanupAuthority) }
+        : {}),
+    };
   const {
     managedBootstrapIdentity: priorManagedBootstrapIdentity,
     exactFinalHandoffCommitStarted,
     exactFinalHandoffRuntimeId,
     exactFinalHandoffAcknowledged,
     restoreSnapshot,
+    cleanupAuthority,
     ...priorIdentity
   } = prior;
   const { managedBootstrapIdentity, ...identityBeforeManagedBootstrap } = identity;
@@ -96,7 +108,20 @@ export function pendingSandboxCreateIdentityForBoundary(
     ...(exactFinalHandoffRuntimeId ? { exactFinalHandoffRuntimeId } : {}),
     ...(exactFinalHandoffAcknowledged ? { exactFinalHandoffAcknowledged } : {}),
     ...(restoreSnapshot ? { restoreSnapshot } : {}),
+    ...(cleanupAuthority ? { cleanupAuthority: structuredClone(cleanupAuthority) } : {}),
   };
+}
+
+/** A resumed create must use the selections captured before its first post-create effect. */
+export function resolvePendingCreateCleanupAuthority(
+  checkpoint: PendingSandboxCreateIdentity | null,
+  selected: unknown,
+): NonNullable<PendingSandboxCreateIdentity["cleanupAuthority"]> {
+  const authority = normalizePendingCreateCleanupAuthority(selected);
+  if (checkpoint && !pendingCreateCleanupAuthorityMatches(checkpoint, authority)) {
+    throw new Error("Cannot resume sandbox creation after its cleanup selection changed.");
+  }
+  return authority;
 }
 
 /** Restore the process-local create boundary from one bounded identity. */

@@ -226,6 +226,15 @@ export function traceDestroyBoundaryCalls(
   });
 }
 
+export function destroyCleanupTransportDependencies() {
+  return {
+    nim: requireSource("../../inference/nim.js") as typeof import("../../src/lib/inference/nim"),
+    dockerRun: requireSource(
+      "../../adapters/docker/run.js",
+    ) as typeof import("../../src/lib/adapters/docker/run"),
+  };
+}
+
 export function createDestroyHarness(options: DestroyHarnessOptions = {}): DestroyHarness {
   if (options.invokedCliName) {
     process.env.NEMOCLAW_INVOKED_AS = options.invokedCliName;
@@ -274,7 +283,7 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
   const destroyPresence = requireSource("./destroy-presence.js");
   const credentialStore = requireSource("../../credentials/store.js");
   const sandboxProviderCleanup = requireSource("../../onboard/sandbox-provider-cleanup.js");
-  const nim = requireSource("../../inference/nim.js");
+  const { nim, dockerRun } = destroyCleanupTransportDependencies();
   const ollamaProxy = requireSource(
     "../../inference/ollama/proxy.js",
   ) as typeof import("../../src/lib/inference/ollama/proxy");
@@ -318,7 +327,6 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
   const sandboxSession = requireSource("../../state/sandbox-session.js");
   const mcpBridge = requireSource("./mcp-bridge.js");
   const mcpBridgeProvider = requireSource("./mcp-bridge-provider.js");
-  const dockerRun = requireSource("../../adapters/docker/run.js");
   const portableAgentLifecycle = requireSource(
     "../../onboard/experimental/portable-agent-lifecycle.js",
   );
@@ -720,8 +728,9 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     if (options.stopInferenceError !== undefined) {
       throw new Error(options.stopInferenceError);
     }
+    return true;
   });
-  const stopNimSpy = vi.spyOn(nim, "stopNimContainer").mockImplementation(() => undefined);
+  const stopNimSpy = vi.spyOn(nim, "stopNimContainer").mockImplementation(() => true);
   const killStaleProxySpy = vi
     .spyOn(ollamaProxy, "killStaleProxy")
     .mockImplementation(() => undefined);

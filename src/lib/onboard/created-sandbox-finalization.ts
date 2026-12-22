@@ -612,6 +612,7 @@ function assertVerifiedCreateMatchesCreateBoundary(
     exactFinalHandoffRuntimeId: _runtimeId,
     exactFinalHandoffAcknowledged: _acknowledged,
     restoreSnapshot: _restoreSnapshot,
+    cleanupAuthority: _cleanupAuthority,
     ...identity
   } = verifiedCreate.checkpoint;
   if (!isDeepStrictEqual(identity, pendingSandboxCreateIdentityForBoundary(boundary))) {
