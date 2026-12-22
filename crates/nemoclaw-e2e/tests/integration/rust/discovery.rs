@@ -198,11 +198,14 @@ async fn an_unreachable_engine_is_reported_without_image_advice() {
     )
     .unwrap();
     let socket = tempfile::tempdir().unwrap();
+    // Windows engines listen on named pipes; a Unix path there is invalid YAML.
+    let engine = if cfg!(windows) {
+        format!("npipe:////./pipe/nemoclaw-missing-{}", std::process::id())
+    } else {
+        format!("unix://{}", socket.path().join("missing.sock").display())
+    };
     let mut value = serde_json::to_value(document).unwrap();
-    value["spec"]["gateway"]["target"]["docker"]["engine"] = json!(format!(
-        "unix://{}",
-        socket.path().join("missing.sock").display()
-    ));
+    value["spec"]["gateway"]["target"]["docker"]["engine"] = json!(engine);
     let document = Document::parse(value.to_string().as_bytes()).unwrap();
     let bundle = Bundle::from_env();
     let directory = TofuWorkspace::with_providers(
