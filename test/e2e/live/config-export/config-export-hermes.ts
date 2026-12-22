@@ -10,7 +10,6 @@ import { isDeepStrictEqual } from "node:util";
 
 import YAML from "yaml";
 
-import { formatConfigExportFailure } from "../../../../src/lib/cli/config-export-diagnostics.ts";
 import { HERMES_INTERFACE_DEFAULTS } from "../../../../src/lib/config/model.ts";
 import { messagingChannelIds } from "../../../../src/lib/domain/config/export-messaging.ts";
 import {
@@ -66,11 +65,6 @@ interface HermesConfigExportLiveInput {
    * without this a channel left out by mistake still passes.
    */
   readonly publishedChannels?: readonly string[];
-  /**
-   * True while the release that the CLI targets can't read channel settings. The export of a
-   * running channel then stops with the release refusal and writes no file.
-   */
-  readonly releaseRefusesChannels?: boolean;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
   /** Replaces the GitHub release lookup, for unit tests. */
   readonly releasePins?: ReleasePinSource;
@@ -153,38 +147,6 @@ function normalizeCommandDiagnostics(stdout: string, stderr: string): string {
     .map((output) => output.replace(/\r\n?/g, "\n").trim())
     .filter((output) => output.length > 0)
     .join("\n");
-}
-
-/**
- * What both launchers print when the release can't read channel settings: one line, without the
- * finding categories of the other refusals. The CLI indents the line, and Node can print a
- * warning before it. The line names the release that the CLI targets, which is the latest
- * published one, so any release matches.
- */
-function refusesChannelsForRelease(diagnostics: readonly string[]): boolean {
-  // The message quotes the release, so an empty one leaves `""` where the name goes.
-  const [start, end] = formatConfigExportFailure({
-    kind: "release-integration",
-    release: "",
-    field: "source.messaging",
-  }).split('""');
-  return diagnostics.every((diagnostic) =>
-    diagnostic
-      .split("\n")
-      .map((line) => line.trim())
-      .some((line) => line.startsWith(`${start}"`) && line.endsWith(`"${end}`)),
-  );
-}
-
-/** True when no launcher's diagnostics hold a known secret, in any form the scan reads. */
-function diagnosticsOmitSecrets(
-  diagnostics: readonly string[],
-  redactionValues: readonly string[],
-): boolean {
-  return diagnostics.every(
-    (diagnostic) =>
-      inspectConfigExportArtifactSafety(diagnostic, redactionValues, diagnostic).knownSecretsAbsent,
-  );
 }
 
 /** Decide the live contract from redacted, serializable observations. */
@@ -417,24 +379,6 @@ export async function verifyHermesConfigExportLive(
         output.includes(value),
       ),
   );
-  if (input.releaseRefusesChannels) {
-    const diagnostics = [nemoclawDiagnostics, nemohermesDiagnostics];
-    const evidence: HermesConfigExportExpectedRefusalEvidence = {
-      outcome: "expected-refusal",
-      aliasesEquivalent: nemoclaw.exitCode === 2 && nemohermes.exitCode === 2,
-      checked: true,
-      credentialValuesOmitted:
-        !containsCredential && diagnosticsOmitSecrets(diagnostics, input.redactionValues),
-      outputFilesAbsent: !fs.existsSync(nemoclawPath) && !fs.existsSync(nemohermesPath),
-      refusalCausesMatch: refusesChannelsForRelease(diagnostics),
-      // No line is the header of a refusal that lists finding categories.
-      refusalCategoriesMatch: diagnostics.every((diagnostic) =>
-        diagnostic.split("\n").every((line) => refusalCategories(line.trim()).length === 0),
-      ),
-    };
-    await input.artifacts.writeJson("hermes-config-export-live-evidence.json", evidence);
-    return { checked: true, passed: passesHermesConfigExportLiveEvidence(evidence) };
-  }
   const expectsCredentialHttpRefusal =
     typeof entry.credentialEnv === "string" &&
     entry.credentialEnv.length > 0 &&
@@ -498,7 +442,12 @@ export async function verifyHermesConfigExportLive(
           isDeepStrictEqual(findingSets[0], findingSets[1]),
         checked: true,
         credentialValuesOmitted:
-          !containsCredential && diagnosticsOmitSecrets(diagnostics, input.redactionValues),
+          !containsCredential &&
+          diagnostics.every(
+            (diagnostic) =>
+              inspectConfigExportArtifactSafety(diagnostic, input.redactionValues, diagnostic)
+                .knownSecretsAbsent,
+          ),
         outputFilesAbsent: !fs.existsSync(nemoclawPath) && !fs.existsSync(nemohermesPath),
         refusalCausesMatch,
         refusalCategoriesMatch,

@@ -410,9 +410,6 @@ Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
 A sandbox with messaging channels exports each channel whole or leaves it out, and the export report names every channel.
-Published Agent Configs releases can't read the channel settings yet, so the command stops without writing output when the export would write a channel.
-The command still exports a sandbox whose channels are all left out.
-The channel settings, integrations, and apply steps that follow take effect when this command exports channels for a release that reads them.
 A managed OpenClaw or Hermes sandbox with Telegram exports the channel's native settings under `harness.settings`, and a `telegram` integration of `kind: api` for `https://api.telegram.org` with the `TELEGRAM_BOT_TOKEN` reference, never the token.
 The integration sends the token in the request path beneath `/bot<token>` and allows the `GET` and `POST` requests of the source's Telegram policy there.
 v1 cannot send the token in `/file/bot<token>` paths, so file downloads are not carried over.

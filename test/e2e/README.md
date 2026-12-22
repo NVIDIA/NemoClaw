@@ -1099,16 +1099,13 @@ consumer compiler finds this binary through `PATH`.
 
 The `hermes-discord` target owns the live messaging export boundary for #12987 and #15389. After
 Discord onboarding, it requires the persisted sandbox state to contain the configured Discord
-channel, then uses the shared Hermes export fixture to run both real CLI launchers. The installed
-CLI targets the latest published Agent Configs release, and no published release can read channel
-settings. Both launchers must stop with the release refusal for `source.messaging`, whichever
-release it names, publish no file, and expose no credential. When the
-exporter lists a release that accepts channel settings, change the target to name Discord as the
-channel it expects the export to publish. The fixture then requires both launchers to publish a
+channel, then uses the shared Hermes export fixture to run both real CLI launchers. The target
+names Discord as the channel it expects the export to publish. Both launchers must publish a
 document that holds the Discord integration, keeps only the policy endpoints that bind no source
-provider, and names the channel in the export report. The E2E support tests cover the release
-refusal, and the integration, policy, and report checks with the exporter's real output. They also
-cover the refusal selection and category comparison for a messaging plan that cannot be verified.
+provider, and names the channel in the export report, and neither may expose a credential. The
+E2E support tests cover the integration, policy, and report checks with the exporter's real
+output. They also cover the refusal selection and category comparison for a messaging plan that
+cannot be verified.
 The target owns the shared export fixture in the catalogue so fixture changes select this live check.
 The target removes redundant CLI-presence, sandbox-list, and standalone provider-get probes: later
 live commands use both CLIs, read the persisted sandbox entry, and require the named provider to be
@@ -3199,5 +3196,5 @@ Discord schema defaults and nonsecret generated environment lines are covered
 by `test/generation/generate-hermes-config.test.ts`. Registry persistence is
 covered by `test/state/registry.test.ts` and onboarding messaging tests. The
 live target retains runtime credential isolation, policy denial, native
-Discord transport, the config-export release refusal, and cleanup. The native switch
+Discord transport, the published config export, and cleanup. The native switch
 target owns post-rebuild inference and retained Discord settings.

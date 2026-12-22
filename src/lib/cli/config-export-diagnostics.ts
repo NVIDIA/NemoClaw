@@ -74,11 +74,7 @@ export function formatConfigExportFailure(failure: ConfigExportFailure): string 
     return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)} and adapter ${failure.adapter}. ${reasons[failure.category]}`;
   }
   if (failure.kind === "release-integration") {
-    const unreadable = {
-      "source.webSearch": "the kind: api rules that the exported web search integration uses",
-      "source.messaging": "the channel settings that the exported messaging channels use",
-    };
-    return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)}. ${failure.field}: this release can't read ${unreadable[failure.field]}.`;
+    return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)}. ${failure.field}: this release can't read the kind: api rules that the exported web search integration uses.`;
   }
   const diagnostic =
     failure.target === "stdout"
