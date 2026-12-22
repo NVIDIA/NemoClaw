@@ -183,7 +183,9 @@ export function createV1ParseConsumer() {
         return {
           revision: V1ALPHA1_CHECKED_REVISION,
           document: JSON.parse(fs.readFileSync(output, "utf8")),
-          apiProfiles: JSON.parse(fs.readFileSync(apiProfilesOutput, "utf8")),
+          ...(fs.existsSync(apiProfilesOutput)
+            ? { apiProfiles: JSON.parse(fs.readFileSync(apiProfilesOutput, "utf8")) }
+            : {}),
         };
       } finally {
         fs.rmSync(invocation, { force: true, recursive: true });
