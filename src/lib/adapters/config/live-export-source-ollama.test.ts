@@ -264,7 +264,10 @@ describe("attached Ollama export pipeline", () => {
         vi.fn(async () => Response.json(body)),
       );
       mockOllamaSource("qwen3.5:9b", "hermes", {});
-      const { result, writeStdout } = await exportLiveSource({ lookupV1ImagePin });
+      const { result, writeStdout } = await exportLiveSource({
+        lookupV1ImagePin,
+        latestV1Release: async () => V1_RELEASE_PINS.release,
+      });
       expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
       const yaml = writeStdout.mock.calls[0]![0];
       const document = asExportedConfig(YAML.parse(yaml));

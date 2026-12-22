@@ -88,7 +88,7 @@ export function mockSupportedLiveSource(
 }
 
 export async function exportLiveSource(
-  releaseLookup: Pick<ConfigExportDependencies, "lookupV1ImagePin"> = {},
+  releaseLookup: Pick<ConfigExportDependencies, "lookupV1ImagePin" | "latestV1Release"> = {},
 ) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
   const publish = vi.fn();
