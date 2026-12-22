@@ -342,8 +342,12 @@
     },
     {
       "live": "test/e2e/live/network-policy.test.ts",
-      "liveSources": ["test/e2e/live/restricted-onboard-helpers.ts"],
+      "liveSources": [
+        "test/e2e/live/config-export/config-export-sandbox-policy.ts",
+        "test/e2e/live/restricted-onboard-helpers.ts"
+      ],
       "fast": [
+        "test/e2e/support/workflow-plan.test.ts",
         "src/commands/config/export.test.ts",
         "src/lib/adapters/config/live-export-source.test.ts",
         "src/lib/domain/config/verify-export-source.test.ts",
@@ -694,6 +698,7 @@
     {
       "live": "test/e2e/live/gpu-e2e.test.ts",
       "liveSources": [
+        "test/e2e/live/config-export/config-export-inference-local.ts",
         "test/e2e/live/gpu-e2e-helpers.ts",
         "test/e2e/live/gpu-e2e-ollama.ts",
         "test/e2e/live/hermes-cli-adapter-live.ts",
@@ -727,7 +732,10 @@
     },
     {
       "live": "test/e2e/live/hermes-discord.test.ts",
-      "liveSources": ["test/e2e/live/hermes-discord-proxy.ts"],
+      "liveSources": [
+        "test/e2e/live/config-export/config-export-hermes.ts",
+        "test/e2e/live/hermes-discord-proxy.ts"
+      ],
       "fast": [
         "src/lib/messaging/channels/discord/credential-injection.test.ts",
         "src/lib/onboard/messaging-policy-presets.test.ts",
@@ -748,6 +756,7 @@
     {
       "live": "test/e2e/live/hermes-e2e.test.ts",
       "liveSources": [
+        "test/e2e/live/config-export/config-export-hermes.ts",
         "test/e2e/fixtures/hermes-switchyard-boundary.ts",
         "test/e2e/live/hermes-cli-adapter-live.ts",
         "test/e2e/live/hermes-e2e-phases.ts",
@@ -1286,6 +1295,7 @@
     {
       "live": "test/e2e/live/registry-targets.test.ts",
       "liveSources": [
+        "test/e2e/live/config-export/config-export-validation.ts",
         "test/e2e/live/cloud-experimental-check-list.ts",
         "test/e2e/live/cloud-experimental-checks.ts",
         "test/e2e/live/deepagents-observability-contract.ts",
