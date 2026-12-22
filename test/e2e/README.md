@@ -1430,14 +1430,17 @@ The GPU memory-offload assertion also rejects a missing matching process because
 is then `NaN`; a separate process-existence assertion is unnecessary. Authentication denial,
 runtime ownership, Ready state, and cleanup assertions remain unchanged.
 The `gpu-e2e` target also qualifies attached-Ollama and fixed managed-vLLM configuration export on
-native Linux Docker. Each scenario runs the candidate CLI, checks its named service and placeholder `image`,
-rejects credential disclosure, and retains the generated YAML. The existing CUDA, authentication,
-and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
+native Linux Docker. Each scenario runs the candidate CLI, checks its named service,
+rejects credential disclosure, and retains the generated YAML.
+The Hermes attached-Ollama scenario onboards Hermes on the host Ollama service and checks that the export
+succeeds with the Hermes harness and reports the context window onboarding recorded, at least 64000 tokens (#15307).
+Unit tests build that startup profile by hand, so only this scenario observes what real Hermes onboarding records.
+The existing CUDA, authentication, and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
 The fixture retries read-only daemon readiness checks on connection refusal or curl
 timeout, for at most 20 reads. It records each attempt and stops on any other failure; model
 preparation, onboarding, and export mutations are not retried.
 Cleanup destroys each sandbox before its inference runtime and removes private output files.
-The attached-Ollama export scenario gives the candidate CLI a private per-test `HOME`. Cleanup
+Each attached-Ollama export scenario gives the candidate CLI a private per-test `HOME`. Cleanup
 removes its sandbox, stops the gateway runtime, and removes the gateway registration before it
 removes that state and the exported YAML.
 Retained workflow jobs are exceptions to the catalogue shape.
