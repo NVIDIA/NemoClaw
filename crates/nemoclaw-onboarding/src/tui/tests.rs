@@ -4235,6 +4235,35 @@ fn express_asks_only_for_the_images_discovery_leaves_open_and_saves_the_live_cas
 }
 
 #[test]
+fn review_and_receipt_include_managed_service_runtime_image() {
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.advance();
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[OPENCLAW_IMAGE]));
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+
+    let shown = screen(&wizard, 120, 44);
+    assert!(shown.contains("Service image"), "{shown}");
+    assert!(
+        shown.contains(&super::view::friendly_image_name(VLLM_IMAGE)),
+        "{shown}"
+    );
+
+    let mut receipt = Vec::new();
+    super::receipt::Receipt::of(&wizard)
+        .write(&mut receipt, false)
+        .unwrap();
+    let receipt = String::from_utf8(receipt).unwrap();
+    assert!(receipt.contains("Service image"), "{receipt}");
+    assert!(
+        receipt.contains(&super::view::friendly_image_name(VLLM_IMAGE)),
+        "{receipt}"
+    );
+}
+
+#[test]
 fn g_on_the_welcome_screen_and_back_from_express_lead_to_the_guided_questions() {
     let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
     wizard.advance();
@@ -5152,6 +5181,89 @@ fn slash_filters_a_long_menu_and_esc_closes_the_filter_first() {
             .pointer("/spec/sandboxes/assistant/image/ref"),
         Some(&Value::String(references[7].clone()))
     );
+}
+
+#[test]
+fn slash_filter_matches_image_tags_and_labels_and_ignores_left_arrow() {
+    let release_ref_1 = format!(
+        "ghcr.io/nvidia/nemoclaw/agent-hermes@sha256:{}",
+        "a".repeat(64)
+    );
+    let release_ref_2 = format!(
+        "ghcr.io/nvidia/nemoclaw/agent-hermes@sha256:{}",
+        "b".repeat(64)
+    );
+    let capabilities = with_published_images(&[
+        ("nvidia.fabric.hermes", &release_ref_1),
+        ("nvidia.fabric.hermes", &release_ref_2),
+    ]);
+    let mut references: Vec<String> = vec![release_ref_1.clone(), release_ref_2.clone()];
+    references.extend((1..=10).map(|index| {
+        format!(
+            "localhost/img-{index:02}@sha256:{}",
+            format!("{index:x}")
+                .repeat(64)
+                .get(..64)
+                .unwrap()
+                .to_owned()
+        )
+    }));
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    let details: serde_json::Map<String, Value> = references
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| {
+            let tags = if index < 2 {
+                vec!["ghcr.io/nvidia/nemoclaw/agent-hermes:v0.1.0-rc.5".to_owned()]
+            } else if index == 5 {
+                vec!["localhost/my-custom-build:dev".to_owned()]
+            } else {
+                vec![format!("localhost/img-{index:02}:local")]
+            };
+            (reference.clone(), serde_json::json!({"tags": tags}))
+        })
+        .collect();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": references,
+                "details": details,
+            }))
+            .unwrap(),
+        ),
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+
+    // Filter by local tag that does not appear in the raw digest reference.
+    wizard.press(key(KeyCode::Char('/')));
+    type_text(&mut wizard, "custom-build");
+    let shown = screen(&wizard, 120, 60);
+    assert!(shown.contains("my-custom-build:dev"), "{shown}");
+    assert!(shown.contains("1 of 12"), "{shown}");
+
+    // Left arrow while filtering must not navigate back out of the question.
+    wizard.press(key(KeyCode::Left));
+    assert!(wizard.filtering());
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+
+    // Filter by the rendered official release label.
+    wizard.press(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    type_text(&mut wizard, "v0.1.0-rc.5");
+    let shown = screen(&wizard, 120, 60);
+    assert!(
+        shown.contains("Official Hermes image · v0.1.0-rc.5"),
+        "{shown}"
+    );
+    assert!(shown.contains("2 of 12"), "{shown}");
 }
 
 #[test]

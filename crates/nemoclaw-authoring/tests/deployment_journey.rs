@@ -361,3 +361,32 @@ fn network_presets_allow_removing_unknown_network_fields() {
     state.answer(&capabilities, path, None).unwrap();
     assert!(state.values().pointer(path).is_none());
 }
+
+#[test]
+fn service_image_rejects_tags_and_placeholder_digests_with_helpful_messages() {
+    let capabilities = Capabilities::available();
+    let mut state = journey("platforms/podman/vllm/remote/dgx-spark/remote-vllm.yaml");
+    let path = "/spec/services/qwen/image";
+    let before = state.values().clone();
+
+    let tag_err = state
+        .answer(&capabilities, path, Some(json!("vllm/vllm-openai:latest")))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        tag_err.contains("Use an immutable repository digest"),
+        "expected friendly digest guidance, got: {tag_err}"
+    );
+    assert_eq!(state.values(), &before);
+
+    let placeholder = format!("ghcr.io/nvidia/nemoclaw/vllm@sha256:{}", "0".repeat(64));
+    let placeholder_err = state
+        .answer(&capabilities, path, Some(json!(placeholder)))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        placeholder_err.contains("all-zero placeholder digest"),
+        "expected placeholder rejection, got: {placeholder_err}"
+    );
+    assert_eq!(state.values(), &before);
+}

@@ -315,7 +315,7 @@ impl JourneyWizard {
                 || question.kind() == JourneyQuestionKind::Image
                 || question.kind() == JourneyQuestionKind::InferenceModel);
         if loading_options {
-            lines.extend(loading_lines(scene, usize::from(width)));
+            lines.extend(loading_lines(scene));
             return (lines, None);
         }
         if question.choices().is_empty() || self.custom_answer {
@@ -362,21 +362,6 @@ impl JourneyWizard {
                 .iter()
                 .map(|value| {
                     let label = labels::choice(question, value);
-                    if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
-                    {
-                        let marker = if !question.choice_enabled(value) {
-                            "-"
-                        } else if self.checked(question).contains(value) {
-                            "x"
-                        } else {
-                            " "
-                        };
-                        let description = nemoclaw_authoring::network_presets()
-                            .iter()
-                            .find(|preset| value.as_str() == Some(preset.name.as_str()))
-                            .map_or("", |preset| preset.description.as_str());
-                        return ChoiceItem::plain(format!("[{marker}] {label} · {description}"));
-                    }
                     if question.id() == "/spec/gateway/target" {
                         let badge = value
                             .as_str()
@@ -432,6 +417,16 @@ impl JourneyWizard {
             if filterable(question) {
                 lines.push(self.filter_line(question));
             }
+            let col_w = if is_multi {
+                question
+                    .choices()
+                    .iter()
+                    .map(|v| Span::raw(labels::choice(question, v)).width())
+                    .max()
+                    .unwrap_or(12)
+            } else {
+                0
+            };
             let mut current_group: Option<ImageGroup> = None;
             let mut visible_row = 0usize;
             for (index, item) in choices.iter().enumerate() {
@@ -485,12 +480,6 @@ impl JourneyWizard {
                     } else {
                         CheckState::Unchecked
                     };
-                    let col_w = question
-                        .choices()
-                        .iter()
-                        .map(|v| Span::raw(labels::choice(question, v)).width())
-                        .max()
-                        .unwrap_or(12);
                     lines.push(checkbox_line(
                         &label,
                         description,
@@ -587,7 +576,7 @@ impl JourneyWizard {
     /// Readable primary label for an image choice, with its short digest as a
     /// right-aligned secondary badge so long tags never push the digest away
     /// and the SHA never appears twice.
-    fn image_choice_parts(
+    pub(super) fn image_choice_parts(
         &self,
         question_id: &str,
         value: &Value,
@@ -753,7 +742,7 @@ impl JourneyWizard {
         }
         lines.extend(information_lines(&resolution));
         if scene.status.is_some() {
-            lines.extend(loading_lines(scene, usize::from(width)));
+            lines.extend(loading_lines(scene));
             lines.push(Line::from(""));
         } else if self.saveable() {
             let mut cta = vec![

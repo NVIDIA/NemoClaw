@@ -81,7 +81,6 @@ impl Receipt {
         let settled = Scene {
             pose: Pose {
                 time: 0.0,
-                angle: 0.65,
                 flash: 0.0,
                 scanning: false,
             },

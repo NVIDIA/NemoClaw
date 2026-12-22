@@ -807,6 +807,7 @@ impl JourneyWizard {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match key.code {
             KeyCode::Esc => self.filter = None,
+            KeyCode::Left if !control => {}
             KeyCode::Enter
                 if !self
                     .visible_entries(question)
@@ -853,10 +854,44 @@ impl JourneyWizard {
             return true;
         };
         let needle = filter.to_lowercase();
-        super::labels::choice(question, value)
-            .to_lowercase()
-            .contains(&needle)
+        let fallback = super::labels::choice(question, value);
+        if fallback.to_lowercase().contains(&needle)
             || display_value(value).to_lowercase().contains(&needle)
+        {
+            return true;
+        }
+        let images = self
+            .state()
+            .agent_images_request(question.id())
+            .and_then(|request| self.observations().get(&request));
+        let is_image_question = question.kind() == JourneyQuestionKind::Image
+            || images.is_some()
+            || question.id().ends_with("/image/ref");
+        if is_image_question {
+            let (label, _, _) = self.image_choice_parts(question.id(), value, &fallback, images);
+            if label.to_lowercase().contains(&needle) {
+                return true;
+            }
+            if let Some(reference) = value.as_str() {
+                if super::view::friendly_image_name(reference)
+                    .to_lowercase()
+                    .contains(&needle)
+                {
+                    return true;
+                }
+                if let Some(details) = images.and_then(|images| images.details.get(reference))
+                    && details.tags.iter().any(|tag| {
+                        tag.to_lowercase().contains(&needle)
+                            || super::view::friendly_image_name(tag)
+                                .to_lowercase()
+                                .contains(&needle)
+                    })
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// The menu entries the filter leaves: the choices, then the custom

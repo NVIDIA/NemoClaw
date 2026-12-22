@@ -3,6 +3,16 @@
 
 use super::*;
 
+fn is_image_ref_question(id: &str) -> bool {
+    id.strip_prefix("/spec/sandboxes/")
+        .and_then(|rest| rest.strip_suffix("/image/ref"))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+        || id
+            .strip_prefix("/spec/services/")
+            .and_then(|rest| rest.strip_suffix("/image"))
+            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
 impl JourneyState {
     /// Accept or omit an active answer. Previously accepted fields may be
     /// revisited; invalid answers leave the state unchanged.
@@ -52,7 +62,7 @@ impl JourneyState {
         if let Some(value) = &value
             && schema_accepts(&question.schema, value) != Some(true)
         {
-            if id.starts_with("/spec/sandboxes/") && id.ends_with("/image/ref") {
+            if is_image_ref_question(id) {
                 return Err(diagnostic(
                     "journey",
                     "Use an immutable repository digest: NAME@sha256: followed by 64 hexadecimal digits. A tag or image config ID cannot replace a repository digest; inspect RepoDigests on the selected engine.",
@@ -65,8 +75,7 @@ impl JourneyState {
         }
         // A template's placeholder digest satisfies the schema but names no
         // image, and apply refuses it.
-        if id.starts_with("/spec/sandboxes/")
-            && id.ends_with("/image/ref")
+        if is_image_ref_question(id)
             && value
                 .as_ref()
                 .and_then(Value::as_str)

@@ -203,7 +203,13 @@ impl Stage {
                     }
                 }
             }
-            hero::render(buffer, area, &scene, brand, compact);
+            hero::render(
+                buffer,
+                area,
+                &scene,
+                brand.filter(|_| area.width >= 80),
+                compact,
+            );
             if let Some(loading_area) = self.loading {
                 super::view::render_loading(buffer, loading_area, &scene);
             }
