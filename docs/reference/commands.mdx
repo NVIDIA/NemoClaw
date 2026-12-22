@@ -315,11 +315,12 @@ $$nemoclaw config export my-assistant --output -
 Exports never contain credential values. They include credential environment-variable references only when the target configuration requires one. File output uses mode `0600`. Without `--force`, an existing destination is preserved and the command fails. With `--force`, publication checks that the existing destination is a regular file before ordinary atomic replacement.
 With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, and `specDigest`.
 
-The exporter looks up the image digest for the sandbox's Fabric adapter in the latest supported stable Agent Configs release, `v0.1.0`.
-To choose the release explicitly, use `--version v0.1.0`.
+The exporter looks up the image digest for the sandbox's Fabric adapter in the latest published Agent Configs release.
+Prereleases are skipped.
+To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.1`.
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
-If automatic lookup fails, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
+If automatic lookup fails, or the release has no image for your adapter, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
 If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
 
 Each export starts with a comment block, the export report, whose first line is `# nemoclaw-export-report: 1`.
@@ -397,7 +398,7 @@ When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-se
 Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.
 Only the primary agent references the integration.
 Its `rules` keep the requests that the source's provider profile allowed: Brave's read-write methods on every path, or Tavily's `POST /search` and `POST /extract`.
-Agent Configs `v0.1.0` can't read these `rules`, so the command stops without writing output when you export a sandbox with web search for that release.
+Published Agent Configs releases can't read these `rules` yet, so the command stops without writing output when you export a sandbox with web search.
 An OpenClaw export also loads the provider's search plugin from a volume named `openclaw-search-plugins-` followed by the document's `metadata.uid`, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
 Each export names its own volume, because OpenShell admits a volume for one workspace and v1 names each deployment's workspace from its UID.
 The v1 OpenClaw image doesn't include the plugin, so the export report asks you to prepare that volume before apply and notes that v1 can't pin OpenClaw's search provider.
@@ -406,7 +407,7 @@ Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
 The export translates supported OpenClaw and Hermes tool disclosure (`harness.settings.tools.toolSearch` and `harness.settings.tools.tool_search.enabled`), supported native tool settings, enabled skills (`agent.skills`), and supported remote or local `stdio` MCP servers (`agent.mcp.servers`, with `kind: api` credential references and preserved HTTP allow `rules` in `spec.integrations` when source policy restrictions are representable in v1).
-Managed OpenShell MCP bridge policies (`mcp_bridge_*`) with a single endpoint, an unrestricted `/**` binary allowlist, and controls that map cleanly to HTTP `kind: api` `rules` are migrated into `spec.integrations` (`changed`) so the exported configuration keeps one authorization authority; bridges that declare multiple endpoints, `allowed_ips`, `enforcement`, specific binary restrictions (anything narrower than `/**`), OpenShell `protocol: mcp` method, tool-name, or body-size controls, or `deny_rules` restrictions fail export (`unsupported`) without writing YAML rather than weakening those controls, and a managed MCP server whose live OpenShell policy rule is missing fails export (`drifted`) without writing YAML (Agent Configs `v0.1.0` also stops without writing output when an exported integration requires `kind: api` `rules`).
+Managed OpenShell MCP bridge policies (`mcp_bridge_*`) with a single endpoint, an unrestricted `/**` binary allowlist, and controls that map cleanly to HTTP `kind: api` `rules` are migrated into `spec.integrations` (`changed`) so the exported configuration keeps one authorization authority; bridges that declare multiple endpoints, `allowed_ips`, `enforcement`, specific binary restrictions (anything narrower than `/**`), OpenShell `protocol: mcp` method, tool-name, or body-size controls, or `deny_rules` restrictions fail export (`unsupported`) without writing YAML rather than weakening those controls, and a managed MCP server whose live OpenShell policy rule is missing fails export (`drifted`) without writing YAML (published Agent Configs releases also can't read `kind: api` `rules` yet, so the command stops without writing output when an exported integration requires them).
 Unmanaged remote MCP servers whose host and port are absent from the source `network_policies`, or that declare unapproved literal custom headers, disallowed credential header names, or multiple header templates, are omitted into the export report (`omitted`) without creating an API integration (only allowlisted non-secret metadata headers, non-secret URL query parameters, and one verified credential placeholder under `Authorization` or an allowed API-key header are exported; managed MCP servers with unapproved headers or embedded URL credentials fail export without writing YAML).
 It flags user-supplied skill directories, externally operated MCP services, and local `stdio` MCP file dependencies as `review` entries in the export report.
 The export leaves out settings that have no confirmed v1 equivalent or require manual preparation and lists each one in the export report.

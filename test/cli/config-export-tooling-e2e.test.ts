@@ -15,6 +15,8 @@ vi.mock("../../src/lib/adapters/config/live-export-source", async (importOrigina
 
 vi.mock("../../src/lib/adapters/config/v1-release-pins", () => ({
   lookupV1ImagePin: mocks.lookupV1ImagePin,
+  latestV1Release: async () => undefined,
+  isV1ReleaseTag: () => true,
 }));
 
 import {
