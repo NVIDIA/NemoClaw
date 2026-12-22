@@ -388,15 +388,16 @@ describe("messaging export (#15389)", () => {
   // The operator stops a channel in the source sandbox before apply, or routes its webhook away
   // after it, so each channel's report entry says how to return to the source. A stop or a start
   // changes the running channel only at the rebuild, so the entry names the rebuild and the check
-  // for both. A webhook's entry has neither.
-  it("tells the operator to rebuild the source sandbox after a channel stop and after the start that returns the channel", async () => {
+  // for both. Removing the v1 sandbox stops every channel it ran, so the entry asks for the start of
+  // each stopped channel. A webhook's entry has none of this.
+  it("tells the operator to rebuild the source sandbox after a channel stop and after the start that returns every stopped channel", async () => {
     const { omissions } = await exportMessaging("hermes", [
       ...TELEGRAM_AND_DISCORD,
       { id: "slack" },
       { id: "teams" },
     ]);
     const startAgain = expect.stringMatching(
-      /run this CLI's rebuild command\..* Apply only after the rebuild has finished and the bot no longer answers.* Remove the v1 sandbox first.* Then run the channels start command for the channel in the source sandbox, and rebuild that sandbox.* Before the next apply, stop the channel, rebuild the source sandbox, and check that the bot no longer answers/,
+      /run this CLI's rebuild command\..* Apply only after the rebuild has finished and the bot no longer answers.* Remove the v1 sandbox first.* run the channels start command in the source sandbox for each channel that you stopped, and then rebuild that sandbox once.* Before the next apply, stop each of those channels again, rebuild the source sandbox, and check that no bot answers/,
     );
 
     expect(

@@ -107,12 +107,12 @@ function operatorStep(exported: ChannelExport): string {
  * How the operator returns to the source sandbox when the channel does not work on v1. A webhook's
  * source keeps running. Any other channel is stopped there before apply, and a failed apply keeps
  * the v1 sandbox that it created. A start changes the running channel only at a rebuild, as a stop
- * does.
+ * does, and removing the v1 sandbox stops every channel that it ran.
  */
 function recovery(exported: ChannelExport): string {
   return exported.serviceExposure
     ? "Keep the channel running in the source sandbox until the bot replies from v1. If the bot does not reply, route the messaging endpoint back to the source host and check that it replies there."
-    : "If apply fails or the bot does not reply, you can run the channel in the source sandbox again. Remove the v1 sandbox first, because a failed apply keeps the sandbox that it created and two deployments must not use one bot token. The Agent Configs CLI's destroy command removes it with that deployment's state directory, and deletes its sandbox files and conversation history. This CLI's destroy command deletes the source sandbox instead. Then run the channels start command for the channel in the source sandbox, and rebuild that sandbox as you did after the stop. After the rebuild, check that the bot replies. Before the next apply, stop the channel, rebuild the source sandbox, and check that the bot no longer answers.";
+    : "If apply fails or the bot does not reply, you can run the channel in the source sandbox again. Remove the v1 sandbox first, because a failed apply keeps the sandbox that it created and two deployments must not use one bot token. The Agent Configs CLI's destroy command removes it with that deployment's state directory, and deletes its sandbox files and conversation history. This CLI's destroy command deletes the source sandbox instead. Removing the v1 sandbox stops every channel of that deployment, so run the channels start command in the source sandbox for each channel that you stopped, and then rebuild that sandbox once. After the rebuild, check that each bot replies. Before the next apply, stop each of those channels again, rebuild the source sandbox, and check that no bot answers from it.";
 }
 
 function exportedChannelNotes(

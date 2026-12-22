@@ -486,9 +486,9 @@ Do not run `$$nemoclaw <name> destroy`, which deletes the source sandbox.
 The Agent Configs `destroy` deletes that deployment's sandbox files and conversation history.
 It also stops every other channel of that deployment, so return each of them to the source sandbox.
 If it refuses, follow the Agent Configs recovery steps, and keep the source channel stopped until the v1 sandbox is gone.
-Then run `channels start` for the channel in the source sandbox, and rebuild the sandbox as you did after `channels stop`.
-After the rebuild, check that the bot replies.
-Before the next apply, stop the channel, rebuild the source sandbox, and check again that the bot no longer answers.
+Then run `channels start` in the source sandbox for every channel that you stopped for that deployment, and rebuild the sandbox once, as you did after `channels stop`.
+After the rebuild, check that each bot replies.
+Before the next apply, stop each of those channels again, rebuild the source sandbox, and check that no bot answers from it.
 For Teams, route the messaging endpoint back to the source host if you changed it, and check that the bot replies there.
 Export fails when the persisted messaging plan is malformed or belongs to another sandbox or agent.
 Export also fails when the plan differs from the plan the sandbox was built with, such as after a channel change without a rebuild.
