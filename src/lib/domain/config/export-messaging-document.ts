@@ -92,14 +92,27 @@ function applyCheck(exported: ChannelExport): string {
 }
 
 /**
+ * The operator's step that the YAML cannot carry. A stop changes the running channel only when the
+ * source sandbox is rebuilt. The stop command offers that rebuild, and queues the change when the
+ * rebuild does not run. A webhook's source keeps running, so its step comes after apply and has no
+ * stop.
+ */
+function operatorStep(exported: ChannelExport): string {
+  return exported.serviceExposure
+    ? exported.operatorNote
+    : `${exported.operatorNote} The channel keeps running until the source sandbox is rebuilt. The channels stop command offers the rebuild. If you decline it, or the command runs without a terminal, run this CLI's rebuild command. The channels status command reports the stop as soon as it is recorded, so it does not show whether the channel has stopped. Apply only after the rebuild has finished and the bot no longer answers from the source sandbox.`;
+}
+
+/**
  * How the operator returns to the source sandbox when the channel does not work on v1. A webhook's
  * source keeps running. Any other channel is stopped there before apply, and a failed apply keeps
- * the v1 sandbox that it created.
+ * the v1 sandbox that it created. A start changes the running channel only at a rebuild, as a stop
+ * does.
  */
 function recovery(exported: ChannelExport): string {
   return exported.serviceExposure
     ? "Keep the channel running in the source sandbox until the bot replies from v1. If the bot does not reply, route the messaging endpoint back to the source host and check that it replies there."
-    : "If apply fails or the bot does not reply, you can run the channel in the source sandbox again. Remove the v1 sandbox first, because a failed apply keeps the sandbox that it created and two deployments must not use one bot token. The Agent Configs CLI's destroy command removes it with that deployment's state directory, and deletes its sandbox files and conversation history. This CLI's destroy command deletes the source sandbox instead. Then run the channels start command for the channel in the source sandbox and check that the bot replies. Stop the channel again before the next apply.";
+    : "If apply fails or the bot does not reply, you can run the channel in the source sandbox again. Remove the v1 sandbox first, because a failed apply keeps the sandbox that it created and two deployments must not use one bot token. The Agent Configs CLI's destroy command removes it with that deployment's state directory, and deletes its sandbox files and conversation history. This CLI's destroy command deletes the source sandbox instead. Then run the channels start command for the channel in the source sandbox, and rebuild that sandbox as you did after the stop. After the rebuild, check that the bot replies. Before the next apply, stop the channel, rebuild the source sandbox, and check that the bot no longer answers.";
 }
 
 function exportedChannelNotes(
@@ -115,7 +128,7 @@ function exportedChannelNotes(
     {
       field,
       kind: "review",
-      message: `${field}: set ${names.join(" and ")} on the host that runs apply; the YAML holds only ${held}. ${exported.operatorNote} ${applyCheck(exported)} Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies. ${recovery(exported)}`,
+      message: `${field}: set ${names.join(" and ")} on the host that runs apply; the YAML holds only ${held}. ${operatorStep(exported)} ${applyCheck(exported)} Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again. Send the bot a message after apply to check that it replies. ${recovery(exported)}`,
     },
     ...(Object.keys(sourceOnly).length > 0
       ? [

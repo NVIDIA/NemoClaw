@@ -462,9 +462,16 @@ For each one, the report gives the reason, the channel's non-secret settings, an
 The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
 An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.
 After the export writes the YAML, run `channels stop` for each exported Telegram, Discord, or Slack channel in the source sandbox.
-Run it before apply.
-If the command writes no YAML, leave each channel running.
-The command keeps the channel's credentials, so `channels start` can bring the channel back.
+`channels stop` records the channel as paused at once, but the channel keeps running until the source sandbox is rebuilt.
+`channels status` reports that record, so it does not show whether the channel has stopped.
+`channels stop` offers the rebuild.
+If you decline it, or the command runs with `NEMOCLAW_NON_INTERACTIVE=1` or without a terminal on stdin, run `$$nemoclaw <name> rebuild` yourself.
+Add `--yes` when there is no terminal.
+One rebuild applies every stop that is queued.
+Apply only after the rebuild has finished and the bot no longer answers from the source sandbox.
+Do not export again while a channel is stopped, because the export fails before the rebuild and leaves the channel out after it.
+If the export writes no YAML, leave each channel running.
+`channels stop` keeps the channel's credentials, so `channels start` can bring the channel back.
 Two deployments must not use one bot token at the same time.
 Keep a Teams channel running in the source sandbox until the bot replies from v1, because Teams delivers messages only to the bot's messaging endpoint.
 Set each credential variable of an exported channel on the applying host before apply.
@@ -479,8 +486,9 @@ Do not run `$$nemoclaw <name> destroy`, which deletes the source sandbox.
 The Agent Configs `destroy` deletes that deployment's sandbox files and conversation history.
 It also stops every other channel of that deployment, so return each of them to the source sandbox.
 If it refuses, follow the Agent Configs recovery steps, and keep the source channel stopped until the v1 sandbox is gone.
-Then run `channels start` for the channel in the source sandbox, and check that the bot replies.
-Stop the channel again before the next apply.
+Then run `channels start` for the channel in the source sandbox, and rebuild the sandbox as you did after `channels stop`.
+After the rebuild, check that the bot replies.
+Before the next apply, stop the channel, rebuild the source sandbox, and check again that the bot no longer answers.
 For Teams, route the messaging endpoint back to the source host if you changed it, and check that the bot replies there.
 Export fails when the persisted messaging plan is malformed or belongs to another sandbox or agent.
 Export also fails when the plan differs from the plan the sandbox was built with, such as after a channel change without a rebuild.
