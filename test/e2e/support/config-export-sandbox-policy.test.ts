@@ -8,9 +8,9 @@ import {
   authoredPolicyPreset,
   checkAuthoredPolicyExport,
   expectsExportRefusal,
-  IMAGE_POLICY_SECTIONS,
   type AuthoredPolicyRule,
 } from "../live/config-export/config-export-sandbox-policy.ts";
+import { IMAGE_POLICY_SECTIONS } from "../../../src/lib/domain/config/export-document.ts";
 
 const SANDBOX = "e2e-net-policy";
 const RULE: AuthoredPolicyRule = {
@@ -100,6 +100,16 @@ describe("authored policy export check", () => {
       (entry: Record<string, any>) => entry.binaries.push({ path: "/usr/bin/node" }),
     ],
     ["another port", (entry: Record<string, any>) => (entry.endpoints[0].port = 1)],
+    ["another protocol", (entry: Record<string, any>) => (entry.endpoints[0].protocol = "tcp")],
+    [
+      "audit-only enforcement",
+      (entry: Record<string, any>) => (entry.endpoints[0].enforcement = "audit"),
+    ],
+    [
+      "wider allowed IPs",
+      (entry: Record<string, any>) => (entry.endpoints[0].allowed_ips = ["0.0.0.0/0"]),
+    ],
+    ["no allowed IPs", (entry: Record<string, any>) => delete entry.endpoints[0].allowed_ips],
   ])("fails when the exported rule has %s", (_label, change) => {
     const raw = exportedDocument({ networkPolicies: withEntry(change) });
     expect(checkAuthoredPolicyExport(raw, SANDBOX, RULE, []).ruleCarried).toBe(false);

@@ -390,7 +390,7 @@ OpenShell lets an approved grant reach only public addresses, while an authored 
 Writing the grant as an authored rule would allow more than the source, and leaving it out would drop access that the source has.
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
 v1 applies OpenShell defaults to sections that an explicit policy omits.
-The export report lists each omitted entry, endpoint, and section, and flags the network-rule binaries as source-image paths to review.
+The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
 OpenClaw exports for attached Ollama with a managed proxy and the fixed managed vLLM profile include a named service whose `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
 The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.

@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import YAML from "yaml";
 
+import { IMAGE_POLICY_SECTIONS } from "../../../../src/lib/domain/config/export-document.ts";
 import { hasExportExcludedMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
 import { load } from "../../../../src/lib/state/registry/persistence.ts";
 import { resultText } from "../../fixtures/clients/command.ts";
@@ -21,9 +22,6 @@ import {
   parseNetworkPolicyCurlOutput,
 } from "../../support/network-policy-probe.ts";
 import { createV1ParseConsumer, summarizeV1Parse } from "../../../support/v1-parse-consumer.ts";
-
-/** Sections that describe the V0 image; export leaves them out and reports each one. */
-export const IMAGE_POLICY_SECTIONS = ["filesystem_policy", "process", "landlock"] as const;
 
 /** One user-authored REST rule: GET on one path, for one binary, to one host port. */
 export interface AuthoredPolicyRule {
@@ -125,6 +123,9 @@ function carriesRule(explicit: Mapping, rule: AuthoredPolicyRule): boolean {
     ? entry.binaries.map((binary) => (isMapping(binary) ? binary.path : binary))
     : null;
   return (
+    endpoint.protocol === "rest" &&
+    endpoint.enforcement === "enforce" &&
+    isDeepStrictEqual(endpoint.allowed_ips, PRIVATE_RANGES) &&
     isDeepStrictEqual(allows, [{ method: "GET", path: rule.path, keys: ["allow"] }]) &&
     isDeepStrictEqual(binaries, [rule.binary]) &&
     !("deny_rules" in endpoint)
@@ -178,7 +179,10 @@ async function startPathServer(): Promise<{
   return {
     port: address.port,
     requests,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      ),
   };
 }
 
