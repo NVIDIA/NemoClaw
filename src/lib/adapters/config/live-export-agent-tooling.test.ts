@@ -1082,4 +1082,46 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       : formatConfigExportFailure(splitExported.outcome.failure);
     expect(splitDiag).not.toContain(splitArgCanary);
   });
+
+  it("refuses export without YAML output when an enabled stdio MCP server has neither command nor url", async () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    fs.mkdirSync(openclawDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({
+        mcp: {
+          servers: {
+            brokenStdio: {
+              transport: "stdio",
+            },
+          },
+        },
+      }),
+    );
+
+    const cmd = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(cmd[0]!, cmd.slice(1), { encoding: "utf8" });
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.mcpServers).toEqual([
+      expect.objectContaining({
+        kind: "stdio",
+        name: "brokenStdio",
+        enabled: true,
+        command: "",
+      }),
+    ]);
+
+    const { exportSnapshots } = await import("../../actions/config/export-test-fixture");
+    const { snapshot } = await import("../../domain/config/export-source-test-fixture");
+    const outputPath = path.join(root, "refused-empty-stdio.yaml");
+    const exported = await exportSnapshots([{ ...snapshot(), agentTooling: parsed }], {
+      kind: "file",
+      outputPath,
+      force: true,
+    });
+    expect(exported.outcome.ok).toBe(false);
+    expect(exported.writeStdout).not.toHaveBeenCalled();
+    expect(fs.existsSync(outputPath)).toBe(false);
+  });
 });

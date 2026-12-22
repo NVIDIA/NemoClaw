@@ -906,6 +906,17 @@ function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificatio
       },
     };
   }
+  const command = server.command.trim();
+  if (!command) {
+    return {
+      kind: "rejected",
+      finding: finding(
+        "spec.sandboxes[].agent.mcp.servers",
+        "unsupported",
+        "Local stdio MCP server must declare a non-empty command.",
+      ),
+    };
+  }
   const envCheck = filterSafeStdioEnv(server.safeEnv);
   return {
     kind: "verified",
@@ -913,7 +924,7 @@ function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificatio
       kind: "stdio",
       name: server.name,
       sourceField: server.sourceField,
-      command: server.command,
+      command,
       args: [...server.args],
       env: envCheck.env,
       omittedEnvCount: server.secretEnvCount + envCheck.droppedCount,
