@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { loadAgent } from "../../../src/lib/agent/defs.ts";
+import {
+  DEFAULT_OPENROUTER_MODEL,
+  resolveAgentDefaultCloudModel,
+} from "../../../src/lib/inference/config.ts";
 import { getSandbox } from "../../../src/lib/state/registry.ts";
 import { loadSession } from "../../../src/lib/state/onboard-session.ts";
 import { execTimeout, testTimeout } from "../../helpers/timeouts.ts";
@@ -28,15 +33,21 @@ test(
   "deferred-onboarding: the installed agent onboards after credentials arrive",
   { timeout: testTimeout(45 * 60_000), meta: { e2ePhases: PHASES } },
   async ({ artifacts, cleanup, host, lifecycle, runtimeProvider, sandbox, secrets, progress }) => {
-    const credential = secrets.required("NVIDIA_API_KEY");
     const agent = process.env.NEMOCLAW_AGENT as "hermes" | "langchain-deepagents-code";
     expect(["hermes", "langchain-deepagents-code"]).toContain(agent);
+    const isDcode = agent === "langchain-deepagents-code";
+    const credential = secrets.required(isDcode ? "NVIDIA_INFERENCE_API_KEY" : "NVIDIA_API_KEY");
+    const credentialEnv = isDcode ? "OPENROUTER_API_KEY" : "NVIDIA_INFERENCE_API_KEY";
     const cli = agent === "hermes" ? "nemohermes" : "nemo-deepagents";
     const redactionValues = secrets.redactionValues();
     const env: NodeJS.ProcessEnv = {
       ...buildAvailabilityProbeEnv(),
       NEMOCLAW_AGENT: agent,
       NEMOCLAW_PROVIDER: "build",
+      // This case leaves the model selection to onboarding, regardless of the invoking shell.
+      NEMOCLAW_MODEL: undefined,
+      NEMOCLAW_COMPAT_MODEL: undefined,
+      NEMOCLAW_ENDPOINT_URL: undefined,
       NEMOCLAW_SANDBOX_NAME: SANDBOX_NAME,
       NEMOCLAW_NON_INTERACTIVE: "1",
       NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1",
@@ -114,6 +125,10 @@ test(
         "NVIDIA_API_KEY",
         "-u",
         "NEMOCLAW_PROVIDER_KEY",
+        "-u",
+        "OPENROUTER_API_KEY",
+        "-u",
+        "COMPATIBLE_API_KEY",
         "bash",
         "install.sh",
         "--non-interactive",
@@ -137,7 +152,11 @@ test(
     expect(JSON.parse(deferred.stdout)).toEqual([]);
 
     progress.phase("complete the deferred installation");
-    const onboardEnv = { ...env, NVIDIA_INFERENCE_API_KEY: credential };
+    const onboardEnv = {
+      ...env,
+      NEMOCLAW_PROVIDER: isDcode ? "openrouter" : "build",
+      [credentialEnv]: credential,
+    };
     const onboarded = await host.command(cli, ["onboard", "--non-interactive", "--yes"], {
       ...commandOptions,
       env: onboardEnv,
@@ -151,7 +170,21 @@ test(
       captureGatewayLog: true,
     });
     expect(onboarded.exitCode, resultText(onboarded)).toBe(0);
-    expect(getSandbox(SANDBOX_NAME)?.agent).toBe(agent);
+    const entry = getSandbox(SANDBOX_NAME);
+    const expectedAgentState = {
+      hermes: {
+        agent: "hermes",
+        model: resolveAgentDefaultCloudModel(loadAgent(agent)),
+      },
+      "langchain-deepagents-code": {
+        agent: "langchain-deepagents-code",
+        provider: "openrouter-api",
+        model: DEFAULT_OPENROUTER_MODEL,
+        credentialEnv: "OPENROUTER_API_KEY",
+        endpointUrl: "https://openrouter.ai/api/v1",
+      },
+    };
+    expect(entry).toMatchObject(expectedAgentState[agent]);
     expect(loadSession()).toMatchObject({ status: "complete", sandboxName: SANDBOX_NAME });
     assertStockManagedImageReceipt({
       environment: onboardEnv,

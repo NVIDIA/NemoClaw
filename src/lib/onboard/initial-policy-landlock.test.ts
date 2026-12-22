@@ -14,6 +14,7 @@ vi.mock("./openshell-version", async (importOriginal) => ({
   },
 }));
 
+import { qualifyEffectivePolicy } from "../actions/config/observe-export-source";
 import { prepareInitialSandboxCreatePolicy } from "./initial-policy";
 
 it.each(
@@ -69,9 +70,18 @@ it.each([
   const original = fs.readFileSync(source, "utf8");
   const policy = prepareInitialSandboxCreatePolicy(source, [], { agentName: agent });
   try {
-    const effective = YAML.parse(fs.readFileSync(policy.policyPath, "utf8"));
+    const document = fs.readFileSync(policy.policyPath, "utf8");
+    const effective = YAML.parse(document);
     const baseline = YAML.parse(original);
     expect(effective.landlock).toEqual({ ...baseline.landlock, compatibility: mode });
+    expect(
+      qualifyEffectivePolicy({ sandboxId: "landlock-export", revision: "1", document }),
+    ).toEqual({
+      kind: "verified",
+      sandboxId: "landlock-export",
+      revision: "1",
+      canonical: effective,
+    });
     expect(effective.filesystem_policy).toEqual(baseline.filesystem_policy);
     expect(fs.readFileSync(source, "utf8")).toBe(original);
   } finally {

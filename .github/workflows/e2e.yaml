@@ -3260,7 +3260,7 @@ jobs:
       NEMOCLAW_CLI_BIN: ${{ github.workspace }}/bin/nemoclaw.js
       NEMOCLAW_RUN_LIVE_E2E: "1"
       NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1"
-      NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1"
+      NEMOCLAW_ENDPOINT_URL: ${{ (matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code') && 'https://openrouter.ai/api/v1' || 'https://integrate.api.nvidia.com/v1' }}
       NEMOCLAW_MODEL: ${{ (matrix.id == 'ubuntu-repo-cloud-openclaw' || matrix.id == 'ubuntu-policy-custom-missing-presets-negative') && 'nvidia/nemotron-3.5-super-vl-120b-a12b' || 'nvidia/nemotron-3-ultra-550b-a55b' }}
       NEMOCLAW_COMPAT_MODEL: ${{ (matrix.id == 'ubuntu-repo-cloud-openclaw' || matrix.id == 'ubuntu-policy-custom-missing-presets-negative') && 'nvidia/nemotron-3.5-super-vl-120b-a12b' || 'nvidia/nemotron-3-ultra-550b-a55b' }}
       NEMOCLAW_GATEWAY_RUNTIME: ${{ matrix.runtime_provider }}
@@ -3400,7 +3400,7 @@ jobs:
       - name: Run live E2E tests
         env:
           E2E_TARGET_ID: ${{ matrix.id }}
-          NVIDIA_INFERENCE_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}
+          NVIDIA_INFERENCE_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets[matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && 'OPENROUTER_API_KEY' || 'NVIDIA_API_KEY'] || '' }}
           TARGET_ID: ${{ matrix.id }}
         run: |
           set -euo pipefail

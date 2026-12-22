@@ -239,7 +239,7 @@ const GUARDED_DOCKER_HUB_AUTH_REQUIRED = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} &
 const GUARDED_DOCKER_HUB_USERNAME = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_USERNAME || '' }}`;
 const GUARDED_DOCKER_HUB_TOKEN = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_TOKEN || '' }}`;
 const GUARDED_HERMES_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.OPENROUTER_API_KEY || '' }}`;
-const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}`;
+const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets[matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && 'OPENROUTER_API_KEY' || 'NVIDIA_API_KEY'] || '' }}`;
 const RUNNER_ROUTING_OUTPUT = "${{ steps.runner_routing.outputs.runner_routing }}";
 const RUNNER_ROUTING_STEP_NAME = "Build trusted larger-runner routing";
 const RUNNER_ROUTING_SCRIPT = [
@@ -1385,6 +1385,17 @@ function validateHostedCompatibleInferenceFlag(
   }
   if (jobEnv.NEMOCLAW_E2E_USE_HOSTED_INFERENCE !== "1") {
     errors.push(`${jobName} job must enable hosted-compatible inference mode`);
+  }
+}
+
+function validateLiveHostedEndpoint(errors: string[], jobEnv: WorkflowRecord): void {
+  if (
+    jobEnv.NEMOCLAW_ENDPOINT_URL !==
+    "${{ (matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code') && 'https://openrouter.ai/api/v1' || 'https://integrate.api.nvidia.com/v1' }}"
+  ) {
+    errors.push(
+      "live E2E endpoint must select canonical OpenRouter only for the typed DCode target and NVIDIA for other targets",
+    );
   }
 }
 
@@ -3215,6 +3226,7 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
     errors.push("live job must set NEMOCLAW_RUN_LIVE_E2E=1");
   }
   validateHostedCompatibleInferenceFlag(errors, "live", jobEnv);
+  validateLiveHostedEndpoint(errors, jobEnv);
   if (!stringValue(jobEnv.E2E_ARTIFACT_DIR).includes("e2e-artifacts/live")) {
     errors.push("live job must write artifacts under e2e-artifacts/live");
   }

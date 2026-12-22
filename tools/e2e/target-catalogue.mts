@@ -850,8 +850,11 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       targetId: "deferred-onboarding",
       displayName: `Installation: ${displayName} onboards after credentials arrive`,
       agentRuntime: agent,
-      environmentOrInferenceEndpoint: "Ubuntu; deferred NVIDIA hosted inference onboarding",
-      profile: "nvidia-api",
+      environmentOrInferenceEndpoint:
+        agent === "langchain-deepagents-code"
+          ? "Ubuntu; deferred OpenRouter hosted inference onboarding"
+          : "Ubuntu; deferred NVIDIA hosted inference onboarding",
+      profile: agent === "langchain-deepagents-code" ? "nvidia-inference" : "nvidia-api",
       prAdvisorSelectable: true,
       testFile: "test/e2e/live/deferred-onboarding.test.ts",
       timeoutMinutes: 60,

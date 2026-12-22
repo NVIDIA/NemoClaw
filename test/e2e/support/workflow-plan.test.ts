@@ -136,6 +136,10 @@ describe("E2E workflow plan", () => {
     ).toEqual([
       ["deferred-onboarding-hermes", "docker"],
       ["deferred-onboarding-hermes", "podman"],
+    ]);
+    expect(
+      plan.catalogueMatrices["nvidia-inference"].map((row) => [row.id, row.runtime_provider]),
+    ).toEqual([
       ["deferred-onboarding-langchain-deepagents-code", "docker"],
       ["deferred-onboarding-langchain-deepagents-code", "podman"],
     ]);
@@ -1387,7 +1391,7 @@ describe("E2E workflow plan", () => {
     );
     expect(complete.stdout).toContain("### Repeated outcomes with distinct evidence");
     expect(complete.stdout).toContain(
-      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime |",
+      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime and environment or inference endpoint |",
     );
     expect(complete.stdout).toContain("### Intentional exclusions");
     expect(complete.stdout).toContain("llama-cpp-dgx-spark-qualification");

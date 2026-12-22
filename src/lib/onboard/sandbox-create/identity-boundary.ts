@@ -127,7 +127,10 @@ export class OnboardSnapshotRestoreIncompleteError extends Error {
   constructor(sandboxName: string, cause?: unknown) {
     const detail = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
     super(
-      `State restoration for '${sandboxName}' is incomplete.${detail ? ` ${detail}` : ""} The original snapshot and verified replacement were preserved. Run 'nemoclaw onboard --resume' to retry that snapshot; do not back up the partial replacement.`,
+      `State restoration for '${sandboxName}' is incomplete.\n` +
+        "The original snapshot and verified replacement were preserved.\n" +
+        "Run 'nemoclaw onboard --resume' to retry that snapshot; do not back up the partial replacement." +
+        (detail ? `\nRestore cause: ${detail}` : ""),
       { cause },
     );
     this.name = "OnboardSnapshotRestoreIncompleteError";

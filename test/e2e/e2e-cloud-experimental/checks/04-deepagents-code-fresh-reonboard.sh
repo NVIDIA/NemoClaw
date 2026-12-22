@@ -17,6 +17,11 @@ CLI="${NEMOCLAW_CLI_BIN:-${REPO}/bin/nemoclaw.js}"
 PREFIX="04-deepagents-code-fresh-reonboard"
 HOSTED_ENDPOINT="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"
 HOSTED_ENDPOINT="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT")"
+DCODE_PROVIDER="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT" --dcode-provider)"
+DCODE_IDENTITY_PROVIDER=compatible-endpoint
+if [ "$DCODE_PROVIDER" = openrouter ]; then
+  DCODE_IDENTITY_PROVIDER=openrouter
+fi
 CREDENTIAL_CANARY="nemoclaw-dcode-config-get-canary"
 REJECTED_MUTATION_MODEL="nemoclaw-rejected-config-mutation"
 PERSONAL_LOGIN_PROFILE="/sandbox/.bash_profile"
@@ -101,8 +106,8 @@ assert_identity() {
   observed_model="$(identity_field "$output" Model)"
   endpoint="$(identity_field "$output" Endpoint)"
   [ "$route" = "inference" ] || fail "$phase identity route is '${route:-missing}'"
-  [ "$provider" = "compatible-endpoint" ] || fail "$phase identity provider is '${provider:-missing}'"
-  [ "$observed_model" = "openai:${model}" ] || fail "$phase identity model is '${observed_model:-missing}'"
+  [ "$provider" = "$DCODE_IDENTITY_PROVIDER" ] || fail "$phase identity provider is '${provider:-missing}'"
+  [ "$observed_model" = "${DCODE_PROVIDER}:${model}" ] || fail "$phase identity model is '${observed_model:-missing}'"
   [ "$endpoint" = "$HOSTED_ENDPOINT" ] || fail "$phase identity endpoint is '${endpoint:-missing}'"
 }
 
@@ -142,10 +147,10 @@ import tomllib
 import tomli_w
 
 path = Path("/sandbox/.deepagents/config.toml")
-model, credential_canary = sys.argv[1:]
+model, credential_canary, expected_provider = sys.argv[1:]
 original = path.read_text(encoding="utf-8")
 config = tomllib.loads(original)
-assert config["models"]["default"] == f"openai:{model}"
+assert config["models"]["default"] == f"{expected_provider}:{model}"
 config["update"] = {"check": True, "auto_update": True}
 config["ui"] = {"show_scrollbar": True, "show_url_open_toast": False, "theme": "discard"}
 config["threads"] = {
@@ -184,11 +189,11 @@ import sys
 import tomllib
 
 path = Path("/sandbox/.deepagents/config.toml")
-model, credential_canary, endpoint = sys.argv[1:]
+model, credential_canary, endpoint, expected_provider = sys.argv[1:]
 text = path.read_text(encoding="utf-8")
 config = tomllib.loads(text)
-provider = config["models"]["providers"]["openai"]
-assert config["models"]["default"] == f"openai:{model}"
+provider = config["models"]["providers"][expected_provider]
+assert config["models"]["default"] == f"{expected_provider}:{model}"
 assert provider["models"] == [model]
 assert provider["api_key_env"] == "COMPATIBLE_API_KEY"
 assert provider["base_url"] == endpoint
@@ -237,7 +242,8 @@ if ! identity_before="$(dcode_identity)"; then
   fail "could not read initial dcode identity"
 fi
 model_a="$(identity_field "$identity_before" Model)"
-model_a="${model_a#openai:}"
+[[ "$model_a" == "${DCODE_PROVIDER}:"* ]] || fail "initial identity has the wrong adapter"
+model_a="${model_a#"${DCODE_PROVIDER}:"}"
 [ -n "$model_a" ] || fail "initial dcode identity did not report a model"
 assert_identity "$identity_before" "$model_a" "initial"
 pass "initial live identity reports model A"
@@ -285,15 +291,15 @@ pass "system hook isolates managed exec while ordinary login preserves personal 
 seed_source="$(seed_config_source)"
 seed_output="$(
   openshell sandbox exec --name "$SANDBOX_NAME" -- \
-    /opt/venv/bin/python3 -I -c "$seed_source" "$model_a" "$CREDENTIAL_CANARY" 2>&1
+    /opt/venv/bin/python3 -I -c "$seed_source" "$model_a" "$CREDENTIAL_CANARY" "$DCODE_PROVIDER" 2>&1
 )" || fail "could not seed complete native DCode config"
 printf '%s\n' "$seed_output" | grep -Fq "NEMOCLAW_DCODE_NATIVE_CONFIG_SEEDED" || fail "native config seed marker is missing"
 pass "seeded declared and unrecognized native config state"
 
 config_json="$("$CLI" "$SANDBOX_NAME" config get 2>&1)" || fail "config get failed for live DCode TOML: $config_json"
-CONFIG_JSON="$config_json" MODEL_A="$model_a" CREDENTIAL_CANARY="$CREDENTIAL_CANARY" node -e '
+CONFIG_JSON="$config_json" MODEL_A="$model_a" DCODE_PROVIDER="$DCODE_PROVIDER" CREDENTIAL_CANARY="$CREDENTIAL_CANARY" node -e '
 const config = JSON.parse(process.env.CONFIG_JSON);
-if (config.models?.default !== "openai:" + process.env.MODEL_A) process.exit(1);
+if (config.models?.default !== process.env.DCODE_PROVIDER + ":" + process.env.MODEL_A) process.exit(1);
 if (Object.hasOwn(config, "gateway")) process.exit(1);
 if (config.headers?.authorization !== "[STRIPPED_BY_MIGRATION]") process.exit(1);
 if (JSON.stringify(config).includes(process.env.CREDENTIAL_CANARY)) process.exit(1);
@@ -301,15 +307,15 @@ if (JSON.stringify(config).includes(process.env.CREDENTIAL_CANARY)) process.exit
 pass "config get parses live DCode TOML and redacts credentials"
 
 config_model_json="$("$CLI" "$SANDBOX_NAME" config get --key models.default 2>&1)" || fail "keyed config get failed for live DCode TOML: $config_model_json"
-CONFIG_MODEL_JSON="$config_model_json" MODEL_A="$model_a" node -e '
-if (JSON.parse(process.env.CONFIG_MODEL_JSON) !== "openai:" + process.env.MODEL_A) process.exit(1);
+CONFIG_MODEL_JSON="$config_model_json" MODEL_A="$model_a" DCODE_PROVIDER="$DCODE_PROVIDER" node -e '
+if (JSON.parse(process.env.CONFIG_MODEL_JSON) !== process.env.DCODE_PROVIDER + ":" + process.env.MODEL_A) process.exit(1);
 ' || fail "keyed config get did not return model A"
 pass "keyed config get returns the live model"
 
 config_yaml="$("$CLI" "$SANDBOX_NAME" config get --format yaml 2>&1)" || fail "YAML config get failed for live DCode TOML: $config_yaml"
-CONFIG_YAML="$config_yaml" MODEL_A="$model_a" CREDENTIAL_CANARY="$CREDENTIAL_CANARY" node -e '
+CONFIG_YAML="$config_yaml" MODEL_A="$model_a" DCODE_PROVIDER="$DCODE_PROVIDER" CREDENTIAL_CANARY="$CREDENTIAL_CANARY" node -e '
 const config = require("yaml").parse(process.env.CONFIG_YAML);
-if (config.models?.default !== "openai:" + process.env.MODEL_A) process.exit(1);
+if (config.models?.default !== process.env.DCODE_PROVIDER + ":" + process.env.MODEL_A) process.exit(1);
 if (Object.hasOwn(config, "gateway")) process.exit(1);
 if (config.headers?.authorization !== "[STRIPPED_BY_MIGRATION]") process.exit(1);
 if (JSON.stringify(config).includes(process.env.CREDENTIAL_CANARY)) process.exit(1);
@@ -319,7 +325,7 @@ pass "YAML config get preserves the sanitized live DCode shape"
 config_sha_before="$(sandbox_exec "sha256sum /sandbox/.deepagents/config.toml | awk '{print \$1}'")" || fail "could not hash DCode config before rejected mutation"
 [[ "$config_sha_before" =~ ^[0-9a-f]{64}$ ]] || fail "invalid pre-mutation DCode config hash"
 set +e
-config_set_output="$("$CLI" "$SANDBOX_NAME" config set --key models.default --value "openai:$REJECTED_MUTATION_MODEL" 2>&1)"
+config_set_output="$("$CLI" "$SANDBOX_NAME" config set --key models.default --value "${DCODE_PROVIDER}:$REJECTED_MUTATION_MODEL" 2>&1)"
 config_set_status=$?
 set -e
 [ "$config_set_status" -ne 0 ] || fail "config set unexpectedly mutated native DCode config"
@@ -362,8 +368,8 @@ assert_identity "$identity_after" "$model_a" "fresh"
 pass "live dcode identity preserves the selected model"
 
 config_model_after_json="$("$CLI" "$SANDBOX_NAME" config get --key models.default 2>&1)" || fail "keyed config get failed after re-onboard: $config_model_after_json"
-CONFIG_MODEL_JSON="$config_model_after_json" MODEL_A="$model_a" node -e '
-if (JSON.parse(process.env.CONFIG_MODEL_JSON) !== "openai:" + process.env.MODEL_A) process.exit(1);
+CONFIG_MODEL_JSON="$config_model_after_json" MODEL_A="$model_a" DCODE_PROVIDER="$DCODE_PROVIDER" node -e '
+if (JSON.parse(process.env.CONFIG_MODEL_JSON) !== process.env.DCODE_PROVIDER + ":" + process.env.MODEL_A) process.exit(1);
 ' || fail "keyed config get did not return the preserved model after re-onboard"
 pass "keyed config get reports the preserved model after re-onboard"
 
@@ -415,7 +421,7 @@ pass "fresh re-onboard restores the complete native config byte-for-byte"
 verify_source="$(verify_config_source)"
 verify_output="$(
   openshell sandbox exec --name "$SANDBOX_NAME" -- \
-    /opt/venv/bin/python3 -I -c "$verify_source" "$model_a" "$CREDENTIAL_CANARY" "$HOSTED_ENDPOINT" 2>&1
+    /opt/venv/bin/python3 -I -c "$verify_source" "$model_a" "$CREDENTIAL_CANARY" "$HOSTED_ENDPOINT" "$DCODE_PROVIDER" 2>&1
 )" || fail "live DCode config does not preserve the complete native-state boundary"
 printf '%s\n' "$verify_output" | grep -Fq "NEMOCLAW_DCODE_FRESH_CONFIG_VERIFIED" || fail "fresh config verification marker is missing"
 pass "config keeps declared and unrecognized native state"
