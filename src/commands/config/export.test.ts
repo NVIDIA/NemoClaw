@@ -27,6 +27,7 @@ vi.mock("../../lib/domain/config/export-document", () => ({
 vi.mock("../../lib/adapters/config/v1-release-pins", () => ({
   lookupV1ImagePin: mocks.lookupV1ImagePin,
   latestV1Release: async () => undefined,
+  isV1ReleaseTag: () => true,
 }));
 vi.mock("../../lib/config/v1alpha1-export", () => ({
   isV1Alpha1ExportName: (value: unknown) =>
@@ -36,8 +37,7 @@ vi.mock("../../lib/adapters/fs/config-export-file", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/adapters/fs/config-export-file")>()),
   publishExportFile: mocks.publishExportFile,
 }));
-vi.mock("../../lib/adapters/config/live-export-source", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/adapters/config/live-export-source")>()),
+vi.mock("../../lib/adapters/config/live-export-source", () => ({
   createLiveExportSnapshotReader: mocks.createLiveExportSnapshotReader,
 }));
 vi.mock("../../lib/actions/config/observe-export-source", async (importOriginal) => ({
