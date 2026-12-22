@@ -60,6 +60,8 @@ pub(super) struct Facts<'a> {
     pub observations: &'a DiscoveryObservations,
     /// The target's verdict, or `None` when the target was not read.
     pub target: Option<CompatibilityStatus>,
+    /// The network tier whose presets the checklist still holds.
+    pub network_tier: Option<&'a str>,
 }
 
 /// Forward-looking note shown at the bottom of the summary for a credential
@@ -159,7 +161,7 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
         ));
         rows.push(Row::plain(
             labels::step_for_id("network:presets"),
-            network(document, sandbox, apis),
+            network(document, sandbox, apis, facts.network_tier),
         ));
         for key in keys {
             if is_credential_set(&key, facts.observations) {
@@ -356,11 +358,16 @@ pub(super) fn format_runtime_choice(choice: &str) -> String {
 
 /// Shared internet access formatter used by both the progressive rail and the
 /// review summary.
-pub(super) fn format_internet_grants(grants: &[String], apis: bool) -> String {
+pub(super) fn format_internet_grants(grants: &[String], apis: bool, tier: Option<&str>) -> String {
     let endpoints = std::iter::once("model")
         .chain(apis.then_some("API"))
         .collect::<Vec<_>>();
-    let mut text = format!("Isolated — only the {}", listed(&endpoints, "endpoint"));
+    let endpoints = listed(&endpoints, "endpoint");
+    let mut text = match tier {
+        Some(tier) if !grants.is_empty() => format!("{} — the {endpoints}", tier_label(tier)),
+        Some(tier) => format!("{} — only the {endpoints}", tier_label(tier)),
+        None => format!("Isolated — only the {endpoints}"),
+    };
     let grant_refs = grants.iter().map(String::as_str).collect::<Vec<_>>();
     if !grant_refs.is_empty() {
         let names = match grant_refs.as_slice() {
@@ -373,8 +380,22 @@ pub(super) fn format_internet_grants(grants: &[String], apis: bool) -> String {
     text
 }
 
+/// A tier's name as the review shows it, such as `Balanced`.
+fn tier_label(tier: &str) -> String {
+    let mut chars = tier.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// What the agent can reach on the internet, in plain language.
-fn network(document: &Document, sandbox: NamedSandbox<'_>, apis: bool) -> String {
+fn network(
+    document: &Document,
+    sandbox: NamedSandbox<'_>,
+    apis: bool,
+    tier: Option<&str>,
+) -> String {
     if document.spec.gateway.policy_authority().is_some() {
         return "Managed by your cluster's network policy".into();
     }
@@ -394,7 +415,7 @@ fn network(document: &Document, sandbox: NamedSandbox<'_>, apis: bool) -> String
             )
         })
         .collect::<Vec<_>>();
-    format_internet_grants(&grants, apis)
+    format_internet_grants(&grants, apis, tier)
 }
 
 /// `a endpoint`, `a and b endpoints`, `a, b and c endpoints`.

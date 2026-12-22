@@ -69,16 +69,34 @@ On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the
 3. If the Docker engine holds more than one OpenClaw or vLLM runtime image, choose one. Onboarding selects a sole image itself, or the release's image when the engine has none.
 4. Review the summary and press **Enter** to save.
 
-The saved file targets the Docker engine that answered and leaves ports and the gateway network at their defaults.
+The saved file targets the Docker engine that answered, leaves ports and the gateway network at their defaults, and adds the [Balanced network tier](#choosing-a-network-tier).
 On a DGX Station that also shows a display GPU, the file selects the GB300 by UUID in the model service's `container.gpuDevices`, so it is specific to that machine.
 The first apply downloads the model weights before the agent starts.
 To skip the offer, run `nemoclaw onboard --no-express`; to start Express without the offer, or learn why the machine doesn't qualify, run `nemoclaw onboard --express`.
+
+## Choosing a Network Tier
+
+For OpenClaw and Hermes, onboarding first asks for a network tier, which picks the presets the checklist starts with:
+
+| Tier | Starting presets |
+|---|---|
+| Restricted | None; adds no access beyond what the template supplies |
+| Balanced (default) | `npm`, `pypi`, `huggingface`, `brave` |
+| Custom | None; choose each preset on the next step |
+
+The tier only fills in the checklist. Review names the tier while the checklist still holds its presets. The saved file holds the resulting grants and no tier name, so editing grants later works the same whichever tier you chose.
+When the template already supplies grants, the suggested tier is Custom so its access is kept as is, and a tier never adds a preset whose grant name the template already uses.
+
+Restricted and Balanced match the NemoClaw v0 tiers of the same names, except that Balanced leaves out Homebrew, which the v1 images do not include.
+The Open tier is not offered yet, because its presets exceed the policy size limit described below.
+NemoClaw v0's Personal tier needs an OpenShell change to allow any public host, and messaging access is set up with messaging channels.
+Express onboarding applies Balanced without asking, as NemoClaw v0's non-interactive onboarding did; run `nemoclaw onboard --no-express` to choose another tier.
 
 ## Selecting Network Presets
 
 For OpenClaw and Hermes, the network checklist offers `github`, `npm`, `pypi`, `huggingface`, `brave`, `weather`, and `public-reference`.
 Use **Up/Down** to move, **Space** to toggle selections, and **Enter** to continue.
-All presets start unchecked. Leaving them unchecked preserves the existing access.
+The checklist starts with the chosen tier's presets checked. Leaving all presets unchecked preserves the existing access.
 The Brave preset permits network access; it does not configure search or credentials.
 
 Large selections can currently fail during apply because NemoClaw stores the policy input in an OpenShell annotation with an 8,192-byte value limit.
@@ -130,7 +148,7 @@ The file names credential variables, not values.
 3. Correct any answer that caused a conflict.
 4. Press **Tab** on the review screen to expand **Show YAML** and see the complete file.
 5. Inspect the YAML.
-   Onboarding can omit settings that the deployment uses by default, such as the network tier.
+   Onboarding can omit settings that the deployment uses by default, such as `network.tier: isolated`.
    The summary describes the resulting default network access.
 6. Press **Enter** on the review screen to save.
    - By default, onboarding runs `plan` against the saved file, shows a concise summary of what will start, and asks before running `apply`.
