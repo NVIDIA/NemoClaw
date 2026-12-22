@@ -1222,32 +1222,42 @@ fn binds_another_deployment(error: &(dyn std::error::Error + 'static)) -> bool {
 /// The state directory to retry in when `state_dir` holds another deployment:
 /// a sibling directory, under any name, that already holds the deployment
 /// `uid` names, or else the first numbered sibling, such as `.nemoclaw-2`,
-/// that doesn't exist yet.
+/// that doesn't exist yet. Numbered siblings are preferred over other names,
+/// such as a `.nemoclaw.bak` copy, and ties go to the lowest name.
 fn separate_state_dir(state_dir: &std::path::Path, uid: Option<&str>) -> PathBuf {
     let Some(name) = state_dir.file_name() else {
         return state_dir.join(".nemoclaw");
     };
-    if let Some(uid) = uid
-        && let Some(holder) = state_dir
+    let name = name.to_string_lossy();
+    if let Some(uid) = uid {
+        let numbered = |candidate: &std::path::Path| {
+            candidate
+                .file_name()
+                .map(|file| file.to_string_lossy())
+                .and_then(|file| file.strip_prefix(&format!("{name}-")).map(str::to_owned))
+                .and_then(|number| number.parse::<u32>().ok())
+        };
+        let parent = state_dir
             .parent()
-            .map(|parent| {
-                if parent.as_os_str().is_empty() {
-                    std::path::Path::new(".")
-                } else {
-                    parent
-                }
-            })
-            .and_then(|parent| std::fs::read_dir(parent).ok())
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        let mut holders: Vec<PathBuf> = std::fs::read_dir(parent)
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| state_dir.with_file_name(entry.file_name()))
             .filter(|candidate| candidate != state_dir)
-            .find(|candidate| state_uid(candidate).as_deref() == Some(uid))
-    {
-        return holder;
+            .filter(|candidate| state_uid(candidate).as_deref() == Some(uid))
+            .collect();
+        holders.sort_by(|left, right| {
+            let key = |path: &PathBuf| (numbered(path).is_none(), numbered(path), path.clone());
+            key(left).cmp(&key(right))
+        });
+        if let Some(holder) = holders.into_iter().next() {
+            return holder;
+        }
     }
-    let name = name.to_string_lossy();
     (2..)
         .map(|number| state_dir.with_file_name(format!("{name}-{number}")))
         .find(|candidate| !candidate.exists())
@@ -1543,6 +1553,26 @@ mod tests {
         assert_eq!(
             separate_state_dir(&state, Some("mine")),
             dir.path().join(".nemoclaw-first")
+        );
+    }
+
+    #[test]
+    fn a_conflict_retry_prefers_a_numbered_sibling_over_a_backup_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        let intent = |uid: &str| json!({"document": {"metadata": {"uid": uid}}}).to_string();
+        for (sibling, uid) in [
+            (".nemoclaw", "other"),
+            (".nemoclaw.bak", "mine"),
+            (".nemoclaw-10", "mine"),
+            (".nemoclaw-3", "mine"),
+        ] {
+            std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
+            std::fs::write(dir.path().join(sibling).join("intent.json"), intent(uid)).unwrap();
+        }
+        assert_eq!(
+            separate_state_dir(&state, Some("mine")),
+            dir.path().join(".nemoclaw-3")
         );
     }
 
