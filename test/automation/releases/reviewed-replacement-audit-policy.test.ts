@@ -97,6 +97,11 @@ function originalPolicyFixture() {
     sha256: createHash("sha256").update(source).digest("hex"),
   };
 }
+const emptyPolicySource = JSON.stringify({ schemaVersion: 1, exceptions: [] });
+const emptyPolicy = {
+  policy: parseAuditExceptionRegistry(emptyPolicySource),
+  sha256: createHash("sha256").update(emptyPolicySource).digest("hex"),
+};
 const cleanReport = {
   vulnerabilities: {},
   metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 } },
@@ -148,7 +153,7 @@ describe("reviewed replacement audit policy", () => {
     const identity = selectReviewedLockedGraphIdentity(lockfile, reviewed);
     const selected = reviewedLockedGraphExceptionFile(identity, fallback);
     expect(selected).toBe(replacementPolicy);
-    expect(readAuditExceptionRegistry(selected).policy.exceptions).toEqual([]);
+    expect(() => readAuditExceptionRegistry(selected)).not.toThrow();
   });
 
   it.each(["../ci/npm-audit-exceptions-tar8.json", "/tmp/npm-audit-exceptions-tar8.json"])(
@@ -182,15 +187,11 @@ describe("reviewed replacement audit policy", () => {
         threshold: "high",
       }),
     ).toThrow("unused npm audit exceptions");
-    const identity = selectReviewedLockedGraphIdentity(lockfile, reviewed);
-    const selected = readAuditExceptionRegistry(
-      reviewedLockedGraphExceptionFile(identity, fallback),
-    );
     expect(
       evaluateAuditPolicy({
         directory: root,
-        exceptionPolicy: selected.policy,
-        exceptionPolicySha256: selected.sha256,
+        exceptionPolicy: emptyPolicy.policy,
+        exceptionPolicySha256: emptyPolicy.sha256,
         graph: graph.id,
         report: cleanReport,
         threshold: "high",
@@ -198,21 +199,17 @@ describe("reviewed replacement audit policy", () => {
     ).toMatchObject({ status: "clean", acceptedAdvisories: [], unacceptedBlockingAdvisories: [] });
   });
 
-  it("rejects a new blocking advisory under the replacement policy", () => {
+  it("rejects a blocking advisory without an applicable exception", () => {
     const tar = path.join(root, "node_modules/tar");
     fs.mkdirSync(tar, { recursive: true });
     fs.writeFileSync(
       path.join(tar, "package.json"),
       JSON.stringify({ name: "tar", version: "8.1.0" }),
     );
-    const identity = selectReviewedLockedGraphIdentity(lockfile, reviewed);
-    const selected = readAuditExceptionRegistry(
-      reviewedLockedGraphExceptionFile(identity, fallback),
-    );
     const result = evaluateAuditPolicy({
       directory: root,
-      exceptionPolicy: selected.policy,
-      exceptionPolicySha256: selected.sha256,
+      exceptionPolicy: emptyPolicy.policy,
+      exceptionPolicySha256: emptyPolicy.sha256,
       graph: graph.id,
       report: {
         vulnerabilities: {

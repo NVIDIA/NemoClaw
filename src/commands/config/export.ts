@@ -66,6 +66,12 @@ export default class ConfigExportCommand extends NemoClawCommand {
     return output === "-" ? { kind: "stdout" } : { kind: "file", outputPath: output, force };
   }
 
+  private checkReleaseTag(version: string | undefined, isReleaseTag: (value: string) => boolean) {
+    if (version !== undefined && !isReleaseTag(version)) {
+      this.error("--version must be an Agent Configs release tag, such as v0.1.1 or v0.1.2-rc.3.");
+    }
+  }
+
   public async run(): Promise<unknown> {
     const { args, flags } = await this.parse(ConfigExportCommand);
     const json = this.jsonEnabled();
@@ -86,7 +92,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       { runConfigExport },
       { observeStableExportSource },
       { createLiveExportSnapshotReader },
-      { lookupV1ImagePin, latestV1Release },
+      { isV1ReleaseTag, lookupV1ImagePin, latestV1Release },
       { publishExportFile },
     ] = await Promise.all([
       import("../../lib/actions/config/export"),
@@ -95,6 +101,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       import("../../lib/adapters/config/v1-release-pins"),
       import("../../lib/adapters/fs/config-export-file"),
     ]);
+    this.checkReleaseTag(flags.version, isV1ReleaseTag);
     const snapshotReader = createLiveExportSnapshotReader();
     const outcome = await runConfigExport(
       {
