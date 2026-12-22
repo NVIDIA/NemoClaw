@@ -260,7 +260,7 @@ RUN test "$(node --version)" = "v24.22.1" \
 
 # Copy npm helpers together to preserve final-image import headroom.
 COPY scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts \
-    scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts \
+    scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts scripts/lib/patch-bundled-npm-promzard.mts \
     scripts/lib/patch-npm-archive-ingress.mts scripts/lib/npm-tar8-migration.mts scripts/lib/managed-tar8.mts scripts/lib/managed-archive.mts \
     scripts/lib/validate-managed-archive.py scripts/lib/reviewed-npm-audit.mts \
     scripts/lib/reviewed-npm-identity.mts /scripts/lib/
@@ -298,6 +298,9 @@ RUN node /scripts/lib/patch-bundled-npm-ip-address.mts \
     --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-undici.mts \
+    --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-bundled-npm-promzard.mts \
     --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm

@@ -22,6 +22,9 @@ vi.mock("../../scripts/lib/managed-tar8.mts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../scripts/lib/managed-tar8.mts")>()),
   verifyManagedTar8Package: vi.fn(),
 }));
+vi.mock("../../scripts/lib/patch-bundled-npm-promzard.mts", () => ({
+  patchBundledNpmPromzard: vi.fn(),
+}));
 vi.mock("../../scripts/lib/patch-npm-archive-ingress.mts", () => ({
   patchNpmArchiveIngress: vi.fn(),
 }));

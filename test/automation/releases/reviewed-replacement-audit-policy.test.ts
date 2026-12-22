@@ -148,7 +148,9 @@ describe("reviewed replacement audit policy", () => {
     const identity = selectReviewedLockedGraphIdentity(lockfile, reviewed);
     const selected = reviewedLockedGraphExceptionFile(identity, fallback);
     expect(selected).toBe(replacementPolicy);
-    expect(readAuditExceptionRegistry(selected).policy.exceptions).toEqual([]);
+    expect(readAuditExceptionRegistry(selected).sha256).toBe(
+      createHash("sha256").update(fs.readFileSync(replacementPolicy)).digest("hex"),
+    );
   });
 
   it.each(["../ci/npm-audit-exceptions-tar8.json", "/tmp/npm-audit-exceptions-tar8.json"])(
@@ -170,7 +172,7 @@ describe("reviewed replacement audit policy", () => {
     },
   );
 
-  it("keeps unused exceptions rejected and accepts the clean replacement with no exceptions", () => {
+  it("keeps unused exceptions rejected and accepts a clean replacement graph without exceptions", () => {
     const original = originalPolicyFixture();
     expect(() =>
       evaluateAuditPolicy({
@@ -191,7 +193,7 @@ describe("reviewed replacement audit policy", () => {
         directory: root,
         exceptionPolicy: selected.policy,
         exceptionPolicySha256: selected.sha256,
-        graph: graph.id,
+        graph: "openclaw-migration-2026.9.5-runtime",
         report: cleanReport,
         threshold: "high",
       }),
@@ -213,7 +215,7 @@ describe("reviewed replacement audit policy", () => {
       directory: root,
       exceptionPolicy: selected.policy,
       exceptionPolicySha256: selected.sha256,
-      graph: graph.id,
+      graph: "openclaw-migration-2026.9.5-runtime",
       report: {
         vulnerabilities: {
           tar: {

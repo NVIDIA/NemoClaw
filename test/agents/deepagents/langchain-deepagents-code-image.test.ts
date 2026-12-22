@@ -703,7 +703,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
           quickjsImagePath?.startsWith(`${root}/`),
         ),
       ).toBe(true);
-      expect(defaultPolicy.landlock).toMatchObject({ compatibility: "strict" });
+      expect(defaultPolicy.landlock).toMatchObject({ compatibility: "hard_requirement" });
 
       const githubBinaries = policyBinaryPaths(defaultPolicy, "github");
       expect(githubBinaries).toEqual(
@@ -1034,7 +1034,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
     "references_native_compatible_route",
     'HOSTED_ENDPOINT="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"',
     "references_compatible_provider_placeholder_key",
-    'selected_openai_provider_scalar api_key_env)" = "COMPATIBLE_API_KEY"',
+    'selected_compatible_provider_scalar api_key_env)" = "COMPATIBLE_API_KEY"',
     "configured_inference_route_contract",
     "classify_headless_output",
     '"schema_version", "command", "data"',

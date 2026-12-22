@@ -15,7 +15,7 @@ ADD --chmod=0444 --checksum=sha256:5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8
 FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS npm12
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20250419+deb13u1 curl=8.14.1-2+deb13u7 python3=3.13.5-1 && rm -rf /var/lib/apt/lists/*
 COPY scripts/lib/install-openclaw-migration-runtimes.sh scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
-COPY scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
+COPY scripts/lib/patch-bundled-npm-promzard.mts scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
 COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-tar8.mts scripts/lib/npm-tar8-migration.mts scripts/lib/openclaw-tar8-backup-reader.mts scripts/lib/openclaw-tar8-bootstrap.mts scripts/lib/openclaw-tar8-library.mts scripts/lib/openclaw-tar8-migration.mts scripts/lib/openclaw-tar8-worker-reader.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-openclaw-dependency-overrides.mts /scripts/lib/
 COPY scripts/patch-bundled-npm-brace-expansion.mts scripts/patch-bundled-npm-tar.mts scripts/upgrade-bundled-npm.mts /scripts/
@@ -30,6 +30,8 @@ RUN node /scripts/patch-bundled-npm-tar.mts --npm-root /usr/local/lib/node_modul
 RUN node /scripts/patch-bundled-npm-brace-expansion.mts --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-ip-address.mts --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-bundled-npm-promzard.mts --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-undici.mts --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
@@ -666,7 +668,7 @@ COPY agents/openclaw/mcporter-runtime/package.json agents/openclaw/mcporter-runt
 COPY agents/openclaw/wechat-runtime/package.json agents/openclaw/wechat-runtime/package-lock.json /usr/local/lib/nemoclaw/wechat-runtime/
 COPY ci/npm-audit-exceptions.json ci/reviewed-npm-audit.json /scripts/
 COPY scripts/lib/patch-openclaw-dependency-overrides.mts scripts/lib/verify-openclaw-official-plugin.mts scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
-COPY scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
+COPY scripts/lib/patch-bundled-npm-promzard.mts scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
 COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-tar8.mts scripts/lib/npm-tar8-migration.mts scripts/lib/openclaw-tar8-backup-reader.mts scripts/lib/openclaw-tar8-bootstrap.mts scripts/lib/openclaw-tar8-library.mts scripts/lib/openclaw-tar8-migration.mts scripts/lib/openclaw-tar8-worker-reader.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py scripts/lib/managed-worker-archive.mts scripts/lib/patch-openclaw-archive-ingress.mts scripts/lib/managed-backup-archive.mts scripts/lib/patch-openclaw-backup-archive.mts /scripts/lib/
 COPY --chmod=0555 scripts/lib/install-openclaw-optional-plugins.sh /scripts/lib/
 COPY scripts/lib/openclaw-legacy-migrations.mts scripts/lib/openclaw-legacy-session-admission.mts scripts/lib/openclaw-gateway-owner.mts /usr/local/lib/nemoclaw/
@@ -794,6 +796,7 @@ RUN if [ -f /usr/local/share/nemoclaw/corporate-ca.pem ]; then \
     && node /scripts/patch-bundled-npm-brace-expansion.mts --npm-root /usr/local/lib/node_modules/npm \
     && node /scripts/lib/patch-bundled-npm-ip-address.mts --npm-root /usr/local/lib/node_modules/npm \
     && node /scripts/lib/patch-bundled-npm-undici.mts --npm-root /usr/local/lib/node_modules/npm \
+    && node /scripts/lib/patch-bundled-npm-promzard.mts --npm-root /usr/local/lib/node_modules/npm \
     && node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 
 # Harden: remove unnecessary build tools and network probes from base image (#830)
@@ -1587,13 +1590,10 @@ RUN case "$NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION" in \
     esac \
     && command -v setpriv >/dev/null 2>&1
 
-# Keep the CLI wrapper inside OpenClaw's package so native self-update can verify
-# launcher ownership. Its .bin symlink still selects /usr/local for updates.
-# Install this before config generation so the late runtime payload copy remains
-# within the reviewed post-generator instruction sequence.
-# Startup config readers use the policy-visible package path. OpenClaw 10.5
-# hoists JSON5 into the reviewed runtime graph; retain that path without adding
-# or resolving another package. Historical runtimes keep their bundled copy.
+# Keep the wrapper inside OpenClaw for native self-update ownership checks.
+# Retain /usr/local updates through .bin, and copy before config generation.
+# Config readers use this policy-visible path. OpenClaw 10.5 uses hoisted JSON5;
+# older runtimes retain their bundled copy.
 COPY scripts/openclaw-cli-wrapper.sh /usr/local/lib/nemoclaw/openclaw-cli-wrapper.sh
 RUN set -eu \
     && rm -f /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/.bin/openclaw \
@@ -1792,10 +1792,8 @@ RUN chmod 755 /usr/local/bin/nemoclaw-start /usr/local/bin/nemoclaw-codex-acp \
     && find /usr/local/share/nemoclaw/openclaw-plugins -type f -exec chmod 644 {} +
 
 USER sandbox
-# Lock down npm for the next RUN: the local OpenClaw plugin install must
-# resolve from /opt/nemoclaw and the staged plugin-runtime-deps tree without
-# touching the registry. Reset to false after that RUN so the runtime image
-# does not propagate `only-if-cached` mode to in-sandbox `npx` / `npm install`.
+# Install the local plugin offline from /opt/nemoclaw and plugin-runtime-deps.
+# Reset offline mode afterward so runtime npm and npx can use the registry.
 ENV NPM_CONFIG_OFFLINE=true \
     NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_FUND=false

@@ -104,6 +104,7 @@ const LOCAL_COPY_SOURCES = [
   "scripts/lib/openclaw-npm-remediation.mts",
   "scripts/lib/patch-bundled-npm-ip-address.mts",
   "scripts/lib/patch-bundled-npm-undici.mts",
+  "scripts/lib/patch-bundled-npm-promzard.mts",
   "scripts/lib/patch-npm-archive-ingress.mts",
   "scripts/lib/reviewed-npm-archive.mts",
   "scripts/lib/reviewed-npm-audit.mts",

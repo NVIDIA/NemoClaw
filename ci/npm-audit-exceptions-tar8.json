@@ -1,4 +1,29 @@
 {
   "schemaVersion": 1,
-  "exceptions": []
+  "exceptions": [
+    {
+      "advisory": "GHSA-fc4x-77cm-c82f",
+      "package": "promzard",
+      "installedVersion": "4.0.0",
+      "graph": "openclaw-runtime",
+      "severity": "high",
+      "decision": "not-affected",
+      "expires": "2027-01-20",
+      "owner": "NemoClaw maintainers",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15433",
+      "rationale": "The managed npm recipe backports context-name validation. Audit acceptance verifies every reported promzard source against the reviewed patched SHA-256, rejecting absent or altered repairs. Package metadata remains 4.0.0 because upstream has not published a fixed release. Remove this exception when the upstream fix is adopted."
+    },
+    {
+      "advisory": "GHSA-fc4x-77cm-c82f",
+      "package": "promzard",
+      "installedVersion": "4.0.0",
+      "graph": "openclaw-migration-2026.9.7-runtime",
+      "severity": "high",
+      "decision": "not-affected",
+      "expires": "2027-01-20",
+      "owner": "NemoClaw maintainers",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15433",
+      "rationale": "The managed npm recipe backports context-name validation. Audit acceptance verifies every reported promzard source against the reviewed patched SHA-256, rejecting absent or altered repairs. Package metadata remains 4.0.0 because upstream has not published a fixed release. Remove this exception when the upstream fix is adopted."
+    }
+  ]
 }

@@ -46,6 +46,21 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
+    pattern: /(?:^|\/)test\/fixtures\/promzard-4\.0\.0\.txt$/,
+    testsToRun: runTests(
+      "test/install/patch-bundled-npm-promzard.test.ts",
+      "test/automation/releases/reviewed-npm-promzard-policy.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)ci\/npm-audit-exceptions(?:-tar8)?\.json$/,
+    testsToRun: runTests(
+      "test/automation/releases/reviewed-npm-audit.test.ts",
+      "test/automation/releases/reviewed-npm-promzard-policy.test.ts",
+      "test/automation/releases/reviewed-replacement-audit-policy.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
     testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
   },
