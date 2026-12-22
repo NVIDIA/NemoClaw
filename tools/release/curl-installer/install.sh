@@ -403,10 +403,15 @@ repeat_path_command() {
 keep_deployment() {
   say ""
   say "deployment.yaml already exists in $(pwd), so onboarding didn't start. NemoClaw $tag is installed."
-  say "To preview and apply it with this release, run:"
-  say "  $run plan deployment.yaml"
-  say "  $run apply deployment.yaml"
-  say "To onboard another deployment, run: $run onboard --output NEW.yaml"
+  if [ -n "$previous" ] && [ "$previous" != "$target" ]; then
+    # A deployment stays with the release that created it.
+    say "If the previous release created it, keep managing it with that release's CLI: $(quote "$prefix/$previous/bin/nemoclaw")"
+  else
+    say "To preview and apply it with this release, run:"
+    say "  $run plan deployment.yaml"
+    say "  $run apply deployment.yaml"
+  fi
+  say "To onboard another deployment with this release, run: $run onboard --output NEW.yaml"
   repeat_path_command
 }
 

@@ -659,6 +659,36 @@ fn rerunning_the_installer_where_deployment_yaml_exists_keeps_it_and_names_the_n
 }
 
 #[test]
+fn upgrading_where_an_earlier_release_saved_deployment_yaml_names_that_releases_cli() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.1");
+    fixture.latest("v0.1.1");
+    let deployment = fixture.home.join("deployment.yaml");
+    fs::write(&deployment, "kept\n").unwrap();
+    assert_success(&fixture.install_in_terminal(&[]));
+    fixture.release("v0.1.2");
+    fixture.latest("v0.1.2");
+
+    let output = fixture.install_in_terminal(&[]);
+
+    assert_success(&output);
+    let output = text(&output);
+    assert_eq!(fs::read_to_string(&deployment).unwrap(), "kept\n");
+    let next = &output[output
+        .find("deployment.yaml already exists")
+        .unwrap_or_else(|| panic!("onboarding was skipped:\n{output}"))..];
+    assert!(
+        next.contains("v0.1.1") && next.contains("bin/nemoclaw"),
+        "the next steps name the earlier release's CLI:\n{output}"
+    );
+    assert!(
+        !next.contains("apply deployment.yaml"),
+        "the next steps don't apply the earlier release's deployment with this one:\n{output}"
+    );
+    assert!(next.contains("onboard --output"), "{output}");
+}
+
+#[test]
 fn the_path_command_is_repeated_after_onboarding_only_when_nemoclaw_isnt_this_release() {
     let fixture = Fixture::new();
     fixture.release("v0.1.0");

@@ -41,7 +41,7 @@ If another `nemoclaw` that isn't an Agent Configs bundle, such as NemoClaw Class
 To list the options, such as `--no-onboard` and `--no-modify-path`, add `-s -- --help` after `sh`.
 
 To upgrade, run the command again after a newer release is published.
-When the current directory already holds `deployment.yaml`, the installer doesn't start onboarding and prints the next command to run instead, so rerunning it in a deployment directory only upgrades the CLI.
+When the current directory already holds `deployment.yaml`, the installer doesn't start onboarding, so rerunning it in a deployment directory only upgrades the CLI. After an upgrade, it names the previous release's CLI to keep managing that deployment with; it also says how to onboard another deployment with the new release.
 The installer keeps each release in its own directory and moves `current`, and with it `nemoclaw` on `PATH`, to the new one.
 To manage a deployment that an earlier release created, run that release's CLI by its path, such as `~/.local/opt/nemoclaw/v0.1.1/dist/linux_amd64/bin/nemoclaw`; the installer prints it when it moves `current`.
 To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux) for each release directory you no longer need, then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.

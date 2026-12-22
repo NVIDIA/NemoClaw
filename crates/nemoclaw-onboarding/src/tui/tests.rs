@@ -4694,6 +4694,68 @@ async fn escape_cancels_the_express_host_read_and_ctrl_c_cancels_onboarding() {
     );
 }
 
+/// Esc during the engine read, with `mode`; the host is a DGX Spark.
+async fn escape_the_engine_read(
+    mode: crate::ExpressMode,
+) -> (Result<bool, Box<dyn std::error::Error>>, JourneyWizard) {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![
+        DiscoveryRequest {
+            engine: "unix:///var/run/docker.sock".into(),
+            compute_driver: ComputeDriver::Docker,
+        },
+    ]);
+    wizard.started = false;
+    let mut sent = false;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        prepare_before_input(
+            &mut wizard,
+            mode,
+            async |_, cancel: &CancellationToken| {
+                cancel.cancelled().await;
+                Err(Error::Cancelled)
+            },
+            async |_| Ok(dgx_spark()),
+            &CancellationToken::new(),
+            &mut std::collections::VecDeque::new(),
+            move || {
+                if sent {
+                    Ok(None)
+                } else {
+                    sent = true;
+                    Ok(Some(crossterm::event::Event::Key(key(KeyCode::Esc))))
+                }
+            },
+            |_| Ok(()),
+        ),
+    )
+    .await
+    .expect("the engine read did not respond to Esc");
+    (result, wizard)
+}
+
+#[tokio::test]
+async fn escaping_the_engine_read_says_express_skipped_its_engine_check() {
+    let (continued, wizard) = escape_the_engine_read(crate::ExpressMode::Offer).await;
+    assert!(continued.unwrap());
+    let text = flat(&screen(&wizard, 240, 40));
+    assert!(text.contains("engine check was skipped"), "{text}");
+    assert!(!text.contains("Start Docker"), "{text}");
+}
+
+#[tokio::test]
+async fn escaping_a_read_that_required_express_needs_cancels_onboarding() {
+    let (result, _) = escape_the_engine_read(crate::ExpressMode::Require).await;
+    let err = result.unwrap_err();
+    assert!(
+        err.downcast_ref::<Error>()
+            .is_some_and(|error| matches!(error, Error::Cancelled)),
+        "{err}"
+    );
+}
+
 #[test]
 fn a_failed_express_journey_makes_express_unavailable_in_offer_mode_and_errors_in_require_mode() {
     use nemoclaw_sdk::fabric_catalog::FabricCatalog;

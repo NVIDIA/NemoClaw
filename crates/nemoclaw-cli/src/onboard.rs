@@ -1036,13 +1036,16 @@ mod tests {
             assert!(
                 stderr.contains(&format!(
                     "nemoclaw plan --state-dir {} {}",
-                    dir.path().join("state-2").display(),
-                    output.display()
+                    formatting::shell_word(&dir.path().join("state-2").display().to_string()),
+                    formatting::shell_word(&output.display().to_string())
                 )),
                 "verbose={verbose}: {stderr}"
             );
             assert!(
-                !stderr.contains(&format!("--state-dir {} ", state.display())),
+                !stderr.contains(&format!(
+                    "--state-dir {} ",
+                    formatting::shell_word(&state.display().to_string())
+                )),
                 "verbose={verbose}: {stderr}"
             );
         }

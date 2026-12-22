@@ -704,6 +704,8 @@ pub(super) fn local_engine_probe(wizard: &JourneyWizard) -> Vec<DiscoveryQuery> 
         .iter()
         .cloned()
         .map(DiscoveryQuery::Engine)
+        // An engine whose read the user escaped counts as asked.
+        .filter(|query| !wizard.skipped_reads.contains(query))
         .collect();
     wizard.observations().missing(&queries)
 }
@@ -876,6 +878,17 @@ pub(super) async fn prepare_before_input(
         &mut draw,
     )
     .await?;
+    // Required Express can't be assessed without its engine, so escaping that
+    // read leaves onboarding, as before reads could be escaped.
+    if express == ExpressMode::Require
+        && !wizard.express_checked
+        && wizard
+            .skipped_reads
+            .iter()
+            .any(|query| matches!(query, DiscoveryQuery::Engine(_)))
+    {
+        return Err(Error::Cancelled.into());
+    }
     if express_pending(wizard, express) {
         draw(wizard)?;
         let discovery_cancel = cancel.child_token();
@@ -888,6 +901,9 @@ pub(super) async fn prepare_before_input(
         )
         .await?
         else {
+            if express == ExpressMode::Require {
+                return Err(Error::Cancelled.into());
+            }
             // Esc cancels the read: the welcome screen offers no Express.
             wizard.express_checked = true;
             return Ok(true);

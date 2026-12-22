@@ -213,7 +213,7 @@ impl RenderContext {
         operation: &str,
         input: Option<&std::path::Path>,
     ) -> String {
-        if !binds_another_deployment(error) {
+        if !binds_another_deployment(error) || self.holds_deployment_of(input) {
             return self.follow_up_command(operation, input);
         }
         let uid = input.and_then(document_uid);
@@ -227,6 +227,15 @@ impl RenderContext {
             None => command.push('-'),
         }
         terminal_text(&command)
+    }
+
+    /// Whether this run's state holds the deployment that `input` describes:
+    /// the same `metadata.uid`, so the conflict is its gateway kind.
+    fn holds_deployment_of(&self, input: Option<&std::path::Path>) -> bool {
+        let Some(uid) = input.and_then(document_uid) else {
+            return false;
+        };
+        state_uid(&self.state_dir).as_deref() == Some(uid.as_str())
     }
 
     /// When this run's state already holds a deployment, which a newly
@@ -379,7 +388,7 @@ fn authored(path: &std::path::Path, context: &RenderContext) -> String {
 }
 
 /// One shell word that reads back as `value`; a leading `-` gets `./` so it is not a flag.
-fn shell_word(value: &str) -> String {
+pub(crate) fn shell_word(value: &str) -> String {
     let value = if value.starts_with('-') {
         format!("./{value}")
     } else {
@@ -1324,6 +1333,13 @@ pub(crate) fn render_error(
         Some(Error::SandboxStartup { .. }) => Some(Cow::Borrowed(
             "Inspect the sandbox with OpenShell using this deployment's gateway and workspace; collect gateway and supervisor logs before cleanup.",
         )),
+        Some(Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE))
+            if context.holds_deployment_of(context.input.as_deref()) =>
+        {
+            Some(Cow::Borrowed(
+                "This state directory holds this deployment, with the same metadata.uid, under a different gateway kind. Restore the gateway kind it was created with; to deploy separately instead, set a new metadata.uid, then plan with its own state directory.",
+            ))
+        }
         Some(Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE)) => Some(Cow::Owned(format!(
             "This state directory holds a deployment with a different UID or gateway kind. To create a separate deployment, plan this YAML with its own state directory{}; to change the existing deployment, use the YAML that created it.",
             if context.detail == Detail::Concise {
@@ -1501,6 +1517,39 @@ mod tests {
     use super::*;
     use clap::Parser;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_gateway_kind_change_is_not_retried_in_a_separate_state_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        std::fs::create_dir_all(&state).unwrap();
+        let intent = json!({"document": {"metadata": {"name": "demo", "uid": "same"}}});
+        std::fs::write(state.join("intent.json"), intent.to_string()).unwrap();
+        let yaml = dir.path().join("deployment.yaml");
+        std::fs::write(&yaml, "metadata:\n  uid: same\n").unwrap();
+        let state_arg = state.display().to_string();
+        let yaml_arg = yaml.display().to_string();
+        let cli = Cli::try_parse_from([
+            "nemoclaw",
+            "--verbose",
+            "--state-dir",
+            &state_arg,
+            "plan",
+            &yaml_arg,
+        ])
+        .unwrap();
+        let context = RenderContext::new(&cli);
+        let error = Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE);
+        let rendered = render_error(&error, OutputFormat::Text, &context);
+        assert!(!rendered.contains(".nemoclaw-2"), "{rendered}");
+        assert!(rendered.contains("same metadata.uid"), "{rendered}");
+        assert!(rendered.contains("gateway kind"), "{rendered}");
+        assert!(
+            !context
+                .retry_command(&error, "plan", Some(&yaml))
+                .contains(".nemoclaw-2")
+        );
+    }
 
     #[test]
     fn the_existing_deployment_notice_names_it_and_a_separate_state_directory() {
