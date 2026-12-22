@@ -384,7 +384,8 @@ If either identity cannot be verified, do not remove files by name alone.
 Do not remove the requested output file to clean up a temporary link.
 
 Version 1 exports Docker-managed OpenClaw sandboxes and canonical managed Hermes or LangChain Deep Agents Code sandboxes in the default workspace.
-Supported sandboxes use hosted external inference or the native NVIDIA hosted provider with its default endpoint, an immutable managed image, a NemoClaw-owned gateway, and an explicit representable policy.
+Supported sandboxes use an immutable managed image, a NemoClaw-owned gateway, and an explicit representable policy.
+Their inference is hosted external inference, the native NVIDIA hosted provider with its default endpoint, or, for OpenClaw, the attached Ollama or verified managed vLLM service described below.
 The exported explicit policy keeps every network rule from the source's base policy.
 It leaves out the `_provider_` entries that OpenShell composes from attached providers, because OpenShell rejects that reserved prefix and composes the entries again for the destination's providers.
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
