@@ -108,9 +108,7 @@ pub(crate) async fn run(
     else {
         unreachable!("onboard::run handles only Command::Onboard");
     };
-    if let Some(notice) = onboard_context.existing_deployment_notice(file.as_deref(), output) {
-        let _ = write!(std::io::stderr().lock(), "{notice}");
-    }
+    let notice = onboard_context.existing_deployment_notice(file.as_deref(), output);
     let source = file.as_deref().map_or(
         nemoclaw_onboarding::Source::Defaults,
         nemoclaw_onboarding::Source::Template,
@@ -122,6 +120,7 @@ pub(crate) async fn run(
         cli.command.express_mode(),
         cancel,
         option_env!("NEMOCLAW_BUNDLE_VERSION"),
+        notice,
     )
     .await
     {
@@ -478,8 +477,9 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
                         );
                         let _ = write!(stdout, "{commands}");
                         let _ = stdout.flush();
+                        // The deployment is running; only the forward was skipped.
                         return ContinuationOutcome {
-                            exit_code: ExitCode::FAILURE,
+                            exit_code: ExitCode::SUCCESS,
                             apply_telemetry: Some((ended, apply_started.elapsed())),
                             launch_openshell: None,
                         };
@@ -1091,7 +1091,7 @@ mod tests {
         .await;
 
         assert!(outcome.launch_openshell.is_none());
-        assert_eq!(outcome.exit_code, ExitCode::FAILURE);
+        assert_eq!(outcome.exit_code, ExitCode::SUCCESS);
         let stderr = String::from_utf8(stderr).unwrap();
         assert!(
             stderr.contains(&format!(

@@ -111,6 +111,9 @@ pub(crate) struct JourneyWizard {
     /// Why the release's image suggestions couldn't be read, for the
     /// sandbox image question.
     pub(super) release_warning: Option<String>,
+    /// What the caller wants said before the first question, such as a
+    /// state directory that already holds another deployment.
+    pub(super) welcome_notice: Option<String>,
     /// Esc was pressed once with answers to lose; the next Esc quits.
     pub(super) quit_pending: bool,
     /// Reads the user escaped. Each is left unread rather than attempted on
@@ -155,6 +158,7 @@ impl JourneyWizard {
             hero: Cell::new(None),
             loading: Cell::new(None),
             release_warning: None,
+            welcome_notice: None,
             quit_pending: false,
             skipped_reads: Vec::new(),
         }
@@ -164,6 +168,12 @@ impl JourneyWizard {
     /// suggestions couldn't be read.
     pub(crate) fn with_release_warning(mut self, warning: String) -> Self {
         self.release_warning = Some(warning);
+        self
+    }
+
+    /// Say `notice` on the welcome screen, before the first question.
+    pub(crate) fn with_welcome_notice(mut self, notice: String) -> Self {
+        self.welcome_notice = Some(notice);
         self
     }
 

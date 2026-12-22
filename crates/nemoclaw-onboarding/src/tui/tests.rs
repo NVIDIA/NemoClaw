@@ -4366,6 +4366,42 @@ fn express_on_a_docker_engine_that_refused_the_user_names_the_refusal() {
 }
 
 #[test]
+fn express_after_a_skipped_engine_read_says_it_was_skipped_not_that_docker_is_down() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: "unix:///var/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    wizard.skipped_reads.push(DiscoveryQuery::Engine(candidate));
+    check_express(&mut wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&wizard, 240, 40));
+    assert!(text.contains("engine check was skipped"), "{text}");
+    assert!(!text.contains("Start Docker"), "{text}");
+}
+
+#[test]
+fn the_welcome_screen_shows_the_existing_deployment_notice() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let wizard = JourneyWizard::new(capabilities, state).with_welcome_notice(
+        "The state in .nemoclaw belongs to deployment demo.\nTo keep them apart, press Esc and run: nemoclaw onboard --state-dir .nemoclaw-2"
+            .into(),
+    );
+    let text = flat(&screen(&wizard, 120, 40));
+    assert!(
+        text.contains("The state in .nemoclaw belongs to deployment demo."),
+        "{text}"
+    );
+    assert!(
+        text.contains("nemoclaw onboard --state-dir .nemoclaw-2"),
+        "{text}"
+    );
+}
+
+#[test]
 fn express_on_an_engine_whose_error_names_the_fix_says_it_once() {
     let capabilities = Capabilities::available();
     let state = load_journey(Source::Defaults, &capabilities).unwrap();

@@ -31,6 +31,7 @@ pub enum Source<'a> {
 /// A release `version` adds its release's agent images as suggestions.
 /// With discovery and the built-in defaults, `express` decides whether a DGX
 /// Spark or DGX Station is offered Express; a template turns it off.
+/// A `notice` is shown on the welcome screen, before the first question.
 pub async fn author(
     source: Source<'_>,
     output: &Path,
@@ -38,6 +39,7 @@ pub async fn author(
     express: ExpressMode,
     cancel: &CancellationToken,
     version: Option<&str>,
+    notice: Option<String>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     if cancel.is_cancelled() {
         return Err(Error::Cancelled.into());
@@ -70,7 +72,10 @@ pub async fn author(
         discover,
         express,
         output,
-        warning,
+        tui::Notes {
+            release_warning: warning,
+            welcome_notice: notice,
+        },
     )
     .await?
     else {

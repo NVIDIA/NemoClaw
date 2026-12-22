@@ -236,6 +236,16 @@ fn scan_status(wizard: &JourneyWizard) -> &'static str {
     }
 }
 
+/// What onboarding says beyond its questions.
+#[derive(Default)]
+pub(crate) struct Notes {
+    /// Why the release's image suggestions couldn't be read, for the sandbox
+    /// image question.
+    pub(crate) release_warning: Option<String>,
+    /// The caller's notice for the welcome screen.
+    pub(crate) welcome_notice: Option<String>,
+}
+
 pub(crate) async fn run(
     capabilities: Capabilities,
     state: JourneyState,
@@ -243,7 +253,7 @@ pub(crate) async fn run(
     discover: bool,
     express: ExpressMode,
     output: &Path,
-    release_warning: Option<String>,
+    notes: Notes,
 ) -> Result<Option<Saved>, Box<dyn std::error::Error>> {
     let mut guard = TerminalGuard::enter()?;
     let area = crossterm::terminal::size().map(|(width, height)| Rect::new(0, 0, width, height))?;
@@ -271,8 +281,11 @@ pub(crate) async fn run(
     let mut wizard = JourneyWizard::new(capabilities, state)
         .with_local_engine_candidates(nemoclaw_discovery::local_engine_candidates())
         .with_output(output.to_owned());
-    if let Some(warning) = release_warning {
+    if let Some(warning) = notes.release_warning {
         wizard = wizard.with_release_warning(warning);
+    }
+    if let Some(notice) = notes.welcome_notice {
+        wizard = wizard.with_welcome_notice(notice);
     }
     let mut needs_render = true;
     let mut queued_events = VecDeque::new();
@@ -667,6 +680,18 @@ fn local_docker_engine(wizard: &JourneyWizard) -> Result<String, String> {
         }
         Some(message)
     });
+    if refused.is_none()
+        && local.iter().any(|candidate| {
+            wizard
+                .skipped_reads
+                .contains(&DiscoveryQuery::Engine((*candidate).clone()))
+        })
+    {
+        return Err(
+            "the Docker engine check was skipped. Run onboarding again to check for Express."
+                .into(),
+        );
+    }
     Err(refused.unwrap_or_else(|| {
         "No local Docker engine answered. Start Docker, then run onboarding again.".into()
     }))

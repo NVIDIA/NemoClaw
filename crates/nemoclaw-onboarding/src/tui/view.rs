@@ -132,7 +132,7 @@ impl JourneyWizard {
         let mut focus = None;
         let mut title = None;
         let mut lines = if !self.started {
-            welcome(self.express.as_ref())
+            welcome(self.express.as_ref(), self.welcome_notice.as_deref())
         } else if let Err(error) = &current {
             vec![
                 Line::from(Span::styled(
@@ -923,7 +923,7 @@ fn is_sandbox_image(question: &JourneyQuestion) -> bool {
     question.id().starts_with("/spec/sandboxes/") && question.id().ends_with("/image/ref")
 }
 
-fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
+fn welcome(express: Option<&ExpressChoice>, notice: Option<&str>) -> Vec<Line<'static>> {
     let muted = |text: String| Line::from(Span::styled(text, Style::new().fg(MUTED)));
     let mut lines = vec![
         Line::from(Span::styled(
@@ -934,6 +934,14 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
         muted("Set up an AI agent in an isolated sandbox on this machine.".into()),
         Line::from(""),
     ];
+    if let Some(notice) = notice {
+        lines.extend(
+            notice.lines().map(|line| {
+                Line::from(Span::styled(terminal_text(line), Style::new().fg(WARNING)))
+            }),
+        );
+        lines.push(Line::from(""));
+    }
     match express {
         Some(ExpressChoice::Offered { express, .. }) => {
             let platform = express.platform.name();
