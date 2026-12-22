@@ -721,6 +721,46 @@ fn onboarding_requires_a_terminal_without_loading_a_bundle_or_creating_state() {
     assert_eq!(fs::read(template).unwrap(), original);
 }
 
+/// On plan and apply `-o` is the output format, so `onboard -o json` most
+/// likely meant one; onboard refuses it instead of writing a file named json.
+#[test]
+fn onboard_refuses_an_output_file_named_like_a_format() {
+    for format in ["json", "text", "yaml", "-ojson"] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut command = crate::nemoclaw();
+        command.current_dir(directory.path()).arg("onboard");
+        if format.starts_with('-') {
+            command.arg(format);
+        } else {
+            command.args(["-o", format]);
+        }
+        let output = command.output().unwrap();
+        let name = format.trim_start_matches("-o");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "onboard's -o names the YAML file to write; for a file called {name} use ./{name}"
+            )),
+            "{stderr}"
+        );
+        assert!(!directory.path().join(name).exists());
+        assert!(!directory.path().join(".nemoclaw").exists());
+    }
+    // A path or an extension names a file, so onboard goes on to need a terminal.
+    for output in ["./json", "json.yaml", "out/json"] {
+        let directory = tempfile::tempdir().unwrap();
+        let result = crate::nemoclaw()
+            .current_dir(directory.path())
+            .args(["onboard", "-o", output])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!stderr.contains("onboard's -o"), "{output}: {stderr}");
+        assert!(stderr.contains("requires a terminal"), "{output}: {stderr}");
+    }
+}
+
 #[test]
 fn collect_setup_failure_after_exit_without_creating_deployment_state() {
     let dir = tempfile::tempdir().unwrap();
