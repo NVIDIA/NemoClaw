@@ -238,11 +238,13 @@ impl RenderContext {
     /// When this run's state already holds a deployment, which a newly
     /// onboarded one can't share, what that means and how to keep them apart,
     /// for onboarding's welcome screen:
-    /// `onboard` names the `--state-dir`, `--output`, and `template` to rerun with.
+    /// `onboard` names the `--state-dir`, `--output`, and `template` to rerun
+    /// with, and `--write-only` when `write_only`.
     pub(crate) fn existing_deployment_notice(
         &self,
         template: Option<&std::path::Path>,
         output: &std::path::Path,
+        write_only: bool,
     ) -> Option<String> {
         let bytes = std::fs::read(self.state_dir.join("intent.json")).ok()?;
         let name = serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -264,6 +266,9 @@ impl RenderContext {
                 " --output {}",
                 shell_word(&output.display().to_string())
             ));
+        }
+        if write_only {
+            onboard.push_str(" --write-only");
         }
         let plan = format!(
             "{} {}",
@@ -1583,7 +1588,7 @@ mod tests {
         let state_arg = state.display().to_string();
         let cli = Cli::try_parse_from(["nemoclaw", "--state-dir", &state_arg, "onboard"]).unwrap();
         let notice = RenderContext::new(&cli)
-            .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"))
+            .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"), false)
             .unwrap();
         assert!(notice.contains("belongs to deployment demo"), "{notice}");
         assert!(
@@ -1592,11 +1597,22 @@ mod tests {
         );
         assert!(notice.contains(".nemoclaw-2"), "{notice}");
         assert!(!notice.contains("Ctrl+C"), "{notice}");
+        assert!(!notice.contains("--write-only"), "{notice}");
+        // Rerunning without --write-only would launch what the user only
+        // wanted to write.
+        let write_only = RenderContext::new(&cli)
+            .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"), true)
+            .unwrap();
+        assert!(
+            write_only.contains("nemoclaw onboard --state-dir")
+                && write_only.contains(" --write-only"),
+            "{write_only}"
+        );
 
         std::fs::remove_file(state.join("intent.json")).unwrap();
         assert!(
             RenderContext::new(&cli)
-                .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"))
+                .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"), false)
                 .is_none()
         );
     }

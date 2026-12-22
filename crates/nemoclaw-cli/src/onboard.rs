@@ -108,7 +108,7 @@ pub(crate) async fn run(
     else {
         unreachable!("onboard::run handles only Command::Onboard");
     };
-    let notice = onboard_context.existing_deployment_notice(file.as_deref(), output);
+    let notice = onboard_context.existing_deployment_notice(file.as_deref(), output, write_only);
     let source = file.as_deref().map_or(
         nemoclaw_onboarding::Source::Defaults,
         nemoclaw_onboarding::Source::Template,

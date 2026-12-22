@@ -86,7 +86,7 @@ fn a_docker_sandbox_image_is_pulled_before_the_reads_that_need_it() {
         let accepts = |read: &Value| read["lifecycle"]["postcondition"][1]["condition"].clone();
         assert_eq!(
             accepts(&reads["sandbox_assistant"]),
-            "${self.runtime_json != \"\" || self.status == \"unavailable\"}"
+            "${self.runtime_json != \"\" || self.status == \"unavailable\" || startswith(coalesce(jsondecode(self.observation_json).reason, \"\"), \"Cannot connect to engine\")}"
         );
         assert!(reads["sandbox_assistant"].get("image_id").is_none());
         // The reads the sandbox and its agent use wait for the pull, and
