@@ -1152,7 +1152,13 @@ The probe compares private state digests and never emits database contents. Dete
 archive readback, and credential rejection in raw sidecar bytes.
 The TUI check then runs without changing that registry baseline. The installed
 CLI on Docker must emit a v1alpha1 document with the `deepagents` harness, hosted OpenAI-compatible route,
-credential reference, and independently observed effective policy.
+credential reference, and independently observed effective policy. On Docker, `verifyDeepAgentsToolingConfigExportIfSelected`
+(`test/e2e/fixtures/deepagents-tooling-config-export-live.ts`) then backs up `/sandbox/.deepagents/.mcp.json`
+and `/sandbox/.deepagents/.nemoclaw-mcp.json`, stages a Deep Agents skill (`SKILL.md` with a secret canary)
+and conflicting `.mcp.json` / `.nemoclaw-mcp.json` entries to confirm `nemoclaw config export` refuses
+without publishing YAML, clears the legacy conflict to verify published `agent.skills`, `agent.mcp.servers`
+(`stdio` env allowlisting and secret redaction), export report lines, and pinned-v1 `Document::parse`,
+and restores the exact pre-check `.deepagents` state before continuing.
 On Docker, the fixture compares the registry before and after export. State validation confirms that the
 sandbox remains ready after the read-only command.
 Registry targets on Podman require the unsupported-runtime refusal and no output file.

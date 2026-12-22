@@ -19,6 +19,17 @@ import {
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import {
+  DEEPAGENTS_LIVE_EXPORT_TARGET_ID,
+  DEEPAGENTS_TOOLING_MCP_SERVER,
+  DEEPAGENTS_TOOLING_MISSING_SCRIPT,
+  DEEPAGENTS_TOOLING_PYTHON_BIN,
+  DEEPAGENTS_TOOLING_SKILL_DIR,
+  DEEPAGENTS_TOOLING_SKILL_NAME,
+  type DeepAgentsToolingConfigExportPublishedEvidence,
+  verifyDeepAgentsToolingConfigExportIfSelected,
+  verifyDeepAgentsToolingConfigExportLive,
+} from "../fixtures/deepagents-tooling-config-export-live.ts";
+import {
   OPENCLAW_TOOLING_MCP_ENV,
   OPENCLAW_TOOLING_MCP_SERVER,
   OPENCLAW_TOOLING_MCP_URL,
@@ -341,5 +352,157 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   } finally {
     for (const dispose of disposables) dispose();
     fs.rmSync(home, { force: true, recursive: true });
+  }
+}
+
+export function passingDeepAgentsToolingEvidence(): DeepAgentsToolingConfigExportPublishedEvidence {
+  return {
+    outcome: "published",
+    agentMatches: true,
+    cleanupSucceeded: true,
+    conflictRefusalPreventedPublication: true,
+    conflictRefusalReported: true,
+    consumerChecked: true,
+    consumerPassed: true,
+    credentialValuesOmitted: true,
+    mcpServersMatch: true,
+    reportLinesMatch: true,
+    skillsMatch: true,
+  };
+}
+
+export async function renderDeepAgentsLiveFixtureExport(): Promise<string> {
+  const { dcodeSnapshot } =
+    await import("../../../src/lib/domain/config/export-source-test-fixture.ts");
+  const base = dcodeSnapshot();
+  const source = {
+    ...base,
+    agentTooling: emptyObservedTooling({
+      skills: {
+        enabledSkills: [
+          {
+            name: DEEPAGENTS_TOOLING_SKILL_NAME,
+            path: DEEPAGENTS_TOOLING_SKILL_DIR,
+            files: ["SKILL.md"],
+          },
+        ],
+        configuredFolders: [],
+        unresolvedDirectories: [],
+        disabledSkills: [],
+      },
+      mcpServers: [
+        {
+          kind: "stdio",
+          name: DEEPAGENTS_TOOLING_MCP_SERVER,
+          sourceField: `mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}`,
+          sourceKind: "native",
+          enabled: true,
+          command: DEEPAGENTS_TOOLING_PYTHON_BIN,
+          args: [DEEPAGENTS_TOOLING_MISSING_SCRIPT],
+          embeddedSecretArg: false,
+          safeEnv: { SAFE_MODE: "1" },
+          secretEnvCount: 1,
+          requiredFiles: [DEEPAGENTS_TOOLING_PYTHON_BIN, DEEPAGENTS_TOOLING_MISSING_SCRIPT],
+          missingFiles: [DEEPAGENTS_TOOLING_MISSING_SCRIPT],
+        },
+      ],
+    }),
+  };
+  const exported = await exportSnapshots([source]);
+  if (!exported.outcome.ok) {
+    throw new Error("expected Deep Agents live fixture export to succeed");
+  }
+  return exported.writeStdout.mock.calls[0]![0];
+}
+
+export async function runMockedDeepAgentsToolingLiveFixture(options: {
+  readonly conflictPublishes?: boolean;
+  readonly restoreFails?: boolean;
+}) {
+  const disposables: Array<() => void> = [];
+  const writtenJson: Array<{ name: string; payload: unknown }> = [];
+  const writtenText: Array<{ name: string; content: string }> = [];
+  const hostCalls: string[][] = [];
+  const sandboxShellCalls: string[] = [];
+
+  try {
+    const publishedRaw = await renderDeepAgentsLiveFixtureExport();
+    let exportCount = 0;
+    let shellCount = 0;
+    const result = await verifyDeepAgentsToolingConfigExportLive({
+      artifacts: {
+        writeJson: async (name: string, payload: unknown) => {
+          writtenJson.push({ name, payload });
+        },
+        writeText: async (name: string, content: string) => {
+          writtenText.push({ name, content });
+        },
+      } as unknown as Parameters<typeof verifyDeepAgentsToolingConfigExportLive>[0]["artifacts"],
+      cleanup: {
+        trackDisposable: (_label: string, fn: () => void) => {
+          disposables.push(fn);
+        },
+      } as unknown as Parameters<typeof verifyDeepAgentsToolingConfigExportLive>[0]["cleanup"],
+      env: {},
+      host: {
+        command: async (_bin: string, args: string[]) => {
+          hostCalls.push(args);
+          exportCount += 1;
+          const outIdx = args.indexOf("--output");
+          const outPath = args[outIdx + 1]!;
+          if (exportCount === 1 && !options.conflictPublishes) {
+            return {
+              exitCode: 2,
+              signal: null,
+              timedOut: false,
+              stdout: "",
+              stderr:
+                "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Duplicate MCP server name across .mcp.json and .nemoclaw-mcp.json.",
+            };
+          }
+          fs.writeFileSync(outPath, publishedRaw);
+          return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+        },
+      } as unknown as Parameters<typeof verifyDeepAgentsToolingConfigExportLive>[0]["host"],
+      redactionValues: ["nvapi-testHostedInferenceKey999"],
+      releasePins: {
+        latestStableRelease: async () => "v0.1.0",
+        releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
+      },
+      sandbox: {
+        execShell: async (_sandboxName: string, script: unknown) => {
+          shellCount += 1;
+          const text = String(script);
+          sandboxShellCalls.push(text);
+          if (shellCount === 3 && options.restoreFails) {
+            return {
+              exitCode: 1,
+              signal: null,
+              timedOut: false,
+              stdout: "",
+              stderr: "restore failed",
+            };
+          }
+          return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+        },
+      } as unknown as Parameters<typeof verifyDeepAgentsToolingConfigExportLive>[0]["sandbox"],
+      sandboxName: "alpha",
+      validateWithPinnedV1: (raw: string): V1ParseSummary =>
+        summarizeV1Parse({
+          revision: V1ALPHA1_CHECKED_REVISION,
+          document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
+        }),
+    });
+    return {
+      result,
+      writtenJson,
+      writtenText,
+      hostCalls,
+      sandboxShellCalls,
+      targetId: DEEPAGENTS_LIVE_EXPORT_TARGET_ID,
+      verifyIfSelected: verifyDeepAgentsToolingConfigExportIfSelected,
+    };
+  } finally {
+    for (const dispose of disposables) dispose();
   }
 }

@@ -8,8 +8,10 @@ import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alph
 import { summarizeV1Parse } from "../../support/v1-parse-consumer.ts";
 import { document } from "./config-export-consumer-evidence-fixture.ts";
 import {
+  passingDeepAgentsToolingEvidence,
   passingOpenClawToolingEvidence,
   renderToolingExport,
+  runMockedDeepAgentsToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
   toolingSnapshot,
 } from "./config-export-tooling-fixture.ts";
@@ -485,5 +487,31 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     ).rejects.toThrow(
       /hermes export check failed: \[REDACTED\].*\/sandbox\/\.hermes\/config\.yaml may remain modified and must be restored before retrying.*cp: disk full/u,
     );
+  });
+
+  it("verifies Deep Agents Code live skill and MCP export, conflict refusal, and restoration", async () => {
+    const okRun = await runMockedDeepAgentsToolingLiveFixture({});
+    expect(okRun.result).toEqual({ passed: true });
+    expect(okRun.writtenJson[0]?.payload).toEqual(passingDeepAgentsToolingEvidence());
+    expect(okRun.writtenText).toHaveLength(1);
+    expect(okRun.hostCalls.map((args) => args.slice(1, 4))).toEqual([
+      ["config", "export", "alpha"],
+      ["config", "export", "alpha"],
+    ]);
+    expect(okRun.sandboxShellCalls).toHaveLength(3);
+
+    const conflictFail = await runMockedDeepAgentsToolingLiveFixture({ conflictPublishes: true });
+    expect(conflictFail.result).toEqual({ passed: false });
+    expect(conflictFail.writtenText).toHaveLength(0);
+    expect(conflictFail.writtenJson[0]?.payload).toMatchObject({
+      conflictRefusalPreventedPublication: false,
+    });
+
+    const restoreFail = await runMockedDeepAgentsToolingLiveFixture({ restoreFails: true });
+    expect(restoreFail.result).toEqual({ passed: false });
+    expect(restoreFail.writtenText).toHaveLength(0);
+    expect(restoreFail.writtenJson[0]?.payload).toMatchObject({
+      cleanupSucceeded: false,
+    });
   });
 });
