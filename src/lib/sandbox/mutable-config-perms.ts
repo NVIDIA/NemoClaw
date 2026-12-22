@@ -28,6 +28,11 @@ import stat
 import struct
 import sys
 
+try:
+    import ctypes
+except ImportError:
+    ctypes = None
+
 sandbox_identity = pwd.getpwnam("sandbox")
 if (os.geteuid() == 0 or os.geteuid() != sandbox_identity.pw_uid or
         os.getegid() != sandbox_identity.pw_gid):
@@ -141,8 +146,82 @@ def known_runtime_changes(initial):
         changes.append(name + "=" + change)
     return ", ".join(changes) if changes else "none observed"
 
+# Observe transient entries as diagnostic metadata only. One nonblocking read
+# bounds collection; missing support or lost events cannot grant verification.
+# Only source-known basenames are emitted, never arbitrary filenames or contents.
+event_names = frozenset(known_runtime_names + (
+    "config.yaml", ".env", ".config-hash", "channel_directory.json",
+    "response_store.db", "response_store.db-journal", "response_store.db-wal", "response_store.db-shm",
+    "runs_idempotency.db", "runs_idempotency.db-journal", "runs_idempotency.db-wal", "runs_idempotency.db-shm",
+    "shared-state.db-journal", "state.db-journal", "gateway-starts.log", "gateway-starts.log.tmp",
+    ".clean_shutdown", "gateway.pid", "gateway.lock",
+))
+event_kinds = ((0x04, "attributes"), (0x40, "moved-from"), (0x80, "moved-to"),
+               (0x100, "created"), (0x200, "deleted"), (0x400, "self-deleted"), (0x800, "self-moved"))
+
+def observe_directory_events():
+    descriptor = -1
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        initialize = libc.inotify_init1
+        initialize.argtypes = [ctypes.c_int]
+        initialize.restype = ctypes.c_int
+        watch = libc.inotify_add_watch
+        watch.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+        watch.restype = ctypes.c_int
+        descriptor = initialize(os.O_NONBLOCK | os.O_CLOEXEC)
+        if descriptor < 0:
+            return -1
+        # Watch the already opened directory, including when its path is replaced.
+        if watch(descriptor, os.fsencode("/proc/self/fd/" + str(directory_fd)),
+                 0x01000000 | sum(mask for mask, _ in event_kinds)) < 0:
+            os.close(descriptor)
+            return -1
+        return descriptor
+    except (AttributeError, OSError):
+        if descriptor >= 0:
+            os.close(descriptor)
+        return -1
+
+def directory_event_summary(descriptor):
+    if descriptor < 0:
+        return "unavailable"
+    try:
+        data = os.read(descriptor, 65536)
+    except BlockingIOError:
+        return "none observed"
+    except OSError:
+        return "unavailable"
+    summaries = set()
+    offset = 0
+    for _ in range(128):
+        if offset == len(data):
+            break
+        if offset + 16 > len(data):
+            summaries.add("incomplete")
+            break
+        _, mask, _, length = struct.unpack_from("iIII", data, offset)
+        end = offset + 16 + length
+        if end > len(data):
+            summaries.add("incomplete")
+            break
+        name = os.fsdecode(data[offset + 16:end].split(b"\0", 1)[0])
+        label = name if name in event_names else ("unlisted-entry" if name else "directory")
+        summaries.update(label + "=" + kind for flag, kind in event_kinds if mask & flag)
+        if mask & 0x4000:
+            summaries.add("queue-overflow")
+        if mask & 0x8000:
+            summaries.add("watch-ended")
+        offset = end
+    shown = sorted(summaries)[:12]
+    if offset < len(data) or len(data) == 65536 or len(summaries) > 12:
+        shown.append("truncated")
+    return ", ".join(shown) or "none observed"
+
 directory_fd = os.open(config_dir, directory_flags)
+events_fd = -1
 try:
+    events_fd = observe_directory_events()
     directory = os.fstat(directory_fd)
     initial_known_runtime_state = known_runtime_state()
     if not stat.S_ISDIR(directory.st_mode):
@@ -195,10 +274,13 @@ try:
         raise RuntimeError("Hermes config root changed during inspection: " + ", ".join(changed_fields)
                            + "; directory mtime " + mtime_change
                            + "; known entries in inspected directory: "
-                           + known_runtime_changes(initial_known_runtime_state))
+                           + known_runtime_changes(initial_known_runtime_state)
+                           + "; directory events: " + directory_event_summary(events_fd))
     if startup is not None and startup["read_completion"]() != startup_receipt:
         raise RuntimeError("Hermes startup generation changed during config inspection")
 finally:
+    if events_fd >= 0:
+        os.close(events_fd)
     os.close(directory_fd)
 `;
 

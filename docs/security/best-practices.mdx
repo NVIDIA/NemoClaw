@@ -189,7 +189,7 @@ Endpoint rules restrict allowed HTTP methods and URL paths.
 
 | Aspect | Detail |
 |---|---|
-| Default | Some endpoints allow GET and POST on `/**` (for example, `clawhub.ai`). Others restrict methods and paths to specific API routes. The sandbox-attached NVIDIA inference provider allows POST only to `/v1/chat/completions` and GET only to `/v1/models`; it does not permit embedding requests. Read-only endpoints such as `docs.openclaw.ai`, the OpenClaw `npm_registry` baseline entry, and the `pypi` preset allow GET only (PyPI also allows HEAD). The broader `npm` preset is an intentional exception: npm/Yarn registry traffic uses L4 pass-through for Node 22 undici CONNECT compatibility. While that preset is active, NemoClaw temporarily aligns the overlapping baseline npm endpoint with the same reviewed L4 metadata. OpenShell 0.1.10 rejects overlapping selectors with conflicting connection metadata, including TLS inspection mode. |
+| Default | Some endpoints allow GET and POST on `/**` (for example, `clawhub.ai`). Others restrict methods and paths to specific API routes. The sandbox-attached NVIDIA inference provider allows POST only to `/v1/chat/completions` and GET only to `/v1/models`; it does not permit embedding requests. Read-only endpoints such as `docs.openclaw.ai`, the OpenClaw `npm_registry` baseline entry, and the `pypi` preset allow GET only (PyPI also allows HEAD). The broader `npm` preset is an intentional exception: npm/Yarn registry traffic uses L4 pass-through for Node 22 undici CONNECT compatibility. While that preset is active, NemoClaw temporarily aligns the overlapping baseline npm endpoint with the same reviewed L4 metadata. OpenShell 0.1.13 rejects equally specific overlapping selectors with conflicting connection metadata, including TLS inspection mode. |
 | What you can change | Add methods (PUT, DELETE, PATCH) or restrict paths to specific prefixes. |
 | Risk if relaxed | Allowing all methods on an API endpoint gives the agent write and delete access. For example, allowing DELETE on `api.github.com` lets the agent delete repositories. |
 | Recommendation | Use GET-only rules for endpoints that the agent only reads. Add write methods only for endpoints where the agent must create or modify resources. Restrict paths to specific API routes when possible. |
@@ -234,7 +234,7 @@ NemoClaw ships preset policy files in `nemoclaw-blueprint/policies/presets/` for
 | `local-inference` | Local Ollama and vLLM through the host gateway. | Allows sandbox access to host-side local inference ports covered by the preset. |
 | `npm` | npm and Yarn registries via L4 pass-through. | Allows installing arbitrary npm packages, which may contain malicious code. OpenShell still gates by host, port, and binary, but does not inspect HTTP method, path, or body for this preset. |
 | `outlook` | Microsoft 365, Outlook. | Gives agent access to email. |
-| `personal-open-internet` | TCP connections to public and private address ranges on destination ports `80` and `443` from every sandbox binary. | Removes hostname, binary, application protocol, HTTP method, path, and request-body restrictions for matching connections. An agent can send sandbox-visible data to an arbitrary reachable service on either port without another approval prompt. |
+| `personal-open-internet` | TCP connections to allowed public and private address ranges on ports `80` and `443` from every sandbox binary, subject to OpenShell's DNS eligibility check. Arbitrary website access remains unavailable; refer to [Personal Tier](../reference/network-policies#policy-tiers). | Removes hostname, binary, application protocol, HTTP method, path, and request-body restrictions for matching connections. An agent can send sandbox-visible data to an arbitrary reachable service on either port without another approval prompt. |
 | `pypi` | Python Package Index (GET and HEAD only). | Allows installing arbitrary Python packages, which may contain malicious code. Publishing is blocked. |
 | `slack` | Slack API, Socket Mode, webhooks. | WebSocket uses `access: full`. Agent can post to any channel the bot token has access to. |
 | `tavily` | Tavily Search API. | Agent can submit search queries and extraction targets to Tavily. The preset allows only `POST /search` and `POST /extract` from the maintained agent runtimes and enables request-body credential rewriting when the agent sends the placeholder in JSON. |
@@ -253,7 +253,8 @@ The preset separately grants that registry transport to its listed npm, Yarn, an
 
 <Warning title="Personal Tier">
 The Personal tier selects `personal-open-internet` as its web authority and preserves non-web policy.
-The open-internet preset allows every sandbox binary to reach public and private address ranges on destination ports `80` and `443` through L4 passthrough.
+For traffic that passes OpenShell's DNS eligibility check, the open-internet preset permits allowed public and private address ranges on ports `80` and `443`.
+Arbitrary website access remains blocked on OpenShell `0.1.13`; refer to [Personal Tier](../reference/network-policies#policy-tiers).
 Traffic on those ports is not limited to HTTP or HTTPS.
 OpenShell does not inspect the hostname, application protocol, HTTP method, path, or body for those connections.
 The preset excludes unspecified, loopback, and link-local ranges, and other ports remain denied unless another entry permits them.
@@ -425,7 +426,9 @@ Use when the agent needs package registries, Docker Hub, or broader GitHub acces
 
 ### Personal
 
-Use only for a trusted single-user sandbox that needs arbitrary TCP egress on destination ports `80` and `443`.
+Personal applies broad address rules on ports `80` and `443`, but cannot provide arbitrary website access on OpenShell `0.1.13`.
+Refer to [Personal Tier](../reference/network-policies#policy-tiers) for the DNS limitation.
+Use this tier only for trusted single-user workloads that accept this limitation.
 
 - Select the Personal tier during onboarding.
 - Treat every prompt, downloaded package, webpage, and workspace file as able to trigger external TCP traffic on destination ports `80` and `443`.

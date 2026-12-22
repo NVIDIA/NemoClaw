@@ -174,7 +174,8 @@ The command supplies the validated CA bundle to the SDK and uses normal TLS host
   This experimental path does not create, update, delete, or list gateways, workspaces, sandboxes, credentials, or policies.
   It does not establish workspace readiness or support machine authentication or Kubernetes.
   A failed status request makes no remote change, so correct the endpoint, CA bundle or its file metadata, gateway health, or release mismatch before you retry.
-  If status reports that the approved OpenShell SDK is unavailable, restore a NemoClaw installation that includes `@nvidia/openshell-sdk` `0.1.10` before retrying.
+  If status reports that the approved OpenShell SDK is unavailable, restore this release's complete NemoClaw installation before retrying.
+  It includes the `@nvidia/openshell-sdk` `0.1.10` compatibility package, which re-exports the required `@ai-openshell/sdk` `0.1.13` runtime.
 </Warning>
 
 ## Readiness and Sandbox Creation

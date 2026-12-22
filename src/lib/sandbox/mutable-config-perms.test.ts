@@ -236,6 +236,13 @@ describe("mutable Hermes config permissions", () => {
     ["symlink", false, "gateway_state.json=replaced"],
     ["unavailable", false, "gateway_state.json=unavailable"],
     ["unlisted", false, "known entries in inspected directory: none observed"],
+    [
+      "journal",
+      false,
+      process.platform === "linux"
+        ? "directory events: response_store.db-journal=created, response_store.db-journal=deleted"
+        : "directory events: unavailable",
+    ],
     ["stable", true, ""],
   ] as const)(
     "reports fixed runtime entry metadata for %s without reading contents or retrying",
@@ -277,7 +284,7 @@ def replace_entry():
     temporary.write_text("private-state-canary")
     os.replace(temporary, pathlib.Path(config_dir) / ("gateway_state.json" if scenario == "symlink" else "shared-state.db"))
 def transient_entry():
-    temporary = pathlib.Path(config_dir) / ".private-entry-canary"
+    temporary = pathlib.Path(config_dir) / ("response_store.db-journal" if scenario == "journal" else ".private-entry-canary")
     temporary.write_text("private-state-canary")
     temporary.unlink()
 def topology_fixture():
@@ -293,6 +300,7 @@ def topology_fixture():
             "symlink": replace_entry,
             "unavailable": lambda: None,
             "unlisted": transient_entry,
+            "journal": transient_entry,
             "stable": lambda: None,
         }
         mutations[scenario]()
@@ -329,6 +337,127 @@ finally:
         expect(result.stdout).toBe("");
         expect(fs.readFileSync(outside, "utf8")).toBe("private-target-content");
         expect(fs.readFileSync(path.join(configDir, "config.yaml"), "utf8")).toBe("config-fixture");
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    ["journal", "response_store.db-journal=created, response_store.db-journal=deleted"],
+    ["unlisted", "unlisted-entry=created, unlisted-entry=deleted"],
+    ["overflow", "queue-overflow"],
+    ["incomplete", "incomplete"],
+    ["bounded", "response_store.db-journal=created, truncated"],
+    ["empty", "none observed"],
+    ["unavailable", "unavailable"],
+    ["watch-failed", "unavailable"],
+    ["read-failed", "unavailable"],
+  ])(
+    "reports bounded directory events for %s while still rejecting mutation",
+    (scenario, diagnostic) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-events-"));
+      fs.chmodSync(root, 0o700);
+      const configPath = path.join(root, "config.yaml");
+      fs.writeFileSync(configPath, "private-config-canary", { mode: 0o640 });
+      const command = mutableHermesConfigProbeCommand({
+        ...hermesTarget,
+        configDir: root,
+        configPath,
+        sensitiveFiles: [],
+      });
+      const codeIndex = command.indexOf("-c") + 1;
+      const prelude = `
+${localSandboxIdentity}
+import ctypes, pathlib, struct, errno
+scenario = ${JSON.stringify(scenario)}
+observed_fd = -1
+writer_fd = -1
+original_read = os.read
+reads = 0
+def event(mask, name=b""):
+    encoded = name + b"\\0"
+    return struct.pack("iIII", 1, mask, 0, len(encoded)) + encoded
+def initialize(flags):
+    global observed_fd, writer_fd
+    assert flags == os.O_NONBLOCK | os.O_CLOEXEC
+    observed_fd, writer_fd = os.pipe()
+    os.set_blocking(observed_fd, False)
+    return observed_fd
+def watch(descriptor, watched, mask):
+    assert descriptor == observed_fd
+    assert watched == os.fsencode("/proc/self/fd/" + str(directory_fd))
+    assert mask & 0x01000000
+    if scenario == "watch-failed":
+        return -1
+    return 1
+def library(*args, **kwargs):
+    if scenario == "unavailable":
+        raise AttributeError("private-library-canary")
+    return types.SimpleNamespace(inotify_init1=initialize, inotify_add_watch=watch)
+ctypes.CDLL = library
+def bounded_read(descriptor, size):
+    global reads
+    if descriptor == observed_fd:
+        reads += 1
+        assert reads == 1 and size == 65536
+        if scenario == "read-failed":
+            raise OSError("private-read-canary")
+    return original_read(descriptor, size)
+os.read = bounded_read
+calls = 0
+def topology_fixture():
+    global calls
+    calls += 1
+    assert calls <= 2
+    if calls != 2:
+        return
+    transient = pathlib.Path(config_dir) / "response_store.db-journal"
+    transient.write_text("private-journal-canary")
+    transient.unlink()
+    info = os.stat(config_dir)
+    os.utime(config_dir, ns=(info.st_atime_ns, info.st_mtime_ns + 1000000))
+    data = {
+        "journal": event(0x100, b"response_store.db-journal") + event(0x200, b"response_store.db-journal"),
+        "unlisted": event(0x100, b"private-filename-canary") + event(0x200, b"private-filename-canary"),
+        "overflow": event(0x4000),
+        "incomplete": b"short",
+        "bounded": event(0x100, b"response_store.db-journal") * 129,
+    }.get(scenario, b"")
+    if data:
+        os.write(writer_fd, data)
+probe = ${JSON.stringify(command[codeIndex])}
+try:
+    exec(probe)
+finally:
+    assert calls == 2
+    if observed_fd >= 0:
+        try:
+            os.fstat(observed_fd)
+        except OSError as error:
+            assert error.errno == errno.EBADF
+        else:
+            raise AssertionError("observer leaked")
+    if writer_fd >= 0:
+        os.close(writer_fd)
+`;
+      try {
+        const result = spawnSync(
+          "python3",
+          ["-I", "-c", prelude, ...command.slice(codeIndex + 1)],
+          {
+            encoding: "utf8",
+            timeout: 15_000,
+          },
+        );
+        expect(result.error).toBeUndefined();
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stderr).toContain("Hermes config root changed during inspection");
+        expect(result.stderr).toContain("directory events: " + diagnostic);
+        expect(result.stderr).not.toMatch(/private-[a-z-]+canary|observer leaked|AssertionError/u);
+        expect(result.stdout).toBe("");
+        expect(fs.readdirSync(root)).toEqual(["config.yaml"]);
+        expect(fs.readFileSync(configPath, "utf8")).toBe("private-config-canary");
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }

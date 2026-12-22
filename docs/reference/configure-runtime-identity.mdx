@@ -41,7 +41,8 @@ Runtime identity profiles may use DNS-backed HTTPS only within a provider type's
 NemoClaw resolves every destination before import and rejects private or internal addresses.
 OpenShell performs connect-time server-side request forgery (SSRF) and L7 enforcement before it injects the provider credential.
 
-OpenShell 0.1.10's gateway refresh client verifies the HTTPS hostname but does not pin the address that NemoClaw resolved during import. The 0.1.13 identity apply path remains unqualified.
+The earlier OpenShell 0.1.10 review found that its gateway refresh client verified HTTPS hostnames without pinning NemoClaw's imported address.
+The 0.1.13 identity apply path remains unqualified; do not treat the earlier review as qualification of this release.
 Only identity-platform-controlled DNS namespaces such as `okta.com`, `login.microsoftonline.com`, and `graph.microsoft.com` belong in this trust table.
 An attacker-controlled or customer-controlled suffix requires a pinning-capable upstream refresh boundary and new conformance evidence.
 </Warning>
@@ -66,7 +67,7 @@ Expanding the trusted hostname policy requires upstream pinning and new conforma
 
 ## Enable Provider-Derived Policy
 
-OpenShell `0.1.10` composes attached-provider policies automatically when no active global policy overrides them.
+OpenShell `0.1.13` composes attached-provider policies automatically when no active global policy overrides them.
 The `providers_v2_enabled` setting no longer exists.
 Use a gateway without an active global policy override for this experimental flow.
 Ask the gateway operator to review an existing override before retrying; changing global policy can affect other sandboxes.
