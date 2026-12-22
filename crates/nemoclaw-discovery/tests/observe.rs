@@ -206,3 +206,39 @@ async fn gateway_queries_observe_from_connection_without_leaking_credentials() {
             .contains("sk-secret-value")
     );
 }
+
+/// A stopped engine's socket fails the gateway checks with the engine and
+/// the fix, as every other read of that engine does.
+#[cfg(unix)]
+#[tokio::test]
+async fn gateway_checks_on_a_stopped_engine_say_to_start_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker.sock");
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    let endpoint = format!("unix://{}", path.display());
+    let engine = nemoclaw_discovery::Engine::connect(&endpoint).unwrap();
+    for error in [
+        nemoclaw_discovery::gateway_engine_info(&engine, ComputeDriver::Podman)
+            .await
+            .unwrap_err(),
+        nemoclaw_discovery::check_gateway_port(
+            &engine,
+            ComputeDriver::Docker,
+            "http://127.0.0.1:17681",
+            "gateway",
+            "owner",
+        )
+        .await
+        .unwrap_err(),
+    ] {
+        let error = error.to_string();
+        assert!(
+            error.starts_with(&format!("Cannot connect to engine {endpoint}: ")),
+            "{error}"
+        );
+        assert!(
+            error.contains("isn't running or isn't reachable"),
+            "{error}"
+        );
+    }
+}

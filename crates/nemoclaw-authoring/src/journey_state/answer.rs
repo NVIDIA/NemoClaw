@@ -87,6 +87,12 @@ impl JourneyState {
         {
             nemoclaw_sdk::config::validate_endpoint_url(endpoint)
                 .map_err(|error| diagnostic("journey", &error.to_string()))?;
+            if endpoint_host(endpoint).is_some_and(|host| is_placeholder_host(&host)) {
+                return Err(diagnostic(
+                    "journey",
+                    "This endpoint is a placeholder; example.com names no inference server. Enter your inference endpoint's URL.",
+                ));
+            }
         }
         let mut candidate = self.clone();
         let omitted = value.is_none();
@@ -227,6 +233,7 @@ impl JourneyState {
                     candidate.authored.sync_gateway_engine_for_target(
                         candidate.answered_engines.as_deref().unwrap_or_default(),
                     )?;
+                    candidate.authored.sync_gateway_port()?;
                 }
                 if self
                     .definition
@@ -412,5 +419,36 @@ impl JourneyState {
             question.suggestion = suggestion;
         }
         Ok(question)
+    }
+}
+
+/// The host of an endpoint URL that already passed endpoint validation.
+pub(super) fn endpoint_host(endpoint: &str) -> Option<url::Host> {
+    url::Url::parse(endpoint)
+        .ok()?
+        .host()
+        .map(|host| host.to_owned())
+}
+
+/// Whether `host` is `example.com` or under it: the domain of the compatible
+/// presets' placeholder endpoints, reserved so that it names no real server.
+fn is_placeholder_host(host: &url::Host) -> bool {
+    let url::Host::Domain(domain) = host else {
+        return false;
+    };
+    let domain = domain.trim_end_matches('.');
+    domain == "example.com" || domain.ends_with(".example.com")
+}
+
+/// Whether `host` is a loopback address or the unspecified address: inside a
+/// sandbox, each names the sandbox, never this host.
+pub(super) fn is_loopback_host(host: &url::Host) -> bool {
+    match host {
+        url::Host::Domain(domain) => {
+            let domain = domain.trim_end_matches('.');
+            domain == "localhost" || domain.ends_with(".localhost")
+        }
+        url::Host::Ipv4(address) => address.is_loopback() || address.is_unspecified(),
+        url::Host::Ipv6(address) => address.is_loopback() || address.is_unspecified(),
     }
 }

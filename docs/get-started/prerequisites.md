@@ -12,12 +12,21 @@ The CLI runs on your client. The sandbox engine and model endpoint can run elsew
 | If you want to… | Start here |
 |---|---|
 | Deploy OpenClaw or Hermes from a release | [Install the release CLI](install.md) on Linux or Apple silicon macOS, then [deploy with onboarding and local Docker](first-deployment.md). |
-| Deploy from a Windows host | [Prepare WSL2](#preparing-windows-with-wsl2) and use the Linux bundle for the release tutorial. The native Windows CLI does not provide the first-reply path. |
+| Deploy from a Windows host | [Prepare WSL2](#preparing-windows-with-wsl2) and use the Linux installer or bundle there for the release tutorial. The native Windows CLI does not provide the first-reply path. |
 | Build the bundle and agent image yourself | [Build and deploy Hermes from source](from-source.md) on Apple silicon macOS or in WSL2. |
 | Reuse an OpenShell gateway and model endpoint | [Install the release CLI](install.md), check [which OpenShell client you need](#using-the-bundled-openshell-cli), then [configure the external gateway example](first-deployment.md#using-an-existing-gateway-and-inference-endpoint). |
 
 For either release deployment, use a [bundle and agent image digest from the same release](../reference/compatibility.md#using-one-release-together).
 Use resources you control, a fresh deployment UUID, and a separate state directory.
+
+The [first-deployment tutorial](first-deployment.md#checking-what-you-need) needs the following on the machine that runs it:
+
+- A shell on Linux, Apple silicon macOS, or Ubuntu under WSL2 on Windows.
+- `curl` and `jq`.
+- A running Docker engine: Docker Engine on Linux or inside WSL2, or on Apple silicon macOS, Docker Desktop or another Docker engine, such as Colima or OrbStack.
+- Network access to GitHub, for the release download, the release's image pins, and the agent image on `ghcr.io`.
+- A model endpoint, and an API key if the endpoint requires one. For Hermes, the model needs a context window of at least 64,000 tokens.
+- Only for a [manual verified install](install.md#preparing-to-verify-downloads): GitHub CLI signed in to a GitHub account, for `gh attestation verify`.
 
 ## Identifying Each Host
 
@@ -65,8 +74,8 @@ Keep both CLIs, the YAML, and deployment state on the Linux filesystem under you
    Expect both a client and a server.
 7. Continue with the path you chose:
 
-   - For a release deployment, [install the Linux bundle from its archive](install.md?language=linux#installing-on-linux-or-macos).
-     The archive procedure maps the Ubuntu architecture to the Linux bundle. Follow the post-install link to the OpenClaw tutorial.
+   - For a release deployment, follow [Deploying Your First Agent](first-deployment.md) in this Ubuntu shell.
+     It installs the CLI with the [one-command installer](install.md#installing-with-one-command), which selects the Linux bundle for the Ubuntu architecture; to verify attestations, [install the Linux bundle from its archive](install.md?language=linux#installing-on-linux-or-macos) instead.
    - For a source build, continue to [Preparing the Shell and Docker](from-source.md#preparing-the-shell-and-docker).
 
 The [recorded WSL2 run](https://github.com/NVIDIA/NemoClaw/issues/14804#issuecomment-7169874797) built and deployed Hermes from source on Ubuntu 24.04 ARM64 with Docker Engine inside Ubuntu.

@@ -544,10 +544,13 @@ fn stdin_configuration_requires_environment_credentials_without_prompting() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("reading configuration from stdin"),
+        stderr.contains("reading configuration from standard input"),
         "{stderr}"
     );
-    assert!(stderr.contains("STORY_CREDENTIAL_KEY"), "{stderr}");
+    assert!(
+        stderr.contains("set STORY_CREDENTIAL_KEY in the environment before running"),
+        "{stderr}"
+    );
     assert!(!stderr.contains("Credential for"), "{stderr}");
 }
 
@@ -719,6 +722,72 @@ fn onboarding_requires_a_terminal_without_loading_a_bundle_or_creating_state() {
     assert!(!state.exists());
     assert!(!destination.exists());
     assert_eq!(fs::read(template).unwrap(), original);
+}
+
+/// Onboarding shows the notice about another deployment's state on its
+/// welcome screen, so without a terminal it stops before saying it, and
+/// leaves that state untouched.
+#[test]
+fn onboarding_without_a_terminal_leaves_another_deployments_state_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path().join(".nemoclaw");
+    fs::create_dir_all(&state).unwrap();
+    let document =
+        nemoclaw_sdk::config::Document::parse(crate::openclaw_example().as_bytes()).unwrap();
+    let intent =
+        serde_json::to_vec(&serde_json::json!({"version": 39, "document": document})).unwrap();
+    fs::write(state.join("intent.json"), &intent).unwrap();
+    let output = crate::nemoclaw()
+        .current_dir(directory.path())
+        .arg("onboard")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("requires a terminal"), "{stderr}");
+    assert!(!stderr.contains("belongs to deployment"), "{stderr}");
+    assert_eq!(fs::read(state.join("intent.json")).unwrap(), intent);
+    assert_eq!(fs::read_dir(&state).unwrap().count(), 1);
+    assert!(!directory.path().join(".nemoclaw-2").exists());
+}
+
+/// On plan and apply `-o` is the output format, so `onboard -o json` most
+/// likely meant one; onboard refuses it instead of writing a file named json.
+#[test]
+fn onboard_refuses_an_output_file_named_like_a_format() {
+    for format in ["json", "text", "yaml", "-ojson"] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut command = crate::nemoclaw();
+        command.current_dir(directory.path()).arg("onboard");
+        if format.starts_with('-') {
+            command.arg(format);
+        } else {
+            command.args(["-o", format]);
+        }
+        let output = command.output().unwrap();
+        let name = format.trim_start_matches("-o");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "onboard's -o names the YAML file to write; for a file called {name} use ./{name}"
+            )),
+            "{stderr}"
+        );
+        assert!(!directory.path().join(name).exists());
+        assert!(!directory.path().join(".nemoclaw").exists());
+    }
+    // A path or an extension names a file, so onboard goes on to need a terminal.
+    for output in ["./json", "json.yaml", "out/json"] {
+        let directory = tempfile::tempdir().unwrap();
+        let result = crate::nemoclaw()
+            .current_dir(directory.path())
+            .args(["onboard", "-o", output])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!stderr.contains("onboard's -o"), "{output}: {stderr}");
+        assert!(stderr.contains("requires a terminal"), "{output}: {stderr}");
+    }
 }
 
 #[test]

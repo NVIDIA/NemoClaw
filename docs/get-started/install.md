@@ -3,7 +3,8 @@
 
 # Installing the CLI
 
-Install a verified [v0.1.0 release bundle](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0) on the machine that runs the CLI.
+Install a verified [release bundle](https://github.com/NVIDIA/NemoClaw/releases) on the machine that runs the CLI.
+[Deploying Your First Agent](first-deployment.md) requires v0.1.2 or later; the procedures below install v0.1.2.
 On Windows, the native x64 bundle is separate from the first-reply path: [prepare WSL2](prerequisites.md#preparing-windows-with-wsl2) and install the Linux bundle inside Ubuntu for the tutorial.
 OpenShell 0.1.12 does not provide a native Windows CLI.
 
@@ -17,7 +18,7 @@ OpenShell 0.1.12 does not provide a native Windows CLI.
 
 On Linux AMD64 or ARM64 with glibc 2.35 or later, including Ubuntu under WSL2, or on Apple silicon macOS, one command installs the latest release for your user and then starts [onboarding](onboard.md).
 It requires `curl`.
-Releases attach the installer as `nemoclaw-install.sh` starting with v0.1.2; v0.1.0 and v0.1.1 don't include it, so until v0.1.2 is published, use one of the [procedures below](#choosing-your-operating-system).
+Releases attach the installer as `nemoclaw-install.sh` starting with v0.1.2; v0.1.0 and v0.1.1 don't include it.
 
 1. Change to the directory where onboarding should save `deployment.yaml`.
 2. Run the installer.
@@ -35,10 +36,12 @@ Releases attach the installer as `nemoclaw-install.sh` starting with v0.1.2; v0.
 
 The installer puts the release in `~/.local/opt/nemoclaw/TAG`, links `~/.local/opt/nemoclaw/current` to its bundle, and adds `~/.local/opt/nemoclaw/current/bin` to `PATH` in your shell's startup file.
 Open a new shell to run `nemoclaw`.
+When `nemoclaw` isn't on `PATH` in the current shell yet, the installer repeats its `PATH` instructions after onboarding finishes.
 If another `nemoclaw` that isn't an Agent Configs bundle, such as NemoClaw Classic's, comes first on `PATH`, the installer leaves `PATH` unchanged and prints the full path of the new CLI.
 To list the options, such as `--no-onboard` and `--no-modify-path`, add `-s -- --help` after `sh`.
 
 To upgrade, run the command again after a newer release is published.
+When the current directory already holds `deployment.yaml`, the installer doesn't start onboarding, so rerunning it in a deployment directory only upgrades the CLI. After an upgrade, it names the previous release's CLI to keep managing that deployment with; to onboard another deployment with the new release, it says to run onboarding from an empty directory, which gives that deployment its own state.
 The installer keeps each release in its own directory and moves `current`, and with it `nemoclaw` on `PATH`, to the new one.
 To manage a deployment that an earlier release created, run that release's CLI by its path, such as `~/.local/opt/nemoclaw/v0.1.1/dist/linux_amd64/bin/nemoclaw`; the installer prints it when it moves `current`.
 To uninstall, follow [the archive removal procedure](install.md?language=linux#uninstall-linux) for each release directory you no longer need, then remove `~/.local/opt/nemoclaw/current` and the `PATH` line that the installer added to your shell's startup file.
@@ -101,7 +104,7 @@ If you already installed a package, follow [the upgrade procedure](install.md?la
    ```sh
    (
      set -e
-     TAG=v0.1.0
+     TAG=v0.1.2
      PKG="nemoclaw-$TAG-darwin_arm64.pkg"
      RELEASE="https://github.com/NVIDIA/NemoClaw/releases/download/$TAG"
      curl -fLO "$RELEASE/$PKG"
@@ -161,7 +164,7 @@ The archive requires `tar.exe`, which ships with Windows 10 version 1803 or late
    ```powershell
    & {
      $ErrorActionPreference = 'Stop'
-     $Tag = 'v0.1.0'
+     $Tag = 'v0.1.2'
      $UseArchive = $false
      $Release = "https://github.com/NVIDIA/NemoClaw/releases/download/$Tag"
      $Asset = if ($UseArchive) { "nemoclaw-$Tag-windows_amd64.tar.gz" }
@@ -260,7 +263,7 @@ Do not remove quarantine or bypass Gatekeeper to qualify a release.
    Set `INSTALL` to an unused directory if the default version directory exists.
 
    ```sh
-   TAG=v0.1.0
+   TAG=v0.1.2
    PLATFORM=linux_amd64
    ARCHIVE="nemoclaw-$TAG-$PLATFORM.tar.gz"
    RELEASE="https://github.com/NVIDIA/NemoClaw/releases/download/$TAG"

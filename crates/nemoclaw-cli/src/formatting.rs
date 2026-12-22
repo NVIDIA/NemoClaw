@@ -205,13 +205,96 @@ impl RenderContext {
         terminal_text(&command)
     }
 
+    /// The command to retry `operation` after `error`: in this run's state,
+    /// or, when that state holds another deployment, in a separate one.
+    pub(crate) fn retry_command(
+        &self,
+        error: &(dyn std::error::Error + 'static),
+        operation: &str,
+        input: Option<&std::path::Path>,
+    ) -> String {
+        if !binds_another_deployment(error) || self.holds_deployment_of(input) {
+            return self.follow_up_command(operation, input);
+        }
+        let mut command = self.nemoclaw_in(operation, &separate_state_dir(&self.state_dir));
+        command.push(' ');
+        // `-` is standard input; quoted as a file's path, it would become `./-`.
+        match input.filter(|path| *path != std::path::Path::new("-")) {
+            Some(path) => command.push_str(&shell_word(&path.display().to_string())),
+            None => command.push('-'),
+        }
+        terminal_text(&command)
+    }
+
+    /// Whether this run's state holds the deployment that `input` describes:
+    /// the same `metadata.uid`, so the conflict is its gateway kind.
+    fn holds_deployment_of(&self, input: Option<&std::path::Path>) -> bool {
+        let Some(uid) = input.and_then(document_uid) else {
+            return false;
+        };
+        state_uid(&self.state_dir).as_deref() == Some(uid.as_str())
+    }
+
+    /// When this run's state already holds a deployment, which a newly
+    /// onboarded one can't share, what that means and how to keep them apart,
+    /// for onboarding's welcome screen:
+    /// `onboard` names the `--state-dir`, `--output`, and `template` to rerun
+    /// with, and `--write-only` when `write_only`.
+    pub(crate) fn existing_deployment_notice(
+        &self,
+        template: Option<&std::path::Path>,
+        output: &std::path::Path,
+        write_only: bool,
+    ) -> Option<String> {
+        let bytes = std::fs::read(self.state_dir.join("intent.json")).ok()?;
+        let name = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|intent| {
+                intent["document"]["metadata"]["name"]
+                    .as_str()
+                    .map(|name| format!("deployment {}", terminal_text(name)))
+            })
+            .unwrap_or_else(|| "another deployment".into());
+        let separate = separate_state_dir(&self.state_dir);
+        let mut onboard = self.nemoclaw_in("onboard", &separate);
+        if let Some(template) = template {
+            onboard.push(' ');
+            onboard.push_str(&shell_word(&template.display().to_string()));
+        }
+        if output != std::path::Path::new("deployment.yaml") {
+            onboard.push_str(&format!(
+                " --output {}",
+                shell_word(&output.display().to_string())
+            ));
+        }
+        if write_only {
+            onboard.push_str(" --write-only");
+        }
+        let plan = format!(
+            "{} {}",
+            self.nemoclaw_in("plan", &separate),
+            shell_word(&output.display().to_string())
+        );
+        Some(format!(
+            "The state in {} belongs to {name}, so the deployment you create here needs its own state.\nTo keep them apart from the start, press Esc and run: {}\nOr continue, then plan the saved YAML with its own state: {}",
+            terminal_text(&self.state_dir.display().to_string()),
+            terminal_text(&onboard),
+            terminal_text(&plan),
+        ))
+    }
+
     /// `nemoclaw OPERATION` with this run's state and bundle selection.
     fn nemoclaw(&self, operation: &str) -> String {
+        self.nemoclaw_in(operation, &self.state_dir)
+    }
+
+    /// `nemoclaw OPERATION` with `state_dir` and this run's bundle selection.
+    fn nemoclaw_in(&self, operation: &str, state_dir: &std::path::Path) -> String {
         let mut command = format!("nemoclaw {operation}");
-        if self.state_dir != std::path::Path::new(".nemoclaw") {
+        if state_dir != std::path::Path::new(".nemoclaw") {
             command.push_str(&format!(
                 " --state-dir {}",
-                shell_word(&self.state_dir.display().to_string())
+                shell_word(&state_dir.display().to_string())
             ));
         }
         if let Some(bundle) = &self.bundle_dir {
@@ -307,7 +390,7 @@ fn authored(path: &std::path::Path, context: &RenderContext) -> String {
 }
 
 /// One shell word that reads back as `value`; a leading `-` gets `./` so it is not a flag.
-fn shell_word(value: &str) -> String {
+pub(crate) fn shell_word(value: &str) -> String {
     let value = if value.starts_with('-') {
         format!("./{value}")
     } else {
@@ -1131,6 +1214,42 @@ fn error_in_chain<'a, T: std::error::Error + 'static>(
     None
 }
 
+fn binds_another_deployment(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        error_in_chain::<Error>(error),
+        Some(Error::Conflict(message)) if *message == nemoclaw_sdk::STATE_BOUND_ELSEWHERE
+    )
+}
+
+/// The state directory to retry in when `state_dir` holds another deployment:
+/// the first numbered sibling, such as `.nemoclaw-2`, that doesn't exist yet.
+fn separate_state_dir(state_dir: &std::path::Path) -> PathBuf {
+    let Some(name) = state_dir.file_name() else {
+        return state_dir.join(".nemoclaw");
+    };
+    let name = name.to_string_lossy();
+    (2..)
+        .map(|number| state_dir.with_file_name(format!("{name}-{number}")))
+        .find(|candidate| !candidate.exists())
+        .expect("an unused state directory name")
+}
+
+/// The deployment UID recorded in a state directory.
+fn state_uid(state_dir: &std::path::Path) -> Option<String> {
+    let bytes = std::fs::read(state_dir.join("intent.json")).ok()?;
+    let intent = serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+    intent["document"]["metadata"]["uid"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The `metadata.uid` of a deployment YAML file.
+fn document_uid(path: &std::path::Path) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let document = nemoclaw_sdk::config::parse_yaml_value(file).ok()?;
+    document["metadata"]["uid"].as_str().map(str::to_owned)
+}
+
 pub(crate) fn error_exit_code(error: &(dyn std::error::Error + 'static)) -> u8 {
     if matches!(error_in_chain::<Error>(error), Some(Error::Cancelled)) {
         130
@@ -1207,6 +1326,24 @@ pub(crate) fn render_error(
         Some(Error::SandboxStartup { .. }) => Some(Cow::Borrowed(
             "Inspect the sandbox with OpenShell using this deployment's gateway and workspace; collect gateway and supervisor logs before cleanup.",
         )),
+        Some(Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE))
+            if context.holds_deployment_of(context.input.as_deref()) =>
+        {
+            Some(Cow::Borrowed(
+                "This state directory holds this deployment, with the same metadata.uid, under a different gateway kind. Restore the gateway kind it was created with; to deploy separately instead, set a new metadata.uid, then plan with its own state directory.",
+            ))
+        }
+        Some(Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE)) => Some(Cow::Owned(format!(
+            "This state directory holds a deployment with a different UID or gateway kind. To create a separate deployment, plan this YAML with its own state directory{}; if you already deployed this YAML, use the state directory you deployed it with; to change the existing deployment, use the YAML that created it.",
+            if context.detail == Detail::Concise {
+                ", as Retry shows".to_owned()
+            } else {
+                format!(
+                    ": {}",
+                    context.retry_command(error, "plan", context.input.as_deref())
+                )
+            }
+        ))),
         Some(Error::DockerModelUpdateRefused { service }) => Some(Cow::Owned(format!(
             "To replace the running model container, set spec.services.{service}.updatePolicy: Recreate and apply again; the model is unavailable until the replacement starts. See {}.",
             documentation_url(
@@ -1223,9 +1360,14 @@ pub(crate) fn render_error(
             "{}\n",
             serde_json::to_string_pretty(&details).expect("JSON values serialize")
         ),
-        OutputFormat::Text if context.detail == Detail::Concise => {
-            render_concise_error(&message, interrupted, remaining, help.as_deref(), context)
-        }
+        OutputFormat::Text if context.detail == Detail::Concise => render_concise_error(
+            error,
+            &message,
+            interrupted,
+            remaining,
+            help.as_deref(),
+            context,
+        ),
         OutputFormat::Text => {
             let mut output = format!(
                 "{} {} · {}\n",
@@ -1267,6 +1409,7 @@ pub(crate) fn render_error(
 /// stripping internal OpenTofu wrapper headers while preserving the cause,
 /// remaining-state guidance, saved file path, and retry command.
 fn render_concise_error(
+    error: &(dyn std::error::Error + 'static),
     message: &str,
     interrupted: bool,
     remaining: &str,
@@ -1331,7 +1474,7 @@ fn render_concise_error(
             terminal_text(&context.state_dir.display().to_string()),
             label("Retry"),
             palette.paint(
-                &context.follow_up_command(retry_op, Some(input)),
+                &context.retry_command(error, retry_op, Some(input)),
                 Tone::Accent
             ),
         ));
@@ -1367,6 +1510,112 @@ mod tests {
     use super::*;
     use clap::Parser;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_conflict_retry_suggests_the_first_unused_numbered_state_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        for sibling in [".nemoclaw", ".nemoclaw-2", ".nemoclaw-first"] {
+            std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
+        }
+        assert_eq!(separate_state_dir(&state), dir.path().join(".nemoclaw-3"));
+    }
+
+    #[test]
+    fn a_conflict_retry_for_yaml_on_standard_input_reads_standard_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        let state_arg = state.display().to_string();
+        let error = Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE);
+        for verbose in [false, true] {
+            let mut args = vec!["nemoclaw", "--state-dir", &state_arg, "plan", "-"];
+            if verbose {
+                args.insert(1, "--verbose");
+            }
+            let context = RenderContext::new(&Cli::try_parse_from(args).unwrap());
+            let rendered = render_error(&error, OutputFormat::Text, &context);
+            assert!(!rendered.contains("./-"), "{rendered}");
+            assert!(
+                rendered.contains(&format!(
+                    "plan --state-dir {} -",
+                    shell_word(&dir.path().join(".nemoclaw-2").display().to_string())
+                )),
+                "verbose={verbose}: {rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gateway_kind_change_is_not_retried_in_a_separate_state_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        std::fs::create_dir_all(&state).unwrap();
+        let intent = json!({"document": {"metadata": {"name": "demo", "uid": "same"}}});
+        std::fs::write(state.join("intent.json"), intent.to_string()).unwrap();
+        let yaml = dir.path().join("deployment.yaml");
+        std::fs::write(&yaml, "metadata:\n  uid: same\n").unwrap();
+        let state_arg = state.display().to_string();
+        let yaml_arg = yaml.display().to_string();
+        let cli = Cli::try_parse_from([
+            "nemoclaw",
+            "--verbose",
+            "--state-dir",
+            &state_arg,
+            "plan",
+            &yaml_arg,
+        ])
+        .unwrap();
+        let context = RenderContext::new(&cli);
+        let error = Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE);
+        let rendered = render_error(&error, OutputFormat::Text, &context);
+        assert!(!rendered.contains(".nemoclaw-2"), "{rendered}");
+        assert!(rendered.contains("same metadata.uid"), "{rendered}");
+        assert!(rendered.contains("gateway kind"), "{rendered}");
+        assert!(
+            !context
+                .retry_command(&error, "plan", Some(&yaml))
+                .contains(".nemoclaw-2")
+        );
+    }
+
+    #[test]
+    fn the_existing_deployment_notice_names_it_and_a_separate_state_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        std::fs::create_dir_all(&state).unwrap();
+        let intent = json!({"document": {"metadata": {"name": "demo", "uid": "a"}}});
+        std::fs::write(state.join("intent.json"), intent.to_string()).unwrap();
+        let state_arg = state.display().to_string();
+        let cli = Cli::try_parse_from(["nemoclaw", "--state-dir", &state_arg, "onboard"]).unwrap();
+        let notice = RenderContext::new(&cli)
+            .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"), false)
+            .unwrap();
+        assert!(notice.contains("belongs to deployment demo"), "{notice}");
+        assert!(
+            notice.contains("press Esc and run: nemoclaw onboard --state-dir"),
+            "{notice}"
+        );
+        assert!(notice.contains(".nemoclaw-2"), "{notice}");
+        assert!(!notice.contains("Ctrl+C"), "{notice}");
+        assert!(!notice.contains("--write-only"), "{notice}");
+        // Rerunning without --write-only would launch what the user only
+        // wanted to write.
+        let write_only = RenderContext::new(&cli)
+            .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"), true)
+            .unwrap();
+        assert!(
+            write_only.contains("nemoclaw onboard --state-dir")
+                && write_only.contains(" --write-only"),
+            "{write_only}"
+        );
+
+        std::fs::remove_file(state.join("intent.json")).unwrap();
+        assert!(
+            RenderContext::new(&cli)
+                .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"), false)
+                .is_none()
+        );
+    }
 
     fn render(args: &[&str], result: Value) -> String {
         let cli = Cli::try_parse_from(args).unwrap();

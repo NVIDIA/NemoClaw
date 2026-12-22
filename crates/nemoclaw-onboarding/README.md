@@ -4,7 +4,7 @@
 # Onboarding
 
 This crate implements the terminal wizard for `nemoclaw onboard`.
-For the installed CLI, follow [Authoring Deployment YAML With Onboarding](../../docs/get-started/onboard.md).
+For the installed CLI, follow [Authoring and Launching a Deployment With Onboarding](../../docs/get-started/onboard.md).
 
 ## Running From Source
 

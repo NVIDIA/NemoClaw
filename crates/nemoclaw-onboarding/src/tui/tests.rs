@@ -6,9 +6,9 @@ use super::{
     labels::{label, terminal_text},
     logo::BrandImage,
     terminal::{
-        accept_review, agent_images_probe, ask_target, check_express, credential_probe,
-        discover_before_input, express_pending, image_probe, local_engine_probe,
-        model_catalog_probe, prepare_before_input, runtime_images_probe,
+        KeyAction, accept_review, agent_images_probe, ask_target, check_express, credential_probe,
+        discover_before_input, express_pending, image_probe, key_action, local_engine_probe,
+        model_catalog_probe, paste_action, prepare_before_input, runtime_images_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -596,6 +596,18 @@ fn review_names_the_default_balanced_tier_without_saving_a_tier() {
     assert!(internet.is_some() && internet < yaml, "{lines:#?}");
 }
 
+#[test]
+fn review_repeats_why_release_images_were_unavailable() {
+    let mut wizard = reviewing_wizard_with("nvidia.fabric.openclaw");
+    wizard.release_warning =
+        Some("Release image suggestions are unavailable for v0.1.2: offline.".into());
+    let text = review_text(&wizard).join("\n");
+    assert!(
+        text.contains("Release image suggestions are unavailable for v0.1.2: offline."),
+        "{text}"
+    );
+}
+
 /// The review's lines as plain text.
 fn review_text(wizard: &JourneyWizard) -> Vec<String> {
     wizard
@@ -1136,6 +1148,14 @@ fn example_reaches_review(relative: &str) {
                 .is_some_and(|suggested| nemoclaw_sdk::config::is_placeholder_image(&suggested))
             {
                 type_text(&mut wizard, AGENT_IMAGE);
+            }
+            // A user replaces the example's placeholder endpoint too.
+            if question.id().starts_with("/spec/inferenceProviders/")
+                && wizard
+                    .placeholder(&question)
+                    .is_some_and(|suggested| suggested.contains(".example.com"))
+            {
+                type_text(&mut wizard, "https://models.internal.example/v1");
             }
         }
         wizard.advance();
@@ -2730,7 +2750,7 @@ async fn the_question_after_the_one_image_is_read_for_before_input() {
         |_| Ok(()),
     )
     .await;
-    assert!(discovered.unwrap());
+    discovered.unwrap();
     let reads = reads.into_inner();
     assert!(
         matches!(
@@ -2957,7 +2977,7 @@ async fn the_enter_that_reveals_an_absent_image_shows_it_before_saving() {
 }
 
 #[tokio::test]
-async fn a_buffered_cancel_exits_review_without_accepting_the_configuration() {
+async fn a_buffered_escape_or_ctrl_c_stops_the_save() {
     use crossterm::event::Event;
     use std::collections::VecDeque;
 
@@ -4357,6 +4377,74 @@ fn express_on_a_docker_engine_that_refused_the_user_names_the_refusal() {
     assert!(text.contains("docker group"), "{text}");
 }
 
+#[test]
+fn express_after_a_skipped_engine_read_says_it_was_skipped_not_that_docker_is_down() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: "unix:///var/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    wizard.skipped_reads.push(DiscoveryQuery::Engine(candidate));
+    check_express(&mut wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&wizard, 240, 40));
+    assert!(text.contains("engine check was skipped"), "{text}");
+    assert!(!text.contains("Start Docker"), "{text}");
+}
+
+#[test]
+fn the_welcome_screen_shows_the_existing_deployment_notice() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let wizard = JourneyWizard::new(capabilities, state).with_welcome_notice(
+        "The state in .nemoclaw belongs to deployment demo.\nTo keep them apart, press Esc and run: nemoclaw onboard --state-dir .nemoclaw-2"
+            .into(),
+    );
+    let text = flat(&screen(&wizard, 120, 40));
+    assert!(
+        text.contains("The state in .nemoclaw belongs to deployment demo."),
+        "{text}"
+    );
+    assert!(
+        text.contains("nemoclaw onboard --state-dir .nemoclaw-2"),
+        "{text}"
+    );
+}
+
+#[test]
+fn express_on_an_engine_whose_error_names_the_fix_says_it_once() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: "unix:///var/run/docker.sock".into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let mut wizard = JourneyWizard::new(capabilities, state)
+        .with_local_engine_candidates(vec![candidate.clone()]);
+    wizard.remember(DiscoveryObservations::new().with(
+        DiscoveryQuery::Engine(candidate),
+        DiscoveryObservation::Engine(EngineObservation {
+            reason: Some(
+                "Cannot connect to engine unix:///var/run/docker.sock: permission denied on the \
+                 engine's socket; for Docker, add your user to the docker group (sudo usermod -aG \
+                 docker $USER), then start a new login shell and retry"
+                    .into(),
+            ),
+            ..engine_observation(ObservationStatus::Unknown)
+        }),
+    ));
+    check_express(&mut wizard, crate::ExpressMode::Offer, dgx_spark()).unwrap();
+    let text = flat(&screen(&wizard, 240, 40));
+    assert_eq!(text.matches("docker group").count(), 1, "{text}");
+    assert_eq!(
+        text.matches("unix:///var/run/docker.sock").count(),
+        1,
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn required_express_discovers_images_before_accepting_input() {
     let candidate = DiscoveryRequest {
@@ -4565,7 +4653,7 @@ fn welcome_screen_navigation_does_not_carry_into_express_or_guided_questions() {
 }
 
 #[tokio::test]
-async fn escape_and_ctrl_c_cancel_the_express_host_read() {
+async fn escape_cancels_the_express_host_read_and_ctrl_c_cancels_onboarding() {
     use crossterm::event::Event;
 
     let run_with_key = async |event: KeyEvent| {
@@ -4575,7 +4663,7 @@ async fn escape_and_ctrl_c_cancel_the_express_host_read() {
         wizard.started = false;
         let mut queued = std::collections::VecDeque::new();
         let mut sent = false;
-        tokio::time::timeout(
+        let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             prepare_before_input(
                 &mut wizard,
@@ -4599,13 +4687,80 @@ async fn escape_and_ctrl_c_cancel_the_express_host_read() {
             ),
         )
         .await
-        .expect("host read did not respond to cancellation key")
+        .expect("host read did not respond to cancellation key");
+        (result, wizard)
     };
 
-    assert!(!run_with_key(key(KeyCode::Esc)).await.unwrap());
-    let err = run_with_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
-        .await
-        .unwrap_err();
+    // Esc cancels the read; the welcome screen stays, without Express.
+    let (continued, wizard) = run_with_key(key(KeyCode::Esc)).await;
+    assert!(continued.unwrap());
+    assert!(wizard.express.is_none());
+    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    let (cancelled, _) =
+        run_with_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)).await;
+    let err = cancelled.unwrap_err();
+    assert!(
+        err.downcast_ref::<Error>()
+            .is_some_and(|error| matches!(error, Error::Cancelled)),
+        "{err}"
+    );
+}
+
+/// Esc during the engine read, with `mode`; the host is a DGX Spark.
+async fn escape_the_engine_read(
+    mode: crate::ExpressMode,
+) -> (Result<bool, Box<dyn std::error::Error>>, JourneyWizard) {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![
+        DiscoveryRequest {
+            engine: "unix:///var/run/docker.sock".into(),
+            compute_driver: ComputeDriver::Docker,
+        },
+    ]);
+    wizard.started = false;
+    let mut sent = false;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        prepare_before_input(
+            &mut wizard,
+            mode,
+            async |_, cancel: &CancellationToken| {
+                cancel.cancelled().await;
+                Err(Error::Cancelled)
+            },
+            async |_| Ok(dgx_spark()),
+            &CancellationToken::new(),
+            &mut std::collections::VecDeque::new(),
+            move || {
+                if sent {
+                    Ok(None)
+                } else {
+                    sent = true;
+                    Ok(Some(crossterm::event::Event::Key(key(KeyCode::Esc))))
+                }
+            },
+            |_| Ok(()),
+        ),
+    )
+    .await
+    .expect("the engine read did not respond to Esc");
+    (result, wizard)
+}
+
+#[tokio::test]
+async fn escaping_the_engine_read_says_express_skipped_its_engine_check() {
+    let (continued, wizard) = escape_the_engine_read(crate::ExpressMode::Offer).await;
+    assert!(continued.unwrap());
+    let text = flat(&screen(&wizard, 240, 40));
+    assert!(text.contains("engine check was skipped"), "{text}");
+    assert!(!text.contains("Start Docker"), "{text}");
+}
+
+#[tokio::test]
+async fn escaping_a_read_that_required_express_needs_cancels_onboarding() {
+    let (result, _) = escape_the_engine_read(crate::ExpressMode::Require).await;
+    let err = result.unwrap_err();
     assert!(
         err.downcast_ref::<Error>()
             .is_some_and(|error| matches!(error, Error::Cancelled)),
@@ -4675,6 +4830,32 @@ fn at_network_checklist() -> JourneyWizard {
     }
     assert_eq!(wizard.question().unwrap().unwrap().id(), "network:presets");
     wizard
+}
+
+#[test]
+fn the_network_checklist_text_fits_a_tier_that_already_checked_presets() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    for _ in 0..40 {
+        let id = wizard.question().unwrap().map(|q| q.id().to_owned());
+        if id.as_deref() == Some("network:presets") {
+            break;
+        }
+        if id.as_deref() == Some("network:tier") {
+            wizard.submit(Some(serde_json::json!("balanced"))).unwrap();
+            continue;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert_eq!(wizard.question().unwrap().unwrap().id(), "network:presets");
+    let shown = flat(&screen(&wizard, 160, 45));
+    // Balanced has already checked presets, so "only its model provider"
+    // would contradict the list below it.
+    assert!(!shown.contains("only its model provider"), "{shown}");
+    assert!(shown.contains("Press Space"), "{shown}");
 }
 
 #[test]
@@ -5302,6 +5483,384 @@ fn while_text_is_typed_the_footer_names_shift_tab_for_back() {
     type_text(&mut wizard, "demo");
     let shown = screen(&wizard, 72, 24);
     assert!(shown.contains("⇧Tab  back     Esc  quit"), "{shown}");
+}
+
+/// The default journey after choosing "Other OpenAI-compatible endpoint", at
+/// the endpoint question.
+fn at_the_compatible_endpoint_question() -> JourneyWizard {
+    let mut wizard = wizard_at("inference:preset");
+    wizard
+        .submit(Some(serde_json::json!("openai-compatible")))
+        .unwrap();
+    for _ in 0..6 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|question| question.id().ends_with("/endpoint"))
+        {
+            return wizard;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    panic!("the journey never asked for the compatible endpoint");
+}
+
+#[test]
+fn enter_on_a_compatible_endpoint_does_not_continue_with_a_placeholder() {
+    let mut wizard = at_the_compatible_endpoint_question();
+    let endpoint = wizard.question().unwrap().unwrap().id().to_owned();
+    assert!(
+        !flat(&screen(&wizard, 120, 40)).contains("example.com"),
+        "the placeholder is shown as a suggestion"
+    );
+    wizard.press(key(KeyCode::Enter));
+    assert_eq!(wizard.question().unwrap().unwrap().id(), endpoint);
+    assert_eq!(wizard.state().values().pointer(&endpoint), None);
+    assert!(wizard.error.is_some());
+
+    type_text(&mut wizard, "https://inference.example.com/v1");
+    wizard.press(key(KeyCode::Enter));
+    assert_eq!(wizard.question().unwrap().unwrap().id(), endpoint);
+    assert_eq!(wizard.state().values().pointer(&endpoint), None);
+    let error = wizard.error.clone().unwrap_or_default();
+    assert!(error.contains("placeholder"), "{error}");
+    // The question is on screen; an internal field name adds nothing.
+    assert!(!error.contains("journey:"), "{error}");
+}
+
+#[test]
+fn a_model_question_without_suggestions_asks_only_for_an_id() {
+    let mut wizard = at_the_compatible_endpoint_question();
+    type_text(&mut wizard, "http://192.168.1.20:8000/v1");
+    wizard.press(key(KeyCode::Enter));
+    for _ in 0..6 {
+        let question = wizard.question().unwrap().unwrap();
+        if question.id().ends_with("/overrides/model") {
+            break;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let question = wizard.question().unwrap().unwrap();
+    assert!(
+        question.id().ends_with("/overrides/model"),
+        "{}",
+        question.id()
+    );
+    assert!(question.choices().is_empty());
+    let shown = flat(&screen(&wizard, 140, 40));
+    assert!(!shown.contains("Pick a suggestion"), "{shown}");
+    assert!(shown.contains("Enter a model ID"), "{shown}");
+}
+
+#[test]
+fn a_loopback_endpoint_is_accepted_and_the_review_says_the_sandbox_cannot_reach_it() {
+    let mut wizard = at_the_compatible_endpoint_question();
+    type_text(&mut wizard, "http://localhost:8000/v1");
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    for _ in 0..12 {
+        if wizard.reviewing() {
+            break;
+        }
+        let question = wizard.question().unwrap().unwrap();
+        if question.id().ends_with("/image/ref") {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+        } else if question.id().ends_with("/overrides/model") {
+            wizard.submit(Some(serde_json::json!("org/model"))).unwrap();
+        } else {
+            wizard.advance();
+        }
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    let review = review_text(&wizard).join(" ");
+    // The endpoint's review row has the same label as its rail step.
+    assert!(!review.contains("*: endpoint"), "{review}");
+    assert!(review.contains("Endpoint"), "{review}");
+    assert!(
+        review.contains("the sandbox can't reach this host's loopback"),
+        "{review}"
+    );
+}
+
+#[test]
+fn the_release_images_warning_is_the_note_on_the_sandbox_image_question() {
+    let warning = "Release image suggestions are unavailable for v0.1.0: HTTP status client error (404 Not Found). Choose a local image or enter a digest.";
+    let wizard = at_the_image_question("nvidia.fabric.hermes").with_release_warning(warning.into());
+    assert!(flat(&screen(&wizard, 160, 40)).contains(warning));
+    let other = wizard_at("/metadata/name").with_release_warning(warning.into());
+    assert!(!flat(&screen(&other, 160, 40)).contains("Release image suggestions"));
+}
+
+#[test]
+fn without_a_local_image_the_note_names_the_agent_not_its_adapter() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[]));
+    let text = flat(&screen(&wizard, 200, 40));
+    assert!(
+        text.contains("No image on this engine installs Hermes"),
+        "{text}"
+    );
+    assert!(!text.contains("nvidia.fabric.hermes"), "{text}");
+}
+
+/// The default journey with Pi chosen, at its question `suffix`.
+fn pi_at(suffix: &str) -> JourneyWizard {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.pi")))
+        .unwrap();
+    for _ in 0..20 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|question| question.id().ends_with(suffix))
+        {
+            return wizard;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    panic!("the Pi journey never asked {suffix}");
+}
+
+#[test]
+fn a_token_limit_with_a_unit_suffix_asks_for_a_whole_number_of_tokens() {
+    for suffix in ["/overrides/maxTokens", "/extensions/context_window"] {
+        let mut wizard = pi_at(suffix);
+        let id = wizard.question().unwrap().unwrap().id().to_owned();
+        type_text(&mut wizard, "128k");
+        wizard.press(key(KeyCode::Enter));
+        assert_eq!(wizard.question().unwrap().unwrap().id(), id);
+        assert_eq!(
+            wizard.error.as_deref(),
+            Some("Enter a whole number of tokens."),
+            "{suffix}"
+        );
+        wizard.press(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        type_text(&mut wizard, "131072");
+        wizard.press(key(KeyCode::Enter));
+        assert!(wizard.error.is_none(), "{suffix}: {:?}", wizard.error);
+        assert_eq!(
+            wizard.state().values().pointer(&id),
+            Some(&serde_json::json!(131072)),
+            "{suffix}"
+        );
+    }
+}
+
+const QUIT_PROMPT: &str = "Press Esc again to quit; nothing is saved.";
+
+#[test]
+fn escape_before_any_answer_quits_at_once() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Quit
+    );
+}
+
+#[test]
+fn escape_after_an_answer_asks_once_and_quits_on_the_second_press() {
+    let mut wizard = wizard_at("/metadata/name");
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+    assert!(flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Quit
+    );
+}
+
+#[test]
+fn a_paste_dismisses_the_quit_prompt_without_acting() {
+    let mut wizard = wizard_at("/metadata/name");
+    key_action(&mut wizard, key(KeyCode::Esc), false, LARGE);
+    assert!(flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    paste_action(&mut wizard, "pasted", LARGE);
+    assert!(wizard.input.is_empty(), "{:?}", wizard.input);
+    assert!(!flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    // The next Esc asks again rather than quitting.
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+    let mut fresh = wizard_at("/metadata/name");
+    paste_action(&mut fresh, "pasted", LARGE);
+    assert_eq!(fresh.input, "pasted");
+    // Like a key, a paste can't change a question the screen doesn't show.
+    let mut small = wizard_at("/metadata/name");
+    paste_action(&mut small, "pasted", SMALL);
+    assert!(small.input.is_empty());
+}
+
+#[test]
+fn another_key_dismisses_the_quit_prompt_without_acting() {
+    let mut wizard = wizard_at("/metadata/name");
+    key_action(&mut wizard, key(KeyCode::Esc), false, LARGE);
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Enter), false, LARGE),
+        KeyAction::Handled
+    );
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/metadata/name",
+        "the dismissing key answered the question"
+    );
+    assert!(!flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    // The next Esc asks again rather than quitting.
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+}
+
+#[test]
+fn escape_leaves_a_custom_answer_for_the_choices() {
+    let mut wizard =
+        wizard_at("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model");
+    let question = wizard.question().unwrap().unwrap();
+    assert!(question.allows_custom_answer());
+    wizard.selected = question.choices().len();
+    wizard.selection_changed = true;
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.custom_answer);
+    assert!(flat(&screen(&wizard, 120, 40)).contains("Esc choices"));
+    type_text(&mut wizard, "org/typed");
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+    assert!(!wizard.custom_answer);
+    assert!(wizard.input.is_empty());
+    assert_eq!(wizard.question().unwrap().unwrap().id(), question.id());
+    assert!(!flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+}
+
+#[test]
+fn ctrl_c_cancels_at_once() {
+    let mut wizard = wizard_at("/metadata/name");
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(
+        key_action(&mut wizard, ctrl_c, false, LARGE),
+        KeyAction::Cancel
+    );
+    assert_eq!(
+        key_action(&mut wizard, ctrl_c, false, SMALL),
+        KeyAction::Cancel
+    );
+}
+
+const LARGE: ratatui::layout::Rect = ratatui::layout::Rect::new(0, 0, 120, 40);
+const SMALL: ratatui::layout::Rect = ratatui::layout::Rect::new(0, 0, 70, 20);
+
+#[test]
+fn a_terminal_too_small_to_show_the_question_ignores_keys_except_quitting() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let id = wizard.question().unwrap().unwrap().id().to_owned();
+    for pressed in [
+        key(KeyCode::Enter),
+        key(KeyCode::Down),
+        key(KeyCode::Char('2')),
+        key(KeyCode::Char('x')),
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+    ] {
+        assert_eq!(
+            key_action(&mut wizard, pressed, true, SMALL),
+            KeyAction::Handled,
+            "{pressed:?}"
+        );
+        assert_eq!(wizard.question().unwrap().unwrap().id(), id, "{pressed:?}");
+        assert_eq!(wizard.choice_index(&wizard.question().unwrap().unwrap()), 0);
+        assert!(wizard.input.is_empty(), "{pressed:?}");
+    }
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), true, SMALL),
+        KeyAction::Quit
+    );
+
+    let mut answered = wizard_at("/metadata/name");
+    assert_eq!(
+        key_action(&mut answered, key(KeyCode::Esc), true, SMALL),
+        KeyAction::Handled
+    );
+    assert!(flat(&screen(&answered, 70, 20)).contains(QUIT_PROMPT));
+    assert_eq!(
+        key_action(&mut answered, key(KeyCode::Esc), true, SMALL),
+        KeyAction::Quit
+    );
+}
+
+#[tokio::test]
+async fn escape_during_a_read_skips_it_and_keeps_the_question_on_screen() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let mut escaped = false;
+    discover_before_input(
+        &mut wizard,
+        async |_, cancel: &CancellationToken| {
+            cancel.cancelled().await;
+            Err(Error::Cancelled)
+        },
+        &CancellationToken::new(),
+        &mut std::collections::VecDeque::new(),
+        || {
+            if escaped {
+                Ok(None)
+            } else {
+                escaped = true;
+                Ok(Some(crossterm::event::Event::Key(key(KeyCode::Esc))))
+            }
+        },
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    // The skipped read isn't attempted again on the next pass.
+    discover_before_input(
+        &mut wizard,
+        async |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
+            panic!("read again: {queries:?}")
+        },
+        &CancellationToken::new(),
+        &mut std::collections::VecDeque::new(),
+        || Ok(None),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    // Answering again asks for it once more: the reply may differ now.
+    wizard.back();
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let asked = std::cell::Cell::new(false);
+    discover_before_input(
+        &mut wizard,
+        async |_, cancel: &CancellationToken| {
+            asked.set(true);
+            cancel.cancelled().await;
+            Err(Error::Cancelled)
+        },
+        &CancellationToken::new(),
+        &mut std::collections::VecDeque::new(),
+        || Ok(Some(crossterm::event::Event::Key(key(KeyCode::Esc)))),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        asked.get(),
+        "a read escaped before an answer changed stays skipped"
+    );
 }
 
 #[test]

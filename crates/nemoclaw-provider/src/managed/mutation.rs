@@ -8,11 +8,7 @@ use super::{
     GATEWAY_DATA_PATH, GATEWAY_KIND, RuntimeObservation, Spec,
     observation::{verify_network, verify_volume},
 };
-use crate::{
-    Error, ObservationError,
-    config::ComputeDriver,
-    docker::{Engine, remote},
-};
+use crate::{Error, ObservationError, config::ComputeDriver, docker::Engine};
 use bollard::{
     models::{NetworkCreateRequest, NetworkInspect, VolumeCreateRequest},
     query_parameters::{CreateContainerOptions, CreateImageOptions, StopContainerOptions},
@@ -60,7 +56,7 @@ impl Engine {
                         ..Default::default()
                     })
                     .await
-                    .map_err(|error| remote(&error))?;
+                    .map_err(|error| self.remote(&error))?;
                 volume = self.volume(&spec.volume()).await?;
             }
             let volume = volume.ok_or(ObservationError::Incomplete)?;
@@ -80,7 +76,7 @@ impl Engine {
                     spec.container(data_path)?,
                 )
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
             if created.id.is_empty() {
                 return Err(ObservationError::Incomplete.into());
             }
@@ -107,7 +103,7 @@ impl Engine {
             self.api
                 .start_container(&observed.container_id, None)
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
         }
         self.observe_gateway(spec, id).await?.ok_or(Error::Conflict(
             "cannot observe the runtime after starting it; keep the state directory and run apply again with the same configuration",
@@ -175,7 +171,7 @@ impl Engine {
         };
         let mut stream = self.api.create_image(Some(options), None, None);
         while let Some(event) = stream.next().await {
-            let event = event.map_err(|error| remote(&error))?;
+            let event = event.map_err(|error| self.remote(&error))?;
             if event.error_detail.is_some() {
                 return Err(Error::Conflict(
                     "pinned image pull failed; inspect retained engine state",
@@ -228,7 +224,7 @@ impl Engine {
             .api
             .list_networks(None)
             .await
-            .map_err(|error| remote(&error))?;
+            .map_err(|error| self.remote(&error))?;
         let desired = spec
             .network_cidr()
             .parse::<ipnet::Ipv4Net>()
@@ -260,7 +256,7 @@ impl Engine {
         self.api
             .create_network(request)
             .await
-            .map_err(|error| remote(&error))?;
+            .map_err(|error| self.remote(&error))?;
         let network = self
             .network(&spec.network())
             .await?
@@ -287,7 +283,7 @@ impl Engine {
                     }),
                 )
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
         }
         if let Err(error) = self
             .api
@@ -298,7 +294,7 @@ impl Engine {
             // the engine already removed. Confirm absence without retrying
             // the mutation; uncertain observations still retain the binding.
             if self.observe_gateway_removal(spec, id).await?.is_some() {
-                return Err(remote(&error));
+                return Err(self.remote(&error));
             }
         }
         Ok(())
