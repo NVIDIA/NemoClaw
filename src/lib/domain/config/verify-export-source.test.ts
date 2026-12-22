@@ -1197,13 +1197,13 @@ function dashboardSnapshot(
 }
 
 describe("dashboard settings export", () => {
-  it("disables the target-default Hermes dashboard for a canonical source (#12132)", async () => {
+  it("exports Hermes terminal.port 9119 without enabling the v1 dashboard (#12132, #15438)", async () => {
     const exported = await exportSnapshots([hermesSnapshot()]);
     expect(exported.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
-    // Interfaces are left out until v1 and V0 port meanings are confirmed equivalent.
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
+      settings: { interfaces: { terminal: { port: 9119 } } },
     });
     expect(document.spec.sandboxes.alpha!.agent).toEqual({
       name: "primary",

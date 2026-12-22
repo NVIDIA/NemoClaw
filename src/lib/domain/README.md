@@ -69,23 +69,20 @@ NemoClaw-managed proxy ownership. Export does not change either resource.
 
 Managed OpenClaw exports `harness.settings.interfaces.dashboard.port` when the retained port agrees
 with the registry, remote bind agrees with recorded preparation, and the port satisfies v1's
-`nvidia.fabric.openclaw` loopback range (`1024`–`65425`), unless `--no-terminal` opts out. Loopback
-bind remains implicit, while `0.0.0.0` remote bind and out-of-range ports (`65426`–`65535`) are
-reported in the export report. Legacy registry entries may omit the port only for the canonical
-loopback/default-port profile. Retained WSL host-exposure provenance has no container-config effect and is omitted from portable v1 export. Custom URLs and device-auth changes remain unsupported.
-Export does not establish that a dashboard listener is currently running.
+`nvidia.fabric.openclaw` loopback range (`1024`–`65425`). Loopback bind remains implicit, while
+`0.0.0.0` remote bind and ports above `65425` are reported in the export report. Legacy registry
+entries may omit the port only for the canonical loopback/default-port profile. Retained WSL
+host-exposure provenance has no container-config effect and is omitted from portable v1 export.
+Custom URLs and device-auth changes remain unsupported. Export does not establish that a dashboard
+listener is currently running.
 
 `config/verify-agent-interfaces.ts` owns retained dashboard and API checks for OpenClaw and Hermes,
-and `config/export-interfaces.ts` maps verified source interfaces and `--terminal` /
-`--terminal-port` choices against the selected release and Fabric adapter schema while
+and `config/export-interfaces.ts` maps verified OpenClaw (`interfaces.dashboard.port`) and Hermes
+(`interfaces.terminal.port: 9119`, keeping SDK execution enabled) terminal UI settings while
 `config/export-document.ts` merges them with OpenClaw search `plugins` settings. Hermes's Classic
-`dashboard.tui` flag describes browser Chat tab behavior, so `harness.settings.interfaces.terminal.port`
-is emitted only from native terminal evidence or user choice, matching an enabled Classic dashboard
-port and preserving embedded SDK execution. Classic Pi sandboxes require OpenAI-completions
-inference and export `nvidia.fabric.pi` with SDK execution preserved by default; explicit terminal
-intent (`--terminal` or source terminal evidence) emits `interfaces.terminal: {}` and
-`sdk.enabled: false` for Agent Configs `v0.1.2-rc.3` / `v0.1.2` or unpinned exports while omitting
-it for `v0.1.0`.
+`dashboard.tui` flag describes browser Chat tab behavior rather than the native terminal. Enabled
+Hermes dashboards still require matching registry settings and an allocated API port during source
+verification before export writes `interfaces.terminal.port: 9119`.
 
 OpenClaw telemetry supports an enabled local OTLP/HTTP collector at
 `http://host.openshell.internal:4318`, a printable ASCII service name of 1–256 characters without

@@ -12,7 +12,6 @@ import {
   dcodeSnapshot,
   hermesManagedAuthSnapshot,
   hermesSnapshot,
-  piSnapshot,
   proxySnapshot,
   sandboxId,
   snapshot,
@@ -28,14 +27,12 @@ const V1_EXAMPLE = {
   openclaw: "examples/agents/fabric-openclaw.yaml",
   hermes: "examples/agents/fabric-hermes.yaml",
   deepagents: "examples/agents/fabric.yaml",
-  pi: "examples/agents/fabric-pi.yaml",
 } as const;
 
 const cases = [
   { name: "openclaw", source: snapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes", source: hermesSnapshot, example: V1_EXAMPLE.hermes },
   { name: "deepagents", source: dcodeSnapshot, example: V1_EXAMPLE.deepagents },
-  { name: "pi", source: piSnapshot, example: V1_EXAMPLE.pi },
   { name: "openclaw tuned", source: tunedSnapshot, example: V1_EXAMPLE.openclaw },
   { name: "openclaw brave", source: braveSnapshot, example: V1_EXAMPLE.openclaw },
   {
@@ -108,61 +105,28 @@ describe("parsed web-search shape (#14580, #15388)", () => {
 });
 
 describe("parsed terminal interface shape and Fabric adapter schemas (#15438)", () => {
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses OpenClaw and Hermes terminal exports and validates against Fabric adapter schemas",
-    testTimeoutOptions(15 * 60_000),
-    async () => {
-      const openclaw = await exportSnapshots([snapshot()]);
-      const parsedOpenClaw = consumer.parse(openclaw.writeStdout.mock.calls[0]![0]);
-      const openClawSettings = parsedOpenClaw.document.spec.sandboxes.alpha.harness.settings;
-      expect(openClawSettings).toEqual({ interfaces: { dashboard: { port: 18_789 } } });
-      expect(
-        Check(consumer.adapterSettingsSchema("nvidia.fabric.openclaw"), openClawSettings),
-      ).toBe(true);
-
-      const hermes = await exportSnapshots([hermesSnapshot()], undefined, undefined, undefined, {
-        enabled: true,
-        port: 9119,
-      });
-      const parsedHermes = consumer.parse(hermes.writeStdout.mock.calls[0]![0]);
-      const hermesSettings = parsedHermes.document.spec.sandboxes.alpha.harness.settings;
-      expect(hermesSettings).toEqual({ interfaces: { terminal: { port: 9119 } } });
-      expect(Check(consumer.adapterSettingsSchema("nvidia.fabric.hermes"), hermesSettings)).toBe(
-        true,
-      );
-    },
-  );
-
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
     {
-      label: "without explicit terminal intent",
-      terminal: undefined,
-      expectedSettings: undefined,
+      label: "OpenClaw gateway-backed dashboard.port",
+      source: snapshot,
+      adapter: "nvidia.fabric.openclaw",
+      expectedSettings: { interfaces: { dashboard: { port: 18_789 } } },
     },
     {
-      label: "with explicit terminal intent (--terminal)",
-      terminal: { enabled: true as const },
-      expectedSettings: { interfaces: { terminal: {} }, sdk: { enabled: false } },
+      label: "Hermes terminal.port 9119",
+      source: hermesSnapshot,
+      adapter: "nvidia.fabric.hermes",
+      expectedSettings: { interfaces: { terminal: { port: 9119 } } },
     },
   ] as const)(
-    "parses Classic Pi export $label and matches nvidia.fabric.pi schema",
+    "parses $label and validates against the pinned Fabric adapter schema",
     testTimeoutOptions(15 * 60_000),
-    async ({ terminal, expectedSettings }) => {
-      const exported = await exportSnapshots(
-        [piSnapshot()],
-        undefined,
-        undefined,
-        undefined,
-        terminal,
-      );
-      expect(exported.outcome.ok).toBe(true);
+    async ({ source, adapter, expectedSettings }) => {
+      const exported = await exportSnapshots([source()]);
       const { document } = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
-      const sandbox = document.spec.sandboxes.alpha;
-      expect(sandbox.harness.kind).toBe(consumer.exampleHarnessKinds(V1_EXAMPLE.pi)[0]);
-      expect(sandbox.harness.settings).toEqual(expectedSettings);
-      expect(
-        Check(consumer.adapterSettingsSchema("nvidia.fabric.pi"), sandbox.harness.settings ?? {}),
-      ).toBe(true);
+      const settings = document.spec.sandboxes.alpha.harness.settings;
+      expect(settings).toEqual(expectedSettings);
+      expect(Check(consumer.adapterSettingsSchema(adapter), settings)).toBe(true);
     },
   );
 });

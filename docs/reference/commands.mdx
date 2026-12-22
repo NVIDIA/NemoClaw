@@ -265,7 +265,7 @@ Start a new shell session to refresh the cached sandbox names after creating or 
 
 ### `$$nemoclaw config export <sandbox>`
 
-Export a supported registered OpenClaw, Hermes, Pi, or LangChain Deep Agents Code sandbox as a credential-value-free `nemoclaw.nvidia.com/v1alpha1` `NemoClawConfig` document.
+Export a supported registered OpenClaw, Hermes, or LangChain Deep Agents Code sandbox as a credential-value-free `nemoclaw.nvidia.com/v1alpha1` `NemoClawConfig` document.
 Version 1 accepts valid empty messaging plans, including plans left after removing the last channel.
 It rejects plans that retain channels or messaging effects and writes no YAML or output file.
 The command reads the registry and current OpenShell state without changing the sandbox.
@@ -309,8 +309,6 @@ $$nemoclaw config export my-assistant --output -
 | `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                         |
 | `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter. |
 | `--version <tag>`              | Select the Agent Configs release that supplies the published agent image.                          |
-| `--terminal`, `--no-terminal`  | Enable or disable the exported v1 TUI interface configuration when supported.                      |
-| `--terminal-port <port>`       | Set the in-sandbox loopback port for the exported v1 TUI (implies `--terminal`).                   |
 | `--force`                      | Replace an existing regular file. The command refuses symbolic links and other file types.         |
 | `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.     |
 
@@ -408,33 +406,15 @@ Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
 The export leaves out settings that have no confirmed v1 equivalent and lists each one in the export report.
-These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, OpenClaw remote dashboard bind (`0.0.0.0`), and unexported Hermes `api` and `dashboard` settings.
-For OpenClaw, export emits `harness.settings.interfaces.dashboard.port` when the retained OpenClaw dashboard port is an unprivileged in-sandbox loopback port from `1024` through `65425`.
-OpenClaw reserves `port` through `port + 110` in v1; v1 `apply` prints the `openclaw tui` command and dashboard token lookup, and `--no-terminal` omits `interfaces.dashboard` into the report.
-For Hermes, the retained `dashboard.tui` flag controls the browser Chat tab rather than the native TUI, so export leaves `harness.settings.interfaces.terminal` disabled unless source terminal evidence or `--terminal` / `--terminal-port <port>` selects it.
-When enabled, Hermes export writes `harness.settings.interfaces.terminal.port` (defaulting to `9119` when the Classic dashboard is disabled, or matching an enabled Classic dashboard port) while keeping embedded SDK execution enabled; pass `--terminal-port <port>` to choose another port.
-If a Classic Hermes dashboard records distinct public and internal ports without `--terminal-port`, or if a port is outside the adapter's supported range, export leaves the interface out and records the ambiguity in the report.
-For Pi, export writes `harness.kind: nvidia.fabric.pi` with embedded SDK execution enabled by default and records a `review` line in the report.
-Pass `--terminal` (without `--terminal-port`, since Pi uses a socket launcher) to emit `harness.settings.interfaces.terminal: {}` and `harness.settings.sdk.enabled: false`, which disables `fabric-agent-ctl invoke` requests:
-
-```yaml
-harness:
-  kind: nvidia.fabric.pi
-  settings:
-    interfaces:
-      terminal: {}
-    sdk:
-      enabled: false
-```
-
-Agent Configs `v0.1.0` publishes no `nvidia.fabric.pi` image pin and predates Pi TUI support, so Pi exports write the `image.ref` placeholder for replacement with a `v0.1.2-rc.3` or later `pi` image digest and fail when `--version v0.1.0` is requested explicitly.
-
+These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, OpenClaw remote dashboard bind (`0.0.0.0`), and OpenClaw dashboard ports above `65425`.
+For OpenClaw, export writes `harness.settings.interfaces.dashboard.port` when the retained OpenClaw dashboard port is from `1024` through `65425` (OpenClaw reserves `port` through `port + 110` in v1), and v1 `apply` prints the `openclaw tui` command and dashboard token lookup; ports above `65425` and `0.0.0.0` remote bind are omitted and recorded in the report.
+For Hermes, export writes `harness.settings.interfaces.terminal.port: 9119` while keeping embedded SDK execution enabled; Classic's `dashboard.tui` flag controls browser chat rather than the native TUI, and Classic `api` and `dashboard` settings are not enabled in v1.
 For hosted inference, each route keeps its model and maximum-token setting.
 A retained agent timeout is exported as `harness.runtime.timeout_seconds`.
 The command rejects a managed OpenClaw sandbox with secondary agents and produces no document.
 Secondary-agent export remains deferred until the v1 schema defines that representation.
 Hermes export fails when Hermes tool gateways are enabled.
-Export still verifies the retained Hermes interface settings before reporting or mapping them.
+Export still verifies the retained Hermes interface settings before mapping the native terminal.
 The retained dashboard URL must be `http://127.0.0.1:<port>` with a port from `1024` through `65535`; a retained `browserUrl` must match it.
 The registry `dashboardPort` must match the URL port, except that it may be absent for port `18789`.
 Export rejects other URL forms, invalid ports, and mismatches.

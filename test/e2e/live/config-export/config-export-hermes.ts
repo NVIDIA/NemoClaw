@@ -45,7 +45,6 @@ interface HermesConfigExportLiveInput {
   readonly cleanup: CleanupRegistry;
   readonly enabled: boolean;
   readonly dashboardEnabled?: boolean;
-  readonly verifyTerminalChoice?: boolean;
   readonly sandbox?: SandboxClient;
   readonly env: NodeJS.ProcessEnv;
   readonly host: HostCliClient;
@@ -72,7 +71,6 @@ interface HermesConfigExportPublishedEvidence {
   readonly identityDriftReported: boolean;
   readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
-  readonly terminalChoicePassed?: boolean;
   readonly dashboardRuntimeMatches: boolean;
   readonly inferenceEndpointMatches: boolean;
   readonly launchersSucceeded: boolean;
@@ -158,7 +156,6 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.identityDriftReported &&
     evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
-    evidence.terminalChoicePassed !== false &&
     evidence.dashboardRuntimeMatches &&
     evidence.inferenceEndpointMatches &&
     evidence.launchersSucceeded &&
@@ -520,65 +517,6 @@ export async function verifyHermesConfigExportLive(
     save(registry);
   }
 
-  let terminalChoicePassed: boolean | undefined;
-  if (input.verifyTerminalChoice) {
-    const terminalPath = path.join(exportDirectory, "nemoclaw-terminal.yaml");
-    const terminalArgs = input.dashboardEnabled ? ["--terminal-port", "9119"] : ["--terminal"];
-    const terminalResult = await input.host.command(
-      "node",
-      [
-        CLI_ENTRYPOINT,
-        "config",
-        "export",
-        input.sandboxName,
-        ...terminalArgs,
-        "--output",
-        terminalPath,
-      ],
-      { ...commonOptions, artifactName: "phase-6-hermes-config-export-terminal" },
-    );
-    const terminalRaw =
-      terminalResult.exitCode === 0 && fs.existsSync(terminalPath)
-        ? fs.readFileSync(terminalPath, "utf8")
-        : "";
-    const terminalDiagnostics = normalizeCommandDiagnostics(
-      terminalResult.stdout,
-      terminalResult.stderr,
-    );
-    const terminalContainsCredential = input.redactionValues.some(
-      (value) =>
-        value.length > 0 &&
-        [terminalRaw, terminalDiagnostics].some((output) => output.includes(value)),
-    );
-    terminalChoicePassed = false;
-    if (terminalResult.exitCode === 0 && terminalRaw.length > 0 && !terminalContainsCredential) {
-      try {
-        const terminalDocument = parseConfigExport(terminalRaw);
-        const terminalSafe = inspectConfigExportArtifactSafety(
-          terminalRaw,
-          input.redactionValues,
-          terminalDocument,
-        );
-        const terminalSandbox = Object.values(terminalDocument.spec.sandboxes)[0];
-        const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
-        const parsedSummary = validate(terminalRaw);
-        const expectedTerminalSummary = expectedHermesConsumerEvidence(
-          input,
-          expectedExportImageRef(terminalRaw, "nvidia.fabric.hermes"),
-        );
-        terminalChoicePassed =
-          terminalSafe.internalTransportsAbsent &&
-          terminalSafe.knownSecretsAbsent &&
-          isDeepStrictEqual(terminalSandbox?.harness.settings, {
-            interfaces: { terminal: { port: 9119 } },
-          }) &&
-          isDeepStrictEqual(parsedSummary, expectedTerminalSummary);
-      } catch {
-        terminalChoicePassed = false;
-      }
-    }
-  }
-
   const evidence: HermesConfigExportLiveEvidence = {
     outcome: "published",
     aliasesEquivalent: isDeepStrictEqual(nemohermesDocument.spec, nemoclawDocument.spec),
@@ -600,8 +538,9 @@ export async function verifyHermesConfigExportLive(
       nemohermesDriftDiagnostics.includes("drifted"),
     agentImageMatches:
       sandbox.image.ref === consumer.expected.sandboxes[input.sandboxName]?.imageRef,
-    interfacesOmitted: !("interfaces" in (sandbox.harness.settings ?? {})),
-    ...(terminalChoicePassed === undefined ? {} : { terminalChoicePassed }),
+    interfacesOmitted: isDeepStrictEqual(sandbox.harness.settings, {
+      interfaces: { terminal: { port: 9119 } },
+    }),
     dashboardRuntimeMatches: await dashboardRuntimeMatches(input),
     inferenceEndpointMatches: hostedProvider?.endpoint === entry.endpointUrl,
     launchersSucceeded,

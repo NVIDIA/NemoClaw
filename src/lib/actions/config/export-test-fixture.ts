@@ -7,7 +7,6 @@ import {
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
 import type { ObservedExportSnapshot } from "../../domain/config/export-evidence";
-import type { ExportTerminalChoice } from "../../domain/config/export-interfaces";
 import { sandboxId } from "../../domain/config/export-source-test-fixture";
 import { runConfigExport, type ConfigExportDependencies, type ConfigExportTarget } from "./export";
 import { observeStableExportSource } from "./observe-export-source";
@@ -21,7 +20,6 @@ export async function exportSnapshots(
     v1Release?: string;
     lookupV1ImagePin: NonNullable<ConfigExportDependencies["lookupV1ImagePin"]>;
   },
-  terminal?: ExportTerminalChoice,
 ) {
   let index = 0;
   const read = vi.fn(async () => sequence[Math.min(index++, sequence.length - 1)]!);
@@ -33,7 +31,6 @@ export async function exportSnapshots(
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target,
       v1Release: releaseLookup?.v1Release,
-      ...(terminal === undefined ? {} : { terminal }),
     },
     {
       observe: (name) => observeStableExportSource(name, { read }),

@@ -47,17 +47,17 @@ describe("export omissions (#14580)", () => {
     expect(await omittedFields(proxySnapshot())).toContain("proxy");
   });
 
-  it("reports the placeholder image for OpenClaw and exports its loopback dashboard (#15438)", async () => {
-    const fields = await omittedFields(snapshot());
-    expect(fields).toContain("image.ref");
-    expect(fields).not.toContain("interfaces");
-  });
-
-  it("reports the placeholder image and unexported interfaces for Hermes", async () => {
-    expect(await omittedFields(hermesSnapshot())).toEqual(
-      expect.arrayContaining(["interfaces", "image.ref"]),
-    );
-  });
+  it.each([
+    { agent: "OpenClaw", source: snapshot },
+    { agent: "Hermes", source: hermesSnapshot },
+  ])(
+    "reports the placeholder image without interface omissions for default $agent (#15438)",
+    async ({ source }) => {
+      const fields = await omittedFields(source());
+      expect(fields).toContain("image.ref");
+      expect(fields).not.toContain("interfaces");
+    },
+  );
 
   it.each([
     { provider: "brave", source: braveSnapshot, label: "Brave" },

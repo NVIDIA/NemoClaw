@@ -130,40 +130,30 @@ const OpenClawSearchPluginsSchema = Type.Union(
     ),
   ),
 );
-const ExportPortInterfaceSchema = Type.Object(
-  {
-    enabled: Type.Optional(Type.Boolean()),
-    port: Type.Integer({ minimum: 1024, maximum: 65_535 }),
-  },
-  { additionalProperties: false },
-);
-const ExportOpenClawDashboardInterfaceSchema = Type.Object(
-  {
-    enabled: Type.Optional(Type.Boolean()),
-    port: Type.Integer({ minimum: 1024, maximum: 65_425 }),
-  },
-  { additionalProperties: false },
-);
-const ExportTerminalInterfaceSchema = Type.Object(
-  {
-    enabled: Type.Optional(Type.Boolean()),
-    port: Type.Optional(Type.Integer({ minimum: 1024, maximum: 65_535 })),
-  },
-  { additionalProperties: false },
-);
-const ExportInterfacesSchema = Type.Object(
-  {
-    api: Type.Optional(ExportPortInterfaceSchema),
-    dashboard: Type.Optional(ExportOpenClawDashboardInterfaceSchema),
-    terminal: Type.Optional(ExportTerminalInterfaceSchema),
-  },
-  { additionalProperties: false, minProperties: 1 },
-);
+const ExportInterfacesSchema = Type.Union([
+  Type.Object(
+    {
+      dashboard: Type.Object(
+        { port: Type.Integer({ minimum: 1024, maximum: 65_425 }) },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      terminal: Type.Object(
+        { port: Type.Integer({ minimum: 1024, maximum: 65_535 }) },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+]);
 const ExportHarnessSettingsSchema = Type.Object(
   {
     interfaces: Type.Optional(ExportInterfacesSchema),
     plugins: Type.Optional(OpenClawSearchPluginsSchema),
-    sdk: Type.Optional(Type.Object({ enabled: Type.Boolean() }, { additionalProperties: false })),
   },
   { additionalProperties: false, minProperties: 1 },
 );
@@ -260,7 +250,6 @@ const ExportSandboxSchema = Type.Object(
           Type.Literal("nvidia.fabric.langchain.deepagents"),
           Type.Literal("nvidia.fabric.hermes"),
           Type.Literal("nvidia.fabric.openclaw"),
-          Type.Literal("nvidia.fabric.pi"),
         ]),
         ...ExportHarnessFields,
       },
@@ -826,7 +815,10 @@ function semanticsFromDocument(document: ConfigExportDocument): ConfigExportSema
     agent: sandbox?.harness.kind ?? null,
     runtimeProvider: Object.keys(document.spec.gateway.target)[0] ?? null,
     gatewayPort: document.spec.gateway.target.docker.port,
-    dashboardInterfacePort: sandbox?.harness.settings?.interfaces?.dashboard?.port ?? null,
+    dashboardInterfacePort:
+      sandbox?.harness.settings?.interfaces && "dashboard" in sandbox.harness.settings.interfaces
+        ? (sandbox.harness.settings.interfaces.dashboard?.port ?? null)
+        : null,
     imageRef: sandbox?.image?.ref ?? null,
     inferenceProviderName: provider ? (providerName ?? null) : null,
     inferenceProvider: provider?.provider ?? null,

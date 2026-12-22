@@ -14,7 +14,6 @@ import {
   InferenceEndpointSchema,
   LocalResourceNameSchema,
   NemoClawInferenceApiSchema,
-  NemoClawOpenClawDashboardConfigSchema,
   NemoClawOpenClawInterfacesSchema,
   NemoClawHermesInterfacesSchema,
   NemoClawAgentToolDisclosureSchema,
@@ -113,24 +112,19 @@ function hasNativeLocalExportCredential(
   );
 }
 
-function isMatchingNativeLocalReceipt(
-  entry: ObservedExportRegistry,
-  receipt: NonNullable<ReturnType<typeof normalizeNativeLocalProviderAttachment>>,
-): boolean {
-  return (
-    ["ollama-local", "vllm-local", "compatible-endpoint"].includes(receipt.provider) &&
-    (receipt.agent === undefined || receipt.agent === entry.agent) &&
-    receipt.provider === entry.provider &&
-    receipt.sandboxName === entry.name &&
-    receipt.gatewayName === entry.gatewayName &&
-    hasNativeLocalExportCredential(entry, receipt.credentialEnv)
-  );
-}
-
 export function exportNativeInferenceReceipt(entry: ObservedExportRegistry) {
   if (entry.nativeLocalProviderAttachment !== undefined) {
     const receipt = normalizeNativeLocalProviderAttachment(entry.nativeLocalProviderAttachment);
-    return receipt && isMatchingNativeLocalReceipt(entry, receipt) ? receipt : null;
+    if (
+      !receipt ||
+      !["ollama-local", "vllm-local", "compatible-endpoint"].includes(receipt.provider) ||
+      receipt.provider !== entry.provider ||
+      receipt.sandboxName !== entry.name ||
+      receipt.gatewayName !== entry.gatewayName ||
+      !hasNativeLocalExportCredential(entry, receipt.credentialEnv)
+    )
+      return null;
+    return receipt;
   }
   return entry.provider?.trim() === "nvidia-prod"
     ? entry.nativeNvidiaProviderAttachment
@@ -360,45 +354,6 @@ const ExportWebSearchSchema = Type.Object(
   { additionalProperties: false },
 );
 
-const ExportTerminalInterfaceSchema = Type.Object(
-  {
-    enabled: Type.Optional(Type.Boolean()),
-    port: Type.Optional(TcpPortSchema),
-  },
-  { additionalProperties: false },
-);
-
-const ExportOpenClawDashboardConfigSchema = Type.Object(
-  {
-    ...NemoClawOpenClawDashboardConfigSchema.properties,
-    enabled: Type.Optional(Type.Boolean()),
-  },
-  { additionalProperties: false, minProperties: 1 },
-);
-
-const ExportOpenClawInterfacesSchema = Type.Object(
-  {
-    ...NemoClawOpenClawInterfacesSchema.properties,
-    dashboard: ExportOpenClawDashboardConfigSchema,
-  },
-  { additionalProperties: false },
-);
-
-const ExportHermesInterfacesSchema = Type.Object(
-  {
-    ...NemoClawHermesInterfacesSchema.properties,
-    terminal: Type.Optional(ExportTerminalInterfaceSchema),
-  },
-  { additionalProperties: false, minProperties: 1 },
-);
-
-const ExportPiInterfacesSchema = Type.Object(
-  {
-    terminal: Type.Optional(ExportTerminalInterfaceSchema),
-  },
-  { additionalProperties: false },
-);
-
 /** Representable values only; provenance and policy qualification remain separate. */
 const exportSourceFields = {
   sandboxName: Type.Refine(SandboxNameSchema, isValidNemoClawSandboxName),
@@ -416,52 +371,17 @@ const exportSourceFields = {
   webSearch: Type.Optional(ExportWebSearchSchema),
 };
 
-function hasOpenClawOnlyFields(value: {
-  readonly execution?: unknown;
-  readonly tools?: unknown;
-  readonly observability?: unknown;
-}): boolean {
-  return (
-    value.execution !== undefined || value.tools !== undefined || value.observability !== undefined
-  );
-}
-
-function isRepresentableExportSource(value: {
-  readonly agent: "openclaw" | "hermes" | "pi" | "langchain-deepagents-code";
-  readonly execution?: unknown;
-  readonly tools?: unknown;
-  readonly observability?: unknown;
-  readonly auth?: unknown;
-  readonly webSearch?: { readonly provider: string };
-  readonly interfaces?: unknown;
-}): boolean {
-  if (value.agent === "openclaw") return true;
-  if (hasOpenClawOnlyFields(value)) return false;
-  if (value.agent === "hermes") {
-    return value.webSearch === undefined || value.webSearch.provider === "tavily";
-  }
-  const hasNoAuthOrSearch = value.auth === undefined && value.webSearch === undefined;
-  return value.agent === "pi"
-    ? hasNoAuthOrSearch
-    : hasNoAuthOrSearch && value.interfaces === undefined;
-}
-
 export const ExportSourceValuesSchema = Type.Refine(
   Type.Union([
     Type.Object({
       ...exportSourceFields,
       agent: Type.Literal("openclaw"),
-      interfaces: Type.Optional(ExportOpenClawInterfacesSchema),
+      interfaces: Type.Optional(NemoClawOpenClawInterfacesSchema),
     }),
     Type.Object({
       ...exportSourceFields,
       agent: Type.Literal("hermes"),
-      interfaces: Type.Optional(ExportHermesInterfacesSchema),
-    }),
-    Type.Object({
-      ...exportSourceFields,
-      agent: Type.Literal("pi"),
-      interfaces: Type.Optional(ExportPiInterfacesSchema),
+      interfaces: Type.Optional(NemoClawHermesInterfacesSchema),
     }),
     Type.Object({
       ...exportSourceFields,
@@ -469,7 +389,18 @@ export const ExportSourceValuesSchema = Type.Refine(
       interfaces: Type.Optional(Type.Never()),
     }),
   ]),
-  isRepresentableExportSource,
+  (value) => {
+    if (value.agent === "openclaw") return true;
+    if (
+      value.execution !== undefined ||
+      value.tools !== undefined ||
+      value.observability !== undefined
+    )
+      return false;
+    return value.agent === "hermes"
+      ? value.webSearch === undefined || value.webSearch.provider === "tavily"
+      : value.auth === undefined && value.webSearch === undefined && value.interfaces === undefined;
+  },
 );
 
 type ExportSourceValues = DeepReadonly<TypeBoxModule.Type.Static<typeof ExportSourceValuesSchema>>;

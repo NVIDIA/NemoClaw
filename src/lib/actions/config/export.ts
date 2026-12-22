@@ -15,7 +15,6 @@ import type {
 } from "../../domain/config/export-evidence";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
-import type { ExportTerminalChoice } from "../../domain/config/export-interfaces";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
 import type { V1ImagePin } from "../../adapters/config/v1-release-pins";
@@ -43,7 +42,6 @@ export interface ConfigExportRequest {
   readonly documentName: NemoClawConfigDocumentName;
   readonly target: ConfigExportTarget;
   readonly v1Release?: string;
-  readonly terminal?: ExportTerminalChoice;
 }
 
 const DigestSchema = Type.String({ pattern: "^sha256:[0-9a-f]{64}$(?![\\s\\S])" });
@@ -173,43 +171,6 @@ async function writeExport(
   };
 }
 
-function resolveInterfaceOptions(
-  request: ConfigExportRequest,
-  image: { readonly release: string; readonly reference: string } | undefined,
-): { readonly v1Release?: string; readonly terminal?: ExportTerminalChoice } | undefined {
-  const targetRelease = request.v1Release ?? image?.release;
-  if (targetRelease === undefined && request.terminal === undefined) return undefined;
-  return {
-    ...(targetRelease === undefined ? {} : { v1Release: targetRelease }),
-    ...(request.terminal === undefined ? {} : { terminal: request.terminal }),
-  };
-}
-
-function renderExportArtifact(
-  source: VerifiedExportSource,
-  request: ConfigExportRequest,
-  documentUid: NemoClawConfigDocumentUid,
-  image: { readonly release: string; readonly reference: string } | undefined,
-) {
-  const interfaceOptions = resolveInterfaceOptions(request, image);
-  const config = buildExportConfig(source, {
-    documentName: request.documentName,
-    documentUid,
-    ...(image === undefined ? {} : { agentImageRef: image.reference }),
-    ...(interfaceOptions ?? {}),
-  });
-  const rendered = renderCanonicalNemoClawConfig(config);
-  const omissions =
-    interfaceOptions === undefined
-      ? exportOmissions(source, documentUid, image !== undefined)
-      : exportOmissions(source, documentUid, image !== undefined, interfaceOptions);
-  // Only documentDigest covers the report comments. specDigest covers the configuration.
-  const yaml =
-    renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image?.release) +
-    rendered.yaml;
-  return { yaml, specDigest: rendered.specDigest, omissions };
-}
-
 export async function runConfigExport(
   request: ConfigExportRequest,
   dependencies: ConfigExportDependencies,
@@ -237,18 +198,24 @@ export async function runConfigExport(
     dependencies.lookupV1ImagePin,
   );
   if (unreadable) return { ok: false, failure: unreadable };
-  const artifact = renderExportArtifact(
-    observation.source,
-    request,
-    dependencies.createDocumentUid(),
-    image,
-  );
-  const output = await writeExport(request, dependencies, artifact.yaml, artifact.specDigest);
+  const documentUid = dependencies.createDocumentUid();
+  const config = buildExportConfig(observation.source, {
+    documentName: request.documentName,
+    documentUid,
+    ...(image === undefined ? {} : { agentImageRef: image.reference }),
+  });
+  const rendered = renderCanonicalNemoClawConfig(config);
+  const omissions = exportOmissions(observation.source, documentUid, image !== undefined);
+  // Only documentDigest covers the report comments. specDigest covers the configuration.
+  const yaml =
+    renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image?.release) +
+    rendered.yaml;
+  const output = await writeExport(request, dependencies, yaml, rendered.specDigest);
   if (output.kind === "output") return { ok: false, failure: output };
   return {
     ok: true,
     ...(observation.corporateCaOmitted ? { corporateCaOmitted: true } : {}),
-    omissions: artifact.omissions,
+    omissions,
     completion: output,
   };
 }

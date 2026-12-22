@@ -92,41 +92,23 @@ interface V1Alpha1ExportSandboxBase {
 export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.langchain.deepagents"
   | "nvidia.fabric.hermes"
-  | "nvidia.fabric.openclaw"
-  | "nvidia.fabric.pi";
-
-export type V1Alpha1ExportPortInterface = Readonly<{
-  enabled?: boolean;
-  port: number;
-}>;
-
-export type V1Alpha1ExportTerminalOnlyInterface = Readonly<{
-  enabled?: boolean;
-}>;
+  | "nvidia.fabric.openclaw";
 
 export type V1Alpha1ExportInterfaces = Readonly<{
-  api?: V1Alpha1ExportPortInterface;
-  dashboard?: V1Alpha1ExportPortInterface;
-  terminal?: V1Alpha1ExportPortInterface | V1Alpha1ExportTerminalOnlyInterface;
+  dashboard?: Readonly<{ port: number }>;
+  terminal?: Readonly<{ port: number }>;
 }>;
 
-export type V1Alpha1ExportSdkSettings = Readonly<{
-  enabled: boolean;
-}>;
-
-/** Harness settings passed to the selected Fabric adapter, including plugins, interfaces, and SDK mode. */
-export type V1Alpha1ExportHarnessSettings = Readonly<
-  Record<string, unknown> & {
-    interfaces?: V1Alpha1ExportInterfaces;
-    plugins?: Readonly<{
-      external?: Readonly<{
-        paths: readonly string[];
-        entries: Readonly<Partial<Record<WebSearchProvider, Readonly<{ enabled: true }>>>>;
-      }>;
+/** Harness settings passed to the selected Fabric adapter. */
+export type V1Alpha1ExportHarnessSettings = Readonly<{
+  interfaces?: V1Alpha1ExportInterfaces;
+  plugins?: Readonly<{
+    external: Readonly<{
+      paths: readonly string[];
+      entries: Readonly<Partial<Record<WebSearchProvider, Readonly<{ enabled: true }>>>>;
     }>;
-    sdk?: V1Alpha1ExportSdkSettings;
-  }
->;
+  }>;
+}>;
 
 interface V1Alpha1ExportHarness {
   readonly kind: V1Alpha1FabricHarnessKind;
