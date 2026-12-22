@@ -163,7 +163,14 @@ fn render(test: &str) {
         "offline.json",
         &json!({"agentSandbox": {"preflight": {"enabled": false}}}),
     );
-    root.test(test, &[("TF_VAR_chart", gateway::CHART)]);
+    // Direct cargo test runs have no CI runner to stage the chart.
+    let chart = if let Some(archive) = std::env::var_os("NEMOCLAW_TEST_GATEWAY_CHART") {
+        fs::copy(archive, inputs.join("gateway.tgz")).unwrap();
+        "./inputs/gateway.tgz"
+    } else {
+        gateway::CHART
+    };
+    root.test(test, &[("TF_VAR_chart", chart)]);
 }
 
 #[test]
