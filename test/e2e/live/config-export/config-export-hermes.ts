@@ -27,7 +27,11 @@ import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
-import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import {
+  expectedExportImageRef,
+  expectedWebSearchReleaseRefusal,
+  QUALIFIED_CONFIG_EXPORT_RELEASE,
+} from "../../fixtures/config-export-image-evidence.ts";
 import { redactString } from "../../fixtures/redaction.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
 import {
@@ -98,6 +102,7 @@ interface HermesConfigExportExpectedRefusalEvidence {
   readonly outputFilesAbsent: boolean;
   readonly refusalCausesMatch: boolean;
   readonly refusalCategoriesMatch: boolean;
+  readonly sourceRegistryUnchanged: boolean;
 }
 
 export type HermesConfigExportLiveEvidence =
@@ -141,7 +146,8 @@ export function passesHermesConfigExportLiveEvidence(
       evidence.credentialValuesOmitted &&
       evidence.outputFilesAbsent &&
       evidence.refusalCausesMatch &&
-      evidence.refusalCategoriesMatch
+      evidence.refusalCategoriesMatch &&
+      evidence.sourceRegistryUnchanged
     );
   }
   return (
@@ -199,6 +205,7 @@ function validateHermesConsumers(
     input,
     expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
   );
+  expectedExportImageRef(nemohermesRaw, "nvidia.fabric.hermes");
   const actual: HermesV1ParseSummary["actual"] = {};
   const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
   for (const [alias, raw] of [
@@ -311,6 +318,7 @@ export async function verifyHermesConfigExportLive(
   );
 
   const registry = load();
+  const registryBeforeExport = structuredClone(registry);
   const entry = registry.sandboxes[input.sandboxName]!;
   const nemoclawPath = path.join(exportDirectory, "nemoclaw.yaml");
   const nemohermesPath = path.join(exportDirectory, "nemohermes.yaml");
@@ -321,7 +329,16 @@ export async function verifyHermesConfigExportLive(
   };
   const nemoclaw = await input.host.command(
     "node",
-    [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawPath],
+    [
+      CLI_ENTRYPOINT,
+      "config",
+      "export",
+      input.sandboxName,
+      "--version",
+      QUALIFIED_CONFIG_EXPORT_RELEASE,
+      "--output",
+      nemoclawPath,
+    ],
     { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw" },
   );
   const nemohermes = await input.host.command(
@@ -331,6 +348,8 @@ export async function verifyHermesConfigExportLive(
       "config",
       "export",
       input.sandboxName,
+      "--version",
+      QUALIFIED_CONFIG_EXPORT_RELEASE,
       "--output",
       nemohermesPath,
     ],
@@ -354,8 +373,43 @@ export async function verifyHermesConfigExportLive(
     entry.credentialEnv.length > 0 &&
     entry.endpointUrl?.toLowerCase().startsWith("http:") === true;
   const expectsMessagingRefusal = hasExportExcludedMessaging(entry);
-  const expectsRefusal =
+  const expectsObservationRefusal =
     expectsMessagingRefusal || entry.openshellDriver === "podman" || expectsCredentialHttpRefusal;
+  const expectsWebSearchReleaseRefusal =
+    !expectsObservationRefusal && entry.webSearchEnabled === true;
+  if (expectsWebSearchReleaseRefusal) {
+    const diagnostics = [nemoclawDiagnostics, nemohermesDiagnostics];
+    const evidence: HermesConfigExportExpectedRefusalEvidence = {
+      outcome: "expected-refusal",
+      aliasesEquivalent:
+        nemoclaw.exitCode === 2 &&
+        nemohermes.exitCode === 2 &&
+        !nemoclaw.timedOut &&
+        !nemohermes.timedOut &&
+        nemoclaw.signal === null &&
+        nemohermes.signal === null &&
+        nemoclawDiagnostics === nemohermesDiagnostics,
+      checked: true,
+      credentialValuesOmitted:
+        !containsCredential &&
+        diagnostics.every(
+          (diagnostic) =>
+            inspectConfigExportArtifactSafety(diagnostic, input.redactionValues, diagnostic)
+              .knownSecretsAbsent,
+        ),
+      outputFilesAbsent: !fs.existsSync(nemoclawPath) && !fs.existsSync(nemohermesPath),
+      refusalCausesMatch: diagnostics.every(
+        (diagnostic) => diagnostic === expectedWebSearchReleaseRefusal,
+      ),
+      refusalCategoriesMatch: diagnostics.every(
+        (diagnostic) => diagnostic === expectedWebSearchReleaseRefusal,
+      ),
+      sourceRegistryUnchanged: isDeepStrictEqual(load(), registryBeforeExport),
+    };
+    await input.artifacts.writeJson("hermes-config-export-live-evidence.json", evidence);
+    return { checked: true, passed: passesHermesConfigExportLiveEvidence(evidence) };
+  }
+  const expectsRefusal = expectsObservationRefusal;
   if (expectsRefusal || !launchersSucceeded) {
     if (expectsRefusal) {
       const diagnostics = [nemoclawDiagnostics, nemohermesDiagnostics];
@@ -421,6 +475,7 @@ export async function verifyHermesConfigExportLive(
         outputFilesAbsent: !fs.existsSync(nemoclawPath) && !fs.existsSync(nemohermesPath),
         refusalCausesMatch,
         refusalCategoriesMatch,
+        sourceRegistryUnchanged: isDeepStrictEqual(load(), registryBeforeExport),
       };
       await input.artifacts.writeJson("hermes-config-export-live-evidence.json", evidence);
       return { checked: true, passed: passesHermesConfigExportLiveEvidence(evidence) };
@@ -494,7 +549,16 @@ export async function verifyHermesConfigExportLive(
     });
     const nemoclawDrift = await input.host.command(
       "node",
-      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawMismatchPath],
+      [
+        CLI_ENTRYPOINT,
+        "config",
+        "export",
+        input.sandboxName,
+        "--version",
+        QUALIFIED_CONFIG_EXPORT_RELEASE,
+        "--output",
+        nemoclawMismatchPath,
+      ],
       { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw-drift" },
     );
     const nemohermesDrift = await input.host.command(
@@ -504,6 +568,8 @@ export async function verifyHermesConfigExportLive(
         "config",
         "export",
         input.sandboxName,
+        "--version",
+        QUALIFIED_CONFIG_EXPORT_RELEASE,
         "--output",
         nemohermesMismatchPath,
       ],

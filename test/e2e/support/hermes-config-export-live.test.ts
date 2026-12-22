@@ -7,7 +7,6 @@ import path from "node:path";
 import { redactString } from "../fixtures/redaction.ts";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
@@ -43,9 +42,14 @@ import {
 } from "../live/config-export/config-export-hermes.ts";
 
 const IMAGE_REF = "nvcr.io/nvidia/nemoclaw@sha256:" + "a".repeat(64);
+const HERMES_RELEASE_IMAGE = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
+  adapters.includes("nvidia.fabric.hermes"),
+)!.reference;
+const RELEASE_HEADER = `# release tag="${V1_RELEASE_PINS.release}"\n`;
+const WEB_SEARCH_RELEASE_REFUSAL = `Config export failed for Agent Configs release "v0.1.0". source.webSearch: this release can't read the kind: api rules that the exported web search integration uses.`;
 const EMPTY_MESSAGING_PLAN = MessagingSetupApplier.emptyPlan("hermes", "hermes");
 
-function exportedHermesDocument(imageRef = V1_IMAGE_REF_PLACEHOLDER) {
+function exportedHermesDocument(imageRef = HERMES_RELEASE_IMAGE) {
   return {
     apiVersion: "nemoclaw.nvidia.com/v1alpha1",
     kind: "NemoClawConfig",
@@ -90,7 +94,7 @@ function exportedHermesDocument(imageRef = V1_IMAGE_REF_PLACEHOLDER) {
 }
 
 function exportedHermesYaml(): string {
-  return JSON.stringify(exportedHermesDocument());
+  return RELEASE_HEADER + JSON.stringify(exportedHermesDocument());
 }
 
 beforeEach(() => {
@@ -110,7 +114,7 @@ beforeEach(() => {
 });
 
 function passingEvidence(
-  imageRef = V1_IMAGE_REF_PLACEHOLDER,
+  imageRef = HERMES_RELEASE_IMAGE,
 ): Extract<HermesConfigExportLiveEvidence, { outcome: "published" }> {
   const consumerEvidence = pinnedConsumerEvidence(imageRef);
   return {
@@ -138,7 +142,7 @@ function passingEvidence(
   };
 }
 
-function pinnedConsumerEvidence(imageRef = V1_IMAGE_REF_PLACEHOLDER): V1ParseSummary {
+function pinnedConsumerEvidence(imageRef = HERMES_RELEASE_IMAGE): V1ParseSummary {
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
     sandboxes: {
@@ -183,7 +187,13 @@ async function runEnabledFixture(
       dashboardEnabled,
       sandbox: { exec: mocks.exec, execShell: mocks.execShell },
       env,
-      host: { command: mocks.command },
+      host: {
+        command: async (...args: unknown[]) => ({
+          signal: null,
+          timedOut: false,
+          ...(await mocks.command(...args)),
+        }),
+      },
       redactionValues,
       sandboxName: "hermes",
       validateWithPinnedV1: mocks.validateWithPinnedV1,
@@ -245,7 +255,163 @@ describe("Hermes config export live evidence", () => {
       "hermes-config-export-live-evidence.json",
       passingEvidence(pin.reference),
     );
+    expect(mocks.command).toHaveBeenCalledTimes(4);
+    expect(mocks.command.mock.calls.map(([, args]) => args[args.indexOf("--version") + 1])).toEqual(
+      ["v0.1.0", "v0.1.0", "v0.1.0", "v0.1.0"],
+    );
   });
+
+  it.each(
+    [
+      { label: "missing", header: "" },
+      { label: "different", header: '# release tag="v0.1.1"\n' },
+      { label: "duplicate", header: RELEASE_HEADER + RELEASE_HEADER },
+    ].flatMap((entry) => [
+      { ...entry, alias: "nemoclaw" },
+      { ...entry, alias: "nemohermes" },
+    ]),
+  )("rejects a $label release header from $alias", async ({ header, alias }) => {
+    mocks.command.mockImplementation(async (_command: string, args: string[]) => {
+      const selectedAlias = args[0]!.endsWith("nemohermes.js") ? "nemohermes" : "nemoclaw";
+      const raw =
+        (selectedAlias === alias ? header : RELEASE_HEADER) +
+        JSON.stringify(exportedHermesDocument());
+      fs.writeFileSync(args[args.indexOf("--output") + 1]!, raw);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    await expect(runEnabledFixture()).rejects.toThrow("unqualified Agent Configs release");
+    expect(mocks.writeText).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("requires both aliases to refuse web search for the pinned published release", async () => {
+    Object.assign(mocks.load().sandboxes.hermes, {
+      webSearchEnabled: true,
+      webSearchProvider: "tavily",
+    });
+    mocks.command.mockResolvedValue({
+      exitCode: 2,
+      stdout: "",
+      stderr: WEB_SEARCH_RELEASE_REFUSAL,
+    });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+    expect(mocks.writeJson).toHaveBeenCalledWith("hermes-config-export-live-evidence.json", {
+      outcome: "expected-refusal",
+      aliasesEquivalent: true,
+      checked: true,
+      credentialValuesOmitted: true,
+      outputFilesAbsent: true,
+      refusalCausesMatch: true,
+      refusalCategoriesMatch: true,
+      sourceRegistryUnchanged: true,
+    });
+    expect(mocks.validateWithPinnedV1).not.toHaveBeenCalled();
+    expect(mocks.readSandboxPolicy).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.writeText).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: "wrong release", diagnostic: WEB_SEARCH_RELEASE_REFUSAL.replace("v0.1.0", "v0.1.1") },
+    {
+      label: "wrong field",
+      diagnostic: WEB_SEARCH_RELEASE_REFUSAL.replace("source.webSearch", "source.auth"),
+    },
+    { label: "lookup failure", diagnostic: "Release asset lookup failed" },
+    { label: "wrong exit", exitCode: 1 },
+    {
+      label: "published output",
+      mutate: (args: string[]) => fs.writeFileSync(args[args.indexOf("--output") + 1]!, "{}"),
+    },
+    {
+      label: "changed source",
+      mutate: () => {
+        mocks.load().sandboxes.hermes.endpointUrl = "https://unexpected.example/v1";
+      },
+    },
+    { label: "extra secret", diagnostic: WEB_SEARCH_RELEASE_REFUSAL + " secret-value" },
+  ])(
+    "rejects web search refusal with $label",
+    async ({ diagnostic, exitCode, mutate = (_args: string[]) => undefined }) => {
+      Object.assign(mocks.load().sandboxes.hermes, {
+        webSearchEnabled: true,
+        webSearchProvider: "tavily",
+      });
+      mocks.command.mockImplementation(async (_command: string, args: string[]) => {
+        mutate(args);
+        return {
+          exitCode: exitCode ?? 2,
+          stdout: "",
+          stderr: diagnostic ?? WEB_SEARCH_RELEASE_REFUSAL,
+        };
+      });
+      await expect(runEnabledFixture(["secret-value"])).resolves.toEqual({
+        checked: true,
+        passed: false,
+      });
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(mocks.writeText).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { alias: "nemoclaw", timedOut: true, signal: null },
+    { alias: "nemohermes", timedOut: true, signal: null },
+    { alias: "nemoclaw", timedOut: false, signal: "SIGTERM" },
+    { alias: "nemohermes", timedOut: false, signal: "SIGTERM" },
+  ])(
+    "rejects interrupted web-search refusal from $alias (timeout: $timedOut)",
+    async ({ alias, timedOut, signal }) => {
+      Object.assign(mocks.load().sandboxes.hermes, {
+        webSearchEnabled: true,
+        webSearchProvider: "tavily",
+      });
+      mocks.command.mockImplementation(async (_command: string, args: string[]) => ({
+        exitCode: 2,
+        stdout: "",
+        stderr: WEB_SEARCH_RELEASE_REFUSAL,
+        ...(args[0]!.endsWith(`${alias}.js`) ? { timedOut, signal } : {}),
+      }));
+      await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+      expect(mocks.writeText).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      kind: "http",
+      field: "spec.inferenceProviders[].credential",
+      source: { endpointUrl: "http://fixture.example/v1" },
+    },
+    {
+      kind: "podman",
+      field: "spec.sandboxes[].runtime.provider",
+      source: { openshellDriver: "podman" },
+    },
+    {
+      kind: "messaging",
+      field: "spec.sandboxes[].integrations.messaging",
+      source: { messaging: { schemaVersion: 1, plan: { channels: [] } } },
+    },
+  ])(
+    "keeps the $kind observation refusal ahead of web search release compatibility",
+    async ({ field, source }) => {
+      const entry = mocks.load().sandboxes.hermes;
+      Object.assign(entry, { webSearchEnabled: true, webSearchProvider: "tavily", ...source });
+      mocks.command.mockResolvedValue({
+        exitCode: 2,
+        stdout: "",
+        stderr: `Config export failed (unsupported).\n${field} (unsupported): Unsupported source.`,
+      });
+      await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+      mocks.command.mockResolvedValue({
+        exitCode: 2,
+        stdout: "",
+        stderr: WEB_SEARCH_RELEASE_REFUSAL,
+      });
+      await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+    },
+  );
 
   it.each([
     {
@@ -273,6 +439,7 @@ describe("Hermes config export live evidence", () => {
       outputFilesAbsent: false,
       refusalCausesMatch: false,
       refusalCategoriesMatch: false,
+      sourceRegistryUnchanged: true,
     });
     expect(mocks.writeText).not.toHaveBeenCalled();
     expect(mocks.readSandboxPolicy).not.toHaveBeenCalled();
@@ -337,6 +504,7 @@ describe("Hermes config export live evidence", () => {
         outputFilesAbsent: true,
         refusalCausesMatch: true,
         refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
       }),
     ).toBe(true);
   });
@@ -347,6 +515,7 @@ describe("Hermes config export live evidence", () => {
     "outputFilesAbsent",
     "refusalCategoriesMatch",
     "refusalCausesMatch",
+    "sourceRegistryUnchanged",
   ] as const)("rejects expected-refusal evidence when %s is false", (field) => {
     expect(
       passesHermesConfigExportLiveEvidence({
@@ -357,6 +526,7 @@ describe("Hermes config export live evidence", () => {
         outputFilesAbsent: true,
         refusalCausesMatch: true,
         refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
         [field]: false,
       }),
     ).toBe(false);
@@ -393,6 +563,7 @@ describe("Hermes config export live evidence", () => {
       outputFilesAbsent: true,
       refusalCausesMatch: true,
       refusalCategoriesMatch: true,
+      sourceRegistryUnchanged: true,
     });
     expect(mocks.writeText).not.toHaveBeenCalled();
     expect(mocks.save).not.toHaveBeenCalled();
@@ -608,6 +779,7 @@ describe("Hermes config export live evidence", () => {
       expect.objectContaining({
         aliasesEquivalent: false,
         refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
         refusalCausesMatch: true,
       }),
     );
@@ -694,6 +866,7 @@ describe("Hermes config export live evidence", () => {
         outputFilesAbsent: true,
         refusalCausesMatch: true,
         refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
       });
       expect(mocks.writeText).not.toHaveBeenCalled();
       expect(mocks.save).not.toHaveBeenCalled();
@@ -738,6 +911,7 @@ describe("Hermes config export live evidence", () => {
       expect.objectContaining({
         refusalCausesMatch: true,
         refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
       }),
     );
   });
@@ -865,6 +1039,7 @@ describe("Hermes config export live evidence", () => {
       outputFilesAbsent: true,
       refusalCausesMatch: true,
       refusalCategoriesMatch: true,
+      sourceRegistryUnchanged: true,
     });
   });
 
@@ -997,6 +1172,7 @@ describe("Hermes config export live evidence", () => {
         outputFilesAbsent: true,
         refusalCausesMatch: true,
         refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
       });
     },
   );
@@ -1146,7 +1322,10 @@ describe("Hermes config export live evidence", () => {
     const exported = exportedHermesDocument();
     exported.spec.gateway.target.docker.port = 18_081;
     const writeExport = async (_command: string, args: string[]) => {
-      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, JSON.stringify(exported));
+      fs.writeFileSync(
+        args.at(args.indexOf("--output") + 1)!,
+        RELEASE_HEADER + JSON.stringify(exported),
+      );
       return { exitCode: 0, stderr: "", stdout: "" };
     };
     mocks.command
