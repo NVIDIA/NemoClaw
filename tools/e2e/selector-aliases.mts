@@ -4,6 +4,10 @@
 export const E2E_SELECTOR_ALIASES = Object.freeze({
   "common-egress-agent-openclaw-personal-stock-price":
     "common-egress-agent-openclaw-personal-public-fetch",
+  "config-export-inference-hosted-hermes": "security-posture-hermes",
+  "config-export-inference-local": "gpu-e2e",
+  "config-export-messaging": "hermes-discord",
+  "config-export-sandbox-policy": "network-policy",
   "hermes-dashboard": "hermes-e2e",
   "sandbox-rlimits-connect": "sandbox-operations",
 } as const);

@@ -70,9 +70,11 @@ export function formatConfigExportFailure(failure: ConfigExportFailure): string 
     const reasons = {
       "asset-unavailable": "Could not read version-pins.json.",
       "no-suitable-pin": "version-pins.json has no suitable published image pin for this adapter.",
-      "unsupported-release": "This exporter does not support the requested release.",
     };
     return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)} and adapter ${failure.adapter}. ${reasons[failure.category]}`;
+  }
+  if (failure.kind === "release-integration") {
+    return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)}. ${failure.field}: this release can't read the kind: api rules that the exported web search integration uses.`;
   }
   const diagnostic =
     failure.target === "stdout"

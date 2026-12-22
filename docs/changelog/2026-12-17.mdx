@@ -1,0 +1,44 @@
+{/*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/}
+
+## v0.0.149
+
+NemoClaw v0.0.149 improves upgrade safeguards, OpenClaw startup pairing, and Windows-host Ollama detection.
+Configuration exports can select published Agent Configs image digests by release.
+
+### Upgrade and Recovery
+
+- The installer detects legacy OpenClaw sandboxes configured with `nvidia-prod` and no valid native NVIDIA provider attachment before preparing the current CLI, starting a backup, retiring the gateway, or installing OpenShell.
+  It preserves the existing runtime and prints steps to save reviewed workspace files, remove the incompatible sandbox, and onboard a replacement.
+  Refer to [Update Sandboxes](/user-guide/openclaw/manage-sandboxes/operate-sandboxes/update-sandboxes).
+  Related change: [PR #15367](https://github.com/NVIDIA/NemoClaw/pull/15367).
+- When retained recovery cannot continue on a Podman gateway, `destroy` and `rebuild` explain that limitation and suggest onboarding a different sandbox name.
+  The commands remove no sandbox resources and leave the retained recovery record unresolved.
+  Related change: [PR #15391](https://github.com/NVIDIA/NemoClaw/pull/15391).
+
+### Configuration Export
+
+- `nemoclaw config export` looks up a published image digest for the sandbox's adapter from the supported Agent Configs release, currently `v0.1.0`.
+  Use `--version v0.1.0` to select the release explicitly.
+  Successful lookup writes the immutable `image.ref` and records the release in the export report.
+  If automatic lookup fails, the export retains an image placeholder for manual replacement.
+  If an explicitly selected release cannot supply a suitable image, the command fails without writing YAML.
+  Related change: [PR #15383](https://github.com/NVIDIA/NemoClaw/pull/15383).
+
+### OpenClaw and Inference
+
+- OpenClaw startup recognizes settled CLI pairing from the redacted `openclaw devices list --json` response, including its token array and omitted `approvedScopes` field.
+  Scope, role, token, and pending-request checks remain enforced; the watcher does not automatically approve administrator requests.
+  Related change: [PR #15421](https://github.com/NVIDIA/NemoClaw/pull/15421).
+- Windows-host Ollama detection handles Windows 11 Build 28000 listener reports that label active sockets incorrectly or omit their rows after HTTP traffic.
+  It checks listeners before HTTP discovery and accepts an omitted row only when the same Ollama process IDs were already verified on loopback in that process.
+  Failed probes and non-loopback listeners remain rejected.
+  Windows interoperability remains available in CLI and plugin subprocesses.
+  Related change: [PR #15327](https://github.com/NVIDIA/NemoClaw/pull/15327).
+- Applying `openclaw-pricing` preserves the verified overlapping OpenRouter route's TLS setting, along with its IP pins when present.
+  Conflicting TLS settings still stop the operation.
+  Related change: [PR #15370](https://github.com/NVIDIA/NemoClaw/pull/15370).
+- Ollama HTTP model downloads keep progress between 0% and 100%, and model-size discovery treats a null registry manifest as an unavailable estimate instead of crashing.
+  Related changes: [PR #15115](https://github.com/NVIDIA/NemoClaw/pull/15115) and [PR #15178](https://github.com/NVIDIA/NemoClaw/pull/15178).

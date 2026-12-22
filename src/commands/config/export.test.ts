@@ -27,6 +27,7 @@ vi.mock("../../lib/domain/config/export-document", async (importOriginal) => ({
 }));
 vi.mock("../../lib/adapters/config/v1-release-pins", () => ({
   lookupV1ImagePin: mocks.lookupV1ImagePin,
+  latestV1Release: async () => undefined,
 }));
 vi.mock("../../lib/config/v1alpha1-export", () => ({
   isV1Alpha1ExportName: (value: unknown) =>
