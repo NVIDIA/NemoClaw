@@ -308,7 +308,7 @@ $$nemoclaw config export my-assistant --output -
 | ------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                         |
 | `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter. |
-| `--version <tag>`              | Select the Agent Configs release that supplies the published agent image.                          |
+| `--version <tag>`              | Select the Agent Configs release that supplies the published agent and vLLM images.                |
 | `--force`                      | Replace an existing regular file. The command refuses symbolic links and other file types.         |
 | `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.     |
 
@@ -319,9 +319,12 @@ The exporter looks up the image digest for the sandbox's Fabric adapter in the l
 Prereleases are skipped.
 To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.1`.
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
-Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
+A managed vLLM export also takes `services.vllm.image` from the same release's published vLLM image.
+Use the matching Agent Configs CLI bundle to deploy the YAML and pull the images.
 If automatic lookup fails, or the release has no image for your adapter, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
+If automatic lookup finds no vLLM image, replace the `services.vllm.image` placeholder with the vLLM image reference and digest from the same file.
 If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
+If you specify a release that has no vLLM image, a managed vLLM export reports the release and writes no YAML.
 
 Each export starts with a comment block, the export report, whose first line is `# nemoclaw-export-report: 1`.
 The number changes only when the report format changes incompatibly.
@@ -387,9 +390,11 @@ It leaves out the `_provider_` entries that OpenShell composes from attached pro
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
 v1 applies OpenShell defaults to sections that an explicit policy omits.
 The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
-OpenClaw exports for attached Ollama with a managed proxy and the fixed managed vLLM profile include a named service whose `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
+OpenClaw exports for attached Ollama with a managed proxy include a named service whose `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
 The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.
+OpenClaw exports for a verified managed vLLM deployment include a `vllm` service with the deployed model and serving settings.
+Its `image` is the selected release's vLLM image, or the same placeholder when automatic lookup finds none.
 Other local inference and Podman exports remain deferred.
 Deep Agents export requires hosted OpenAI Completions inference and explicitly disabled automatic approval, observability, and web search.
 It emits the `nvidia.fabric.langchain.deepagents` harness, the placeholder `image.ref`, and one `agent`.
