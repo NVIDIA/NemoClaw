@@ -119,6 +119,7 @@ impl JourneyState {
                     value.expect("required"),
                     &self.definition.harness_values,
                 )?;
+                candidate.drop_network_presets_without_harness_support()?;
             }
             QuestionTarget::StructuralForm { path } => {
                 let selected = value

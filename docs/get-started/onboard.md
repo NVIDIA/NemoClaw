@@ -80,16 +80,17 @@ For OpenClaw and Hermes, onboarding first asks for a network tier, which picks t
 
 | Tier | Starting presets |
 |---|---|
-| Restricted | None; the agent reaches only its model provider |
+| Restricted | None; adds no access beyond what the template supplies |
 | Balanced (default) | `npm`, `pypi`, `huggingface`, `brave` |
 | Custom | None; choose each preset on the next step |
 
 The tier only fills in the checklist. The saved file holds the resulting grants and no tier name, so editing grants later works the same whichever tier you chose.
 When the template already supplies grants, the suggested tier is Custom so its access is kept as is, and a tier never adds a preset whose grant name the template already uses.
 
-These tiers match NemoClaw v0's Restricted and Balanced tiers, except that Balanced leaves out Homebrew, which the v1 images do not include.
+Restricted and Balanced match the NemoClaw v0 tiers of the same names, except that Balanced leaves out Homebrew, which the v1 images do not include.
 The Open tier is not offered yet, because its presets exceed the policy size limit described below.
 NemoClaw v0's Personal tier needs an OpenShell change to allow any public host, and messaging access is set up with messaging channels.
+Express onboarding asks for no tier and adds no network access; run `nemoclaw onboard --no-express` to choose one.
 
 ## Selecting Network Presets
 

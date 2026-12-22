@@ -23,6 +23,14 @@ fn preset_conflicts(baseline: Option<&Value>, refs: Option<&Value>) -> Vec<(Stri
         .collect()
 }
 
+/// Whether the selected harness's images carry the executables presets name.
+fn supports_network_presets(values: &Value) -> bool {
+    matches!(
+        harness_kind(values),
+        Some("nvidia.fabric.openclaw" | "nvidia.fabric.hermes")
+    )
+}
+
 impl JourneyState {
     /// Start the checklist from `tier`'s presets, leaving out any the template
     /// already defines, and ask the checklist again so the user can adjust it.
@@ -51,6 +59,24 @@ impl JourneyState {
         self.put_network_presets(serde_json::json!(selected))?;
         self.decisions.network_tier = Some(tier.name.into());
         self.decisions.reopen(NETWORK_PRESETS, NETWORK_TIER);
+        Ok(())
+    }
+
+    /// Presets name OpenClaw and Hermes executables, so a harness without
+    /// preset support keeps none of their grants, and returning to a harness
+    /// with presets asks for the tier and checklist again.
+    pub(super) fn drop_network_presets_without_harness_support(
+        &mut self,
+    ) -> Result<(), Diagnostics> {
+        if supports_network_presets(&self.authored.values) {
+            return Ok(());
+        }
+        if !self.decisions.network_presets.is_empty() {
+            self.put_network_presets(serde_json::json!([]))?;
+        }
+        self.decisions.network_tier = None;
+        self.decisions.accepted.remove(NETWORK_TIER);
+        self.decisions.accepted.remove(NETWORK_PRESETS);
         Ok(())
     }
 
@@ -138,10 +164,7 @@ impl resolver::QuestionResolver<'_> {
 
     pub(super) fn collect_network_presets(&self, work: &mut resolver::ResolutionWork) {
         if !self.definition.ask.contains(NETWORK_PRESETS)
-            || !matches!(
-                harness_kind(&self.authored.values),
-                Some("nvidia.fabric.openclaw" | "nvidia.fabric.hermes")
-            )
+            || !supports_network_presets(&self.authored.values)
             || self.network_presets_note().is_some()
         {
             return;
@@ -584,5 +607,50 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn switching_to_a_harness_without_presets_removes_the_tier_grants() {
+        let values: Value = serde_saphyr::from_str(include_str!(
+            "../../../nemoclaw-onboarding/src/defaults.yaml"
+        ))
+        .unwrap();
+        let capabilities = Capabilities::available();
+        let harness = "/spec/sandboxes/assistant/harness/kind";
+        let mut state = JourneyDefinition::new("network", PartialDocument::from_value(values))
+            .ask([harness, NETWORK_TIER, NETWORK_PRESETS])
+            .start(&capabilities)
+            .unwrap();
+        state
+            .answer(
+                &capabilities,
+                harness,
+                Some(json!("nvidia.fabric.openclaw")),
+            )
+            .unwrap();
+        state
+            .answer(&capabilities, NETWORK_TIER, Some(json!("balanced")))
+            .unwrap();
+        state
+            .answer(&capabilities, harness, Some(json!("nvidia.fabric.pi")))
+            .unwrap();
+        let sandbox = &state.values()["spec"]["sandboxes"]["assistant"];
+        assert!(
+            sandbox
+                .get("network")
+                .is_none_or(|network| network.get("grants").is_none()),
+            "{sandbox}"
+        );
+        state
+            .answer(&capabilities, harness, Some(json!("nvidia.fabric.hermes")))
+            .unwrap();
+        assert!(
+            state
+                .resolve(&capabilities)
+                .unwrap()
+                .question(NETWORK_TIER)
+                .is_some(),
+            "returning to a harness with presets asks for the tier again"
+        );
     }
 }
