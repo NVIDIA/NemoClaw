@@ -323,7 +323,7 @@ For attached Ollama, the export also takes the `ollama-proxy` image for `service
 A managed vLLM export also takes `services.vllm.image` from the same release's published vLLM image.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the images.
 If automatic lookup fails, or the release has no image for your adapter, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
-If automatic lookup finds no vLLM image, replace the `services.vllm.image` placeholder with the vLLM image reference and digest from the same file.
+If automatic lookup finds no vLLM image, rerun the export with `--version <tag>` for the release you deploy, or replace the `services.vllm.image` placeholder with the vLLM image reference and digest from that release's `version-pins.json`.
 If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
 If you specify a release that has no vLLM image, a managed vLLM export reports the release and writes no YAML.
 
