@@ -606,7 +606,7 @@ describe("onboarding phase fixture", () => {
     expect(cleanup.calls[0]?.name).toBe("destroy NemoClaw sandbox e2e-no-docker");
   });
 
-  it("runs the missing custom policy presets negative path", async () => {
+  it("keeps the missing custom policy presets sandbox exportable with a multimodal model", async () => {
     const runner = new FakeRunner();
     runner.enqueue(
       shellResult(1, "NEMOCLAW_POLICY_PRESETS is required when NEMOCLAW_POLICY_MODE=custom."),
@@ -627,7 +627,7 @@ describe("onboarding phase fixture", () => {
 
     const instance = await onboard.from(
       ready({ onboarding: "cloud-openclaw-policy-custom-missing-presets" }),
-      { sandboxName: "e2e-policy-missing" },
+      { sandboxName: "e2e-policy-missing", model: "nvidia/nemotron-3.5-super-vl-120b-a12b" },
     );
 
     expect(instance).toMatchObject({
@@ -646,6 +646,8 @@ describe("onboarding phase fixture", () => {
         env: expect.objectContaining({
           NEMOCLAW_POLICY_MODE: "custom",
           NEMOCLAW_POLICY_PRESETS: "",
+          NEMOCLAW_INFERENCE_INPUTS: "text",
+          NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
           NEMOCLAW_SANDBOX_NAME: "e2e-policy-missing",
           NVIDIA_INFERENCE_API_KEY: "secret-token",
         }),

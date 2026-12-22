@@ -389,6 +389,8 @@ export class OnboardingPhaseFixture {
       NVIDIA_INFERENCE_API_KEY: apiKey,
       NEMOCLAW_POLICY_MODE: "custom",
       NEMOCLAW_POLICY_PRESETS: "",
+      // This target exports the surviving sandbox; v1 cannot preserve image input.
+      NEMOCLAW_INFERENCE_INPUTS: "text",
     });
     const result = await this.host.nemoclaw(ONBOARD_ARGS, {
       artifactName: "onboard-cloud-openclaw-policy-custom-missing-presets",
