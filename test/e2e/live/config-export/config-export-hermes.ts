@@ -27,8 +27,10 @@ import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
-import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
-import { V1_RELEASE_PINS } from "../../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
+import {
+  expectedExportImageRef,
+  type ReleasePinSource,
+} from "../../fixtures/config-export-image-evidence.ts";
 import { redactString } from "../../fixtures/redaction.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
 import {
@@ -52,6 +54,8 @@ interface HermesConfigExportLiveInput {
   readonly redactionValues: readonly string[];
   readonly sandboxName: string;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
+  /** Replaces the GitHub release lookup, for unit tests. */
+  readonly releasePins?: ReleasePinSource;
 }
 
 export interface HermesConfigExportLiveResult {
@@ -191,14 +195,14 @@ function parseWithPinnedV1(raw: string): V1ParseSummary {
   }
 }
 
-function validateHermesConsumers(
+async function validateHermesConsumers(
   input: HermesConfigExportLiveInput,
   nemoclawRaw: string,
   nemohermesRaw: string,
-): HermesV1ParseSummary {
+): Promise<HermesV1ParseSummary> {
   const expected = expectedHermesConsumerEvidence(
     input,
-    expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
+    await expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes", input.releasePins),
   );
   const actual: HermesV1ParseSummary["actual"] = {};
   const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
@@ -325,16 +329,7 @@ export async function verifyHermesConfigExportLive(
   };
   const nemoclaw = await input.host.command(
     "node",
-    [
-      CLI_ENTRYPOINT,
-      "config",
-      "export",
-      input.sandboxName,
-      "--version",
-      V1_RELEASE_PINS.release,
-      "--output",
-      nemoclawPath,
-    ],
+    [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawPath],
     { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw" },
   );
   const nemohermes = await input.host.command(
@@ -344,8 +339,6 @@ export async function verifyHermesConfigExportLive(
       "config",
       "export",
       input.sandboxName,
-      "--version",
-      V1_RELEASE_PINS.release,
       "--output",
       nemohermesPath,
     ],
@@ -488,7 +481,7 @@ export async function verifyHermesConfigExportLive(
   const expectedPolicy = policy.ok
     ? exportedExplicitPolicy(YAML.parse(policy.value.document))
     : null;
-  const consumer = validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
+  const consumer = await validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
 
   const nemoclawMismatchPath = path.join(exportDirectory, "nemoclaw-mismatch.yaml");
   const nemohermesMismatchPath = path.join(exportDirectory, "nemohermes-mismatch.yaml");
@@ -509,16 +502,7 @@ export async function verifyHermesConfigExportLive(
     });
     const nemoclawDrift = await input.host.command(
       "node",
-      [
-        CLI_ENTRYPOINT,
-        "config",
-        "export",
-        input.sandboxName,
-        "--version",
-        V1_RELEASE_PINS.release,
-        "--output",
-        nemoclawMismatchPath,
-      ],
+      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawMismatchPath],
       { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw-drift" },
     );
     const nemohermesDrift = await input.host.command(
@@ -528,8 +512,6 @@ export async function verifyHermesConfigExportLive(
         "config",
         "export",
         input.sandboxName,
-        "--version",
-        V1_RELEASE_PINS.release,
         "--output",
         nemohermesMismatchPath,
       ],

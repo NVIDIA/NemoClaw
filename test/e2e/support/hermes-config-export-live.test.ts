@@ -190,6 +190,10 @@ async function runEnabledFixture(
       redactionValues,
       sandboxName: "hermes",
       validateWithPinnedV1: mocks.validateWithPinnedV1,
+      releasePins: {
+        latestStableRelease: async () => V1_RELEASE_PINS.release,
+        releasePins: async () => V1_RELEASE_PINS,
+      },
     } as unknown as Parameters<typeof verifyHermesConfigExportLive>[0]);
   } finally {
     dispose?.();
@@ -224,7 +228,7 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
   });
 
-  it("pins both launchers to the release qualified by the image fixture", async () => {
+  it("uses automatic latest-release selection through both launchers", async () => {
     const pin = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
       adapters.includes("nvidia.fabric.hermes"),
     )!;
@@ -235,7 +239,7 @@ describe("Hermes config export live evidence", () => {
         flags: ConfigExportCommand.flags,
         strict: ConfigExportCommand.strict,
       });
-      expect(parsed.flags.version).toBe(V1_RELEASE_PINS.release);
+      expect(parsed.flags.version).toBeUndefined();
       return parsed.flags;
     };
     const writeExport = async (_command: string, args: string[]) => {

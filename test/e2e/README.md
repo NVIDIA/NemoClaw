@@ -1120,10 +1120,12 @@ of credential values. It then changes the fixture's recorded sandbox fingerprint
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
 
-The Hermes and automatic export fixtures pass `--version v0.1.0` to match their checked-in
-image-pin expectations. They continue parsing exports with the pinned V1 consumer.
-Adapter tests own latest-release selection and the fallback when automatic lookup is unavailable.
-An unavailable explicitly selected release fails the live check.
+The Hermes and automatic export fixtures use automatic latest-stable release selection.
+For an export that names a release, an independent GitHub lookup verifies the release tag
+and published image pin. An export without a release line must use the image placeholder.
+Both paths continue parsing exports with the pinned V1 consumer. Adapter tests own
+latest-release selection and fallback behavior; unavailable verification metadata fails
+the live check as a test-infrastructure error.
 
 The shared Hermes export fixture checks refusal exit status 2, matching expected category sets,
 a matching field for each active refusal cause, absence of output files, and omission of credential
