@@ -67,6 +67,7 @@ const V1ALPHA1_NAME_PATTERN = "^[a-z][a-z0-9-]{0,39}$";
 const V1ALPHA1_UUID_PATTERN =
   "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 const V1ALPHA1_IMAGE_PATTERN = "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$";
+const V1_RELEASE_VLLM_IMAGE_PATTERN = "^ghcr\\.io/nvidia/nemoclaw/v1/vllm@sha256:[a-f0-9]{64}$";
 
 const NonEmptyStringSchema = Type.String({ minLength: 1 });
 const LocalNameSchema = Type.String({ pattern: V1ALPHA1_NAME_PATTERN });
@@ -296,7 +297,8 @@ const VllmServiceSchema = Type.Object(
       { ipc: Type.Literal("host"), sharedMemoryGiB: Type.Literal(32) },
       { additionalProperties: false },
     ),
-    image: Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+    // The export writes the release's published vLLM image, never the placeholder.
+    image: Type.String({ pattern: V1_RELEASE_VLLM_IMAGE_PATTERN }),
     model: Type.Object(
       {
         repository: Type.Literal("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"),
