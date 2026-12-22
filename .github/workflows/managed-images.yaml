@@ -1953,6 +1953,9 @@ jobs:
           grep -Fq "$expected_version" <<< "$version"
           docker run --rm --entrypoint /bin/bash "$IMAGE_REFERENCE" -c '
             set -eu
+            test -d /app
+            test ! -L /app
+            test "$(stat -c "%u:%g:%a" /app)" = 0:0:755
             test "$(stat -c %a /sandbox/.pi/agent/models.json)" = 600
             test "$(stat -c %U /sandbox/.pi/agent/models.json)" = sandbox
             node -e "const c=require(\"/sandbox/.pi/agent/models.json\"); if (!c.defaultModel || !c.providers.openshell.baseUrl) process.exit(1)"
@@ -2031,6 +2034,9 @@ jobs:
           grep -Fq "$expected_version" <<< "$version"
           docker run --rm --entrypoint /bin/bash "$REFERENCE" -c '
             set -eu
+            test -d /app
+            test ! -L /app
+            test "$(stat -c "%u:%g:%a" /app)" = 0:0:755
             test "$(stat -c %a /sandbox/.pi/agent/models.json)" = 600
             test "$(stat -c %U /sandbox/.pi/agent/models.json)" = sandbox
             node -e "const c=require(\"/sandbox/.pi/agent/models.json\"); if (!c.defaultModel || !c.providers.openshell.baseUrl) process.exit(1)"

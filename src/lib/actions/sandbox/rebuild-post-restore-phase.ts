@@ -75,6 +75,15 @@ export function printHermesCronRestoreRecoveryCommand(
   );
 }
 
+export function printIncompleteRebuildRestoreRecovery(sandboxName: string): void {
+  console.error(
+    `  State recovery remains incomplete. Correct the restore error, then run \`${CLI_NAME} ${sandboxName} rebuild\` again.`,
+  );
+  console.error(
+    "  Use the original replacement settings and preserve the backup, onboarding session, and replacement sandbox.",
+  );
+}
+
 function bailAfterHermesCronRestoreFailure(
   sandboxName: string,
   backupManifest: RebuildBackupManifest,
@@ -148,15 +157,13 @@ function printRebuildVersionFailureRecovery(
     console.error(`  Backup is preserved at: ${backupManifest.backupPath}`);
   }
   printMcpRestoreRecovery(sandboxName, mcpBridgeRestoreUnverified);
+  if (!restoreSucceeded) {
+    printIncompleteRebuildRestoreRecovery(sandboxName);
+    return failureMessage;
+  }
   // Resumed replacements can retain a cron gate without a new restore identity.
   if (targetAgentName === "hermes" && input.preparedBackupRecovery) {
     printHermesCronRestoreRecoveryCommand(sandboxName);
-    return failureMessage;
-  }
-  if (!restoreSucceeded) {
-    console.error(
-      `  State recovery remains incomplete. Correct the restore error, then run \`${CLI_NAME} ${sandboxName} rebuild\` again.`,
-    );
     return failureMessage;
   }
   if (
@@ -703,9 +710,7 @@ export async function runRebuildPostRestorePhase(
     printMcpRestoreRecovery(sandboxName, mcpBridgeRestoreUnverified);
   }
   if (!restoreSucceeded) {
-    console.error(
-      `  State recovery remains incomplete. Correct the restore error, then run \`${CLI_NAME} ${sandboxName} rebuild\` again.`,
-    );
+    printIncompleteRebuildRestoreRecovery(sandboxName);
     bail(`State restore remained incomplete after rebuilding '${sandboxName}'.`);
     return;
   }

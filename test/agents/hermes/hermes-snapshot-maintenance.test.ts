@@ -21,6 +21,17 @@ function run(scenario: string) {
 }
 
 describe("Hermes snapshot startup hold", () => {
+  it("retries a published hold from the same archive only after a fresh startup takes ownership", () => {
+    expect(run("published-retry")).toEqual({
+      wrongArchiveDenied: true,
+      unchanged: true,
+      staleDenied: [true, true, true],
+      beforeRestartDenied: [true, true, true],
+      executions: ["copy", "publish"],
+      phase: "released",
+      token: "c".repeat(64),
+    });
+  });
   it("retains the published hold when startup restarts before release", () => {
     expect(run("published-generation")).toEqual({
       releaseRejected: true,

@@ -441,8 +441,11 @@ export async function startPublicMcpHttpsTunnel(options: {
     }
     let lastFailure = "cloudflared did not publish a quick-tunnel URL";
     let lastReadinessFailure: string | undefined;
+    let lastProbeContext = "probe=unobserved";
     let rateLimited = false;
     let origin: string | null = null;
+    let assignedOrigin: string | null = null;
+    let originStream: "stdout" | "stderr" | null = null;
     const stdoutDiagnostics = createQuickTunnelDiagnostics();
     const stderrDiagnostics = createQuickTunnelDiagnostics();
     let consecutiveReadyProbes = 0;
@@ -450,15 +453,40 @@ export async function startPublicMcpHttpsTunnel(options: {
     let spawnError: Error | undefined;
     const inspectOutputForOrigin = (
       diagnostics: ReturnType<typeof createQuickTunnelDiagnostics>,
+      stream: "stdout" | "stderr",
     ): ((chunk: string) => void) => {
       let carry = "";
+      let awaitingBannerUrl = false;
       return (chunk: string): void => {
         childOutputSeen = true;
         diagnostics.inspect(chunk);
         const candidate = `${carry}${chunk}`;
         // A data event can end inside a hostname; only complete log lines establish its boundary.
         const lineEnd = candidate.lastIndexOf("\n");
-        if (lineEnd >= 0) origin ??= parseTryCloudflareOrigin(candidate.slice(0, lineEnd + 1));
+        if (lineEnd >= 0) {
+          const complete = candidate.slice(0, lineEnd + 1);
+          const discovered = parseTryCloudflareOrigin(complete);
+          if (origin === null && discovered !== null) {
+            origin = discovered;
+            originStream = stream;
+          }
+          for (const line of complete.slice(0, -1).split("\n")) {
+            const framedLine = line.replace(
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z INF /u,
+              "",
+            );
+            const framedUrl = awaitingBannerUrl
+              ? framedLine.match(/^\|\s+(https:\/\/[^\s|]+)\s+\|\r?$/u)?.[1]
+              : undefined;
+            awaitingBannerUrl =
+              /^\|\s+Your quick Tunnel has been created! Visit it at \(it may take some time to be reachable\):\s+\|\r?$/u.test(
+                framedLine,
+              );
+            if (framedUrl && parseTryCloudflareOrigin(framedUrl) === framedUrl) {
+              assignedOrigin ??= framedUrl;
+            }
+          }
+        }
         carry = candidate.slice(lineEnd + 1).slice(-QUICK_TUNNEL_DISCOVERY_CARRY_LIMIT);
       };
     };
@@ -473,9 +501,9 @@ export async function startPublicMcpHttpsTunnel(options: {
     });
     const exited = waitForExit(child);
     child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", inspectOutputForOrigin(stdoutDiagnostics));
+    child.stdout?.on("data", inspectOutputForOrigin(stdoutDiagnostics, "stdout"));
     child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", inspectOutputForOrigin(stderrDiagnostics));
+    child.stderr?.on("data", inspectOutputForOrigin(stderrDiagnostics, "stderr"));
     child.once("error", (error) => {
       spawnError = error;
     });
@@ -518,6 +546,7 @@ export async function startPublicMcpHttpsTunnel(options: {
         let probeOutputExceededLimit = false;
         let probeDiagnosticsExceededLimit = false;
         let probeSpawnError = false;
+        const probeEnv = buildPublicTunnelSubprocessEnv();
         const probeChild = spawnObservedChild(
           options.curlBin ?? "curl",
           buildPublicTunnelProbeArgs(`${origin}${readinessPath}`),
@@ -525,7 +554,7 @@ export async function startPublicMcpHttpsTunnel(options: {
             activityLabel: "command: public tunnel readiness probe",
             progress: options.progress,
             spawn: {
-              env: buildPublicTunnelSubprocessEnv(),
+              env: probeEnv,
               stdio: ["ignore", "pipe", "pipe"],
             },
           },
@@ -562,6 +591,29 @@ export async function startPublicMcpHttpsTunnel(options: {
           await probeExited;
         }
         const probeStatus = Number.parseInt(probeOutput, 10);
+        const hostname = String(origin).slice("https://".length).toLowerCase();
+        const unresolvedHost = probeDiagnostics.match(
+          /^curl: \(6\) Could not resolve host: ([a-z0-9.-]+)\r?$/imu,
+        )?.[1];
+        const resolutionTarget =
+          probeChild.exitCode !== 6
+            ? "not-exit6"
+            : unresolvedHost === undefined
+              ? "unobserved"
+              : unresolvedHost.toLowerCase() === hostname
+                ? "selected-host"
+                : "other-host";
+        const hostnameKind =
+          hostname === "api.trycloudflare.com"
+            ? "api"
+            : hostname.split(".").length > 3
+              ? "zoned"
+              : "flat";
+        const proxyKeys = [...CLOUDFLARED_ENV_NAMES].filter(
+          (name) => /^(?:https?|all|no)_proxy$/iu.test(name) && Boolean(probeEnv[name]),
+        );
+        // Record only fixed categories and allowlisted key names, never hostnames or proxy values.
+        lastProbeContext = `hostKind=${hostnameKind}, resolutionTarget=${resolutionTarget}, proxyKeys=${proxyKeys.join(",") || "none"}`;
         // Only a fixed category can leave this bounded buffer. Curl errors and
         // arbitrary response header values must never enter progress or artifacts.
         const cloudflareChallenge = /^NEMOCLAW_CF_MITIGATED=challenge\r?$/mu.test(probeDiagnostics);
@@ -635,7 +687,10 @@ export async function startPublicMcpHttpsTunnel(options: {
       lastReadinessFailure && lastReadinessFailure !== lastFailure
         ? [lastFailure, lastReadinessFailure]
         : [lastFailure];
-    const diagnostic = `${progressName} failed (phase=${phase}, code=${String(exitCode)}, signal=${String(signal)}, categories=${categories.join(",") || "unclassified"}): ${reasons.join("; ")}`;
+    const bannerMatch =
+      assignedOrigin === null ? "unobserved" : assignedOrigin === origin ? "equal" : "different";
+    const observation = `originStream=${originStream ?? "unobserved"}, assignedBanner=${bannerMatch}, ${lastProbeContext}`;
+    const diagnostic = `${progressName} failed (phase=${phase}, code=${String(exitCode)}, signal=${String(signal)}, categories=${categories.join(",") || "unclassified"}): ${reasons.join("; ")}; ${observation}`;
     failures.push(diagnostic);
     try {
       options.progress.event(
@@ -644,6 +699,7 @@ export async function startPublicMcpHttpsTunnel(options: {
       for (const reason of reasons) {
         options.progress.event(`quick tunnel ${attempt}: ${reason}`);
       }
+      options.progress.event(`quick tunnel ${attempt}: ${observation}`);
       for (const category of categories.length > 0 ? categories : ["unclassified"]) {
         options.progress.event(`quick tunnel ${attempt}: ${category}`);
       }

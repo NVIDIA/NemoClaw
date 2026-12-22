@@ -114,6 +114,34 @@ with tempfile.TemporaryDirectory() as temporary:
         gate.control("check", NEW_TOKEN, ARCHIVE)
         gate.restore(NEW_TOKEN, ARCHIVE, "copy")
         print(json.dumps({"rejected": rejected, "executions": executions, "token": gate.read_state()["token"]}))
+    elif CASE == "published-retry":
+        gate.publish = lambda *args: None
+        gate.control("publish", TOKEN, ARCHIVE, "d" * 64, "e" * 64)
+        original = gate.STATE.read_bytes()
+        wrong_archive_denied = denied(lambda: gate.control("arm", NEW_TOKEN, "d" * 64))
+        unchanged = gate.STATE.read_bytes() == original
+        gate.control("arm", NEW_TOKEN, ARCHIVE)
+        executions = []
+        gate.os.execv = lambda *args: executions.append("copy")
+        gate.publish = lambda *args: executions.append("publish")
+        stale_denied = [denied(lambda: gate.restore(TOKEN, ARCHIVE, "copy")),
+                        denied(lambda: gate.control("publish", TOKEN, ARCHIVE, "d" * 64, "e" * 64)),
+                        denied(lambda: gate.control("release", TOKEN, ARCHIVE))]
+        before_restart_denied = [denied(lambda: gate.control("check", NEW_TOKEN, ARCHIVE)),
+                                denied(lambda: gate.control("publish", NEW_TOKEN, ARCHIVE, "d" * 64, "e" * 64)),
+                                denied(lambda: gate.control("release", NEW_TOKEN, ARCHIVE))]
+        process(1, 0, 300, ["/opt/openshell/bin/openshell-sandbox"])
+        process(38, 1, 301, ["bash", gate.START])
+        process(41, 38, 302, [gate.PYTHON, "-I", gate.SCRIPT, "hold", NEW_TOKEN, ARCHIVE])
+        gate.control("check", NEW_TOKEN, ARCHIVE)
+        gate.restore(NEW_TOKEN, ARCHIVE, "copy")
+        gate.control("publish", NEW_TOKEN, ARCHIVE, "d" * 64, "e" * 64)
+        gate.control("release", NEW_TOKEN, ARCHIVE)
+        gate.control("verify-release", NEW_TOKEN, ARCHIVE)
+        print(json.dumps({"wrongArchiveDenied": wrong_archive_denied, "unchanged": unchanged,
+                          "staleDenied": stale_denied, "beforeRestartDenied": before_restart_denied,
+                          "executions": executions, "phase": gate.read_state()["phase"],
+                          "token": gate.read_state()["token"]}))
     elif CASE == "wrong-archive":
         original = gate.STATE.read_bytes()
         print(json.dumps({"denied": denied(lambda: gate.control("arm", NEW_TOKEN, "d" * 64)),
