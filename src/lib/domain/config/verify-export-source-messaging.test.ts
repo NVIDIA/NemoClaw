@@ -6,7 +6,15 @@ import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import { compactSandboxMessagingPlanForPersistence } from "../../messaging/persistence";
 import type { SandboxMessagingState } from "../../state/registry-messaging";
-import { hermesSnapshot, snapshot, verify } from "./export-source-test-fixture";
+import type { SandboxWorkloadReceipt } from "../../state/registry/types";
+import {
+  hermesProfileInput,
+  hermesSnapshot,
+  managedWorkload,
+  profileInput,
+  snapshot,
+  verify,
+} from "./export-source-test-fixture";
 
 function observedMessaging(agent: "openclaw" | "hermes", messaging: unknown) {
   const observed = agent === "hermes" ? hermesSnapshot() : snapshot();
@@ -134,6 +142,79 @@ describe.each(["openclaw", "hermes"] as const)("%s messaging export", (agent) =>
         ]),
       },
     });
+    expect(result.writeStdout).not.toHaveBeenCalled();
+    expect(result.publish).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(["openclaw", "hermes"] as const)("%s startup profile messaging export", (agent) => {
+  const empty = MessagingSetupApplier.emptyPlan("alpha", agent);
+  const runtimeSetup = { nodePreloads: [], envAliases: [], secretScans: [] };
+  const withProfilePlan = (plan: unknown) => {
+    const observed = agent === "hermes" ? hermesSnapshot() : snapshot();
+    const input = agent === "hermes" ? hermesProfileInput() : profileInput();
+    const { reference } = observed.registry.workload as Extract<
+      SandboxWorkloadReceipt,
+      { kind: "managed-image" }
+    >;
+    return {
+      ...observed,
+      registry: {
+        ...observed.registry,
+        workload: managedWorkload({ ...input, messagingPlan: plan }, reference),
+      },
+    };
+  };
+
+  // Recreate and rebuild copy the registry's empty plan into the startup profile.
+  it.each([
+    { label: "an empty onboard plan", plan: { ...empty, runtimeSetup } },
+    { label: "an empty rebuild plan", plan: { ...empty, workflow: "rebuild" } },
+    {
+      label: "an empty plan beside the same registry plan",
+      plan: { ...empty, runtimeSetup },
+      registryPlan: compactSandboxMessagingPlanForPersistence(empty),
+    },
+  ])("exports a recreated sandbox whose profile keeps $label", async ({ plan, registryPlan }) => {
+    const retained = withProfilePlan(plan);
+    const observed =
+      registryPlan === undefined
+        ? retained
+        : {
+            ...retained,
+            registry: {
+              ...retained.registry,
+              messaging: { schemaVersion: 1, plan: registryPlan } as SandboxMessagingState,
+            },
+          };
+    const result = await exportSnapshots([observed]);
+    const withoutMessaging = await exportSnapshots([
+      agent === "hermes" ? hermesSnapshot() : snapshot(),
+    ]);
+
+    expect(verify(observed).kind).toBe("verified");
+    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+    expect(result.writeStdout.mock.calls).toEqual(withoutMessaging.writeStdout.mock.calls);
+  });
+
+  it.each([
+    {
+      label: "a configured channel",
+      plan: { ...empty, channels: [{ channelId: "telegram", configured: true }] },
+    },
+    { label: "a foreign sandbox", plan: { ...empty, sandboxName: "foreign" } },
+    { label: "an unknown workflow", plan: { ...empty, workflow: "unknown" } },
+  ])("rejects a profile plan with $label without publishing", async ({ plan }) => {
+    const observed = withProfilePlan(plan);
+    const result = await exportSnapshots([observed]);
+
+    expect(verify(observed)).toMatchObject({
+      kind: "rejected",
+      findings: expect.arrayContaining([
+        expect.objectContaining({ field: "source.workload.startupProfile" }),
+      ]),
+    });
+    expect(result.outcome).toMatchObject({ ok: false, failure: { kind: "observation" } });
     expect(result.writeStdout).not.toHaveBeenCalled();
     expect(result.publish).not.toHaveBeenCalled();
   });

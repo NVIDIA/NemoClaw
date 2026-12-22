@@ -22,7 +22,7 @@ import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observati
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
 import { captureSanitizedResolvedOpenshell } from "../openshell/sanitized-capture";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../domain/config/export-document";
-import { lookupV1ImagePin } from "./v1-release-pins";
+import { lookupV1ImagePins } from "./v1-release-pins";
 import {
   readFailureCanary,
   inventory,
@@ -265,7 +265,7 @@ describe("attached Ollama export pipeline", () => {
       );
       mockOllamaSource("qwen3.5:9b", "hermes", {});
       const { result, writeStdout } = await exportLiveSource({
-        lookupV1ImagePin,
+        lookupV1ImagePins,
         latestV1Release: async () => V1_RELEASE_PINS.release,
       });
       expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });

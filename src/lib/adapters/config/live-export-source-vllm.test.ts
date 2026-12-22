@@ -15,11 +15,12 @@ import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import YAML from "yaml";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { runConfigExport } from "../../actions/config/export";
+import { V1_RELEASE_PINS as olderRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
+import { V1_RELEASE_PINS as latestRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.1-image-pins";
 import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import {
   parseNemoClawConfigDocumentName,
   EXPORTED_VLLM_PROFILE_ID,
-  EXPORTED_VLLM_RECIPE_ID,
   type ImmutableImageReference,
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
@@ -37,6 +38,7 @@ import type { SandboxEntry } from "../../state/registry/types";
 import { observeStableExportSource } from "../../actions/config/observe-export-source";
 import { captureSanitizedResolvedOpenshell } from "../openshell/sanitized-capture";
 import { createLiveExportSnapshotReader } from "./live-export-source";
+import { lookupV1ImagePins } from "./v1-release-pins";
 import {
   braveProvider,
   readFailureCanary,
@@ -46,14 +48,22 @@ import {
 } from "./live-export-source-test-fixture";
 import { managedBraveProfile } from "../../../../test/fixtures/openshell-provider-profile";
 
+const latestV1Release = async () => latestRelease.release;
+
+const STATION_PRESET = "vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4";
+
 function mockManagedVllmSource(
   environmentOverrides: NodeJS.ProcessEnv = {},
   webSearch: ManagedStartupProfileBuilderInput["webSearch"] = null,
   toolDisclosure: ManagedStartupProfileBuilderInput["toolDisclosure"] = "progressive",
+  station = false,
 ) {
   const catalog = loadServingCatalog();
-  const provenance = servingProfileProvenance(catalog, EXPORTED_VLLM_PROFILE_ID);
-  const recipe = catalog.recipes.find(({ metadata }) => metadata.id === EXPORTED_VLLM_RECIPE_ID)!;
+  const provenance = servingProfileProvenance(
+    catalog,
+    station ? STATION_PRESET : EXPORTED_VLLM_PROFILE_ID,
+  );
+  const recipe = catalog.recipes.find(({ metadata }) => metadata.id === provenance.recipe.id)!;
   const model = recipe.spec.model.servedName!;
   const runtimeImage = provenance.runtimeImage as ImmutableImageReference;
   const inference = resolveManagedStartupInferenceRoute(
@@ -63,8 +73,9 @@ function mockManagedVllmSource(
     "openai-completions",
   );
   const environment: NodeJS.ProcessEnv = {};
-  // This is the actual onboarding projection of the fixed server's /v1/models response.
-  applyVllmRuntimeContextWindow({ data: [{ id: model, max_model_len: 65536 }] }, model, {
+  const contextTokens = station ? 49152 : 65536;
+  // This is the onboarding projection of the managed server's /v1/models response.
+  applyVllmRuntimeContextWindow({ data: [{ id: model, max_model_len: contextTokens }] }, model, {
     env: environment,
     logger: { log: vi.fn(), warn: vi.fn() },
   });
@@ -110,11 +121,36 @@ function mockManagedVllmSource(
     serving: {
       backend: "vllm",
       catalogDigest: provenance.catalogDigest,
-      profile: { id: EXPORTED_VLLM_PROFILE_ID, digest: provenance.preset.digest },
-      recipe: { id: EXPORTED_VLLM_RECIPE_ID, digest: provenance.recipe.digest },
+      profile: { id: provenance.preset.id, digest: provenance.preset.digest },
+      recipe: { id: provenance.recipe.id, digest: provenance.recipe.digest },
       model: { ...provenance.model, servedName: model },
       runtime: { image: { ref: runtimeImage } },
       hostPort: 18000,
+      hardware: station
+        ? { profile: "dgx-station" }
+        : {
+            architecture: "amd64",
+            minComputeCapability: 90,
+            minGpuMemoryBytes: 96_000_000_000,
+            minDriverMajor: 580,
+          },
+      container: { ipc: "host", sharedMemoryGiB: 32, ...(station ? { gpuDevices: ["0"] } : {}) },
+      settings: {
+        contextTokens,
+        maxSequences: 1,
+        batchTokens: station ? 8192 : 4096,
+        startupTimeoutSeconds: station ? 3600 : 1800,
+        speculativeTokens: station ? 3 : 0,
+        mambaBackend: "flashinfer",
+        enforceEager: false,
+        toolParser: station ? "hermes" : "qwen3_coder",
+        reasoningParser: "nemotron_v3",
+        gpuMemoryUtilization: station ? 0.85 : 0.75,
+      },
+      unmappedArguments: station
+        ? ["--limit-mm-per-prompt", "--chat-template", "--allowed-media-domains"]
+        : [],
+      ...(station ? { mediaLimits: { image: 8, video: 0 } } : {}),
     },
   };
   mockSupportedLiveSource(3, 3, source);
@@ -233,6 +269,7 @@ describe("managed vLLM export pipeline", () => {
     expect(document.spec.services?.vllm).toMatchObject({
       kind: "vllm",
       image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
+      serving: { speculativeTokens: 0 },
     });
     expect(writeStdout.mock.calls[0]![0]).toContain("\n# placeholder services.vllm.image: ");
     expect(document.spec.integrations).toEqual({
@@ -250,6 +287,125 @@ describe("managed vLLM export pipeline", () => {
     });
     expect(search.readCredential).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { hardware: "ARM64 Station", station: true, pins: latestRelease, v1Release: undefined },
+    {
+      hardware: "AMD64 Docker",
+      station: false,
+      pins: olderRelease,
+      v1Release: olderRelease.release,
+    },
+  ])(
+    "exports the selected release's vLLM image on $hardware",
+    async ({ station, pins, v1Release }) => {
+      mockManagedVllmSource({}, null, "progressive", station);
+      const fetchPins = vi.fn(async () => Response.json(pins));
+      vi.stubGlobal("fetch", fetchPins);
+      try {
+        const { result, writeStdout } = await exportLiveSource({
+          v1Release,
+          lookupV1ImagePins,
+          latestV1Release,
+        });
+        expect(result).toMatchObject({ ok: true });
+        const yaml = writeStdout.mock.calls[0]![0];
+        const document = asExportedConfig(YAML.parse(yaml));
+        expect(document.spec.services?.vllm).toMatchObject({ image: pins.components.vllm.image });
+        expect(document.spec.sandboxes.alpha?.image.ref).toBe(
+          pins.agentImages.find(({ adapters }) => adapters.includes("nvidia.fabric.openclaw"))
+            ?.reference,
+        );
+        expect(yaml).toContain(`# release tag="${pins.release}"`);
+        expect(yaml).not.toContain("# placeholder services.vllm.image");
+        expect(fetchPins).toHaveBeenCalledExactlyOnceWith(
+          `https://github.com/NVIDIA/NemoClaw/releases/download/${pins.release}/version-pins.json`,
+          expect.objectContaining({ credentials: "omit" }),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    {
+      label: "default",
+      v1Release: undefined,
+      outcome: { ok: true },
+      writes: [[expect.stringContaining("# placeholder services.vllm.image:")]],
+    },
+    {
+      label: "explicit",
+      v1Release: latestRelease.release,
+      outcome: {
+        ok: false,
+        failure: {
+          kind: "release-vllm-image",
+          release: latestRelease.release,
+          category: "no-suitable-pin",
+        },
+      },
+      writes: [],
+    },
+  ])(
+    "handles a missing vLLM image pin for the $label release",
+    async ({ v1Release, outcome, writes }) => {
+      mockManagedVllmSource();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ ...latestRelease, components: {} })),
+      );
+      try {
+        const { result, writeStdout } = await exportLiveSource({
+          v1Release,
+          lookupV1ImagePins,
+          latestV1Release,
+        });
+        expect(result).toMatchObject(outcome);
+        expect(writeStdout.mock.calls).toEqual(writes);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("exports receipt-bound ARM64 vLLM settings and reports changed serving options", async () => {
+    const { source } = mockManagedVllmSource({}, null, "progressive", true);
+    const { result, writeStdout } = await exportLiveSource();
+    expect(result).toMatchObject({ ok: true });
+    const yaml = writeStdout.mock.calls[0]![0];
+    const document = asExportedConfig(YAML.parse(yaml));
+    expect(document.spec.services?.vllm).toMatchObject({
+      kind: "vllm",
+      hardware: { profile: "dgx-station" },
+      container: { gpuDevices: ["0"] },
+      model: {
+        repository: source.servingProfileProvenance?.model.id,
+        revision: source.servingProfileProvenance?.model.revision,
+      },
+      serving: {
+        modelName: source.model,
+        port: 18000,
+        contextTokens: 49152,
+        batchTokens: 4096,
+        speculativeTokens: 0,
+        toolParser: "hermes",
+      },
+    });
+    expect(document.spec.inferenceProviders["managed-vllm"]).toMatchObject({ serviceRef: "vllm" });
+    expect(yaml).toContain(
+      '# changed services.vllm.serving.batchTokens before="8192" after="4096":',
+    );
+    expect(yaml).toContain(
+      '# changed services.vllm.serving.speculativeTokens before="3" after="0":',
+    );
+    expect(yaml).toContain("# omitted services.vllm.serving.--chat-template:");
+    expect(yaml).toContain(
+      '# omitted services.vllm.serving.--limit-mm-per-prompt value={"image":8,"video":0}:',
+    );
+    expect(yaml).not.toContain(readFailureCanary);
   });
 
   it.each([
@@ -493,15 +649,28 @@ describe("managed vLLM export on the pinned v1 SDK (#14580)", () => {
   const consumer = createV1ParseConsumer();
   afterAll(consumer.dispose);
 
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses with Document::parse",
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([false, true])(
+    "parses with Document::parse (station=%s)",
     testTimeoutOptions(15 * 60_000),
-    async () => {
-      mockManagedVllmSource();
-      const { result, writeStdout } = await exportLiveSource();
-      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
-      const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
-      expect(Object.values(document.spec.services)).toHaveLength(1);
+    async (station) => {
+      mockManagedVllmSource({}, null, "progressive", station);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json(latestRelease)),
+      );
+      try {
+        const { result, writeStdout } = await exportLiveSource({
+          lookupV1ImagePins,
+          latestV1Release,
+        });
+        expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+        const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
+        expect(Object.values(document.spec.services)).toHaveLength(1);
+        expect(document.spec.services.vllm.image).toBe(latestRelease.components.vllm.image);
+        expect(document.spec.services.vllm.serving.speculativeTokens).toBe(0);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     },
   );
 });

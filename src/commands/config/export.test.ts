@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   createLiveExportSnapshotReader: vi.fn(),
   observeStableExportSource: vi.fn(),
   buildExportConfig: vi.fn(),
-  lookupV1ImagePin: vi.fn(),
+  lookupV1ImagePins: vi.fn(),
   renderCanonicalNemoClawConfig: vi.fn(),
   publishExportFile: vi.fn(),
   exportOmissions: vi.fn(),
@@ -25,7 +25,7 @@ vi.mock("../../lib/domain/config/export-document", () => ({
   exportFabricAdapter: () => "nvidia.fabric.hermes",
 }));
 vi.mock("../../lib/adapters/config/v1-release-pins", () => ({
-  lookupV1ImagePin: mocks.lookupV1ImagePin,
+  lookupV1ImagePins: mocks.lookupV1ImagePins,
   latestV1Release: async () => undefined,
   isV1ReleaseTag: () => true,
 }));
@@ -68,11 +68,14 @@ const caStates = [
 
 describe("config export command", () => {
   beforeEach(() => {
-    mocks.lookupV1ImagePin.mockReset().mockResolvedValue({ kind: "asset-unavailable" });
+    mocks.lookupV1ImagePins.mockReset().mockResolvedValue({
+      agent: { kind: "asset-unavailable" },
+      vllm: { kind: "asset-unavailable" },
+    });
     mocks.createLiveExportSnapshotReader.mockReset().mockReturnValue(mocks.snapshotReader);
     mocks.observeStableExportSource.mockReset().mockResolvedValue({
       ok: true,
-      source: { sandboxName: "alpha" },
+      source: { sandboxName: "alpha", inference: {} },
       attempts: 1,
     });
     mocks.exportOmissions.mockReset().mockReturnValue([]);
@@ -100,7 +103,7 @@ describe("config export command", () => {
       const notice = vi.spyOn(console, "error").mockImplementation(() => {});
       mocks.observeStableExportSource.mockResolvedValue({
         ok: true,
-        source: { sandboxName: "alpha" },
+        source: { sandboxName: "alpha", inference: {} },
         attempts: 1,
         ...(corporateCaOmitted ? { corporateCaOmitted } : {}),
       });
@@ -116,7 +119,7 @@ describe("config export command", () => {
       ).resolves.toBeUndefined();
       expect(mocks.observeStableExportSource).toHaveBeenCalledWith("alpha", mocks.snapshotReader);
       expect(mocks.buildExportConfig).toHaveBeenCalledWith(
-        { sandboxName: "alpha" },
+        { sandboxName: "alpha", inference: {} },
         expect.objectContaining({ documentName: "team-alpha", documentUid: expect.any(String) }),
       );
       expect(write).toHaveBeenCalledWith(
@@ -135,7 +138,7 @@ describe("config export command", () => {
     ).rejects.toThrow(
       /Agent Configs release "v0\.1\.0".*nvidia\.fabric\.hermes.*Could not read version-pins\.json/u,
     );
-    expect(mocks.lookupV1ImagePin).toHaveBeenCalledWith("v0.1.0", "nvidia.fabric.hermes");
+    expect(mocks.lookupV1ImagePins).toHaveBeenCalledWith("v0.1.0", "nvidia.fabric.hermes");
     expect(mocks.buildExportConfig).not.toHaveBeenCalled();
     expect(mocks.publishExportFile).not.toHaveBeenCalled();
   });
@@ -166,7 +169,7 @@ describe("config export command", () => {
     const notice = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.observeStableExportSource.mockResolvedValue({
       ok: true,
-      source: { sandboxName: "alpha" },
+      source: { sandboxName: "alpha", inference: {} },
       attempts: 1,
       corporateCaOmitted: true,
     });
@@ -329,7 +332,7 @@ describe("config export command", () => {
       const notice = vi.spyOn(console, "error").mockImplementation(() => {});
       mocks.observeStableExportSource.mockResolvedValue({
         ok: true,
-        source: { sandboxName: "alpha" },
+        source: { sandboxName: "alpha", inference: {} },
         attempts: 1,
         ...(corporateCaOmitted ? { corporateCaOmitted } : {}),
       });
@@ -364,7 +367,7 @@ describe("config export command", () => {
       const notice = vi.spyOn(console, "error").mockImplementation(() => {});
       mocks.observeStableExportSource.mockResolvedValue({
         ok: true,
-        source: { sandboxName: "alpha" },
+        source: { sandboxName: "alpha", inference: {} },
         attempts: 1,
         ...(corporateCaOmitted ? { corporateCaOmitted } : {}),
       });
@@ -420,7 +423,7 @@ describe("config export command", () => {
       const notice = vi.spyOn(console, "error").mockImplementation(() => {});
       mocks.observeStableExportSource.mockResolvedValue({
         ok: true,
-        source: { sandboxName: "alpha" },
+        source: { sandboxName: "alpha", inference: {} },
         attempts: 1,
         corporateCaOmitted: true,
       });

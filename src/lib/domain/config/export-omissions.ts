@@ -3,6 +3,7 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import {
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
@@ -59,8 +60,72 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
+  if ("serving" in source.inference && source.inference.serving.backend === "vllm") {
+    found.push(...vllmOmissions(source.inference.serving));
+  }
   if (hasOllamaServing(source)) {
     found.push(...ollamaOmissions(source));
+  }
+  return found;
+}
+
+type VerifiedVllmServing = Extract<
+  Extract<VerifiedExportSource["inference"], { provider: "vllm-local" }>["serving"],
+  { backend: "vllm" }
+>;
+
+function vllmOmissions(serving: VerifiedVllmServing): ExportOmission[] {
+  const { settings, hardware, unmappedArguments, mediaLimits } = serving;
+  const service = `services.${VLLM_SERVICE_NAME}`;
+  const found: ExportOmission[] = [];
+  if (settings.speculativeTokens > 0) {
+    found.push({
+      field: `${service}.serving.speculativeTokens`,
+      kind: "changed",
+      before: String(settings.speculativeTokens),
+      after: "0",
+      message:
+        "The v1 export turns off MTP. Enabling MTP requires a compatible v1 recipe and runtime image.",
+    });
+  }
+  for (const name of Object.keys(V1_VLLM_SERVING_MAX) as (keyof typeof V1_VLLM_SERVING_MAX)[]) {
+    const value = settings[name];
+    const limit = V1_VLLM_SERVING_MAX[name];
+    if (value !== undefined && value > limit) {
+      found.push({
+        field: `${service}.serving.${name}`,
+        kind: "changed",
+        before: String(value),
+        after: String(limit),
+        message: `The v1 export caps ${name} at ${limit}.`,
+      });
+    }
+  }
+  if (!("minGpuMemoryBytes" in hardware)) {
+    found.push(
+      omitted(
+        `${service}.memory.gpuMemoryUtilization`,
+        "v1 uses its hardware profile memory policy.",
+        settings.gpuMemoryUtilization,
+      ),
+    );
+  }
+  if (serving.container.gpuDevices) {
+    found.push({
+      field: `${service}.container.gpuDevices`,
+      kind: "review",
+      message: "Verify the GPU index on the destination host.",
+      value: serving.container.gpuDevices,
+    });
+  }
+  for (const flag of unmappedArguments) {
+    found.push(
+      omitted(
+        `${service}.serving.${flag}`,
+        "v1 has no equivalent setting in this service form.",
+        flag === "--limit-mm-per-prompt" ? mediaLimits : undefined,
+      ),
+    );
   }
   return found;
 }
@@ -142,18 +207,24 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
 export interface ExportImagePins {
   readonly agentImage: boolean;
   readonly ollamaProxyImage: boolean;
+  readonly vllmImage: boolean;
 }
 
-const NO_IMAGE_PINS: ExportImagePins = { agentImage: false, ollamaProxyImage: false };
+const NO_IMAGE_PINS: ExportImagePins = {
+  agentImage: false,
+  ollamaProxyImage: false,
+  vllmImage: false,
+};
 
 function serviceImageOmission(backend: "ollama" | "vllm", pins: ExportImagePins): ExportOmission[] {
   if (backend === "vllm") {
+    if (pins.vllmImage) return [];
     const field = `services.${VLLM_SERVICE_NAME}.image`;
     return [
       {
         field,
         kind: "placeholder",
-        message: `${field} is a placeholder: v0 has no v1 vLLM service image. Replace it with a v1 service image digest.`,
+        message: `${field} is a placeholder: automatic lookup found no published vLLM image pin. Replace it with the full reference from the release's version-pins.json.`,
       },
     ];
   }

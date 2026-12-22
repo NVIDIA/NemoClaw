@@ -24,8 +24,6 @@ import { readManagedWorkloadAuthority } from "../../onboard/workload/authority";
 import { sortCanonicalMappings } from "../../config/canonical-mapping";
 import {
   isCredentialEnvironmentReferenceName,
-  EXPORTED_VLLM_PROFILE_ID,
-  EXPORTED_VLLM_CONTEXT_WINDOW,
   isImmutableImageReference,
   isValidNemoClawBoundedText,
   isValidNemoClawInferenceEndpoint,
@@ -34,7 +32,6 @@ import {
   isValidNemoClawRuntimeProvider,
   isValidNemoClawSandboxName,
   isSupportedInferenceApi,
-  NemoClawManagedVllmServingSchema,
   NemoClawOllamaServingSchema,
   NemoClawAgentToolsConfigSchema,
   NemoClawOpenClawObservabilitySchema,
@@ -47,6 +44,7 @@ import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
 import { MIN_HERMES_OLLAMA_CONTEXT_WINDOW } from "../../inference/ollama-runtime-context";
 import {
   ExportSourceValuesSchema,
+  ManagedVllmExportServingSchema,
   exportWebSearchBinding,
   exportNativeInferenceReceipt,
 } from "./export-evidence";
@@ -57,6 +55,7 @@ import type {
   ExportSourceFailureCategory,
   ExportSourceVerificationResult,
   NonEmptyExportFindings,
+  ManagedVllmExportServing,
   ObservedExportRegistry,
   QualifiedExportSnapshot,
   VerifiedExportSource,
@@ -171,15 +170,15 @@ function hasEntries(value: unknown): boolean {
     : value !== undefined && value !== null && value !== false;
 }
 
-export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boolean {
-  if (!hasEntries(entry.messaging)) return false;
-  const plan = entry.messaging?.plan;
+/** Accept only a plan for this sandbox and agent that configures no messaging effect. */
+function isEmptyExportMessagingPlan(plan: unknown, sandboxName: string, agent: unknown): boolean {
+  if (typeof plan !== "object" || plan === null || Array.isArray(plan)) return false;
+  const fields = plan as Readonly<Record<string, unknown>>;
   if (
-    !plan ||
-    typeof plan.workflow !== "string" ||
-    !Object.hasOwn(EMPTY_MESSAGING_WORKFLOWS, plan.workflow)
+    typeof fields.workflow !== "string" ||
+    !Object.hasOwn(EMPTY_MESSAGING_WORKFLOWS, fields.workflow)
   )
-    return true;
+    return false;
   const emptyDerivedFields = {
     credentialBindings: [],
     networkPolicy: { presets: [], entries: [] },
@@ -187,25 +186,31 @@ export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boole
     buildSteps: [],
     stateUpdates: [],
     healthChecks: [],
-    ...(plan.runtimeSetup !== undefined
+    ...(fields.runtimeSetup !== undefined
       ? { runtimeSetup: { nodePreloads: [], envAliases: [], secretScans: [] } }
       : {}),
   };
   // Compact persistence omits derived fields. Preserve raw fields so orphaned effects still reject export.
-  return !isDeepStrictEqual(
-    { ...entry.messaging, plan: { ...emptyDerivedFields, ...plan } },
+  return isDeepStrictEqual(
+    { ...emptyDerivedFields, ...fields },
     {
       schemaVersion: 1,
-      plan: {
-        schemaVersion: 1,
-        sandboxName: entry.name,
-        agent: entry.agent,
-        workflow: plan.workflow,
-        channels: [],
-        disabledChannels: [],
-        ...emptyDerivedFields,
-      },
+      sandboxName,
+      agent,
+      workflow: fields.workflow,
+      channels: [],
+      disabledChannels: [],
+      ...emptyDerivedFields,
     },
+  );
+}
+
+export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boolean {
+  if (!hasEntries(entry.messaging)) return false;
+  const { plan, ...state } = entry.messaging ?? {};
+  return (
+    !isDeepStrictEqual(state, { schemaVersion: 1 }) ||
+    !isEmptyExportMessagingPlan(plan, entry.name, entry.agent)
   );
 }
 
@@ -591,7 +596,10 @@ function exportRouteEndpoint(entry: ObservedExportRegistry): string | undefined 
   );
 }
 
-function expectedManagedStartupProfile(entry: ObservedExportRegistry): ManagedStartupProfile {
+function expectedManagedStartupProfile(
+  entry: ObservedExportRegistry,
+  serving?: ManagedVllmExportServing,
+): ManagedStartupProfile {
   if (!isSupportedExportAgent(entry.agent)) {
     throw new Error("The agent is unsupported.");
   }
@@ -634,12 +642,11 @@ function expectedManagedStartupProfile(entry: ObservedExportRegistry): ManagedSt
     messagingPlan: null,
     dcodeAutoApprovalMode: deepAgentsApprovalMode(agent),
     observabilityEnabled: deepAgentsObservability(agent),
-    environment:
-      entry.servingProfileProvenance?.preset.id === EXPORTED_VLLM_PROFILE_ID
-        ? {
-            NEMOCLAW_CONTEXT_WINDOW: String(EXPORTED_VLLM_CONTEXT_WINDOW),
-          }
-        : {},
+    environment: serving
+      ? {
+          NEMOCLAW_CONTEXT_WINDOW: String(serving.settings.contextTokens),
+        }
+      : {},
     corporateCa: null,
   }).profile;
 }
@@ -843,17 +850,23 @@ function supportedObservabilityProfile(
 function expectedProfileWithObservedHostSettings(
   entry: ObservedExportRegistry,
   profile: ManagedStartupProfile,
+  serving: ManagedVllmExportServing | undefined,
 ): ManagedStartupProfile | null {
   try {
-    let expected = supportedHostProfile(profile, expectedManagedStartupProfile(entry));
+    let expected = supportedHostProfile(profile, expectedManagedStartupProfile(entry, serving));
     const servingPreset = profile.inference?.servingPreset;
     if (
       expected.inference &&
       (servingPreset === undefined ||
         servingPreset === null ||
-        servingPreset === EXPORTED_VLLM_PROFILE_ID)
+        servingPreset === serving?.profile.id)
     ) {
       expected = { ...expected, inference: { ...expected.inference, servingPreset } };
+    }
+    // Recreate and rebuild carry the registry's empty messaging plan into the profile.
+    // It configures no messaging, so it matches the profile built without one.
+    if (isEmptyExportMessagingPlan(profile.messaging.plan, entry.name, entry.agent)) {
+      expected = { ...expected, messaging: { plan: profile.messaging.plan } };
     }
     // Managed workload authority validates the CA bundle and digest before this comparison.
     // V1 omits the source host's CA trust; all other profile fields remain checked.
@@ -866,8 +879,9 @@ function expectedProfileWithObservedHostSettings(
 function classifyManagedStartupProfile(
   entry: ObservedExportRegistry,
   profile: ManagedStartupProfile,
+  serving: ManagedVllmExportServing | undefined,
 ): ExportFinding[] {
-  let expected = expectedProfileWithObservedHostSettings(entry, profile);
+  let expected = expectedProfileWithObservedHostSettings(entry, profile, serving);
   if (!expected) {
     return [
       finding(
@@ -886,12 +900,7 @@ function classifyManagedStartupProfile(
     ...classifyToolDisclosureAgreement(entry, profile, expected),
   ];
   const supported = supportedAgentSettingsProfile(profile, expected);
-  if (
-    !supported ||
-    ((entry.servingProfileProvenance?.preset.id === EXPORTED_VLLM_PROFILE_ID ||
-      profile.inference?.servingPreset === EXPORTED_VLLM_PROFILE_ID) &&
-      profile.tuning.contextWindow !== EXPORTED_VLLM_CONTEXT_WINDOW)
-  ) {
+  if (!supported || (serving && profile.tuning.contextWindow !== serving.settings.contextTokens)) {
     return [
       ...findings,
       finding(
@@ -1294,15 +1303,42 @@ function validateInferenceSelection(snapshot: QualifiedExportSnapshot): ExportFi
   return findings;
 }
 
+function matchesRecordedVllm(
+  serving: ManagedVllmExportServing,
+  recorded: ObservedExportRegistry["servingProfileProvenance"],
+): boolean {
+  if (recorded === undefined) return true;
+  return isDeepStrictEqual(
+    [
+      serving.catalogDigest,
+      serving.profile,
+      serving.recipe,
+      serving.model.id,
+      serving.model.revision,
+      serving.runtime.image.ref,
+    ],
+    [
+      recorded.catalogDigest,
+      { id: recorded.preset.id, digest: recorded.preset.digest },
+      { id: recorded.recipe.id, digest: recorded.recipe.digest },
+      recorded.model.id,
+      recorded.model.revision,
+      recorded.runtimeImage,
+    ],
+  );
+}
+
 function validateManagedVllmRepresentation(snapshot: QualifiedExportSnapshot): ExportFinding[] {
   const { inference } = snapshot;
   const serving = inference.managedServing?.serving;
+  const recorded = snapshot.registry.servingProfileProvenance;
   if (
     inference.provider !== "vllm-local" ||
     inference.api !== "openai-completions" ||
     inference.credentialEnv !== null ||
     !serving ||
-    !Check(NemoClawManagedVllmServingSchema, serving) ||
+    !Check(ManagedVllmExportServingSchema, serving) ||
+    !matchesRecordedVllm(serving, recorded) ||
     inference.model !== serving.model.servedName ||
     inference.endpoint !== `http://host.openshell.internal:${String(serving.hostPort)}/v1`
   ) {
@@ -1310,7 +1346,7 @@ function validateManagedVllmRepresentation(snapshot: QualifiedExportSnapshot): E
       finding(
         "spec.services",
         "missing-provenance",
-        "Managed vLLM export requires the fixed verified serving deployment.",
+        "Managed vLLM export requires a verified serving deployment that matches the registered route.",
       ),
     ];
   }
@@ -1556,7 +1592,10 @@ function validateAgreement(
   ];
 }
 
-function inspectWorkload(entry: ObservedExportRegistry) {
+function inspectWorkload(
+  entry: ObservedExportRegistry,
+  serving: ManagedVllmExportServing | undefined,
+) {
   let authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null = null;
   const findings: ExportFinding[] = [];
   if (entry.workload?.kind === "managed-image") {
@@ -1575,7 +1614,7 @@ function inspectWorkload(entry: ObservedExportRegistry) {
             ),
           );
         } else {
-          findings.push(...classifyManagedStartupProfile(entry, authority.profile));
+          findings.push(...classifyManagedStartupProfile(entry, authority.profile, serving));
         }
       }
     } catch {
@@ -1704,7 +1743,10 @@ export function verifyExportSource(
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
   const findings = validateAgreement(requestedSandboxName, snapshot);
-  const { authority, findings: workloadFindings } = inspectWorkload(entry);
+  const { authority, findings: workloadFindings } = inspectWorkload(
+    entry,
+    snapshot.inference.managedServing?.serving,
+  );
   findings.push(...workloadFindings);
   const policy = snapshot.policy.kind === "verified" ? snapshot.policy.canonical : undefined;
   if (snapshot.policy.kind === "not-representable") {

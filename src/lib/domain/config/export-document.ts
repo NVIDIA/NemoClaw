@@ -12,6 +12,7 @@ import type {
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
+import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -103,36 +104,42 @@ function ollamaService(
 
 function vllmService(
   source: VerifiedExportSource,
+  imageRef: string | undefined,
 ): NonNullable<V1Alpha1Export["spec"]["services"]>[string] {
   if (!("serving" in source.inference) || source.inference.serving.backend !== "vllm") {
     throw new Error("Only verified managed vLLM inference can create a vLLM service.");
   }
-  const { model, hostPort } = source.inference.serving;
+  const { model, hostPort, hardware, container, settings } = source.inference.serving;
   return {
     kind: "vllm",
     authentication: "bearer",
-    hardware: {
-      architecture: "amd64",
-      minComputeCapability: 90,
-      minGpuMemoryBytes: 96_000_000_000,
-      minDriverMajor: 580,
-    },
-    container: { ipc: "host", sharedMemoryGiB: 32 },
-    image: V1_IMAGE_REF_PLACEHOLDER,
+    hardware,
+    container,
+    image: imageRef ?? V1_IMAGE_REF_PLACEHOLDER,
     model: { repository: model.id, revision: model.revision },
     serving: {
       modelName: model.servedName,
-      mambaBackend: "flashinfer",
-      enforceEager: false,
-      toolParser: "qwen3_coder",
-      reasoningParser: "nemotron_v3",
+      mambaBackend: settings.mambaBackend,
+      enforceEager: settings.enforceEager,
+      toolParser: settings.toolParser,
+      reasoningParser: settings.reasoningParser,
       port: hostPort,
-      contextTokens: 65_536,
-      maxSequences: 1,
-      batchTokens: 4096,
-      startupTimeoutSeconds: 1800,
+      contextTokens: Math.min(settings.contextTokens, V1_VLLM_SERVING_MAX.contextTokens),
+      ...(settings.maxSequences === undefined
+        ? {}
+        : { maxSequences: Math.min(settings.maxSequences, V1_VLLM_SERVING_MAX.maxSequences) }),
+      ...(settings.batchTokens === undefined
+        ? {}
+        : { batchTokens: Math.min(settings.batchTokens, V1_VLLM_SERVING_MAX.batchTokens) }),
+      speculativeTokens: 0,
+      startupTimeoutSeconds: Math.min(
+        settings.startupTimeoutSeconds,
+        V1_VLLM_SERVING_MAX.startupTimeoutSeconds,
+      ),
     },
-    memory: { gpuMemoryUtilization: 0.75 },
+    ...("minGpuMemoryBytes" in hardware
+      ? { memory: { gpuMemoryUtilization: settings.gpuMemoryUtilization } }
+      : {}),
   };
 }
 
@@ -140,12 +147,13 @@ function exportServices(
   source: VerifiedExportSource,
   bridgeAddress: string,
   ollamaProxyImageRef: string,
+  vllmImageRef: string | undefined,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
   if (source.inference.serving.backend === "ollama") {
     return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress, ollamaProxyImageRef) };
   }
-  return { [VLLM_SERVICE_NAME]: vllmService(source) };
+  return { [VLLM_SERVICE_NAME]: vllmService(source, vllmImageRef) };
 }
 
 const FABRIC_HARNESS_KIND: Readonly<
@@ -336,21 +344,22 @@ function exportIntegrations(
 export interface ExportConfigBuildIdentity {
   readonly documentName: NemoClawConfigDocumentName;
   readonly documentUid: NemoClawConfigDocumentUid;
+  readonly agentImageRef?: string;
+  readonly ollamaProxyImageRef?: string;
+  readonly vllmImageRef?: string;
 }
 
 /** Map one verified export source to an unbound aggregate document. */
 export function buildExportConfig(
   source: VerifiedExportSource,
-  identity: ExportConfigBuildIdentity & {
-    readonly agentImageRef?: string;
-    readonly ollamaProxyImageRef?: string;
-  },
+  identity: ExportConfigBuildIdentity,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
   const services = exportServices(
     source,
     targetBridgeAddress(identity.documentUid),
     identity.ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+    identity.vllmImageRef,
   );
   const sandbox = exportSandbox(
     source,
