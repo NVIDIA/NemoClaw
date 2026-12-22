@@ -1113,13 +1113,16 @@ The `openclaw-skill-cli` target also owns the live skills, MCP, and tool-setting
 Issue #15306. After `nemoclaw skill install` and agent verification on the live OpenClaw sandbox, its shared
 `openclaw-tooling-config-export-live` fixture backs up `openclaw.json` before staging a policy-authorized
 remote MCP server alongside a local `stdio` MCP server referencing a missing script and `tools.codeMode`,
-runs `nemoclaw config export`, validates the published v1alpha1 YAML, report entries, secret omission,
-and required pinned-v1 parse, then registers a Classic `nemoclaw <sandbox> mcp add` bridge and requires
-export to refuse its unrepresentable OpenShell `protocol: mcp` restrictions without publishing a file
-before verifying that both `mcp remove` and `openclaw.json` restoration succeed.
+registers a Classic `nemoclaw <sandbox> mcp add` bridge, and first requires export to refuse its
+unrepresentable OpenShell `protocol: mcp` restrictions without publishing a file. It then replaces
+`mcp_bridge_<server>` with a representable subtree REST rule on the live gateway while keeping the attached
+`nemoclaw-mcp-v1` provider and `openshell:resolve:env:` placeholder, runs `nemoclaw config export`,
+validates the published v1alpha1 YAML, `spec.integrations` credential reference, `agent.mcp.servers`
+header placeholder, report entries, secret omission, and required pinned-v1 parse, and finally restores
+the pre-rewrite bridge policy before verifying that both `mcp remove` and `openclaw.json` restoration succeed.
 Domain, CLI integration (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
 (`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic transport/header/skill
-mapping, HTTP `kind: api` rule preservation, MCP restriction refusal, ungranted remote MCP omission,
+mapping, subtree `kind: api` cutover, MCP restriction refusal, ungranted remote MCP omission,
 schema boundaries, cleanup-failure rejection, and pinned-v1 parsing across OpenClaw, Hermes, and Deep
 Agents. The target retires its redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent
 live commands invoke `CLI_ENTRYPOINT` directly and package-contract tests own CLI entrypoint presence;

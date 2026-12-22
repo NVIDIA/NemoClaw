@@ -17,7 +17,6 @@ vi.mock("../../config/canonical", () => ({
 }));
 vi.mock("../../domain/config/export-document", () => ({
   buildExportConfig: mocks.buildExportConfig,
-  exportFabricAdapter: () => "nvidia.fabric.openclaw",
 }));
 import { Check } from "typebox/value";
 import { runConfigExport, ConfigExportResultSchema, type ConfigExportDependencies } from "./export";
@@ -225,94 +224,6 @@ describe("runConfigExport", () => {
         failure: { kind: "output", target: "file", ...failure },
       });
       expect(deps.writeStdout).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([
-    {
-      label: "default latest release selection",
-      v1Release: undefined,
-      latestRelease: "v0.1.1",
-      expectedRelease: "v0.1.1",
-    },
-    {
-      label: "unknown latest release fallback",
-      v1Release: undefined,
-      latestRelease: undefined,
-      expectedRelease: "latest",
-    },
-    {
-      label: "explicit v0.1.0",
-      v1Release: "v0.1.0",
-      latestRelease: "v0.1.1",
-      expectedRelease: "v0.1.0",
-    },
-  ] as const)(
-    "refuses a source with restricted MCP API rules on $label before writing YAML",
-    async ({ v1Release, latestRelease, expectedRelease }) => {
-      const mcpRulesSource = {
-        sandboxName: "alpha",
-        agent: "openclaw",
-        gateway: { port: 18080 },
-        agentTooling: {
-          mcp: {
-            servers: [
-              {
-                kind: "remote",
-                name: "bookings",
-                credential: {
-                  env: "BOOKINGS_API_KEY",
-                  integrationName: "mcp-bookings",
-                  sandboxEnv: "BOOKINGS_API_KEY",
-                  authStyle: "bearer",
-                  headerName: "Authorization",
-                  endpointOrigin: "https://bookings.example.com",
-                  rules: [{ allow: { method: "POST", path: "/mcp" } }],
-                },
-              },
-            ],
-            omittedServers: [],
-          },
-        },
-      } as never;
-      const lookupV1ImagePin = vi.fn(
-        async () =>
-          ({
-            kind: "pinned",
-            reference: "ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:" + "f".repeat(64),
-          }) as const,
-      );
-      const deps = {
-        ...dependencies(),
-        lookupV1ImagePin,
-        latestV1Release: async () => latestRelease,
-      };
-      vi.mocked(deps.observe).mockResolvedValue({
-        ok: true,
-        source: mcpRulesSource,
-        attempts: 1,
-      });
-
-      const outcome = await runConfigExport(
-        {
-          sandboxName: "alpha",
-          documentName: alphaDocumentName,
-          target: { kind: "stdout" },
-          v1Release,
-        },
-        deps,
-      );
-      expect(outcome).toEqual({
-        ok: false,
-        failure: {
-          kind: "release-integration",
-          release: expectedRelease,
-          field: "spec.sandboxes[].agent.mcp.servers",
-        },
-      });
-      expect(mocks.buildExportConfig).not.toHaveBeenCalled();
-      expect(deps.writeStdout).not.toHaveBeenCalled();
-      expect(deps.publish).not.toHaveBeenCalled();
     },
   );
 });

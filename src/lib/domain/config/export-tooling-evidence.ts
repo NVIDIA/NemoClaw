@@ -72,19 +72,6 @@ export const VerifiedExportSkillsSchema = Type.Object(
   { additionalProperties: false },
 );
 
-export const VerifiedMcpApiRuleSchema = Type.Object(
-  {
-    allow: Type.Object(
-      {
-        method: BoundedString,
-        path: BoundedProseString,
-      },
-      { additionalProperties: false },
-    ),
-  },
-  { additionalProperties: false },
-);
-
 export const VerifiedRemoteMcpServerSchema = Type.Object(
   {
     kind: Type.Literal("remote"),
@@ -100,8 +87,6 @@ export const VerifiedRemoteMcpServerSchema = Type.Object(
           sandboxEnv: SafeEnvRefSchema,
           authStyle: Type.Union([Type.Literal("bearer"), Type.Literal("header")]),
           headerName: BoundedString,
-          endpointOrigin: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
-          rules: Type.Optional(Type.Array(VerifiedMcpApiRuleSchema, { minItems: 1, maxItems: 64 })),
         },
         { additionalProperties: false },
       ),

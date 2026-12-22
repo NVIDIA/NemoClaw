@@ -64,15 +64,11 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       const safety = inspectConfigExportArtifactSafety(raw, [OPENCLAW_TOOLING_MCP_SECRET], parsed);
 
       expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
-      expect(parsed.spec.integrations?.[`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]).toMatchObject({
+      expect(parsed.spec.integrations?.[`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]).toEqual({
         kind: "api",
-        endpoints: ["https://api.githubcopilot.com"],
+        endpoints: [OPENCLAW_TOOLING_MCP_URL],
         credential: { env: OPENCLAW_TOOLING_MCP_ENV },
         sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
-        rules: [
-          { allow: { method: "GET", path: "/mcp" } },
-          { allow: { method: "POST", path: "/mcp" } },
-        ],
       });
       expect(parsed.spec.sandboxes.alpha?.agent.mcp?.servers).toHaveProperty(
         OPENCLAW_TOOLING_MCP_SERVER,
@@ -232,7 +228,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
         mcpServers,
         mcpIntegrations: {
           [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
-            endpoints: ["https://api.githubcopilot.com"],
+            endpoints: [OPENCLAW_TOOLING_MCP_URL],
             credentialReference: OPENCLAW_TOOLING_MCP_ENV,
             sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
           },
@@ -281,8 +277,8 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(run.writtenJson[0]?.payload).toEqual(passingOpenClawToolingEvidence());
     expect(run.writtenText).toHaveLength(1);
     expect(run.hostCalls.map((args) => args.slice(1, 4))).toEqual([
-      ["config", "export", "alpha"],
       ["alpha", "mcp", "add"],
+      ["config", "export", "alpha"],
       ["config", "export", "alpha"],
       ["alpha", "mcp", "remove"],
     ]);
@@ -393,6 +389,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     "consumerPassed",
     "credentialValuesOmitted",
     "harnessToolSettingsMatch",
+    "managedMcpIntegrationMatches",
     "mcpProviderRulesOmitted",
     "mcpServersMatch",
     "reportLinesMatch",

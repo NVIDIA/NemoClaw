@@ -248,13 +248,9 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     expect(document.spec.integrations).toEqual({
       "mcp-bookings": {
         kind: "api",
-        endpoints: ["https://bookings.example.com"],
+        endpoints: ["https://bookings.example.com/mcp"],
         credential: { env: "BOOKINGS_API_KEY" },
         sandboxEnv: "BOOKINGS_API_KEY",
-        rules: [
-          { allow: { method: "GET", path: "/mcp" } },
-          { allow: { method: "POST", path: "/mcp" } },
-        ],
       },
     });
     expect(sandbox.agent.integrationRefs).toEqual(["mcp-bookings"]);
@@ -934,6 +930,39 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       category: "unsupported",
     },
     {
+      label: "managed MCP bridge with narrow HTTP method/path rules",
+      mutate: () =>
+        managedBookingsBridgeCase({
+          explicitRules: [{ allow: { method: "POST", path: "/mcp" } }],
+        }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "remote MCP URL with a credential value under a non-credential query key",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote" as const,
+              name: "session-leak",
+              sourceField: "mcp.servers.session-leak",
+              sourceKind: "native" as const,
+              enabled: true,
+              transport: "streamable-http",
+              url: `https://api.example.com/mcp?session=${SECRET_CANARY}`,
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
       label: "Hermes tool gateway drift against startup profile",
       mutate: () => hermesSnapshot({ hermesToolGateways: ["nous-web"] }),
       field: "spec.sandboxes[].agent.tools",
@@ -1053,14 +1082,10 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       const summary = summarizeV1Parse(parsedOpenClaw);
       expect(summary.integrations).toEqual({
         "mcp-bookings": {
-          endpoints: ["https://bookings.example.com"],
+          endpoints: ["https://bookings.example.com/mcp"],
           credentialReference: "BOOKINGS_API_KEY",
         },
       });
-      expect(parsedOpenClaw.document.spec.integrations["mcp-bookings"].rules).toEqual([
-        { allow: { method: "GET", path: "/mcp" } },
-        { allow: { method: "POST", path: "/mcp" } },
-      ]);
       expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["mcp-bookings"]);
       expect(parsedOpenClaw.document.spec.sandboxes.alpha.harness.settings).toEqual({
         tools: { toolSearch: false, codeMode: false, exec: { notifyOnExit: false } },

@@ -3,7 +3,6 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import YAML from "yaml";
 
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
@@ -11,7 +10,7 @@ import {
   emptyObservedTooling,
   entry,
   managedWorkload,
-  policy,
+  mcpBridgePolicyDocument,
   profileInput,
   snapshot,
   toolingSnapshot,
@@ -20,6 +19,9 @@ import {
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import {
+  OPENCLAW_TOOLING_MCP_ENV,
+  OPENCLAW_TOOLING_MCP_SERVER,
+  OPENCLAW_TOOLING_MCP_URL,
   OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT,
   OPENCLAW_TOOLING_REMOTE_SERVER,
   OPENCLAW_TOOLING_REMOTE_URL,
@@ -47,13 +49,33 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
       workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
     }),
   });
-  const parsedPolicy = YAML.parse(policy) as Record<string, any>;
-  parsedPolicy.network_policies.api.endpoints.push({ host: "openclaw.ai", port: 443 });
   const source = {
     ...base,
+    sandbox: {
+      ...base.sandbox,
+      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+    },
+    mcpProviders: [
+      {
+        gatewayName: "nemoclaw",
+        workspace: "default",
+        name: "alpha-mcp-bookings",
+        id: "mcp-provider-live-1",
+        resourceVersion: "1",
+        type: "nemoclaw-mcp-v1",
+        credentialKeys: [OPENCLAW_TOOLING_MCP_ENV],
+        configKeys: [],
+      },
+    ],
     policy: {
       ...base.policy,
-      document: YAML.stringify(parsedPolicy),
+      document: mcpBridgePolicyDocument({
+        sandboxName: "alpha",
+        server: OPENCLAW_TOOLING_MCP_SERVER,
+        url: OPENCLAW_TOOLING_MCP_URL,
+        extraApiHosts: ["openclaw.ai"],
+        includeProviderPolicy: true,
+      }),
     },
     agentTooling: emptyObservedTooling({
       skills: {
@@ -69,6 +91,23 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
         disabledSkills: [],
       },
       mcpServers: [
+        {
+          kind: "remote",
+          name: OPENCLAW_TOOLING_MCP_SERVER,
+          sourceField: `mcp.servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
+          sourceKind: "native",
+          enabled: true,
+          transport: "streamable-http",
+          url: OPENCLAW_TOOLING_MCP_URL,
+          embeddedCredentials: false,
+          credentialEnv: OPENCLAW_TOOLING_MCP_ENV,
+          credentialOrigin: "openshell-placeholder",
+          authStyle: "bearer",
+          headerName: "Authorization",
+          safeCustomHeaders: {},
+          literalSecretHeaderCount: 0,
+          oauthConfigured: false,
+        },
         {
           kind: "stdio",
           name: OPENCLAW_TOOLING_STDIO_SERVER,
@@ -121,6 +160,7 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
     consumerPassed: true,
     credentialValuesOmitted: true,
     harnessToolSettingsMatch: true,
+    managedMcpIntegrationMatches: true,
     mcpProviderRulesOmitted: true,
     mcpServersMatch: true,
     reportLinesMatch: true,
@@ -216,25 +256,45 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
                 };
               }
               if (exportCount === 1) {
-                fs.writeFileSync(outPath, publishedRaw);
-                return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+                if (options.driftedSucceeds) {
+                  fs.writeFileSync(outPath, publishedRaw);
+                  return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+                }
+                return {
+                  exitCode: 2,
+                  signal: null,
+                  timedOut: false,
+                  stdout: "",
+                  stderr:
+                    "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Managed MCP server policy declares OpenShell MCP controls that v1 API integrations cannot enforce.",
+                };
               }
-              if (options.driftedSucceeds) {
-                fs.writeFileSync(outPath, publishedRaw);
-                return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
-              }
-              return {
-                exitCode: 2,
-                signal: null,
-                timedOut: false,
-                stdout: "",
-                stderr:
-                  "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Managed MCP server policy declares OpenShell MCP method, tool-name, or body-size restrictions that v1 API integrations cannot enforce.",
-              };
+              fs.writeFileSync(outPath, publishedRaw);
+              return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
             }
             return { exitCode: 0, signal: null, timedOut: false, stdout: "ok", stderr: "" };
           },
         } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["host"],
+        policyReader: {
+          readSandboxPolicy: async () => ({
+            ok: true,
+            value: {
+              metadata: { activeVersion: 1 },
+              document: mcpBridgePolicyDocument({
+                sandboxName: "alpha",
+                server: OPENCLAW_TOOLING_MCP_SERVER,
+                url: OPENCLAW_TOOLING_MCP_URL,
+                restRepresentable: false,
+              }),
+            },
+          }),
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["policyReader"],
+        policyWriter: {
+          setSandboxPolicy: async () => ({
+            status: 0,
+            outcome: { kind: "applied" as const },
+          }),
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["policyWriter"],
         redactionValues: ["nvapi-testHostedInferenceKey999"],
         sandbox: {
           execShell: async (_sandboxName: string, script: unknown) => {

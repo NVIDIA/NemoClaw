@@ -99,14 +99,6 @@ export type ConfigExportOutcome =
     }
   | { readonly ok: false; readonly failure: ConfigExportFailure };
 
-function sourceUsesMcpApiRules(source: VerifiedExportSource): boolean {
-  return (source.agentTooling?.mcp.servers ?? []).some(
-    (server) =>
-      server.kind === "remote" &&
-      Boolean(server.credential?.rules && server.credential.rules.length > 0),
-  );
-}
-
 /** The requested release, or the latest published one when release pins are looked up. */
 async function targetV1Release(
   requestedRelease: string | undefined,
@@ -137,22 +129,20 @@ async function resolveV1ExportImage(
 }
 
 /**
- * A release whose parser predates `kind: api` rules rejects an export that emits `rules`. The
- * export targets the requested release, or the latest published one when it looks up release image pins.
+ * A release whose parser predates `kind: api` rules rejects a web search export. The export
+ * targets the requested release, or the latest published one when it looks up release image pins.
  */
-function apiRulesReleaseFailure(
+function webSearchReleaseFailure(
   source: VerifiedExportSource,
   targetRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePin"],
 ): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
-  if (source.webSearch === undefined && !sourceUsesMcpApiRules(source)) return undefined;
+  if (source.webSearch === undefined) return undefined;
   if (lookup === undefined && targetRelease === undefined) return undefined;
   // Without a known latest release, still refuse rather than guess.
   const release = targetRelease ?? "latest";
   if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
-  const field =
-    source.webSearch !== undefined ? "source.webSearch" : "spec.sandboxes[].agent.mcp.servers";
-  return { kind: "release-integration", release, field };
+  return { kind: "release-integration", release, field: "source.webSearch" };
 }
 
 async function writeExport(
@@ -211,7 +201,7 @@ export async function runConfigExport(
     lookup,
   );
   if (image?.kind === "release-image") return { ok: false, failure: image };
-  const unreadable = apiRulesReleaseFailure(observation.source, release, lookup);
+  const unreadable = webSearchReleaseFailure(observation.source, release, lookup);
   if (unreadable) return { ok: false, failure: unreadable };
   const documentUid = dependencies.createDocumentUid();
   const config = buildExportConfig(observation.source, {

@@ -129,7 +129,7 @@ describe("parsed web-search and MCP integration shape (#14580, #15388, #15306)",
       });
       expect(summary.integrations).toEqual({
         "mcp-bookings": {
-          endpoints: ["https://api.githubcopilot.com"],
+          endpoints: ["https://api.githubcopilot.com/mcp"],
           credentialReference: "BOOKINGS_API_KEY",
         },
         "mcp-alerts": {
@@ -140,10 +140,6 @@ describe("parsed web-search and MCP integration shape (#14580, #15388, #15306)",
       expect(parsed.document.spec.integrations).toMatchObject({
         "mcp-bookings": {
           sandboxEnv: "BOOKINGS_API_KEY",
-          rules: [
-            { allow: { method: "GET", path: "/mcp" } },
-            { allow: { method: "POST", path: "/mcp" } },
-          ],
         },
         "mcp-alerts": { sandboxEnv: "MCP_ALERTS_KEY" },
       });

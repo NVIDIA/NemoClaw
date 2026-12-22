@@ -115,7 +115,6 @@ const SAFE_MCP_LITERAL_HEADER_NAMES = new Set([
   "x-trace",
 ]);
 const SAFE_MCP_LITERAL_HEADER_VAL_RE = /^[A-Za-z0-9._/+;, -]{1,64}$/u;
-const SAFE_MCP_QUERY_VAL_RE = /^[A-Za-z0-9._/,:-]{0,64}$/u;
 const OPAQUE_TOKEN_VAL_RE = /^[A-Za-z0-9_.+/=-]{20,}$/u;
 const MCP_TEMPLATE_OR_PLACEHOLDER_RE = /\$\{|\$[A-Za-z_]|openshell:resolve:env:/iu;
 const MCP_SECRET_VALUE_PREFIX_RE =
@@ -170,10 +169,34 @@ export function isProvenSafeMcpStdioEnv(key: string, value: string): boolean {
   return SAFE_MCP_STDIO_ENV_VAL_RE.test(value) && !OPAQUE_STDIO_ENV_VAL_RE.test(value);
 }
 
+const SAFE_MCP_QUERY_KEYS = new Set([
+  "channel",
+  "env",
+  "format",
+  "lang",
+  "locale",
+  "mode",
+  "namespace",
+  "org",
+  "project",
+  "region",
+  "role",
+  "schema",
+  "scope",
+  "tenant",
+  "tier",
+  "toolset",
+  "transport",
+  "v",
+  "version",
+  "workspace",
+]);
+const SAFE_MCP_QUERY_STRICT_VAL_RE = /^[A-Za-z0-9._-]{1,32}$/u;
+
 export function isProvenSafeMcpQueryEntry(key: string, value: string): boolean {
-  if (isSensitiveMcpFieldKey(key)) return false;
+  if (!SAFE_MCP_QUERY_KEYS.has(key.toLowerCase())) return false;
   if (isSensitiveMcpFieldValue(value) || hasMcpHeaderTemplateSyntax(value)) return false;
-  return SAFE_MCP_QUERY_VAL_RE.test(value) && !OPAQUE_TOKEN_VAL_RE.test(value);
+  return SAFE_MCP_QUERY_STRICT_VAL_RE.test(value) && !OPAQUE_STDIO_ENV_VAL_RE.test(value);
 }
 
 export function hasCredentialBearingMcpUrl(rawUrl: string): boolean {

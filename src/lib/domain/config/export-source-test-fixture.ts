@@ -586,6 +586,9 @@ export interface McpBridgePolicyFixtureOptions {
   readonly allowedIps?: readonly string[];
   readonly enforcement?: string;
   readonly binaries?: ReadonlyArray<{ readonly path: string }>;
+  readonly explicitRules?: ReadonlyArray<{
+    readonly allow: { readonly method: string; readonly path: string };
+  }>;
   readonly restRepresentable?: boolean;
 }
 
@@ -593,20 +596,20 @@ function buildRestBridgeFixtureEndpoint(
   parsedUrl: URL,
   providerName: string,
   resolved: Required<
-    Omit<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "binaries">
+    Omit<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "binaries" | "explicitRules">
   > &
-    Pick<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps">,
+    Pick<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "explicitRules">,
 ): Record<string, unknown> {
+  const subtreePath = `${parsedUrl.pathname.replace(/\/+$/gu, "")}/**`;
   return {
     host: parsedUrl.hostname,
     port: 443,
-    path: parsedUrl.pathname,
+    path: resolved.explicitRules ? parsedUrl.pathname : subtreePath,
     protocol: "rest",
     credential_binding: { provider: providerName },
-    rules: [
-      { allow: { method: "GET", path: parsedUrl.pathname } },
-      { allow: { method: "POST", path: parsedUrl.pathname } },
-    ],
+    ...(resolved.explicitRules
+      ? { rules: resolved.explicitRules.map((rule) => ({ allow: { ...rule.allow } })) }
+      : { access: "full" }),
     ...(resolved.enforcement ? { enforcement: resolved.enforcement } : {}),
     ...(resolved.allowedIps ? { allowed_ips: [...resolved.allowedIps] } : {}),
     ...(resolved.denyTools.length > 0
@@ -619,9 +622,9 @@ function buildMcpBridgeFixtureEndpoint(
   targetUrl: string,
   providerName: string,
   resolved: Required<
-    Omit<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "binaries">
+    Omit<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "binaries" | "explicitRules">
   > &
-    Pick<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps">,
+    Pick<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "explicitRules">,
 ): Record<string, unknown> {
   const parsedUrl = new URL(targetUrl);
   if (resolved.restRepresentable) {

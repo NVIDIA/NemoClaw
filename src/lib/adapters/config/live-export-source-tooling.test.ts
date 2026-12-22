@@ -61,10 +61,10 @@ describe("MCP and agent tooling live observation (#15306)", () => {
               {
                 host: "bookings.example.com",
                 port: 443,
-                path: "/mcp",
+                path: "/mcp/**",
                 protocol: "rest",
+                access: "full",
                 credential_binding: { provider: "alpha-mcp-bookings" },
-                rules: [{ allow: { method: "POST", path: "/mcp" } }],
               },
             ],
             binaries: [{ path: "/**" }],
@@ -119,10 +119,9 @@ describe("MCP and agent tooling live observation (#15306)", () => {
     expect(parsed.spec.integrations).toEqual({
       "mcp-bookings": {
         kind: "api",
-        endpoints: ["https://bookings.example.com"],
+        endpoints: ["https://bookings.example.com/mcp"],
         credential: { env: "BOOKINGS_API_KEY" },
         sandboxEnv: "BOOKINGS_API_KEY",
-        rules: [{ allow: { method: "POST", path: "/mcp" } }],
       },
     });
     expect(parsed.spec.sandboxes.alpha?.agent.mcp?.servers.bookings).toEqual({

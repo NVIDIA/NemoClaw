@@ -5,8 +5,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import YAML from "yaml";
 
+import {
+  cliOpenShellSandboxPolicyReader,
+  cliOpenShellSandboxPolicyWriter,
+  namedOpenShellGateway,
+  type OpenShellSandboxPolicyReader,
+  type OpenShellSandboxPolicyWriter,
+} from "../../../src/lib/adapters/openshell/sandbox-policy-cli.ts";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
+import {
+  deriveMcpBridgePolicyKey,
+  deriveMcpBridgeProviderName,
+} from "../../../src/lib/domain/mcp-credential-target.ts";
 import { load } from "../../../src/lib/state/registry/persistence.ts";
 import {
   createV1ParseConsumer,
@@ -46,6 +58,8 @@ export interface OpenClawToolingConfigExportLiveInput {
   readonly expectedSkillPath: string;
   readonly host: HostCliClient;
   readonly mcpServerUrl?: string;
+  readonly policyReader?: OpenShellSandboxPolicyReader;
+  readonly policyWriter?: OpenShellSandboxPolicyWriter;
   readonly redactionValues: readonly string[];
   readonly remoteDocServerUrl?: string;
   readonly sandbox: SandboxClient;
@@ -62,6 +76,7 @@ export interface OpenClawToolingConfigExportPublishedEvidence {
   readonly consumerPassed: boolean;
   readonly credentialValuesOmitted: boolean;
   readonly harnessToolSettingsMatch: boolean;
+  readonly managedMcpIntegrationMatches: boolean;
   readonly mcpProviderRulesOmitted: boolean;
   readonly mcpServersMatch: boolean;
   readonly reportLinesMatch: boolean;
@@ -100,6 +115,7 @@ export function passesOpenClawToolingConfigExportLiveEvidence(
     evidence.consumerPassed &&
     evidence.credentialValuesOmitted &&
     evidence.harnessToolSettingsMatch &&
+    evidence.managedMcpIntegrationMatches &&
     evidence.mcpProviderRulesOmitted &&
     evidence.mcpServersMatch &&
     evidence.reportLinesMatch &&
@@ -130,6 +146,7 @@ function expectedConsumerSummary(
   sandboxName: string,
   imageRef: string,
   expectedSkillDir: string,
+  mcpUrl: string,
 ): V1ParseSummary {
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
@@ -137,12 +154,21 @@ function expectedConsumerSummary(
       [sandboxName]: {
         harnessKind: "nvidia.fabric.openclaw",
         imageRef,
-        integrationRefs: [],
+        integrationRefs: [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`],
         skillDirectories: [{ skill: expectedSkillDir }],
-        mcpServers: [OPENCLAW_TOOLING_STDIO_SERVER, OPENCLAW_TOOLING_REMOTE_SERVER],
+        mcpServers: [
+          OPENCLAW_TOOLING_MCP_SERVER,
+          OPENCLAW_TOOLING_STDIO_SERVER,
+          OPENCLAW_TOOLING_REMOTE_SERVER,
+        ].sort(),
       },
     },
-    integrations: {},
+    integrations: {
+      [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
+        endpoints: [mcpUrl],
+        credentialReference: OPENCLAW_TOOLING_MCP_ENV,
+      },
+    },
   };
 }
 
@@ -162,6 +188,36 @@ function stageRemoteStdioMcpAndCodeModeScript(remoteUrl: string): string {
   ].join("");
 }
 
+function renderRepresentableBridgePolicy(
+  baseDocument: string,
+  sandboxName: string,
+  mcpUrl: string,
+): string {
+  const parsedUrl = new URL(mcpUrl);
+  const parsedPolicy = YAML.parse(baseDocument) as {
+    network_policies?: Record<string, unknown>;
+  };
+  const bridgeKey = deriveMcpBridgePolicyKey(OPENCLAW_TOOLING_MCP_SERVER);
+  const providerName = deriveMcpBridgeProviderName(sandboxName, OPENCLAW_TOOLING_MCP_SERVER);
+  const subtreePath = `${parsedUrl.pathname.replace(/\/+$/gu, "")}/**`;
+  parsedPolicy.network_policies ??= {};
+  parsedPolicy.network_policies[bridgeKey] = {
+    name: bridgeKey,
+    endpoints: [
+      {
+        host: parsedUrl.hostname,
+        port: Number(parsedUrl.port || 443),
+        path: subtreePath,
+        protocol: "rest",
+        access: "full",
+        credential_binding: { provider: providerName },
+      },
+    ],
+    binaries: [{ path: "/**" }],
+  };
+  return YAML.stringify(parsedPolicy);
+}
+
 export async function verifyOpenClawToolingConfigExportLive(
   input: OpenClawToolingConfigExportLiveInput,
 ): Promise<OpenClawToolingConfigExportLiveResult> {
@@ -170,6 +226,8 @@ export async function verifyOpenClawToolingConfigExportLive(
     /\/+$/u,
     "",
   );
+  const policyReader = input.policyReader ?? cliOpenShellSandboxPolicyReader;
+  const policyWriter = input.policyWriter ?? cliOpenShellSandboxPolicyWriter;
   const allSecrets = [...input.redactionValues, OPENCLAW_TOOLING_MCP_SECRET];
   const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-tooling-export-"));
   input.cleanup.trackDisposable("remove private OpenClaw tooling export directory", () => {
@@ -217,7 +275,12 @@ export async function verifyOpenClawToolingConfigExportLive(
     return { passed: passesOpenClawToolingConfigExportLiveEvidence(evidence) };
   }
 
+  const gatewayTarget = namedOpenShellGateway(
+    entry?.gatewayName ?? input.env.OPENSHELL_GATEWAY ?? "nemoclaw",
+  );
   let mcpAdded = false;
+  let bridgePolicyRewritten = false;
+  let originalBridgePolicyYaml: string | null = null;
   let configBackedUp = false;
   let raw = "";
   let partialEvidence: Omit<
@@ -261,37 +324,6 @@ export async function verifyOpenClawToolingConfigExportLive(
       );
     }
 
-    const exported = await input.host.command(
-      "node",
-      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", outputPath],
-      {
-        artifactName: "openclaw-tooling-config-export",
-        cwd: REPO_ROOT,
-        env: input.env,
-        redactionValues: allSecrets,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-      },
-    );
-    if (exported.exitCode !== 0 || !fs.existsSync(outputPath)) {
-      throw new Error(
-        `config export failed: ${sanitizeDiagnostic(resultText(exported), allSecrets)}`,
-      );
-    }
-    raw = fs.readFileSync(outputPath, "utf8");
-    const document = parseConfigExport(raw);
-    const safety = inspectConfigExportArtifactSafety(raw, allSecrets, document);
-    const sandbox = document.spec.sandboxes[input.sandboxName];
-    const expectedSkillDir = path.posix.dirname(input.expectedSkillPath);
-
-    const validateConsumer = input.validateWithPinnedV1 ?? parseWithPinnedV1;
-    const actualSummary = validateConsumer(raw);
-    const expectedSummary = expectedConsumerSummary(
-      input.sandboxName,
-      expectedExportImageRef(raw, "nvidia.fabric.openclaw"),
-      expectedSkillDir,
-    );
-    const consumerPassed = isDeepStrictEqual(actualSummary, expectedSummary);
-
     const addMcp = await input.host.command(
       "node",
       [
@@ -318,6 +350,7 @@ export async function verifyOpenClawToolingConfigExportLive(
     }
     mcpAdded = true;
 
+    // Negative case: Classic `mcp add` installs `protocol: mcp` + `allowed_ips` + `binaries`, which export refuses.
     const refusedPath = path.join(exportDir, "openclaw-tooling-refused-bridge.yaml");
     const refused = await input.host.command(
       "node",
@@ -333,14 +366,88 @@ export async function verifyOpenClawToolingConfigExportLive(
     const refusedDiag = resultText(refused);
     const refusedSafety = inspectConfigExportArtifactSafety(refusedDiag, allSecrets, refusedDiag);
 
+    // Positive managed-MCP case: replace `mcp_bridge_bookings` with a representable subtree REST rule while
+    // retaining the real attached `nemoclaw-mcp-v1` provider and `openshell:resolve:env:` placeholder.
+    const basePolicy = await policyReader.readSandboxPolicy({
+      target: gatewayTarget,
+      sandboxName: input.sandboxName,
+      scope: "base",
+    });
+    if (!basePolicy.ok) {
+      throw new Error(`reading base OpenShell policy failed: ${basePolicy.error.message}`);
+    }
+    originalBridgePolicyYaml = basePolicy.value.document;
+    const representablePolicy = renderRepresentableBridgePolicy(
+      originalBridgePolicyYaml,
+      input.sandboxName,
+      mcpUrl,
+    );
+    const policyWrite = await policyWriter.setSandboxPolicy({
+      target: gatewayTarget,
+      sandboxName: input.sandboxName,
+      document: representablePolicy,
+    });
+    if (policyWrite.outcome.kind !== "applied") {
+      const writeDetail =
+        policyWrite.outcome.kind === "rejected"
+          ? policyWrite.outcome.message
+          : policyWrite.outcome.detail;
+      throw new Error(`setting representable MCP bridge policy failed: ${writeDetail}`);
+    }
+    bridgePolicyRewritten = true;
+
+    const exported = await input.host.command(
+      "node",
+      [
+        CLI_ENTRYPOINT,
+        "config",
+        "export",
+        input.sandboxName,
+        "--output",
+        outputPath,
+        "--version",
+        "v0.1.0",
+      ],
+      {
+        artifactName: "openclaw-tooling-config-export",
+        cwd: REPO_ROOT,
+        env: input.env,
+        redactionValues: allSecrets,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    if (exported.exitCode !== 0 || !fs.existsSync(outputPath)) {
+      throw new Error(
+        `config export failed: ${sanitizeDiagnostic(resultText(exported), allSecrets)}`,
+      );
+    }
+    raw = fs.readFileSync(outputPath, "utf8");
+    const document = parseConfigExport(raw);
+    const safety = inspectConfigExportArtifactSafety(raw, allSecrets, document);
+    const sandbox = document.spec.sandboxes[input.sandboxName];
+    const expectedSkillDir = path.posix.dirname(input.expectedSkillPath);
+
+    const validateConsumer = input.validateWithPinnedV1 ?? parseWithPinnedV1;
+    const actualSummary = validateConsumer(raw);
+    const expectedSummary = expectedConsumerSummary(
+      input.sandboxName,
+      expectedExportImageRef(raw, "nvidia.fabric.openclaw"),
+      expectedSkillDir,
+      mcpUrl,
+    );
+    const consumerPassed = isDeepStrictEqual(actualSummary, expectedSummary);
+
     const explicitPolicies = (
       sandbox?.network.policy.explicit as {
         network_policies?: Record<string, { endpoints?: Array<Record<string, unknown>> }>;
       }
     )?.network_policies;
+    const bridgeKey = deriveMcpBridgePolicyKey(OPENCLAW_TOOLING_MCP_SERVER);
     const requiredReportSubstrings = [
       "# nemoclaw-export-report: 1",
+      `# changed network_policies.${bridgeKey}`,
       "# review skills.directories",
+      `# review mcp.servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
       `# review mcp.servers.${OPENCLAW_TOOLING_REMOTE_SERVER}`,
       `# review mcp.servers.${OPENCLAW_TOOLING_STDIO_SERVER}`,
     ];
@@ -357,10 +464,28 @@ export async function verifyOpenClawToolingConfigExportLive(
       harnessToolSettingsMatch: isDeepStrictEqual(sandbox?.harness.settings, {
         tools: { toolSearch: true, codeMode: true },
       }),
+      managedMcpIntegrationMatches:
+        isDeepStrictEqual(document.spec.integrations, {
+          [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
+            kind: "api",
+            endpoints: [mcpUrl],
+            credential: { env: OPENCLAW_TOOLING_MCP_ENV },
+            sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
+          },
+        }) &&
+        isDeepStrictEqual(sandbox?.agent.integrationRefs, [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]),
       mcpProviderRulesOmitted: Object.keys(explicitPolicies ?? {}).every(
-        (key) => !key.startsWith("_provider_"),
+        (key) => !key.startsWith("_provider_") && key !== bridgeKey,
       ),
       mcpServersMatch: isDeepStrictEqual(sandbox?.agent.mcp?.servers, {
+        [OPENCLAW_TOOLING_MCP_SERVER]: {
+          transport: "streamable-http",
+          url: mcpUrl,
+          exposure: "harness_native",
+          custom_headers: {
+            Authorization: `Bearer \${${OPENCLAW_TOOLING_MCP_ENV}}`,
+          },
+        },
         [OPENCLAW_TOOLING_STDIO_SERVER]: {
           transport: "stdio",
           url: "node",
@@ -386,6 +511,28 @@ export async function verifyOpenClawToolingConfigExportLive(
   } catch (error) {
     primaryError = error;
   } finally {
+    if (bridgePolicyRewritten && originalBridgePolicyYaml !== null) {
+      try {
+        const restoredPolicy = await policyWriter.setSandboxPolicy({
+          target: gatewayTarget,
+          sandboxName: input.sandboxName,
+          document: originalBridgePolicyYaml,
+        });
+        if (restoredPolicy.outcome.kind !== "applied") {
+          const restoreDetail =
+            restoredPolicy.outcome.kind === "rejected"
+              ? restoredPolicy.outcome.message
+              : restoredPolicy.outcome.detail;
+          cleanupDiagnostics.push(
+            `restore MCP bridge policy failed: ${sanitizeDiagnostic(restoreDetail, allSecrets)}`,
+          );
+        }
+      } catch (error) {
+        cleanupDiagnostics.push(
+          `restore MCP bridge policy failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
+        );
+      }
+    }
     if (mcpAdded) {
       try {
         const removed = await input.host.command(
