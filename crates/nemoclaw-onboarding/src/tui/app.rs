@@ -9,7 +9,10 @@ use nemoclaw_authoring::{
     JourneyResolution, JourneyState,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
-use nemoclaw_sdk::{config::Document, discovery::DiscoveryRequest};
+use nemoclaw_sdk::{
+    config::Document,
+    discovery::{DiscoveryQuery, DiscoveryRequest},
+};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
@@ -105,7 +108,18 @@ pub(crate) struct JourneyWizard {
     pub(super) hero: Cell<Option<(ratatui::layout::Rect, bool)>>,
     /// Where the inline loading shimmer sits while discovery fetches options.
     pub(super) loading: Cell<Option<ratatui::layout::Rect>>,
+    /// Why the release's image suggestions couldn't be read, for the
+    /// sandbox image question.
+    pub(super) release_warning: Option<String>,
+    /// Esc was pressed once with answers to lose; the next Esc quits.
+    pub(super) quit_pending: bool,
+    /// Reads the user escaped. Each is left unread rather than attempted on
+    /// every pass.
+    pub(super) skipped_reads: Vec<DiscoveryQuery>,
 }
+
+/// What the first Esc says once answers would be lost.
+pub(super) const QUIT_PROMPT: &str = "Press Esc again to quit; nothing is saved.";
 
 impl JourneyWizard {
     pub(crate) fn new(capabilities: Capabilities, state: JourneyState) -> Self {
@@ -140,7 +154,17 @@ impl JourneyWizard {
             express_checked: false,
             hero: Cell::new(None),
             loading: Cell::new(None),
+            release_warning: None,
+            quit_pending: false,
+            skipped_reads: Vec::new(),
         }
+    }
+
+    /// Say `warning` on the sandbox image question: the release's image
+    /// suggestions couldn't be read.
+    pub(crate) fn with_release_warning(mut self, warning: String) -> Self {
+        self.release_warning = Some(warning);
+        self
     }
 
     /// Offer `express`, which starts `state`, beside the guided journey.
@@ -423,6 +447,32 @@ impl JourneyWizard {
         Ok(())
     }
 
+    /// Esc outside a filter: leave a custom answer's text for the choices,
+    /// or quit, asking first when that would lose answers. Returns whether
+    /// to quit.
+    pub(super) fn escape(&mut self) -> bool {
+        if self.custom_answer && !self.quit_pending {
+            self.custom_answer = false;
+            self.clear_input();
+            self.error = None;
+            return false;
+        }
+        if self.quit_pending || self.history.is_empty() {
+            return true;
+        }
+        self.quit_pending = true;
+        self.error = Some(QUIT_PROMPT.into());
+        false
+    }
+
+    /// Take back the first Esc: the next one asks again.
+    pub(super) fn dismiss_quit(&mut self) {
+        self.quit_pending = false;
+        if self.error.as_deref() == Some(QUIT_PROMPT) {
+            self.error = None;
+        }
+    }
+
     pub(super) fn can_delegate(&self) -> bool {
         self.input.is_empty()
             && !self.selection_changed
@@ -578,6 +628,21 @@ impl JourneyWizard {
             } else {
                 Ok(None)
             };
+        }
+        if question.schema()["type"] == "integer" {
+            // A JSON parse error says nothing a person can act on, and a
+            // unit such as `128k` is a common way to write a token limit.
+            return raw
+                .trim()
+                .parse::<i64>()
+                .map(|number| Some(number.into()))
+                .map_err(|_| {
+                    if is_token_limit(question.id()) {
+                        "Enter a whole number of tokens.".into()
+                    } else {
+                        "Enter a whole number.".into()
+                    }
+                });
         }
         if question.schema()["type"] == "string"
             || (question.schema()["type"].is_null()
@@ -1007,6 +1072,25 @@ impl JourneyWizard {
         RailStep { label, value }
     }
 
+    /// The note on `question`. A sandbox image note names the agent by its
+    /// label, not by the adapter ID the journey uses.
+    pub(super) fn note(&self, question: &JourneyQuestion) -> Option<String> {
+        let note = question.note()?;
+        let kind = question
+            .id()
+            .strip_suffix("/image/ref")
+            .and_then(|sandbox| {
+                self.state
+                    .values()
+                    .pointer(&format!("{sandbox}/harness/kind"))
+            })
+            .and_then(Value::as_str);
+        match (kind, self.sandbox_harness_label(Some(question.id()))) {
+            (Some(kind), Some(label)) => Some(note.replace(kind, &label)),
+            _ => Some(note.to_owned()),
+        }
+    }
+
     /// Friendly harness label (e.g. "OpenClaw", "Hermes") for the sandbox
     /// owning `question_id`, or for the first sandbox when `question_id` is
     /// `None`.
@@ -1032,4 +1116,9 @@ impl JourneyWizard {
             kind,
         ))
     }
+}
+
+/// Whether the question `id` asks a model's token limit.
+fn is_token_limit(id: &str) -> bool {
+    id.ends_with("/overrides/maxTokens") || id.ends_with("/extensions/context_window")
 }

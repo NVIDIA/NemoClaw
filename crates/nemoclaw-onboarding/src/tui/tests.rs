@@ -6,8 +6,8 @@ use super::{
     labels::{label, terminal_text},
     logo::BrandImage,
     terminal::{
-        accept_review, agent_images_probe, ask_target, check_express, credential_probe,
-        discover_before_input, express_pending, image_probe, local_engine_probe,
+        KeyAction, accept_review, agent_images_probe, ask_target, check_express, credential_probe,
+        discover_before_input, express_pending, image_probe, key_action, local_engine_probe,
         model_catalog_probe, prepare_before_input, runtime_images_probe,
     },
 };
@@ -2738,7 +2738,7 @@ async fn the_question_after_the_one_image_is_read_for_before_input() {
         |_| Ok(()),
     )
     .await;
-    assert!(discovered.unwrap());
+    discovered.unwrap();
     let reads = reads.into_inner();
     assert!(
         matches!(
@@ -2965,7 +2965,7 @@ async fn the_enter_that_reveals_an_absent_image_shows_it_before_saving() {
 }
 
 #[tokio::test]
-async fn a_buffered_cancel_exits_review_without_accepting_the_configuration() {
+async fn a_buffered_escape_or_ctrl_c_stops_the_save() {
     use crossterm::event::Event;
     use std::collections::VecDeque;
 
@@ -4573,7 +4573,7 @@ fn welcome_screen_navigation_does_not_carry_into_express_or_guided_questions() {
 }
 
 #[tokio::test]
-async fn escape_and_ctrl_c_cancel_the_express_host_read() {
+async fn escape_cancels_the_express_host_read_and_ctrl_c_cancels_onboarding() {
     use crossterm::event::Event;
 
     let run_with_key = async |event: KeyEvent| {
@@ -4583,7 +4583,7 @@ async fn escape_and_ctrl_c_cancel_the_express_host_read() {
         wizard.started = false;
         let mut queued = std::collections::VecDeque::new();
         let mut sent = false;
-        tokio::time::timeout(
+        let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             prepare_before_input(
                 &mut wizard,
@@ -4607,13 +4607,18 @@ async fn escape_and_ctrl_c_cancel_the_express_host_read() {
             ),
         )
         .await
-        .expect("host read did not respond to cancellation key")
+        .expect("host read did not respond to cancellation key");
+        (result, wizard)
     };
 
-    assert!(!run_with_key(key(KeyCode::Esc)).await.unwrap());
-    let err = run_with_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
-        .await
-        .unwrap_err();
+    // Esc cancels the read; the welcome screen stays, without Express.
+    let (continued, wizard) = run_with_key(key(KeyCode::Esc)).await;
+    assert!(continued.unwrap());
+    assert!(wizard.express.is_none());
+    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    let (cancelled, _) =
+        run_with_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)).await;
+    let err = cancelled.unwrap_err();
     assert!(
         err.downcast_ref::<Error>()
             .is_some_and(|error| matches!(error, Error::Cancelled)),
@@ -5380,4 +5385,237 @@ fn a_loopback_endpoint_is_accepted_and_the_review_says_the_sandbox_cannot_reach_
         review.contains("the sandbox can't reach this host's loopback"),
         "{review}"
     );
+}
+
+#[test]
+fn the_release_images_warning_is_the_note_on_the_sandbox_image_question() {
+    let warning = "Release image suggestions are unavailable for v0.1.0: HTTP status client error (404 Not Found). Choose a local image or enter a digest.";
+    let wizard = at_the_image_question("nvidia.fabric.hermes").with_release_warning(warning.into());
+    assert!(flat(&screen(&wizard, 160, 40)).contains(warning));
+    let other = wizard_at("/metadata/name").with_release_warning(warning.into());
+    assert!(!flat(&screen(&other, 160, 40)).contains("Release image suggestions"));
+}
+
+#[test]
+fn without_a_local_image_the_note_names_the_agent_not_its_adapter() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[]));
+    let text = flat(&screen(&wizard, 200, 40));
+    assert!(
+        text.contains("No image on this engine installs Hermes"),
+        "{text}"
+    );
+    assert!(!text.contains("nvidia.fabric.hermes"), "{text}");
+}
+
+/// The default journey with Pi chosen, at its question `suffix`.
+fn pi_at(suffix: &str) -> JourneyWizard {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.pi")))
+        .unwrap();
+    for _ in 0..20 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|question| question.id().ends_with(suffix))
+        {
+            return wizard;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    panic!("the Pi journey never asked {suffix}");
+}
+
+#[test]
+fn a_token_limit_with_a_unit_suffix_asks_for_a_whole_number_of_tokens() {
+    for suffix in ["/overrides/maxTokens", "/extensions/context_window"] {
+        let mut wizard = pi_at(suffix);
+        let id = wizard.question().unwrap().unwrap().id().to_owned();
+        type_text(&mut wizard, "128k");
+        wizard.press(key(KeyCode::Enter));
+        assert_eq!(wizard.question().unwrap().unwrap().id(), id);
+        assert_eq!(
+            wizard.error.as_deref(),
+            Some("Enter a whole number of tokens."),
+            "{suffix}"
+        );
+        wizard.press(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        type_text(&mut wizard, "131072");
+        wizard.press(key(KeyCode::Enter));
+        assert!(wizard.error.is_none(), "{suffix}: {:?}", wizard.error);
+        assert_eq!(
+            wizard.state().values().pointer(&id),
+            Some(&serde_json::json!(131072)),
+            "{suffix}"
+        );
+    }
+}
+
+const QUIT_PROMPT: &str = "Press Esc again to quit; nothing is saved.";
+
+#[test]
+fn escape_before_any_answer_quits_at_once() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Quit
+    );
+}
+
+#[test]
+fn escape_after_an_answer_asks_once_and_quits_on_the_second_press() {
+    let mut wizard = wizard_at("/metadata/name");
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+    assert!(flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Quit
+    );
+}
+
+#[test]
+fn another_key_dismisses_the_quit_prompt_without_acting() {
+    let mut wizard = wizard_at("/metadata/name");
+    key_action(&mut wizard, key(KeyCode::Esc), false, LARGE);
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Enter), false, LARGE),
+        KeyAction::Handled
+    );
+    assert_eq!(
+        wizard.question().unwrap().unwrap().id(),
+        "/metadata/name",
+        "the dismissing key answered the question"
+    );
+    assert!(!flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    // The next Esc asks again rather than quitting.
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+}
+
+#[test]
+fn escape_leaves_a_custom_answer_for_the_choices() {
+    let mut wizard =
+        wizard_at("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model");
+    let question = wizard.question().unwrap().unwrap();
+    assert!(question.allows_custom_answer());
+    wizard.selected = question.choices().len();
+    wizard.selection_changed = true;
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.custom_answer);
+    assert!(flat(&screen(&wizard, 120, 40)).contains("Esc choices"));
+    type_text(&mut wizard, "org/typed");
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+    assert!(!wizard.custom_answer);
+    assert!(wizard.input.is_empty());
+    assert_eq!(wizard.question().unwrap().unwrap().id(), question.id());
+    assert!(!flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+}
+
+#[test]
+fn ctrl_c_cancels_at_once() {
+    let mut wizard = wizard_at("/metadata/name");
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(
+        key_action(&mut wizard, ctrl_c, false, LARGE),
+        KeyAction::Cancel
+    );
+    assert_eq!(
+        key_action(&mut wizard, ctrl_c, false, SMALL),
+        KeyAction::Cancel
+    );
+}
+
+const LARGE: ratatui::layout::Rect = ratatui::layout::Rect::new(0, 0, 120, 40);
+const SMALL: ratatui::layout::Rect = ratatui::layout::Rect::new(0, 0, 70, 20);
+
+#[test]
+fn a_terminal_too_small_to_show_the_question_ignores_keys_except_quitting() {
+    let mut wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
+    let id = wizard.question().unwrap().unwrap().id().to_owned();
+    for pressed in [
+        key(KeyCode::Enter),
+        key(KeyCode::Down),
+        key(KeyCode::Char('2')),
+        key(KeyCode::Char('x')),
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+    ] {
+        assert_eq!(
+            key_action(&mut wizard, pressed, true, SMALL),
+            KeyAction::Handled,
+            "{pressed:?}"
+        );
+        assert_eq!(wizard.question().unwrap().unwrap().id(), id, "{pressed:?}");
+        assert_eq!(wizard.choice_index(&wizard.question().unwrap().unwrap()), 0);
+        assert!(wizard.input.is_empty(), "{pressed:?}");
+    }
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), true, SMALL),
+        KeyAction::Quit
+    );
+
+    let mut answered = wizard_at("/metadata/name");
+    assert_eq!(
+        key_action(&mut answered, key(KeyCode::Esc), true, SMALL),
+        KeyAction::Handled
+    );
+    assert!(flat(&screen(&answered, 70, 20)).contains(QUIT_PROMPT));
+    assert_eq!(
+        key_action(&mut answered, key(KeyCode::Esc), true, SMALL),
+        KeyAction::Quit
+    );
+}
+
+#[tokio::test]
+async fn escape_during_a_read_skips_it_and_keeps_the_question_on_screen() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let mut escaped = false;
+    discover_before_input(
+        &mut wizard,
+        async |_, cancel: &CancellationToken| {
+            cancel.cancelled().await;
+            Err(Error::Cancelled)
+        },
+        &CancellationToken::new(),
+        &mut std::collections::VecDeque::new(),
+        || {
+            if escaped {
+                Ok(None)
+            } else {
+                escaped = true;
+                Ok(Some(crossterm::event::Event::Key(key(KeyCode::Esc))))
+            }
+        },
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    // The skipped read isn't attempted again on the next pass.
+    discover_before_input(
+        &mut wizard,
+        async |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
+            panic!("read again: {queries:?}")
+        },
+        &CancellationToken::new(),
+        &mut std::collections::VecDeque::new(),
+        || Ok(None),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
 }

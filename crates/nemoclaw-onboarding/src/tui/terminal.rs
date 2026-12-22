@@ -243,6 +243,7 @@ pub(crate) async fn run(
     discover: bool,
     express: ExpressMode,
     output: &Path,
+    release_warning: Option<String>,
 ) -> Result<Option<Saved>, Box<dyn std::error::Error>> {
     let mut guard = TerminalGuard::enter()?;
     let area = crossterm::terminal::size().map(|(width, height)| Rect::new(0, 0, width, height))?;
@@ -270,6 +271,9 @@ pub(crate) async fn run(
     let mut wizard = JourneyWizard::new(capabilities, state)
         .with_local_engine_candidates(nemoclaw_discovery::local_engine_candidates())
         .with_output(output.to_owned());
+    if let Some(warning) = release_warning {
+        wizard = wizard.with_release_warning(warning);
+    }
     let mut needs_render = true;
     let mut queued_events = VecDeque::new();
     // Keep the header alive while a read holds the questionnaire.
@@ -338,7 +342,10 @@ pub(crate) async fn run(
             continue;
         }
         if let Event::Paste(text) = &event {
-            wizard.paste(text);
+            // Like a key, a paste must not change a question the screen doesn't show.
+            if !super::view::too_small(stage.borrow_mut().terminal.get_frame().area()) {
+                wizard.paste(text);
+            }
             needs_render = true;
             continue;
         }
@@ -351,11 +358,12 @@ pub(crate) async fn run(
         // A key never waits for a transition: it finishes any still playing.
         stage.borrow_mut().motion.skip();
         needs_render = true;
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return Err(Error::Cancelled.into());
-        }
-        if key.code == KeyCode::Char('d') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            if wizard.can_delegate() {
+        let area = stage.borrow_mut().terminal.get_frame().area();
+        match key_action(&mut wizard, key, discover, area) {
+            KeyAction::Cancel => return Err(Error::Cancelled.into()),
+            KeyAction::Quit => return Ok(None),
+            KeyAction::Handled => {}
+            KeyAction::Delegate => {
                 let document = wizard
                     .state()
                     .resolve(&wizard.capabilities)
@@ -383,7 +391,8 @@ pub(crate) async fn run(
                             wizard.remember(observations);
                             wizard.delegate();
                         }
-                        Ok(None) => return Ok(None),
+                        // Esc cancels the read, not the questionnaire.
+                        Ok(None) => {}
                         Err(Error::Cancelled) => return Err(Error::Cancelled.into()),
                         Err(error) => wizard.error = Some(error.to_string()),
                     }
@@ -392,17 +401,8 @@ pub(crate) async fn run(
                         "Target discovery is unavailable. Continue answering individually.".into(),
                     );
                 }
-            } else {
-                wizard.error =
-                    Some("Press Enter to accept the current answer before delegating.".into());
             }
-            continue;
-        }
-        match key.code {
-            // Esc closes an open filter first; otherwise it quits.
-            KeyCode::Esc if wizard.filtering() => wizard.press(key),
-            KeyCode::Esc => return Ok(None),
-            KeyCode::Enter if discover && wizard.reviewing() => {
+            KeyAction::Review => {
                 stage
                     .borrow_mut()
                     .scan(&wizard, "Checking your environment…")?;
@@ -415,15 +415,77 @@ pub(crate) async fn run(
                 )
                 .await
                 {
-                    Ok(true) => {}
-                    Ok(false) => return Ok(None),
+                    // Esc cancels the check and keeps the review open.
+                    Ok(true | false) => {}
                     Err(Error::Cancelled) => return Err(Error::Cancelled.into()),
                     Err(error) => wizard.error = Some(error.to_string()),
                 }
             }
-            _ => wizard.press(key),
         }
     }
+}
+
+/// What the questionnaire loop does with a key once [`key_action`] has
+/// applied what only changes the questionnaire.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum KeyAction {
+    /// Ctrl+C: stop as cancelled.
+    Cancel,
+    /// Esc confirmed: leave without saving.
+    Quit,
+    /// Ctrl+D: read the target and use defaults for the rest.
+    Delegate,
+    /// Enter on the review: read the target again, then save.
+    Review,
+    /// The key changed the questionnaire, or nothing.
+    Handled,
+}
+
+/// Apply `key` to `wizard` on a terminal of `area`, and say what the loop
+/// must do that the wizard can't: cancel, quit, or read the target.
+pub(super) fn key_action(
+    wizard: &mut JourneyWizard,
+    key: crossterm::event::KeyEvent,
+    discover: bool,
+    area: Rect,
+) -> KeyAction {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    if key.code == KeyCode::Char('c') && control {
+        return KeyAction::Cancel;
+    }
+    if key.code == KeyCode::Esc {
+        // Esc closes an open filter first.
+        if wizard.filtering() {
+            wizard.press(key);
+            return KeyAction::Handled;
+        }
+        return if wizard.escape() {
+            KeyAction::Quit
+        } else {
+            KeyAction::Handled
+        };
+    }
+    // Any other key takes back the first Esc, and does nothing else.
+    if wizard.quit_pending {
+        wizard.dismiss_quit();
+        return KeyAction::Handled;
+    }
+    // A key must not answer a question the screen doesn't show.
+    if super::view::too_small(area) {
+        return KeyAction::Handled;
+    }
+    if key.code == KeyCode::Char('d') && control {
+        if wizard.can_delegate() {
+            return KeyAction::Delegate;
+        }
+        wizard.error = Some("Press Enter to accept the current answer before delegating.".into());
+        return KeyAction::Handled;
+    }
+    if key.code == KeyCode::Enter && discover && wizard.reviewing() {
+        return KeyAction::Review;
+    }
+    wizard.press(key);
+    KeyAction::Handled
 }
 
 /// Run the celebratory wave down the completed steps. Any key ends it at
@@ -642,6 +704,7 @@ fn target_probe(wizard: &JourneyWizard) -> Vec<DiscoveryQuery> {
     queries.extend(model_catalog_probe(wizard));
     queries.extend(credential_probe(wizard));
     queries.extend(image_probe(wizard));
+    queries.retain(|query| !wizard.skipped_reads.contains(query));
     queries
 }
 
@@ -670,7 +733,7 @@ pub(super) fn image_probe(wizard: &JourneyWizard) -> Vec<DiscoveryQuery> {
 /// Read the target again for the reviewed document, then save it only when
 /// the target's verdict is the one the review showed; otherwise the review
 /// shows the new verdict and the next Enter saves. `false` means the user
-/// escaped while it was being read.
+/// escaped while it was being read, which leaves the review open.
 pub(super) async fn accept_review(
     wizard: &mut JourneyWizard,
     read: impl AsyncFnOnce(
@@ -756,7 +819,8 @@ pub(super) fn model_catalog_probe(wizard: &JourneyWizard) -> Option<DiscoveryQue
 
 /// Read the target and, on the welcome screen once this machine's engines
 /// have answered, check whether it qualifies for Express. `false` means the
-/// user escaped while a read was in progress.
+/// user pressed Esc on the welcome screen once Express was checked, which
+/// quits: nothing has been answered.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal helper taking the terminal loop's I/O callbacks so tests drive it directly"
@@ -774,7 +838,7 @@ pub(super) async fn prepare_before_input(
     mut poll: impl FnMut() -> io::Result<Option<Event>>,
     mut draw: impl FnMut(&JourneyWizard) -> io::Result<()>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
-    if !discover_before_input(
+    discover_before_input(
         wizard,
         &read_target,
         cancel,
@@ -782,10 +846,7 @@ pub(super) async fn prepare_before_input(
         &mut poll,
         &mut draw,
     )
-    .await?
-    {
-        return Ok(false);
-    }
+    .await?;
     if express_pending(wizard, express) {
         draw(wizard)?;
         let discovery_cancel = cancel.child_token();
@@ -798,7 +859,9 @@ pub(super) async fn prepare_before_input(
         )
         .await?
         else {
-            return Ok(false);
+            // Esc cancels the read: the welcome screen offers no Express.
+            wizard.express_checked = true;
+            return Ok(true);
         };
         if check_express(wizard, express, host)? {
             // Keys typed while the welcome screen offered only "Press Enter
@@ -822,8 +885,8 @@ pub(super) async fn prepare_before_input(
                 }
             }
         }
-        if wizard.started
-            && !discover_before_input(
+        if wizard.started {
+            discover_before_input(
                 wizard,
                 &read_target,
                 cancel,
@@ -831,9 +894,7 @@ pub(super) async fn prepare_before_input(
                 &mut poll,
                 &mut draw,
             )
-            .await?
-        {
-            return Ok(false);
+            .await?;
         }
     }
     Ok(true)
@@ -849,7 +910,8 @@ async fn read_host(cancel: &CancellationToken) -> Result<Host, Error> {
 /// Read what the journey needs from the target before it takes input, drawing
 /// the screen before each read. A read can answer the question on screen, as
 /// the one local image does, and the next question can need a read of its
-/// own, such as the model catalog. `false` means the user escaped.
+/// own, such as the model catalog. Esc cancels a read and leaves it unread:
+/// the screen shows without what the read would have said.
 pub(super) async fn discover_before_input(
     wizard: &mut JourneyWizard,
     read: impl AsyncFn(Vec<DiscoveryQuery>, &CancellationToken) -> Result<DiscoveryObservations, Error>,
@@ -857,25 +919,35 @@ pub(super) async fn discover_before_input(
     queued_events: &mut VecDeque<Event>,
     mut poll: impl FnMut() -> io::Result<Option<Event>>,
     mut draw: impl FnMut(&JourneyWizard) -> io::Result<()>,
-) -> Result<bool, Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let queries = target_probe(wizard);
         if queries.is_empty() {
-            return Ok(true);
+            return Ok(());
         }
         draw(wizard)?;
         let asked = current_question(wizard);
-        if !ask_target(wizard, &read, queries, cancel, queued_events, &mut poll).await? {
-            return Ok(false);
+        if !ask_target(
+            wizard,
+            &read,
+            queries.clone(),
+            cancel,
+            queued_events,
+            &mut poll,
+        )
+        .await?
+        {
+            wizard.skipped_reads.extend(queries);
+            continue;
         }
         if current_question(wizard) == asked {
-            return Ok(true);
+            return Ok(());
         }
     }
 }
 
 /// Ask the target with `read` and keep what it says. `false` means the user
-/// escaped while it was being read, which abandons the questionnaire.
+/// escaped while it was being read, which cancels the read.
 pub(super) async fn ask_target(
     wizard: &mut JourneyWizard,
     read: impl AsyncFnOnce(

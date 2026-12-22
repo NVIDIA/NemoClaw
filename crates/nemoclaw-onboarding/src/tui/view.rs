@@ -78,12 +78,18 @@ impl JourneyWizard {
     fn render_frame(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>, scene: &Scene) {
         let area = frame.area();
         self.hero.set(None);
-        if area.width < 72 || area.height < 24 {
+        if too_small(area) {
+            let mut text =
+                "NEMOCLAW\n\nThis experience needs a 72 × 24 terminal.\nResize to continue."
+                    .to_owned();
+            if self.quit_pending {
+                text.push_str("\n\n");
+                text.push_str(super::app::QUIT_PROMPT);
+            }
             frame.render_widget(
-                Paragraph::new(
-                    "NEMOCLAW\n\nThis experience needs a 72 × 24 terminal.\nResize to continue.",
-                )
-                .style(Style::new().fg(NVIDIA_GREEN)),
+                Paragraph::new(text)
+                    .style(Style::new().fg(NVIDIA_GREEN))
+                    .wrap(Wrap { trim: false }),
                 area,
             );
             return;
@@ -302,9 +308,19 @@ impl JourneyWizard {
                 Style::new().fg(WARNING),
             )));
         }
-        if let Some(note) = question.note() {
+        if let Some(note) = self.note(question) {
             lines.push(Line::from(Span::styled(
-                terminal_text(note),
+                terminal_text(&note),
+                Style::new().fg(WARNING),
+            )));
+        }
+        if let Some(warning) = self
+            .release_warning
+            .as_ref()
+            .filter(|_| is_sandbox_image(question))
+        {
+            lines.push(Line::from(Span::styled(
+                terminal_text(warning),
                 Style::new().fg(WARNING),
             )));
         }
@@ -866,7 +882,13 @@ impl JourneyWizard {
             } else {
                 "⇧Tab"
             };
-            format!("{entry}     Enter  continue     {back}  back     Esc  quit")
+            // Esc leaves a custom answer's text for the choices.
+            let escape = if self.custom_answer {
+                "choices"
+            } else {
+                "quit"
+            };
+            format!("{entry}     Enter  continue     {back}  back     Esc  {escape}")
         };
         let (controls, color) = match &self.error {
             Some(error) => (terminal_text(error), WARNING),
@@ -888,6 +910,17 @@ impl JourneyWizard {
             );
         }
     }
+}
+
+/// Whether `area` is too small to show the questionnaire, which then only
+/// asks for a larger terminal.
+pub(super) fn too_small(area: Rect) -> bool {
+    area.width < 72 || area.height < 24
+}
+
+/// Whether `question` asks for a sandbox's image.
+fn is_sandbox_image(question: &JourneyQuestion) -> bool {
+    question.id().starts_with("/spec/sandboxes/") && question.id().ends_with("/image/ref")
 }
 
 fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {

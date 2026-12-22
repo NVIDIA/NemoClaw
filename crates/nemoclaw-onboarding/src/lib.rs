@@ -55,9 +55,6 @@ pub async fn author(
         cancel,
     )
     .await?;
-    if let Some(warning) = warning {
-        eprintln!("{warning}");
-    }
     if express == ExpressMode::Require && (!discover || !matches!(source, Source::Defaults)) {
         return Err("Express needs discovery and the built-in defaults, not a template".into());
     }
@@ -66,8 +63,19 @@ pub async fn author(
         _ => ExpressMode::Off,
     };
     let state = load_journey(source, &capabilities)?;
-    let Some(saved) = tui::run(capabilities, state, cancel, discover, express, output).await?
+    let Some(saved) = tui::run(
+        capabilities,
+        state,
+        cancel,
+        discover,
+        express,
+        output,
+        warning,
+    )
+    .await?
     else {
+        // The terminal is restored: say why nothing was written.
+        report_cancelled(&mut std::io::stderr());
         return Ok(false);
     };
     if cancel.is_cancelled() {
@@ -79,6 +87,11 @@ pub async fn author(
         .receipt
         .write(&mut std::io::stderr(), tui::color_enabled());
     Ok(true)
+}
+
+/// Tell the user that leaving onboarding wrote nothing.
+fn report_cancelled(out: &mut impl Write) {
+    let _ = writeln!(out, "Onboarding cancelled; nothing was saved.");
 }
 
 fn load_journey(
@@ -269,6 +282,16 @@ fn write_path(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_onboarding_says_that_nothing_was_saved() {
+        let mut out = Vec::new();
+        report_cancelled(&mut out);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Onboarding cancelled; nothing was saved.\n"
+        );
+    }
 
     #[test]
     fn onboarding_offers_network_presets() {
