@@ -1433,6 +1433,11 @@ RUN test "$(stat -c '%U:%G %a' /sandbox/.hermes/runtime)" = "gateway:sandbox 277
         /sandbox/.hermes/skills
 
 # Pin config hash at build time for config and environment integrity verification at startup.
+# Keep these state updates in one layer to preserve OpenShell's import headroom.
+# Publish the mutable in-tree compatibility hash used by runtime checks.
+# Keep the shared NemoClaw state root consistent across every shipped agent.
+# The root-owned sticky directory protects the managed-startup transaction
+# receipt while leaving the named plugin state directories sandbox-writable.
 RUN install -d -o root -g root -m 0755 /etc/nemoclaw \
     && sha256sum /sandbox/.hermes/config.yaml /sandbox/.hermes/.env \
     > /etc/nemoclaw/hermes.config-hash \
@@ -1442,17 +1447,11 @@ RUN install -d -o root -g root -m 0755 /etc/nemoclaw \
         /etc/nemoclaw/hermes-mcp-transaction.lock \
     && chmod 444 \
         /etc/nemoclaw/hermes.config-hash \
-        /etc/nemoclaw/hermes-mcp-transaction.lock
-
-# Publish the mutable in-tree compatibility hash used by runtime checks.
-RUN cp /etc/nemoclaw/hermes.config-hash /sandbox/.hermes/.config-hash \
+        /etc/nemoclaw/hermes-mcp-transaction.lock \
+    && cp /etc/nemoclaw/hermes.config-hash /sandbox/.hermes/.config-hash \
     && chmod 640 /sandbox/.hermes/.config-hash \
-    && chown sandbox:sandbox /sandbox/.hermes/.config-hash
-
-# Keep the shared NemoClaw state root consistent across every shipped agent.
-# The root-owned sticky directory protects the managed-startup transaction
-# receipt while leaving the named plugin state directories sandbox-writable.
-RUN chown sandbox:sandbox /sandbox/.bashrc /sandbox/.profile \
+    && chown sandbox:sandbox /sandbox/.hermes/.config-hash \
+    && chown sandbox:sandbox /sandbox/.bashrc /sandbox/.profile \
     && chmod 644 /sandbox/.bashrc /sandbox/.profile \
     && chown root:root /sandbox/.nemoclaw \
     && chmod 1755 /sandbox/.nemoclaw \
