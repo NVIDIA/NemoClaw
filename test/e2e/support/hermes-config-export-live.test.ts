@@ -189,6 +189,10 @@ async function runEnabledFixture(
       redactionValues,
       sandboxName: "hermes",
       validateWithPinnedV1: mocks.validateWithPinnedV1,
+      releasePins: {
+        latestStableRelease: async () => V1_RELEASE_PINS.release,
+        releasePins: async () => V1_RELEASE_PINS,
+      },
     } as unknown as Parameters<typeof verifyHermesConfigExportLive>[0]);
   } finally {
     dispose?.();

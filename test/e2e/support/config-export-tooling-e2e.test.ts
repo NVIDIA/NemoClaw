@@ -242,6 +242,10 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       redactionValues: [OPENCLAW_TOOLING_MCP_SECRET],
       sandboxName: "alpha",
       validateWithPinnedV1: () => parsedSummary,
+      releasePins: {
+        latestStableRelease: async () => "v0.1.0",
+        releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
+      },
     });
     disposables.map((fn) => fn());
 

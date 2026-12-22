@@ -30,7 +30,7 @@ import type { CleanupRegistry } from "./cleanup.ts";
 import { resultText } from "./clients/command.ts";
 import type { HostCliClient } from "./clients/host.ts";
 import { type SandboxClient, trustedSandboxShellScript } from "./clients/sandbox.ts";
-import { expectedExportImageRef } from "./config-export-image-evidence.ts";
+import { expectedExportImageRef, type ReleasePinSource } from "./config-export-image-evidence.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "./paths.ts";
 import {
   inspectConfigExportArtifactSafety,
@@ -65,6 +65,8 @@ export interface OpenClawToolingConfigExportLiveInput {
   readonly sandbox: SandboxClient;
   readonly sandboxName: string;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
+  /** Replaces the GitHub release lookup, for unit tests. */
+  readonly releasePins?: ReleasePinSource;
 }
 
 export interface OpenClawToolingConfigExportPublishedEvidence {
@@ -398,16 +400,7 @@ export async function verifyOpenClawToolingConfigExportLive(
 
     const exported = await input.host.command(
       "node",
-      [
-        CLI_ENTRYPOINT,
-        "config",
-        "export",
-        input.sandboxName,
-        "--output",
-        outputPath,
-        "--version",
-        "v0.1.0",
-      ],
+      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", outputPath],
       {
         artifactName: "openclaw-tooling-config-export",
         cwd: REPO_ROOT,
@@ -431,7 +424,7 @@ export async function verifyOpenClawToolingConfigExportLive(
     const actualSummary = validateConsumer(raw);
     const expectedSummary = expectedConsumerSummary(
       input.sandboxName,
-      expectedExportImageRef(raw, "nvidia.fabric.openclaw"),
+      await expectedExportImageRef(raw, "nvidia.fabric.openclaw", input.releasePins),
       expectedSkillDir,
       mcpUrl,
     );

@@ -328,6 +328,10 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
             revision: V1ALPHA1_CHECKED_REVISION,
             document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
           }),
+        releasePins: {
+          latestStableRelease: async () => "v0.1.0",
+          releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
+        },
       });
     } catch (caught) {
       error = caught instanceof Error ? caught : new Error(String(caught));
