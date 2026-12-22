@@ -965,6 +965,44 @@ fn provider_mirror_quotes_a_bundle_path_with_spaces() {
 }
 
 #[test]
+fn destination_ca_is_checked_before_a_gateway_exists() {
+    struct DesktopCa(String);
+    impl Secrets for DesktopCa {
+        fn resolve(&self, name: &str) -> Result<String, crate::ObservationError> {
+            assert_eq!(name, "DESKTOP_CA_FILE");
+            Ok(self.0.clone())
+        }
+    }
+    let temporary = tempfile::tempdir_in(".").unwrap();
+    let path = temporary.path().join("ca.pem");
+    let mut input: Value = serde_saphyr::from_str(include_str!(
+        "../../../../examples/platforms/docker/gateway-only.yaml"
+    ))
+    .unwrap();
+    input["spec"]["gateway"]["target"]["docker"]["additionalCaBundle"] =
+        json!({"env": "DESKTOP_CA_FILE"});
+    let document = Document::parse(input.to_string().as_bytes()).unwrap();
+    let deployment = Deployment::new(temporary.path(), Path::new("unused-bundle"))
+        .with_secrets(Arc::new(DesktopCa(path.to_string_lossy().into_owned())));
+    let run =
+        |gateway_only| deployment.provider_environment(&document, temporary.path(), gateway_only);
+    assert!(run(false).is_err(), "missing file");
+    assert!(
+        !run(true).unwrap().contains_key("DESKTOP_CA_FILE"),
+        "export reads no data sources"
+    );
+    let ca = rcgen::generate_simple_self_signed(vec!["desktop.test".into()]).unwrap();
+    std::fs::write(&path, ca.cert.pem()).unwrap();
+    let env = run(false).unwrap();
+    assert_eq!(
+        Path::new(&env["DESKTOP_CA_FILE"]),
+        std::path::absolute(&path).unwrap()
+    );
+    std::fs::write(&path, ca.signing_key.serialize_pem()).unwrap();
+    assert!(run(false).is_err(), "invalid replacement");
+}
+
+#[test]
 fn gateway_observation_resolves_only_gateway_credentials() {
     struct GatewayValues;
     impl Secrets for GatewayValues {

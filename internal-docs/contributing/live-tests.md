@@ -154,7 +154,7 @@ Every scenario checks the same successful path:
 Failure, recovery, drift, export, and reapply behavior belong to the [HCL integration tests](integration-tests.md), which run against fixtures.
 The hosted cases make real hosted inference requests, which may incur charges.
 
-The workflows destroy each deployment in a separate step after success, failure, or cancellation only when `reports/processes.json` confirms shutdown with `stopped == true`. They upload outcome reports with the destroy receipt.
+The workflows run state-based destroy in a separate step after success, failure, or cancellation only when `reports/processes.json` confirms graceful shutdown with `stopped == true`. They upload outcome reports with the destroy receipt.
 Requests, replies, command output, and credentials stay in the run's private `work` directory.
 CI / Bundle runs the selected hosted cases from Linux AMD64's test archive, bundle, and live images, except on a fork's pull request, and adds the GPU cases through Live / HCL, from the same artifacts, on `v1` pushes and manual runs; each case's document decides [where it runs](testing.md#live-suites), and the plan [selects the cases](testing.md#live-suites) a pull request affects. To run either set alone against a candidate, such as an OpenShell, Fabric, or agent image upgrade, run CI / Bundle by hand with `suite=hcl`, as [below](#dgx-station-and-spark-on-colossus), which builds the Linux bundle, test executables, and images and runs only the HCL cases, or run a case by hand as below.
 
@@ -267,13 +267,15 @@ minutes for commands to finish saving state. The dedicated Linux supervisor
 adopts and waits for orphaned workers, including those in separate process
 groups. It waits without sending another interrupt: the worker may already
 have received one through its original group or CLI parent, and a second can
-force OpenTofu to abandon its state save. Destroy runs only after the
-supervisor confirms shutdown in `reports/processes.json`. A forced stop or
-missing receipt leaves shutdown unconfirmed and preserves the run, except after
-a cancellation on Station or Spark. GitHub kills a cancelled step's shell within
-10 seconds, so the step ends the supervisor's whole session, and Destroy removes
-that attempt's UID-labeled containers and its gateway's sandbox containers,
-running ones included, in place of SDK destroy.
+force OpenTofu to abandon its state save. State-based destroy runs only after the supervisor confirms graceful shutdown
+(`stopped == true`) in `reports/processes.json`. On persistent hardware runners
+(Station, Spark, and RTX Spark), when graceful shutdown is unconfirmed, Destroy
+removes that attempt's UID-labeled containers and its gateway's sandbox
+containers, running ones included, in place of SDK destroy after either job
+cancellation—where GitHub kills a cancelled step's shell within 10 seconds and
+the step ends the supervisor's whole session—or a forced stop whose receipt
+confirms every owned process exited (`started == true` and `terminated == true`).
+A missing receipt or unconfirmed process termination preserves the run.
 
 Destroy, model-cache recovery, and retained-resource removal have limits of
 five, two, and one minute, respectively. Missing or invalid deployment state
@@ -322,8 +324,8 @@ The case records cache availability and publication or release outcomes in
 mounting; uncertain mount state fails the case. Cache-enabled attempts require a
 fresh reports directory so retries cannot overwrite pending recovery records.
 A separate always-run cleanup attempts mount recovery only after SDK destroy
-and independent Docker cleanup succeed, or after a cancelled attempt's forced
-container removal. A failed, cancelled, or timed-out
+and independent Docker cleanup succeed, or after a cancelled or forcibly
+terminated attempt's forced container removal. A failed, cancelled, or timed-out
 Destroy step preserves the mount for recovery. Its
 `reports/model-cache-cleanup.json` must confirm success. Recovery preserves live
 holders, container references, and mounts whose identity cannot be established.

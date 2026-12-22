@@ -30,6 +30,8 @@ mod journey_known_answers;
 mod journey_resolution;
 #[path = "journey_tree_preview.rs"]
 mod journey_tree_preview;
+#[path = "network_tiers.rs"]
+mod network_tiers;
 #[path = "onboarding_journey_presets.rs"]
 mod onboarding_journey_presets;
 #[path = "partial_documents.rs"]

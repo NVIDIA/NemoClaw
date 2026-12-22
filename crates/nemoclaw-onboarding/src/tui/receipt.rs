@@ -44,6 +44,7 @@ impl Receipt {
             target: resolution
                 .target_assessment()
                 .map(|assessment| assessment.status),
+            network_tier: wizard.state().network_tier(),
         };
         Self {
             name: Some(document.metadata.name.clone()),

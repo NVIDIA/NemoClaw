@@ -16,7 +16,7 @@ Each command takes the following input and has the following result:
 
 | Syntax | Input | Result and Effect |
 |---|---|---|
-| `nemoclaw onboard [FILE]` | Optional supported YAML template | Interactive authoring. Reads the target without changing it and saves validated YAML to a new file. |
+| `nemoclaw onboard [FILE]` | Optional supported YAML template | Interactive authoring. Saves validated YAML to a new file, previews `plan`, and asks before running `apply`. Pass `--write-only` to save YAML only. |
 | `nemoclaw plan FILE` | YAML path or `-` for stdin | Text preview. Observes resources without mutating runtime resources. |
 | `nemoclaw plan --destroy` | Retained state, without YAML | Text preview of workload deletion and retention. |
 | `nemoclaw apply FILE` | YAML path or `-` for stdin | Text result. Computes a checked plan and applies it. |
@@ -118,8 +118,10 @@ Read [deployment lifecycle](../build-deploy/usage.md) and preview deletion befor
 It uses the template's answers as suggestions, or built-in defaults when no template is supplied.
 The output defaults to `deployment.yaml`.
 Onboarding never overwrites an existing file.
-It requires a terminal and does not create deployment state or apply resources.
-It reads the target's engines, the selected image, and the model catalog without a bundle or OpenTofu.
+It requires a terminal.
+During authoring, it reads the target's engines, the selected image, and the model catalog without modifying runtime resources.
+After saving, it runs `plan` against the saved file, asks before running `apply`, and offers to open an interactive terminal UI or start a foreground dashboard port forward when available.
+Pass `--write-only` to stop after saving without loading a bundle, touching `--state-dir`, or running `plan` or `apply`.
 An unverified read or absent image can leave an advisory and allow saving. A confirmed conflict blocks saving.
 The saved file holds only the template's values and your answers.
 `plan` fills the omitted fields with the defaults of the release in use.
@@ -207,6 +209,7 @@ Each option applies to the commands in its scope:
 | `--output FILE`, `-o FILE` | `export`, `onboard` | Write YAML to a file. Onboarding requires a new file. |
 | `--express` | `onboard` | Start [Express](../get-started/onboard.md#using-express-on-dgx-spark-and-dgx-station) without the offer, or fail with the reason this machine doesn't qualify. Cannot be combined with a template or `--no-express`. |
 | `--no-express` | `onboard` | Don't read this machine for Express or offer it. Cannot be combined with a template. |
+| `--write-only` | `onboard` | Save deployment YAML without loading a bundle, touching `--state-dir`, or running `plan` or `apply`. |
 | `--output FORMAT`, `-o FORMAT` | `plan`, `apply`, `destroy` | Select `text` (default) or `json`, including destroy previews. |
 | `--non-interactive` | `plan`, `apply` | Resolve credentials from `NAME` or the file that `NAME_FILE` names. Fail instead of prompting for unresolved required references. |
 | `--destroy` | `plan` | Preview destroy. Cannot be combined with a YAML input. |

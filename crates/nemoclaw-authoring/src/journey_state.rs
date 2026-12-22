@@ -23,8 +23,9 @@ use crate::{
     diagnostics::diagnostic,
     identity::new_deployment_uid,
     journey_definition::{
-        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, NETWORK_PRESETS, adapter_field,
-        adapter_schema, harness_question, is_harness_question, native_field, sandbox_path,
+        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, NETWORK_PRESETS, NETWORK_TIER,
+        adapter_field, adapter_schema, harness_question, is_harness_question, native_field,
+        sandbox_path,
     },
     sdk_schema::{
         finite_choices, sdk_discriminator, sdk_exclusive_required_fields, sdk_field_possible,
@@ -72,6 +73,7 @@ pub enum AgentImageSource {
 enum QuestionTarget {
     DeploymentName,
     NetworkPresets,
+    NetworkTier,
     Harness,
     SdkField { path: String, role: SdkFieldRole },
     StructuralForm { path: String },

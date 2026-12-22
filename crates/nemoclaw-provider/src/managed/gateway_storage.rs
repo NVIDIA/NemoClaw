@@ -227,7 +227,7 @@ impl Engine {
         if !id.is_empty() && id != actual {
             return Err(ObservationError::BindingMismatch.into());
         }
-        Ok(Some((actual, GATEWAY_DATA_PATH.into())))
+        Ok(Some((actual, volume.mountpoint)))
     }
     async fn credential_key(
         &self,
