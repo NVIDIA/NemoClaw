@@ -42,7 +42,8 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
 4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
    Ctrl+D confirms the image only when the image is already on the engine, and a release image usually is not pulled yet.
-   **Esc** exits without saving.
+   While you type a custom answer, **Esc** leaves the text field.
+   At a question, **Esc** asks you to confirm before onboarding quits; onboarding then exits without saving and says that nothing was saved.
 
 ## Using Express on DGX Spark and DGX Station
 
@@ -151,8 +152,8 @@ The file names credential variables, not values.
    Onboarding can omit settings that the deployment uses by default, such as `network.tier: isolated`.
    The summary describes the resulting default network access.
 6. Press **Enter** on the review screen to save.
-   - By default, onboarding runs `plan` against the saved file, shows a concise summary of what will start, and asks before running `apply`.
-   - Confirming runs `apply`, prompts with hidden terminal input for any credentials missing from the environment, prints interactive access commands (terminal UI, dashboard, and sandbox shell), and offers to open the terminal UI or start a foreground dashboard port forward.
+   - By default, onboarding runs `plan` against the saved file, shows a concise summary of what will start, and asks `Launch NAME now? [y/N]` before running `apply`.
+   - Confirming runs `apply` and prompts with hidden terminal input for any credentials missing from the environment. The prompt shows where to get the key when the provider has a key page, and asks again on an empty answer. Onboarding then prints interactive access commands (terminal UI, dashboard, and sandbox shell), and offers to open the terminal UI or start a foreground dashboard port forward.
    - Declining keeps the saved YAML and prints the `nemoclaw apply` command for later.
    - If `plan` or `apply` fails or is interrupted after saving, the YAML stays on disk, the output names the saved file and retry command, and `nemoclaw diagnostics` captures the failed setup.
    - Pass `--write-only` to save the YAML and exit without running `plan` or `apply`, and pass `--verbose` to show full `plan` and `apply` resource details.
