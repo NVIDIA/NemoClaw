@@ -17,6 +17,7 @@ import {
 import { lookupV1ImagePins } from "./v1-release-pins";
 
 const release = V1_RELEASE_PINS.release;
+const latestV1Release = async () => release;
 const adapter = "nvidia.fabric.hermes";
 const { reference } = V1_RELEASE_PINS.agentImages[0]!;
 const snapshot = hermesSnapshot();
@@ -51,6 +52,7 @@ describe("web search exports by release (#15388)", () => {
       const exported = await exportSnapshots([source()], undefined, undefined, {
         v1Release,
         lookupV1ImagePins: lookup,
+        latestV1Release,
       });
       expect(exported.outcome).toEqual({
         ok: false,
@@ -79,6 +81,7 @@ describe("Classic export release image pins", () => {
       const exported = await exportSnapshots([source()], undefined, undefined, {
         v1Release,
         lookupV1ImagePins,
+        latestV1Release,
       });
       expect(exported.outcome.ok).toBe(true);
       const raw = exported.writeStdout.mock.calls[0]![0];
@@ -112,6 +115,7 @@ describe("Classic export release image pins", () => {
       );
       const fallback = await exportSnapshots([snapshot], undefined, undefined, {
         lookupV1ImagePins,
+        latestV1Release,
       });
       const raw = fallback.writeStdout.mock.calls[0]![0];
       expect((parse(raw) as V1Alpha1Export).spec.sandboxes.alpha?.image.ref).toBe(
@@ -135,27 +139,6 @@ describe("Classic export release image pins", () => {
       expect(refused.publish).not.toHaveBeenCalled();
     },
   );
-
-  it("refuses an unqualified release before making a network request", async () => {
-    const fetchPins = vi.fn();
-    vi.stubGlobal("fetch", fetchPins);
-    const v1Release = "v0.1.2";
-    const exported = await exportSnapshots([snapshot], undefined, undefined, {
-      v1Release,
-      lookupV1ImagePins,
-    });
-    expect(exported.outcome).toEqual({
-      ok: false,
-      failure: {
-        kind: "release-image",
-        release: v1Release,
-        adapter,
-        category: "unsupported-release",
-      },
-    });
-    expect(fetchPins).not.toHaveBeenCalled();
-    expect(exported.writeStdout).not.toHaveBeenCalled();
-  });
 
   it.each([
     ["wrong release", { ...V1_RELEASE_PINS, release: "v0.1.0" }],

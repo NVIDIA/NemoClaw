@@ -27,8 +27,6 @@ import type { ExportObservationResult } from "./observe-export-source";
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const CONFIG_EXPORT_RESULT_VERSION = 1 as const;
-// Add a release after its parser accepts the exported configuration. List the latest first.
-const SUPPORTED_V1_RELEASES = ["v0.1.1", "v0.1.0"] as const;
 // Web search exports write `kind: api` integrations with REST `rules`, which v1 added in
 // NVIDIA/NemoClaw#15365. List each supported release whose parser reads them.
 const V1_RELEASES_WITH_API_RULES: readonly string[] = [];
@@ -66,6 +64,7 @@ export interface ConfigExportDependencies {
     release: string,
     adapter: V1Alpha1FabricHarnessKind,
   ) => Promise<V1ImagePins>;
+  readonly latestV1Release?: () => Promise<string | undefined>;
   readonly createDocumentUid: () => NemoClawConfigDocumentUid;
   readonly publish: (path: string, contents: string, force: boolean) => YamlExportPublication;
   readonly writeStdout: (contents: string) => Promise<void>;
@@ -85,7 +84,7 @@ export type ConfigExportFailure =
       readonly kind: "release-image";
       readonly release: string;
       readonly adapter: V1Alpha1FabricHarnessKind;
-      readonly category: Exclude<V1ImagePin["kind"], "pinned"> | "unsupported-release";
+      readonly category: Exclude<V1ImagePin["kind"], "pinned">;
     }
   | {
       readonly kind: "release-vllm-image";
@@ -150,21 +149,26 @@ function selectedReleaseImages(
   };
 }
 
+/** The requested release, or the latest published one when release pins are looked up. */
+async function targetV1Release(
+  requestedRelease: string | undefined,
+  dependencies: ConfigExportDependencies,
+): Promise<string | undefined> {
+  if (requestedRelease !== undefined || dependencies.lookupV1ImagePins === undefined) {
+    return requestedRelease;
+  }
+  return dependencies.latestV1Release?.();
+}
+
 async function resolveV1ExportImages(
   source: VerifiedExportSource,
   requestedRelease: string | undefined,
+  release: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePins"],
 ): Promise<ResolvedReleaseImages | ReleaseImageFailure> {
-  if (lookup === undefined && requestedRelease === undefined) {
-    return { kind: "resolved", images: {} };
-  }
+  if (release === undefined) return { kind: "resolved", images: {} };
 
-  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
   const adapter = exportFabricAdapter(source.agent);
-  if (!SUPPORTED_V1_RELEASES.some((supported) => supported === release)) {
-    return { kind: "release-image", release, adapter, category: "unsupported-release" };
-  }
-
   const unavailable = { kind: "asset-unavailable" } as const;
   const pins = (await lookup?.(release, adapter)) ?? { agent: unavailable, vllm: unavailable };
   const includeVllm = "serving" in source.inference && source.inference.serving.backend === "vllm";
@@ -177,16 +181,17 @@ async function resolveV1ExportImages(
 
 /**
  * A release whose parser predates `kind: api` rules rejects a web search export. The export
- * targets the requested release, or the default one when it looks up release image pins.
+ * targets the requested release, or the latest published one when it looks up release image pins.
  */
 function webSearchReleaseFailure(
   source: VerifiedExportSource,
-  requestedRelease: string | undefined,
+  targetRelease: string | undefined,
   lookup: ConfigExportDependencies["lookupV1ImagePins"],
 ): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
   if (source.webSearch === undefined) return undefined;
-  if (lookup === undefined && requestedRelease === undefined) return undefined;
-  const release = requestedRelease ?? SUPPORTED_V1_RELEASES[0];
+  if (lookup === undefined && targetRelease === undefined) return undefined;
+  // Without a known latest release, still refuse rather than guess.
+  const release = targetRelease ?? "latest";
   if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
   return { kind: "release-integration", release, field: "source.webSearch" };
 }
@@ -238,17 +243,11 @@ export async function runConfigExport(
       },
     };
   }
-  const image = await resolveV1ExportImages(
-    observation.source,
-    request.v1Release,
-    dependencies.lookupV1ImagePins,
-  );
+  const lookup = dependencies.lookupV1ImagePins;
+  const release = await targetV1Release(request.v1Release, dependencies);
+  const image = await resolveV1ExportImages(observation.source, request.v1Release, release, lookup);
   if (image.kind !== "resolved") return { ok: false, failure: image };
-  const unreadable = webSearchReleaseFailure(
-    observation.source,
-    request.v1Release,
-    dependencies.lookupV1ImagePins,
-  );
+  const unreadable = webSearchReleaseFailure(observation.source, release, lookup);
   if (unreadable) return { ok: false, failure: unreadable };
   const documentUid = dependencies.createDocumentUid();
   const config = buildExportConfig(observation.source, {

@@ -90,6 +90,7 @@ export function mockSupportedLiveSource(
 export async function exportLiveSource(releaseLookup?: {
   readonly v1Release?: string;
   readonly lookupV1ImagePins: NonNullable<ConfigExportDependencies["lookupV1ImagePins"]>;
+  readonly latestV1Release?: ConfigExportDependencies["latestV1Release"];
 }) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
   const publish = vi.fn();
@@ -107,6 +108,7 @@ export async function exportLiveSource(releaseLookup?: {
       writeStdout,
       publish,
       lookupV1ImagePins: releaseLookup?.lookupV1ImagePins,
+      latestV1Release: releaseLookup?.latestV1Release,
     },
   );
   return { result, writeStdout, publish };

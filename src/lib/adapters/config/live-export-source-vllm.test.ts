@@ -48,6 +48,8 @@ import {
 } from "./live-export-source-test-fixture";
 import { managedBraveProfile } from "../../../../test/fixtures/openshell-provider-profile";
 
+const latestV1Release = async () => latestRelease.release;
+
 const STATION_PRESET = "vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4";
 
 function mockManagedVllmSource(
@@ -302,7 +304,11 @@ describe("managed vLLM export pipeline", () => {
       const fetchPins = vi.fn(async () => Response.json(pins));
       vi.stubGlobal("fetch", fetchPins);
       try {
-        const { result, writeStdout } = await exportLiveSource({ v1Release, lookupV1ImagePins });
+        const { result, writeStdout } = await exportLiveSource({
+          v1Release,
+          lookupV1ImagePins,
+          latestV1Release,
+        });
         expect(result).toMatchObject({ ok: true });
         const yaml = writeStdout.mock.calls[0]![0];
         const document = asExportedConfig(YAML.parse(yaml));
@@ -352,7 +358,11 @@ describe("managed vLLM export pipeline", () => {
         vi.fn(async () => Response.json({ ...latestRelease, components: {} })),
       );
       try {
-        const { result, writeStdout } = await exportLiveSource({ v1Release, lookupV1ImagePins });
+        const { result, writeStdout } = await exportLiveSource({
+          v1Release,
+          lookupV1ImagePins,
+          latestV1Release,
+        });
         expect(result).toMatchObject(outcome);
         expect(writeStdout.mock.calls).toEqual(writes);
       } finally {
@@ -649,7 +659,10 @@ describe("managed vLLM export on the pinned v1 SDK (#14580)", () => {
         vi.fn(async () => Response.json(latestRelease)),
       );
       try {
-        const { result, writeStdout } = await exportLiveSource({ lookupV1ImagePins });
+        const { result, writeStdout } = await exportLiveSource({
+          lookupV1ImagePins,
+          latestV1Release,
+        });
         expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
         const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
         expect(Object.values(document.spec.services)).toHaveLength(1);
