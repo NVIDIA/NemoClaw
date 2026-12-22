@@ -108,6 +108,9 @@ pub(crate) async fn run(
     else {
         unreachable!("onboard::run handles only Command::Onboard");
     };
+    if let Some(notice) = onboard_context.existing_deployment_notice(file.as_deref(), output) {
+        let _ = write!(std::io::stderr().lock(), "{notice}");
+    }
     let source = file.as_deref().map_or(
         nemoclaw_onboarding::Source::Defaults,
         nemoclaw_onboarding::Source::Template,
@@ -692,7 +695,7 @@ fn write_saved_failure(
             "{}\n\nConfiguration remains saved at {}.\nRetry with:\n  {}",
             rendered.trim_end(),
             terminal_text(&output_path.display().to_string()),
-            context.follow_up_command(retry_operation, Some(output_path)),
+            context.retry_command(error, retry_operation, Some(output_path)),
         );
     }
 }
@@ -730,6 +733,7 @@ mod tests {
 
     struct FakeExecutor {
         plan_result: Option<Result<OperationResult, String>>,
+        plan_error: Option<Error>,
         apply_result: Option<Result<OperationResult, String>>,
         plan_calls: usize,
         apply_calls: usize,
@@ -742,6 +746,7 @@ mod tests {
         fn succeeding() -> Self {
             Self {
                 plan_result: Some(Ok(planned_result())),
+                plan_error: None,
                 apply_result: Some(Ok(applied_result())),
                 plan_calls: 0,
                 apply_calls: 0,
@@ -762,6 +767,9 @@ mod tests {
         ) -> Result<OperationResult, Box<dyn std::error::Error>> {
             self.plan_calls += 1;
             progress(Progress::Planning);
+            if let Some(error) = self.plan_error.take() {
+                return Err(error.into());
+            }
             match self.plan_result.take().unwrap() {
                 Ok(result) => Ok(result),
                 Err(message) => Err(message.into()),
@@ -937,6 +945,62 @@ mod tests {
         assert!(stderr.contains("Couldn't prepare"), "{stderr}");
         assert!(stderr.contains("saved; state:"), "{stderr}");
         assert!(stderr.contains("nemoclaw plan"), "{stderr}");
+    }
+
+    /// State another deployment holds fails the plan of newly onboarded
+    /// YAML; retrying in the same state would fail the same way.
+    #[tokio::test]
+    async fn plan_over_another_deployments_state_retries_in_a_separate_state_directory() {
+        for verbose in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let output = dir.path().join("deployment.yaml");
+            let state = dir.path().join("state");
+            std::fs::create_dir_all(&state).unwrap();
+            let mut cli = cli_with_state(&state);
+            cli.verbose = verbose;
+            let doc = openclaw_document();
+            let mut executor = FakeExecutor::succeeding();
+            executor.plan_error = Some(Error::Conflict(
+                "state is bound to a different deployment UID or gateway",
+            ));
+            let mut input = tokio::io::BufReader::new(&b"test-key\n"[..]).lines();
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+
+            let outcome = continue_after_save(
+                &cli,
+                &output,
+                &doc,
+                &mut input,
+                &mut stdout,
+                &mut stderr,
+                &CancellationToken::new(),
+                &mut executor,
+            )
+            .await;
+
+            assert_eq!(outcome.exit_code, ExitCode::FAILURE);
+            let stderr = String::from_utf8(stderr).unwrap();
+            assert!(
+                stderr.contains(
+                    "This state directory holds a deployment with a different UID or gateway kind."
+                ),
+                "{stderr}"
+            );
+            assert!(stderr.contains("use the YAML that created it"), "{stderr}");
+            assert!(
+                stderr.contains(&format!(
+                    "nemoclaw plan --state-dir {} {}",
+                    dir.path().join("state-2").display(),
+                    output.display()
+                )),
+                "verbose={verbose}: {stderr}"
+            );
+            assert!(
+                !stderr.contains(&format!("--state-dir {} ", state.display())),
+                "verbose={verbose}: {stderr}"
+            );
+        }
     }
 
     #[tokio::test]

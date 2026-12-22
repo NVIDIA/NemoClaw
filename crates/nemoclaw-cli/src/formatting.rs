@@ -205,13 +205,80 @@ impl RenderContext {
         terminal_text(&command)
     }
 
+    /// The command to retry `operation` after `error`: in this run's state,
+    /// or, when that state holds another deployment, in a separate one.
+    pub(crate) fn retry_command(
+        &self,
+        error: &(dyn std::error::Error + 'static),
+        operation: &str,
+        input: Option<&std::path::Path>,
+    ) -> String {
+        if !binds_another_deployment(error) {
+            return self.follow_up_command(operation, input);
+        }
+        let mut command = self.nemoclaw_in(operation, &separate_state_dir(&self.state_dir));
+        command.push(' ');
+        match input {
+            Some(path) => command.push_str(&shell_word(&path.display().to_string())),
+            None => command.push('-'),
+        }
+        terminal_text(&command)
+    }
+
+    /// When this run's state already holds a deployment, which a newly
+    /// onboarded one can't share, what that means and how to keep them apart:
+    /// `onboard` names the `--state-dir`, `--output`, and `template` to rerun with.
+    pub(crate) fn existing_deployment_notice(
+        &self,
+        template: Option<&std::path::Path>,
+        output: &std::path::Path,
+    ) -> Option<String> {
+        let bytes = std::fs::read(self.state_dir.join("intent.json")).ok()?;
+        let name = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|intent| {
+                intent["document"]["metadata"]["name"]
+                    .as_str()
+                    .map(|name| format!("deployment {}", terminal_text(name)))
+            })
+            .unwrap_or_else(|| "another deployment".into());
+        let separate = separate_state_dir(&self.state_dir);
+        let mut onboard = self.nemoclaw_in("onboard", &separate);
+        if let Some(template) = template {
+            onboard.push(' ');
+            onboard.push_str(&shell_word(&template.display().to_string()));
+        }
+        if output != std::path::Path::new("deployment.yaml") {
+            onboard.push_str(&format!(
+                " --output {}",
+                shell_word(&output.display().to_string())
+            ));
+        }
+        let plan = format!(
+            "{} {}",
+            self.nemoclaw_in("plan", &separate),
+            shell_word(&output.display().to_string())
+        );
+        Some(format!(
+            "  ! The state in {} belongs to {name}. Onboarding creates a new deployment, which can't be planned with that state.\n    To onboard it separately, stop now (Ctrl+C) and run: {}\n    Or finish onboarding, then plan the saved YAML with its own state: {}\n",
+            terminal_text(&self.state_dir.display().to_string()),
+            terminal_text(&onboard),
+            terminal_text(&plan),
+        ))
+    }
+
     /// `nemoclaw OPERATION` with this run's state and bundle selection.
     fn nemoclaw(&self, operation: &str) -> String {
+        self.nemoclaw_in(operation, &self.state_dir)
+    }
+
+    /// `nemoclaw OPERATION` with `state_dir` and this run's bundle selection.
+    fn nemoclaw_in(&self, operation: &str, state_dir: &std::path::Path) -> String {
         let mut command = format!("nemoclaw {operation}");
-        if self.state_dir != std::path::Path::new(".nemoclaw") {
+        if state_dir != std::path::Path::new(".nemoclaw") {
             command.push_str(&format!(
                 " --state-dir {}",
-                shell_word(&self.state_dir.display().to_string())
+                shell_word(&state_dir.display().to_string())
             ));
         }
         if let Some(bundle) = &self.bundle_dir {
@@ -1131,6 +1198,30 @@ fn error_in_chain<'a, T: std::error::Error + 'static>(
     None
 }
 
+/// The SDK's refusal to plan or apply a document in state bound to another
+/// deployment UID or gateway kind.
+const STATE_BOUND_ELSEWHERE: &str = "state is bound to a different deployment UID or gateway";
+
+fn binds_another_deployment(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        error_in_chain::<Error>(error),
+        Some(Error::Conflict(message)) if *message == STATE_BOUND_ELSEWHERE
+    )
+}
+
+/// A sibling of `state_dir` that doesn't exist yet: `.nemoclaw-2`, then
+/// `.nemoclaw-3`, and so on.
+fn separate_state_dir(state_dir: &std::path::Path) -> PathBuf {
+    let Some(name) = state_dir.file_name() else {
+        return state_dir.join(".nemoclaw");
+    };
+    let name = name.to_string_lossy();
+    (2..)
+        .map(|number| state_dir.with_file_name(format!("{name}-{number}")))
+        .find(|candidate| !candidate.exists())
+        .expect("an unused state directory name")
+}
+
 pub(crate) fn error_exit_code(error: &(dyn std::error::Error + 'static)) -> u8 {
     if matches!(error_in_chain::<Error>(error), Some(Error::Cancelled)) {
         130
@@ -1207,6 +1298,17 @@ pub(crate) fn render_error(
         Some(Error::SandboxStartup { .. }) => Some(Cow::Borrowed(
             "Inspect the sandbox with OpenShell using this deployment's gateway and workspace; collect gateway and supervisor logs before cleanup.",
         )),
+        Some(Error::Conflict(STATE_BOUND_ELSEWHERE)) => Some(Cow::Owned(format!(
+            "This state directory holds a deployment with a different UID or gateway kind. To create a separate deployment, plan this YAML with its own state directory{}; to change the existing deployment, use the YAML that created it.",
+            if context.detail == Detail::Concise {
+                ", as Retry shows".to_owned()
+            } else {
+                format!(
+                    ": {}",
+                    context.retry_command(error, "plan", context.input.as_deref())
+                )
+            }
+        ))),
         Some(Error::DockerModelUpdateRefused { service }) => Some(Cow::Owned(format!(
             "To replace the running model container, set spec.services.{service}.updatePolicy: Recreate and apply again; the model is unavailable until the replacement starts. See {}.",
             documentation_url(
@@ -1223,9 +1325,14 @@ pub(crate) fn render_error(
             "{}\n",
             serde_json::to_string_pretty(&details).expect("JSON values serialize")
         ),
-        OutputFormat::Text if context.detail == Detail::Concise => {
-            render_concise_error(&message, interrupted, remaining, help.as_deref(), context)
-        }
+        OutputFormat::Text if context.detail == Detail::Concise => render_concise_error(
+            error,
+            &message,
+            interrupted,
+            remaining,
+            help.as_deref(),
+            context,
+        ),
         OutputFormat::Text => {
             let mut output = format!(
                 "{} {} · {}\n",
@@ -1267,6 +1374,7 @@ pub(crate) fn render_error(
 /// stripping internal OpenTofu wrapper headers while preserving the cause,
 /// remaining-state guidance, saved file path, and retry command.
 fn render_concise_error(
+    error: &(dyn std::error::Error + 'static),
     message: &str,
     interrupted: bool,
     remaining: &str,
@@ -1331,7 +1439,7 @@ fn render_concise_error(
             terminal_text(&context.state_dir.display().to_string()),
             label("Retry"),
             palette.paint(
-                &context.follow_up_command(retry_op, Some(input)),
+                &context.retry_command(error, retry_op, Some(input)),
                 Tone::Accent
             ),
         ));

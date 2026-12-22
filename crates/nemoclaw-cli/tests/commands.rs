@@ -724,6 +724,55 @@ fn onboarding_requires_a_terminal_without_loading_a_bundle_or_creating_state() {
     assert_eq!(fs::read(template).unwrap(), original);
 }
 
+/// Onboarding always authors a new deployment, which state another
+/// deployment holds can't plan; onboard says so before its questions and
+/// how to keep the two apart, without touching that state.
+#[test]
+fn onboarding_over_another_deployments_state_names_it_and_a_separate_state_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path().join(".nemoclaw");
+    fs::create_dir_all(&state).unwrap();
+    let document =
+        nemoclaw_sdk::config::Document::parse(crate::openclaw_example().as_bytes()).unwrap();
+    let name = document.metadata.name.clone();
+    let intent =
+        serde_json::to_vec(&serde_json::json!({"version": 39, "document": document})).unwrap();
+    fs::write(state.join("intent.json"), &intent).unwrap();
+    let output = crate::nemoclaw()
+        .current_dir(directory.path())
+        .arg("onboard")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "The state in .nemoclaw belongs to deployment {name}"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("nemoclaw onboard --state-dir .nemoclaw-2"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("nemoclaw plan --state-dir .nemoclaw-2 deployment.yaml"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read(state.join("intent.json")).unwrap(), intent);
+    assert_eq!(fs::read_dir(&state).unwrap().count(), 1);
+    assert!(!directory.path().join(".nemoclaw-2").exists());
+
+    // Empty state, or none, belongs to no deployment.
+    fs::remove_file(state.join("intent.json")).unwrap();
+    let output = crate::nemoclaw()
+        .current_dir(directory.path())
+        .arg("onboard")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("belongs to deployment"), "{stderr}");
+}
+
 /// On plan and apply `-o` is the output format, so `onboard -o json` most
 /// likely meant one; onboard refuses it instead of writing a file named json.
 #[test]
