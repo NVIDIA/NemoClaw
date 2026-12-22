@@ -18,6 +18,12 @@ import {
   validateNativePodmanRestoreAction,
   validateNativePodmanSetupAction,
 } from "../../../tools/e2e/workflow-boundary.mts";
+import {
+  OPENSHELL_COMPONENTS,
+  privilegedOpenShellInstallLog,
+  requirePrivilegedOpenShellInstallLog,
+  requirePrivilegedOpenShellReuseLog,
+} from "./portable-openshell-handoff.ts";
 import { requireFixture } from "./require-fixture.ts";
 
 const RESTORE_ACTION = path.resolve(".github/actions/restore-native-podman-e2e/action.yaml");
@@ -25,7 +31,6 @@ const SETUP_ACTION = path.resolve(".github/actions/setup-native-podman-e2e/actio
 const FIXED_RESTORE_ROOT = "/usr/lib/nemoclaw-native-podman-e2e/docker-cli-restore";
 const COMMAND_OUTPUT_LIMIT = 64 * 1024;
 const OUTPUT_TRUNCATION_MARKER = "\n[output truncated]\n";
-const OPENSHELL_COMPONENTS = ["openshell", "openshell-gateway", "openshell-sandbox"];
 
 type WorkflowStep = {
   env?: Record<string, unknown>;
@@ -49,31 +54,6 @@ function e2eWorkflowJobs(): Record<string, WorkflowJob> {
     jobs: Record<string, WorkflowJob>;
   };
   return workflow.jobs;
-}
-
-function privilegedOpenShellInstallLog(sourceRoot: string): string {
-  return `${OPENSHELL_COMPONENTS.map(
-    (component) =>
-      `install -o root -g root -m 0755 ${sourceRoot}/${component} /usr/bin/${component}`,
-  ).join("\n")}\n`;
-}
-
-function requirePrivilegedOpenShellInstallLog(log: string, sourceRoot: string): void {
-  requireFixture(
-    log === privilegedOpenShellInstallLog(sourceRoot),
-    "Portable Hermes must install every OpenShell component as root:root with mode 0755",
-  );
-}
-
-function requirePrivilegedOpenShellReuseLog(log: string, destinationRoot: string): void {
-  const expected = `${OPENSHELL_COMPONENTS.flatMap((component) => [
-    `chown root:root ${destinationRoot}/${component}`,
-    `chmod 0755 ${destinationRoot}/${component}`,
-  ]).join("\n")}\n`;
-  requireFixture(
-    log === expected,
-    "Portable Hermes must enforce root:root ownership and mode 0755 on reused components",
-  );
 }
 
 vi.setConfig({ maxConcurrency: 5 });
@@ -815,7 +795,7 @@ set -eu
 if [ "\${1:-}" = scripts/install-openshell.sh ]; then
   install_root="\${XDG_BIN_HOME:-$HOME/.local/bin}"
   mkdir -p "$install_root"
-  for component in openshell openshell-gateway openshell-sandbox; do
+  for component in openshell openshell-gateway openshell-sandbox openshell-driver-docker openshell-driver-podman openshell-driver-vm; do
     printf '#!/bin/sh\\nexit 0\\n' >"$install_root/$component"
     chmod 0755 "$install_root/$component"
   done
@@ -846,7 +826,7 @@ exec /bin/bash "$@"
 set -eu
 if [ "\${1:-}" = scripts/install-openshell.sh ]; then
   [ "$(command -v openshell)" = "$XDG_BIN_HOME/openshell" ]
-  for component in openshell openshell-gateway openshell-sandbox; do
+  for component in openshell openshell-gateway openshell-sandbox openshell-driver-docker openshell-driver-podman openshell-driver-vm; do
     printf '#!/bin/sh\\nexit 7\\n' >"$XDG_BIN_HOME/$component"
     chmod 0755 "$XDG_BIN_HOME/$component"
   done
@@ -886,7 +866,7 @@ set -eu
 if [ "\${1:-}" = scripts/install-openshell.sh ]; then
   [ "$(command -v openshell)" = "$XDG_BIN_HOME/openshell" ]
   rm -f "$XDG_BIN_HOME/openshell"
-  for component in openshell openshell-gateway openshell-sandbox; do
+  for component in openshell openshell-gateway openshell-sandbox openshell-driver-docker openshell-driver-podman openshell-driver-vm; do
     ln "$SUDO_INSTALL_ROOT/$component" "$XDG_BIN_HOME/$component"
   done
   exit 0

@@ -224,16 +224,16 @@ export function candidateSdkLocatorFixture(
       Object.fromEntries(Object.entries(identity).sort(([a], [b]) => a.localeCompare(b))),
     );
   const bundleName =
-    mode === "candidate"
+    mode !== "trusted"
       ? `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}`
       : `reviewed-openshell-sdk-${createHash("sha256")
           .update(`${JSON.stringify(trustedIdentities)}\n`)
           .digest("hex")}`;
   const decision = {
     required: true,
-    candidate: mode === "candidate" ? true : undefined,
+    candidate: mode !== "trusted" ? true : undefined,
     artifactName:
-      mode === "candidate" ? f.sdk.artifactName : f.trusted.sourceRegistryPackage.artifactName,
+      mode !== "trusted" ? f.sdk.artifactName : f.trusted.sourceRegistryPackage.artifactName,
     bundleName,
   };
   const artifact = {
@@ -242,17 +242,17 @@ export function candidateSdkLocatorFixture(
     expired: false,
     workflow_run: {
       id: 44,
-      head_branch: mode === "candidate" ? "upgrade" : "main",
+      head_branch: mode !== "trusted" ? "upgrade" : "main",
       head_repository_id: 888,
     },
   };
   const run = {
     path:
-      mode === "candidate"
+      mode !== "trusted"
         ? ".github/workflows/candidate-upgrade-admission.yaml"
         : ".github/workflows/main.yaml",
     head_sha: sdkCandidateIdentity.candidateSha,
-    head_branch: mode === "candidate" ? "upgrade" : "main",
+    head_branch: mode !== "trusted" ? "upgrade" : "main",
     pull_requests: [
       {
         number: sdkCandidateIdentity.prNumber,
@@ -260,11 +260,16 @@ export function candidateSdkLocatorFixture(
         base: { sha: sdkCandidateIdentity.baseSha },
       },
     ],
-    event: mode === "candidate" ? "pull_request_target" : "push",
+    event: mode !== "trusted" ? "pull_request_target" : "push",
     status: "completed",
     conclusion: "success",
     repository: { full_name: "NVIDIA/NemoClaw" },
     head_repository: { full_name: "NVIDIA/NemoClaw" },
+  };
+  const availability = {
+    missingReads: 0,
+    pendingReads: 0,
+    accessDenied: false,
   };
   const bin = join(root, "bin");
   const trusted = join(root, ".trusted-sdk-package-decision");
@@ -274,27 +279,58 @@ export function candidateSdkLocatorFixture(
   writeFileSync(join(trusted, "ci/reviewed-npm-audit.json"), f.trustedSource);
   writeFileSync(
     join(trusted, "scripts/checks/prepare-ci-npm-install.mts"),
-    "process.stdout.write(process.env.SDK_LOCATOR_DECISION);\n",
+    `process.stdout.write(process.env.SDK_LOCATOR_DECISION);\n`,
   );
+  mkdirSync(join(root, "ci"));
+  writeFileSync(join(root, "ci/reviewed-npm-audit.json"), f.trustedSource);
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env node
 const route = process.argv.find(value => value.startsWith('repos/'));
-if (route?.includes('/actions/artifacts?')) process.stdout.write(process.env.SDK_LOCATOR_ARTIFACTS);
-else if (route?.endsWith('/actions/runs/44')) process.stdout.write(process.env.SDK_LOCATOR_RUN);
+const fs = require('node:fs');
+const stateFile = process.env.SDK_LOCATOR_STATE;
+const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { artifactReads: 0, producerReads: 0, sleeps: 0 };
+const availability = JSON.parse(process.env.SDK_LOCATOR_AVAILABILITY);
+if (availability.accessDenied) {
+  process.stderr.write('private diagnostic'); process.exit(13);
+}
+if (route?.includes('/actions/artifacts?')) {
+  state.artifactReads++;
+  process.stdout.write(state.artifactReads <= availability.missingReads ? '[{"artifacts":[]}]' : process.env.SDK_LOCATOR_ARTIFACTS);
+} else if (route?.endsWith('/actions/runs/44')) {
+  state.producerReads++;
+  const run = JSON.parse(process.env.SDK_LOCATOR_RUN);
+  if (state.producerReads <= availability.pendingReads) { run.status = 'in_progress'; run.conclusion = null; }
+  process.stdout.write(JSON.stringify(run));
+}
 else process.exit(97);
+fs.writeFileSync(stateFile, JSON.stringify(state));
 `,
   );
   chmodSync(join(bin, "gh"), 0o700);
+  writeFileSync(
+    join(bin, "sleep"),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const file = process.env.SDK_LOCATOR_STATE;
+const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+state.sleeps++;
+fs.writeFileSync(file, JSON.stringify(state));
+`,
+    { mode: 0o700 },
+  );
+  const stateFile = join(root, "locator-state.json");
   const workflow = YAML.parse(readFileSync(".github/workflows/pr.yaml", "utf8"));
   const script = workflow.jobs["openshell-sdk-package"].steps.find(
     (step: { id?: string }) => step.id === "locate",
   ).run;
   const output = join(root, "outputs");
   return {
+    root,
     artifact,
     run,
     decision,
+    availability,
     execute: () => {
       const result = spawnSync("bash", ["-c", script], {
         cwd: root,
@@ -304,19 +340,25 @@ else process.exit(97);
           ...process.env,
           PATH: `${bin}:${process.env.PATH}`,
           GITHUB_WORKSPACE: root,
+          RUNNER_TEMP: root,
           GITHUB_OUTPUT: output,
           GITHUB_REPOSITORY: "NVIDIA/NemoClaw",
           HEAD_REPOSITORY: "NVIDIA/NemoClaw",
           REPOSITORY_ID: "888",
           CANDIDATE_SHA: sdkCandidateIdentity.candidateSha,
           UPGRADE_BASE_SHA: sdkCandidateIdentity.baseSha,
+          GITHUB_BASE_REF: "main",
+          GITHUB_EVENT_NAME: "pull_request",
           UPGRADE_PR_NUMBER: String(sdkCandidateIdentity.prNumber),
+          SDK_LOCATOR_STATE: stateFile,
+          SDK_LOCATOR_AVAILABILITY: JSON.stringify(availability),
           SDK_LOCATOR_DECISION: JSON.stringify(decision),
           SDK_LOCATOR_ARTIFACTS: JSON.stringify([{ artifacts: [artifact] }]),
           SDK_LOCATOR_RUN: JSON.stringify(run),
         },
       });
-      return { ...result, output: existsSync(output) ? readFileSync(output, "utf8") : "" };
+      const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : undefined;
+      return { ...result, output: existsSync(output) ? readFileSync(output, "utf8") : "", state };
     },
   };
 }

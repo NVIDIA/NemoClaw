@@ -327,8 +327,8 @@ const fs = require("node:fs");
 if (process.env.HOME !== ${JSON.stringify(process.env.HOME)} ||
     process.env.XDG_CONFIG_HOME !== ${JSON.stringify(directory)} ||
     process.env.NEMOCLAW_GATEWAY_RUNTIME !== "docker" ||
-    process.env.UNDECLARED_API_KEY !== undefined) {
-  process.stderr.write("The child cannot find the selected sandbox runtime.");
+    process.env.UNDECLARED_API_KEY !== undefined || process.argv.includes("--version")) {
+  process.stderr.write("The child requires the selected sandbox runtime and automatic export release.");
   process.exit(1);
 }
 if (process.argv.includes("--output")) {

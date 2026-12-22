@@ -37,8 +37,7 @@ vi.mock("../../lib/adapters/fs/config-export-file", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/adapters/fs/config-export-file")>()),
   publishExportFile: mocks.publishExportFile,
 }));
-vi.mock("../../lib/adapters/config/live-export-source", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/adapters/config/live-export-source")>()),
+vi.mock("../../lib/adapters/config/live-export-source", () => ({
   createLiveExportSnapshotReader: mocks.createLiveExportSnapshotReader,
 }));
 vi.mock("../../lib/actions/config/observe-export-source", async (importOriginal) => ({

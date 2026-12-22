@@ -108,10 +108,10 @@ describe("installer release origins", () => {
   );
 
   it("uses the trusted parser's emitted origin for every release download", () => {
-    const result = checkOrigins("0.1.11", "reviewed-next/OpenShell");
+    const result = checkOrigins("0.1.13", "reviewed-next/OpenShell");
     expect(result.status, result.stderr + result.stdout).toBe(0);
     expect(result.downloads).toHaveLength(4);
-    const base = "https://github.com/reviewed-next/OpenShell/releases/download/v0.1.11";
+    const base = "https://github.com/reviewed-next/OpenShell/releases/download/v0.1.13";
     expect(result.downloads).toEqual([
       `${base}/openshell-checksums-sha256.txt`,
       `${base}/openshell-gateway-checksums-sha256.txt`,
@@ -126,7 +126,7 @@ describe("installer release origins", () => {
     "ai-openshell/openshell?query",
     "ai-openshell/openshell#fragment",
   ])("rejects malformed parser formula URLs: %s", (repository) => {
-    const result = checkOrigins("0.1.11", repository);
+    const result = checkOrigins("0.1.13", repository);
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("invalid OpenShell formula record");
   });

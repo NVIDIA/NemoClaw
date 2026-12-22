@@ -71,9 +71,9 @@ describe("base image probe diagnostics", () => {
   });
 
   it("reports numeric version mismatches", () => {
-    mocks.run.mockReturnValue({ status: 0, stdout: "0.1.12" });
+    mocks.run.mockReturnValue({ status: 0, stdout: "0.1.13" });
     expect(captureBaseImageProbe("deep-code-version", ref, args, "0.1.55")).toBe("");
-    expect(warn.mock.calls[0]?.[0]).toContain("expected=0.1.55 observed=0.1.12");
+    expect(warn.mock.calls[0]?.[0]).toContain("expected=0.1.55 observed=0.1.13");
   });
 
   it("discards hostile output, references and inspection failures", () => {

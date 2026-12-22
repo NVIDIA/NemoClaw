@@ -278,7 +278,7 @@ describe("Hermes top-level .cache backup exclusion and restore preservation", ()
       const targetRoot = path.join(fixture, "target-home");
       fs.mkdirSync(binDir, { recursive: true });
       writeFakeOpenshell(binDir);
-      writeFakeSsh(binDir);
+      writeFakeSsh(binDir, { statOwnership: true });
       writePortableUidStat(binDir, {
         matchSuffix: "/.hermes",
         createFile: path.join(targetRoot, ".cache", "uv", "concurrent.txt"),

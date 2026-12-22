@@ -90,7 +90,7 @@ describe("managed public fixtures", () => {
         ].join("\n"),
         { mode: 0o755 },
       );
-      fs.writeFileSync(path.join(root, "curl"), "#!/bin/sh\nprintf 405\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(root, "curl"), "#!/bin/sh\nprintf 405 >&2\n", { mode: 0o755 });
       const unused = path.join(root, "unused-cloudflared");
       fs.writeFileSync(unused, `#!/bin/sh\ntouch '${root}/cloudflared-was-used'\nexit 1\n`, {
         mode: 0o755,
@@ -448,7 +448,7 @@ const fs = require('node:fs');const path = require('node:path');
 const file=path.join(__dirname,'probes');const count=fs.existsSync(file)?Number(fs.readFileSync(file))+1:1;fs.writeFileSync(file,String(count));
 (async()=>{if(count%3===0){const pid=Number(fs.readFileSync(path.join(__dirname,'ssh.pid')));process.kill(pid,'SIGTERM');
 for(let i=0;i<100;i++){try{process.kill(pid,0);}catch{break;}await new Promise(resolve=>setTimeout(resolve,10));}}
-process.stdout.write('405');})();
+process.stderr.write('405');})();
 `,
       { mode: 0o755 },
     );

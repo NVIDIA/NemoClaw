@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { hasOpenShellVmDriverChildProcessFromPsOutput } from "../../src/lib/onboard/vm-driver-process.js";
 
@@ -25,6 +25,7 @@ const {
     binaries?: {
       gatewayBin?: string | null;
       sandboxBin?: string | null;
+      computeDriverBin?: string | null;
       vmDriverBin?: string | null;
     },
     arch?: NodeJS.Architecture,
@@ -74,7 +75,7 @@ describe("onboard gateway runtime helpers", () => {
     expect(isLinuxDockerDriverGatewayEnabled("darwin", "arm64")).toBe(true);
     expect(isLinuxDockerDriverGatewayEnabled("darwin", "x64")).toBe(false);
     expect(isLinuxDockerDriverGatewayEnabled("win32")).toBe(false);
-    const linuxEnv = getDockerDriverGatewayEnv("openshell 0.0.116", "linux");
+    const linuxEnv = getDockerDriverGatewayEnv("openshell 0.1.13", "linux");
     expect(linuxEnv.OPENSHELL_DRIVERS).toBe("docker");
     expect(linuxEnv.OPENSHELL_BIND_ADDRESS).toBe("127.0.0.1");
     expect(linuxEnv.OPENSHELL_GRPC_ENDPOINT).toBe("https://127.0.0.1:8080");
@@ -84,7 +85,7 @@ describe("onboard gateway runtime helpers", () => {
     expect(linuxEnv.OPENSHELL_SSH_GATEWAY_HOST).toBe("127.0.0.1");
     expect(linuxEnv.OPENSHELL_CLUSTER_IMAGE).toBeUndefined();
     expect(linuxEnv.OPENSHELL_DOCKER_SUPERVISOR_IMAGE).toBe(
-      "ghcr.io/nvidia/openshell/supervisor@sha256:c8c42aef16c200063e32cbf72e553e4ead027085427b555efafd95063ecead42",
+      "quay.io/ai-openshell/supervisor@sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433",
     );
 
     const originalOverlayFix = process.env.NEMOCLAW_DISABLE_OVERLAY_FIX;
@@ -106,10 +107,17 @@ describe("onboard gateway runtime helpers", () => {
   });
 
   it("requires platform-specific standalone gateway binaries", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "onboard-driver-version-"));
+    onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const driver = path.join(directory, "openshell-driver-docker");
+    fs.writeFileSync(driver, '#!/bin/sh\necho "openshell-driver-docker 0.1.12"\n', {
+      mode: 0o755,
+    });
     expect(
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
+          computeDriverBin: driver,
           gatewayBin: "/tmp/openshell-gateway",
           sandboxBin: null,
           vmDriverBin: "/tmp/openshell-driver-vm",
@@ -119,6 +127,7 @@ describe("onboard gateway runtime helpers", () => {
     ).toBe(true);
     expect(
       areRequiredDockerDriverBinariesPresent("linux", {
+        computeDriverBin: driver,
         gatewayBin: "/tmp/openshell-gateway",
         sandboxBin: null,
         vmDriverBin: null,
@@ -126,6 +135,7 @@ describe("onboard gateway runtime helpers", () => {
     ).toBe(false);
     expect(
       areRequiredDockerDriverBinariesPresent("linux", {
+        computeDriverBin: driver,
         gatewayBin: "/tmp/openshell-gateway",
         sandboxBin: "/tmp/openshell-sandbox",
         vmDriverBin: null,
@@ -135,6 +145,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
+          computeDriverBin: driver,
           gatewayBin: "/tmp/openshell-gateway",
           sandboxBin: null,
           vmDriverBin: null,
@@ -146,6 +157,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
+          computeDriverBin: driver,
           gatewayBin: null,
           sandboxBin: "/tmp/openshell-sandbox",
           vmDriverBin: "/tmp/openshell-driver-vm",
@@ -157,6 +169,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
+          computeDriverBin: driver,
           gatewayBin: null,
           sandboxBin: null,
           vmDriverBin: null,
@@ -168,6 +181,7 @@ describe("onboard gateway runtime helpers", () => {
       areRequiredDockerDriverBinariesPresent(
         "darwin",
         {
+          computeDriverBin: driver,
           gatewayBin: null,
           sandboxBin: null,
         },
@@ -195,7 +209,7 @@ describe("onboard gateway runtime helpers", () => {
   });
 
   it("detects stale Docker-driver gateway runtime state before reuse", () => {
-    const desiredEnv = getDockerDriverGatewayEnv("openshell 0.0.116", "linux");
+    const desiredEnv = getDockerDriverGatewayEnv("openshell 0.1.13", "linux");
     const gatewayBin = process.execPath;
 
     expect(
@@ -251,7 +265,7 @@ describe("onboard gateway runtime helpers", () => {
   });
 
   it("reuses a healthy containerized-compat gateway whose parent is /usr/bin/docker (#4520)", () => {
-    const desiredEnv = getDockerDriverGatewayEnv("openshell 0.0.116", "linux");
+    const desiredEnv = getDockerDriverGatewayEnv("openshell 0.1.13", "linux");
 
     // The compat gateway is a `docker run ... /opt/nemoclaw/openshell-gateway`
     // parent, so /proc/<pid>/exe is /usr/bin/docker. The runtime identity sets

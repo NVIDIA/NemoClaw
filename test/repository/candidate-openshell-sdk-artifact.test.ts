@@ -18,6 +18,46 @@ afterEach(() => {
 });
 
 describe("candidate SDK artifact provenance", () => {
+  it("waits for the approved candidate archive and completed producer", () => {
+    const f = fixture();
+    f.availability.missingReads = 2;
+    f.availability.pendingReads = 2;
+    const result = f.execute();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output).toContain("artifact_id=42");
+    expect(result.state).toEqual({ artifactReads: 5, producerReads: 4, sleeps: 4 });
+  });
+
+  it("fails after the bounded wait without publishing SDK outputs", () => {
+    const f = fixture();
+    f.availability.missingReads = 24;
+    const result = f.execute();
+    expect(result.status).not.toBe(0);
+    expect(result.state).toEqual({ artifactReads: 24, producerReads: 0, sleeps: 23 });
+    expect(result.output).not.toContain("artifact_id=");
+  });
+
+  it("does not wait for a missing trusted archive", () => {
+    const f = fixture("trusted");
+    f.availability.missingReads = 24;
+    const result = f.execute();
+    expect(result.status).not.toBe(0);
+    expect(result.state).toEqual({ artifactReads: 1, producerReads: 0, sleeps: 0 });
+    expect(result.output).not.toContain("artifact_id=");
+  });
+
+  it.each(["candidate", "trusted"] as const)(
+    "stops on %s artifact access denial without leaking diagnostics",
+    (mode) => {
+      const f = fixture(mode);
+      f.availability.accessDenied = true;
+      const result = f.execute();
+      expect(result.status).not.toBe(0);
+      expect(result.stdout + result.stderr).not.toContain("private diagnostic");
+      expect(result.state).toBeUndefined();
+      expect(result.output).not.toContain("artifact_id=");
+    },
+  );
   it.each(["push", "workflow_dispatch"])(
     "keeps the trusted SDK archive from main event %s",
     (event) => {
@@ -57,15 +97,40 @@ describe("candidate SDK artifact provenance", () => {
     );
   });
 
-  it("selects an archive produced after a PR review refresh on main", () => {
+  it.each(["main", "v1"])(
+    "selects an archive produced after a PR review refresh on %s",
+    (branch) => {
+      const f = fixture();
+      f.run.event = "workflow_run";
+      f.run.head_branch = branch;
+      f.run.head_sha = "d".repeat(40);
+      const result = f.execute();
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output).toContain("artifact_id=42");
+    },
+  );
+
+  it.each(["v0", "feature", "attacker"])("rejects a review-refresh producer on %s", (branch) => {
     const f = fixture();
     f.run.event = "workflow_run";
-    f.run.head_branch = "main";
-    f.run.head_sha = "d".repeat(40);
+    f.run.head_branch = branch;
     const result = f.execute();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toContain("artifact_id=42");
+    expect(result.status).not.toBe(0);
+    expect(result.output).not.toContain("artifact_id=");
   });
+
+  it.each(["repository", "head_repository"] as const)(
+    "rejects a v1 review-refresh producer from a different %s",
+    (key) => {
+      const f = fixture();
+      f.run.event = "workflow_run";
+      f.run.head_branch = "v1";
+      f.run[key].full_name = "attacker/NemoClaw";
+      const result = f.execute();
+      expect(result.status).not.toBe(0);
+      expect(result.output).not.toContain("artifact_id=");
+    },
+  );
 
   it.each([
     ["path", ".github/workflows/pr.yaml"],

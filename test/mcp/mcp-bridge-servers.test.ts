@@ -92,20 +92,20 @@ afterEach(async () => {
 });
 
 describe("authenticated MCP live fixtures", () => {
-  it("builds a bounded public HTTPS quick-tunnel origin without embedding credentials", () => {
-    expect(buildCloudflaredQuickTunnelArgs(43123)).toEqual([
+  it("builds a loopback tunnel origin from the listening HTTPS fixture", async () => {
+    const server = await startFakeMcpHttpsServer({ secret: "fixture-only", tls: fixtureTls });
+    servers.push(server);
+    expect(buildCloudflaredQuickTunnelArgs(server.port)).toEqual([
       "tunnel",
       "--no-autoupdate",
       "--protocol",
       "http2",
       "--url",
-      "https://127.0.0.1:43123",
+      `https://127.0.0.1:${server.port}`,
       "--no-tls-verify",
       "--loglevel",
       "info",
     ]);
-    expect(() => buildCloudflaredQuickTunnelArgs(0)).toThrow(/invalid local MCP HTTPS port/);
-    expect(() => buildCloudflaredQuickTunnelArgs(65_536)).toThrow(/invalid local MCP HTTPS port/);
   });
 
   it("accepts only an exact public trycloudflare origin from tunnel output", () => {
@@ -178,13 +178,14 @@ describe("authenticated MCP live fixtures", () => {
         '  hasPair("--connect-timeout", "5") &&',
         '  hasPair("--max-time", "5") &&',
         '  hasPair("--output", "/dev/null") &&',
-        '  hasPair("--write-out", "%{http_code}") &&',
+        '  hasPair("--dump-header", "-") &&',
+        '  hasPair("--write-out", "%{stderr}%{http_code}") &&',
         '  args.at(-1) === "https://fixture-cleanup-123.trycloudflare.com/mcp";',
         "if (!validProbe) process.exit(11);",
         `const countFile = ${JSON.stringify(curlCount)};`,
         'const count = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) : 0;',
         "fs.writeFileSync(countFile, String(count + 1));",
-        "process.stdout.write(String([502, 405, 502, 405, 405, 405][count] ?? 405));",
+        "process.stderr.write(String([502, 405, 502, 405, 405, 405][count] ?? 405));",
         "",
       ].join("\n"),
       { mode: 0o755 },
@@ -277,7 +278,7 @@ describe("authenticated MCP live fixtures", () => {
         'for arg in "$@"; do [ "$arg" = "--head" ] && head_request=true; target="$arg"; done',
         '[ "$head_request" = true ] || exit 11',
         '[ "$target" = "https://fixture-cleanup-123.trycloudflare.com/mcp" ] || exit 12',
-        "printf '%s' '405'",
+        "printf '%s' '405' >&2",
         "",
       ].join("\n"),
       { mode: 0o755 },

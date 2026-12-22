@@ -73,6 +73,7 @@ export interface OnboardingCleanup {
 
 export interface OnboardingOptions {
   dcodeBaseImageReference?: string;
+  model?: string;
   sandboxName?: string;
   timeoutMs?: number;
 }
@@ -103,7 +104,11 @@ function sandboxNameFromOptions(onboarding: string, options: OnboardingOptions):
   return sandboxName;
 }
 
-function commandEnv(sandboxName: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+function commandEnv(
+  sandboxName: string,
+  options: OnboardingOptions,
+  extra: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv {
   const useHostedCompatible = process.env.NEMOCLAW_E2E_USE_HOSTED_INFERENCE === "1";
   const model =
     process.env.NEMOCLAW_MODEL ||
@@ -128,6 +133,9 @@ function commandEnv(sandboxName: string, extra: NodeJS.ProcessEnv = {}): NodeJS.
     NEMOCLAW_SANDBOX_NAME: sandboxName,
     ...compatibleEnv,
     ...extra,
+    ...(options.model
+      ? { NEMOCLAW_MODEL: options.model, NEMOCLAW_COMPAT_MODEL: options.model }
+      : {}),
   };
 }
 
@@ -237,7 +245,7 @@ export class OnboardingPhaseFixture {
       : {};
     const result = await this.host.nemoclaw(ONBOARD_ARGS, {
       artifactName: "onboard-cloud-openclaw",
-      env: commandEnv(sandboxName, { NVIDIA_INFERENCE_API_KEY: apiKey, ...policyEnv }),
+      env: commandEnv(sandboxName, options, { NVIDIA_INFERENCE_API_KEY: apiKey, ...policyEnv }),
       redactionValues: [apiKey],
       timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     });
@@ -279,7 +287,7 @@ export class OnboardingPhaseFixture {
     this.registerSandboxCleanup(sandboxName);
     const result = await this.host.nemoclaw([...ONBOARD_ARGS, "--observability"], {
       artifactName: "onboard-cloud-langchain-deepagents-code",
-      env: commandEnv(sandboxName, {
+      env: commandEnv(sandboxName, options, {
         NEMOCLAW_AGENT: "langchain-deepagents-code",
         NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
         NEMOCLAW_PROVIDER: HOSTED_INFERENCE_PROVIDER,
@@ -330,7 +338,7 @@ export class OnboardingPhaseFixture {
     try {
       await writeFile(shimPath, noDockerShim(), "utf8");
       await chmod(shimPath, 0o700);
-      const env = commandEnv(sandboxName, { NVIDIA_INFERENCE_API_KEY: apiKey });
+      const env = commandEnv(sandboxName, options, { NVIDIA_INFERENCE_API_KEY: apiKey });
       env.PATH = prependPath(shimDir, env.PATH);
       const result = await this.host.nemoclaw(ONBOARD_ARGS, {
         artifactName: "onboard-cloud-openclaw-no-docker",
@@ -377,10 +385,12 @@ export class OnboardingPhaseFixture {
     const sandboxName = sandboxNameFromOptions(environment.onboarding, options);
     const apiKey = this.secrets.required("NVIDIA_INFERENCE_API_KEY");
     this.registerSandboxCleanup(sandboxName);
-    const env = commandEnv(sandboxName, {
+    const env = commandEnv(sandboxName, options, {
       NVIDIA_INFERENCE_API_KEY: apiKey,
       NEMOCLAW_POLICY_MODE: "custom",
       NEMOCLAW_POLICY_PRESETS: "",
+      // This target exports the surviving sandbox; v1 cannot preserve image input.
+      NEMOCLAW_INFERENCE_INPUTS: "text",
     });
     const result = await this.host.nemoclaw(ONBOARD_ARGS, {
       artifactName: "onboard-cloud-openclaw-policy-custom-missing-presets",

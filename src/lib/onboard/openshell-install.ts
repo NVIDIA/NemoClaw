@@ -100,6 +100,7 @@ export function resolveOpenshellInstallVersion(
 export type DockerDriverBinaryOverrides = {
   gatewayBin?: string | null;
   sandboxBin?: string | null;
+  computeDriverBin?: string | null;
   vmDriverBin?: string | null;
 };
 
@@ -142,6 +143,8 @@ export type OpenShellInstallDeps = {
   ) => boolean;
   resolveOpenShellGatewayBinary: () => string | null;
   resolveOpenShellSandboxBinary: () => string | null;
+  resolveOpenShellComputeDriverBinary: () => string | null;
+  getOpenShellComputeDriverVersion: (binary: string) => string | null;
   isOpenshellInstalled: () => boolean;
   installOpenshell: () => OpenShellInstallResult;
   getInstalledOpenshellVersion: (versionOutput?: string | null) => string | null;
@@ -167,6 +170,8 @@ export function areRequiredDockerDriverBinariesPresent(
     | "isLinuxDockerDriverGatewayEnabled"
     | "resolveOpenShellGatewayBinary"
     | "resolveOpenShellSandboxBinary"
+    | "resolveOpenShellComputeDriverBinary"
+    | "getOpenShellComputeDriverVersion"
   >,
   platform: NodeJS.Platform = process.platform,
   binaries: DockerDriverBinaryOverrides = {},
@@ -179,9 +184,13 @@ export function areRequiredDockerDriverBinariesPresent(
   const sandboxBinary = Object.prototype.hasOwnProperty.call(binaries, "sandboxBin")
     ? binaries.sandboxBin
     : deps.resolveOpenShellSandboxBinary();
-  if (!gatewayBinary) return false;
+  const computeDriverBinary = Object.prototype.hasOwnProperty.call(binaries, "computeDriverBin")
+    ? binaries.computeDriverBin
+    : deps.resolveOpenShellComputeDriverBinary();
+  if (!gatewayBinary || !computeDriverBinary) return false;
   if (platform === "linux" && !sandboxBinary) return false;
-  return true;
+  // Official OpenShell 0.1.13 uses the separately released 0.1.12 compute drivers.
+  return deps.getOpenShellComputeDriverVersion(computeDriverBinary) === "0.1.12";
 }
 
 export function ensureOpenshellForOnboard(
@@ -194,12 +203,12 @@ export function ensureOpenshellForOnboard(
     localBin: null,
     futureShellPathHint: null,
   };
-  const minOpenshellVersion = deps.getBlueprintMinOpenshellVersion() ?? "0.0.116";
+  const minOpenshellVersion = deps.getBlueprintMinOpenshellVersion() ?? "0.1.13";
 
   if (deps.shouldUseOpenshellDevChannel()) {
     deps.error("");
     deps.error(
-      "  ✗ NemoClaw requires exact stable OpenShell 0.0.116; the dev channel is not supported.",
+      "  ✗ NemoClaw requires exact stable OpenShell 0.1.13; the dev channel is not supported.",
     );
     deps.error("");
     deps.exit(1);
@@ -210,7 +219,7 @@ export function ensureOpenshellForOnboard(
     openshellInstall = deps.installOpenshell();
     if (!openshellInstall.installed) {
       deps.error("  Failed to install openshell CLI.");
-      deps.error("  Install manually: https://github.com/NVIDIA/OpenShell/releases");
+      deps.error("  Install manually: https://github.com/ai-openshell/openshell/releases");
       deps.exit(1);
     }
   } else {
@@ -220,7 +229,7 @@ export function ensureOpenshellForOnboard(
       openshellInstall = deps.installOpenshell();
       if (!openshellInstall.installed) {
         deps.error("  Failed to reinstall openshell CLI.");
-        deps.error("  Install manually: https://github.com/NVIDIA/OpenShell/releases");
+        deps.error("  Install manually: https://github.com/ai-openshell/openshell/releases");
         deps.exit(1);
       }
     } else {
@@ -240,12 +249,15 @@ export function ensureOpenshellForOnboard(
       if (needsUpgrade) {
         if (needsStableRelease) {
           deps.log(
-            "  OpenShell development builds are unsupported. Reinstalling exact stable 0.0.116...",
+            "  OpenShell development builds are unsupported. Reinstalling exact stable 0.1.13...",
           );
         } else if (needsDockerDriverBinaries) {
-          const required = platform === "linux" ? "gateway and sandbox" : "gateway";
+          const required =
+            platform === "linux"
+              ? "gateway, sandbox, and selected compute-driver"
+              : "gateway and selected compute-driver";
           deps.log(
-            `  OpenShell Docker-driver gateway onboarding requires the ${required} binaries. Reinstalling...`,
+            `  OpenShell Docker-driver gateway onboarding requires the ${required} binaries and compute-driver version 0.1.12. Reinstalling...`,
           );
         } else if (needsMessagingFeatures) {
           deps.log(
@@ -257,7 +269,7 @@ export function ensureOpenshellForOnboard(
         openshellInstall = deps.installOpenshell();
         if (!openshellInstall.installed) {
           deps.error("  Failed to upgrade openshell CLI.");
-          deps.error("  Install manually: https://github.com/NVIDIA/OpenShell/releases");
+          deps.error("  Install manually: https://github.com/ai-openshell/openshell/releases");
           deps.exit(1);
         }
       }
@@ -272,14 +284,14 @@ export function ensureOpenshellForOnboard(
   if (!installedOpenshellVersion) {
     deps.error("");
     deps.error("  \u2717 OpenShell version could not be determined after installation.");
-    deps.error("    Install exact stable OpenShell 0.0.116 and retry.");
+    deps.error("    Install exact stable OpenShell 0.1.13 and retry.");
     deps.error("");
     deps.exit(1);
   }
   if (deps.isOpenshellDevVersion(openshellVersionOutput)) {
     deps.error("");
     deps.error("  ✗ OpenShell development builds are not supported by this NemoClaw release.");
-    deps.error("    Install exact stable OpenShell 0.0.116 and retry.");
+    deps.error("    Install exact stable OpenShell 0.1.13 and retry.");
     deps.error("");
     deps.exit(1);
   }
@@ -295,7 +307,7 @@ export function ensureOpenshellForOnboard(
     deps.error(`    blueprint.yaml min_openshell_version: ${minOpenshellVersion}`);
     deps.error("");
     deps.error("    Upgrade openshell and retry:");
-    deps.error("      https://github.com/NVIDIA/OpenShell/releases");
+    deps.error("      https://github.com/ai-openshell/openshell/releases");
     deps.error("    Or remove the existing binary so the installer can re-fetch a current build:");
     deps.error('      command -v openshell && rm -f "$(command -v openshell)"');
     deps.error("");
@@ -309,12 +321,12 @@ export function ensureOpenshellForOnboard(
     );
     deps.error("");
     deps.error("    Install a supported OpenShell build and retry:");
-    deps.error("      https://github.com/NVIDIA/OpenShell/releases");
+    deps.error("      https://github.com/ai-openshell/openshell/releases");
     deps.error("");
     deps.exit(1);
   }
 
-  const maxOpenshellVersion = deps.getBlueprintMaxOpenshellVersion() ?? "0.0.116";
+  const maxOpenshellVersion = deps.getBlueprintMaxOpenshellVersion() ?? "0.1.13";
   if (
     installedOpenshellVersion &&
     maxOpenshellVersion &&
@@ -331,8 +343,16 @@ export function ensureOpenshellForOnboard(
       `    Upgrade ${deps.cliDisplayName()} to a version that supports your OpenShell release,`,
     );
     deps.error("    or install a supported OpenShell version:");
-    deps.error("      https://github.com/NVIDIA/OpenShell/releases");
+    deps.error("      https://github.com/ai-openshell/openshell/releases");
     deps.error("");
+    deps.exit(1);
+  }
+
+  if (!areRequiredDockerDriverBinariesPresent(deps, platform, {}, arch)) {
+    deps.error(
+      "  ✗ OpenShell requires gateway and supervisor binaries plus a selected compute driver at version 0.1.12 after installation.",
+    );
+    deps.error("    Reinstall exact stable OpenShell 0.1.13 and retry.");
     deps.exit(1);
   }
 

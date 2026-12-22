@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe } from "vitest";
-import { normalizeNativeLocalProviderAttachment } from "../../../src/lib/inference/native-local/contract.ts";
+import { captureGpuInstallFailure } from "../fixtures/gpu-install-failure.ts";
 import { getSandbox } from "../../../src/lib/state/registry.ts";
 import { execTimeout, testTimeout } from "../../helpers/timeouts.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { resultText } from "../fixtures/clients/index.ts";
 import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { nativeLocalChatCommand } from "../fixtures/native-local-chat.ts";
 import {
   assertAgentExecutionSucceeded,
   assertGpuInstallProofs,
@@ -18,7 +17,6 @@ import {
   chatContent,
   cleanupGpu,
   cleanupOllama,
-  detectOllamaModel,
   ensureOllama,
   env,
   hasExactReadyPhase,
@@ -27,6 +25,8 @@ import {
   proxyStatus,
   REPO_ROOT,
   readTokenFileChecked,
+  readGpuOllamaRoute,
+  gpuOllamaChatCommand,
   restartProxy,
   SANDBOX_NAME,
   trackGpuGatewayCleanup,
@@ -143,6 +143,8 @@ test(
         "--all",
         "--filter",
         `label=openshell.ai/sandbox-name=${SANDBOX_NAME}`,
+        "--filter",
+        "label=openshell.ai/isolation-role=sandbox",
         "--format",
         "{{.Names}}\t{{.State}}\t{{.Status}}",
       ],
@@ -169,12 +171,10 @@ test(
     expect(retainedSandboxContainer.State).toBe("running");
     expect(retainedSandboxContainer.Status).toMatch(/\(healthy\)/i);
 
-    // OpenClaw local inference uses a sandbox-owned provider behind the auth proxy, not the
-    // shared gateway route (#13293).
-    const nativeEndpoint = normalizeNativeLocalProviderAttachment(
-      getSandbox(SANDBOX_NAME)?.nativeLocalProviderAttachment,
-    )?.endpointUrl;
-    expect(nativeEndpoint).toBe(`http://host.openshell.internal:${PROXY_PORT}/v1`);
+    const route = await readGpuOllamaRoute(sandbox, getSandbox(SANDBOX_NAME), env());
+    expect(route, "native Ollama provider identity and attachment must match").toMatchObject({
+      endpointUrl: `http://host.openshell.internal:${PROXY_PORT}/v1`,
+    });
 
     progress.phase("validate Ollama proxy credential boundary");
     const tokenRecord = readTokenFileChecked(ollamaProxyTokenFile());
@@ -217,24 +217,10 @@ test(
     ).toBe("");
 
     progress.phase("run sandbox native Ollama chat");
-    const model = await detectOllamaModel(host);
+    const model = env().NEMOCLAW_MODEL!;
     const chat = await sandbox.execShell(
       SANDBOX_NAME,
-      trustedSandboxShellScript(
-        nativeLocalChatCommand(
-          nativeEndpoint ?? "http://missing-native-local-attachment.invalid/v1",
-          JSON.stringify({
-            model,
-            messages: [{ role: "user", content: "Reply with exactly one word: PONG" }],
-            // Keep this assertion about routed inference, not the model's reasoning-token budget.
-            reasoning_effort: "none",
-            seed: 0,
-            temperature: 0,
-            max_tokens: 32,
-          }),
-          "-sS",
-        ),
-      ),
+      trustedSandboxShellScript(gpuOllamaChatCommand(route!, model)),
       { artifactName: "sandbox-native-ollama-chat", env: env(), timeoutMs: 150_000 },
     );
     expect(chatContent(chat.stdout)).toMatch(/pong/i);
@@ -379,6 +365,7 @@ test(
         timeoutMs: execTimeout(60 * 60_000),
       },
     );
+    await captureGpuInstallFailure(install, sandbox, artifacts, hermesResponseEnv(), SANDBOX_NAME);
     expect(install.exitCode, resultText(install)).toBe(0);
 
     progress.phase("run Hermes initial, resumed, and continued replies");

@@ -34,12 +34,12 @@ describe("createSandbox installer restore intent", () => {
     }
   });
 
-  it(
-    "non-interactive not-ready sandbox with installer restore intent skips the fresh backup, restores the pre-upgrade backup, and stays exec-usable for a workspace marker (#6114)",
+  it.each([true, false])(
+    "non-interactive not-ready sandbox with installer restore intent skips the fresh backup, restores the pre-upgrade backup, and stays exec-usable for a workspace marker (create-attempt nonce: %s) (#6114)",
     {
       timeout: 60_000,
     },
-    async () => {
+    async (withCreateAttemptNonce) => {
       const tmpDir = makeTmpDir("nemoclaw-onboard-installer-restore-");
       const fakeBin = path.join(tmpDir, "bin");
       const scriptPath = path.join(tmpDir, "installer-restore.js");
@@ -197,7 +197,7 @@ const MARKER_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852
   createdSandbox.setPhase("NotReady");
   const legacyCheckpoint = createFixture.seedLegacyCompatibilityCreate({
     sandboxId: createdSandbox.state.sandboxId,
-    createAttemptNonce: createdSandbox.state.createAttemptNonce,
+    createAttemptNonce: ${withCreateAttemptNonce ? "createdSandbox.state.createAttemptNonce" : "undefined"},
   });
   const sandboxName = await createSandbox(...fixtureMocks.sandboxCreateArgsWithVerifiedReservation(
     [null, "gpt-5.4", "nvidia-prod", null, firstSandboxName, null, null, null, null, null, null, null, []],

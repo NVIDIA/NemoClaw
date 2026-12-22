@@ -8,6 +8,7 @@ import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 
+import type { ArtifactSink } from "../fixtures/artifacts.ts";
 import { prepareBrevPublicTunnel, type PublicFixtureTls } from "../fixtures/brev-public-tunnel.ts";
 
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
@@ -18,6 +19,7 @@ import {
   readRequestBody,
 } from "../fixtures/http-protocol.ts";
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
+import { createPublicTunnelProbeDiagnostics } from "../fixtures/public-tunnel-probe-diagnostics.ts";
 import type { TestProgress, TestProgressCapability } from "../fixtures/progress.ts";
 
 export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
@@ -27,6 +29,58 @@ export interface StartedHttpServer {
   port: number;
   originTls?: PublicFixtureTls;
   close(): Promise<void>;
+}
+
+interface CompatibleRequestDiagnostic {
+  receivedAtMs: number;
+  method: "GET" | "POST" | "other";
+  route: "models" | "chat-completions" | "responses" | "other";
+  authenticated: boolean;
+  bodyComplete: boolean;
+  stream: boolean | null;
+  responseStatus: number | null;
+  responseFinished: boolean;
+  responseClosed: boolean;
+}
+
+export interface CompatibleMockServer extends StartedHttpServer {
+  diagnostics(): {
+    receivedCount: number;
+    retainedLimit: number;
+    requests: CompatibleRequestDiagnostic[];
+  };
+}
+
+export async function withCompatibleMockFailureDiagnostics(
+  server: Pick<CompatibleMockServer, "diagnostics">,
+  artifacts: Pick<ArtifactSink, "writeJson">,
+  operation: () => Promise<void>,
+): Promise<void> {
+  const adminApprovalStartedAtMs = Date.now();
+  const call = Promise.resolve().then(operation);
+  await call.catch(async () => {
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.allSettled([
+        Promise.race([
+          Promise.resolve().then(() =>
+            artifacts.writeJson("admin-approval-compatible-requests.json", {
+              adminApprovalStartedAtMs,
+              capturedAtMs: Date.now(),
+              ...server.diagnostics(),
+            }),
+          ),
+          new Promise<void>((resolve) => {
+            deadline = setTimeout(resolve, MCP_DIAGNOSTIC_PERSIST_TIMEOUT_MS);
+          }),
+        ]),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+    }
+  });
+  // Preserve the original approval result even when diagnostic publication fails.
+  await call;
 }
 
 export const FAKE_MCP_STATUS_RESULT_TOKEN = "MCP_STATUS_OK";
@@ -297,7 +351,7 @@ function buildPublicTunnelSubprocessEnv(): Record<string, string> {
   return env;
 }
 
-function buildPublicTunnelProbeArgs(url: string): string[] {
+export function buildPublicTunnelProbeArgs(url: string): string[] {
   return [
     "--disable",
     "--silent",
@@ -312,8 +366,12 @@ function buildPublicTunnelProbeArgs(url: string): string[] {
     "5",
     "--output",
     "/dev/null",
+    // Use curl's streams directly: reopening /dev/stderr fails for Node's
+    // socket-backed subprocess pipes on Linux. Keep headers separate from status.
+    "--dump-header",
+    "-",
     "--write-out",
-    "%{http_code}",
+    "%{stderr}%{http_code}",
     url,
   ];
 }
@@ -484,6 +542,7 @@ export async function startPublicMcpHttpsTunnel(options: {
       }
       if (origin) {
         let probeOutput = "";
+        const responseDiagnostics = createPublicTunnelProbeDiagnostics();
         let probeOutputExceededLimit = false;
         let probeSpawnError = false;
         const probeChild = spawnObservedChild(
@@ -499,7 +558,9 @@ export async function startPublicMcpHttpsTunnel(options: {
           },
         );
         probeChild.stdout?.setEncoding("utf8");
-        probeChild.stdout?.on("data", (chunk: string) => {
+        probeChild.stderr?.setEncoding("utf8");
+        probeChild.stdout?.on("data", (chunk: string) => responseDiagnostics.inspect(chunk));
+        probeChild.stderr?.on("data", (chunk: string) => {
           if (probeOutputExceededLimit) return;
           probeOutput += chunk;
           if (probeOutput.length > 16) {
@@ -536,7 +597,7 @@ export async function startPublicMcpHttpsTunnel(options: {
                 }
               : {
                   ready: probeStatus === readinessStatus,
-                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus}`,
+                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus} (response=${responseDiagnostics.categories().join(",") || "unclassified"})`,
                 };
         if (probe.ready) {
           consecutiveReadyProbes += 1;
@@ -637,11 +698,45 @@ export async function startCompatibleMock(options: {
         resultToken: string;
         toolName: string;
       };
-}): Promise<StartedHttpServer> {
+}): Promise<CompatibleMockServer> {
   let selectedOpenClawToolName: string | undefined;
+  let receivedCount = 0;
+  const requestDiagnostics: CompatibleRequestDiagnostic[] = [];
   const server = http.createServer(async (req, res) => {
     const requestPath = new URL(req.url ?? "/", "http://compatible.mock").pathname;
     const auth = req.headers.authorization === `Bearer ${options.apiKey}`;
+    // Keep only fixed transport facts, never URLs, headers, prompts or response bodies.
+    const diagnostic: CompatibleRequestDiagnostic = {
+      receivedAtMs: Date.now(),
+      method: req.method === "GET" || req.method === "POST" ? req.method : "other",
+      route: ["/models", "/v1/models"].includes(requestPath)
+        ? "models"
+        : ["/chat/completions", "/v1/chat/completions"].includes(requestPath)
+          ? "chat-completions"
+          : ["/responses", "/v1/responses"].includes(requestPath)
+            ? "responses"
+            : "other",
+      authenticated: auth,
+      bodyComplete: req.complete,
+      stream: null,
+      responseStatus: null,
+      responseFinished: false,
+      responseClosed: false,
+    };
+    receivedCount = Math.min(receivedCount + 1, 65_535);
+    requestDiagnostics.push(diagnostic);
+    if (requestDiagnostics.length > 64) requestDiagnostics.shift();
+    req.once("end", () => {
+      diagnostic.bodyComplete = true;
+    });
+    res.once("finish", () => {
+      diagnostic.responseStatus = res.statusCode;
+      diagnostic.responseFinished = true;
+    });
+    res.once("close", () => {
+      diagnostic.responseStatus = res.headersSent ? res.statusCode : null;
+      diagnostic.responseClosed = true;
+    });
     if (!auth) {
       jsonResponse(res, 401, { error: { message: "missing bearer credential" } });
       return;
@@ -664,6 +759,7 @@ export async function startCompatibleMock(options: {
         messages?: Array<{ role?: string; content?: unknown; tool_call_id?: string }>;
         tools?: Array<{ function?: { name?: string } }>;
       };
+      diagnostic.stream = Boolean(body.stream);
       const visibleToolNames = new Set(
         (body.tools ?? [])
           .map((tool) => tool.function?.name)
@@ -1162,6 +1258,11 @@ export async function startCompatibleMock(options: {
   return {
     port,
     close: () => closeServer(server),
+    diagnostics: () => ({
+      receivedCount,
+      retainedLimit: 64,
+      requests: requestDiagnostics.map((request) => ({ ...request })),
+    }),
   };
 }
 

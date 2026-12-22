@@ -3,7 +3,15 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
@@ -25,7 +33,7 @@ import {
 } from "../../tools/candidate-compat.mts";
 
 const SHA = "a".repeat(40);
-const VERSION = "0.0.116";
+const VERSION = "0.1.13";
 const E2E_SOURCES = readFileSync(resolve(".github/workflows/e2e.yaml"), "utf8");
 const ASSETS = [
   { name: "openshell-x86_64-unknown-linux-musl.tar.gz", role: "cli" as const },
@@ -37,6 +45,15 @@ const ASSETS = [
     name: "openshell-sandbox-x86_64-unknown-linux-musl.tar.gz",
     role: "sandbox" as const,
   },
+  {
+    name: "openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz",
+    role: "driver-docker" as const,
+  },
+  {
+    name: "openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz",
+    role: "driver-podman" as const,
+  },
+  { name: "openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz", role: "driver-vm" as const },
 ];
 
 function response(body: unknown, status = 200): Response {
@@ -51,11 +68,13 @@ function releaseMetadata(
   selectedAssets: Array<{ name: string; role: string }> = ASSETS,
 ) {
   return {
-    assets: selectedAssets.map(({ name }, index) => ({
-      browser_download_url: `https://github.com/ai-openshell/openshell/releases/download/v${version}/${name}`,
-      digest: `sha256:${String(index + 1).repeat(64)}`,
-      name,
-    })),
+    assets: selectedAssets
+      .filter(({ role }) => version !== "0.1.13" || !role.startsWith("driver-"))
+      .map(({ name }, index) => ({
+        browser_download_url: `https://github.com/ai-openshell/openshell/releases/download/v${version}/${name}`,
+        digest: `sha256:${String(index + 1).repeat(64)}`,
+        name,
+      })),
     draft: false,
     id: 82,
     tag_name: `v${version}`,
@@ -70,7 +89,7 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
       kind: "archive" as const,
       name,
       role,
-      url: `https://github.com/ai-openshell/openshell/releases/download/v${VERSION}/${name}`,
+      url: `https://github.com/ai-openshell/openshell/releases/download/v${role.startsWith("driver-") ? "0.1.12" : VERSION}/${name}`,
     })),
     component: "openshell" as const,
     nemoclawSha: SHA,
@@ -84,17 +103,12 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
 }
 
 describe("OpenShell candidate compatibility contract", () => {
-  it("requires all released external drivers when resolving OpenShell 0.1.12", async () => {
-    const assets = [
-      ...ASSETS,
-      { name: "openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz", role: "driver-docker" },
-      { name: "openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz", role: "driver-podman" },
-      { name: "openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz", role: "driver-vm" },
-    ];
-    const fetcher = async () => response(releaseMetadata("0.1.12", assets));
+  it("requires all released external drivers when resolving OpenShell 0.1.13", async () => {
+    const fetcher = async (url: string) =>
+      response(releaseMetadata(url.split("/v").at(-1)!, ASSETS));
     const result = await resolveCandidate({
       component: "openshell",
-      candidate: "0.1.12",
+      candidate: "0.1.13",
       nemoclawSha: SHA,
       fetcher,
     });
@@ -105,9 +119,10 @@ describe("OpenShell candidate compatibility contract", () => {
     await expect(
       resolveCandidate({
         component: "openshell",
-        candidate: "0.1.12",
+        candidate: "0.1.13",
         nemoclawSha: SHA,
-        fetcher: async () => response(releaseMetadata("0.1.12", ASSETS)),
+        fetcher: async (url) =>
+          response(releaseMetadata(url.split("/v").at(-1)!, ASSETS.slice(0, 3))),
       }),
     ).rejects.toThrow("missing openshell-driver-docker");
   });
@@ -278,7 +293,7 @@ describe("OpenShell candidate compatibility contract", () => {
   });
 
   it("binds all required Linux runtime assets to official release digests (#6691)", async () => {
-    const fetcher = async () => response(releaseMetadata());
+    const fetcher = async (url: string) => response(releaseMetadata(url.split("/v").at(-1)!));
     const first = await resolveCandidate({
       candidate: `v${VERSION}`,
       component: "openshell",
@@ -308,17 +323,22 @@ describe("OpenShell candidate compatibility contract", () => {
     ).toThrow("approved official HTTPS host");
   });
 
-  it("fails closed when any required asset or SHA-256 provenance is absent (#6691)", async () => {
-    const missingGateway = releaseMetadata();
-    missingGateway.assets = missingGateway.assets.filter(({ name }) => !name.includes("gateway"));
+  it.each(ASSETS)("fails closed when required asset $name is absent (#6691)", async ({ name }) => {
     await expect(
       resolveCandidate({
         candidate: VERSION,
         component: "openshell",
-        fetcher: async () => response(missingGateway),
+        fetcher: async (url) => {
+          const missingAsset = releaseMetadata(url.split("/v").at(-1)!);
+          missingAsset.assets = missingAsset.assets.filter((asset) => asset.name !== name);
+          return response(missingAsset);
+        },
         nemoclawSha: SHA,
       }),
-    ).rejects.toThrow("missing openshell-gateway");
+    ).rejects.toThrow(`missing ${name}`);
+  });
+
+  it("fails closed when required SHA-256 provenance is absent (#6691)", async () => {
     const missingDigest = releaseMetadata();
     missingDigest.assets[2]!.digest = "";
     await expect(
@@ -329,6 +349,66 @@ describe("OpenShell candidate compatibility contract", () => {
         nemoclawSha: SHA,
       }),
     ).rejects.toThrow("non-empty string");
+  });
+
+  it("preserves legacy repository receipts and rejects mixed source origins", async () => {
+    const assets = [
+      ...ASSETS.slice(0, 2),
+      { name: "openshell-sandbox-x86_64-unknown-linux-musl.tar.gz", role: "sandbox" as const },
+    ];
+    const canonical = await resolveCandidate({
+      candidate: "0.0.116",
+      component: "openshell",
+      fetcher: async () => response(releaseMetadata("0.0.116", assets)),
+      nemoclawSha: SHA,
+    });
+    // These schema fields and artifact keys are in the historical receipt's canonical order.
+    const legacyData = {
+      artifacts: canonical.artifacts.map((artifact) => ({
+        ...artifact,
+        url: artifact.url.replace("/ai-openshell/openshell/", "/NVIDIA/OpenShell/"),
+      })),
+      component: canonical.component,
+      nemoclawSha: canonical.nemoclawSha,
+      officialSource: "github:NVIDIA/OpenShell:release:82",
+      requestedCandidate: canonical.requestedCandidate,
+      resolvedCandidate: canonical.resolvedCandidate,
+      schemaVersion: 1 as const,
+    };
+    const legacy = {
+      ...legacyData,
+      resolutionId: createHash("sha256").update(JSON.stringify(legacyData)).digest("hex"),
+    };
+    expect(parseCandidateReceipt(legacy, legacy.resolutionId)).toEqual(legacy);
+    expect(() =>
+      parseCandidateReceipt({ ...legacy, artifacts: canonical.artifacts }, legacy.resolutionId),
+    ).toThrow("unexpected official-source path");
+    expect(() =>
+      parseCandidateReceipt({ ...canonical, artifacts: legacy.artifacts }, canonical.resolutionId),
+    ).toThrow("unexpected official-source path");
+    expect(() =>
+      parseCandidateReceipt(
+        { ...canonical, officialSource: "github:unrelated/openshell:release:82" },
+        canonical.resolutionId,
+      ),
+    ).toThrow("invalid official source");
+  });
+
+  it.each([
+    "https://github.com/unrelated/openshell/releases/download/v0.1.13/asset.tar.gz",
+    "https://github.com/ai-openshell/openshell-evil/releases/download/v0.1.13/asset.tar.gz",
+    "https://github.com/ai-openshell/openshell/releases/download/v9.9.9/asset.tar.gz",
+  ])("rejects an artifact outside the canonical release path %s", async (url) => {
+    const metadata = releaseMetadata();
+    metadata.assets[0]!.browser_download_url = url;
+    await expect(
+      resolveCandidate({
+        candidate: VERSION,
+        component: "openshell",
+        fetcher: async () => response(metadata),
+        nemoclawSha: SHA,
+      }),
+    ).rejects.toThrow("unexpected official-source path");
   });
 
   it("validates the initial URL and every redirect before writing an artifact (#6691)", async () => {
@@ -389,7 +469,7 @@ describe("OpenShell candidate compatibility contract", () => {
               : "";
         writeFileSync(
           source,
-          `#!/bin/sh\n${features}\nprintf '%s\\n' '${binaryName} ${VERSION}'\n`,
+          `#!/bin/sh\n${features}\nprintf '%s\\n' '${binaryName} ${artifact.role.startsWith("driver-") ? "0.1.12" : VERSION}'\n`,
         );
         chmodSync(source, 0o700);
         const archive = join(directory, `${artifact.role}-exact.tar.gz`);
@@ -405,7 +485,15 @@ describe("OpenShell candidate compatibility contract", () => {
       const candidateReceipt = await resolveCandidate({
         candidate: `v${VERSION}`,
         component: "openshell",
-        fetcher: async () => response({ assets, draft: false, id: 82, tag_name: `v${VERSION}` }),
+        fetcher: async (url) =>
+          response({
+            assets: assets.filter((a) =>
+              a.browser_download_url.includes(`/v${url.split("/v").at(-1)}/`),
+            ),
+            draft: false,
+            id: 82,
+            tag_name: `v${url.split("/v").at(-1)}`,
+          }),
         nemoclawSha: SHA,
       });
       const observed = await materializeCandidate(
@@ -414,8 +502,15 @@ describe("OpenShell candidate compatibility contract", () => {
         async (url) => new Response(archives.get(url)),
       );
       const log = join(directory, "invocations.log");
+      const tools = join(directory, "tools");
+      mkdirSync(tools);
+      symlinkSync(process.execPath, join(tools, "node"));
       const env = {
         ...process.env,
+        HOME: join(directory, "home"),
+        XDG_CONFIG_HOME: join(directory, "config"),
+        XDG_BIN_HOME: join(directory, "install-bin"),
+        OPENSHELL_SYSTEM_GATEWAY_DIR: join(directory, "system-gateways"),
         NEMOCLAW_CANDIDATE_INVOCATION_CONTEXT: `installer:${candidateReceipt.resolutionId}`,
         NEMOCLAW_CANDIDATE_INVOCATION_LOG: log,
         NEMOCLAW_OPENSHELL_CHANNEL: "stable",
@@ -424,7 +519,7 @@ describe("OpenShell candidate compatibility contract", () => {
         NEMOCLAW_OPENSHELL_MIN_VERSION: VERSION,
         NEMOCLAW_OPENSHELL_PIN_VERSION: VERSION,
         NEMOCLAW_OPENSHELL_SANDBOX_BIN: join(observed.binDirectory, "openshell-sandbox"),
-        PATH: `${observed.binDirectory}:/usr/bin:/bin`,
+        PATH: `${observed.binDirectory}:${tools}:/usr/bin:/bin`,
       };
       const installer = spawnSync("bash", [resolve("scripts/install-openshell.sh")], {
         encoding: "utf8",
@@ -459,6 +554,61 @@ describe("OpenShell candidate compatibility contract", () => {
     }
   });
 
+  it.each([
+    { version: "0.0.99", sandboxLibc: "gnu" },
+    { version: "0.0.101", sandboxLibc: "gnu" },
+    { version: "0.0.103", sandboxLibc: "gnu" },
+    { version: "0.0.106", sandboxLibc: "gnu" },
+    { version: "0.0.116", sandboxLibc: "musl" },
+    { version: "0.1.2", sandboxLibc: "musl" },
+    { version: "0.1.3", sandboxLibc: "musl" },
+    { version: "0.1.5", sandboxLibc: "musl" },
+    { version: "0.1.7", sandboxLibc: "musl" },
+    { version: "0.1.9", sandboxLibc: "musl" },
+    { version: "0.1.10", sandboxLibc: "musl" },
+  ])(
+    "retains the three-artifact receipt for OpenShell $version",
+    async ({ version, sandboxLibc }) => {
+      const assets = [
+        ...ASSETS.slice(0, 2),
+        {
+          name: `openshell-sandbox-x86_64-unknown-linux-${sandboxLibc}.tar.gz`,
+          role: "sandbox" as const,
+        },
+      ];
+      const selected = await resolveCandidate({
+        candidate: version,
+        component: "openshell",
+        fetcher: async () => response(releaseMetadata(version, assets)),
+        nemoclawSha: SHA,
+      });
+      expect(selected.artifacts.map(({ name, role }) => ({ name, role }))).toEqual(assets);
+      expect(parseCandidateReceipt(selected, selected.resolutionId)).toEqual(selected);
+      expect(
+        verifyCandidateInvocations({
+          invocationLog: assets
+            .map(({ role }) => `${role}\tinstaller:${selected.resolutionId}\t--version\n`)
+            .join(""),
+          lane: "installer",
+          receipt: selected,
+        }).conclusion,
+      ).toBe("success");
+    },
+  );
+
+  it.each(ASSETS)(
+    "rejects installer evidence without receipt-bound $role invocation",
+    ({ role }) => {
+      const selected = receipt();
+      const invocationLog = ASSETS.filter((asset) => asset.role !== role)
+        .map((asset) => `${asset.role}\tinstaller:${selected.resolutionId}\t--version\n`)
+        .join("");
+      expect(() =>
+        verifyCandidateInvocations({ invocationLog, lane: "installer", receipt: selected }),
+      ).toThrow(`receipt-bound ${role} --version`);
+    },
+  );
+
   it("selects only candidate-aware deterministic and live lanes (#6691)", () => {
     const plan = buildCandidatePlan("openshell", E2E_SOURCES);
     expect(parseCandidatePlan(plan, "openshell")).toEqual(plan);
@@ -483,7 +633,7 @@ describe("OpenShell candidate compatibility contract", () => {
       const candidateReceipt = await resolveCandidate({
         candidate: `v${VERSION}`,
         component: "openshell",
-        fetcher: async () => response(releaseMetadata()),
+        fetcher: async (url: string) => response(releaseMetadata(url.split("/v").at(-1)!)),
         nemoclawSha: SHA,
       });
       const receiptPath = join(directory, "receipt.json");
@@ -574,6 +724,15 @@ describe("OpenShell candidate compatibility contract", () => {
     ).toThrow("sha256 mismatch");
     expect(() => verifyObservedVersion(receipt(), "openshell 0.0.81")).toThrow(
       `does not match ${VERSION}`,
+    );
+    expect(
+      verifyObservedVersion(receipt(), "openshell-driver-docker 0.1.12", "driver-docker"),
+    ).toBe("0.1.12");
+    expect(() =>
+      verifyObservedVersion(receipt(), "openshell-driver-docker 0.1.13", "driver-docker"),
+    ).toThrow("does not match 0.1.12");
+    expect(() => verifyObservedVersion(receipt(), "openshell-gateway 0.1.12", "gateway")).toThrow(
+      "does not match 0.1.13",
     );
   });
 });
