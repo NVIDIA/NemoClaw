@@ -27,7 +27,10 @@ import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
-import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import {
+  expectedExportImageRef,
+  type ReleasePinSource,
+} from "../../fixtures/config-export-image-evidence.ts";
 import { redactString } from "../../fixtures/redaction.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
 import {
@@ -51,6 +54,8 @@ interface HermesConfigExportLiveInput {
   readonly redactionValues: readonly string[];
   readonly sandboxName: string;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
+  /** Replaces the GitHub release lookup, for unit tests. */
+  readonly releasePins?: ReleasePinSource;
 }
 
 export interface HermesConfigExportLiveResult {
@@ -190,14 +195,14 @@ function parseWithPinnedV1(raw: string): V1ParseSummary {
   }
 }
 
-function validateHermesConsumers(
+async function validateHermesConsumers(
   input: HermesConfigExportLiveInput,
   nemoclawRaw: string,
   nemohermesRaw: string,
-): HermesV1ParseSummary {
+): Promise<HermesV1ParseSummary> {
   const expected = expectedHermesConsumerEvidence(
     input,
-    expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
+    await expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes", input.releasePins),
   );
   const actual: HermesV1ParseSummary["actual"] = {};
   const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
@@ -473,7 +478,7 @@ export async function verifyHermesConfigExportLive(
   const expectedPolicy = policy.ok
     ? exportedExplicitPolicy(YAML.parse(policy.value.document))
     : null;
-  const consumer = validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
+  const consumer = await validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
 
   const nemoclawMismatchPath = path.join(exportDirectory, "nemoclaw-mismatch.yaml");
   const nemohermesMismatchPath = path.join(exportDirectory, "nemohermes-mismatch.yaml");

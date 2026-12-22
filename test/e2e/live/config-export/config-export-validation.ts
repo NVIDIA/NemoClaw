@@ -38,7 +38,10 @@ import type {
 } from "../../registry/types.ts";
 import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
-import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import {
+  expectedExportImageRef,
+  type ReleasePinSource,
+} from "../../fixtures/config-export-image-evidence.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
 import { resultText } from "../../fixtures/clients/command.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
@@ -67,6 +70,9 @@ const V1ALPHA1_NAME_PATTERN = "^[a-z][a-z0-9-]{0,39}$";
 const V1ALPHA1_UUID_PATTERN =
   "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 const V1ALPHA1_IMAGE_PATTERN = "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$";
+// The exporter takes this image from the release's ollama-proxy pin, or leaves the placeholder.
+const OLLAMA_PROXY_IMAGE_PATTERN =
+  "^ghcr\\.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:[a-f0-9]{64}$";
 
 const NonEmptyStringSchema = Type.String({ minLength: 1 });
 const LocalNameSchema = Type.String({ pattern: V1ALPHA1_NAME_PATTERN });
@@ -283,7 +289,10 @@ const ServiceInferenceProviderSchema = Type.Object(
 const OllamaProxyServiceSchema = Type.Object(
   {
     kind: Type.Literal("ollamaProxy"),
-    image: Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+    image: Type.Union([
+      Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+      Type.String({ pattern: OLLAMA_PROXY_IMAGE_PATTERN }),
+    ]),
     endpoint: NonEmptyStringSchema,
     upstream: Type.Object(
       {
@@ -557,6 +566,8 @@ export interface ConfigExportValidationDependencies {
   removeDirectory(directory: string): void;
   /** Parse the export with the pinned v1 SDK and summarize the parsed document. */
   validateWithPinnedV1(raw: string): V1ParseSummary;
+  /** Replaces the GitHub release lookup, for unit tests. */
+  releasePins?: ReleasePinSource;
 }
 
 const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
@@ -1296,7 +1307,11 @@ export class ConfigExportValidationPhaseFixture {
         observed = semanticsFromDocument(document);
         failureStage = "verification";
         if (!expected) throw new Error("config export expectations were not captured");
-        const expectedImageRef = expectedExportImageRef(raw, expected.agent ?? "");
+        const expectedImageRef = await expectedExportImageRef(
+          raw,
+          expected.agent ?? "",
+          this.dependencies.releasePins,
+        );
         expected = { ...expected, imageRef: expectedImageRef };
         verifications = compareSemantics(expected, observed);
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;
