@@ -165,10 +165,6 @@ export interface FocusedE2eJob {
   matchedFiles: string[];
 }
 
-export interface StagingBrevLaunchableDispatchEvaluation {
-  runLaunchableE2e: boolean;
-}
-
 type CachedFreeStandingJobsInventory = {
   fixtureConsumerSha256: string;
   mtimeMs: number;
@@ -937,30 +933,6 @@ export function evaluateE2eWorkflowDispatchSelectors(input: {
     selectedFreeStandingJobs: [...selectedFreeStandingJobs].sort(),
     registryTargets,
     liveTargetsRun: registryTargets.length > 0,
-  };
-}
-
-export function evaluateStagingBrevLaunchableDispatch(input: {
-  eventName: "push" | "workflow_dispatch";
-  includeStagingBrevLaunchable?: boolean;
-  jobs?: string;
-  targets?: string;
-  trustedMain?: boolean;
-}): StagingBrevLaunchableDispatchEvaluation {
-  const jobs = input.jobs ?? "";
-  const targets = input.targets ?? "";
-  const fullDispatch =
-    input.eventName === "workflow_dispatch" &&
-    input.includeStagingBrevLaunchable === true &&
-    jobs === "" &&
-    targets === "";
-  const explicitlySelected =
-    input.eventName === "workflow_dispatch" && jobs === "staging-brev-launchable" && targets === "";
-  const requested = fullDispatch || explicitlySelected;
-  const trustedMain = input.trustedMain !== false;
-
-  return {
-    runLaunchableE2e: requested && trustedMain,
   };
 }
 
@@ -2046,7 +2018,7 @@ function validateStagingBrevLaunchableJob(errors: string[], jobs: WorkflowRecord
     errors.push("staging-brev-launchable must allow only trusted-main dispatches");
   }
   const expectedSelector =
-    "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && ((inputs.jobs == 'staging-brev-launchable' && inputs.targets == '') || (inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '')) }}";
+    "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && needs.generate-matrix.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'staging-brev-launchable') }}";
   if (job.if !== expectedSelector) {
     errors.push("staging-brev-launchable must retain trusted manual selection");
   }

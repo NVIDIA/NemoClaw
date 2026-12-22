@@ -202,15 +202,28 @@ for (const suffix of ["-journal", "-shm", "-wal"]) {
     if (!error || error.code !== "ENOENT") throw error;
   }
 }
-const database = new DatabaseSync(cursor, {
-  allowExtension: false,
-  readOnly: true,
-  timeout: 2_000,
-});
 try {
-  database.prepare("VACUUM INTO ?").run(output);
-} finally {
-  database.close();
+  const database = new DatabaseSync(cursor, {
+    allowExtension: false,
+    readOnly: true,
+    timeout: 2_000,
+  });
+  try {
+    database.prepare("VACUUM INTO ?").run(output);
+  } finally {
+    database.close();
+  }
+} catch (error) {
+  // A frozen writer cannot release its lock until the live capture resumes it.
+  // Classify SQLite's numeric BUSY/LOCKED families, never diagnostic text.
+  const code = error?.code === "ERR_SQLITE_ERROR" && Number.isInteger(error.errcode)
+    ? error.errcode & 0xff
+    : null;
+  if (code === 5 || code === 6) {
+    console.error("OpenClaw database is busy or locked during native capture");
+    process.exit(23);
+  }
+  throw error;
 }
 fs.chmodSync(output, sourceStat.mode & 0o777);
 fs.utimesSync(output, sourceStat.atime, sourceStat.mtime);
@@ -355,10 +368,11 @@ export interface BackupResult {
   // a partial tar read error.
   unreachable?: boolean;
   // Set when a live SSH native-state capture fails because the sandbox's
-  // same-UID process set kept changing while it was quiesced (the capture
-  // script exits 21). A freshly started sandbox is still booting when its SSH
-  // transport first answers, so retrying after the boot settles can succeed
-  // (#12867). Absent on stopped-state sources and on audit rejections.
+  // same-UID process set kept changing while it was quiesced (exit 21), or a
+  // frozen SQLite writer prevented a consistent database copy (exit 23).
+  // A freshly started sandbox may still be booting when SSH first answers;
+  // resuming it between bounded attempts lets either condition settle.
+  // Absent on stopped-state sources and on audit rejections.
   nativeChurn?: boolean;
 }
 
@@ -3147,9 +3161,9 @@ function backupNativeSandboxState(
           'for pid in $candidates; do case " $stopped " in *" $pid "*) ;; *) exit 21 ;; esac; done',
           'if [ -e "$root/.openclaw/state/openclaw.sqlite" ] || [ -L "$root/.openclaw/state/openclaw.sqlite" ] || [ -e "$root/.openclaw-data/state/openclaw.sqlite" ] || [ -L "$root/.openclaw-data/state/openclaw.sqlite" ]; then command -v node >/dev/null 2>&1 || exit 22; node --no-warnings -e ' +
             shellQuote(OPENCLAW_SQLITE_COPY_SCRIPT) +
-            ' "$root" .openclaw/state/openclaw.sqlite "$db_stage/modern" || exit 22; node --no-warnings -e ' +
+            ' "$root" .openclaw/state/openclaw.sqlite "$db_stage/modern" || { status=$?; [ "$status" -eq 23 ] && exit 23; exit 22; }; node --no-warnings -e ' +
             shellQuote(OPENCLAW_SQLITE_COPY_SCRIPT) +
-            ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || exit 22; fi',
+            ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || { status=$?; [ "$status" -eq 23 ] && exit 23; exit 22; }; fi',
           // Expand hard links into independent file content without following
           // symbolic links; GNU tar's --hard-dereference is hard-link-only.
           `set -- tar -C "$root" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
@@ -3206,12 +3220,15 @@ function backupNativeSandboxState(
         !options.nativeStateSource &&
         result.status === 1 &&
         /file changed as we read it/iu.test(result.stderr?.toString() ?? "");
-      // Exit 21 is the quiesce guard: the booting sandbox kept spawning or
-      // forking same-UID processes while the capture froze the tree, so no
-      // consistent filesystem boundary existed to archive. This is a transient
-      // boot condition, not a transport failure or an audit rejection, so it is
-      // surfaced separately for the stopped-sandbox backup flow to retry.
-      const nativeChurn = !options.nativeStateSource && result.status === 21 && !result.signal;
+      // Exit 21 is the process-quiescence guard; exit 23 is SQLite BUSY/LOCKED
+      // while writers were frozen. The EXIT trap resumes them before this
+      // result can reach the stopped-sandbox flow's bounded retry. Other copy,
+      // transport, and audit failures remain nonretryable.
+      const nativeChurn =
+        !options.nativeStateSource &&
+        (result.status === 21 || result.status === 23) &&
+        !result.signal &&
+        !result.error;
       return nativeStateFailure(
         changedDuringRead
           ? "Native home/workspace capture changed while it was read after quiescing; no backup was published. Retry after stopping the sandbox."
