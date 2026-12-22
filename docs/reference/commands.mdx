@@ -318,6 +318,7 @@ The exporter looks up the image digest for the sandbox's Fabric adapter in the l
 Prereleases are skipped.
 To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.1`.
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
+For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
 If automatic lookup fails, or the release has no image for your adapter, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
 If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
@@ -387,7 +388,9 @@ It leaves out the `_provider_` entries that OpenShell composes from attached pro
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
 v1 applies OpenShell defaults to sections that an explicit policy omits.
 The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
-OpenClaw exports for attached Ollama with a managed proxy and the fixed managed vLLM profile include a named service whose `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
+Exports for attached Ollama with a managed proxy and for the fixed managed vLLM profile include a named service.
+The attached Ollama export becomes an `ollamaProxy` service: v1 runs its own proxy container from the `ollama-proxy` image in front of the existing Ollama daemon, and doesn't reuse the Classic proxy.
+When the release lookup finds no `ollama-proxy` pin, and for vLLM, the service's `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
 The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.
 Other local inference and Podman exports remain deferred.

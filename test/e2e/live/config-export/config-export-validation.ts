@@ -70,6 +70,9 @@ const V1ALPHA1_NAME_PATTERN = "^[a-z][a-z0-9-]{0,39}$";
 const V1ALPHA1_UUID_PATTERN =
   "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 const V1ALPHA1_IMAGE_PATTERN = "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$";
+// The exporter takes this image from the release's ollama-proxy pin, or leaves the placeholder.
+const OLLAMA_PROXY_IMAGE_PATTERN =
+  "^ghcr\\.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:[a-f0-9]{64}$";
 
 const NonEmptyStringSchema = Type.String({ minLength: 1 });
 const LocalNameSchema = Type.String({ pattern: V1ALPHA1_NAME_PATTERN });
@@ -362,7 +365,10 @@ const ServiceInferenceProviderSchema = Type.Object(
 const OllamaProxyServiceSchema = Type.Object(
   {
     kind: Type.Literal("ollamaProxy"),
-    image: Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+    image: Type.Union([
+      Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+      Type.String({ pattern: OLLAMA_PROXY_IMAGE_PATTERN }),
+    ]),
     endpoint: NonEmptyStringSchema,
     upstream: Type.Object(
       {
