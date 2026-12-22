@@ -3,15 +3,15 @@
 
 # Managed Ollama Runtime Sources
 
-This artifact extends the upstream Ollama 0.40.21 image, pinned by the multi-platform manifest digest in its Dockerfile.
-The overlay updates Ubuntu's glibc packages to the security versions pinned in the Dockerfile.
+This artifact extends the upstream Ollama 0.40.25 image, pinned by the multi-platform manifest digest in its Dockerfile.
+The overlay updates Ubuntu's glibc, `login`, and `passwd` packages to the security versions pinned in the Dockerfile.
 The overlay retains the unmodified Ollama MIT license at `/opt/nemoclaw/source/ollama-LICENSE`, downloaded with the pinned SHA-256 in `versions.json`.
 It preserves the base image filesystem and does not replace existing upstream notices.
-[Ollama 0.40.21](https://github.com/ollama/ollama/tree/v0.40.21) is distributed under its [MIT license](https://github.com/ollama/ollama/blob/v0.40.21/LICENSE).
+[Ollama 0.40.25](https://github.com/ollama/ollama/tree/v0.40.25) is distributed under its [MIT license](https://github.com/ollama/ollama/blob/v0.40.25/LICENSE).
 
 The NemoClaw integration added on 2026-09-18 supplies the shared supervisor and selects it as the entrypoint.
 It does not patch Ollama source.
-The upstream source revision is `9a3e8177767245acc62b735eba7d5d8a553606d0`.
+The upstream source revision is `8a71c43b48a2f3adc89651b62d0ee95060f08cea`.
 The runtime uses the upstream pull, show, and inventory APIs, environment configuration, the load-only generate API, and the process inventory API.
 The process inventory reports GPU residency using the same total/VRAM comparison as the upstream `ollama ps` command.
 
