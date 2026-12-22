@@ -107,16 +107,16 @@ function prepareSharedWorkspace(root: string) {
       fs.rmSync(staging, { force: true, recursive: true });
     }
   }
-  const installedExample = path.join(
-    consumer,
-    "crates/nemoclaw-sdk/examples/config_export_compatibility.rs",
-  );
-  const sourceBytes = fs.readFileSync(CONSUMER_SOURCE);
-  if (!fs.existsSync(installedExample) || !fs.readFileSync(installedExample).equals(sourceBytes)) {
-    fs.mkdirSync(path.dirname(installedExample), { recursive: true });
-    fs.writeFileSync(installedExample, sourceBytes);
-  }
   return { root, consumer, shared: true };
+}
+
+function readOptionalApiProfiles(filePath: string): V1ParseEvidence["apiProfiles"] | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8")) as V1ParseEvidence["apiProfiles"];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 function prepareWorkspace() {
@@ -180,12 +180,11 @@ export function createV1ParseConsumer() {
               `stderr tail:\n${failure.stderr?.toString().slice(-1_000) ?? ""}`,
           );
         }
+        const apiProfiles = readOptionalApiProfiles(apiProfilesOutput);
         return {
           revision: V1ALPHA1_CHECKED_REVISION,
           document: JSON.parse(fs.readFileSync(output, "utf8")),
-          ...(fs.existsSync(apiProfilesOutput)
-            ? { apiProfiles: JSON.parse(fs.readFileSync(apiProfilesOutput, "utf8")) }
-            : {}),
+          ...(apiProfiles ? { apiProfiles } : {}),
         };
       } finally {
         fs.rmSync(invocation, { force: true, recursive: true });
