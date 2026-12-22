@@ -233,7 +233,7 @@ export async function onboardNativeNvidiaEndpointsSandbox(options: {
   readonly sandbox: SandboxClient;
 }): Promise<HostedInferenceExportExpectation> {
   const { agent, apiKey, artifacts, cleanup, host, progress, runtimeProvider, sandbox } = options;
-  const sandboxName = inferenceSandboxName(`e2e-nv-export-${agent === "openclaw" ? "oc" : "hm"}`);
+  const sandboxName = inferenceSandboxName(`e2e-nvexp-${agent === "openclaw" ? "oc" : "hm"}`);
   await requireLivePrerequisites(host, runtimeProvider);
   cleanup.add(`best-effort NVIDIA Endpoints export cleanup for ${sandboxName}`, () =>
     cleanupSandbox(host, sandbox, sandboxName),
