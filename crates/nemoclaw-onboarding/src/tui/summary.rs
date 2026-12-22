@@ -137,7 +137,7 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
                     && ProviderPreset::for_endpoint(provider.unwrap().provider, endpoint).is_none()
                 {
                     rows.push(Row::plain(
-                        labels::step_for_id("/spec/providers/*/endpoint"),
+                        labels::step_for_id("/spec/inferenceProviders/*/endpoint"),
                         endpoint.to_owned(),
                     ));
                 }
@@ -405,17 +405,26 @@ fn network(
     if network.explicit.is_some() {
         return "Custom rules from your configuration file".into();
     }
-    let grants = network
-        .grants
-        .keys()
-        .map(|grant| {
-            labels::field_value(
-                "network:presets",
-                &serde_json::Value::String((*grant).into()),
-            )
-        })
-        .collect::<Vec<_>>();
+    let grants = display_grant_names(network.grants.keys().copied());
     format_internet_grants(&grants, apis, tier)
+}
+
+/// Map grant keys to display labels, collapsing `<preset>-tools` companion
+/// grants when `<preset>` is a known network preset and both exist.
+fn display_grant_names<'a>(keys: impl IntoIterator<Item = &'a str> + Clone) -> Vec<String> {
+    let all: Vec<&'a str> = keys.into_iter().collect();
+    let presets = nemoclaw_authoring::network_presets();
+    all.iter()
+        .copied()
+        .filter(|grant| {
+            !grant.strip_suffix("-tools").is_some_and(|base| {
+                all.contains(&base) && presets.iter().any(|preset| preset.name == base)
+            })
+        })
+        .map(|grant| {
+            labels::field_value("network:presets", &serde_json::Value::String(grant.into()))
+        })
+        .collect()
 }
 
 /// `a endpoint`, `a and b endpoints`, `a, b and c endpoints`.
@@ -427,4 +436,27 @@ fn listed(items: &[&str], noun: &str) -> String {
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
     format!("{items} {noun}{plural}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_grant_names;
+
+    #[test]
+    fn collapses_known_preset_tools_companion_only_when_pair_exists() {
+        assert_eq!(
+            display_grant_names(["github", "github-tools", "npm", "npm-tools"]),
+            vec!["GitHub", "npm"]
+        );
+        assert_eq!(
+            display_grant_names(["github-tools"]),
+            vec!["github-tools"],
+            "standalone -tools grant without its preset pair stays visible"
+        );
+        assert_eq!(
+            display_grant_names(["custom", "custom-tools"]),
+            vec!["custom", "custom-tools"],
+            "unknown preset -tools pair stays visible"
+        );
+    }
 }

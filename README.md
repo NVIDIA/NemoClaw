@@ -5,7 +5,7 @@
 
 > [!NOTE]
 > With Agent Configs, describe an agent deployment in YAML, then preview and apply it through the CLI.
-> [Understand Agent Configs](https://docs.nvidia.com/nemoclaw/v1/overview) or [try the v0.1.0 first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started).
+> [Understand Agent Configs](https://docs.nvidia.com/nemoclaw/v1/overview) or [try the first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started).
 > If you use [NemoClaw v0](https://github.com/NVIDIA/NemoClaw/tree/v0), [evaluate NemoClaw Agent Configs in a separate deployment](https://docs.nvidia.com/nemoclaw/v1/migration) without changing the original.
 
 ## NemoClaw Agent Configs
@@ -13,10 +13,11 @@
 Configure and deploy sandboxed AI agents from a YAML file.
 Choose agents, models, tools, and network access, then preview and apply deployment changes through the CLI or Rust SDK.
 
-[Install the v0.1.0 CLI](https://docs.nvidia.com/nemoclaw/v1/install) and follow the [first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started) to verify an OpenClaw or Hermes reply.
+[Install the v0.1.2 or later CLI](https://docs.nvidia.com/nemoclaw/v1/install) and follow the [first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started) to verify an OpenClaw or Hermes reply.
 Starting with v0.1.2, releases also attach a [one-command installer](docs/get-started/install.md#installing-with-one-command) for Linux and Apple silicon macOS that starts onboarding.
 
-On Windows ARM64, which has no native bundle, [onboard from source in WSL2](https://docs.nvidia.com/nemoclaw/v1/from-source).
+On any Windows host, [prepare Ubuntu under WSL2](https://docs.nvidia.com/nemoclaw/v1/prerequisites#preparing-windows-with-wsl2) and use the Linux installer or bundle there.
+The native Windows installer installs the CLI, but it doesn't reach a first reply on local Docker: OpenShell has no Windows CLI to send the request, and no Windows host has run a local Docker deployment.
 
 <a href="https://docs.nvidia.com/nemoclaw/v1/get-started#gh-light-mode-only">
   <picture>

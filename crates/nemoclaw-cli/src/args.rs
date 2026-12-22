@@ -179,6 +179,19 @@ impl Cli {
                 "export takes FILE only with --format hcl; without FILE, it exports the deployment in the state directory",
             ));
         }
+        // On plan, apply, and destroy, -o is the output format; on onboard
+        // it's the file to write, so a bare format name was likely a format.
+        if let Command::Onboard { output, .. } = &self.command
+            && let Some(name) = output.to_str()
+            && matches!(name, "json" | "text" | "yaml")
+        {
+            return Err(<Self as clap::CommandFactory>::command().error(
+                clap::error::ErrorKind::ValueValidation,
+                format!(
+                    "onboard's -o names the YAML file to write; for a file called {name} use ./{name}"
+                ),
+            ));
+        }
         Ok(())
     }
 }

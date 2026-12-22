@@ -187,8 +187,10 @@ pub(crate) fn populate(graph: &mut Value, document: &Document) -> Result<(), Con
                     metadata_env.is_none() && !engine.is_empty() && !driver.is_kubernetes();
                 // The plan pulls this image before the reads that need its
                 // label, so an engine that doesn't hold it yet passes here.
+                // An engine that can't be reached fails its own read, which
+                // names the engine and the fix; image advice would mislead.
                 let condition = if pulled {
-                    "${self.runtime_json != \"\" || self.status == \"unavailable\"}"
+                    "${self.runtime_json != \"\" || self.status == \"unavailable\" || startswith(coalesce(jsondecode(self.observation_json).reason, \"\"), \"Cannot connect to engine\")}"
                 } else {
                     "${self.runtime_json != \"\"}"
                 };

@@ -19,6 +19,13 @@ fn digest(bytes: &[u8]) -> String {
 /// A registry for `agent` that challenges anonymous requests for a bearer token,
 /// serving `blobs` by digest. Returns its address and the requests it saw.
 pub(super) fn registry(blobs: BTreeMap<String, String>) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve(blobs, false)
+}
+
+fn serve(
+    blobs: BTreeMap<String, String>,
+    mut interrupt_blob: bool,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -68,6 +75,13 @@ pub(super) fn registry(blobs: BTreeMap<String, String>) -> (String, Arc<Mutex<Ve
                     None => ("404 Not Found", String::new(), String::new()),
                 }
             };
+            if interrupt_blob && authorized && path.contains("/blobs/") {
+                interrupt_blob = false;
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+                    .unwrap();
+                continue;
+            }
             write!(
                 stream,
                 "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -77,6 +91,32 @@ pub(super) fn registry(blobs: BTreeMap<String, String>) -> (String, Arc<Mutex<Ve
         }
     });
     (address, seen)
+}
+
+pub(super) fn chart_registry(served: &str, interrupt_blob: bool) -> String {
+    let layer = digest(b"pinned chart");
+    let manifest = json!({"schemaVersion": 2, "layers": [{
+        "mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip",
+        "digest": layer,
+    }]})
+    .to_string();
+    let root = digest(manifest.as_bytes());
+    let (host, _) = serve(
+        [(root.clone(), manifest), (layer, served.into())].into(),
+        interrupt_blob,
+    );
+    format!("oci://{host}/org/agent@{root}")
+}
+
+#[tokio::test]
+async fn an_interrupted_gateway_chart_download_recovers_the_whole_archive() {
+    let reference = chart_registry("pinned chart", true);
+    assert_eq!(
+        nemoclaw_build::images::gateway_chart(&reference)
+            .await
+            .unwrap(),
+        b"pinned chart"
+    );
 }
 
 /// An index of one platform per architecture, each with its own config, plus

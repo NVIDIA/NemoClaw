@@ -362,6 +362,14 @@ impl JourneyState {
         );
     }
 
+    /// Give the managed gateway `port` whenever its local target names none,
+    /// because this machine already uses the default port. A runtime chosen
+    /// later takes the same port.
+    pub fn use_gateway_port(&mut self, port: u16) -> Result<(), Diagnostics> {
+        self.authored.gateway_port = Some(port);
+        self.authored.sync_gateway_port()
+    }
+
     /// For the question with ID `question`, when it asks for a sandbox's
     /// image, the read of the images on the gateway's engine that install the
     /// sandbox's harness, once both are authored.

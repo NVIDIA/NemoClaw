@@ -113,3 +113,16 @@ ignore:
   - { vulnerability: CVE-2026-84782, package: { name: "libssl3t64", version: "3.0.13-0ubuntu3.6" } }
   - { vulnerability: CVE-2026-45447, package: { name: "openssl", version: "3.0.13-0ubuntu3.6" } }
   - { vulnerability: CVE-2026-84782, package: { name: "openssl", version: "3.0.13-0ubuntu3.6" } }
+  # OpenClaw 2026.11.13 bundles parse5. Reassess at each release review (#15499).
+  # Expires when OpenClaw ships the parse5 fix. https://github.com/advisories/GHSA-wp8c-jm64-5g84
+  - { vulnerability: GHSA-wp8c-jm64-5g84, package: { name: "parse5", version: "8.0.1" } }
+  # vLLM 0.34.0 on AMD64 bundles Mooncake 0.3.14. Reassess at each release review (#15499).
+  # Each exception expires when vLLM ships the corresponding fix in Mooncake.
+  # https://pkg.go.dev/vuln/GO-2026-7037
+  - { vulnerability: GO-2026-7037, package: { name: "stdlib", version: "go1.26.10" } }
+  # https://pkg.go.dev/vuln/GO-2026-7051
+  - { vulnerability: GO-2026-7051, package: { name: "stdlib", version: "go1.26.10" } }
+  - { vulnerability: GO-2026-7051, package: { name: "golang.org/x/net", version: "v0.60.0" } }
+  # https://pkg.go.dev/vuln/GO-2026-7052
+  - { vulnerability: GO-2026-7052, package: { name: "stdlib", version: "go1.26.10" } }
+  - { vulnerability: GO-2026-7052, package: { name: "golang.org/x/net", version: "v0.60.0" } }

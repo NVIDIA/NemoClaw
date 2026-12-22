@@ -78,12 +78,18 @@ impl JourneyWizard {
     fn render_frame(&self, frame: &mut Frame<'_>, brand: Option<BrandImage>, scene: &Scene) {
         let area = frame.area();
         self.hero.set(None);
-        if area.width < 72 || area.height < 24 {
+        if too_small(area) {
+            let mut text =
+                "NEMOCLAW\n\nThis experience needs a 72 × 24 terminal.\nResize to continue."
+                    .to_owned();
+            if self.quit_pending {
+                text.push_str("\n\n");
+                text.push_str(super::app::QUIT_PROMPT);
+            }
             frame.render_widget(
-                Paragraph::new(
-                    "NEMOCLAW\n\nThis experience needs a 72 × 24 terminal.\nResize to continue.",
-                )
-                .style(Style::new().fg(NVIDIA_GREEN)),
+                Paragraph::new(text)
+                    .style(Style::new().fg(NVIDIA_GREEN))
+                    .wrap(Wrap { trim: false }),
                 area,
             );
             return;
@@ -125,8 +131,17 @@ impl JourneyWizard {
         // question's title line, which stays above it when the list scrolls.
         let mut focus = None;
         let mut title = None;
+        let mut loading_reserved = false;
+        let mut review_loading_line = None;
         let mut lines = if !self.started {
-            welcome(self.express.as_ref())
+            let (lines, loading) = welcome(
+                self.express.as_ref(),
+                self.welcome_notice.as_deref(),
+                rows[2].width,
+                scene,
+            );
+            loading_reserved = loading;
+            lines
         } else if let Err(error) = &current {
             vec![
                 Line::from(Span::styled(
@@ -140,13 +155,17 @@ impl JourneyWizard {
                 )),
             ]
         } else if let Ok(Some(question)) = current.as_ref() {
-            let (lines, active) =
+            let question_view =
                 self.question_lines(question, rows[2].width.saturating_sub(GUTTER), scene);
-            focus = active;
+            focus = question_view.focus;
             title = Some(0);
-            lines
+            loading_reserved = question_view.loading_reserved;
+            question_view.lines
         } else {
-            self.review_lines_with_scene(review_text_area(rows[2]).width, scene)
+            let (lines, loading) =
+                self.review_lines_with_scene(review_text_area(rows[2]).width, scene);
+            review_loading_line = loading;
+            lines
         };
         // Review lists them after the target, so the verdict opens the screen.
         if self.started
@@ -160,15 +179,35 @@ impl JourneyWizard {
             lines = information;
         }
         if reviewing {
-            self.render_review(
+            self.render_review(frame, rows[2], lines, review_loading_line);
+        } else if asking {
+            self.render_asking(
                 frame,
                 rows[2],
-                Paragraph::new(lines).wrap(Wrap { trim: false }),
+                QuestionView {
+                    lines,
+                    focus,
+                    title,
+                    loading_reserved,
+                },
+                scene,
             );
-        } else if asking {
-            self.render_asking(frame, rows[2], lines, focus, title, scene);
         } else {
+            let needed = loading_reserved.then(|| {
+                Paragraph::new(lines.clone())
+                    .wrap(Wrap { trim: false })
+                    .line_count(rows[2].width)
+            });
             render_question(frame, rows[2], lines, focus, title);
+            if let Some(needed) = needed
+                && needed >= 1
+            {
+                let start_y = rows[2].y + u16::try_from(needed.saturating_sub(1)).unwrap_or(0);
+                if start_y < rows[2].bottom() {
+                    self.loading
+                        .set(Some(Rect::new(rows[2].x, start_y, rows[2].width, 1)));
+                }
+            }
         }
         if let Some(progress) = scene.wave {
             wave(
@@ -199,27 +238,51 @@ impl JourneyWizard {
     /// Draw the scrolled review with a scrollbar when it exceeds `area`. The
     /// offset is clamped here as well as when scrolling, because a resize can
     /// shrink the limit after the last key press.
-    fn render_review(&self, frame: &mut Frame<'_>, area: Rect, content: Paragraph<'_>) {
+    fn render_review(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        lines: Vec<Line<'static>>,
+        loading_line: Option<usize>,
+    ) {
         let text = review_text_area(area);
+        let loading_row = loading_line.map(|index| {
+            Paragraph::new(lines[..index].to_vec())
+                .wrap(Wrap { trim: false })
+                .line_count(text.width)
+        });
+        let content = Paragraph::new(lines).wrap(Wrap { trim: false });
         let height = content.line_count(text.width);
         let limit =
             u16::try_from(height.saturating_sub(usize::from(text.height))).unwrap_or(u16::MAX);
         self.review_scroll_limit.set(limit);
         let offset = self.review_scroll.min(limit);
         frame.render_widget(content.scroll((offset, 0)), text);
+        if let Some(row) = loading_row
+            && let Some(visible_row) = row.checked_sub(usize::from(offset))
+            && visible_row < usize::from(text.height)
+        {
+            self.loading.set(Some(Rect::new(
+                text.x,
+                text.y + u16::try_from(visible_row).unwrap_or(0),
+                text.width,
+                1,
+            )));
+        }
         if limit > 0 {
             render_scrollbar(frame, area, limit, offset);
         }
     }
 
-    /// The question's lines, and the index of the active choice's line when
-    /// the question offers choices.
+    /// The question's lines, the index of the active choice's line when the
+    /// question offers choices, and whether the final line was reserved for
+    /// the inline discovery loading shimmer.
     fn question_lines(
         &self,
         question: &JourneyQuestion,
         width: u16,
         scene: &Scene,
-    ) -> (Vec<Line<'static>>, Option<usize>) {
+    ) -> QuestionView {
         let title = decode_spans(
             &terminal_text(&labels::title(question)),
             scene,
@@ -302,9 +365,19 @@ impl JourneyWizard {
                 Style::new().fg(WARNING),
             )));
         }
-        if let Some(note) = question.note() {
+        if let Some(note) = self.note(question) {
             lines.push(Line::from(Span::styled(
-                terminal_text(note),
+                terminal_text(&note),
+                Style::new().fg(WARNING),
+            )));
+        }
+        if let Some(warning) = self
+            .release_warning
+            .as_ref()
+            .filter(|_| is_sandbox_image(question))
+        {
+            lines.push(Line::from(Span::styled(
+                terminal_text(warning),
                 Style::new().fg(WARNING),
             )));
         }
@@ -316,7 +389,12 @@ impl JourneyWizard {
                 || question.kind() == JourneyQuestionKind::InferenceModel);
         if loading_options {
             lines.extend(loading_lines(scene, usize::from(width)));
-            return (lines, None);
+            return QuestionView {
+                lines,
+                focus: None,
+                title: None,
+                loading_reserved: true,
+            };
         }
         if question.choices().is_empty() || self.custom_answer {
             let cursor = Span::styled("▌", Style::new().fg(BRIGHT_GREEN));
@@ -518,9 +596,10 @@ impl JourneyWizard {
                     *line = decode_line(line, scene, row_decode, index, 3);
                 }
             }
-            if let Some(images) = images {
+            if is_image_question {
                 let selected_ref = question.choices().get(selected).and_then(Value::as_str);
-                let detail = selected_ref.and_then(|reference| images.details.get(reference));
+                let detail = selected_ref
+                    .and_then(|reference| images.and_then(|images| images.details.get(reference)));
                 let created = detail
                     .and_then(|detail| detail.created)
                     .and_then(|created| time::OffsetDateTime::from_unix_timestamp(created).ok())
@@ -549,7 +628,12 @@ impl JourneyWizard {
                 }
             }
         }
-        (lines, focus)
+        QuestionView {
+            lines,
+            focus,
+            title: None,
+            loading_reserved: false,
+        }
     }
 
     /// Observed status for a local container engine target (docker / podman),
@@ -602,10 +686,10 @@ impl JourneyWizard {
             .and_then(|images| images.details.get(reference))
             .map(|details| details.tags.as_slice())
             .unwrap_or(&[]);
-        let agent = self.sandbox_harness_label(Some(question_id));
+        let subject = self.image_subject_label(Some(question_id));
         if self.capabilities.image_release(reference).is_some() {
             return (
-                summary::format_image_value(reference, agent.as_deref(), &self.capabilities),
+                summary::format_image_value(reference, subject.as_deref(), &self.capabilities),
                 digest,
                 ImageGroup::Official,
             );
@@ -615,7 +699,8 @@ impl JourneyWizard {
                 .iter()
                 .find_map(|tag| tag.rsplit_once(':').map(|(_, version)| version))
                 .filter(|version| is_real_tag(version));
-            let base = summary::format_image_value(reference, agent.as_deref(), &self.capabilities);
+            let base =
+                summary::format_image_value(reference, subject.as_deref(), &self.capabilities);
             let label = match version {
                 Some(version) => format!("{base} · {version}"),
                 None => base,
@@ -638,24 +723,31 @@ impl JourneyWizard {
     /// The review, with the open configuration file wrapped to `width`.
     #[cfg(test)]
     pub(super) fn review_lines(&self, width: u16) -> Vec<Line<'static>> {
-        self.review_lines_with_scene(width, &Scene::settled())
+        self.review_lines_with_scene(width, &Scene::settled()).0
     }
 
-    fn review_lines_with_scene(&self, width: u16, scene: &Scene) -> Vec<Line<'static>> {
+    fn review_lines_with_scene(
+        &self,
+        width: u16,
+        scene: &Scene,
+    ) -> (Vec<Line<'static>>, Option<usize>) {
         let resolution = match self.resolution() {
             Ok(resolution) => resolution,
             Err(error) => {
-                return vec![
-                    Line::from(Span::styled(
-                        "Ready to set up your agent",
-                        Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
-                    )),
-                    Line::from(""),
-                    Line::from(Span::styled(
-                        terminal_text(&error.to_string()),
-                        Style::new().fg(WARNING),
-                    )),
-                ];
+                return (
+                    vec![
+                        Line::from(Span::styled(
+                            "Ready to set up your agent",
+                            Style::new().fg(WHITE).add_modifier(Modifier::BOLD),
+                        )),
+                        Line::from(""),
+                        Line::from(Span::styled(
+                            terminal_text(&error.to_string()),
+                            Style::new().fg(WARNING),
+                        )),
+                    ],
+                    None,
+                );
             }
         };
         let heading = resolution
@@ -675,6 +767,14 @@ impl JourneyWizard {
         // verdict is in the Image row and its reasons follow the summary.
         if let Some(assessment) = assessment.filter(|_| blocked) {
             lines.extend(target_lines(assessment, true));
+            lines.push(Line::from(""));
+        }
+        // An image chosen without its question on screen still needs this.
+        if let Some(warning) = &self.release_warning {
+            lines.push(Line::from(Span::styled(
+                terminal_text(warning),
+                Style::new().fg(WARNING),
+            )));
             lines.push(Line::from(""));
         }
         let Some(document) = resolution.materialized_document() else {
@@ -704,7 +804,7 @@ impl JourneyWizard {
                     }),
             );
             lines.extend(template_value_lines(resolution.kept()));
-            return lines;
+            return (lines, None);
         };
         let facts = Facts {
             capabilities: &self.capabilities,
@@ -753,7 +853,9 @@ impl JourneyWizard {
             lines.push(Line::from(""));
         }
         lines.extend(information_lines(&resolution));
-        if scene.status.is_some() {
+        let mut loading_line = None;
+        if scene.pose.scanning || scene.status.is_some() {
+            loading_line = Some(lines.len());
             lines.extend(loading_lines(scene, usize::from(width)));
             lines.push(Line::from(""));
         } else if self.saveable() {
@@ -803,9 +905,10 @@ impl JourneyWizard {
                     revealed.push(decode_line(line, scene, row_decode, offset, 0));
                 }
             }
-            return revealed;
+            let loading_line = loading_line.filter(|&index| index < revealed.len());
+            return (revealed, loading_line);
         }
-        lines
+        (lines, loading_line)
     }
 
     /// The saved YAML as a box under the summary: one line while collapsed,
@@ -866,7 +969,13 @@ impl JourneyWizard {
             } else {
                 "⇧Tab"
             };
-            format!("{entry}     Enter  continue     {back}  back     Esc  quit")
+            // Esc leaves a custom answer's text for the choices.
+            let escape = if self.custom_answer {
+                "choices"
+            } else {
+                "quit"
+            };
+            format!("{entry}     Enter  continue     {back}  back     Esc  {escape}")
         };
         let (controls, color) = match &self.error {
             Some(error) => (terminal_text(error), WARNING),
@@ -890,7 +999,23 @@ impl JourneyWizard {
     }
 }
 
-fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
+/// Whether `area` is too small to show the questionnaire, which then only
+/// asks for a larger terminal.
+pub(super) fn too_small(area: Rect) -> bool {
+    area.width < 72 || area.height < 24
+}
+
+/// Whether `question` asks for a sandbox's image.
+fn is_sandbox_image(question: &JourneyQuestion) -> bool {
+    question.id().starts_with("/spec/sandboxes/") && question.id().ends_with("/image/ref")
+}
+
+fn welcome(
+    express: Option<&ExpressChoice>,
+    notice: Option<&str>,
+    width: u16,
+    scene: &Scene,
+) -> (Vec<Line<'static>>, bool) {
     let muted = |text: String| Line::from(Span::styled(text, Style::new().fg(MUTED)));
     let mut lines = vec![
         Line::from(Span::styled(
@@ -901,6 +1026,14 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
         muted("Set up an AI agent in an isolated sandbox on this machine.".into()),
         Line::from(""),
     ];
+    if let Some(notice) = notice {
+        lines.extend(
+            notice.lines().map(|line| {
+                Line::from(Span::styled(terminal_text(line), Style::new().fg(WARNING)))
+            }),
+        );
+        lines.push(Line::from(""));
+    }
     match express {
         Some(ExpressChoice::Offered { express, .. }) => {
             let platform = express.platform.name();
@@ -945,7 +1078,12 @@ fn welcome(express: Option<&ExpressChoice>) -> Vec<Line<'static>> {
             muted("Press Enter to start.".into()),
         ]),
     }
-    lines
+    let loading = scene.pose.scanning || scene.status.is_some();
+    if loading {
+        lines.push(Line::from(""));
+        lines.extend(loading_lines(scene, usize::from(width)));
+    }
+    (lines, loading)
 }
 
 /// Draw a question's `lines` in `area`. When they don't fit, scroll just far
@@ -1264,6 +1402,14 @@ fn template_value_lines(kept: &[(String, Value)]) -> Vec<Line<'static>> {
 /// The columns the focus bar takes beside the active question.
 const GUTTER: u16 = 2;
 
+/// Prepared lines and metadata for rendering an active question.
+struct QuestionView {
+    lines: Vec<Line<'static>>,
+    focus: Option<usize>,
+    title: Option<usize>,
+    loading_reserved: bool,
+}
+
 impl JourneyWizard {
     /// Draw the rail of completed steps above the active question, with the
     /// luminous focus bar beside the question. The question keeps the room
@@ -1272,11 +1418,15 @@ impl JourneyWizard {
         &self,
         frame: &mut Frame<'_>,
         area: Rect,
-        lines: Vec<Line<'static>>,
-        focus: Option<usize>,
-        title: Option<usize>,
+        question_view: QuestionView,
         scene: &Scene,
     ) {
+        let QuestionView {
+            lines,
+            focus,
+            title,
+            loading_reserved,
+        } = question_view;
         let width = area.width.saturating_sub(GUTTER);
         let needed = Paragraph::new(lines.clone())
             .wrap(Wrap { trim: false })
@@ -1302,7 +1452,7 @@ impl JourneyWizard {
             ..question
         };
         render_question(frame, text, lines, focus, title);
-        if (scene.pose.scanning || scene.status.is_some()) && needed >= 1 {
+        if loading_reserved && needed >= 1 {
             let start_y = text.y + u16::try_from(needed.saturating_sub(1)).unwrap_or(0);
             if start_y < text.bottom() {
                 self.loading

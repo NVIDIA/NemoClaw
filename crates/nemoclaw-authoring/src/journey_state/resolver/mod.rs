@@ -138,6 +138,7 @@ impl<'a> QuestionResolver<'a> {
                 if let Some(note) = self.network_presets_note() {
                     information.push(note);
                 }
+                information.extend(self.loopback_endpoint_note());
                 information
             },
             unverified: work.unverified,

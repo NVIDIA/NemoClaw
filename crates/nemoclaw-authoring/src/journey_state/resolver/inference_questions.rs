@@ -232,6 +232,22 @@ impl QuestionResolver<'_> {
         }
     }
 
+    /// A note when the selected route's external provider is on a loopback
+    /// address, which the sandbox can't reach. The endpoint stays: the user
+    /// may move the model server before deploying.
+    pub(super) fn loopback_endpoint_note(&self) -> Option<String> {
+        let endpoint = self
+            .provider_path()
+            .and_then(|path| self.authored.values.pointer(&format!("{path}/endpoint")))
+            .and_then(Value::as_str)?;
+        let host = super::super::answer::endpoint_host(endpoint)?;
+        super::super::answer::is_loopback_host(&host).then(|| {
+            format!(
+                "The inference endpoint {endpoint} is on a loopback address, and the sandbox can't reach this host's loopback. Use an address the sandbox can reach."
+            )
+        })
+    }
+
     pub(super) fn catalog_information(&self) -> Vec<String> {
         let Some(preset) = self.catalog_preset() else {
             return Vec::new();

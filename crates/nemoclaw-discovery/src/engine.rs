@@ -23,7 +23,11 @@ pub async fn gateway_engine_info(
                 "managed rootless Podman requires an API that reports pasta networking for OpenShell callbacks",
             ));
         }
-        let version = engine.api.version().await.map_err(|error| remote(&error))?;
+        let version = engine
+            .api
+            .version()
+            .await
+            .map_err(|error| engine.remote(&error))?;
         if !version
             .components
             .unwrap_or_default()
@@ -65,7 +69,7 @@ pub async fn check_gateway_port(
         .api
         .list_containers(None)
         .await
-        .map_err(|error| remote(&error))?;
+        .map_err(|error| engine.remote(&error))?;
     let mut own_running = false;
     for container in containers {
         let own = container
