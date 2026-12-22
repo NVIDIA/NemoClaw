@@ -40,6 +40,7 @@ fn checkout(section: &str) -> tempfile::TempDir {
             "# Prerequisites\n\n## Preparing Windows With WSL2\n",
         ),
         ("docs/resources/limits.md", "# Current Limits\n"),
+        ("docs/get-started/install.md", "   TAG=v0.1.0\n"),
         (".github/RELEASE_SUPPORT.md", section),
         ("docs/changelog/overview.md", "# Release Notes\n"),
         (ENTRY, "## v0.1.0\n\n- Ships agent configs.\n"),
@@ -123,6 +124,16 @@ esac
     fs::write(root.path().join("off-branch"), "").unwrap();
     assert!(!check(&[]).status.success());
     fs::remove_file(root.path().join("off-branch")).unwrap();
+    // Docs built from the tag must install the release they ship with.
+    let install = root.path().join("docs/get-started/install.md");
+    fs::write(&install, "   TAG=v0.0.9\n").unwrap();
+    let stale = check(&[]);
+    assert!(!stale.status.success());
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains("installs v0.0.9 instead of v0.1.0"),
+        "{stale:?}"
+    );
+    fs::write(&install, "   TAG=v0.1.0\n").unwrap();
     fs::remove_file(root.path().join(ENTRY)).unwrap();
     assert!(!check(&[]).status.success());
     assert!(check(&["--early"]).status.success());
