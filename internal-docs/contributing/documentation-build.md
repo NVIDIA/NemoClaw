@@ -64,7 +64,7 @@ If the entry needs a correction after tagging the RC, cut and qualify a new cand
 ## Validating Locally
 
 Complete the Rust and `protoc` prerequisites in [build.md](../../docs/build-deploy/build.md).
-Install Node.js 26.14.0 for the documentation tooling.
+Install Node.js 26.15.1 for the documentation tooling.
 Node runs v0's imported generators and the pinned Fern CLI through `npx`; the application remains a Cargo workspace with no root npm package.
 The first Fern invocation downloads its npm dependencies.
 CI uses the same Node version and v0's pinned reviewed-npm setup action.

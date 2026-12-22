@@ -26,8 +26,10 @@ tokio = { workspace = true, features = ["signal", "io-std", "io-util", "net"] }
 tempfile.workspace = true
 tar.workspace = true
 sha2.workspace = true
-# Telemetry: the 5.0 record, its generated schema, the install ID, and the sender.
+# Telemetry: the 6.0 record, its generated schema, the install ID, and the sender.
 getrandom.workspace = true
+# The main domain of an inference endpoint, from the Public Suffix List.
+psl.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 schemars.workspace = true

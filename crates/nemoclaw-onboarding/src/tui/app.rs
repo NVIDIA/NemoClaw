@@ -257,7 +257,23 @@ impl JourneyWizard {
     fn changed(&mut self) {
         // An image chosen for the user that the review's read rejects is asked
         // for again, with why.
-        self.state.withdraw_rejected_images(&self.observations);
+        if self.state.withdraw_rejected_images(&self.observations) {
+            let image_label = super::labels::step_for_id("/spec/sandboxes/*/image/ref");
+            for slot in &mut self.rail {
+                if slot.as_ref().is_some_and(|step| step.label == image_label) {
+                    *slot = None;
+                }
+            }
+            if matches!(
+                self.automatic_image,
+                Some(AutomaticImage {
+                    kind: AutomaticImageKind::Agent(_),
+                    ..
+                })
+            ) {
+                self.automatic_image = None;
+            }
+        }
         if !self.returned {
             self.answer_single_images();
         }
@@ -634,7 +650,10 @@ impl JourneyWizard {
     pub(super) fn press(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
-        let question = self.question().ok().flatten();
+        let question = self
+            .started
+            .then(|| self.question().ok().flatten())
+            .flatten();
         let typing = question
             .as_ref()
             .is_some_and(|question| question.choices().is_empty() || self.custom_answer);
@@ -649,15 +668,15 @@ impl JourneyWizard {
         }
         match key.code {
             KeyCode::Char('g' | 'G') if !self.started => self.begin(false),
-            KeyCode::Char('o') if control => self.omit(),
-            KeyCode::Char('a') if control => self.cursor = Some(0),
-            KeyCode::Char('e') if control => self.cursor = None,
-            KeyCode::Char('u') if control => {
+            KeyCode::Char('o') if control && self.started => self.omit(),
+            KeyCode::Char('a') if control && typing => self.cursor = Some(0),
+            KeyCode::Char('e') if control && typing => self.cursor = None,
+            KeyCode::Char('u') if control && typing => {
                 let at = self.byte_at(self.cursor_index());
                 self.input.replace_range(..at, "");
                 self.cursor = Some(0);
             }
-            KeyCode::Char('w') if control => self.delete_word(),
+            KeyCode::Char('w') if control && typing => self.delete_word(),
             KeyCode::BackTab => self.back(),
             KeyCode::Left if alt => self.back(),
             KeyCode::Tab if self.reviewing() => self.toggle_configuration(),
@@ -703,7 +722,7 @@ impl JourneyWizard {
                     self.hotkey(question, digit);
                 }
             }
-            KeyCode::Backspace => {
+            KeyCode::Backspace if typing => {
                 let at = self.cursor_index();
                 if at > 0 {
                     let (start, end) = (self.byte_at(at - 1), self.byte_at(at));
@@ -711,14 +730,14 @@ impl JourneyWizard {
                     self.cursor = self.cursor.map(|_| at - 1);
                 }
             }
-            KeyCode::Delete => {
+            KeyCode::Delete if typing => {
                 let at = self.cursor_index();
                 if at < self.input.chars().count() {
                     let (start, end) = (self.byte_at(at), self.byte_at(at + 1));
                     self.input.replace_range(start..end, "");
                 }
             }
-            KeyCode::Char(character) if !control && !alt => {
+            KeyCode::Char(character) if typing && !control && !alt => {
                 self.insert(&character.to_string());
             }
             _ => {}
@@ -728,11 +747,12 @@ impl JourneyWizard {
     /// Insert pasted text at the cursor of a text answer. Answers are one
     /// line, so line breaks become spaces and other controls are dropped.
     pub(super) fn paste(&mut self, text: &str) {
-        let typing = self
-            .question()
-            .ok()
-            .flatten()
-            .is_some_and(|question| question.choices().is_empty() || self.custom_answer);
+        let typing = self.started
+            && self
+                .question()
+                .ok()
+                .flatten()
+                .is_some_and(|question| question.choices().is_empty() || self.custom_answer);
         if !typing {
             return;
         }
@@ -844,6 +864,22 @@ impl JourneyWizard {
         self.selection_changed = true;
     }
 
+    /// Whether `question` is an image menu, together with any observed local
+    /// agent image details for it.
+    pub(super) fn image_menu(
+        &self,
+        question: &JourneyQuestion,
+    ) -> Option<Option<&nemoclaw_sdk::discovery::AgentImagesObservation>> {
+        let images = self
+            .state()
+            .agent_images_request(question.id())
+            .and_then(|request| self.observations().get(&request));
+        let is_image_question = question.kind() == JourneyQuestionKind::Image
+            || images.is_some()
+            || question.id().ends_with("/image/ref");
+        is_image_question.then_some(images)
+    }
+
     /// Whether the menu entry at `index` matches the open filter. The custom
     /// and omit entries after the choices always do.
     pub(super) fn entry_visible(&self, question: &JourneyQuestion, index: usize) -> bool {
@@ -860,14 +896,7 @@ impl JourneyWizard {
         {
             return true;
         }
-        let images = self
-            .state()
-            .agent_images_request(question.id())
-            .and_then(|request| self.observations().get(&request));
-        let is_image_question = question.kind() == JourneyQuestionKind::Image
-            || images.is_some()
-            || question.id().ends_with("/image/ref");
-        if is_image_question {
+        if let Some(images) = self.image_menu(question) {
             let (label, _, _) = self.image_choice_parts(question.id(), value, &fallback, images);
             if label.to_lowercase().contains(&needle) {
                 return true;
@@ -1015,7 +1044,7 @@ impl JourneyWizard {
                     .iter()
                     .map(|item| super::labels::choice(question, item))
                     .collect::<Vec<_>>();
-                super::summary::format_internet_grants(&grants, false)
+                super::summary::format_internet_grants(&grants, false, self.state().network_tier())
             }
             Some(Value::Array(items)) if items.is_empty() => "None".to_owned(),
             Some(Value::Array(items)) => items
@@ -1030,16 +1059,42 @@ impl JourneyWizard {
                 if question.kind() == JourneyQuestionKind::Image
                     || question.id().ends_with("/image/ref") =>
             {
-                let agent = self.sandbox_harness_label(Some(question.id()));
+                let subject = self.image_subject_label(Some(question.id()));
                 super::summary::format_image_value(
                     &display_value(value),
-                    agent.as_deref(),
+                    subject.as_deref(),
                     &self.capabilities,
                 )
             }
             Some(value) => super::labels::choice(question, value),
         };
         RailStep { label, value }
+    }
+
+    /// Friendly subject label for an image question: the runtime backend name
+    /// (e.g. "vLLM", "Ollama") for `/spec/services/<name>/image`, or the
+    /// sandbox harness label (e.g. "OpenClaw", "Hermes") for a sandbox image.
+    pub(super) fn image_subject_label(&self, question_id: Option<&str>) -> Option<String> {
+        if let Some(service) = question_id
+            .and_then(|id| id.strip_prefix("/spec/services/"))
+            .and_then(|rest| rest.strip_suffix("/image"))
+            && !service.contains('/')
+        {
+            let kind = self
+                .state
+                .values()
+                .pointer(&format!("/spec/services/{service}/kind"))
+                .and_then(Value::as_str);
+            return Some(match kind {
+                Some("vllm") => "vLLM".into(),
+                Some("ollama") => "Ollama".into(),
+                Some("llamaCpp") => "llama.cpp".into(),
+                Some("nim") => "NIM".into(),
+                Some(other) => other.into(),
+                None => "runtime".into(),
+            });
+        }
+        self.sandbox_harness_label(question_id)
     }
 
     /// Friendly harness label (e.g. "OpenClaw", "Hermes") for the sandbox

@@ -207,7 +207,7 @@ impl Stage {
                 buffer,
                 area,
                 &scene,
-                brand.filter(|_| area.width >= 80),
+                brand.filter(|_| area.width >= hero::MIN_BRAND_WIDTH),
                 compact,
             );
             if let Some(loading_area) = self.loading {

@@ -55,6 +55,7 @@ sha2 = "0.11"
 sha1 = "0.11"
 regex = "1"
 url = "2"
+psl = "2"
 ipnet = "2"
 nix = { version = "0.29", features = ["signal", "term"] }
 openshell-core = { git = "https://github.com/ai-openshell/openshell", rev = "2b9b535669d7348d109ca3193a8114eb30d53435", default-features = false }

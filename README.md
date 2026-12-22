@@ -13,8 +13,8 @@
 Configure and deploy sandboxed AI agents from a YAML file.
 Choose agents, models, tools, and network access, then preview and apply deployment changes through the CLI or Rust SDK.
 
-[Install the v0.1.0 CLI](https://docs.nvidia.com/nemoclaw/v1/install) and follow the [first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started) to verify an OpenClaw reply.
-Releases after v0.1.0 also attach a [one-command installer](docs/get-started/install.md#installing-with-one-command) for Linux and Apple silicon macOS that starts onboarding.
+[Install the v0.1.0 CLI](https://docs.nvidia.com/nemoclaw/v1/install) and follow the [first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started) to verify an OpenClaw or Hermes reply.
+Starting with v0.1.2, releases also attach a [one-command installer](docs/get-started/install.md#installing-with-one-command) for Linux and Apple silicon macOS that starts onboarding.
 
 On Windows ARM64, which has no native bundle, [onboard from source in WSL2](https://docs.nvidia.com/nemoclaw/v1/from-source).
 

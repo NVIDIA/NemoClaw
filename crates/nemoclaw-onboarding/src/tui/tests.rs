@@ -484,6 +484,7 @@ fn default_journey_asks_route_choices_and_leaves_adapter_settings_at_their_defau
             "inference:preset",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
             "/spec/sandboxes/assistant/image/ref",
+            "network:tier",
             "network:presets",
             "/spec/gateway/target/docker/engine",
         ]
@@ -572,7 +573,7 @@ fn a_hermes_run_is_named_after_its_agent() {
 }
 
 #[test]
-fn review_summarizes_the_network_tier_it_left_at_its_default() {
+fn review_names_the_default_balanced_tier_without_saving_a_tier() {
     let capabilities = Capabilities::available();
     let state = load_defaults(&capabilities);
     let mut wizard = JourneyWizard::new(capabilities, state);
@@ -582,7 +583,7 @@ fn review_summarizes_the_network_tier_it_left_at_its_default() {
     wizard.accepted = false;
     let screen = flat(&screen(&wizard, 160, 120));
     assert!(
-        screen.contains("Internet Isolated — only the model endpoint"),
+        screen.contains("Internet Balanced — the model endpoint, plus "),
         "{screen}"
     );
     // The summary comes before the YAML, where the review opens.
@@ -641,7 +642,7 @@ fn at_120x40_the_review_shows_the_agent_model_and_image_without_scrolling() {
         "Provider NVIDIA Endpoints",
         "Model nvidia/nemotron-3.5-super-vl-120b-a12b",
         "Image nc-fabric",
-        "Internet Isolated — only the model endpoint",
+        "Internet Balanced — the model endpoint, plus ",
         "Ready to set up hermes",
         "Next: when you run apply, we'll ask for NVIDIA_API_KEY",
         "Show YAML",
@@ -803,11 +804,9 @@ fn default_journey_saves_the_reviewed_deployment_without_unasked_sdk_defaults() 
         .unwrap();
     assert!(!docker.contains_key("port"), "{yaml}");
     assert!(!docker.contains_key("networkCIDR"), "{yaml}");
-    assert!(
-        saved
-            .pointer("/spec/sandboxes/assistant/harness/settings")
-            .and_then(Value::as_object)
-            .is_none_or(serde_json::Map::is_empty),
+    assert_eq!(
+        saved.pointer("/spec/sandboxes/assistant/harness/settings"),
+        Some(&serde_json::json!({"interfaces": {"dashboard": {"port": 18789}}})),
         "{yaml}"
     );
     assert_eq!(
@@ -912,7 +911,7 @@ fn review_shows_the_configuration_that_will_be_saved() {
     questions_until_review(&mut wizard);
     wizard.accepted = false;
     wizard.toggle_configuration();
-    let screen = screen(&wizard, 160, 120);
+    let screen = screen(&wizard, 160, 400);
     for line in wizard.saved_yaml().unwrap().lines() {
         assert!(screen.contains(line), "{line:?} is not on screen: {screen}");
     }
@@ -2167,10 +2166,11 @@ fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() 
             capabilities: &wizard.capabilities,
             observations: wizard.observations(),
             target: Some(nemoclaw_authoring::CompatibilityStatus::Compatible),
+            network_tier: None,
         },
     );
     let image = rows.iter().find(|row| row.label == "Image").unwrap();
-    assert_eq!(image.status.as_ref().unwrap().text, "✓ ready");
+    assert_eq!(image.status.as_ref().unwrap().text, "✓ compatible");
     let detail = image.detail.as_deref().unwrap_or_default();
     assert!(detail.contains("test prompt"), "{detail}");
 }
@@ -2188,6 +2188,7 @@ fn review_names_the_full_inference_url_before_a_request_is_attempted() {
             capabilities: &capabilities,
             observations: &DiscoveryObservations::new(),
             target: None,
+            network_tier: None,
         },
     );
     assert!(
@@ -2229,6 +2230,7 @@ fn review_requests_gateway_credentials_at_plan_time() {
             capabilities: &capabilities,
             observations: &observations,
             target: None,
+            network_tier: None,
         },
     );
     let step = steps
@@ -3067,7 +3069,7 @@ fn credential_availability_appears_on_review_and_not_on_questions() {
             if width >= 100 {
                 let hints = [
                     "https://build.nvidia.com/settings/api-keys",
-                    "never saved to disk",
+                    "kept out of the YAML",
                 ];
                 for hint in hints {
                     assert_eq!(
@@ -3461,7 +3463,7 @@ fn review_scroll_stops_at_the_last_line_and_shows_a_scrollbar() {
     wizard.previous();
     assert_eq!(wizard.review_scroll, capped - 1);
     assert!(
-        !screen(&wizard, 80, 200).contains('┃'),
+        !screen(&wizard, 80, 400).contains('┃'),
         "a short review needs no scrollbar"
     );
 }
@@ -3786,13 +3788,20 @@ fn an_open_configuration_file_marks_and_rules_its_wrapped_lines() {
         .max()
         .unwrap();
     assert!(longest > 72, "no line wraps at 72 columns");
-    scroll_to_end(&mut wizard, 72, 24);
+    // Scroll to the first screen that shows a wrapped line.
+    screen(&wizard, 72, 24);
+    for _ in 0..500 {
+        if screen(&wizard, 72, 24).contains('↪') {
+            break;
+        }
+        wizard.next();
+    }
     let screen = screen(&wizard, 72, 24);
     let rows = screen
         .lines()
         .map(|line| line.trim_matches('"').trim_start())
         .skip_while(|line| !line.starts_with('│'))
-        .take_while(|line| !line.starts_with("╰─"))
+        .take_while(|line| line.starts_with('│'))
         .collect::<Vec<_>>();
     assert!(rows.len() > 5, "{screen}");
     let yaml = wizard.saved_yaml().unwrap();
@@ -4682,12 +4691,13 @@ fn at_network_checklist() -> JourneyWizard {
     let mut wizard = JourneyWizard::new(capabilities, state);
     wizard.started = true;
     for _ in 0..40 {
-        if wizard
-            .question()
-            .unwrap()
-            .is_some_and(|q| q.id() == "network:presets")
-        {
+        let id = wizard.question().unwrap().map(|q| q.id().to_owned());
+        if id.as_deref() == Some("network:presets") {
             break;
+        }
+        if id.as_deref() == Some("network:tier") {
+            wizard.submit(Some(serde_json::json!("custom"))).unwrap();
+            continue;
         }
         wizard.advance();
         assert!(wizard.error.is_none(), "{:?}", wizard.error);
@@ -4733,6 +4743,39 @@ fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
         "deselection removes the tool grant"
     );
     assert!(grants.get("npm").is_some(), "other selections survive");
+}
+
+#[test]
+fn the_default_balanced_tier_prechecks_its_presets() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    for _ in 0..40 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|q| q.id() == "network:presets")
+        {
+            break;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let rendered = screen(&wizard, 120, 45);
+    for checked in ["npm", "PyPI", "Hugging Face", "Brave Search"] {
+        assert!(rendered.contains(&format!("■  {checked}")), "{rendered}");
+    }
+    assert!(!rendered.contains("■  GitHub"), "{rendered}");
+    wizard.advance();
+    let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+    assert_eq!(grants.as_object().unwrap().len(), 8, "{grants}");
+    let rail = flat(&screen(&wizard, 160, 60));
+    assert!(
+        rail.contains("Balanced — the model endpoint")
+            && !rail.contains("Isolated — only the model endpoint"),
+        "the step list agrees with review: {rail}"
+    );
 }
 
 #[test]
@@ -5222,7 +5265,10 @@ fn slash_filter_matches_image_tags_and_labels_and_ignores_left_arrow() {
             let tags = if index < 2 {
                 vec!["ghcr.io/nvidia/nemoclaw/agent-hermes:v0.1.0-rc.5".to_owned()]
             } else if index == 5 {
-                vec!["localhost/my-custom-build:dev".to_owned()]
+                vec![
+                    "localhost/my-custom-build:dev".to_owned(),
+                    "localhost/second-hidden-tag:alt".to_owned(),
+                ]
             } else {
                 vec![format!("localhost/img-{index:02}:local")]
             };
@@ -5247,7 +5293,16 @@ fn slash_filter_matches_image_tags_and_labels_and_ignores_left_arrow() {
     wizard.press(key(KeyCode::Char('/')));
     type_text(&mut wizard, "custom-build");
     let shown = screen(&wizard, 120, 60);
-    assert!(shown.contains("my-custom-build:dev"), "{shown}");
+    assert!(shown.contains("my-custom-build:dev (+1 more)"), "{shown}");
+    assert!(shown.contains("1 of 12"), "{shown}");
+    assert!(shown.contains("Esc  clear filter"), "{shown}");
+    assert!(shown.contains("⇧Tab  back"), "{shown}");
+
+    // Filter by a secondary tag hidden behind "(+1 more)" in the primary label.
+    wizard.press(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    type_text(&mut wizard, "second-hidden-tag");
+    let shown = screen(&wizard, 120, 60);
+    assert!(shown.contains("my-custom-build:dev (+1 more)"), "{shown}");
     assert!(shown.contains("1 of 12"), "{shown}");
 
     // Left arrow while filtering must not navigate back out of the question.
@@ -5371,4 +5426,298 @@ fn while_text_is_typed_the_footer_names_shift_tab_for_back() {
     type_text(&mut wizard, "demo");
     let shown = screen(&wizard, 72, 24);
     assert!(shown.contains("⇧Tab  back     Esc  quit"), "{shown}");
+}
+
+#[test]
+fn service_image_choices_and_rail_label_the_runtime_not_the_sandbox_harness() {
+    let local = "ghcr.io/nvidia/nemoclaw/vllm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = at_the_service_image_question(with_release_vllm_image(RELEASE_VLLM_IMAGE));
+    let query = runtime_images_probe(&wizard).expect("service image probe");
+    wizard.record(query, runtime_images(&[RELEASE_VLLM_IMAGE, local]));
+
+    let shown = screen(&wizard, 120, 44);
+    assert!(
+        !shown.contains("Official OpenClaw image"),
+        "service image must not be labelled as the sandbox harness:\n{shown}"
+    );
+    assert!(
+        shown.contains("Official vLLM image · v0.1.0-rc.5"),
+        "expected Official vLLM release label:\n{shown}"
+    );
+
+    // Selecting the official runtime image should also label the rail as vLLM, not OpenClaw.
+    wizard.press(key(KeyCode::Enter));
+    let rail_values: Vec<&str> = wizard
+        .rail
+        .iter()
+        .flatten()
+        .map(|step| step.value.as_str())
+        .collect();
+    assert!(
+        rail_values
+            .iter()
+            .any(|value| value.contains("Official vLLM image")),
+        "expected vLLM runtime image on the rail: {rail_values:?}"
+    );
+    assert!(
+        !rail_values
+            .iter()
+            .any(|value| value.contains("Official OpenClaw image")),
+        "rail must not label the service image as OpenClaw: {rail_values:?}"
+    );
+}
+
+#[test]
+fn service_image_menu_shows_the_selected_digest_even_when_repo_names_differ() {
+    let first =
+        "nc-live-images@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let second =
+        "nc-prototype-vllm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = at_the_service_image_question(Capabilities::available());
+    let query = runtime_images_probe(&wizard).expect("service image probe");
+    wizard.record(query, runtime_images(&[first, second]));
+
+    let shown = screen(&wizard, 120, 40);
+    assert!(
+        shown.contains("Selected image: sha256:aaaaaaaaaaaa"),
+        "active runtime image digest must be visible:\n{shown}"
+    );
+
+    wizard.press(key(KeyCode::Down));
+    let shown = screen(&wizard, 120, 40);
+    assert!(
+        shown.contains("Selected image: sha256:bbbbbbbbbbbb"),
+        "second runtime image digest must be visible after Down:\n{shown}"
+    );
+}
+
+#[test]
+fn letter_keys_on_a_choice_menu_do_not_corrupt_input_or_block_delegation() {
+    let mut wizard = wizard_at("/spec/gateway/target");
+    assert!(wizard.can_delegate());
+    wizard.press(key(KeyCode::Char('a')));
+    wizard.press(key(KeyCode::Char('q')));
+    assert!(
+        wizard.input.is_empty(),
+        "menu must ignore character typing: {:?}",
+        wizard.input
+    );
+    assert!(
+        wizard.can_delegate(),
+        "stray letter keys on a menu must not block Ctrl+D delegation"
+    );
+    let shown = screen(&wizard, 72, 24);
+    assert!(
+        shown.contains("←  back"),
+        "footer must keep ← back on a menu:\n{shown}"
+    );
+}
+
+#[test]
+fn scanning_on_non_loading_question_does_not_reserve_loading_rect() {
+    let wizard = at_network_checklist();
+    let mut t0 = super::motion::Scene::settled();
+    t0.pose.scanning = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 45)).unwrap();
+    terminal
+        .draw(|frame| wizard.render_scene(frame, None, &t0))
+        .unwrap();
+    assert_eq!(
+        wizard.loading.get(),
+        None,
+        "non-image/non-model question must not reserve a loading rect"
+    );
+
+    let mut debounced = t0;
+    debounced.status = Some("Reading the target for defaults…");
+    terminal
+        .draw(|frame| wizard.render_scene(frame, None, &debounced))
+        .unwrap();
+    assert_eq!(wizard.loading.get(), None);
+    let shown = terminal.backend().to_string();
+    assert!(
+        !shown.contains("Reading the target for defaults…"),
+        "non-loading question should not overwrite its lines with a spinner: {shown}"
+    );
+    assert!(shown.contains("GitHub"), "{shown}");
+
+    let image_wizard = at_the_image_question("nvidia.fabric.hermes");
+    let mut image_t0 = super::motion::Scene::settled();
+    image_t0.pose.scanning = true;
+    terminal
+        .draw(|frame| image_wizard.render_scene(frame, None, &image_t0))
+        .unwrap();
+    assert!(
+        image_wizard.loading.get().is_some(),
+        "image question must reserve a loading rect at t=0 for Stage::tick"
+    );
+}
+
+#[test]
+fn review_scan_reserves_loading_rect_and_renders_debounced_status() {
+    let wizard = reviewing_wizard(unverified_engine());
+    let mut t0 = super::motion::Scene::settled();
+    t0.pose.scanning = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 50)).unwrap();
+    let snapshot = terminal
+        .draw(|frame| wizard.render_scene(frame, None, &t0))
+        .unwrap()
+        .buffer
+        .clone();
+    let loading_area = wizard
+        .loading
+        .get()
+        .expect("review scan at t=0 must reserve a loading rect for Stage::tick");
+    let mut debounced = t0;
+    debounced.status = Some("Checking your environment…");
+    terminal
+        .draw(|frame| {
+            let buffer = frame.buffer_mut();
+            buffer.clone_from(&snapshot);
+            super::view::render_loading(buffer, loading_area, &debounced);
+        })
+        .unwrap();
+    let shown = terminal.backend().to_string();
+    assert!(
+        shown.contains("Checking your environment…"),
+        "debounced review scan status should appear via Stage::tick: {shown}"
+    );
+}
+
+#[test]
+fn welcome_scan_reserves_loading_rect_and_renders_debounced_status() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let wizard = JourneyWizard::new(capabilities, state);
+    let mut t0 = super::motion::Scene::settled();
+    t0.pose.scanning = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 45)).unwrap();
+    let snapshot = terminal
+        .draw(|frame| wizard.render_scene(frame, None, &t0))
+        .unwrap()
+        .buffer
+        .clone();
+    let loading_area = wizard
+        .loading
+        .get()
+        .expect("welcome scan at t=0 must reserve a loading rect for Stage::tick");
+    let mut debounced = t0;
+    debounced.status = Some("Scanning local engines…");
+    terminal
+        .draw(|frame| {
+            let buffer = frame.buffer_mut();
+            buffer.clone_from(&snapshot);
+            super::view::render_loading(buffer, loading_area, &debounced);
+        })
+        .unwrap();
+    let shown = terminal.backend().to_string();
+    assert!(
+        shown.contains("Scanning local engines…"),
+        "debounced welcome scan status should appear via Stage::tick: {shown}"
+    );
+    assert!(shown.contains("Welcome to NemoClaw"), "{shown}");
+    assert!(shown.contains("Press Enter to start."), "{shown}");
+}
+
+#[test]
+fn review_collapses_preset_tools_companion_grants_to_match_rail() {
+    let mut wizard = at_network_checklist();
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    while wizard.question().unwrap().is_some() {
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let review = flat(&screen(&wizard, 120, 50));
+    assert!(
+        review.contains("plus GitHub and npm"),
+        "review should match the progressive rail: {review}"
+    );
+    assert!(
+        !review.contains("github-tools") && !review.contains("npm-tools"),
+        "internal -tools companion grants should be collapsed in review: {review}"
+    );
+}
+
+#[test]
+fn withdrawing_a_rejected_local_image_prunes_its_stale_rail_row() {
+    use nemoclaw_sdk::discovery::plan_queries;
+    use nemoclaw_sdk::fabric_capabilities::{CapabilityCheck, CompatibilityReport, Support};
+    const REPLACEMENT_IMAGE: &str = "registry.example/agents/hermes@sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    assert!(
+        wizard
+            .rail
+            .iter()
+            .flatten()
+            .any(|step| step.label == "Image"),
+        "auto-selected local image should be on the rail"
+    );
+    while wizard.question().unwrap().is_some() {
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let document = wizard
+        .resolution()
+        .unwrap()
+        .assessment()
+        .document()
+        .cloned()
+        .unwrap();
+    let image_query = plan_queries(&document)
+        .unwrap()
+        .into_iter()
+        .find(|query| matches!(query, DiscoveryQuery::Fabric(_)))
+        .unwrap();
+    wizard.record(
+        image_query,
+        DiscoveryObservation::Fabric(FabricObservation {
+            status: ObservationStatus::Available,
+            compatibility: Some(CompatibilityReport {
+                status: Support::Unsupported,
+                adapter_id: Some("nvidia.fabric.hermes".into()),
+                checks: vec![CapabilityCheck {
+                    requirement: "fabric_configuration".into(),
+                    status: Support::Unsupported,
+                    reason: "unsupported test fixture".into(),
+                }],
+            }),
+            ..FabricObservation::unknown("fixture")
+        }),
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    assert_eq!(wizard.rail.len(), wizard.history.len());
+    assert!(
+        wizard
+            .rail
+            .iter()
+            .flatten()
+            .all(|step| step.label != "Image"),
+        "stale rejected Image row should be pruned from the rail: {:?}",
+        wizard.rail
+    );
+    let reopened = screen(&wizard, 120, 50);
+    assert!(
+        !reopened.contains("◇ Image"),
+        "reopened image prompt should not show stale Image row: {reopened}"
+    );
+    wizard
+        .submit(Some(serde_json::json!(REPLACEMENT_IMAGE)))
+        .unwrap();
+    let image_rows: Vec<_> = wizard
+        .rail
+        .iter()
+        .flatten()
+        .filter(|step| step.label == "Image")
+        .collect();
+    assert_eq!(
+        image_rows.len(),
+        1,
+        "re-selecting an image should leave exactly one Image row: {image_rows:?}"
+    );
 }

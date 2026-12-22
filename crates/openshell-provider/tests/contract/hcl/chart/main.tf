@@ -3,9 +3,8 @@
 
 # The pinned OpenShell gateway chart rendered by the bundled Helm provider
 # with the values the SDK prepares, or with the reference external gateway's.
-# Rendering pulls the chart by digest and needs no cluster. The contract
-# runner writes each scenario's values to inputs/; the test files hold the
-# expectations.
+# Rendering needs no cluster. The contract runner writes each scenario's
+# values to inputs/. The test files hold the expectations.
 
 terraform {
   required_version = "= 1.13.11"
@@ -19,7 +18,7 @@ terraform {
 provider "helm" {}
 
 variable "chart" {
-  description = "The pinned chart's OCI reference with its digest."
+  description = "The verified local chart archive or the chart's pinned OCI reference."
   type        = string
 }
 

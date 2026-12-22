@@ -48,14 +48,18 @@ async fn supervised_case() {
     let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
     let reports = run.join("reports");
     fs::create_dir_all(&reports).unwrap();
-    let receipt = |started, stopped| {
+    let receipt = |started, stopped, terminated| {
         let mut file = tempfile::NamedTempFile::new_in(&reports).unwrap();
-        serde_json::to_writer(&mut file, &json!({"started":started,"stopped":stopped})).unwrap();
+        serde_json::to_writer(
+            &mut file,
+            &json!({"started":started,"stopped":stopped,"terminated":terminated}),
+        )
+        .unwrap();
         file.persist(reports.join("processes.json")).unwrap();
     };
     // Fail closed if the supervisor itself is killed before it can confirm
     // shutdown; never turn missing or partial evidence into permission to clean.
-    receipt(true, false);
+    receipt(true, false, false);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -84,10 +88,10 @@ async fn supervised_case() {
     )
     .await
     .expect("cannot supervise live case; preserve this run");
-    receipt(outcome.started, outcome.stopped);
+    receipt(outcome.started, outcome.stopped, outcome.terminated);
     assert!(
         outcome.stopped,
-        "command shutdown unconfirmed; preserve this run"
+        "graceful command shutdown unconfirmed; state-based destroy disabled"
     );
     assert!(
         !outcome.interrupted,
@@ -419,6 +423,13 @@ struct ExpressDriver {
 }
 
 #[cfg(unix)]
+fn active_choice_line(screen: &str) -> Option<&str> {
+    screen.lines().find(|line| {
+        line.contains('●') && !line.contains("Sandbox image") && !line.contains("Service image")
+    })
+}
+
+#[cfg(unix)]
 impl ExpressDriver {
     fn new(expected_agent: Option<String>, expected_runtime: Option<String>) -> Self {
         Self {
@@ -437,9 +448,7 @@ impl ExpressDriver {
         if screen.contains("Ready to set up") && screen.contains("Enter  save") {
             return Some(ExpressAction::Save);
         }
-        let active = screen.lines().find(|line| {
-            line.contains('●') && !line.contains("Sandbox image") && !line.contains("Service image")
-        })?;
+        let active = active_choice_line(screen)?;
         let choose = |expected: Option<&str>, steps: &mut usize, answered: &mut bool| {
             let Some(digest) = expected.and_then(short_digest) else {
                 *answered = true;
@@ -515,9 +524,10 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         .join(nemoclaw_sdk::bundle::executable("nemoclaw"));
     let mut command = Command::new(&cli);
     command
-        .args(["onboard", "--express", "--output"])
+        .args(["onboard", "--express", "--write-only", "--output"])
         .arg(&output_path)
         .env("TERM", "xterm-256color")
+        .env("REDUCED_MOTION", "1")
         .stdin(pty.slave.try_clone().unwrap())
         .stdout(pty.slave.try_clone().unwrap())
         .stderr(pty.slave.try_clone().unwrap());
@@ -599,9 +609,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                 std::thread::sleep(Duration::from_millis(100));
             }
         } else if ready_for_step {
-            let active_preview = shown
-                .lines()
-                .find(|line| line.contains('●'))
+            let active_preview = active_choice_line(&shown)
                 .map(str::trim)
                 .unwrap_or("<none>");
             match driver.next_action(&shown) {
@@ -617,13 +625,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                     last_step_seq = Some(seq);
                     let _ = master.write_all(b"\r");
                 }
-                Some(ExpressAction::Save) => {
-                    if ready_for_save {
-                        trace.push("action=Save".to_owned());
-                        last_review_enter = Some(Instant::now());
-                        let _ = master.write_all(b"\r");
-                    }
-                }
+                Some(ExpressAction::Save) => {}
                 Some(ExpressAction::NotFound) => {
                     trace.push(format!("action=NotFound active={active_preview}"));
                     not_found = true;
@@ -777,7 +779,7 @@ fn retained_cleanup() {
     assert_eq!(var("NEMOCLAW_HCL_PERSISTENT").as_deref(), Ok("true"));
     let document =
         Document::parse(fs::File::open(var("NEMOCLAW_HCL_DOCUMENT").unwrap()).unwrap()).unwrap();
-    // A cancelled run's containers still run, and its gateway can have left sandboxes.
+    // An interrupted run can leave running containers and gateway sandboxes.
     let force = var("NEMOCLAW_HCL_FORCE").as_deref() == Ok("true");
     let (uid, workspace) = (&document.metadata.uid, document.workspace());
     let owner = format!("label=nemoclaw.nvidia.com/uid={uid}");

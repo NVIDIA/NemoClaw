@@ -196,7 +196,8 @@ fn the_gateway_file_registers_apf_as_interceptor_and_profile_source() {
             ca: ca.then(|| "/data/apf/ca.pem".into()),
         };
         let file: toml::Table =
-            toml::from_str(&docker_gateway_config(name, "/data", "", Some(&apf)).unwrap()).unwrap();
+            toml::from_str(&docker_gateway_config(name, "/data", "", Some(&apf), false).unwrap())
+                .unwrap();
         let gateway = serde_json::to_value(&file["openshell"]["gateway"]).unwrap();
         let mut interceptor = json!({
             "name": "apf-policy-adapter",
@@ -214,7 +215,7 @@ fn the_gateway_file_registers_apf_as_interceptor_and_profile_source() {
         );
     }
     let file: toml::Table =
-        toml::from_str(&docker_gateway_config(name, "/data", "", None).unwrap()).unwrap();
+        toml::from_str(&docker_gateway_config(name, "/data", "", None, false).unwrap()).unwrap();
     assert!(file["openshell"]["gateway"].get("interceptors").is_none());
 }
 

@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The telemetry record of schema 5.0 and its sender, defined in
+//! The telemetry record of schema 6.0 and its sender, defined in
 //! `internal-docs/design/telemetry.md`: one flat record when `apply`, `destroy`,
 //! or a configuration-writing `onboard` finishes.
 #![allow(
     dead_code,
-    reason = "every closed list keeps `other` for the schema, and tests read `record::schema`"
+    reason = "every list of words NemoClaw names keeps `other`, and tests read `record::schema`"
 )]
 
 pub mod gate;
@@ -152,7 +152,7 @@ fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use record::{Arch, Cloud, ComputeDriver, DeploymentSource, Hardware, HostContext, Os};
+    use record::{ComputeDriver, HostContext};
 
     fn change(actions: &[&str]) -> Change {
         Change {
@@ -222,12 +222,12 @@ mod tests {
             previous_version: "none".into(),
         };
         let host = host::Host {
-            os: Os::Linux,
-            arch: Arch::Arm64,
+            os: "linux".into(),
+            arch: "arm64".into(),
             host_context: HostContext::Native,
-            deployment_source: DeploymentSource::None,
-            cloud: Cloud::None,
-            hardware: Hardware::Unknown,
+            deployment_source: "none".into(),
+            cloud: "dell inc.".into(),
+            hardware: "unknown".into(),
         };
         let record = build(
             Operation::Onboard,

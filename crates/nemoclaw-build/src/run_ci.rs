@@ -72,7 +72,63 @@ pub(super) fn protoc_matches(command: &Path, version: &str) -> bool {
         })
 }
 
+/// Direct path to the pinned `cargo-nextest` executable under `.tools` when it
+/// is directly runnable at `version`, so archive-only runners avoid `cargo`
+/// (whose `rustup` proxy would otherwise download the pinned Rust toolchain on
+/// every shard).
+/// Whether `path` starts with a native executable header or a `#!` shebang,
+/// avoiding POSIX `ENOEXEC` `/bin/sh` fallback on non-executable fixture files.
+fn has_executable_header(path: &Path) -> bool {
+    use std::io::Read as _;
+    let mut header = [0u8; 4];
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(read) = file.read(&mut header) else {
+        return false;
+    };
+    (read >= 2 && matches!(&header[..2], b"#!" | b"MZ"))
+        || (read == 4
+            && matches!(
+                &header,
+                b"\x7fELF"
+                    | [0xca, 0xfe, 0xba, 0xbe]
+                    | [0xbe, 0xba, 0xfe, 0xca]
+                    | [0xcf, 0xfa, 0xed, 0xfe]
+                    | [0xfe, 0xed, 0xfa, 0xcf]
+                    | [0xce, 0xfa, 0xed, 0xfe]
+                    | [0xfe, 0xed, 0xfa, 0xce]
+            ))
+}
+
+fn runnable_installed_nextest(version: &str) -> Option<PathBuf> {
+    let binary = nextest_directory(version).join(nemoclaw_build_executable("cargo-nextest"));
+    if !binary.is_file() || !has_executable_header(&binary) {
+        return None;
+    }
+    let ok = Command::new(&binary)
+        .args(["nextest", "--version"])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .starts_with(&format!("cargo-nextest {version}"))
+        });
+    ok.then_some(binary)
+}
+
+fn nextest_command(version: &str) -> Command {
+    match runnable_installed_nextest(version) {
+        Some(binary) => Command::new(binary),
+        None => cargo(),
+    }
+}
+
 fn nextest_matches(path: &OsString, version: &str) -> bool {
+    if runnable_installed_nextest(version).is_some() {
+        return true;
+    }
     cargo()
         .args(["nextest", "--version"])
         .env("PATH", path)
@@ -163,7 +219,7 @@ fn export_to_github(tools: &Tools<'_>) -> Result<()> {
     clippy::too_many_arguments,
     reason = "each option applies to a different step"
 )]
-fn run_step(
+async fn run_step(
     tools: &Tools<'_>,
     platform: &str,
     step: Step,
@@ -203,6 +259,8 @@ fn run_step(
     match step {
         Step::Tools => unreachable!("tools install in-process"),
         Step::LiveDocker => {
+            // The interface case forwards and reads tokens with the CLI.
+            live_docker::install_openshell(tools.pins, platform).await?;
             return live_docker::run_live_docker(
                 tools.pins,
                 platform,
@@ -288,7 +346,7 @@ fn run_step(
             continue;
         }
         let mut command = match archive_file {
-            Some(archive) => archived(step, archive, &configure)?,
+            Some(archive) => archived(step, archive, tools.nextest, &configure)?,
             None => {
                 let mut command = cargo();
                 configure(&mut command);
@@ -334,6 +392,21 @@ fn run_step(
             // provider's contract tests use the one Cargo built with them.
             command.env("NEMOCLAW_TEST_BUNDLE", &bundle);
         }
+        // Nextest runs each chart scenario in a separate process. Share one
+        // verified chart for the lifetime of this contract partition.
+        let chart;
+        if step == Step::Contract {
+            let pin = tools
+                .pins
+                .images
+                .get("gatewayChart")
+                .ok_or("missing gatewayChart pin")?;
+            let bytes = nemoclaw_build::images::gateway_chart(pin).await?;
+            let mut archive = tempfile::Builder::new().suffix(".tgz").tempfile()?;
+            archive.write_all(&bytes)?;
+            chart = archive.into_temp_path();
+            command.env("NEMOCLAW_TEST_GATEWAY_CHART", &chart);
+        }
         run(&mut command)?;
     }
     Ok(())
@@ -349,12 +422,17 @@ fn first(partition: &str) -> bool {
 
 /// Run a test step's executables from a nextest `archive` against this
 /// checkout, without compiling them.
-fn archived(step: Step, archive: &Path, configure: &dyn Fn(&mut Command)) -> Result<Command> {
+fn archived(
+    step: Step,
+    archive: &Path,
+    nextest_version: &str,
+    configure: &dyn Fn(&mut Command),
+) -> Result<Command> {
     let (profile, _) = step
         .junit()
         .ok_or_else(|| format!("{} runs no tests", step.name()))?;
     fs::create_dir_all(".build/ci/extracted")?;
-    let mut command = cargo();
+    let mut command = nextest_command(nextest_version);
     configure(&mut command);
     command
         .args([
@@ -604,21 +682,6 @@ pub(super) async fn run_steps(
                 hcl_cases,
             )
             .await
-        } else if step == Step::LiveDocker {
-            // The interface case forwards and reads tokens with the CLI.
-            match live_docker::install_openshell(tools.pins, &platform).await {
-                Ok(()) => run_step(
-                    &tools,
-                    &platform,
-                    step,
-                    partition,
-                    archive_file,
-                    images,
-                    hcl_cases,
-                    executables,
-                ),
-                Err(error) => Err(error),
-            }
         } else {
             run_step(
                 &tools,
@@ -627,9 +690,10 @@ pub(super) async fn run_steps(
                 partition,
                 archive_file,
                 images,
-                None,
+                hcl_cases,
                 executables,
             )
+            .await
         };
         let elapsed = begun.elapsed().as_secs();
         if matches!(step, Step::Build | Step::Bundle) {

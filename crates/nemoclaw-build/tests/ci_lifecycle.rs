@@ -86,6 +86,9 @@ if [ "$1 $2" = 'nextest list' ]; then
     exit "${CARGO_RESULT:-0}"
 fi
 printf '%s\n' "$NEMOCLAW_TEST_BUNDLE" "${NEMOCLAW_TEST_TOFU-unset}" "${NEMOCLAW_TEST_PROVIDER-unset}" "${NEMOCLAW_TEST_FIXTURES-unset}" > inputs
+if [ -n "$NEMOCLAW_TEST_GATEWAY_CHART" ]; then
+    /bin/cat "$NEMOCLAW_TEST_GATEWAY_CHART" > rendered-chart || exit 1
+fi
 exit "${CARGO_RESULT:-0}"
 "#,
             ),
@@ -135,6 +138,15 @@ exit "${CARGO_RESULT:-0}"
         Self(root)
     }
 
+    fn pin_chart(&self, served: &str) {
+        let path = self.0.path().join("versions.json");
+        let mut pins: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        pins["images"]["gatewayChart"] =
+            super::registry_metadata::chart_registry(served, false).into();
+        fs::write(path, pins.to_string()).unwrap();
+    }
+
     /// Download each pinned image source, whose bytes are its file name.
     fn seed_image_sources(&self) {
         let pins: serde_json::Value =
@@ -162,6 +174,7 @@ exit "${CARGO_RESULT:-0}"
             .env("TEST_PLATFORM", "linux_arm64")
             .env_remove("NEMOCLAW_TEST_TOFU")
             .env_remove("NEMOCLAW_TEST_PROVIDER")
+            .env_remove("NEMOCLAW_TEST_GATEWAY_CHART")
             .env_remove("GITHUB_ENV")
             .env_remove("GITHUB_PATH")
             .env_remove("GITHUB_STEP_SUMMARY");
@@ -453,6 +466,9 @@ fn unit_test_partitions_reach_nextest_and_only_the_first_runs_the_doctests() {
 fn test_steps_build_the_fixture_executables_and_name_their_directory() {
     for step in ["test", "contract", "integration"] {
         let fixture = Fixture::new();
+        if step == "contract" {
+            fixture.pin_chart("pinned chart");
+        }
         let output = fixture.run(&[step]);
         assert!(
             output.status.success(),
@@ -475,6 +491,33 @@ fn test_steps_build_the_fixture_executables_and_name_their_directory() {
         );
         assert!(fixtures.ends_with("/target/debug"), "{step}: {fixtures}");
     }
+}
+
+#[test]
+fn archived_contract_tests_receive_the_verified_gateway_chart_locally() {
+    let fixture = Fixture::new();
+    fixture.pin_chart("pinned chart");
+    let output = fixture.run(&["contract", "--archive-file", "tests.tar.zst"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read(fixture.0.path().join("rendered-chart")).unwrap_or_default(),
+        b"pinned chart",
+        "the contract runner must supply a local copy of the chart"
+    );
+}
+
+#[test]
+fn contract_tests_refuse_a_substituted_gateway_chart() {
+    let fixture = Fixture::new();
+    fixture.pin_chart("changed chart");
+    let output = fixture.run(&["contract"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("digest"), "{error}");
 }
 
 #[test]
@@ -1428,4 +1471,44 @@ fn live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_remo
         )
         .unwrap();
     }
+}
+
+#[test]
+fn archived_lifecycle_runs_installed_nextest_without_invoking_cargo() {
+    let fixture = Fixture::new();
+    let tools = fixture.0.path().join(".tools/nextest-0.9.152");
+    fs::create_dir_all(&tools).unwrap();
+    let nextest = tools.join("cargo-nextest");
+    fs::write(
+        &nextest,
+        "#!/bin/sh\nif [ \"$1 $2\" = 'nextest --version' ]; then printf 'cargo-nextest 0.9.152\\n'; exit 0; fi\nprintf '%s\\n' \"$@\" > nextest-arguments\n",
+    )
+    .unwrap();
+    fs::set_permissions(&nextest, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Replace cargo with a stub that fails if anything invokes it.
+    let cargo = fixture.0.path().join("bin/cargo");
+    fs::write(
+        &cargo,
+        "#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = fixture.run(&[
+        "integration",
+        "--partition",
+        "slice:1/3",
+        "--archive-file",
+        "tests.tar.zst",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let args = fs::read_to_string(fixture.0.path().join("nextest-arguments")).unwrap();
+    assert!(args.starts_with("nextest\nrun\n"), "{args}");
+    assert!(args.contains("--archive-file\ntests.tar.zst\n"), "{args}");
+    assert!(args.contains("--partition\nslice:1/3\n"), "{args}");
 }

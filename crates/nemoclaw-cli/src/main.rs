@@ -8,6 +8,7 @@ mod diagnostics;
 mod dispatch;
 mod formatting;
 mod io;
+mod onboard;
 mod openshell;
 mod progress;
 mod style;
@@ -102,6 +103,11 @@ async fn run() -> ExitCode {
         }
     };
     let signals = tokio::spawn(interruption);
+    if matches!(&cli.command, args::Command::Onboard { .. }) {
+        let code = onboard::run(cli, &cancel, &force_stop, label).await;
+        signals.abort();
+        return code;
+    }
     // An HCL export's output is the project's directory, which it writes
     // itself; only YAML goes to the output file.
     let output_path = match &cli.command {

@@ -44,6 +44,7 @@ impl Receipt {
             target: resolution
                 .target_assessment()
                 .map(|assessment| assessment.status),
+            network_tier: wizard.state().network_tier(),
         };
         Self {
             name: Some(document.metadata.name.clone()),
@@ -65,6 +66,16 @@ impl Receipt {
     /// Write the receipt, coloured when `color`. Every external value is
     /// escaped, so the scrollback can't be rewritten by a label.
     pub(crate) fn write(&self, output: &mut impl Write, color: bool) -> io::Result<()> {
+        let width = crossterm::terminal::size().map_or(106, |(width, _)| width);
+        self.write_for_width(output, color, width)
+    }
+
+    fn write_for_width(
+        &self,
+        output: &mut impl Write,
+        color: bool,
+        terminal_width: u16,
+    ) -> io::Result<()> {
         let paint = |code: &str, text: &str| {
             if color {
                 format!("\x1b[{code}m{text}\x1b[0m")
@@ -75,8 +86,16 @@ impl Receipt {
 
         // Render the settled NVIDIA Eye + NEMOCLAW wordmark + hairline from
         // the exact same hero renderer as the TUI so the scrollback mirrors
-        // the final review screen.
-        let hero_area = Rect::new(0, 0, 104, hero::FULL_HEIGHT);
+        // the final review screen. Use the compact header on narrower
+        // terminals so the wordmark never wraps in scrollback.
+        let compact = terminal_width < 104;
+        let hero_width = terminal_width.saturating_sub(2).min(104);
+        let hero_height = if compact {
+            hero::COMPACT_HEIGHT
+        } else {
+            hero::FULL_HEIGHT
+        };
+        let hero_area = Rect::new(0, 0, hero_width, hero_height);
         let mut buffer = Buffer::empty(hero_area);
         let settled = Scene {
             pose: Pose {
@@ -93,7 +112,7 @@ impl Receipt {
             status: None,
             color,
         };
-        hero::render(&mut buffer, hero_area, &settled, None, false);
+        hero::render(&mut buffer, hero_area, &settled, None, compact);
         writeln!(output)?;
         write_buffer_lines(output, &buffer, color)?;
         writeln!(output)?;
@@ -237,5 +256,47 @@ mod tests {
         let colored = String::from_utf8(colored).unwrap();
         assert!(!colored.contains("\u{1b}[2J"), "{colored}");
         assert!(!colored.contains("\u{1b}]0;"), "{colored}");
+    }
+
+    #[test]
+    fn receipt_uses_compact_hero_below_104_columns_and_respects_terminal_width() {
+        let receipt = Receipt {
+            name: Some("openclaw".into()),
+            output: Some("deployment.yaml".into()),
+            rows: vec![("Agent".into(), "OpenClaw".into())],
+            next_steps: Vec::new(),
+        };
+        for width in [72u16, 80, 103] {
+            let mut out = Vec::new();
+            receipt.write_for_width(&mut out, false, width).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert!(
+                text.contains("NEMOCLAW") && !text.contains("███╗"),
+                "width {width} should use compact hero:\n{text}"
+            );
+            for line in text.lines().take_while(|line| !line.contains('◇')) {
+                assert!(
+                    line.chars().count() <= usize::from(width),
+                    "hero line exceeded width {width}: ({}) {line:?}",
+                    line.chars().count()
+                );
+            }
+        }
+        for width in [104u16, 120] {
+            let mut out = Vec::new();
+            receipt.write_for_width(&mut out, false, width).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert!(
+                text.contains("███╗"),
+                "width {width} should use full hero:\n{text}"
+            );
+            for line in text.lines().take_while(|line| !line.contains('◇')) {
+                assert!(
+                    line.chars().count() <= usize::from(width),
+                    "hero line exceeded width {width}: ({}) {line:?}",
+                    line.chars().count()
+                );
+            }
+        }
     }
 }

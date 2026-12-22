@@ -219,6 +219,10 @@ pub struct LocalTarget {
     #[schemars(default, with = "super::ImagePullPolicy")]
     /// Image acquisition before local container creation.
     pub image_pull_policy: Option<super::ImagePullPolicy>,
+    #[serde(rename = "additionalCaBundle", skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "FileRef")]
+    /// PEM file of additional certificate authorities that OpenShell trusts for allowed HTTPS destinations across every sandbox on this Docker gateway. Use public certificates only. OpenTofu stores them in deployment state.
+    pub additional_ca_bundle: Option<FileRef>,
     /// Whether the engine is Docker Desktop, as observed when the deployment
     /// was first planned, or selected by `compile --docker-desktop`. Docker
     /// Desktop also opens each published port on macOS or Windows, which have

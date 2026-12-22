@@ -20,6 +20,8 @@ use ratatui::{
 /// Rows of the full header and of the compact one.
 pub(super) const FULL_HEIGHT: u16 = 8;
 pub(super) const COMPACT_HEIGHT: u16 = 3;
+/// Minimum header width that fits the inline brand image beside the wordmark.
+pub(super) const MIN_BRAND_WIDTH: u16 = 80;
 
 const WORDMARK: [&str; 6] = [
     "███╗   ██╗███████╗███╗   ███╗ ██████╗  ██████╗██╗      █████╗ ██╗    ██╗",

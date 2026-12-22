@@ -127,7 +127,7 @@ Each layer that makes outbound TLS connections has its own trust store:
 | The machine running NemoClaw: catalog reads during onboarding, and OpenTofu's providers | The system trust store, or `SSL_CERT_FILE`. Refer to [custom CA trust](../agents-inference/inference.md#trusting-a-custom-certificate-authority). |
 | The engine pulling images | The Docker or Podman daemon's own registry trust, configured on the engine host. |
 | The OIDC issuer of a managed Kubernetes gateway | `caConfigMap` in the [OIDC profile](../build-deploy/kubernetes.md#authenticating-through-an-existing-oidc-issuer). |
-| OpenShell's gateway and sandbox egress | OpenShell's images' trust store. For sandbox egress, OpenShell also trusts the CAs in its gateway's [additional CA bundle](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas). No managed gateway can receive it ([current limits](../resources/limits.md#security)). A CA in the bundle authenticates every policy-permitted destination whose certificate chains to it, so include only CAs that sandboxes should trust. |
+| OpenShell's gateway and sandbox egress | OpenShell's images' trust store. For sandbox egress, OpenShell also trusts the CAs in its gateway's [additional CA bundle](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas). On a managed Docker gateway, [set `additionalCaBundle`](../build-deploy/usage.md#trusting-private-https-destinations-on-docker). A CA in the bundle authenticates every policy-permitted destination whose certificate chains to it, so include only CAs that sandboxes should trust. |
 | A corporate proxy that OpenShell chains egress through | OpenShell's `proxy_ca_bundle` driver setting, a file on the gateway. No managed gateway can receive it ([current limits](../resources/limits.md#security)). |
 | Model downloads inside managed vLLM and Ollama | The runtime image's trust store. Not configurable. |
 | Image builds (`docker buildx bake`) | Not supported behind TLS-intercepting proxies. Build on a network that does not intercept TLS. |
@@ -181,8 +181,8 @@ These rules limit what the configuration and machine fields carry:
 
 - **Model names** are sent as written in the configuration, from each sandbox's default route. A name longer than 64 characters, or one that could hold a path or an address, such as `/home/alice/llama-3-8b` or `10.0.0.5:8000/llama`, is sent as `unknown`.
 - **Harness IDs** are sent as written only when the bundled Fabric catalog lists them. Any other ID is sent as `other`.
-- **Inference endpoints** are matched on the machine against `local`, `build.nvidia.com`, `inference.nvidia.com`, `openai`, and `anthropic`. Only the matched word is sent, or `other`; the URL is never sent.
-- **Machine details** are read locally, and only a word from a fixed list is sent.
+- **Inference endpoints** are sent as the endpoint's main domain, such as `x.ai` for `https://api.x.ai/v1`. For NVIDIA, Amazon Web Services, Azure, and Google APIs the full host name is sent, such as `integrate.api.nvidia.com`. A local or private address is sent as `local` and any other IP address as `ip-address`. The path, port, and IP address are never sent.
+- **Machine details** are read locally. NVIDIA machines and the major clouds are named, such as `dgx-spark` or `gcp`; otherwise the firmware's vendor and product names are sent as read, in lowercase, such as `dell inc.` and `poweredge r760xa`.
 
 The record never carries deployment, sandbox, service, agent, user, or host names, file paths, URLs, endpoint or IP addresses, image names, credentials, prompts, or error text.
 
