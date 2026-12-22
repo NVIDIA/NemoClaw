@@ -517,7 +517,7 @@ fn every_curated_preset_and_protocol_roundtrips_through_the_sdk() {
                     .answer(
                         &capabilities,
                         endpoint,
-                        Some(json!("https://inference.example.com/v1")),
+                        Some(json!("https://inference.internal.example/v1")),
                     )
                     .unwrap();
             }
@@ -583,7 +583,7 @@ fn custom_endpoint_questions_stay_user_facing_without_internal_provider_names() 
         .answer(
             &capabilities,
             endpoint,
-            Some(json!("https://inference.example.com/v1")),
+            Some(json!("https://inference.internal.example/v1")),
         )
         .unwrap();
     let model = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model";
@@ -599,7 +599,7 @@ fn custom_endpoint_questions_stay_user_facing_without_internal_provider_names() 
         .clone();
     assert_eq!(
         document.inference_provider().unwrap().endpoint,
-        "https://inference.example.com/v1"
+        "https://inference.internal.example/v1"
     );
     assert_eq!(document.credential_names(), ["COMPATIBLE_API_KEY"]);
     // The provider keeps the template's internal name, its key; no question asks for one.
@@ -786,5 +786,100 @@ fn a_vendor_endpoint_names_its_preset_and_a_custom_endpoint_names_none() {
         "http://172.20.0.1:11446/v1",
     ] {
         assert_eq!(ProviderPreset::for_endpoint(openai, endpoint), None);
+    }
+}
+
+const ENDPOINT: &str = "/spec/inferenceProviders/nvidia-prod/endpoint";
+
+#[test]
+fn a_compatible_preset_asks_for_its_endpoint_without_suggesting_its_placeholder() {
+    let capabilities = Capabilities::available();
+    for preset in [
+        ProviderPreset::OpenAiCompatible,
+        ProviderPreset::AnthropicCompatible,
+    ] {
+        let state = choose_preset(preset);
+        let resolution = state.resolve(&capabilities).unwrap();
+        let question = resolution.question(ENDPOINT).unwrap();
+        assert_eq!(question.suggestion(), None, "{}", preset.id());
+        assert_eq!(state.values().pointer(ENDPOINT), None, "{}", preset.id());
+    }
+}
+
+#[test]
+fn an_example_com_endpoint_is_refused_as_a_placeholder() {
+    let capabilities = Capabilities::available();
+    for endpoint in [
+        "https://inference.example.com/v1",
+        "https://anthropic.example.com",
+        "https://example.com/v1",
+        "http://gpu.Example.COM:8000/v1",
+    ] {
+        let mut state = choose_preset(ProviderPreset::OpenAiCompatible);
+        let before = state.values().clone();
+        let error = state
+            .answer(&capabilities, ENDPOINT, Some(json!(endpoint)))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("placeholder"), "{endpoint}: {error}");
+        assert!(
+            error.contains("Enter your inference endpoint's URL"),
+            "{endpoint}: {error}"
+        );
+        assert_eq!(state.values(), &before, "{endpoint}");
+    }
+    let mut state = choose_preset(ProviderPreset::OpenAiCompatible);
+    state
+        .answer(
+            &capabilities,
+            ENDPOINT,
+            Some(json!("https://models.example.org/v1")),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_loopback_endpoint_is_accepted_with_a_note_that_the_sandbox_cannot_reach_it() {
+    let capabilities = Capabilities::available();
+    let unreachable = "the sandbox can't reach this host's loopback";
+    for endpoint in [
+        "http://localhost:8000/v1",
+        "http://127.0.0.1:11434/v1",
+        "http://127.1.2.3/v1",
+        "http://[::1]:8000/v1",
+        "http://0.0.0.0:8000/v1",
+    ] {
+        let mut state = choose_preset(ProviderPreset::OpenAiCompatible);
+        state
+            .answer(&capabilities, ENDPOINT, Some(json!(endpoint)))
+            .unwrap();
+        let resolution = state.resolve(&capabilities).unwrap();
+        assert!(
+            resolution
+                .information()
+                .iter()
+                .any(|note| note.contains(unreachable)
+                    && note.contains("Use an address the sandbox can reach")),
+            "{endpoint}: {:?}",
+            resolution.information()
+        );
+    }
+    for endpoint in [
+        "http://172.20.0.1:11434/v1",
+        "https://models.example.org/v1",
+    ] {
+        let mut state = choose_preset(ProviderPreset::OpenAiCompatible);
+        state
+            .answer(&capabilities, ENDPOINT, Some(json!(endpoint)))
+            .unwrap();
+        let resolution = state.resolve(&capabilities).unwrap();
+        assert!(
+            !resolution
+                .information()
+                .iter()
+                .any(|note| note.contains(unreachable)),
+            "{endpoint}: {:?}",
+            resolution.information()
+        );
     }
 }

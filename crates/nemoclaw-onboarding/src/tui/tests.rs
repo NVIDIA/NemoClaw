@@ -1137,6 +1137,14 @@ fn example_reaches_review(relative: &str) {
             {
                 type_text(&mut wizard, AGENT_IMAGE);
             }
+            // A user replaces the example's placeholder endpoint too.
+            if question.id().starts_with("/spec/inferenceProviders/")
+                && wizard
+                    .placeholder(&question)
+                    .is_some_and(|suggested| suggested.contains(".example.com"))
+            {
+                type_text(&mut wizard, "https://models.internal.example/v1");
+            }
         }
         wizard.advance();
         if wizard.accepted || wizard.error.is_some() {
@@ -5302,4 +5310,74 @@ fn while_text_is_typed_the_footer_names_shift_tab_for_back() {
     type_text(&mut wizard, "demo");
     let shown = screen(&wizard, 72, 24);
     assert!(shown.contains("⇧Tab  back     Esc  quit"), "{shown}");
+}
+
+/// The default journey after choosing "Other OpenAI-compatible endpoint", at
+/// the endpoint question.
+fn at_the_compatible_endpoint_question() -> JourneyWizard {
+    let mut wizard = wizard_at("inference:preset");
+    wizard
+        .submit(Some(serde_json::json!("openai-compatible")))
+        .unwrap();
+    for _ in 0..6 {
+        if wizard
+            .question()
+            .unwrap()
+            .is_some_and(|question| question.id().ends_with("/endpoint"))
+        {
+            return wizard;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    panic!("the journey never asked for the compatible endpoint");
+}
+
+#[test]
+fn enter_on_a_compatible_endpoint_does_not_continue_with_a_placeholder() {
+    let mut wizard = at_the_compatible_endpoint_question();
+    let endpoint = wizard.question().unwrap().unwrap().id().to_owned();
+    assert!(
+        !flat(&screen(&wizard, 120, 40)).contains("example.com"),
+        "the placeholder is shown as a suggestion"
+    );
+    wizard.press(key(KeyCode::Enter));
+    assert_eq!(wizard.question().unwrap().unwrap().id(), endpoint);
+    assert_eq!(wizard.state().values().pointer(&endpoint), None);
+    assert!(wizard.error.is_some());
+
+    type_text(&mut wizard, "https://inference.example.com/v1");
+    wizard.press(key(KeyCode::Enter));
+    assert_eq!(wizard.question().unwrap().unwrap().id(), endpoint);
+    assert_eq!(wizard.state().values().pointer(&endpoint), None);
+    let error = wizard.error.clone().unwrap_or_default();
+    assert!(error.contains("placeholder"), "{error}");
+}
+
+#[test]
+fn a_loopback_endpoint_is_accepted_and_the_review_says_the_sandbox_cannot_reach_it() {
+    let mut wizard = at_the_compatible_endpoint_question();
+    type_text(&mut wizard, "http://localhost:8000/v1");
+    wizard.press(key(KeyCode::Enter));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    for _ in 0..12 {
+        if wizard.reviewing() {
+            break;
+        }
+        let question = wizard.question().unwrap().unwrap();
+        if question.id().ends_with("/image/ref") {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+        } else if question.id().ends_with("/overrides/model") {
+            wizard.submit(Some(serde_json::json!("org/model"))).unwrap();
+        } else {
+            wizard.advance();
+        }
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    let review = review_text(&wizard).join(" ");
+    assert!(
+        review.contains("the sandbox can't reach this host's loopback"),
+        "{review}"
+    );
 }

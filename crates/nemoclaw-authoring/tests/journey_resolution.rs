@@ -3570,7 +3570,7 @@ fn changing_inference_api_reopens_the_accepted_model_but_keeps_identity() {
         .answer(
             &capabilities,
             endpoint,
-            Some(json!("https://new.example.com/v1")),
+            Some(json!("https://new.internal.example/v1")),
         )
         .unwrap();
     assert_eq!(
