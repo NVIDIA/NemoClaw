@@ -256,6 +256,28 @@ describe("LifecyclePhaseFixture rebuild helpers", () => {
 });
 
 describe("LifecyclePhaseFixture gateway runtime restart helpers", () => {
+  it.each([false, true])(
+    "waits past Disconnected before accepting recovery with a gateway client: %s",
+    async (withGateway) => {
+      const runner = new FakeRunner();
+      runner.enqueue(shellResult(0, "Gateway: nemoclaw\nStatus: Disconnected\n"));
+      runner.enqueue(shellResult(0, "Gateway: nemoclaw\nStatus: Connected (HTTP)\n"));
+      const host = new HostCliClient(runner);
+      const sandbox = new SandboxClient(runner);
+      const fx = new LifecyclePhaseFixture(
+        host,
+        sandbox,
+        new FakeCleanup(),
+        withGateway ? new GatewayClient(host, sandbox) : undefined,
+      );
+      await fx.waitForGatewayConnected({ attempts: 2, intervalMs: 1 });
+      expect(runner.calls.map(({ command, args }) => [command, args])).toEqual([
+        ["openshell", ["status"]],
+        ["openshell", ["status"]],
+      ]);
+    },
+  );
+
   it("falls back to PID/container controls when the selected user service is inactive (#10947)", async () => {
     const runner = new FakeRunner();
     runner.enqueue(shellResult(0, "12345\n")); // resolveHostRuntime pid probe
@@ -267,7 +289,7 @@ describe("LifecyclePhaseFixture gateway runtime restart helpers", () => {
     runner.enqueue(shellResult(0, "")); // expectHostRuntimeStopped container probe
     runner.enqueue(shellResult(0)); // lifecycle-gateway-stopped true artifact
     runner.enqueue(shellResult(0, "gateway started\n")); // start the registered gateway through its existing startup owner
-    runner.enqueue(shellResult(0, "Connected to nemoclaw\n")); // waitForGatewayConnected
+    runner.enqueue(shellResult(0, "Gateway: nemoclaw\nStatus: Connected\n")); // waitForGatewayConnected
     const cleanup = new FakeCleanup();
     const host = new HostCliClient(runner);
     const sandbox = new SandboxClient(runner);

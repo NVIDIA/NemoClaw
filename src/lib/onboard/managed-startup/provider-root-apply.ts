@@ -209,21 +209,26 @@ function inspectExactCreatedRuntime(
     input.bundle.identity.id === "docker"
       ? labels["openshell.ai/managed-by"] === "openshell"
       : labels["openshell.managed"] === "true";
-  if (
-    !FULL_CONTAINER_ID_RE.test(containerId) ||
-    containerId !== target.resourceHandle.replace(/^sha256:/u, "") ||
-    !IMMUTABLE_IMAGE_ID_RE.test(image) ||
-    !managed ||
-    labels["openshell.ai/sandbox-name"] !== input.sandboxName ||
-    labels["openshell.ai/sandbox-id"] !== input.sandboxId ||
-    labels["openshell.ai/sandbox-workspace"] !== "default" ||
-    row.State?.Running !== true ||
-    row.State.Paused === true ||
-    row.State.Restarting === true ||
-    row.State.Dead === true
-  ) {
+  const predicates = {
+    "container-id-format": FULL_CONTAINER_ID_RE.test(containerId),
+    "container-id-match": containerId === target.resourceHandle.replace(/^sha256:/u, ""),
+    "image-id-format": IMMUTABLE_IMAGE_ID_RE.test(image),
+    "managed-label": managed,
+    "sandbox-name": labels["openshell.ai/sandbox-name"] === input.sandboxName,
+    "sandbox-id": labels["openshell.ai/sandbox-id"] === input.sandboxId,
+    "sandbox-workspace": labels["openshell.ai/sandbox-workspace"] === "default",
+    running: row.State?.Running === true,
+    unpaused: row.State?.Paused !== true,
+    "not-restarting": row.State?.Restarting !== true,
+    "not-dead": row.State?.Dead !== true,
+  };
+  const failed = Object.entries(predicates)
+    .filter(([, passed]) => !passed)
+    .map(([name]) => name);
+  if (failed.length > 0) {
     throw new Error(
-      "OpenShell sandbox identity did not select one exact managed-startup container.",
+      "OpenShell sandbox identity did not select one exact managed-startup container. " +
+        `Failed predicates: ${failed.join(", ")}.`,
     );
   }
   return {

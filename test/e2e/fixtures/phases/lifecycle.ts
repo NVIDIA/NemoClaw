@@ -11,6 +11,7 @@ import { buildGatewayRuntimeStartScript } from "../gateway-runtime-start.ts";
 import { REPO_ROOT } from "../paths.ts";
 import { assertExitZero, outputContainsReadySandbox } from "../clients/command.ts";
 import type { GatewayClient, HostGatewayRuntime } from "../clients/gateway.ts";
+import { openshellStatusIsConnected } from "../clients/gateway.ts";
 import type { HostCliClient } from "../clients/host.ts";
 import type { SandboxClient } from "../clients/sandbox.ts";
 import { RuntimeProviderPrerequisite } from "../runtime-provider.ts";
@@ -613,7 +614,7 @@ export class LifecyclePhaseFixture {
           timeoutMs: 30_000,
         });
         assertExitZero(status, "openshell status");
-        if (/connected/i.test(`${status.stdout}\n${status.stderr}`)) return;
+        if (openshellStatusIsConnected(`${status.stdout}\n${status.stderr}`)) return;
       } catch (error) {
         lastError = error;
       }

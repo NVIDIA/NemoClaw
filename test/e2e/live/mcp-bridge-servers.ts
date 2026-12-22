@@ -116,7 +116,8 @@ const MCP_NOTIFICATION_METHODS = new Set([
 const LEGACY_MCP_SESSION_BYTES = 32;
 const LEGACY_MCP_MAX_QUEUED_BYTES = 64 * 1024;
 
-const TRYCLOUDFLARE_ORIGIN_PATTERN = /https:\/\/[a-z0-9-]+\.trycloudflare\.com(?=$|[\s"'\\/])/i;
+const TRYCLOUDFLARE_ORIGIN_PATTERN =
+  /https:\/\/(?:[a-z0-9-]+\.)+trycloudflare\.com(?=$|[\s"'\\/])/i;
 const QUICK_TUNNEL_ATTEMPTS = 3;
 const QUICK_TUNNEL_ATTEMPT_TIMEOUT_MS = 45_000;
 const QUICK_TUNNEL_CONSECUTIVE_READY_PROBES = 3;
@@ -455,8 +456,10 @@ export async function startPublicMcpHttpsTunnel(options: {
         childOutputSeen = true;
         diagnostics.inspect(chunk);
         const candidate = `${carry}${chunk}`;
-        origin ??= parseTryCloudflareOrigin(candidate);
-        carry = candidate.slice(-QUICK_TUNNEL_DISCOVERY_CARRY_LIMIT);
+        // A data event can end inside a hostname; only complete log lines establish its boundary.
+        const lineEnd = candidate.lastIndexOf("\n");
+        if (lineEnd >= 0) origin ??= parseTryCloudflareOrigin(candidate.slice(0, lineEnd + 1));
+        carry = candidate.slice(lineEnd + 1).slice(-QUICK_TUNNEL_DISCOVERY_CARRY_LIMIT);
       };
     };
     const child = spawnObservedChild(binary, args, {

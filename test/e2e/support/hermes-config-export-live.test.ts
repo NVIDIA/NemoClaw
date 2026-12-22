@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
+import { normalizeNativeHostedProviderAuthorities } from "../../../src/lib/state/registry/native-provider-authority-state.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 
@@ -326,7 +327,17 @@ describe("Hermes config export live evidence", () => {
     {
       label: "changed source",
       mutate: () => {
-        mocks.load().sandboxes.hermes.endpointUrl = "https://unexpected.example/v1";
+        const registry = mocks.load();
+        mocks.load.mockReturnValue({
+          ...registry,
+          sandboxes: {
+            ...registry.sandboxes,
+            hermes: {
+              ...registry.sandboxes.hermes,
+              endpointUrl: "https://unexpected.example/v1",
+            },
+          },
+        });
       },
     },
     { label: "extra secret", diagnostic: WEB_SEARCH_RELEASE_REFUSAL + " secret-value" },
@@ -353,6 +364,88 @@ describe("Hermes config export live evidence", () => {
       expect(mocks.writeText).not.toHaveBeenCalled();
     },
   );
+
+  describe.each([
+    {
+      refusal: "web search",
+      source: { webSearchEnabled: true, webSearchProvider: "tavily" },
+      diagnostic: WEB_SEARCH_RELEASE_REFUSAL,
+    },
+    {
+      refusal: "messaging observation",
+      source: { messaging: { schemaVersion: 1, plan: { channels: [] } } },
+      diagnostic:
+        "Config export failed (unsupported).\nspec.sandboxes[].integrations.messaging (unsupported): Unsupported source.",
+    },
+  ])("$refusal registry preservation", ({ source, diagnostic }) => {
+    it.each([
+      ["unchanged", "https://integrate.api.nvidia.com/v1", "original-provider-id", true],
+      ["sandbox changed", "https://unexpected.example/v1", "original-provider-id", false],
+      [
+        "authority changed",
+        "https://integrate.api.nvidia.com/v1",
+        "replacement-provider-id",
+        false,
+      ],
+    ] as const)(
+      "checks normalized registry state when %s",
+      async (_change, endpointUrl, providerId, passed) => {
+        const diskState = {
+          sandboxes: {
+            hermes: {
+              credentialEnv: "NVIDIA_API_KEY",
+              endpointUrl: "https://integrate.api.nvidia.com/v1",
+              gatewayName: "nemoclaw",
+              workload: { kind: "managed-image", reference: IMAGE_REF },
+              ...source,
+            },
+          },
+          nativeHostedProviderAuthorities: {
+            nemoclaw: {
+              "openrouter-api": {
+                schemaVersion: 1,
+                profileId: "nemoclaw-openrouter-inference-v1",
+                providerName: "nemoclaw-openrouter-api-v1",
+                providerId: "original-provider-id",
+              },
+            },
+          },
+        };
+        mocks.load.mockImplementation(() => {
+          const loaded = JSON.parse(JSON.stringify(diskState)) as typeof diskState;
+          return {
+            ...loaded,
+            nativeHostedProviderAuthorities: normalizeNativeHostedProviderAuthorities(
+              loaded.nativeHostedProviderAuthorities,
+            ),
+          };
+        });
+        const initial = mocks.load();
+        expect(Object.getPrototypeOf(initial.nativeHostedProviderAuthorities)).toBeNull();
+        expect(Object.getPrototypeOf(initial.nativeHostedProviderAuthorities.nemoclaw)).toBeNull();
+        expect(initial.nativeHostedProviderAuthorities.nemoclaw["openrouter-api"].providerId).toBe(
+          "original-provider-id",
+        );
+        expect(mocks.load()).not.toBe(initial);
+        mocks.command.mockImplementation(async () => {
+          diskState.sandboxes.hermes.endpointUrl = endpointUrl;
+          diskState.nativeHostedProviderAuthorities.nemoclaw["openrouter-api"].providerId =
+            providerId;
+          return { exitCode: 2, stdout: "", stderr: diagnostic };
+        });
+        await expect(runEnabledFixture()).resolves.toEqual({
+          checked: true,
+          passed,
+        });
+        expect(mocks.writeJson).toHaveBeenCalledWith(
+          "hermes-config-export-live-evidence.json",
+          expect.objectContaining({ sourceRegistryUnchanged: passed }),
+        );
+        expect(mocks.save).not.toHaveBeenCalled();
+        expect(mocks.writeText).not.toHaveBeenCalled();
+      },
+    );
+  });
 
   it.each([
     { alias: "nemoclaw", timedOut: true, signal: null },

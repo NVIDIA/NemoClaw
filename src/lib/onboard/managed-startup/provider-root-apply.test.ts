@@ -283,6 +283,7 @@ describe("legacy OpenClaw owner lease observation", () => {
 
 type LifecycleFixtureProvider = RuntimeProviderBundle & {
   lifecycle: Extract<RuntimeProviderBundle["lifecycle"], { supported: true }>;
+  containerEngine: Extract<RuntimeProviderBundle["containerEngine"], { supported: true }>;
 };
 
 function createDockerRootApplyFixture(
@@ -538,6 +539,79 @@ describe("provider delegated private startup", () => {
 });
 
 describe("provider-owned managed startup root application", () => {
+  it.each([
+    { reason: "container-id-format, container-id-match", row: { Id: "private-inspect-marker" } },
+    { reason: "container-id-match", row: { Id: "d".repeat(64) } },
+    { reason: "image-id-format", row: { Image: "private-inspect-marker" } },
+    { reason: "managed-label", labels: { "openshell.ai/managed-by": "private-inspect-marker" } },
+    { reason: "sandbox-name", labels: { "openshell.ai/sandbox-name": "private-inspect-marker" } },
+    { reason: "sandbox-id", labels: { "openshell.ai/sandbox-id": "private-inspect-marker" } },
+    {
+      reason: "sandbox-workspace",
+      labels: { "openshell.ai/sandbox-workspace": "private-inspect-marker" },
+    },
+    { reason: "running", state: { Running: false } },
+    { reason: "unpaused", state: { Paused: true } },
+    { reason: "not-restarting", state: { Restarting: true } },
+    { reason: "not-dead", state: { Dead: true } },
+    { reason: "running", row: { State: undefined } },
+  ])("reports only fixed guard predicates for $reason before privileged startup", (invalid) => {
+    const resolveTarget = vi.fn(() => ({ resourceHandle: CONTAINER_ID }));
+    const { request, runtimeProvider, execute } = createDockerRootApplyFixture(resolveTarget);
+    expect(runtimeProvider.containerEngine.supported).toBe(true);
+    const capture = vi.spyOn(runtimeProvider.containerEngine, "capture").mockReturnValue({
+      status: 0,
+      stdout: JSON.stringify([
+        {
+          Id: CONTAINER_ID,
+          Image: IMAGE_ID,
+          Config: {
+            Env: ["SECRET=private-inspect-marker"],
+            Labels: {
+              "openshell.ai/managed-by": "openshell",
+              "openshell.ai/sandbox-name": SANDBOX_NAME,
+              "openshell.ai/sandbox-id": SANDBOX_ID,
+              "openshell.ai/sandbox-workspace": "default",
+              ...invalid.labels,
+            },
+          },
+          State: { Dead: false, Paused: false, Restarting: false, Running: true, ...invalid.state },
+          ...invalid.row,
+        },
+      ]),
+      stderr: "",
+    });
+    let failure: unknown;
+    try {
+      applyProviderManagedStartupRootRequest({
+        runtimeProvider,
+        sandboxName: SANDBOX_NAME,
+        sandboxId: SANDBOX_ID,
+        bootstrapIdentity: "c".repeat(64),
+        request,
+        environment: {},
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe(
+      "OpenShell sandbox identity did not select one exact managed-startup container. " +
+        `Failed predicates: ${invalid.reason}.`,
+    );
+    expect((failure as Error).message).not.toContain("private-inspect-marker");
+    expect(capture).toHaveBeenCalledExactlyOnceWith(
+      "sandbox-lifecycle",
+      ["inspect", "--type", "container", CONTAINER_ID],
+      30_000,
+    );
+    expect(resolveTarget).toHaveBeenCalledOnce();
+    expect(execute).not.toHaveBeenCalled();
+    expect(
+      runtimeProvider.lifecycle.privilegedSandboxControl.prepareManagedStartupWorkspace,
+    ).not.toHaveBeenCalled();
+  });
+
   it("keeps a same-host live native owner held even after lease expiry", () => {
     const { result, observation } = observeOwnerLease({
       version: "2026.10.5",

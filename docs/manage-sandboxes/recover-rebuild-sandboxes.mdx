@@ -694,7 +694,15 @@ After the sandbox registry proves the journaled replacement identity and generat
 
 NemoClaw fails closed when the selected gateway, replacement settings, durable source registry fields, or live source or target identity no longer matches the journal. The error names the sandbox and the mismatch that stopped recovery. Do not delete a same-name sandbox to bypass this check. Inspect the named OpenShell gateway and sandbox, correct the reported drift, and rerun the original command. Visible settings cannot correct the legacy host-mount journal case described above.
 
-A same-name recreation started by `$$nemoclaw onboard` uses the same replacement journal. If that recreation is interrupted after the `Journaled replacement` message, rerun the original onboarding command with the same target settings. The active replacement can continue without adding `--resume`. Use `--resume` for interrupted onboarding steps that occur before a replacement journal exists.
+A same-name recreation started by `$$nemoclaw onboard` uses the same replacement journal.
+After the `Journaled replacement` message, ordinary journal continuation uses the original onboarding command with the same target settings and does not require `--resume`.
+Use `--resume` for interrupted onboarding steps before a journal exists and for the snapshot-restore failure described below.
+If onboarding reports `State restoration for '<name>' is incomplete.` and confirms that the original snapshot and verified replacement were preserved, keep that snapshot, replacement, and original onboarding session.
+Correct the reported restore cause, then rerun onboarding with `--resume` to retry the original snapshot on that replacement.
+Use the original target settings, environment selections, and any original `--from <Dockerfile>` or `--from-image <image>` input with the same value.
+If the original command included `--fresh`, replace it with `--resume`; the two flags are mutually exclusive.
+Do not discard the session, recreate the replacement, or back up its partially restored state.
+The retry refuses a changed session, snapshot, replacement identity, or target settings and keeps the recovery state.
 
 If the complete native home/workspace cannot be archived, NemoClaw reports the transfer failure and stops before deleting the original sandbox.
 This fail-closed behavior also applies to `rebuild --force`; NemoClaw never publishes a partial native-home archive as a restore source.

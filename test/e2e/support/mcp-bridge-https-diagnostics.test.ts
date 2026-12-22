@@ -415,7 +415,7 @@ setInterval(() => {}, 1000);
         `#!/usr/bin/env node
 const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(started)}, '1');
-process.stderr.write(${JSON.stringify(output)});
+process.stderr.write(${JSON.stringify(`${output}\n`)});
 setInterval(() => {}, 1000);
 `,
         { mode: 0o755 },

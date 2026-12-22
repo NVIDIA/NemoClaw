@@ -91,7 +91,7 @@ export function projectReviewedOpenShell0110Graph(
   dependencies: JsonObject,
   releaseVersion = "0.1.10",
 ): void {
-  if (!["0.1.10", "0.1.11", "0.1.12", "0.1.13"].includes(releaseVersion)) {
+  if (!["0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14"].includes(releaseVersion)) {
     throw new Error("Protected OpenShell SDK graph has no reviewed runtime release");
   }
   const reviewedGraph = structuredClone(REVIEWED_GRAPH);
@@ -111,7 +111,7 @@ export function projectReviewedOpenShell0110Graph(
         "sha512-WQSq/D+umNt6SXFNmia5WC/OkUml101XO7E7pui6sRHT7ekU2oXQseLBeIweFlhym84zjW39IdtTmudYzFyzWg==",
     });
   }
-  if (releaseVersion === "0.1.13") {
+  if (releaseVersion === "0.1.13" || releaseVersion === "0.1.14") {
     Object.assign(reviewedGraph["node_modules/@ai-openshell/sdk"]!, {
       version: "0.1.13",
       resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.13.tgz",

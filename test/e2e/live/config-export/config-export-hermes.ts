@@ -318,7 +318,8 @@ export async function verifyHermesConfigExportLive(
   );
 
   const registry = load();
-  const registryBeforeExport = structuredClone(registry);
+  // A fresh read preserves normalized null-prototype authority maps in the snapshot.
+  const registryBeforeExport = load();
   const entry = registry.sandboxes[input.sandboxName]!;
   const nemoclawPath = path.join(exportDirectory, "nemoclaw.yaml");
   const nemohermesPath = path.join(exportDirectory, "nemohermes.yaml");
