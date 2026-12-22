@@ -544,10 +544,13 @@ fn stdin_configuration_requires_environment_credentials_without_prompting() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("reading configuration from stdin"),
+        stderr.contains("reading configuration from standard input"),
         "{stderr}"
     );
-    assert!(stderr.contains("STORY_CREDENTIAL_KEY"), "{stderr}");
+    assert!(
+        stderr.contains("set STORY_CREDENTIAL_KEY in the environment before running"),
+        "{stderr}"
+    );
     assert!(!stderr.contains("Credential for"), "{stderr}");
 }
 

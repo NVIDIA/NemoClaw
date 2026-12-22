@@ -13,6 +13,7 @@ name = "integration"
 path = "tests/main.rs"
 
 [dependencies]
+nemoclaw-authoring = { path = "../nemoclaw-authoring" }
 nemoclaw-discovery = { path = "../nemoclaw-discovery" }
 nemoclaw-onboarding = { path = "../nemoclaw-onboarding" }
 nemoclaw-sdk = { path = "../nemoclaw-sdk" }
@@ -52,7 +53,6 @@ workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
-nemoclaw-authoring = { path = "../nemoclaw-authoring" }
 vt100 = "0.16.2"
 
 [target.'cfg(unix)'.dev-dependencies]
