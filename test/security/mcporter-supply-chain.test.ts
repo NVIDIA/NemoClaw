@@ -44,6 +44,7 @@ const reviewedAuditConfig = JSON.parse(
     lockSha256: string;
     packageSpec: string;
     tarballUrl: string;
+    replacement?: { lockSha256: string };
   }>;
 };
 const expectedReviewedNpmVersion = reviewedAuditConfig.npmVersion;
@@ -151,6 +152,13 @@ describe("mcporter image supply-chain controls", () => {
         overridden: true,
         resolved: expectedZodTarball,
         version: expectedZodVersion,
+      }),
+    );
+    expect(findDependency(graph, "es-toolkit")).toEqual(
+      expect.objectContaining({
+        overridden: true,
+        resolved: "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.53.1.tgz",
+        version: "1.53.1",
       }),
     );
   });
@@ -288,7 +296,9 @@ describe("mcporter image supply-chain controls", () => {
     });
 
     const lockfile = fs.readFileSync(path.join(runtimeDirectory, "package-lock.json"));
-    expect(createHash("sha256").update(lockfile).digest("hex")).toBe(graph?.lockSha256);
+    expect(createHash("sha256").update(lockfile).digest("hex")).toBe(
+      graph?.replacement?.lockSha256,
+    );
     expect(reviewedAuditDriver).toContain("NPM_AUDIT_SIGNATURE_ARGV");
   });
 });
