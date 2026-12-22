@@ -54,6 +54,14 @@ impl Capture {
         }
     }
 
+    pub(crate) fn for_operation(operation: &'static str, state: &Path) -> Self {
+        Self {
+            operation: Some(operation),
+            state: state.to_path_buf(),
+            steps: Default::default(),
+        }
+    }
+
     pub(crate) fn watch(&self, display: Callback) -> Callback {
         if self.operation.is_none() {
             return display;

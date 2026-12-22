@@ -390,8 +390,8 @@ jobs:
           setsid --wait "$GITHUB_WORKSPACE/.build/e2e" hcl_live::supervised_case --exact --ignored --nocapture &
           trap 'pkill -KILL --session "$(pgrep --parent $!)"' INT TERM
           wait $!
-      # Cleanup requires the supervisor's confirmation. A cancelled scenario gives
-      # none, so a persistent runner removes its containers by their labels.
+      # State-based destroy requires graceful shutdown. Cancellation or confirmed
+      # forced termination instead removes only this run's labeled containers.
       - name: Destroy
         id: destroy
         if: always()
@@ -402,8 +402,13 @@ jobs:
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
           executable="$GITHUB_WORKSPACE/.build/e2e"
           if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
-          if [[ ${CANCELLED:-} == true && ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
-            ! jq -e '.stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null; then
+          receipt="$NEMOCLAW_HCL_RUN/reports/processes.json"
+          recover=${CANCELLED:-false}
+          if [[ -f $receipt ]] && jq -e '.started == true and .terminated == true' "$receipt" > /dev/null; then
+            recover=true
+          fi
+          if [[ $recover == true && ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
+            ! { [[ -f $receipt ]] && jq -e '.stopped == true' "$receipt" > /dev/null; }; then
             NEMOCLAW_HCL_FORCE=true "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture
             echo "forced=true" >> "$GITHUB_OUTPUT"
             exit 0

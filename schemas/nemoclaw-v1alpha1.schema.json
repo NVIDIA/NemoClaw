@@ -438,6 +438,10 @@
       "additionalProperties": false,
       "description": "A managed gateway container on a local Docker engine.",
       "properties": {
+        "additionalCaBundle": {
+          "$ref": "#/$defs/FileRef",
+          "description": "PEM file of additional certificate authorities that OpenShell trusts for allowed HTTPS destinations across every sandbox on this Docker gateway. Use public certificates only. OpenTofu stores them in deployment state."
+        },
         "engine": {
           "anyOf": [
             {
@@ -1487,6 +1491,17 @@
         {
           "additionalProperties": false,
           "description": "A key-authenticated HTTP API, such as a web search API or an MCP service, with a gateway-held key.",
+          "if": {
+            "required": [
+              "mcp"
+            ]
+          },
+          "not": {
+            "required": [
+              "rules",
+              "mcp"
+            ]
+          },
           "properties": {
             "authStyle": {
               "$ref": "#/$defs/ApiAuthStyle",
@@ -1513,12 +1528,16 @@
               "description": "Integration implementation selected by this definition.",
               "type": "string"
             },
+            "mcp": {
+              "$ref": "#/$defs/McpPolicy",
+              "description": "MCP methods and tools that can use the key on one exact HTTP(S) endpoint. Omit rules at the integration level. Unavailable when APF serves the credential profile."
+            },
             "pathTemplate": {
               "description": "The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree.",
               "type": "string"
             },
             "rules": {
-              "description": "The only requests the key is sent with, as OpenShell allow rules that name a method and a path glob, such as GET /res/v1/web/search. OpenShell validates the rules, and they take exactly one HTTPS endpoint that names only a host. Without rules, the key reaches each endpoint's whole path subtree.",
+              "description": "REST requests that can use the key, selected by method and path glob on one HTTPS host. Without rules or mcp, the key reaches each endpoint's whole path subtree.",
               "items": {
                 "$ref": "#/$defs/PolicyAllowRule"
               },
@@ -1539,6 +1558,18 @@
             "endpoints",
             "credential"
           ],
+          "then": {
+            "properties": {
+              "endpoints": {
+                "errorMessage": "an MCP policy requires exactly one HTTP or HTTPS endpoint",
+                "items": {
+                  "pattern": "^https?://"
+                },
+                "maxItems": 1,
+                "x-nemoclaw-error": "an MCP policy requires exactly one HTTP or HTTPS endpoint"
+              }
+            }
+          },
           "type": "object"
         }
       ]
@@ -2181,6 +2212,24 @@
         "repository",
         "revision",
         "files"
+      ],
+      "type": "object"
+    },
+    "McpPolicy": {
+      "additionalProperties": false,
+      "description": "An enforced MCP policy for the API's exact path.",
+      "properties": {
+        "rules": {
+          "description": "The only MCP requests this endpoint admits.",
+          "items": {
+            "$ref": "#/$defs/PolicyAllowRule"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "rules"
       ],
       "type": "object"
     },

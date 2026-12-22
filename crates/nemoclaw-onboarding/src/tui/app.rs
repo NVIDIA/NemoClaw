@@ -257,7 +257,23 @@ impl JourneyWizard {
     fn changed(&mut self) {
         // An image chosen for the user that the review's read rejects is asked
         // for again, with why.
-        self.state.withdraw_rejected_images(&self.observations);
+        if self.state.withdraw_rejected_images(&self.observations) {
+            let image_label = super::labels::step_for_id("/spec/sandboxes/*/image/ref");
+            for slot in &mut self.rail {
+                if slot.as_ref().is_some_and(|step| step.label == image_label) {
+                    *slot = None;
+                }
+            }
+            if matches!(
+                self.automatic_image,
+                Some(AutomaticImage {
+                    kind: AutomaticImageKind::Agent(_),
+                    ..
+                })
+            ) {
+                self.automatic_image = None;
+            }
+        }
         if !self.returned {
             self.answer_single_images();
         }
@@ -984,7 +1000,7 @@ impl JourneyWizard {
                     .iter()
                     .map(|item| super::labels::choice(question, item))
                     .collect::<Vec<_>>();
-                super::summary::format_internet_grants(&grants, false)
+                super::summary::format_internet_grants(&grants, false, self.state().network_tier())
             }
             Some(Value::Array(items)) if items.is_empty() => "None".to_owned(),
             Some(Value::Array(items)) => items

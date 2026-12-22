@@ -223,8 +223,8 @@ An endpoint whose certificate comes from an internal certificate authority, such
   The supervisor trusts its built-in and image CAs, and the CAs in its gateway's [additional CA bundle](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas).
   On an external gateway, the operator sets the bundle in OpenShell's configuration, or on Kubernetes through the chart's [`supervisor.network.additionalCaConfigMapName`](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/deploy/helm/openshell/README.md#additional-destination-cas).
   OpenShell reads the bundle only when the gateway starts, so the operator then restarts the gateway and stops and starts every affected sandbox.
-  No managed gateway can receive the bundle yet, and NemoClaw pins the supervisor image there.
-  See [current limits](../resources/limits.md#security).
+  For a managed Docker gateway, [set `additionalCaBundle`](../build-deploy/usage.md#trusting-private-https-destinations-on-docker) and apply.
+  Other managed targets still have [limits on private CA trust](../resources/limits.md#security).
 
 If the machine running NemoClaw doesn't trust the certificate, onboarding reports that the server's certificate isn't trusted rather than that the endpoint is unreachable.
 
@@ -329,7 +329,7 @@ NemoClaw leaves placement across GPUs to Ollama and doesn't set `OLLAMA_SCHED_SP
 The runtime computes one per-GPU reserve, the largest free memory among the container's GPUs minus the GPU budget, and passes it in two settings that `ollama serve --help` documents:
 
 - `OLLAMA_GPU_OVERHEAD`, "Reserve a portion of VRAM per GPU (bytes)".
-  Ollama v0.40.21, the version the runtime image pins, reads it for its logs and its default context size, not to place a GGUF model.
+  Ollama v0.40.25, the version the runtime image pins, reads it for its logs and its default context size, not to place a GGUF model.
 - `LLAMA_ARG_FIT_TARGET`, "Target free VRAM margin per device for llama.cpp fit (MiB)", rounded up to whole MiB.
   llama.cpp leaves this much free on each GPU when it fits the model's layers.
   When the reserve is below llama.cpp's own margin of 1,024 MiB, the runtime leaves the setting unset and llama.cpp's margin applies.

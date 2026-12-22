@@ -251,7 +251,7 @@ pub(super) async fn run_live_kind(
             )?,
         )?;
         let mut command = match archive {
-            Some(archive) => archived(Step::LiveKind, archive, configure)?,
+            Some(archive) => archived(Step::LiveKind, archive, &pins.nextest, configure)?,
             None => {
                 let [args] = Step::LiveKind.cargo_args() else {
                     unreachable!("live-kind is one nextest command")

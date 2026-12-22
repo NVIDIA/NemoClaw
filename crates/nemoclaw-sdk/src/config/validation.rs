@@ -213,6 +213,11 @@ impl Document {
                 "an api integration requires references to the sandbox's agent",
             )?;
             schema::validate_definition("SecretRef", &api.api.credential)?;
+            require(
+                gateway.policy_authority().is_none() || api.api.mcp.is_none(),
+                "APF serves API credential profiles, so attached API integrations must not set mcp",
+            )
+            .at("/spec/gateway/policyAuthority")?;
             let registration = api.registration(&image_scope);
             require(
                 selected_providers
