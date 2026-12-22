@@ -12,7 +12,7 @@ runs:
     - name: Set up Node for Fern
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        node-version: "26.14.0"
+        node-version: "26.15.1"
         package-manager-cache: false
     - name: Install reviewed npm
       uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@4ae0eff7189f3c5e0d6fab098f8d9dca970aa139
