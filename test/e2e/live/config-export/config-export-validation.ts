@@ -38,7 +38,10 @@ import type {
 } from "../../registry/types.ts";
 import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
-import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import {
+  expectedExportImageRef,
+  type ReleasePinSource,
+} from "../../fixtures/config-export-image-evidence.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
 import { resultText } from "../../fixtures/clients/command.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
@@ -533,6 +536,8 @@ export interface ConfigExportValidationDependencies {
   removeDirectory(directory: string): void;
   /** Parse the export with the pinned v1 SDK and summarize the parsed document. */
   validateWithPinnedV1(raw: string): V1ParseSummary;
+  /** Replaces the GitHub release lookup, for unit tests. */
+  releasePins?: ReleasePinSource;
 }
 
 const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
@@ -1260,7 +1265,11 @@ export class ConfigExportValidationPhaseFixture {
         observed = semanticsFromDocument(document);
         failureStage = "verification";
         if (!expected) throw new Error("config export expectations were not captured");
-        const expectedImageRef = expectedExportImageRef(raw, expected.agent ?? "");
+        const expectedImageRef = await expectedExportImageRef(
+          raw,
+          expected.agent ?? "",
+          this.dependencies.releasePins,
+        );
         expected = { ...expected, imageRef: expectedImageRef };
         verifications = compareSemantics(expected, observed);
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;
