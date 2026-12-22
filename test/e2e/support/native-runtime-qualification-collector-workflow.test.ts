@@ -123,6 +123,7 @@ describe("native runtime qualification collector workflow", () => {
         "scripts/lib/reviewed-npm-audit.mts",
         "scripts/patch-bundled-npm-tar.mts",
         "scripts/lib/bundled-npm-package.mts",
+        "scripts/lib/patch-bundled-npm-promzard.mts",
         "scripts/lib/patch-npm-archive-ingress.mts",
         "scripts/lib/managed-archive.mts",
         "scripts/lib/managed-tar8.mts",

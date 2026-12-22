@@ -152,6 +152,32 @@ describe("bundled npm Undici image remediation contract", () => {
   });
 });
 
+it.each(["Dockerfile.base", "Dockerfile"])(
+  "patches bundled promzard in the OpenClaw build stages in %s",
+  (file) => {
+    const source = fs.readFileSync(path.join(repoRoot, file), "utf8");
+    const count = file === "Dockerfile" ? 2 : 1;
+    const helper = "/scripts/lib/patch-bundled-npm-promzard.mts";
+    const copies = requireDockerfileCopySources(source, helper.slice(1), helper, count);
+    const patches = requireReviewedDockerfileRunCommands(
+      source,
+      `node ${helper}`,
+      npmRootArguments,
+      count,
+    );
+    const previous = requireReviewedDockerfileRunCommands(
+      source,
+      patchCommand,
+      npmRootArguments,
+      count,
+    );
+    patches.forEach((patch, index) => {
+      expect(patch.commandStart, file).toBeGreaterThan(copies[index].start);
+      expect(patch.commandStart, file).toBeGreaterThan(previous[index].commandStart);
+    });
+  },
+);
+
 describe.each(["Dockerfile.base", "Dockerfile"])(
   "%s OpenClaw workspace override remediation",
   (file) => {

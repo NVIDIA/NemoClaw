@@ -862,6 +862,97 @@ function verifyWechatInstallCacheBoundary(
   }
 }
 
+const PROMZARD_ADVISORY = "GHSA-fc4x-77cm-c82f";
+const PATCHED_PROMZARD_SHA256 = "7f04d238f6aae0dd0c7b70a932b681ca16a9530f3b2eb2dcf73edf4816a41f48";
+
+function verifyPromzardAuditNodes(directory: string, reportFile: string): void {
+  const report = readJsonObject(reportFile, "OpenClaw npm audit report");
+  const vulnerabilities = report.vulnerabilities as Record<string, { nodes?: unknown }> | undefined;
+  const nodes = vulnerabilities?.promzard?.nodes;
+  if (!Array.isArray(nodes) || nodes.length === 0) {
+    throw new Error("promzard audit exception requires reported dependency paths");
+  }
+  for (const node of nodes) {
+    if (typeof node !== "string") {
+      throw new Error("promzard audit exception requires canonical dependency paths");
+    }
+    let current = fs.realpathSync(directory);
+    for (const component of node.split("/")) {
+      if (!component || component === "." || component === "..") {
+        throw new Error("promzard audit exception requires canonical dependency paths");
+      }
+      current = path.join(current, component);
+      if (!fs.lstatSync(current).isDirectory()) {
+        throw new Error("promzard audit exception requires real dependency directories");
+      }
+    }
+    const read = (relative: string): Buffer => {
+      const filename = path.join(current, relative);
+      if (!fs.lstatSync(path.dirname(filename)).isDirectory()) {
+        throw new Error("promzard audit exception requires a real source directory");
+      }
+      const descriptor = fs.openSync(
+        filename,
+        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+      );
+      try {
+        const stat = fs.fstatSync(descriptor);
+        if (!stat.isFile() || stat.size > 64 * 1024) {
+          throw new Error("promzard audit exception requires bounded regular files");
+        }
+        return fs.readFileSync(descriptor);
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    };
+    const manifest = JSON.parse(read("package.json").toString("utf8"));
+    const digest = createHash("sha256").update(read("lib/index.js")).digest("hex");
+    if (
+      manifest.name !== "promzard" ||
+      manifest.version !== "4.0.0" ||
+      manifest.main !== "lib/index.js" ||
+      digest !== PATCHED_PROMZARD_SHA256
+    ) {
+      throw new Error("promzard audit exception requires the reviewed context-validation patch");
+    }
+  }
+}
+
+export function runAuditWithVerifiedPromzard(
+  options: Parameters<typeof runReviewedNpmAudit>[0] & Readonly<{ reportFile: string }>,
+): AuditPolicyResult {
+  const registry = readAuditExceptionRegistry(options.exceptionFile);
+  const exception = registry.policy.exceptions.find(
+    (entry) => entry.graph === options.graph && entry.advisory === PROMZARD_ADVISORY,
+  );
+  if (!exception) return runReviewedNpmAudit(options);
+  if (
+    exception.decision !== "not-affected" ||
+    exception.package !== "promzard" ||
+    exception.installedVersion !== "4.0.0" ||
+    exception.severity !== "high"
+  ) {
+    throw new Error("promzard audit exception requires the reviewed not-affected decision");
+  }
+
+  const { resultFile, cacheFile: configuredCache, ...auditOptions } = options;
+  const cacheFile = configuredCache ?? process.env.NEMOCLAW_NPM_AUDIT_CACHE_FILE;
+  // A policy update must fetch fresh advisory data before it publishes evidence.
+  const result = runReviewedNpmAudit({
+    ...auditOptions,
+    cacheFile: cacheFile && `${cacheFile}.${registry.sha256}.json`,
+  });
+  if (
+    result.exceptionPolicySha256 !== registry.sha256 ||
+    !result.acceptedAdvisories.includes(PROMZARD_ADVISORY)
+  ) {
+    throw new Error("promzard audit exception changed during verification");
+  }
+  verifyPromzardAuditNodes(options.directory, options.reportFile);
+  if (resultFile) fs.writeFileSync(resultFile, `${JSON.stringify(result, null, 2)}\n`);
+  return result;
+}
+
 function auditLockedGraph(
   graph: LockedGraph,
   index: number,
@@ -871,7 +962,7 @@ function auditLockedGraph(
   artifactDirectory: string,
 ) {
   const { directory, identity } = materializeLockedGraph(graph, tempRoot, config.registryOrigin);
-  const result = runReviewedNpmAudit({
+  const result = runAuditWithVerifiedPromzard({
     cacheFile: graphCacheFile(graph.id),
     directory,
     exceptionFile: reviewedLockedGraphExceptionFile(identity, exceptionFile),
@@ -1119,7 +1210,7 @@ export function auditReviewedNpmGraphs(config: AuditConfig): void {
       config.archiveTarVersion,
     );
     auditStage = "archive-audit";
-    const archiveResult = runReviewedNpmAudit({
+    const archiveResult = runAuditWithVerifiedPromzard({
       cacheFile: graphCacheFile(config.archiveGraphId),
       directory: archiveDirectory,
       exceptionFile,
