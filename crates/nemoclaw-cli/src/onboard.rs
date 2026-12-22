@@ -463,9 +463,32 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
                         .await;
                 match picked {
                     Some(LaunchAction::OpenShell {
+                        open_url: Some((port, _)),
+                        forward_later: Some(later),
+                        ..
+                    }) if local_port_in_use(port) => {
+                        let _ = writeln!(
+                            stderr,
+                            "  Port {port} on this machine is already in use, so the dashboard can't be forwarded. Stop the program using it (for example a NemoClaw Classic gateway on 18789), then run:\n    {later}"
+                        );
+                        let commands = formatting::render_onboard_access_commands(
+                            &document.metadata.name,
+                            &result,
+                            &apply_context,
+                        );
+                        let _ = write!(stdout, "{commands}");
+                        let _ = stdout.flush();
+                        return ContinuationOutcome {
+                            exit_code: ExitCode::FAILURE,
+                            apply_telemetry: Some((ended, apply_started.elapsed())),
+                            launch_openshell: None,
+                        };
+                    }
+                    Some(LaunchAction::OpenShell {
                         notice,
                         args,
                         open_url,
+                        ..
                     }) => {
                         let _ = writeln!(stdout, "{notice}");
                         let _ = stdout.flush();
@@ -518,6 +541,8 @@ enum LaunchAction {
         notice: String,
         args: Vec<OsString>,
         open_url: Option<(u16, String)>,
+        /// For a dashboard, the forward command to run once its local port is free.
+        forward_later: Option<String>,
     },
     ExitAndShowCommands,
 }
@@ -563,6 +588,7 @@ fn interactive_launch_choices(
                 notice: format!("  ◇ Next      Opening {name} terminal UI (Ctrl+D to exit)"),
                 args,
                 open_url: None,
+                forward_later: None,
             },
         });
     }
@@ -586,13 +612,16 @@ fn interactive_launch_choices(
         ];
         let url = format!("http://127.0.0.1:{port}");
         let mut notice = format!("  ◇ Next      Opening web dashboard at {url} (Ctrl+C to stop)");
+        let osh = terminal_text(&format!(
+            "{} --",
+            context
+                .follow_up_command("osh", None)
+                .trim_end_matches(" -")
+        ));
+        let forward_later = format!(
+            "{osh} forward service {sandbox} --target-port {port} --local 127.0.0.1:{port}"
+        );
         if let Some(path) = &access.token_path {
-            let osh = terminal_text(&format!(
-                "{} --",
-                context
-                    .follow_up_command("osh", None)
-                    .trim_end_matches(" -")
-            ));
             notice.push_str(&format!(
                 "\n    Token:    {osh} sandbox exec -n {sandbox} --no-tty -- cat {}\n    Sign in:  open {url}/#token=TOKEN",
                 terminal_text(path),
@@ -605,6 +634,7 @@ fn interactive_launch_choices(
                 notice,
                 args,
                 open_url: Some((port, url)),
+                forward_later: Some(forward_later),
             },
         });
     }
@@ -617,6 +647,23 @@ fn interactive_launch_choices(
         action: LaunchAction::ExitAndShowCommands,
     });
     choices
+}
+
+/// Whether something on this machine already serves or holds
+/// `127.0.0.1:port`, so a browser there would reach it instead of a forward.
+/// A port this can't check, such as a privileged one, counts as free and is
+/// left to the forward to report.
+fn local_port_in_use(port: u16) -> bool {
+    let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+    match std::net::TcpListener::bind(address) {
+        Err(error) => error.kind() == std::io::ErrorKind::AddrInUse,
+        // Binding loopback can succeed beside a listener on every address,
+        // which would still answer a connection to loopback.
+        Ok(listener) => {
+            drop(listener);
+            std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok()
+        }
+    }
 }
 
 /// Interactive inline selector matching the onboarding rail style when attached
@@ -1001,6 +1048,77 @@ mod tests {
                 "verbose={verbose}: {stderr}"
             );
         }
+    }
+
+    /// Something else on the dashboard's local port, such as a NemoClaw
+    /// Classic gateway, would answer the browser in place of the forward.
+    #[tokio::test]
+    async fn a_dashboard_port_in_use_starts_no_forward_and_says_how_to_open_it_later() {
+        let occupied = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("deployment.yaml");
+        let cli = cli_with_state(&dir.path().join("state"));
+        let doc = openclaw_document();
+        let mut executor = FakeExecutor::succeeding();
+        executor.apply_result = Some(Ok(serde_json::from_value(serde_json::json!({
+            "outcome": "succeeded",
+            "changes": [],
+            "interfaces": [
+                {"sandbox": "assistant", "interface": "dashboard", "port": port, "signIn": "none"}
+            ]
+        }))
+        .unwrap()));
+        let key = if std::env::var_os("NVIDIA_API_KEY").is_some() {
+            ""
+        } else {
+            "test-key\n"
+        };
+        // Confirm apply, supply the key, then pick "Start web dashboard".
+        let answers = format!("y\n{key}1\n");
+        let mut input = tokio::io::BufReader::new(answers.as_bytes()).lines();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        let outcome = continue_after_save(
+            &cli,
+            &output,
+            &doc,
+            &mut input,
+            &mut stdout,
+            &mut stderr,
+            &CancellationToken::new(),
+            &mut executor,
+        )
+        .await;
+
+        assert!(outcome.launch_openshell.is_none());
+        assert_eq!(outcome.exit_code, ExitCode::FAILURE);
+        let stderr = String::from_utf8(stderr).unwrap();
+        assert!(
+            stderr.contains(&format!(
+                "Port {port} on this machine is already in use, so the dashboard can't be forwarded. Stop the program using it (for example a NemoClaw Classic gateway on 18789), then run:"
+            )),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!(
+                " -- forward service assistant --target-port {port} --local 127.0.0.1:{port}"
+            )),
+            "{stderr}"
+        );
+        let stdout = String::from_utf8(stdout).unwrap();
+        assert!(!stdout.contains("Opening web dashboard"), "{stdout}");
+        drop(occupied);
+    }
+
+    #[test]
+    fn a_local_port_counts_as_in_use_only_while_something_holds_it() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(local_port_in_use(port));
+        drop(listener);
+        assert!(!local_port_in_use(port));
     }
 
     #[tokio::test]
