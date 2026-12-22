@@ -161,6 +161,28 @@ impl ReportServer {
     }
 }
 
+const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB cap for /api/source
+
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let host_only = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        trimmed.split(':').next().unwrap_or("")
+    };
+    host_only.eq_ignore_ascii_case("localhost") || host_only == "127.0.0.1" || host_only == "::1"
+}
+
+fn is_allowed_source_file(path: &Path) -> bool {
+    if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+        return true;
+    }
+    path.file_name().and_then(|s| s.to_str()) == Some("Cargo.toml")
+}
+
 fn handle_connection(mut stream: TcpStream, state: &SharedState) {
     let mut reader = BufReader::new(&stream);
     let mut request_line = String::new();
@@ -168,14 +190,35 @@ fn handle_connection(mut stream: TcpStream, state: &SharedState) {
         return;
     }
 
+    let mut host_header: Option<String> = None;
     let mut line = String::new();
     loop {
         line.clear();
         match reader.read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) if line == "\r\n" || line == "\n" => break,
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("host")
+                {
+                    host_header = Some(v.trim().to_string());
+                }
+            }
         }
+    }
+
+    if let Some(host) = &host_header
+        && !is_loopback_host(host)
+    {
+        let body = b"Forbidden: non-loopback Host header";
+        let header = format!(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(header.as_bytes());
+        let _ = stream.write_all(body);
+        let _ = stream.flush();
+        return;
     }
 
     let raw_target = request_line.split_whitespace().nth(1).unwrap_or("/");
@@ -282,6 +325,19 @@ fn serve_source_api(workspace_root: &Path, query: &str) -> (&'static str, &'stat
     };
     if !canonical.starts_with(workspace_root) || !canonical.is_file() {
         return json_err("403 Forbidden", "path escapes workspace root");
+    }
+    if !is_allowed_source_file(&canonical) {
+        return json_err(
+            "403 Forbidden",
+            "source viewer only serves .rs and Cargo.toml files",
+        );
+    }
+    match fs::metadata(&canonical) {
+        Ok(meta) if meta.len() > MAX_SOURCE_BYTES => {
+            return json_err("413 Payload Too Large", "file exceeds 2 MiB viewer limit");
+        }
+        Ok(_) => {}
+        Err(_) => return json_err("500 Internal Server Error", "failed to stat file"),
     }
 
     let Ok(content) = fs::read_to_string(&canonical) else {

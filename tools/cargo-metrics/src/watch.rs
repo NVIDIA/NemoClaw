@@ -19,6 +19,12 @@ pub struct SelfRebuildConfig {
     pub target_dir: PathBuf,
 }
 
+impl SelfRebuildConfig {
+    pub fn binary_path(&self) -> PathBuf {
+        self.target_dir.join("release").join("cargo-metrics")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct WatchConfig {
     pub analysis: AnalysisConfig,

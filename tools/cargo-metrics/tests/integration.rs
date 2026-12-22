@@ -180,6 +180,7 @@ fn report_server_serves_html_dataset_and_highlighted_source() {
         "/// Doc comment\npub fn greet<'a>(name: &'a str) -> String {\n    format!(\"hi <{name}>\")\n}\n",
     )
     .unwrap();
+    fs::write(dir.path().join(".env"), "SECRET=do-not-expose\n").unwrap();
 
     let srv = ReportServer::bind(
         0,
@@ -200,6 +201,8 @@ fn report_server_serves_html_dataset_and_highlighted_source() {
         srv.serve_one().expect("serve json");
         srv.serve_one().expect("serve source");
         srv.serve_one().expect("serve traversal");
+        srv.serve_one().expect("serve env forbidden");
+        srv.serve_one().expect("serve bad host");
     });
 
     // Request 1: GET /
@@ -246,7 +249,39 @@ fn report_server_serves_html_dataset_and_highlighted_source() {
     s4.read_to_string(&mut resp4).unwrap();
     assert!(!resp4.starts_with("HTTP/1.1 200 OK\r\n"));
 
+    // Request 5: non-.rs / non-Cargo.toml file (e.g. .env) blocked with 403
+    let mut s5 = TcpStream::connect(&host_port).expect("connect 5");
+    s5.write_all(b"GET /api/source?file=.env HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut resp5 = String::new();
+    s5.read_to_string(&mut resp5).unwrap();
+    assert!(resp5.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+    assert!(!resp5.contains("SECRET=do-not-expose"));
+
+    // Request 6: non-loopback Host header rejected (DNS rebinding protection)
+    let mut s6 = TcpStream::connect(&host_port).expect("connect 6");
+    s6.write_all(b"GET / HTTP/1.1\r\nHost: evil.example.com\r\n\r\n")
+        .unwrap();
+    let mut resp6 = String::new();
+    s6.read_to_string(&mut resp6).unwrap();
+    assert!(resp6.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+
     handle.join().unwrap();
+
+    // HTML5 script-data escaping: both `</script>` and `<!-- <script>` must be escaped
+    let tricky_json = r#"{"snippet":"<!-- <script>alert(1)</script>"}"#;
+    let rendered =
+        report::render_html_from_json(tricky_json, Some("<script>__DATASET_JSON__</script>"))
+            .expect("render");
+    assert!(!rendered.contains("<!--"));
+    assert!(!rendered.contains("</script>\""));
+    let inner = rendered
+        .strip_prefix("<script>")
+        .unwrap()
+        .strip_suffix("</script>")
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(inner).expect("valid JSON after escaping");
+    assert_eq!(parsed["snippet"], "<!-- <script>alert(1)</script>");
 
     // Direct highlighter check for raw strings and block comments
     let hl = highlight::highlight_rust_html(

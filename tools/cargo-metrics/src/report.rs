@@ -24,8 +24,9 @@ pub fn render_html_from_json(
     raw_json: &str,
     template_override: Option<&str>,
 ) -> Result<String, String> {
-    // Prevent `</script>` inside code clone snippets from prematurely closing the JSON script tag.
-    let safe_json = raw_json.replace("</", "<\\/");
+    // Escape `<` as `\u003c` (valid RFC 8259 JSON; `<` only appears inside JSON string literals)
+    // so `</script>`, `<!--`, and `<script>` inside code snippets can never alter HTML5 script parsing.
+    let safe_json = raw_json.replace('<', "\\u003c");
     let tpl = template_override.unwrap_or(EMBEDDED_TEMPLATE);
     Ok(tpl.replace("__DATASET_JSON__", &safe_json))
 }

@@ -245,17 +245,22 @@ fn resolve_self_rebuild(workspace_root: &Path) -> Option<SelfRebuildConfig> {
     })
 }
 
-fn restart_in_place(bound_port: u16) -> ExitCode {
+fn restart_in_place(bound_port: u16, rebuilt_binary: Option<&Path>) -> ExitCode {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
 
-        let exe = match std::env::current_exe() {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("error: failed to locate current executable: {e}");
-                return ExitCode::FAILURE;
-            }
+        // Prefer the explicit rebuilt binary path over `current_exe()`, because on Linux
+        // `/proc/self/exe` gains a ` (deleted)` suffix once `cargo build` replaces the binary.
+        let exe = match rebuilt_binary {
+            Some(p) if p.is_file() => p.to_path_buf(),
+            _ => match std::env::current_exe() {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("error: failed to locate current executable: {e}");
+                    return ExitCode::FAILURE;
+                }
+            },
         };
 
         let mut next_args: Vec<String> = Vec::new();
@@ -283,7 +288,7 @@ fn restart_in_place(bound_port: u16) -> ExitCode {
     }
     #[cfg(not(unix))]
     {
-        let _ = bound_port;
+        let _ = (bound_port, rebuilt_binary);
         eprintln!("warning: automatic in-place restart is only supported on Unix");
         ExitCode::SUCCESS
     }
@@ -529,7 +534,10 @@ fn main() -> ExitCode {
             }
 
             return match srv.serve_forever() {
-                Ok(ServerExit::Restart) => restart_in_place(bound_port),
+                Ok(ServerExit::Restart) => {
+                    let rebuilt = self_rebuild.as_ref().map(SelfRebuildConfig::binary_path);
+                    restart_in_place(bound_port, rebuilt.as_deref())
+                }
                 Ok(ServerExit::Stopped) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("error: {e}");
