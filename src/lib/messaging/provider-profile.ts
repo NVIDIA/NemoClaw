@@ -6,8 +6,9 @@ import {
   type EndpointlessProviderProfileRunner,
   registerCheckedInProviderProfile,
 } from "../adapters/openshell/provider-profile-registration";
+import { ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID } from "../domain/mcp-credential-target";
 
-export const MESSAGING_CREDENTIAL_PROVIDER_TYPE = "nemoclaw-mcp-v1"; // gitleaks:allow
+export const MESSAGING_CREDENTIAL_PROVIDER_TYPE = ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID;
 
 export function messagingCredentialProviderProfilePath(root: string): string {
   return endpointlessProviderProfilePath(root, MESSAGING_CREDENTIAL_PROVIDER_TYPE);

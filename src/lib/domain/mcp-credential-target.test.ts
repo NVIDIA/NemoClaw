@@ -3,7 +3,14 @@
 
 import { describe, expect, it } from "vitest";
 
+import { MCP_BRIDGE_PROVIDER_TYPE } from "../actions/sandbox/mcp-bridge-provider-inspection";
+import { MESSAGING_CREDENTIAL_PROVIDER_TYPE } from "../messaging/provider-profile";
+import { HERMES_TOOL_GATEWAY_PRESETS as ONBOARD_HERMES_TOOL_GATEWAY_PRESETS } from "../onboard/hermes-managed-tools";
+import { MCP_BRIDGE_PROVIDER_PROFILE_ID as EXPORT_MCP_BRIDGE_PROVIDER_PROFILE_ID } from "./config/export-tooling-evidence";
 import {
+  ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID,
+  HERMES_TOOL_GATEWAY_PRESET_IDS,
+  HERMES_TOOL_GATEWAY_PRESETS,
   deriveMcpBridgeProviderName,
   findAmbiguousMcpCredentialTarget,
   isMcpBridgeProviderCandidate,
@@ -66,6 +73,9 @@ describe("managed MCP credential targets", () => {
       "Mixed_Case__Long_Server_Name_With_Underscores_1234567890",
       "0123456789abcdef",
     ],
+    ["prod-team-platform-openclaw-sandbox-instance-0001", "db", undefined],
+    ["prod-team-platform-openclaw-sandbox-instance-0001", "bookings", undefined],
+    ["prod-team-platform-openclaw-sandbox-instance-max-length-63chars", "bookings", undefined],
   ] as const)(
     "recognizes derived MCP bridge provider names for sandbox %s and server %s",
     (sandboxName, server, instanceId) => {
@@ -86,5 +96,15 @@ describe("managed MCP credential targets", () => {
     "beta-mcp-bookings",
   ])("rejects unrelated or malformed provider name %s", (candidate) => {
     expect(isMcpBridgeProviderCandidate("alpha", candidate)).toBe(false);
+  });
+
+  it("keeps one shared owner for endpointless provider profile ID and Hermes tool-gateway presets", () => {
+    expect(MCP_BRIDGE_PROVIDER_TYPE).toBe(ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID);
+    expect(MESSAGING_CREDENTIAL_PROVIDER_TYPE).toBe(ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID);
+    expect(EXPORT_MCP_BRIDGE_PROVIDER_PROFILE_ID).toBe(ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID);
+    expect(ONBOARD_HERMES_TOOL_GATEWAY_PRESETS).toBe(HERMES_TOOL_GATEWAY_PRESETS);
+    expect(ONBOARD_HERMES_TOOL_GATEWAY_PRESETS.map((preset) => preset.name)).toEqual([
+      ...HERMES_TOOL_GATEWAY_PRESET_IDS,
+    ]);
   });
 });

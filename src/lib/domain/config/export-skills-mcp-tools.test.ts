@@ -1410,4 +1410,39 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       "https://api.example.com/mcp",
     ]);
   });
+
+  it("refuses export without YAML or canary disclosure when stdio MCP uses split credential flags", async () => {
+    const splitCanary = "split-stdio-canary-value-9f8e7d";
+    const exported = await exportSnapshots([
+      {
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "stdio",
+              name: "localCli",
+              sourceField: "mcp.servers.localCli",
+              sourceKind: "native",
+              enabled: true,
+              command: "/usr/bin/node",
+              args: [],
+              embeddedSecretArg: true,
+              safeEnv: {},
+              secretEnvCount: 0,
+              requiredFiles: ["/usr/bin/node"],
+              missingFiles: [],
+            },
+          ],
+        }),
+      },
+    ]);
+    expect(exported.outcome.ok).toBe(false);
+    expect(exported.writeStdout).not.toHaveBeenCalled();
+    expect(JSON.stringify(exported.outcome)).not.toContain(splitCanary);
+    const failureText = exported.outcome.ok
+      ? ""
+      : formatConfigExportFailure(exported.outcome.failure);
+    expect(failureText).toContain("Local stdio MCP server arguments contain credential material.");
+    expect(failureText).not.toContain(splitCanary);
+  });
 });

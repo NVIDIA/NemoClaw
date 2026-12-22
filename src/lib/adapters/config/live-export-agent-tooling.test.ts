@@ -807,6 +807,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     } = await import("../../domain/mcp-credential-target");
 
     const canarySecret = `sk-${"0".repeat(20)}`;
+    const splitArgCanary = `split-${"1".repeat(16)}`;
     expect([
       isAllowedMcpCredentialHeaderName("Authorization", "bearer"),
       isAllowedMcpCredentialHeaderName("X-Api-Key", "header"),
@@ -877,7 +878,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       stdioEnvAndPublicArg: {
         transport: "stdio",
         command: localCmd,
-        args: ["--public-key=ed25519_pub"],
+        args: ["--public-key", "ed25519_pub", "--public-key=ed25519_pub"],
         env: {
           SAFE_MODE: "1",
           LOG_LEVEL: "info",
@@ -890,6 +891,12 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
         transport: "stdio",
         command: localCmd,
         args: ["--api-key=inline_secret"],
+        env: { SAFE_MODE: "1" },
+      },
+      stdioSplitSecretArgRejected: {
+        transport: "stdio",
+        command: localCmd,
+        args: ["--api-key", splitArgCanary],
         env: { SAFE_MODE: "1" },
       },
     };
@@ -911,17 +918,25 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     );
 
     const openclawCmd = buildAgentToolingInspectCommand("openclaw", root);
-    const openclawParsed = parseAgentToolingInspectOutput(
-      "openclaw",
-      execFileSync(openclawCmd[0]!, openclawCmd.slice(1), { encoding: "utf8" }),
+    const openclawStdout = execFileSync(openclawCmd[0]!, openclawCmd.slice(1), {
+      encoding: "utf8",
+    });
+    const hermesStdout = runPythonInspect(
+      buildAgentToolingInspectCommand("hermes", root)[4]!,
+      true,
     );
-    const hermesParsed = parseAgentToolingInspectOutput(
-      "hermes",
-      runPythonInspect(buildAgentToolingInspectCommand("hermes", root)[4]!, true),
+    const deepAgentsStdout = runPythonInspect(
+      buildAgentToolingInspectCommand("langchain-deepagents-code", root)[4]!,
     );
+    expect(openclawStdout).not.toContain(splitArgCanary);
+    expect(hermesStdout).not.toContain(splitArgCanary);
+    expect(deepAgentsStdout).not.toContain(splitArgCanary);
+
+    const openclawParsed = parseAgentToolingInspectOutput("openclaw", openclawStdout);
+    const hermesParsed = parseAgentToolingInspectOutput("hermes", hermesStdout);
     const deepAgentsParsed = parseAgentToolingInspectOutput(
       "langchain-deepagents-code",
-      runPythonInspect(buildAgentToolingInspectCommand("langchain-deepagents-code", root)[4]!),
+      deepAgentsStdout,
     );
 
     const stripSourceField = (servers: typeof openclawParsed.mcpServers) =>
@@ -1015,7 +1030,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
         sourceKind: "native",
         enabled: true,
         command: localCmd,
-        args: ["--public-key=ed25519_pub"],
+        args: ["--public-key", "ed25519_pub", "--public-key=ed25519_pub"],
         safeEnv: { LOG_LEVEL: "info", SAFE_MODE: "1" },
         secretEnvCount: 3,
         requiredFiles: [localCmd],
@@ -1034,6 +1049,37 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
         requiredFiles: [localCmd],
         missingFiles: [],
       },
+      {
+        kind: "stdio",
+        name: "stdioSplitSecretArgRejected",
+        sourceKind: "native",
+        enabled: true,
+        command: localCmd,
+        args: [],
+        embeddedSecretArg: true,
+        safeEnv: { SAFE_MODE: "1" },
+        secretEnvCount: 0,
+        requiredFiles: [localCmd],
+        missingFiles: [],
+      },
     ]);
+
+    const { exportSnapshots } = await import("../../actions/config/export-test-fixture");
+    const { snapshot } = await import("../../domain/config/export-source-test-fixture");
+    const { formatConfigExportFailure } = await import("../../cli/config-export-diagnostics");
+    const splitOutputPath = path.join(root, "refused-split-stdio.yaml");
+    const splitExported = await exportSnapshots([{ ...snapshot(), agentTooling: openclawParsed }], {
+      kind: "file",
+      outputPath: splitOutputPath,
+      force: true,
+    });
+    expect(splitExported.outcome.ok).toBe(false);
+    expect(splitExported.writeStdout).not.toHaveBeenCalled();
+    expect(fs.existsSync(splitOutputPath)).toBe(false);
+    expect(JSON.stringify(splitExported.outcome)).not.toContain(splitArgCanary);
+    const splitDiag = splitExported.outcome.ok
+      ? ""
+      : formatConfigExportFailure(splitExported.outcome.failure);
+    expect(splitDiag).not.toContain(splitArgCanary);
   });
 });

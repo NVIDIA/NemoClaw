@@ -4,19 +4,23 @@
 import { raisePromptInterrupt } from "../core/prompt-terminal";
 import { pendingStdinEofError, takePendingStdinEof } from "../core/pending-stdin-eof";
 import {
+  HERMES_TOOL_GATEWAY_PRESETS,
   HERMES_TOOL_GATEWAY_PRESET_IDS,
   HERMES_TOOL_GATEWAY_PRESET_NAMES,
   isHermesToolGatewayPreset,
   type HermesToolGatewayPreset,
+  type HermesToolGatewayPresetDescriptor,
 } from "../domain/mcp-credential-target";
 import type { HermesAuthMethod } from "../hermes-provider-auth";
 import * as hermesProviderAuth from "../hermes-provider-auth";
 
 export {
+  HERMES_TOOL_GATEWAY_PRESETS,
   HERMES_TOOL_GATEWAY_PRESET_IDS,
   HERMES_TOOL_GATEWAY_PRESET_NAMES,
   isHermesToolGatewayPreset,
   type HermesToolGatewayPreset,
+  type HermesToolGatewayPresetDescriptor,
 };
 
 type PromptFn = (message: string) => Promise<string>;
@@ -33,44 +37,6 @@ type SelectDeps = {
   input?: RawInput;
   output?: NodeJS.WriteStream;
 };
-
-export const HERMES_TOOL_GATEWAY_PRESETS = [
-  {
-    name: "nous-web",
-    label: "Web search/extract",
-    description: "Firecrawl via Nous managed gateway",
-    defaultSelected: true,
-  },
-  {
-    name: "nous-image",
-    label: "Image generation",
-    description: "FAL queue via Nous managed gateway",
-    defaultSelected: true,
-  },
-  {
-    name: "nous-audio",
-    label: "Audio TTS/STT",
-    description: "OpenAI-compatible audio via Nous managed gateway",
-    defaultSelected: true,
-  },
-  {
-    name: "nous-browser",
-    label: "Cloud browser",
-    description: "Browser Use via Nous managed gateway",
-    defaultSelected: true,
-  },
-  {
-    name: "nous-code",
-    label: "Managed code execution",
-    description: "Modal via Nous managed gateway",
-    defaultSelected: false,
-  },
-] as const satisfies readonly Readonly<{
-  name: HermesToolGatewayPreset;
-  label: string;
-  description: string;
-  defaultSelected: boolean;
-}>[];
 
 export function parseHermesToolGatewayPresetEnv(raw: string | null | undefined): string[] {
   const values = String(raw || "")

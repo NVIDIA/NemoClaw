@@ -9,10 +9,11 @@ import {
   isCredentialEnvironmentReferenceName,
   isValidNemoClawBoundedText,
 } from "../../config/model";
+import { MCP_BRIDGE_PROVIDER_PROFILE_ID } from "../mcp-credential-target";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
-export const MCP_BRIDGE_PROVIDER_PROFILE_ID = "nemoclaw-mcp-v1" as const;
+export { MCP_BRIDGE_PROVIDER_PROFILE_ID };
 
 const BoundedString = Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText);
 const BoundedProseString = Type.String({

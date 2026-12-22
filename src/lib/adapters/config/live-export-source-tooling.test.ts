@@ -11,7 +11,17 @@ import { describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
+import { runConfigExport } from "../../actions/config/export";
+import { observeStableExportSource } from "../../actions/config/observe-export-source";
 import {
+  parseNemoClawConfigDocumentName,
+  parseNemoClawConfigDocumentUid,
+} from "../../config/model";
+import { deriveMcpBridgeProviderName } from "../../domain/mcp-credential-target";
+import { load as loadRegistry } from "../../state/registry/persistence";
+import { createLiveExportSnapshotReader } from "./live-export-source";
+import {
+  entry,
   readFailureCanary,
   imageRef,
   inventory,
@@ -150,5 +160,140 @@ describe("MCP and agent tooling live observation (#15306)", () => {
       category: "live-verification-failed",
     });
     expect(JSON.stringify(exported.result)).not.toContain(readFailureCanary);
+  });
+
+  it("discovers truncated MCP provider names across long sandbox and server names", async () => {
+    mockSupportedLiveSource();
+    const longRegistryName = "alpha-long-production-sandbox-name-for-managed-mcp-export1";
+    const truncatedBySandbox = deriveMcpBridgeProviderName(longRegistryName, "bookings");
+    expect(truncatedBySandbox.startsWith(`${longRegistryName}-mcp-`)).toBe(false);
+
+    const maxValidSandboxName = "max-sandbox-name-19";
+    const longServerName = `bookings-${"s".repeat(50)}`;
+    const hashedProviderName = deriveMcpBridgeProviderName(maxValidSandboxName, longServerName);
+    const bridgeKey = `mcp_bridge_${longServerName.replace(/-/gu, "_")}`;
+
+    vi.mocked(loadRegistry).mockReturnValue({
+      sandboxes: {
+        [longRegistryName]: { ...entry, name: longRegistryName },
+        [maxValidSandboxName]: { ...entry, name: maxValidSandboxName },
+      },
+      defaultSandbox: null,
+    });
+    raw.getProvider.mockImplementation(async ({ name }: { name: string }) =>
+      name === truncatedBySandbox || name === hashedProviderName
+        ? {
+            provider: {
+              metadata: {
+                id: "mcp-provider-long-id",
+                name,
+                workspace: "default",
+                resourceVersion: 5n,
+              },
+              type: "nemoclaw-mcp-v1",
+              credentials: { BOOKINGS_API_KEY: "redacted" },
+              config: {},
+            },
+          }
+        : provider(),
+    );
+    raw.getSandbox.mockImplementation(async ({ name }: { name: string }) => ({
+      sandbox: {
+        ...inventory().sandbox,
+        metadata: { ...inventory().sandbox.metadata, name },
+        spec: {
+          template: { image: imageRef },
+          providers: [name === longRegistryName ? truncatedBySandbox : hashedProviderName],
+        },
+      },
+    }));
+    const effective = configuration();
+    raw.getSandboxConfig.mockResolvedValue({
+      ...effective,
+      policy: {
+        ...effective.policy,
+        network_policies: {
+          ...effective.policy.network_policies,
+          [bridgeKey]: {
+            name: bridgeKey.replace(/_/gu, "-"),
+            endpoints: [
+              {
+                host: "bookings.example.com",
+                port: 443,
+                path: "/mcp/**",
+                protocol: "rest",
+                access: "full",
+                credential_binding: { provider: hashedProviderName },
+              },
+            ],
+            binaries: [{ path: "/**" }],
+          },
+        },
+      },
+    });
+    vi.mocked(observeLiveAgentTooling).mockResolvedValue({
+      skills: {
+        enabledSkills: [],
+        configuredFolders: [],
+        unresolvedDirectories: [],
+        disabledSkills: [],
+      },
+      mcpServers: [
+        {
+          kind: "remote",
+          name: longServerName,
+          sourceField: `mcp.servers.${longServerName}`,
+          sourceKind: "native",
+          enabled: true,
+          transport: "streamable-http",
+          url: "https://bookings.example.com/mcp",
+          credentialEnv: "BOOKINGS_API_KEY",
+          credentialOrigin: "openshell-placeholder",
+          authStyle: "bearer",
+          headerName: "Authorization",
+          safeCustomHeaders: {},
+          literalSecretHeaderCount: 0,
+          oauthConfigured: false,
+        },
+      ],
+      toolSettings: {
+        blockedTools: [],
+        omittedToolSettings: [],
+        omittedPlugins: [],
+      },
+    });
+
+    const reader = createLiveExportSnapshotReader();
+    const longSnapshot = await reader.read(longRegistryName);
+    expect(longSnapshot).toMatchObject({
+      kind: "observed",
+      mcpProviders: [expect.objectContaining({ name: truncatedBySandbox })],
+    });
+
+    const writeStdout = vi.fn(async (_yaml: string) => {});
+    const outcome = await runConfigExport(
+      {
+        sandboxName: maxValidSandboxName,
+        documentName: parseNemoClawConfigDocumentName(maxValidSandboxName),
+        target: { kind: "stdout" },
+      },
+      {
+        observe: (name) => observeStableExportSource(name, reader),
+        createDocumentUid: () =>
+          parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174002"),
+        writeStdout,
+        publish: vi.fn(),
+      },
+    );
+    expect(outcome.ok).toBe(true);
+    const parsed = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]?.[0] ?? ""));
+    const integrationNames = Object.keys(parsed.spec.integrations ?? {});
+    expect(integrationNames).toHaveLength(1);
+    expect(parsed.spec.integrations?.[integrationNames[0]!]).toEqual({
+      kind: "api",
+      endpoints: ["https://bookings.example.com/mcp"],
+      credential: { env: "BOOKINGS_API_KEY" },
+      sandboxEnv: "BOOKINGS_API_KEY",
+    });
   });
 });

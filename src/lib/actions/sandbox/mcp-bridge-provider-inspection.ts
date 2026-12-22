@@ -39,8 +39,9 @@ import {
   preflightMcpServerUrlResolvedTarget,
 } from "./mcp-bridge-validation";
 import { normalizeRecordedMcpServerUrl } from "./mcp-bridge/recorded-url";
+import { ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID } from "../../domain/mcp-credential-target";
 
-export const MCP_BRIDGE_PROVIDER_TYPE = "nemoclaw-mcp-v1";
+export const MCP_BRIDGE_PROVIDER_TYPE = ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID;
 
 export type McpProviderInspection = {
   exists: boolean | null;

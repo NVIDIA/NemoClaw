@@ -5,21 +5,55 @@ import { createHash } from "node:crypto";
 
 const VALID_MCP_SERVER_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const MCP_PROVIDER_SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
+const MCP_PROVIDER_HASH_HEX_RE = /^[0-9a-f]{16}$/u;
 const MCP_PROVIDER_MAX_LEN = 63;
 const MCP_PROVIDER_HASH_HEX_LEN = 16;
+const MCP_PROVIDER_HASH_PREFIX_MAX_LEN = MCP_PROVIDER_MAX_LEN - (MCP_PROVIDER_HASH_HEX_LEN + 1);
 
+export const ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID = "nemoclaw-mcp-v1" as const; // gitleaks:allow
+export const MCP_BRIDGE_PROVIDER_PROFILE_ID = ENDPOINTLESS_CREDENTIAL_PROVIDER_PROFILE_ID;
 export const HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE = "nemoclaw-hermes-tool-gateway-v1" as const;
 export const HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV =
   "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN" as const;
 
-export const HERMES_TOOL_GATEWAY_PRESET_IDS = [
-  "nous-web",
-  "nous-image",
-  "nous-audio",
-  "nous-browser",
-  "nous-code",
+export const HERMES_TOOL_GATEWAY_PRESETS = [
+  {
+    name: "nous-web",
+    label: "Web search/extract",
+    description: "Firecrawl via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-image",
+    label: "Image generation",
+    description: "FAL queue via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-audio",
+    label: "Audio TTS/STT",
+    description: "OpenAI-compatible audio via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-browser",
+    label: "Cloud browser",
+    description: "Browser Use via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-code",
+    label: "Managed code execution",
+    description: "Modal via Nous managed gateway",
+    defaultSelected: false,
+  },
 ] as const;
-export type HermesToolGatewayPreset = (typeof HERMES_TOOL_GATEWAY_PRESET_IDS)[number];
+export type HermesToolGatewayPresetDescriptor = (typeof HERMES_TOOL_GATEWAY_PRESETS)[number];
+export type HermesToolGatewayPreset = HermesToolGatewayPresetDescriptor["name"];
+
+export const HERMES_TOOL_GATEWAY_PRESET_IDS: readonly HermesToolGatewayPreset[] = Object.freeze(
+  HERMES_TOOL_GATEWAY_PRESETS.map((preset) => preset.name),
+);
 
 export const HERMES_TOOL_GATEWAY_PRESET_NAMES: ReadonlySet<string> = new Set<string>(
   HERMES_TOOL_GATEWAY_PRESET_IDS,
@@ -173,12 +207,16 @@ export function deriveMcpBridgeProviderName(
 }
 
 export function isMcpBridgeProviderCandidate(sandboxName: string, providerName: string): boolean {
+  if (providerName.length > MCP_PROVIDER_MAX_LEN) return false;
   const prefix = mcpBridgeProviderPrefix(sandboxName);
-  if (!providerName.startsWith(prefix) || providerName.length > MCP_PROVIDER_MAX_LEN) {
-    return false;
+  if (providerName.startsWith(prefix)) {
+    const rest = providerName.slice(prefix.length);
+    return rest.length > 0 && !rest.includes("--") && MCP_PROVIDER_SUFFIX_RE.test(rest);
   }
-  const rest = providerName.slice(prefix.length);
-  return rest.length > 0 && !rest.includes("--") && MCP_PROVIDER_SUFFIX_RE.test(rest);
+  if (prefix.length <= MCP_PROVIDER_HASH_PREFIX_MAX_LEN) return false;
+  const truncatedPrefix = `${prefix.slice(0, MCP_PROVIDER_HASH_PREFIX_MAX_LEN).replace(/-+$/gu, "")}-`;
+  if (!providerName.startsWith(truncatedPrefix)) return false;
+  return MCP_PROVIDER_HASH_HEX_RE.test(providerName.slice(truncatedPrefix.length));
 }
 
 const SAFE_MCP_LITERAL_HEADER_NAMES: ReadonlySet<string> = new Set(
