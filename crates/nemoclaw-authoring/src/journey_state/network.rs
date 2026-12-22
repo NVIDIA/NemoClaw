@@ -58,8 +58,20 @@ impl JourneyState {
             .collect();
         self.put_network_presets(serde_json::json!(selected))?;
         self.decisions.network_tier = Some(tier.name.into());
+        self.decisions.network_tier_selection =
+            selected.iter().map(|name| (*name).into()).collect();
         self.decisions.reopen(NETWORK_PRESETS, NETWORK_TIER);
         Ok(())
+    }
+
+    /// The tier the user chose, while the checklist still holds exactly its
+    /// presets. Custom, an edited selection, or no choice names no tier.
+    pub fn network_tier(&self) -> Option<&str> {
+        self.decisions
+            .network_tier
+            .as_deref()
+            .filter(|tier| *tier != "custom")
+            .filter(|_| self.decisions.network_presets == self.decisions.network_tier_selection)
     }
 
     /// Presets name OpenClaw and Hermes executables, so a harness without
@@ -75,6 +87,7 @@ impl JourneyState {
             self.put_network_presets(serde_json::json!([]))?;
         }
         self.decisions.network_tier = None;
+        self.decisions.network_tier_selection.clear();
         self.decisions.accepted.remove(NETWORK_TIER);
         self.decisions.accepted.remove(NETWORK_PRESETS);
         Ok(())
@@ -652,5 +665,31 @@ mod tests {
                 .is_some(),
             "returning to a harness with presets asks for the tier again"
         );
+    }
+
+    #[test]
+    fn the_chosen_tier_is_named_until_the_checklist_differs_from_it() {
+        let (capabilities, mut state) = tiered(|_| {});
+        assert_eq!(state.network_tier(), None, "nothing chosen yet");
+        state
+            .answer(&capabilities, NETWORK_TIER, Some(json!("balanced")))
+            .unwrap();
+        assert_eq!(state.network_tier(), Some("balanced"));
+        state
+            .answer(&capabilities, NETWORK_PRESETS, Some(json!(["npm"])))
+            .unwrap();
+        assert_eq!(state.network_tier(), None, "an edited selection is no tier");
+        state
+            .answer(
+                &capabilities,
+                NETWORK_PRESETS,
+                Some(json!(["npm", "pypi", "huggingface", "brave"])),
+            )
+            .unwrap();
+        assert_eq!(state.network_tier(), Some("balanced"));
+        state
+            .answer(&capabilities, NETWORK_TIER, Some(json!("custom")))
+            .unwrap();
+        assert_eq!(state.network_tier(), None, "custom names no tier");
     }
 }

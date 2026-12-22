@@ -573,7 +573,7 @@ fn a_hermes_run_is_named_after_its_agent() {
 }
 
 #[test]
-fn review_summarizes_the_network_tier_it_left_at_its_default() {
+fn review_names_the_default_balanced_tier_without_saving_a_tier() {
     let capabilities = Capabilities::available();
     let state = load_defaults(&capabilities);
     let mut wizard = JourneyWizard::new(capabilities, state);
@@ -583,7 +583,7 @@ fn review_summarizes_the_network_tier_it_left_at_its_default() {
     wizard.accepted = false;
     let screen = flat(&screen(&wizard, 160, 120));
     assert!(
-        screen.contains("Internet Isolated — only the model endpoint"),
+        screen.contains("Internet Balanced — the model endpoint, plus "),
         "{screen}"
     );
     // The summary comes before the YAML, where the review opens.
@@ -642,7 +642,7 @@ fn at_120x40_the_review_shows_the_agent_model_and_image_without_scrolling() {
         "Provider NVIDIA Endpoints",
         "Model nvidia/nemotron-3.5-super-vl-120b-a12b",
         "Image nc-fabric",
-        "Internet Isolated — only the model endpoint",
+        "Internet Balanced — the model endpoint, plus ",
         "Ready to set up hermes",
         "Next: when you run apply, we'll ask for NVIDIA_API_KEY",
         "Show YAML",
@@ -2166,6 +2166,7 @@ fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() 
             capabilities: &wizard.capabilities,
             observations: wizard.observations(),
             target: Some(nemoclaw_authoring::CompatibilityStatus::Compatible),
+            network_tier: None,
         },
     );
     let image = rows.iter().find(|row| row.label == "Image").unwrap();
@@ -2187,6 +2188,7 @@ fn review_names_the_full_inference_url_before_a_request_is_attempted() {
             capabilities: &capabilities,
             observations: &DiscoveryObservations::new(),
             target: None,
+            network_tier: None,
         },
     );
     assert!(
@@ -2228,6 +2230,7 @@ fn review_requests_gateway_credentials_at_plan_time() {
             capabilities: &capabilities,
             observations: &observations,
             target: None,
+            network_tier: None,
         },
     );
     let step = steps

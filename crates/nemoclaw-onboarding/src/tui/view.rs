@@ -710,6 +710,7 @@ impl JourneyWizard {
             capabilities: &self.capabilities,
             observations: self.observations(),
             target: assessment.map(|assessment| assessment.status),
+            network_tier: self.state().network_tier(),
         };
         let rows = summary::rows(document, &facts);
         let label_width = rail_label_width(rows.iter().map(|row| row.label.as_str()));

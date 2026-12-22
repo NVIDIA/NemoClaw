@@ -69,7 +69,7 @@ On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the
 3. If the Docker engine holds more than one OpenClaw or vLLM runtime image, choose one. Onboarding selects a sole image itself, or the release's image when the engine has none.
 4. Review the summary and press **Enter** to save.
 
-The saved file targets the Docker engine that answered and leaves ports and the gateway network at their defaults.
+The saved file targets the Docker engine that answered, leaves ports and the gateway network at their defaults, and adds the [Balanced network tier](#choosing-a-network-tier).
 On a DGX Station that also shows a display GPU, the file selects the GB300 by UUID in the model service's `container.gpuDevices`, so it is specific to that machine.
 The first apply downloads the model weights before the agent starts.
 To skip the offer, run `nemoclaw onboard --no-express`; to start Express without the offer, or learn why the machine doesn't qualify, run `nemoclaw onboard --express`.
@@ -84,13 +84,13 @@ For OpenClaw and Hermes, onboarding first asks for a network tier, which picks t
 | Balanced (default) | `npm`, `pypi`, `huggingface`, `brave` |
 | Custom | None; choose each preset on the next step |
 
-The tier only fills in the checklist. The saved file holds the resulting grants and no tier name, so editing grants later works the same whichever tier you chose.
+The tier only fills in the checklist. Review names the tier while the checklist still holds its presets. The saved file holds the resulting grants and no tier name, so editing grants later works the same whichever tier you chose.
 When the template already supplies grants, the suggested tier is Custom so its access is kept as is, and a tier never adds a preset whose grant name the template already uses.
 
 Restricted and Balanced match the NemoClaw v0 tiers of the same names, except that Balanced leaves out Homebrew, which the v1 images do not include.
 The Open tier is not offered yet, because its presets exceed the policy size limit described below.
 NemoClaw v0's Personal tier needs an OpenShell change to allow any public host, and messaging access is set up with messaging channels.
-Express onboarding asks for no tier and adds no network access; run `nemoclaw onboard --no-express` to choose one.
+Express onboarding applies Balanced without asking, as NemoClaw v0's non-interactive onboarding did; run `nemoclaw onboard --no-express` to choose another tier.
 
 ## Selecting Network Presets
 

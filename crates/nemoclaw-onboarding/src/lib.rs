@@ -221,9 +221,22 @@ pub(crate) fn express_journey(
     let mut supplied = template.clone();
     supplied["metadata"]["uid"] = serde_json::json!(new_deployment_uid()?);
     let partial = PartialDocument::from_yaml(&serde_json::to_vec(&supplied)?)?;
-    let state = JourneyDefinition::new("express", partial)
+    let mut state = JourneyDefinition::new("express", partial)
         .omit([JourneyScope::ActiveAdapterSettings])
+        .ask(["network:tier", "network:presets"])
         .start(capabilities)?;
+    // Like NemoClaw v0's non-interactive onboarding, Express takes the
+    // suggested tier, Balanced unless the template supplies its own grants,
+    // and its presets without asking.
+    for id in ["network:tier", "network:presets"] {
+        let suggestion = state
+            .resolve(capabilities)?
+            .question(id)
+            .and_then(|question| question.suggestion().cloned());
+        if let Some(suggestion) = suggestion {
+            state.answer(capabilities, id, Some(suggestion))?;
+        }
+    }
     state.resolve(capabilities)?;
     Ok(state)
 }
@@ -269,6 +282,30 @@ mod tests {
                 .is_some(),
             "onboarding must offer network presets"
         );
+    }
+
+    #[test]
+    fn express_applies_the_balanced_tier_without_asking() {
+        let capabilities = Capabilities::available();
+        for example in [
+            include_str!(
+                "../../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml"
+            ),
+            include_str!(
+                "../../../examples/platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml"
+            ),
+        ] {
+            let template: serde_json::Value = serde_saphyr::from_str(example).unwrap();
+            let state = express_journey(&template, &capabilities).unwrap();
+            let resolution = state.resolve(&capabilities).unwrap();
+            assert!(resolution.question("network:tier").is_none());
+            assert!(resolution.question("network:presets").is_none());
+            let grants = &state.values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+            for preset in ["npm", "pypi", "huggingface", "brave"] {
+                assert!(grants.get(preset).is_some(), "{preset}: {grants}");
+            }
+            assert_eq!(state.network_tier(), Some("balanced"));
+        }
     }
 
     #[test]
