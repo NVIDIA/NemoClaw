@@ -795,7 +795,7 @@ function classifyMessagingAgreement(
   expected: ManagedStartupProfile,
 ): { findings: ExportFinding[]; built: ManagedStartupProfile } {
   const agrees = hasEqualJsonStructure(profile.messaging, expected.messaging);
-  if (agrees || expected.messaging.plan === null) return { findings: [], built: profile };
+  if (agrees) return { findings: [], built: profile };
   return {
     findings: [
       finding(

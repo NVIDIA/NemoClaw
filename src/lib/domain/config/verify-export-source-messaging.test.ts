@@ -255,6 +255,33 @@ describe.each(["openclaw", "hermes"] as const)("%s configured messaging export",
     expect(JSON.stringify(result).includes('"id":"telegram"')).toBe(row.left.length > 0);
   });
 
+  // `channels remove` empties the registered plan at once. The sandbox keeps the plan it was built
+  // with, and that plan's channel, until the rebuild.
+  it("rejects a sandbox whose only channel was removed and that was not rebuilt", async () => {
+    const built = messagingSnapshot(agent, [{ id: "telegram" }]);
+    const removed = {
+      ...MessagingSetupApplier.emptyPlan("alpha", agent),
+      workflow: "remove-channel" as const,
+    };
+    const observed = {
+      ...built,
+      registry: { ...built.registry, messaging: loadedMessagingState(removed) },
+    };
+    const result = await exportSnapshots([observed]);
+
+    expect(verify(observed)).toMatchObject({
+      kind: "rejected",
+      findings: expect.arrayContaining([
+        expect.objectContaining({
+          category: "drifted",
+          field: "source.messaging",
+          diagnostic: expect.stringContaining("Rebuild the sandbox"),
+        }),
+      ]),
+    });
+    expect(result.writeStdout).not.toHaveBeenCalled();
+  });
+
   it.each([
     { label: "an unknown plan field", planChange: { unknown: true } },
     { label: "a foreign sandbox", planChange: { sandboxName: "foreign" } },
