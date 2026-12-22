@@ -1086,7 +1086,7 @@ export async function finalizeCreatedSandbox(
           { endpointUrl: options.endpointUrl, nativeProvider: options.nativeProvider ?? false },
         );
       } catch (error) {
-        await abortOpenClawRestoreWindow();
+        await preserveFailedSnapshotRestore(error);
         throw error;
       }
     }

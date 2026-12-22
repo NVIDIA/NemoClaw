@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as restoreWindow from "../actions/sandbox/runtime/openclaw-lifecycle";
 import { finalizeCreatedSandbox } from "./created-sandbox-finalization";
+import { OnboardSnapshotRestoreIncompleteError } from "./sandbox-create/identity-boundary";
+import { runAsyncWithPostCreateRecovery } from "./sandbox-create/orchestration";
 import {
   hermesRestoreDependencies,
   hermesRestoreOptions,
@@ -20,6 +22,99 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("created sandbox snapshot retry", () => {
+  it.each(
+    (["migration", "route write"] as const).flatMap((failure) =>
+      (["complete", "incomplete", "thrown"] as const).map((cleanup) => ({ failure, cleanup })),
+    ),
+  )(
+    "preserves snapshot retry after $failure only when offline cleanup is complete ($cleanup)",
+    async ({ failure, cleanup }) => {
+      const { deps } = hermesRestoreDependencies();
+      const routeError = new Error("native route write interrupted");
+      const preserveSnapshotRestoreForResume = vi.fn((cause?: unknown): never => {
+        throw new OnboardSnapshotRestoreIncompleteError("openclaw", cause);
+      });
+      vi.spyOn(restoreWindow, "prepareUnregisteredOpenClawPostRestoreDoctor").mockImplementation(
+        async ({ sandboxName }) =>
+          failure === "migration"
+            ? { ok: false, stage: "doctor", detail: "migration interrupted" }
+            : { ok: true, window: { sandboxName } },
+      );
+      const abort = vi
+        .spyOn(restoreWindow, "abortUnregisteredOpenClawPostRestoreDoctor")
+        .mockImplementation(
+          {
+            complete: async () => ({ ok: true as const }),
+            incomplete: async () => ({
+              ok: false as const,
+              stage: "abort" as const,
+              detail: "cleanup incomplete",
+            }),
+            thrown: async () => {
+              throw new Error("cleanup transport interrupted");
+            },
+          }[cleanup],
+        );
+      const finish = vi.spyOn(restoreWindow, "finishUnregisteredOpenClawPostRestoreDoctor");
+      const recordRecovery = vi.fn();
+      const revalidateSnapshotRestoreRetry = vi.fn();
+      const writeRestoredOpenclawInferenceRoute = vi.fn(async () => {
+        throw routeError;
+      });
+      const operation = runAsyncWithPostCreateRecovery(
+        () =>
+          finalizeCreatedSandbox(
+            {
+              ...hermesRestoreOptions(),
+              sandboxName: "openclaw",
+              targetAgentType: "openclaw",
+              restoreBackupPath: "/tmp/original-openclaw-backup",
+              gatewayName: "nemoclaw-9090",
+              reconcileOpenClawInference: true,
+            },
+            {
+              ...deps,
+              ...preparedRestoreAuthority("openclaw"),
+              preserveSnapshotRestoreForResume,
+              writeRestoredOpenclawInferenceRoute,
+            },
+          ),
+        recordRecovery,
+        revalidateSnapshotRestoreRetry,
+      );
+      await expect(operation).rejects.toMatchObject(
+        {
+          complete: {
+            name: "OnboardSnapshotRestoreIncompleteError",
+            cause:
+              failure === "route write"
+                ? routeError
+                : expect.objectContaining({
+                    message: "OpenClaw restored state migration failed (doctor).",
+                  }),
+          },
+          incomplete: {
+            name: "Error",
+            message:
+              "Offline restore cleanup did not converge; snapshot resume authority was not released.",
+          },
+          thrown: { name: "Error", message: "cleanup transport interrupted" },
+        }[cleanup],
+      );
+      expect(preserveSnapshotRestoreForResume).toHaveBeenCalledTimes(
+        cleanup === "complete" ? 1 : 0,
+      );
+      expect(revalidateSnapshotRestoreRetry).toHaveBeenCalledTimes(cleanup === "complete" ? 1 : 0);
+      expect(recordRecovery).toHaveBeenCalledTimes(cleanup === "complete" ? 0 : 1);
+      expect(abort).toHaveBeenCalledOnce();
+      expect(finish).not.toHaveBeenCalled();
+      expect(writeRestoredOpenclawInferenceRoute).toHaveBeenCalledTimes(
+        failure === "route write" ? 1 : 0,
+      );
+      expect(deps.register).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     {
       failure: "thrown",
