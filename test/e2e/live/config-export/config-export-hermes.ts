@@ -28,7 +28,7 @@ import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
 import {
-  expectedExportImageRef,
+  expectedQualifiedExportImageRef,
   expectedWebSearchReleaseRefusal,
   QUALIFIED_CONFIG_EXPORT_RELEASE,
 } from "../../fixtures/config-export-image-evidence.ts";
@@ -196,16 +196,16 @@ function parseWithPinnedV1(raw: string): V1ParseSummary {
   }
 }
 
-function validateHermesConsumers(
+async function validateHermesConsumers(
   input: HermesConfigExportLiveInput,
   nemoclawRaw: string,
   nemohermesRaw: string,
-): HermesV1ParseSummary {
+): Promise<HermesV1ParseSummary> {
   const expected = expectedHermesConsumerEvidence(
     input,
-    expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
+    expectedQualifiedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
   );
-  expectedExportImageRef(nemohermesRaw, "nvidia.fabric.hermes");
+  expectedQualifiedExportImageRef(nemohermesRaw, "nvidia.fabric.hermes");
   const actual: HermesV1ParseSummary["actual"] = {};
   const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
   for (const [alias, raw] of [
@@ -528,7 +528,7 @@ export async function verifyHermesConfigExportLive(
   const expectedPolicy = policy.ok
     ? exportedExplicitPolicy(YAML.parse(policy.value.document))
     : null;
-  const consumer = validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
+  const consumer = await validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
 
   const nemoclawMismatchPath = path.join(exportDirectory, "nemoclaw-mismatch.yaml");
   const nemohermesMismatchPath = path.join(exportDirectory, "nemohermes-mismatch.yaml");

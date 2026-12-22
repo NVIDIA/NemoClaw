@@ -171,6 +171,10 @@ export function dependencies(
       cliVersion: "0.1.0",
       cliArtifactSha256: "d".repeat(64),
     }),
+    releasePins: {
+      latestStableRelease: async () => V1_RELEASE_PINS.release,
+      releasePins: async () => V1_RELEASE_PINS,
+    },
     readOpenFile: (file, limitBytes) => {
       const buffer = Buffer.alloc(limitBytes + 1);
       const bytesRead = fs.readSync(file, buffer, 0, buffer.length, null);

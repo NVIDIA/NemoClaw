@@ -1071,10 +1071,15 @@ successful-export checks.
 The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
 After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
 and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
-the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
+the Hermes agent type, exact `v0.1.0` release header and pinned image digest, hosted route, effective policy, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
+
+The shared successful export phase leaves the release version unset and checks the header and image
+against independently fetched latest stable release pins. The Hermes launcher comparison and the
+web-search schema refusal explicitly select `v0.1.0`, whose behavior those checks qualify. A missing
+or duplicate release header fails validation; a release lookup failure remains an infrastructure failure.
 
 The shared Hermes export fixture checks refusal exit status 2, matching expected category sets,
 a matching field for each active refusal cause, absence of output files, and omission of credential
@@ -1395,14 +1400,17 @@ The GPU memory-offload assertion also rejects a missing matching process because
 is then `NaN`; a separate process-existence assertion is unnecessary. Authentication denial,
 runtime ownership, Ready state, and cleanup assertions remain unchanged.
 The `gpu-e2e` target also qualifies attached-Ollama and fixed managed-vLLM configuration export on
-native Linux Docker. Each scenario runs the candidate CLI, checks its named service and placeholder `image`,
-rejects credential disclosure, and retains the generated YAML. The existing CUDA, authentication,
-and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
+native Linux Docker. Each scenario runs the candidate CLI, checks its named service,
+rejects credential disclosure, and retains the generated YAML.
+The Hermes attached-Ollama scenario onboards Hermes on the host Ollama service and checks that the export
+succeeds with the Hermes harness and reports the context window onboarding recorded, at least 64000 tokens (#15307).
+Unit tests build that startup profile by hand, so only this scenario observes what real Hermes onboarding records.
+The existing CUDA, authentication, and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
 The fixture retries read-only daemon readiness checks on connection refusal or curl
 timeout, for at most 20 reads. It records each attempt and stops on any other failure; model
 preparation, onboarding, and export mutations are not retried.
 Cleanup destroys each sandbox before its inference runtime and removes private output files.
-The attached-Ollama export scenario gives the candidate CLI a private per-test `HOME`. Cleanup
+Each attached-Ollama export scenario gives the candidate CLI a private per-test `HOME`. Cleanup
 removes its sandbox, stops the gateway runtime, and removes the gateway registration before it
 removes that state and the exported YAML.
 Retained workflow jobs are exceptions to the catalogue shape.

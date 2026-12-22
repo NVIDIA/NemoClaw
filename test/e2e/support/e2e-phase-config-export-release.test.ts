@@ -11,6 +11,7 @@ import {
 import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 import {
   SEARCH_RELEASE_REFUSAL,
+  PINNED_CONSUMER_EVIDENCE,
   searchReleaseFailure,
   document,
   serialized,
@@ -26,6 +27,83 @@ import {
 
 afterEach(cleanupFixtureDirectories);
 describe("automatic config export released parser contract", () => {
+  it("validates a default-version export against newer independently observed release pins", async () => {
+    const candidate = document();
+    const imageRef = `ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:${"a".repeat(64)}`;
+    Object.assign(candidate.spec.sandboxes.sandbox!.image, { ref: imageRef });
+    const consumer = structuredClone(PINNED_CONSUMER_EVIDENCE);
+    consumer.sandboxes.sandbox!.imageRef = imageRef;
+    const inputs = dependencies({ parsedDocument: candidate });
+    inputs.validateWithPinnedV1 = () => consumer;
+    inputs.releasePins = {
+      latestStableRelease: vi.fn(async () => "v0.1.1"),
+      releasePins: vi.fn(async () => ({
+        release: "v0.1.1",
+        agentImages: [{ adapters: ["nvidia.fabric.openclaw"], reference: imageRef }],
+      })),
+    };
+    const host = successfulHost(`# release tag="v0.1.1"\n${JSON.stringify(candidate)}`);
+    const test = fixture({ dependencies: inputs, host });
+
+    const evidence = await test.phase.from(target("required"), instance());
+
+    expect(host.nemoclaw.mock.calls[0]![0]).not.toContain("--version");
+    expect(inputs.releasePins.releasePins).toHaveBeenCalledWith("v0.1.1");
+    expect(evidence).toMatchObject({
+      classification: "success",
+      passed: true,
+      expected: { imageRef },
+      observed: { imageRef },
+      consumer: { passed: true },
+      cleanup: { succeeded: true },
+    });
+    expect(evidence).toHaveProperty("export");
+  });
+  it.each([
+    ["missing", ""],
+    ["stale", '# release tag="v0.0.9"\n'],
+    ["duplicate", '# release tag="v0.1.0"\n# release tag="v0.1.0"\n'],
+  ])("rejects a %s release header without publishing accepted output", async (_name, header) => {
+    const inputs = dependencies();
+    inputs.validateWithPinnedV1 = vi.fn();
+    const test = fixture({
+      dependencies: inputs,
+      host: successfulHost(`${header}${JSON.stringify(document())}`),
+    });
+
+    await captureFailure(test.phase.from(target("required"), instance()));
+
+    expect(inputs.validateWithPinnedV1).not.toHaveBeenCalled();
+    expect(test.writes.at(-1)).toMatchObject({
+      classification: "failure",
+      failureStage: "verification",
+      passed: false,
+      cleanup: { succeeded: true },
+    });
+    expect(test.writes.at(-1)).not.toHaveProperty("export");
+  });
+  it.each(["latestStableRelease", "releasePins"] as const)(
+    "propagates an asynchronous %s lookup failure without accepting the export",
+    async (operation) => {
+      const inputs = dependencies();
+      inputs.releasePins![operation] = vi.fn(async () => {
+        throw new Error("Release lookup unavailable (test infrastructure, not the export)");
+      });
+      inputs.validateWithPinnedV1 = vi.fn();
+      const test = fixture({ dependencies: inputs });
+
+      await captureFailure(test.phase.from(target("required"), instance()));
+
+      expect(inputs.validateWithPinnedV1).not.toHaveBeenCalled();
+      expect(test.writes.at(-1)).toMatchObject({
+        classification: "failure",
+        failureStage: "verification",
+        passed: false,
+        cleanup: { succeeded: true },
+      });
+      expect(test.writes.at(-1)).not.toHaveProperty("export");
+    },
+  );
   it.each([
     ["openclaw", "brave", "BRAVE_API_KEY"],
     ["openclaw", "tavily", "TAVILY_API_KEY"],
