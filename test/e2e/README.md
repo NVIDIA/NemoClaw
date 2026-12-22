@@ -1120,7 +1120,7 @@ of credential values. It then changes the fixture's recorded sandbox fingerprint
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
 
-The Hermes and automatic export fixtures pass `--v1-release v0.1.0` to match their checked-in
+The Hermes and automatic export fixtures pass `--version v0.1.0` to match their checked-in
 image-pin expectations. They continue parsing exports with the pinned V1 consumer.
 Adapter tests own latest-release selection and the fallback when automatic lookup is unavailable.
 An unavailable explicitly selected release fails the live check.

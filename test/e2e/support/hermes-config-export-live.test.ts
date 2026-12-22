@@ -3,6 +3,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { Parser } from "@oclif/core";
+import ConfigExportCommand from "../../../src/commands/config/export.ts";
 
 import { redactString } from "../fixtures/redaction.ts";
 
@@ -26,7 +28,8 @@ const mocks = vi.hoisted(() => ({
   validateWithPinnedV1: vi.fn(),
 }));
 
-vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
+vi.mock("../../../src/lib/state/registry/persistence.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../src/lib/state/registry/persistence.ts")>()),
   load: mocks.load,
   save: mocks.save,
 }));
@@ -226,15 +229,27 @@ describe("Hermes config export live evidence", () => {
       adapters.includes("nvidia.fabric.hermes"),
     )!;
     const raw = `# release tag="${V1_RELEASE_PINS.release}"\n${JSON.stringify(exportedHermesDocument(pin.reference))}`;
+    const parseExportArgs = async (args: string[]) => {
+      const parsed = await Parser.parse(args.slice(3), {
+        args: ConfigExportCommand.args,
+        flags: ConfigExportCommand.flags,
+        strict: ConfigExportCommand.strict,
+      });
+      expect(parsed.flags.version).toBe(V1_RELEASE_PINS.release);
+      return parsed.flags;
+    };
     const writeExport = async (_command: string, args: string[]) => {
-      expect(args.at(args.indexOf("--v1-release") + 1)).toBe(V1_RELEASE_PINS.release);
-      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      const flags = await parseExportArgs(args);
+      fs.writeFileSync(flags.output, raw);
       return { exitCode: 0, stderr: "", stdout: "" };
     };
     mocks.command
       .mockImplementationOnce(writeExport)
       .mockImplementationOnce(writeExport)
-      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+      .mockImplementation(async (_command: string, args: string[]) => {
+        await parseExportArgs(args);
+        return { exitCode: 1, stderr: "sandbox identity drifted", stdout: "" };
+      });
 
     await expect(
       runEnabledFixture([], false, {}, pinnedConsumerEvidence(pin.reference)),

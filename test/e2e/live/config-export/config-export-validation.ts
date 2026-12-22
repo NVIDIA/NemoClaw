@@ -1168,7 +1168,7 @@ export class ConfigExportValidationPhaseFixture {
           "config",
           "export",
           instance.sandboxName,
-          "--v1-release",
+          "--version",
           V1_RELEASE_PINS.release,
           "--output",
           outputPath,
