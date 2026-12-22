@@ -14,8 +14,6 @@ pub(super) struct DecisionRecord {
     pub(super) omitted: BTreeSet<String>,
     pub(super) network_presets: Vec<String>,
     pub(super) network_tier: Option<String>,
-    /// The presets the chosen tier selected, to tell whether the checklist still matches it.
-    pub(super) network_tier_selection: Vec<String>,
     pub(super) selected_presets: BTreeMap<usize, ProviderPreset>,
     pub(super) accepted_presets: BTreeSet<usize>,
     pub(super) accepted_model_settings: BTreeSet<(usize, String)>,

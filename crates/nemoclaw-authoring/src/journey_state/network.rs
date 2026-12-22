@@ -58,8 +58,6 @@ impl JourneyState {
             .collect();
         self.put_network_presets(serde_json::json!(selected))?;
         self.decisions.network_tier = Some(tier.name.into());
-        self.decisions.network_tier_selection =
-            selected.iter().map(|name| (*name).into()).collect();
         self.decisions.reopen(NETWORK_PRESETS, NETWORK_TIER);
         Ok(())
     }
@@ -72,9 +70,14 @@ impl JourneyState {
         let tier = NETWORK_TIERS
             .iter()
             .find(|tier| tier.name == name && tier.name != "custom")?;
-        (self.decisions.network_presets == self.decisions.network_tier_selection
-            && self.decisions.network_presets.len() == tier.presets.len())
-        .then_some(tier.name)
+        // The checklist appends a rechecked preset, so compare as sets.
+        let selected: BTreeSet<&str> = self
+            .decisions
+            .network_presets
+            .iter()
+            .map(String::as_str)
+            .collect();
+        (selected == tier.presets.iter().copied().collect()).then_some(tier.name)
     }
 
     /// Presets name OpenClaw and Hermes executables, so a harness without
@@ -90,7 +93,6 @@ impl JourneyState {
             self.put_network_presets(serde_json::json!([]))?;
         }
         self.decisions.network_tier = None;
-        self.decisions.network_tier_selection.clear();
         self.decisions.accepted.remove(NETWORK_TIER);
         self.decisions.accepted.remove(NETWORK_PRESETS);
         Ok(())
@@ -695,6 +697,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(state.network_tier(), Some("balanced"));
+        state
+            .answer(
+                &capabilities,
+                NETWORK_PRESETS,
+                Some(json!(["pypi", "huggingface", "brave", "npm"])),
+            )
+            .unwrap();
+        assert_eq!(
+            state.network_tier(),
+            Some("balanced"),
+            "rechecking a preset changes only its order"
+        );
         state
             .answer(&capabilities, NETWORK_TIER, Some(json!("custom")))
             .unwrap();
