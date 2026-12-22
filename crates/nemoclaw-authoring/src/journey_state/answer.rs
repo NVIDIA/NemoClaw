@@ -233,6 +233,7 @@ impl JourneyState {
                     candidate.authored.sync_gateway_engine_for_target(
                         candidate.answered_engines.as_deref().unwrap_or_default(),
                     )?;
+                    candidate.authored.sync_gateway_port()?;
                 }
                 if self
                     .definition

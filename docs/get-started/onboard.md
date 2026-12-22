@@ -121,6 +121,7 @@ Templates with an explicit policy or `policyRef`, and gateways whose policy is m
 Onboarding checks responding Docker and Podman engines, the selected image and its harness metadata, and the selected route's model catalog.
 For a managed gateway, it also checks engine prerequisites.
 These reads do not change the target.
+Without a template, when another deployment or program already holds the gateway's default port, 17681, on this machine, onboarding sets the managed gateway's `port` to the first free port above it, so a second deployment's first plan doesn't fail on the port.
 If a template uses an external Docker or Podman gateway, specify the image inspection engine in `spec.gateway.target.docker.engine` or `spec.gateway.target.podman.engine`.
 Without it, onboarding cannot verify the image on the selected engine.
 

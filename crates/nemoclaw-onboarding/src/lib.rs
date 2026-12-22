@@ -64,7 +64,7 @@ pub async fn author(
         Source::Defaults if discover => express,
         _ => ExpressMode::Off,
     };
-    let state = load_journey(source, &capabilities)?;
+    let state = load_journey_on(source, &capabilities, host_port_taken)?;
     let Some(saved) = tui::run(
         capabilities,
         state,
@@ -99,10 +99,27 @@ fn report_cancelled(out: &mut impl Write) {
     let _ = writeln!(out, "Onboarding cancelled; nothing was saved.");
 }
 
+/// [`load_journey_on`] on a machine where no port is taken, so a test's
+/// journey doesn't depend on the ports its host has in use.
+#[cfg(test)]
 fn load_journey(
     source: Source<'_>,
     capabilities: &Capabilities,
 ) -> Result<JourneyState, Box<dyn std::error::Error>> {
+    load_journey_on(source, capabilities, |_| false)
+}
+
+/// The onboarding journey for `source` on a machine where `port_taken` says
+/// which local ports are in use.
+fn load_journey_on(
+    source: Source<'_>,
+    capabilities: &Capabilities,
+    port_taken: impl Fn(u16) -> bool,
+) -> Result<JourneyState, Box<dyn std::error::Error>> {
+    let source_kind = match source {
+        Source::Defaults => SourceKind::Defaults,
+        Source::Template(_) => SourceKind::Template,
+    };
     let bytes = match source {
         Source::Defaults => include_bytes!("defaults.yaml").to_vec(),
         Source::Template(path) => read_template(path)?,
@@ -175,7 +192,7 @@ fn load_journey(
             format!("{overrides}/extensions/context_window"),
         ]
     });
-    definition
+    let mut state = definition
         // The agent comes first, so a name the template leaves out can be
         // suggested from it.
         .ask(harness)
@@ -224,8 +241,42 @@ fn load_journey(
             "/spec/gateway/target/podman/networkCIDR",
         ])
         .omit(tier)
-        .start(capabilities)
-        .map_err(Into::into)
+        .start(capabilities)?;
+    // A template names its own gateway; the defaults take the next free port
+    // when another deployment already holds the default.
+    if matches!(source_kind, SourceKind::Defaults)
+        && let Some(port) = free_gateway_port(port_taken)
+    {
+        state.use_gateway_port(port)?;
+    }
+    Ok(state)
+}
+
+enum SourceKind {
+    Defaults,
+    Template,
+}
+
+/// The port a new deployment's managed gateway takes on this machine: `None`
+/// when the default is free, otherwise the first free one above it, as a
+/// second deployment's gateway needs. Plan refuses a taken port, and once a
+/// plan succeeds the port can't change.
+fn free_gateway_port(port_taken: impl Fn(u16) -> bool) -> Option<u16> {
+    let default = nemoclaw_sdk::config::GATEWAY_PORT;
+    if !port_taken(default) {
+        return None;
+    }
+    (default + 1..default + 100).find(|port| !port_taken(*port))
+}
+
+/// Whether something on this machine already listens on loopback `port`.
+/// Docker publishes a gateway's port on this machine, so another
+/// deployment's gateway counts.
+fn host_port_taken(port: u16) -> bool {
+    matches!(
+        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse
+    )
 }
 
 /// The Express journey for `template`, a sparse deployment bound to this
@@ -287,6 +338,63 @@ fn write_path(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_taken_default_gateway_port_moves_to_the_next_free_one() {
+        let default = nemoclaw_sdk::config::GATEWAY_PORT;
+        assert_eq!(free_gateway_port(|_| false), None);
+        assert_eq!(
+            free_gateway_port(|port| port <= default + 1),
+            Some(default + 2)
+        );
+    }
+
+    #[test]
+    fn the_moved_gateway_port_reaches_the_saved_deployment_on_either_engine() {
+        let default = nemoclaw_sdk::config::GATEWAY_PORT;
+        for (runtime, pointer) in [
+            ("docker", "/spec/gateway/target/docker/port"),
+            ("podman", "/spec/gateway/target/podman/port"),
+        ] {
+            let capabilities = Capabilities::available();
+            let mut state =
+                load_journey_on(Source::Defaults, &capabilities, |port| port == default).unwrap();
+            let target = state
+                .resolve(&capabilities)
+                .unwrap()
+                .question("/spec/gateway/target")
+                .map(|question| question.choices().to_vec())
+                .unwrap_or_default();
+            let choice = target
+                .iter()
+                .find(|choice| choice.to_string().contains(runtime))
+                .cloned()
+                .unwrap_or_else(|| panic!("{runtime} in {target:?}"));
+            state
+                .answer(&capabilities, "/spec/gateway/target", Some(choice))
+                .unwrap();
+            assert_eq!(
+                state.values().pointer(pointer),
+                Some(&json!(default + 1)),
+                "{runtime}: {}",
+                state.values()["spec"]["gateway"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_template_keeps_its_gateway_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("template.yaml");
+        std::fs::write(&path, include_bytes!("defaults.yaml")).unwrap();
+        let capabilities = Capabilities::available();
+        let state = load_journey_on(Source::Template(&path), &capabilities, |_| true).unwrap();
+        assert_eq!(
+            state.values().pointer("/spec/gateway/target/docker/port"),
+            None
+        );
+    }
 
     #[test]
     fn leaving_onboarding_says_that_nothing_was_saved() {

@@ -4833,6 +4833,32 @@ fn at_network_checklist() -> JourneyWizard {
 }
 
 #[test]
+fn the_network_checklist_text_fits_a_tier_that_already_checked_presets() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    for _ in 0..40 {
+        let id = wizard.question().unwrap().map(|q| q.id().to_owned());
+        if id.as_deref() == Some("network:presets") {
+            break;
+        }
+        if id.as_deref() == Some("network:tier") {
+            wizard.submit(Some(serde_json::json!("balanced"))).unwrap();
+            continue;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert_eq!(wizard.question().unwrap().unwrap().id(), "network:presets");
+    let shown = flat(&screen(&wizard, 160, 45));
+    // Balanced has already checked presets, so "only its model provider"
+    // would contradict the list below it.
+    assert!(!shown.contains("only its model provider"), "{shown}");
+    assert!(shown.contains("Press Space"), "{shown}");
+}
+
+#[test]
 fn network_checklist_toggles_several_presets_and_enter_writes_both_grants() {
     let mut wizard = at_network_checklist();
     wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
