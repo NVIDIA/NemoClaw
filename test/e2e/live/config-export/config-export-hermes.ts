@@ -34,7 +34,10 @@ import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
-import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
+import {
+  expectedExportImageRef,
+  type ReleasePinSource,
+} from "../../fixtures/config-export-image-evidence.ts";
 import { redactString } from "../../fixtures/redaction.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
 import {
@@ -69,6 +72,8 @@ interface HermesConfigExportLiveInput {
    */
   readonly releaseRefusesChannels?: boolean;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
+  /** Replaces the GitHub release lookup, for unit tests. */
+  readonly releasePins?: ReleasePinSource;
 }
 
 export interface HermesConfigExportLiveResult {
@@ -249,15 +254,15 @@ function parseWithPinnedV1(raw: string): V1ParseSummary {
   }
 }
 
-function validateHermesConsumers(
+async function validateHermesConsumers(
   input: HermesConfigExportLiveInput,
   nemoclawRaw: string,
   nemohermesRaw: string,
   integrations: MessagingExport["integrations"],
-): HermesV1ParseSummary {
+): Promise<HermesV1ParseSummary> {
   const expected = expectedHermesConsumerEvidence(
     input,
-    expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
+    await expectedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes", input.releasePins),
     integrations,
   );
   const actual: HermesV1ParseSummary["actual"] = {};
@@ -553,7 +558,7 @@ export async function verifyHermesConfigExportLive(
   const expectedPolicy = sourcePolicy
     ? exportedExplicitPolicy(sourcePolicy, messaging.droppedPolicies, messaging.unboundPolicies)
     : null;
-  const consumer = validateHermesConsumers(
+  const consumer = await validateHermesConsumers(
     input,
     nemoclawRaw,
     nemohermesRaw,
