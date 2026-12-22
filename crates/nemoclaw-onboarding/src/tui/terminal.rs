@@ -355,10 +355,8 @@ pub(crate) async fn run(
             continue;
         }
         if let Event::Paste(text) = &event {
-            // Like a key, a paste must not change a question the screen doesn't show.
-            if !super::view::too_small(stage.borrow_mut().terminal.get_frame().area()) {
-                wizard.paste(text);
-            }
+            let area = stage.borrow_mut().terminal.get_frame().area();
+            paste_action(&mut wizard, text, area);
             needs_render = true;
             continue;
         }
@@ -452,6 +450,19 @@ pub(super) enum KeyAction {
     Review,
     /// The key changed the questionnaire, or nothing.
     Handled,
+}
+
+/// Apply pasted `text` to `wizard` on a terminal of `area` as [`key_action`]
+/// applies a key: it takes back a first Esc and does nothing else, and it
+/// can't change a question the screen doesn't show.
+pub(super) fn paste_action(wizard: &mut JourneyWizard, text: &str, area: Rect) {
+    if wizard.quit_pending {
+        wizard.dismiss_quit();
+        return;
+    }
+    if !super::view::too_small(area) {
+        wizard.paste(text);
+    }
 }
 
 /// Apply `key` to `wizard` on a terminal of `area`, and say what the loop

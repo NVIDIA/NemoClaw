@@ -144,7 +144,7 @@ impl Engine {
                 .send()
                 .await
                 .and_then(reqwest::Response::error_for_status)
-                .map_err(|_| ObservationError::Incomplete)?;
+                .map_err(|error| self.unreachable_or_incomplete(&error))?;
             let mut bytes = Vec::new();
             while let Some(chunk) = response
                 .chunk()
@@ -253,6 +253,20 @@ impl Engine {
         }
     }
 
+    /// A failed native read: the engine and its fix when its local socket
+    /// took no request, as [`Engine::remote`] reports, otherwise incomplete.
+    #[cfg(unix)]
+    fn unreachable_or_incomplete(&self, error: &reqwest::Error) -> Error {
+        match local_connection_failure(&self.endpoint, error) {
+            Some(cause) => ObservationError::EngineUnavailable {
+                endpoint: self.endpoint.as_str().into(),
+                cause: Some(cause),
+            }
+            .into(),
+            None => ObservationError::Incomplete.into(),
+        }
+    }
+
     /// [`optional`], reporting a failed read as [`Engine::remote`] does.
     fn optional<T>(&self, result: Result<T, bollard::errors::Error>) -> Result<Option<T>, Error> {
         match result {
@@ -274,7 +288,7 @@ const LOCAL_ENGINE_DOWN: &str = "the engine isn't running or isn't reachable; st
 /// including every failure over SSH, whose cause this can't tell.
 fn local_connection_failure(
     endpoint: &str,
-    error: &bollard::errors::Error,
+    error: &(dyn std::error::Error + 'static),
 ) -> Option<&'static str> {
     if !(endpoint.starts_with("unix://") || endpoint.starts_with("npipe://")) {
         return None;

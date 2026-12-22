@@ -8,7 +8,7 @@ use super::{
     terminal::{
         KeyAction, accept_review, agent_images_probe, ask_target, check_express, credential_probe,
         discover_before_input, express_pending, image_probe, key_action, local_engine_probe,
-        model_catalog_probe, prepare_before_input, runtime_images_probe,
+        model_catalog_probe, paste_action, prepare_before_input, runtime_images_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -5648,6 +5648,28 @@ fn escape_after_an_answer_asks_once_and_quits_on_the_second_press() {
         key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
         KeyAction::Quit
     );
+}
+
+#[test]
+fn a_paste_dismisses_the_quit_prompt_without_acting() {
+    let mut wizard = wizard_at("/metadata/name");
+    key_action(&mut wizard, key(KeyCode::Esc), false, LARGE);
+    assert!(flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    paste_action(&mut wizard, "pasted", LARGE);
+    assert!(wizard.input.is_empty(), "{:?}", wizard.input);
+    assert!(!flat(&screen(&wizard, 120, 40)).contains(QUIT_PROMPT));
+    // The next Esc asks again rather than quitting.
+    assert_eq!(
+        key_action(&mut wizard, key(KeyCode::Esc), false, LARGE),
+        KeyAction::Handled
+    );
+    let mut fresh = wizard_at("/metadata/name");
+    paste_action(&mut fresh, "pasted", LARGE);
+    assert_eq!(fresh.input, "pasted");
+    // Like a key, a paste can't change a question the screen doesn't show.
+    let mut small = wizard_at("/metadata/name");
+    paste_action(&mut small, "pasted", SMALL);
+    assert!(small.input.is_empty());
 }
 
 #[test]

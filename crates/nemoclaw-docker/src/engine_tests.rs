@@ -159,6 +159,7 @@ async fn a_unix_socket_nothing_answers_on_says_to_start_the_engine() {
     for error in [
         engine.info().await.unwrap_err(),
         engine.container("owned").await.unwrap_err(),
+        engine.podman_json("info").await.unwrap_err(),
     ] {
         let error = error.to_string();
         assert!(
