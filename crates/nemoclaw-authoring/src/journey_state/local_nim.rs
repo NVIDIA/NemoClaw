@@ -1,0 +1,262 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The local NVIDIA NIM provider choice: a qualified NIM service on this
+//! machine's GPU, and the agent settings it was qualified with.
+
+use super::*;
+use crate::local_nim::NimModel;
+
+/// The service and provider name a local NIM choice writes.
+const SERVICE: &str = "local-nim";
+/// The only harness the local NIM models were qualified with.
+const QUALIFIED_HARNESS: &str = "nvidia.fabric.openclaw";
+
+/// The qualified NIM models the provider question may offer for `values`:
+/// those `host` runs, for the harness they were qualified with.
+pub(super) fn offered_nim_models(
+    values: &Value,
+    host: &crate::local_nim::LocalNimHost,
+) -> Vec<&'static NimModel> {
+    if harness_kind(values) != Some(QUALIFIED_HARNESS) {
+        return Vec::new();
+    }
+    host.models()
+}
+
+/// Why the provider question doesn't offer local NIM, or some of its models,
+/// for `values` on `host`.
+pub(super) fn local_nim_note(
+    values: &Value,
+    host: &crate::local_nim::LocalNimHost,
+) -> Option<String> {
+    if harness_kind(values) != Some(QUALIFIED_HARNESS) {
+        return (*host != crate::local_nim::LocalNimHost::Unread)
+            .then(|| "Local NVIDIA NIM is qualified with OpenClaw only.".to_owned());
+    }
+    host.note()
+}
+
+impl JourneyState {
+    pub(super) fn offered_nim_models(&self) -> Vec<&'static NimModel> {
+        offered_nim_models(&self.authored.values, &self.local_nim)
+    }
+
+    /// Replace the selected route's hosted provider with a NIM service for
+    /// `model`, keeping what it replaces so another provider choice restores it.
+    pub(super) fn put_local_nim(&mut self, model: &NimModel) -> Result<(), Diagnostics> {
+        let (route_index, hosted) = self.route_provider().ok_or_else(|| {
+            diagnostic("journey", "Local NIM replaces the route's hosted provider.")
+        })?;
+        if self
+            .authored
+            .values
+            .pointer(&format!("/spec/services/{SERVICE}"))
+            .is_some()
+            || (hosted != SERVICE
+                && self
+                    .authored
+                    .values
+                    .pointer(&format!("/spec/inferenceProviders/{SERVICE}"))
+                    .is_some())
+        {
+            return Err(diagnostic(
+                "journey",
+                "The template already names a local-nim service or provider.",
+            ));
+        }
+        let routes = routes_path(&self.authored.values)
+            .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?;
+        let route = format!("{routes}/{route_index}");
+        let agent = routes
+            .strip_suffix("/inference/routes")
+            .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?
+            .to_owned();
+        let sandbox = agent.strip_suffix("/agent").unwrap_or(&agent).to_owned();
+        let hosted_path = format!("/spec/inferenceProviders/{}", escape_pointer(&hosted));
+        let shared = self
+            .routes_for_provider(&hosted)
+            .into_iter()
+            .any(|other| other != route_index);
+        let before = self.authored.values.clone();
+        let replaced = [
+            hosted_path.clone(),
+            format!("/spec/inferenceProviders/{SERVICE}"),
+            format!("/spec/services/{SERVICE}"),
+            format!("{route}/providerRef"),
+            format!("{route}/overrides"),
+            format!("{agent}/tools"),
+            format!("{agent}/skills"),
+            format!("{sandbox}/harness/settings"),
+        ]
+        .map(|path| {
+            let value = before.pointer(&path).cloned();
+            (path, value)
+        });
+        let uid = before
+            .pointer("/metadata/uid")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut service = model.service_settings();
+        // The gateway's default network is 172.30.N.0/24 from the same digest.
+        service["backendNetworkCIDR"] = Value::String(format!(
+            "172.31.{}.0/24",
+            <sha2::Sha256 as sha2::Digest>::digest(uid.to_ascii_lowercase().as_bytes())[0]
+        ));
+        if let Some(gpu) = self.local_nim.gpu() {
+            service["container"] = serde_json::json!({"gpuDevices": [gpu]});
+        }
+        let values = &mut self.authored;
+        values.put_sdk_field(&format!("/spec/services/{SERVICE}"), Some(service))?;
+        if !shared {
+            values.put_sdk_field(&hosted_path, None)?;
+        }
+        values.put_sdk_field(
+            &format!("/spec/inferenceProviders/{SERVICE}"),
+            Some(serde_json::json!({"provider": "openai", "serviceRef": SERVICE})),
+        )?;
+        values.put_sdk_field(
+            &format!("{route}/providerRef"),
+            Some(Value::String(SERVICE.into())),
+        )?;
+        values.put_sdk_field(
+            &format!("{route}/overrides"),
+            Some(serde_json::json!({
+                "model": model.name,
+                // The output limit and sampling the models were qualified with.
+                "maxTokens": 2048,
+                "temperature": 0,
+            })),
+        )?;
+        // A file assistant qualified without the full tool inventory.
+        values.put_sdk_field(
+            &format!("{agent}/tools"),
+            Some(serde_json::json!({"enabled": ["read", "write"]})),
+        )?;
+        values.put_sdk_field(
+            &format!("{agent}/skills"),
+            Some(serde_json::json!({"bundled": {"enabled": false}})),
+        )?;
+        values.put_sdk_field(
+            &format!("{sandbox}/harness/settings/tools"),
+            Some(serde_json::json!({"toolSearch": false, "codeMode": false})),
+        )?;
+        self.decisions.selected_presets.remove(&route_index);
+        self.decisions.before_local_nim = Some(replaced.to_vec());
+        self.reopen_changed(&before, INFERENCE_PRESET);
+        self.decide_qualified_settings()?;
+        self.decisions
+            .reopen(&format!("{route}/overrides/model"), INFERENCE_PRESET);
+        self.decisions.forget_model_settings(route_index);
+        Ok(())
+    }
+
+    /// Restore what the local NIM choice replaced.
+    pub(super) fn leave_local_nim(&mut self) -> Result<(), Diagnostics> {
+        let Some(replaced) = self.decisions.before_local_nim.take() else {
+            return Err(diagnostic(
+                "journey",
+                "This local NIM service came with the template; edit the template to replace it.",
+            ));
+        };
+        for decided in std::mem::take(&mut self.decisions.local_nim_decided) {
+            self.decisions.accepted.remove(&decided);
+        }
+        let before = self.authored.values.clone();
+        for (path, value) in replaced {
+            self.authored.put_sdk_field(&path, value)?;
+        }
+        if self
+            .authored
+            .values
+            .pointer("/spec/services")
+            .and_then(Value::as_object)
+            .is_some_and(Map::is_empty)
+        {
+            self.authored.put_sdk_field("/spec/services", None)?;
+        }
+        self.reopen_changed(&before, INFERENCE_PRESET);
+        Ok(())
+    }
+
+    /// Serve `model` from the selected route's NIM service, which keeps its
+    /// NGC credential file and network but needs an image built for `model`.
+    pub(super) fn put_nim_model(&mut self, model: &NimModel) -> Result<(), Diagnostics> {
+        let (_, _, service) = self
+            .route_nim()
+            .ok_or_else(|| diagnostic("journey", "The route doesn't use a local NIM."))?;
+        let path = format!("/spec/services/{}", escape_pointer(&service));
+        let previous = self
+            .authored
+            .values
+            .pointer(&path)
+            .cloned()
+            .unwrap_or_default();
+        if previous.pointer("/model/name").and_then(Value::as_str) == Some(model.name) {
+            return Ok(());
+        }
+        let mut settings = model.service_settings();
+        for kept in [
+            "ngcCredential",
+            "backendNetworkCIDR",
+            "container",
+            "updatePolicy",
+            "imagePullPolicy",
+        ] {
+            if let Some(value) = previous.get(kept) {
+                settings[kept] = value.clone();
+            }
+        }
+        self.authored.put_sdk_field(&path, Some(settings))?;
+        self.decide_qualified_settings()?;
+        let image = format!("{path}/image");
+        self.decisions.reopen(&image, &format!("{path}/model/name"));
+        self.decisions.defaulted.remove(&image);
+        Ok(())
+    }
+
+    /// Decide the NIM service's qualified settings and the route's output
+    /// limit, so only the image and NGC credential file are asked.
+    fn decide_qualified_settings(&mut self) -> Result<(), Diagnostics> {
+        let Some((route, _, service)) = self.route_nim() else {
+            return Ok(());
+        };
+        for decided in std::mem::take(&mut self.decisions.local_nim_decided) {
+            self.decisions.accepted.remove(&decided);
+        }
+        let prefix = format!("/spec/services/{}/", escape_pointer(&service));
+        let asked = [
+            format!("{prefix}image"),
+            format!("{prefix}ngcCredential/file"),
+        ];
+        let max_tokens = format!(
+            "{}/{route}/overrides/maxTokens",
+            routes_path(&self.authored.values).unwrap_or_default()
+        );
+        let routes = routes_path(&self.authored.values);
+        for field in crate::deployment::deployment_questions_for_values(
+            &self.authored.values,
+            routes.as_deref(),
+        )? {
+            let path = field.path;
+            if ((path.starts_with(&prefix) && !asked.contains(&path)) || path == max_tokens)
+                && self.decisions.accepted.insert(path.clone())
+            {
+                self.decisions.local_nim_decided.insert(path);
+            }
+        }
+        Ok(())
+    }
+
+    /// Reopen each accepted field whose value differs from `before`.
+    fn reopen_changed(&mut self, before: &Value, cause: &str) {
+        for field in self.decisions.accepted.clone() {
+            if field.starts_with('/')
+                && before.pointer(&field) != self.authored.values.pointer(&field)
+            {
+                self.decisions.reopen(&field, cause);
+                self.decisions.omitted.remove(&field);
+            }
+        }
+    }
+}

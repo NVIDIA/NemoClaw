@@ -22,6 +22,11 @@ pub(super) struct DecisionRecord {
     /// Questions the journey answered itself, such as an image question the
     /// engine's one image for the harness settles, until the user answers them.
     pub(super) defaulted: BTreeSet<String>,
+    /// What choosing local NIM replaced, each path with its earlier value,
+    /// which another provider choice restores.
+    pub(super) before_local_nim: Option<Vec<(String, Option<Value>)>>,
+    /// The qualified settings the local NIM choice decided, which aren't asked.
+    pub(super) local_nim_decided: BTreeSet<String>,
 }
 
 impl DecisionRecord {

@@ -21,7 +21,7 @@ impl<'a> QuestionPolicy<'a> {
     pub(super) fn new(resolver: &'a QuestionResolver<'a>) -> Self {
         let provider = resolver.provider_path();
         let preset_pending = resolver.definition.ask.contains(INFERENCE_PRESET)
-            && provider.is_some()
+            && (provider.is_some() || resolver.route_nim().is_some())
             && !resolver
                 .position
                 .selected_route

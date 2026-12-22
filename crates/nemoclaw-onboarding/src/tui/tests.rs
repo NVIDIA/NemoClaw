@@ -7,8 +7,8 @@ use super::{
     logo::BrandImage,
     terminal::{
         accept_review, agent_images_probe, ask_target, check_express, credential_probe,
-        discover_before_input, express_pending, image_probe, local_engine_probe,
-        model_catalog_probe, prepare_before_input, runtime_images_probe,
+        discover_before_input, host_pending, image_probe, local_engine_probe, model_catalog_probe,
+        prepare_before_input, runtime_images_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -4186,9 +4186,9 @@ fn welcomed_on(host: crate::express::Host, mode: crate::ExpressMode) -> JourneyW
     let state = load_journey(Source::Defaults, &capabilities).unwrap();
     let mut wizard = on_one_docker_engine(capabilities, state);
     wizard.started = false;
-    assert!(express_pending(&wizard, mode));
+    assert!(host_pending(&wizard));
     check_express(&mut wizard, mode, host).unwrap();
-    assert!(!express_pending(&wizard, mode));
+    assert!(!host_pending(&wizard));
     wizard
 }
 
@@ -4309,8 +4309,8 @@ fn required_express_starts_without_the_offer_or_fails_with_the_reason() {
     }
 }
 
-#[test]
-fn express_waits_for_this_machines_engines_and_is_not_read_when_off() {
+#[tokio::test]
+async fn the_machine_is_read_once_its_engines_answer_and_express_is_not_offered_when_off() {
     let capabilities = Capabilities::available();
     let state = load_journey(Source::Defaults, &capabilities).unwrap();
     let candidate = DiscoveryRequest {
@@ -4319,14 +4319,32 @@ fn express_waits_for_this_machines_engines_and_is_not_read_when_off() {
     };
     let wizard =
         JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
-    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    assert!(!host_pending(&wizard));
     let wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
-    assert!(!express_pending(&wizard, crate::ExpressMode::Offer));
+    assert!(!host_pending(&wizard));
     let capabilities = Capabilities::available();
     let state = load_journey(Source::Defaults, &capabilities).unwrap();
     let mut wizard = on_one_docker_engine(capabilities, state);
     wizard.started = false;
-    assert!(!express_pending(&wizard, crate::ExpressMode::Off));
+    // Local NVIDIA NIM reads the machine even when Express is off.
+    assert!(host_pending(&wizard));
+    assert!(
+        prepare_before_input(
+            &mut wizard,
+            crate::ExpressMode::Off,
+            async |_, _| Ok(DiscoveryObservations::new()),
+            async |_| Ok(dgx_spark()),
+            &CancellationToken::new(),
+            &mut std::collections::VecDeque::new(),
+            || Ok(None),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap()
+    );
+    assert!(!host_pending(&wizard));
+    assert!(wizard.express.is_none(), "Express is off");
+    assert!(!wizard.started);
 }
 
 #[test]
@@ -5302,4 +5320,152 @@ fn while_text_is_typed_the_footer_names_shift_tab_for_back() {
     type_text(&mut wizard, "demo");
     let shown = screen(&wizard, 72, 24);
     assert!(shown.contains("⇧Tab  back     Esc  quit"), "{shown}");
+}
+
+/// An AMD64 machine with one NVIDIA L40S, which runs every qualified NIM model.
+fn l40s_host() -> crate::express::Host {
+    use nemoclaw_runtime::hardware::{Capacity, GIB, Gpu, GpuMemory, firmware::FirmwareIdentity};
+    let mut capacity = Capacity {
+        firmware: FirmwareIdentity::Other,
+        architecture: "amd64".into(),
+        total: 64 * GIB,
+        available: 64 * GIB,
+        free: 64 * GIB,
+        disk_free: 400 * GIB,
+        ..Default::default()
+    };
+    capacity.set_gpus(vec![Gpu {
+        pci_device_id: None,
+        index: 0,
+        uuid: "GPU-0".into(),
+        name: "NVIDIA L40S".into(),
+        driver_major: 595,
+        compute_capability: 89,
+        memory: Some(GpuMemory {
+            total: 46068 * 1024 * 1024,
+            free: 46068 * 1024 * 1024,
+        }),
+    }]);
+    crate::express::Host {
+        firmware: FirmwareIdentity::Other,
+        capacity: Ok(capacity),
+    }
+}
+
+const NIM_IMAGE: &str = "nc-prototype-nim-nemotron-3-nano@sha256:7777777777777777777777777777777777777777777777777777777777777777";
+
+#[tokio::test]
+async fn a_machine_whose_gpu_runs_nim_saves_a_local_nim_deployment() {
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let candidate = DiscoveryRequest {
+        engine: DOCKER_ENGINE.into(),
+        compute_driver: ComputeDriver::Docker,
+    };
+    let mut wizard =
+        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![candidate]);
+    let read_engines = async |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
+        let mut observed = DiscoveryObservations::new();
+        for query in queries {
+            if let DiscoveryQuery::Engine(_) = &query {
+                observed.record(
+                    query,
+                    DiscoveryObservation::Engine(engine_observation(ObservationStatus::Available)),
+                );
+            }
+        }
+        Ok(observed)
+    };
+    // A template turns Express off; local NIM is still offered.
+    assert!(
+        prepare_before_input(
+            &mut wizard,
+            crate::ExpressMode::Off,
+            read_engines,
+            async |_| Ok(l40s_host()),
+            &CancellationToken::new(),
+            &mut std::collections::VecDeque::new(),
+            || Ok(None),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap()
+    );
+    wizard.started = true;
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let Some(question) = wizard.question().unwrap() else {
+            wizard.advance();
+            assert!(wizard.error.is_none(), "{asked:?}: {:?}", wizard.error);
+            if wizard.accepted {
+                break;
+            }
+            continue;
+        };
+        let id = question.id().to_owned();
+        asked.push(id.clone());
+        let answer = if id == "inference:preset" {
+            let label = super::labels::choice(&question, &serde_json::json!("nim-local"));
+            assert_eq!(label, "Local NVIDIA NIM: run a model on this machine's GPU");
+            Some(serde_json::json!("nim-local"))
+        } else if id.ends_with("/overrides/model") {
+            assert_eq!(
+                question.choices(),
+                [
+                    serde_json::json!("nvidia/nemotron-3-nano"),
+                    serde_json::json!("meta/llama-3.1-8b-instruct")
+                ]
+            );
+            None
+        } else if id.ends_with("/ngcCredential/file") {
+            Some(serde_json::json!("/home/me/ngc-key"))
+        } else if id == "/spec/services/local-nim/image" {
+            Some(serde_json::json!(NIM_IMAGE))
+        } else if id.ends_with("/image/ref") {
+            Some(serde_json::json!(AGENT_IMAGE))
+        } else {
+            None
+        };
+        match answer {
+            Some(answer) => wizard.submit(Some(answer)).unwrap(),
+            None => wizard.advance(),
+        }
+        assert!(wizard.error.is_none(), "{asked:?}: {:?}", wizard.error);
+        if wizard.accepted {
+            break;
+        }
+    }
+    assert!(wizard.accepted, "{asked:?}");
+    let saved = wizard.saved_yaml().unwrap();
+    let document = Document::parse(saved.as_bytes()).unwrap();
+    let saved: Value = serde_saphyr::from_str(&saved).unwrap();
+    assert!(document.spec.services.contains_key("local-nim"));
+    for (pointer, expected) in [
+        ("/spec/services/local-nim/kind", "nim"),
+        (
+            "/spec/services/local-nim/model/name",
+            "nvidia/nemotron-3-nano",
+        ),
+        ("/spec/services/local-nim/image", NIM_IMAGE),
+        (
+            "/spec/services/local-nim/ngcCredential/file",
+            "/home/me/ngc-key",
+        ),
+        ("/spec/inferenceProviders/local-nim/serviceRef", "local-nim"),
+        (
+            "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
+            "nvidia/nemotron-3-nano",
+        ),
+    ] {
+        assert_eq!(
+            saved.pointer(pointer),
+            Some(&serde_json::json!(expected)),
+            "{pointer}"
+        );
+    }
+    assert!(
+        saved
+            .pointer("/spec/inferenceProviders/nvidia-prod")
+            .is_none()
+    );
 }

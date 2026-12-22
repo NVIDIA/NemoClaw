@@ -154,14 +154,26 @@ impl JourneyState {
                 candidate.position.select_route(index);
             }
             QuestionTarget::InferencePreset { .. } => {
-                let preset = ProviderPreset::from_id(
-                    value
-                        .as_ref()
-                        .and_then(Value::as_str)
-                        .expect("advertised preset"),
-                )
-                .expect("advertised preset");
-                candidate.put_inference_preset(preset)?;
+                let choice = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .expect("advertised preset");
+                let local = candidate.route_nim().is_some();
+                if choice == crate::local_nim::LOCAL_NIM {
+                    if !local {
+                        let model = *candidate.offered_nim_models().first().ok_or_else(|| {
+                            diagnostic("journey", "No qualified NIM model runs on this machine.")
+                        })?;
+                        candidate.put_local_nim(model)?;
+                    }
+                } else {
+                    if local {
+                        candidate.leave_local_nim()?;
+                    }
+                    candidate.put_inference_preset(
+                        ProviderPreset::from_id(choice).expect("advertised preset"),
+                    )?;
+                }
             }
             QuestionTarget::AdapterSetting { adapter, pointer } => {
                 if harness_kind(&candidate.authored.values) != Some(adapter.as_str()) {
@@ -219,6 +231,15 @@ impl JourneyState {
                 }
                 if *role == SdkFieldRole::GatewayEngine {
                     candidate.authored.generated_gateway_engine = false;
+                }
+                if candidate.route_nim().is_some()
+                    && candidate.route_model_path().as_deref() == Some(path.as_str())
+                    && let Some(name) = value.as_ref().and_then(Value::as_str)
+                {
+                    let model = crate::local_nim::NimModel::named(name).ok_or_else(|| {
+                        diagnostic("journey", "A local NIM serves only its qualified models.")
+                    })?;
+                    candidate.put_nim_model(model)?;
                 }
                 if matches!(
                     role,
@@ -339,6 +360,9 @@ impl JourneyState {
                     .cloned();
                 previous.authored.put_setting(pointer, None)?;
                 value
+            }
+            QuestionTarget::InferencePreset { .. } if self.route_nim().is_some() => {
+                Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
             }
             QuestionTarget::InferencePreset { .. } => self
                 .current_preset()

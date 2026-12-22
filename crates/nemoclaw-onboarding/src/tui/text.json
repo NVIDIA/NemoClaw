@@ -121,6 +121,10 @@
     "/spec/services/*/image": {
       "title": "Service image"
     },
+    "/spec/services/*/ngcCredential/file": {
+      "title": "Where is your NGC API key file?",
+      "description": "The absolute path of a file on the Docker host that holds only your NGC API key, readable by UID 1000. NIM reads it to download the model; NemoClaw mounts it read-only and never copies it into the YAML."
+    },
     "/spec/services/*/memory/consecutiveSamples": {
       "title": "Memory check samples"
     },
@@ -275,6 +279,9 @@
     }
   },
   "choices": {
+    "inference:preset": {
+      "nim-local": "Local NVIDIA NIM: run a model on this machine's GPU"
+    },
     "network:tier": {
       "restricted": "Restricted: only the model provider",
       "balanced": "Balanced: package registries, model downloads and Brave Search",

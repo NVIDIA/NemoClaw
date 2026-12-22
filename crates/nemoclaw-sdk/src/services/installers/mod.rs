@@ -12,6 +12,9 @@ pub mod vllm;
 
 use std::collections::BTreeMap;
 
+/// The image label naming the one model a NIM runtime image serves.
+pub const NIM_MODEL_LABEL: &str = "org.nemoclaw.nim.model";
+
 /// The labels a managed service's runtime image must carry for `backend`, the
 /// `org.nemoclaw.backend` value such as `vllm`, when the service is
 /// `authenticated`. A vLLM recipe can require more; plans check them all on the

@@ -35,6 +35,28 @@ impl SelectionView<'_> {
             .then(|| (route, reference.to_owned()))
     }
 
+    /// The selected route, its provider and the NIM service the provider
+    /// refers to, when the route uses a managed NIM.
+    fn route_nim(&self) -> Option<(usize, String, String)> {
+        let route = self.position.selected_route?;
+        let reference = self
+            .values
+            .pointer(&format!(
+                "{}/{route}/providerRef",
+                routes_path(self.values)?
+            ))?
+            .as_str()?;
+        let service = self.provider(reference)?.get("serviceRef")?.as_str()?;
+        (self
+            .values
+            .pointer("/spec/services")?
+            .get(service)?
+            .get("kind")?
+            .as_str()?
+            == "nim")
+            .then(|| (route, reference.to_owned(), service.to_owned()))
+    }
+
     fn provider(&self, name: &str) -> Option<&Value> {
         self.values.pointer("/spec/inferenceProviders")?.get(name)
     }
@@ -104,6 +126,9 @@ impl JourneyState {
     pub(super) fn current_preset(&self) -> Option<ProviderPreset> {
         self.selection().current_preset()
     }
+    pub(super) fn route_nim(&self) -> Option<(usize, String, String)> {
+        self.selection().route_nim()
+    }
 
     pub(super) fn catalog_preset(&self) -> Option<ProviderPreset> {
         self.selection().catalog_preset()
@@ -134,5 +159,9 @@ impl super::resolver::QuestionResolver<'_> {
 
     pub(super) fn vendor_preset(&self) -> Option<ProviderPreset> {
         self.selection().vendor_preset()
+    }
+
+    pub(super) fn route_nim(&self) -> Option<(usize, String, String)> {
+        self.selection().route_nim()
     }
 }

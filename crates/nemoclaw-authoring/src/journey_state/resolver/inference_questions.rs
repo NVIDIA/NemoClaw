@@ -94,10 +94,25 @@ impl QuestionResolver<'_> {
             }
         }
 
+        let nim_models = crate::journey_state::local_nim::offered_nim_models(
+            &self.authored.values,
+            self.local_nim,
+        );
+        let route_nim = self.route_nim();
         if policy.preset_pending() {
-            let suggestion = self
-                .current_preset()
-                .map(|preset| Value::String(preset.id().into()));
+            let suggestion = if route_nim.is_some() {
+                Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
+            } else {
+                self.current_preset()
+                    .map(|preset| Value::String(preset.id().into()))
+            };
+            let mut choices: Vec<Value> = ProviderPreset::ALL
+                .into_iter()
+                .map(|preset| Value::String(preset.id().into()))
+                .collect();
+            if !nim_models.is_empty() || route_nim.is_some() {
+                choices.push(Value::String(crate::local_nim::LOCAL_NIM.into()));
+            }
             questions.push(JourneyQuestion {
                 target: QuestionTarget::InferencePreset {
                     route: self
@@ -107,7 +122,10 @@ impl QuestionResolver<'_> {
                 },
                 kind: JourneyQuestionKind::Field,
                 reopened_because: None,
-                note: None,
+                note: crate::journey_state::local_nim::local_nim_note(
+                    &self.authored.values,
+                    self.local_nim,
+                ),
                 id: INFERENCE_PRESET.into(),
                 reason: if suggestion.is_some() {
                     JourneyQuestionReason::ExplicitAsk
@@ -115,10 +133,7 @@ impl QuestionResolver<'_> {
                     JourneyQuestionReason::Missing
                 },
                 required: true,
-                choices: ProviderPreset::ALL
-                    .into_iter()
-                    .map(|preset| Value::String(preset.id().into()))
-                    .collect(),
+                choices,
                 suggestion,
                 schema: serde_json::json!({"type":"string"}),
                 title: None,
@@ -184,6 +199,17 @@ impl QuestionResolver<'_> {
             });
         }
 
+        // A local NIM serves only the qualified models this machine runs.
+        if route_nim.is_some()
+            && let Some(path) = self.route_model_path()
+            && let Some(question) = questions.iter_mut().find(|question| question.id == path)
+        {
+            question.kind = JourneyQuestionKind::Field;
+            question.choices = nim_models
+                .iter()
+                .map(|model| Value::String(model.name.into()))
+                .collect();
+        }
         if let Some(preset) = self.catalog_preset()
             && let Some(path) = self.route_model_path()
             && let Some(question) = questions.iter_mut().find(|question| question.id == path)

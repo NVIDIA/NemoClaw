@@ -57,18 +57,11 @@ pub(crate) struct Host {
 }
 
 impl Host {
-    /// Read this machine's firmware identity and, on a DGX Spark or DGX
-    /// Station, its memory and GPUs. Other machines run no GPU query.
+    /// Read this machine's firmware identity and, on Linux, its memory and
+    /// GPUs, for Express and local NVIDIA NIM.
     pub(crate) async fn read() -> Self {
         let firmware = FirmwareIdentity::read(std::path::Path::new("/"));
-        let capacity = if matches!(
-            firmware,
-            FirmwareIdentity::DgxSpark | FirmwareIdentity::DgxStation
-        ) {
-            read_capacity().await
-        } else {
-            Err("not read".into())
-        };
+        let capacity = read_capacity().await;
         Self { firmware, capacity }
     }
 }
@@ -87,7 +80,7 @@ async fn read_capacity() -> Result<Capacity, String> {
 
 #[cfg(not(target_os = "linux"))]
 async fn read_capacity() -> Result<Capacity, String> {
-    Err("Express needs Linux".into())
+    Err("it runs on Linux with an NVIDIA GPU".into())
 }
 
 /// An Express deployment for this machine.

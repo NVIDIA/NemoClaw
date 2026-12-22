@@ -152,6 +152,16 @@ impl JourneyWizard {
         });
     }
 
+    /// Offer the qualified NIM models `host` runs as a provider choice.
+    pub(super) fn offer_local_nim(&mut self, host: nemoclaw_authoring::LocalNimHost) {
+        self.state.offer_local_nim(host.clone());
+        if let Some(ExpressChoice::Offered { state, guided, .. }) = &mut self.express {
+            state.offer_local_nim(host.clone());
+            guided.offer_local_nim(host);
+        }
+        self.changed();
+    }
+
     /// Say why this DGX Spark or DGX Station doesn't qualify for Express.
     pub(super) fn express_unavailable(&mut self, platform: Platform, reason: String) {
         self.express = Some(ExpressChoice::Unavailable { platform, reason });

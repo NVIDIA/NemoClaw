@@ -131,10 +131,32 @@ target "llama-cpp" {
   tags = ["nc-prototype-llama-cpp:rust-v1"]
 }
 
+# The qualified native NIM images, one per model. Each base is a digest-pinned
+# NGC multi-platform index that needs NGC access to pull.
+variable "NIM_MODELS" {
+  default = {
+    nemotron-3-nano = {
+      base  = "nvcr.io/nim/nvidia/nemotron-3-nano@sha256:71363c50373d899102e7fd9360b2b8d73488799995b938b352f64ac8ef51d159"
+      model = "nvidia/nemotron-3-nano"
+    }
+    llama-3-1-8b = {
+      base  = "nvcr.io/nim/meta/llama-3.1-8b-instruct@sha256:5ada92d1ca5c30069956e6e1322f0fbb250b4683b566aedb6547b10a64faf00b"
+      model = "meta/llama-3.1-8b-instruct"
+    }
+  }
+}
+
 target "nim" {
   inherits = ["_runtime"]
+  name = "nim-${model}"
+  matrix = { model = keys(NIM_MODELS) }
   dockerfile = "image/nim/Dockerfile"
-  tags = ["nc-prototype-nim:rust-v1"]
+  args = {
+    SOURCE_DATE_EPOCH = SOURCE_DATE_EPOCH
+    NIM_BASE = NIM_MODELS[model].base
+    NIM_MODEL = NIM_MODELS[model].model
+  }
+  tags = ["nc-prototype-nim-${model}:rust-v1"]
 }
 
 group "runtimes" {

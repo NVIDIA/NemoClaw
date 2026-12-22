@@ -74,6 +74,41 @@ On a DGX Station that also shows a display GPU, the file selects the GB300 by UU
 The first apply downloads the model weights before the agent starts.
 To skip the offer, run `nemoclaw onboard --no-express`; to start Express without the offer, or learn why the machine doesn't qualify, run `nemoclaw onboard --express`.
 
+## Running a Local NVIDIA NIM
+
+The provider question can offer **Local NVIDIA NIM**, which serves the model from a [native NIM](../agents-inference/models.md#native-nim-candidate) on this machine's GPU instead of a hosted endpoint, as NemoClaw v0's experimental local NIM choice did.
+It is offered for OpenClaw, the harness its models are qualified with.
+
+Onboarding reads the machine's GPUs with `nvidia-smi` and offers each qualified model that one GPU runs:
+
+| Model | Requirements |
+|---|---|
+| Nemotron 3 Nano 30B, FP8 (default) | Linux on AMD64; one NVIDIA GPU with 40 GiB of memory, compute capability 8.9 or later, and driver 580 or later |
+| Llama 3.1 8B Instruct, BF16 | The same |
+
+If the GPUs can't be read or no model fits, the provider question doesn't offer Local NVIDIA NIM and says why, and it names each model that doesn't fit.
+On a machine with several GPUs, the saved file selects the GPU that was checked by UUID in the service's `container.gpuDevices`, so the file is specific to that machine.
+
+Choosing Local NVIDIA NIM does the following:
+
+- Replaces the route's hosted provider with a `local-nim` service and a provider that refers to it.
+- Writes the model's qualified service settings, and the agent settings it was qualified with: only the read and write tools, no bundled skills, tool search, or Code Mode, a 2,048-token output limit, and temperature 0.
+- Asks for the absolute path of a file on the Docker host that holds your NGC API key, readable by UID 1000. NIM reads the key to download the model; the YAML holds only the path.
+- Asks for the NIM image. Releases don't publish NIM images, so [build the image for the model](../build-deploy/build.md#building-a-runtime-image) with NGC access. Onboarding offers only images built for the chosen model.
+
+Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced.
+The first apply downloads the model into the service's cache before the agent starts.
+
+NemoClaw v0 also listed the following NIM models, which v1 doesn't offer:
+
+| NemoClaw v0 model | In v1 |
+|---|---|
+| Nemotron 3 Super 120B | Use [Express](#using-express-on-dgx-spark-and-dgx-station) with managed vLLM on DGX Spark or DGX Station |
+| Llama 3.3 Nemotron Super 49B | Not offered |
+| Llama 3.1 Nemotron 70B | Not offered |
+
+NemoClaw v0 listed Nemotron 3 Nano with 8 GB of GPU memory, which is its need per GPU when split across eight GPUs; on one GPU, its FP8 profile needs 34 GB.
+
 ## Choosing a Network Tier
 
 For OpenClaw and Hermes, onboarding first asks for a network tier, which picks the presets the checklist starts with:
