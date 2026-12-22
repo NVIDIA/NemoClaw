@@ -644,7 +644,10 @@ fn rerunning_the_installer_where_deployment_yaml_exists_keeps_it_and_names_the_n
         "deployment.yaml already exists".to_owned(),
         format!("{} plan deployment.yaml", cli.display()),
         format!("{} apply deployment.yaml", cli.display()),
-        format!("change to an empty directory and run: {} onboard", cli.display()),
+        format!(
+            "change to an empty directory and run: {} onboard",
+            cli.display()
+        ),
     ] {
         assert!(
             output.contains(&next),
@@ -703,7 +706,10 @@ fn no_onboard_where_deployment_yaml_exists_names_its_next_steps_not_onboarding()
     assert_success(&output);
     let output = text(&output);
     assert_eq!(fixture.cli_log(), "", "onboarding doesn't start:\n{output}");
-    assert!(output.contains("deployment.yaml already exists"), "{output}");
+    assert!(
+        output.contains("deployment.yaml already exists"),
+        "{output}"
+    );
     assert!(
         !output.contains("Next, create deployment YAML"),
         "the output doesn't suggest creating YAML that exists:\n{output}"
