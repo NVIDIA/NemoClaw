@@ -10,6 +10,10 @@ const { Type } = require("typebox") as typeof TypeBoxModule;
 const { Check } = require("typebox/value") as typeof TypeBoxValue;
 
 const RELEASES = "https://github.com/NVIDIA/NemoClaw/releases/download";
+const LATEST_RELEASE = "https://github.com/NVIDIA/NemoClaw/releases/latest";
+const LATEST_RELEASE_TAG =
+  /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/releases\/tag\/(v\d+\.\d+\.\d+)$/u;
+const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const RELEASE_ASSET_ORIGIN = "https://release-assets.githubusercontent.com";
 const RELEASE_IMAGE_PREFIX = "ghcr.io/nvidia/nemoclaw/v1/";
 const MAX_PINS_BYTES = 1024 * 1024;
@@ -70,10 +74,34 @@ async function parsePinsBody(body: NonNullable<Response["body"]>): Promise<unkno
   return JSON.parse(Buffer.concat(chunks, size).toString("utf8")) as unknown;
 }
 
+/** Whether a value is an Agent Configs release tag, such as `v0.1.1` or `v0.1.2-rc.3`. */
+export function isV1ReleaseTag(value: string): boolean {
+  return RELEASE_TAG.test(value);
+}
+
+/** Read the latest published (non-prerelease) release tag from GitHub's redirect. */
+export async function latestV1Release(): Promise<string | undefined> {
+  try {
+    const response = await fetch(LATEST_RELEASE, {
+      method: "HEAD",
+      redirect: "manual",
+      credentials: "omit",
+      signal: AbortSignal.timeout(PINS_TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+    if (response.status !== 302) return undefined;
+    return LATEST_RELEASE_TAG.exec(response.headers.get("location") ?? "")?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 export async function lookupV1ImagePin(
   release: string,
   adapter: V1Alpha1FabricHarnessKind,
 ): Promise<V1ImagePin> {
+  // Never build a request URL from a value that isn't a release tag.
+  if (!isV1ReleaseTag(release)) return { kind: "asset-unavailable" };
   let pins: unknown;
   try {
     pins = await downloadPins(release);
