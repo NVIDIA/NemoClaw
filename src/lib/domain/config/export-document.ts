@@ -85,6 +85,7 @@ function inferenceProvider(
 function ollamaService(
   source: VerifiedExportSource,
   bridgeAddress: string,
+  image: string,
 ): NonNullable<V1Alpha1Export["spec"]["services"]>[string] {
   if (!("serving" in source.inference) || source.inference.serving.backend !== "ollama") {
     throw new Error("Only verified attached Ollama inference can create an Ollama proxy service.");
@@ -92,7 +93,7 @@ function ollamaService(
   const { daemon, proxy, model } = source.inference.serving;
   return {
     kind: "ollamaProxy",
-    image: V1_IMAGE_REF_PLACEHOLDER,
+    image,
     endpoint: `http://${bridgeAddress}:${proxy.hostPort}/v1`,
     upstream: {
       endpoint: `http://127.0.0.1:${daemon.hostPort}/v1`,
@@ -145,11 +146,12 @@ function vllmService(
 function exportServices(
   source: VerifiedExportSource,
   bridgeAddress: string,
+  ollamaProxyImageRef: string,
   vllmImageRef: string | undefined,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
   if (source.inference.serving.backend === "ollama") {
-    return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress) };
+    return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress, ollamaProxyImageRef) };
   }
   return { [VLLM_SERVICE_NAME]: vllmService(source, vllmImageRef) };
 }
@@ -343,6 +345,7 @@ export interface ExportConfigBuildIdentity {
   readonly documentName: NemoClawConfigDocumentName;
   readonly documentUid: NemoClawConfigDocumentUid;
   readonly agentImageRef?: string;
+  readonly ollamaProxyImageRef?: string;
   readonly vllmImageRef?: string;
 }
 
@@ -355,6 +358,7 @@ export function buildExportConfig(
   const services = exportServices(
     source,
     targetBridgeAddress(identity.documentUid),
+    identity.ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
     identity.vllmImageRef,
   );
   const sandbox = exportSandbox(

@@ -87,11 +87,11 @@ export function mockSupportedLiveSource(
   raw.getSandboxConfig.mockResolvedValue(configuration(appliedRevision));
 }
 
-export async function exportLiveSource(releaseLookup?: {
-  readonly v1Release?: string;
-  readonly lookupV1ImagePins: NonNullable<ConfigExportDependencies["lookupV1ImagePins"]>;
-  readonly latestV1Release?: ConfigExportDependencies["latestV1Release"];
-}) {
+export async function exportLiveSource(
+  releaseLookup: Pick<ConfigExportDependencies, "lookupV1ImagePins" | "latestV1Release"> & {
+    readonly v1Release?: string;
+  } = {},
+) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
   const publish = vi.fn();
   const result = await runConfigExport(
@@ -99,7 +99,7 @@ export async function exportLiveSource(releaseLookup?: {
       sandboxName: "alpha",
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target: { kind: "stdout" },
-      v1Release: releaseLookup?.v1Release,
+      v1Release: releaseLookup.v1Release,
     },
     {
       observe: (name) => observeStableExportSource(name, createLiveExportSnapshotReader()),
@@ -107,8 +107,8 @@ export async function exportLiveSource(releaseLookup?: {
         parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174001"),
       writeStdout,
       publish,
-      lookupV1ImagePins: releaseLookup?.lookupV1ImagePins,
-      latestV1Release: releaseLookup?.latestV1Release,
+      lookupV1ImagePins: releaseLookup.lookupV1ImagePins,
+      latestV1Release: releaseLookup.latestV1Release,
     },
   );
   return { result, writeStdout, publish };

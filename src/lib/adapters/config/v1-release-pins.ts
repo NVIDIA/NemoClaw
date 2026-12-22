@@ -24,6 +24,9 @@ const AgentPinsSchema = Type.Object({
   agentImages: Type.Array(
     Type.Object({ reference: Type.String(), adapters: Type.Array(Type.String()) }),
   ),
+  components: Type.Optional(
+    Type.Record(Type.String(), Type.Object({ image: Type.Optional(Type.String()) })),
+  ),
 });
 
 const VllmPinSchema = Type.Object({
@@ -32,8 +35,15 @@ const VllmPinSchema = Type.Object({
   }),
 });
 
+/** The release's `ollama-proxy` component: the proxy v1 runs in front of an existing Ollama. */
+const OLLAMA_PROXY_IMAGE_PREFIX = `${RELEASE_IMAGE_PREFIX}ollama-proxy@`;
+
 export type V1ImagePin =
-  | { readonly kind: "pinned"; readonly reference: ImmutableImageReference }
+  | {
+      readonly kind: "pinned";
+      readonly reference: ImmutableImageReference;
+      readonly ollamaProxyReference?: string;
+    }
   | { readonly kind: "asset-unavailable" | "no-suitable-pin" };
 
 const noSuitablePin = { kind: "no-suitable-pin" } as const;
@@ -121,8 +131,17 @@ function agentImagePin(pins: unknown, adapter: V1Alpha1FabricHarnessKind): V1Ima
   return matches.size === 1 &&
     isImmutableImageReference(reference) &&
     reference.startsWith(RELEASE_IMAGE_PREFIX)
-    ? { kind: "pinned", reference }
+    ? { kind: "pinned", reference, ...ollamaProxyPin(pins) }
     : noSuitablePin;
+}
+
+function ollamaProxyPin(pins: TypeBoxModule.Static<typeof AgentPinsSchema>): {
+  readonly ollamaProxyReference?: string;
+} {
+  const image = pins.components?.["ollama-proxy"]?.image;
+  return isImmutableImageReference(image) && image.startsWith(OLLAMA_PROXY_IMAGE_PREFIX)
+    ? { ollamaProxyReference: image }
+    : {};
 }
 
 function vllmImagePin(pins: unknown, release: string): V1ImagePin {

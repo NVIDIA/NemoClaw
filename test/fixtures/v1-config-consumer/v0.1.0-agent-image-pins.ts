@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Agent images in https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/version-pins.json.
+// Agent images and the ollama-proxy and vllm components in
+// https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/version-pins.json.
 export const V1_RELEASE_PINS = {
   release: "v0.1.0",
   agentImages: [
@@ -22,6 +23,11 @@ export const V1_RELEASE_PINS = {
     },
   ],
   components: {
+    "ollama-proxy": {
+      image:
+        "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:7d0fb3a1cf7a968ae4d3da076404524f3ddb28d9bda102b0d1731137d0e2f494",
+      version: "v0.1.0",
+    },
     vllm: {
       image:
         "ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:ee181924bce5697bf2b329f16237ec8b7658f30b01fedea19969cc6ef73e4b4f",

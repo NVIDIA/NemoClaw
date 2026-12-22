@@ -308,7 +308,7 @@ $$nemoclaw config export my-assistant --output -
 | ------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                         |
 | `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter. |
-| `--version <tag>`              | Select the Agent Configs release that supplies the published agent and vLLM images.                |
+| `--version <tag>`              | Select the Agent Configs release that supplies the published agent and service images.             |
 | `--force`                      | Replace an existing regular file. The command refuses symbolic links and other file types.         |
 | `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.     |
 
@@ -319,6 +319,7 @@ The exporter looks up the image digest for the sandbox's Fabric adapter in the l
 Prereleases are skipped.
 To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.1`.
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
+For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
 A managed vLLM export also takes `services.vllm.image` from the same release's published vLLM image.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the images.
 If automatic lookup fails, or the release has no image for your adapter, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
@@ -385,13 +386,15 @@ Do not remove the requested output file to clean up a temporary link.
 
 Version 1 exports Docker-managed OpenClaw sandboxes and canonical managed Hermes or LangChain Deep Agents Code sandboxes in the default workspace.
 Supported sandboxes use an immutable managed image, a NemoClaw-owned gateway, and an explicit representable policy.
-Their inference is hosted external inference, the native NVIDIA hosted provider with its default endpoint, or, for OpenClaw, the attached Ollama or verified managed vLLM service described below.
+Their inference is hosted external inference, the native NVIDIA hosted provider with its default endpoint, attached Ollama, or, for OpenClaw, verified managed vLLM, as described below.
 The exported explicit policy keeps every network rule from the source's base policy.
 It leaves out the `_provider_` entries that OpenShell composes from attached providers, because OpenShell rejects that reserved prefix and composes the entries again for the destination's providers.
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
 v1 applies OpenShell defaults to sections that an explicit policy omits.
 The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
-OpenClaw exports for attached Ollama with a managed proxy include a named service whose `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
+Exports for attached Ollama with a managed proxy include a named service.
+The attached Ollama export becomes an `ollamaProxy` service: v1 runs its own proxy container from the `ollama-proxy` image in front of the existing Ollama daemon, and doesn't reuse the Classic proxy.
+When the release lookup finds no `ollama-proxy` pin, the service's `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
 The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.
 OpenClaw exports for a verified managed vLLM deployment include a `vllm` service with the deployed model and serving settings.

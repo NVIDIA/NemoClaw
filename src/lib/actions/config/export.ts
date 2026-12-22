@@ -106,6 +106,7 @@ export type ConfigExportOutcome =
 
 type ExportImageRefs = {
   readonly agentImageRef?: string;
+  readonly ollamaProxyImageRef?: string;
   readonly vllmImageRef?: string;
 };
 
@@ -140,12 +141,16 @@ function selectedReleaseImages(
   pins: V1ImagePins,
   includeVllm: boolean,
 ): ResolvedReleaseImages {
-  const agentImageRef = pins.agent.kind === "pinned" ? pins.agent.reference : undefined;
+  const agent = pins.agent.kind === "pinned" ? pins.agent : undefined;
   const vllmImageRef = includeVllm && pins.vllm.kind === "pinned" ? pins.vllm.reference : undefined;
   return {
     kind: "resolved",
-    release: agentImageRef || vllmImageRef ? release : undefined,
-    images: { agentImageRef, vllmImageRef },
+    release: agent || vllmImageRef ? release : undefined,
+    images: {
+      agentImageRef: agent?.reference,
+      ollamaProxyImageRef: agent?.ollamaProxyReference,
+      vllmImageRef,
+    },
   };
 }
 
@@ -256,12 +261,11 @@ export async function runConfigExport(
     ...image.images,
   });
   const rendered = renderCanonicalNemoClawConfig(config);
-  const omissions = exportOmissions(
-    observation.source,
-    documentUid,
-    image.images.agentImageRef !== undefined,
-    image.images.vllmImageRef !== undefined,
-  );
+  const omissions = exportOmissions(observation.source, documentUid, {
+    agentImage: image.images.agentImageRef !== undefined,
+    ollamaProxyImage: image.images.ollamaProxyImageRef !== undefined,
+    vllmImage: image.images.vllmImageRef !== undefined,
+  });
   // Only documentDigest covers the report comments. specDigest covers the configuration.
   const yaml =
     renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image.release) +

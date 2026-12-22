@@ -1298,6 +1298,7 @@
         "test/e2e/live/run-plan.ts"
       ],
       "fast": [
+        "test/e2e/support/config-export-ollama-proxy-image.test.ts",
         "test/e2e/support/e2e-live-registry-discovery.test.ts",
         "test/e2e/support/e2e-matrix.test.ts",
         "test/e2e/support/e2e-config-export-vllm-contract.test.ts",

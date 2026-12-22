@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
+import { V1_RELEASE_PINS as olderRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
 import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.1-image-pins";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import type { ImmutableImageReference } from "../../config/model";
@@ -186,6 +187,21 @@ describe("Classic export release image pins", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
     await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
       agent: { kind: "pinned", reference },
+      vllm: { kind: "no-suitable-pin" },
+    });
+  });
+
+  const ollamaProxy = olderRelease.components["ollama-proxy"].image;
+  it.each([
+    ["the published image", ollamaProxy, { ollamaProxyReference: ollamaProxy }],
+    ["a mutable image", "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy:latest", {}],
+    ["a foreign registry", ollamaProxy.replace("ghcr.io", "example.com"), {}],
+    ["another image", ollamaProxy.replace("/ollama-proxy@", "/ollama@"), {}],
+  ])("reads the ollama-proxy pin only from %s", async (_label, image, expected) => {
+    const pins = { ...V1_RELEASE_PINS, components: { "ollama-proxy": { image } } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
+    await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
+      agent: { kind: "pinned", reference, ...expected },
       vllm: { kind: "no-suitable-pin" },
     });
   });
