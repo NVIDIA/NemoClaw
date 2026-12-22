@@ -18,7 +18,12 @@ function isAbsoluteHostMountSource(source: string): boolean {
 }
 
 function isNormalizedSandboxMountTarget(target: string): boolean {
-  return path.posix.normalize(target) === target && target.startsWith(SANDBOX_MOUNT_PREFIX);
+  // `/sandbox/` normalizes to itself, so require a directory below the sandbox root.
+  return (
+    path.posix.normalize(target) === target &&
+    target.startsWith(SANDBOX_MOUNT_PREFIX) &&
+    target !== SANDBOX_MOUNT_PREFIX
+  );
 }
 
 function failHostMount(value: string, detail: string, cause?: unknown): never {

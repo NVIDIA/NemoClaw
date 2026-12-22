@@ -75,6 +75,8 @@ export interface OnboardingCleanup {
 
 export interface OnboardingOptions {
   dcodeBaseImageReference?: string;
+  /** Add a read-only host mount on Docker, for a caller that checks its export (#15309). */
+  hostMount?: boolean;
   sandboxName?: string;
   timeoutMs?: number;
 }
@@ -232,7 +234,7 @@ export class OnboardingPhaseFixture {
     const apiKey = this.secrets.required("NVIDIA_INFERENCE_API_KEY");
     // NemoClaw supports read-only host mounts only with the Docker driver.
     const hostMount =
-      environment.runtimeProvider.providerId === "docker"
+      options.hostMount === true && environment.runtimeProvider.providerId === "docker"
         ? await this.prepareHostMount()
         : undefined;
     this.registerSandboxCleanup(sandboxName);

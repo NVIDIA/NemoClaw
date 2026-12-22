@@ -50,6 +50,7 @@ describe("read-only host mount export source (#15309)", () => {
     ["a relative host directory", [mount("srv/project", "/sandbox/project")]],
     ["a target outside /sandbox", [mount("/srv/project", "/etc/project")]],
     ["the /sandbox directory itself", [mount("/srv/project", "/sandbox")]],
+    ["the /sandbox/ directory itself", [mount("/srv/project", "/sandbox/")]],
     ["an unnormalized target", [mount("/srv/project", "/sandbox/other/../project")]],
     ["terminal control text", [mount("/srv/\u202eproject", "/sandbox/project")]],
     ["an unresolved host directory", [mount("/srv/project/..", "/sandbox/project")]],

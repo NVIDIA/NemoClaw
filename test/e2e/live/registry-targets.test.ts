@@ -120,6 +120,8 @@ for (const [targetIndex, target] of listTargets().entries()) {
       const instance = await onboard.from(ready, {
         sandboxName: `e2e-reg-${targetIndex.toString(36)}`,
         dcodeBaseImageReference,
+        // The config export phase checks how the export reports a host mount.
+        hostMount: true,
         ...(timeoutContract.commandTimeoutMs === undefined
           ? {}
           : { timeoutMs: timeoutContract.commandTimeoutMs }),

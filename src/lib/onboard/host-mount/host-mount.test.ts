@@ -89,6 +89,13 @@ describe("read-only host mount validation", () => {
     },
   );
 
+  it("rejects the sandbox root as a mount target", () => {
+    const source = workspaceTempDir();
+    expect(() => parseReadOnlyHostMount(`${source}:/sandbox/`)).toThrow(
+      "normalized absolute path below /sandbox",
+    );
+  });
+
   it("rejects duplicate host and sandbox directories", () => {
     const first = workspaceTempDir();
     const second = workspaceTempDir();

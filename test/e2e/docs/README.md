@@ -66,8 +66,9 @@ Live execution happens through shared fixtures:
   The onboarding fixture still requires the missing-presets failure. Export
   validation checks the retained runtime configuration, not onboarding completion.
 
-  On Docker rows, the `cloud-openclaw` onboarding adds one read-only host mount
-  at `/sandbox/e2e-host-mount`. Its host directory holds one file with a random
+  The typed registry targets ask the `cloud-openclaw` onboarding for one
+  read-only host mount at `/sandbox/e2e-host-mount` on Docker rows; other
+  callers onboard without one. Its host directory holds one file with a random
   sentinel, and cleanup removes the directory after the sandbox. Podman refuses
   host mounts, so its rows onboard without one. For a mounted sandbox,
   `required` export also needs exactly one `omitted hostMounts` report line that
