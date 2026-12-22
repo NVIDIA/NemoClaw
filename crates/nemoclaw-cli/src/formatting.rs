@@ -216,11 +216,7 @@ impl RenderContext {
         if !binds_another_deployment(error) || self.holds_deployment_of(input) {
             return self.follow_up_command(operation, input);
         }
-        let uid = input.and_then(document_uid);
-        let mut command = self.nemoclaw_in(
-            operation,
-            &separate_state_dir(&self.state_dir, uid.as_deref()),
-        );
+        let mut command = self.nemoclaw_in(operation, &separate_state_dir(&self.state_dir));
         command.push(' ');
         match input {
             Some(path) => command.push_str(&shell_word(&path.display().to_string())),
@@ -256,7 +252,7 @@ impl RenderContext {
                     .map(|name| format!("deployment {}", terminal_text(name)))
             })
             .unwrap_or_else(|| "another deployment".into());
-        let separate = separate_state_dir(&self.state_dir, None);
+        let separate = separate_state_dir(&self.state_dir);
         let mut onboard = self.nemoclaw_in("onboard", &separate);
         if let Some(template) = template {
             onboard.push(' ');
@@ -1220,63 +1216,16 @@ fn binds_another_deployment(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// The state directory to retry in when `state_dir` holds another deployment:
-/// a sibling directory, under any name, that already holds the deployment
-/// `uid` names, or else the first numbered sibling, such as `.nemoclaw-2`,
-/// that doesn't exist yet. Numbered siblings are preferred over other names,
-/// and ties go to the lowest name. A copy, such as `.nemoclaw.bak`, is never
-/// chosen: its bindings may be stale.
-fn separate_state_dir(state_dir: &std::path::Path, uid: Option<&str>) -> PathBuf {
+/// the first numbered sibling, such as `.nemoclaw-2`, that doesn't exist yet.
+fn separate_state_dir(state_dir: &std::path::Path) -> PathBuf {
     let Some(name) = state_dir.file_name() else {
         return state_dir.join(".nemoclaw");
     };
     let name = name.to_string_lossy();
-    if let Some(uid) = uid {
-        let numbered = |candidate: &std::path::Path| {
-            candidate
-                .file_name()
-                .map(|file| file.to_string_lossy())
-                .and_then(|file| file.strip_prefix(&format!("{name}-")).map(str::to_owned))
-                .and_then(|number| number.parse::<u32>().ok())
-        };
-        let parent = state_dir
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or(std::path::Path::new("."));
-        let mut holders: Vec<PathBuf> = std::fs::read_dir(parent)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|entry| state_dir.with_file_name(entry.file_name()))
-            .filter(|candidate| candidate != state_dir)
-            .filter(|candidate| !is_copy(candidate))
-            .filter(|candidate| state_uid(candidate).as_deref() == Some(uid))
-            .collect();
-        holders.sort_by(|left, right| {
-            let key = |path: &PathBuf| (numbered(path).is_none(), numbered(path), path.clone());
-            key(left).cmp(&key(right))
-        });
-        if let Some(holder) = holders.into_iter().next() {
-            return holder;
-        }
-    }
     (2..)
         .map(|number| state_dir.with_file_name(format!("{name}-{number}")))
         .find(|candidate| !candidate.exists())
         .expect("an unused state directory name")
-}
-
-/// Whether `dir` is named like a copy of a directory, such as `.nemoclaw.bak`
-/// or `.nemoclaw~`.
-fn is_copy(dir: &std::path::Path) -> bool {
-    let name = dir
-        .file_name()
-        .map(|name| name.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    name.ends_with('~')
-        || [".bak", ".backup", ".old", ".orig", ".copy", ".save", ".tmp"]
-            .iter()
-            .any(|suffix| name.ends_with(suffix))
 }
 
 /// The deployment UID recorded in a state directory.
@@ -1379,7 +1328,7 @@ pub(crate) fn render_error(
             ))
         }
         Some(Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE)) => Some(Cow::Owned(format!(
-            "This state directory holds a deployment with a different UID or gateway kind. To create a separate deployment, plan this YAML with its own state directory{}; to change the existing deployment, use the YAML that created it.",
+            "This state directory holds a deployment with a different UID or gateway kind. To create a separate deployment, plan this YAML with its own state directory{}; if you already deployed this YAML, use the state directory you deployed it with; to change the existing deployment, use the YAML that created it.",
             if context.detail == Detail::Concise {
                 ", as Retry shows".to_owned()
             } else {
@@ -1557,60 +1506,13 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn a_conflict_retry_finds_this_deployments_state_under_any_sibling_name() {
+    fn a_conflict_retry_suggests_the_first_unused_numbered_state_directory() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join(".nemoclaw");
-        let intent = |uid: &str| json!({"document": {"metadata": {"uid": uid}}}).to_string();
-        for (sibling, uid) in [(".nemoclaw", "other"), (".nemoclaw-first", "mine")] {
+        for sibling in [".nemoclaw", ".nemoclaw-2", ".nemoclaw-first"] {
             std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
-            std::fs::write(dir.path().join(sibling).join("intent.json"), intent(uid)).unwrap();
         }
-        assert_eq!(
-            separate_state_dir(&state, Some("mine")),
-            dir.path().join(".nemoclaw-first")
-        );
-    }
-
-    #[test]
-    fn a_conflict_retry_prefers_a_numbered_sibling_over_a_backup_copy() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join(".nemoclaw");
-        let intent = |uid: &str| json!({"document": {"metadata": {"uid": uid}}}).to_string();
-        for (sibling, uid) in [
-            (".nemoclaw", "other"),
-            (".nemoclaw.bak", "mine"),
-            (".nemoclaw-10", "mine"),
-            (".nemoclaw-3", "mine"),
-        ] {
-            std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
-            std::fs::write(dir.path().join(sibling).join("intent.json"), intent(uid)).unwrap();
-        }
-        assert_eq!(
-            separate_state_dir(&state, Some("mine")),
-            dir.path().join(".nemoclaw-3")
-        );
-    }
-
-    #[test]
-    fn a_conflict_retry_never_points_at_a_backup_copy() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join(".nemoclaw");
-        let intent = |uid: &str| json!({"document": {"metadata": {"uid": uid}}}).to_string();
-        for (sibling, uid) in [
-            (".nemoclaw", "other"),
-            (".nemoclaw.bak", "mine"),
-            (".nemoclaw-first.old", "mine"),
-            (".nemoclaw.orig", "mine"),
-            (".nemoclaw~", "mine"),
-        ] {
-            std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
-            std::fs::write(dir.path().join(sibling).join("intent.json"), intent(uid)).unwrap();
-        }
-        // A copy's bindings may be stale, so retry in a fresh directory.
-        assert_eq!(
-            separate_state_dir(&state, Some("mine")),
-            dir.path().join(".nemoclaw-2")
-        );
+        assert_eq!(separate_state_dir(&state), dir.path().join(".nemoclaw-3"));
     }
 
     #[test]
@@ -1671,32 +1573,6 @@ mod tests {
             RenderContext::new(&cli)
                 .existing_deployment_notice(None, std::path::Path::new("deployment.yaml"))
                 .is_none()
-        );
-    }
-
-    #[test]
-    fn a_conflict_retry_reuses_the_sibling_state_that_holds_this_deployment() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join(".nemoclaw");
-        let intent = |uid: &str| json!({"document": {"metadata": {"uid": uid}}}).to_string();
-        for (sibling, uid) in [(".nemoclaw", "other"), (".nemoclaw-2", "mine")] {
-            std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
-            std::fs::write(dir.path().join(sibling).join("intent.json"), intent(uid)).unwrap();
-        }
-        let yaml = dir.path().join("deployment.yaml");
-        std::fs::write(&yaml, "metadata:\n  uid: mine\n").unwrap();
-        assert_eq!(
-            separate_state_dir(&state, document_uid(&yaml).as_deref()),
-            dir.path().join(".nemoclaw-2")
-        );
-        std::fs::write(&yaml, "metadata:\n  uid: new\n").unwrap();
-        assert_eq!(
-            separate_state_dir(&state, document_uid(&yaml).as_deref()),
-            dir.path().join(".nemoclaw-3")
-        );
-        assert_eq!(
-            separate_state_dir(&state, None),
-            dir.path().join(".nemoclaw-3")
         );
     }
 
