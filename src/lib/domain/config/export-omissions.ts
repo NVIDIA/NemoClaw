@@ -42,8 +42,11 @@ const omitted = (field: string, why: string, value?: ExportOmission["value"]): E
 
 function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
   const overrides = "overrides" in source.inference ? source.inference.overrides : undefined;
+  // The Ollama review entry reports the Hermes context window that the daemon must serve.
+  const daemonContext = source.agent === "hermes" && hasOllamaServing(source);
   const found = (["contextWindow", "reasoning", "reasoningEffort"] as const)
     .filter((key) => overrides?.[key] !== undefined)
+    .filter((key) => !(daemonContext && key === "contextWindow"))
     .map((key) =>
       omitted(`inference.${key}`, "v1 route overrides do not accept it.", overrides?.[key]),
     );
@@ -56,7 +59,56 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
+  if (hasOllamaServing(source)) {
+    found.push(...ollamaOmissions(source));
+  }
   return found;
+}
+
+type VerifiedOllamaInference = Extract<
+  VerifiedExportSource["inference"],
+  { provider: "ollama-local" }
+>;
+
+function hasOllamaServing(
+  source: VerifiedExportSource,
+): source is VerifiedExportSource & { inference: VerifiedOllamaInference } {
+  return "serving" in source.inference && source.inference.serving.backend === "ollama";
+}
+
+function ollamaOmissions(
+  source: VerifiedExportSource & { inference: VerifiedOllamaInference },
+): ExportOmission[] {
+  const service = `services.${OLLAMA_SERVICE_NAME}`;
+  const { daemon, proxy, model } = source.inference.serving;
+  const contextWindow =
+    source.agent === "hermes" ? source.inference.overrides?.contextWindow : undefined;
+  const context =
+    contextWindow === undefined
+      ? ""
+      : ` Hermes reads its context window from the daemon: keep it serving at least ${contextWindow} tokens, which Classic sets with OLLAMA_CONTEXT_LENGTH.`;
+  return [
+    {
+      field: `${service}.upstream`,
+      kind: "review",
+      message:
+        "v1 manages only the Ollama proxy. Keep the Ollama daemon running and the pinned model installed after you retire Classic. `nemoclaw uninstall --delete-models` deletes the model, and the v1 proxy then refuses every request." +
+        context,
+      value: {
+        daemonPort: daemon.hostPort,
+        model: model.servedName,
+        digest: model.digest,
+        ...(contextWindow === undefined ? {} : { contextWindow }),
+      },
+    },
+    {
+      field: `${service}.endpoint`,
+      kind: "review",
+      message:
+        "The proxy port is the Classic Ollama auth proxy port. Choose a free port while Classic still runs on the destination host.",
+      value: proxy.hostPort,
+    },
+  ];
 }
 
 function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
@@ -86,9 +138,39 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
   return found;
 }
 
+/** Which destination images the export took from the release's `version-pins.json`. */
+export interface ExportImagePins {
+  readonly agentImage: boolean;
+  readonly ollamaProxyImage: boolean;
+}
+
+const NO_IMAGE_PINS: ExportImagePins = { agentImage: false, ollamaProxyImage: false };
+
+function serviceImageOmission(backend: "ollama" | "vllm", pins: ExportImagePins): ExportOmission[] {
+  if (backend === "vllm") {
+    const field = `services.${VLLM_SERVICE_NAME}.image`;
+    return [
+      {
+        field,
+        kind: "placeholder",
+        message: `${field} is a placeholder: v0 has no v1 vLLM service image. Replace it with a v1 service image digest.`,
+      },
+    ];
+  }
+  if (pins.ollamaProxyImage) return [];
+  const field = `services.${OLLAMA_SERVICE_NAME}.image`;
+  return [
+    {
+      field,
+      kind: "placeholder",
+      message: `${field} is a placeholder: automatic lookup found no Agent Configs ollama-proxy image pin. Replace it with the ollama-proxy image reference and digest from the release's version-pins.json.`,
+    },
+  ];
+}
+
 function fabricImageOmissions(
   source: VerifiedExportSource,
-  hasAgentImage: boolean,
+  pins: ExportImagePins,
 ): ExportOmission[] {
   const found: ExportOmission[] = [];
   if (source.agent !== "langchain-deepagents-code") {
@@ -101,15 +183,9 @@ function fabricImageOmissions(
     );
   }
   if ("serving" in source.inference) {
-    const backend = source.inference.serving.backend;
-    const field = `services.${backend === "ollama" ? OLLAMA_SERVICE_NAME : VLLM_SERVICE_NAME}.image`;
-    found.push({
-      field,
-      kind: "placeholder",
-      message: `${field} is a placeholder: v0 has no v1 ${backend === "ollama" ? "Ollama proxy" : "vLLM"} service image. Replace it with a v1 service image digest.`,
-    });
+    found.push(...serviceImageOmission(source.inference.serving.backend, pins));
   }
-  if (!hasAgentImage) {
+  if (!pins.agentImage) {
     found.push({
       field: "image.ref",
       kind: "placeholder",
@@ -243,12 +319,12 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
 export function exportOmissions(
   source: VerifiedExportSource,
   documentUid: NemoClawConfigDocumentUid,
-  hasAgentImage = false,
+  pins: ExportImagePins = NO_IMAGE_PINS,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
     ...tuningOmissions(source),
-    ...fabricImageOmissions(source, hasAgentImage),
+    ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
