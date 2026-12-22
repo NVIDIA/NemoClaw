@@ -1,4 +1,39 @@
 {
   "schemaVersion": 1,
-  "exceptions": []
+  "exceptions": [
+    {
+      "advisory": "GHSA-fc4x-77cm-c82f",
+      "package": "promzard",
+      "installedVersion": "4.0.0",
+      "graph": "openclaw-runtime",
+      "severity": "high",
+      "decision": "temporary-risk-acceptance",
+      "expires": "2027-01-20",
+      "owner": "NemoClaw maintainers",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15488",
+      "rationale": "The maintainer accepts the risk temporarily because upstream has no fixed promzard release. Adopt the upstream repair and remove this exception when the bundled dependency is updated.",
+      "compensatingControls": [
+        "Audit materialization verifies the reviewed package and archive identities.",
+        "Reviewed dependency installs disable lifecycle scripts and omit development dependencies.",
+        "Locked runtime audits verify the reviewed lock digest and registry signatures."
+      ]
+    },
+    {
+      "advisory": "GHSA-fc4x-77cm-c82f",
+      "package": "promzard",
+      "installedVersion": "4.0.0",
+      "graph": "openclaw-migration-2026.9.7-runtime",
+      "severity": "high",
+      "decision": "temporary-risk-acceptance",
+      "expires": "2027-01-20",
+      "owner": "NemoClaw maintainers",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15488",
+      "rationale": "The maintainer accepts the risk temporarily because upstream has no fixed promzard release. Adopt the upstream repair and remove this exception when the bundled dependency is updated.",
+      "compensatingControls": [
+        "Audit materialization verifies the reviewed package and archive identities.",
+        "Reviewed dependency installs disable lifecycle scripts and omit development dependencies.",
+        "Locked runtime audits verify the reviewed lock digest and registry signatures."
+      ]
+    }
+  ]
 }
