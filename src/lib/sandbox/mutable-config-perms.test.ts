@@ -240,7 +240,7 @@ describe("mutable Hermes config permissions", () => {
       "journal",
       false,
       process.platform === "linux"
-        ? "directory events: response_store.db-journal=created, response_store.db-journal=deleted"
+        ? "response_store.db-journal=created, response_store.db-journal=deleted"
         : "directory events: unavailable",
     ],
     ["stable", true, ""],
