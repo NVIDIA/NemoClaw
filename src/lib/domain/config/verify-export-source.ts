@@ -44,6 +44,7 @@ import {
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
 import { HERMES_PROVIDER_NAME } from "../../onboard/inference-providers/hermes-provider-identity";
 import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
+import { MIN_HERMES_OLLAMA_CONTEXT_WINDOW } from "../../inference/ollama-runtime-context";
 import {
   ExportSourceValuesSchema,
   exportWebSearchBinding,
@@ -651,6 +652,9 @@ function exportedObservability(
 
 /** Pass the observed v0 tuning and execution values through; the exporter decides what v1 keeps. */
 function projectAgentSettings(profile: ManagedStartupProfile) {
+  if (profile.agentConfig.agent === "hermes" && profile.tuning.contextWindow !== null) {
+    return { overrides: { contextWindow: profile.tuning.contextWindow } };
+  }
   if (profile.agentConfig.agent !== "openclaw") {
     return {};
   }
@@ -716,6 +720,25 @@ function classifyToolDisclosureAgreement(
   return findings;
 }
 
+/**
+ * Classic Ollama onboarding records the daemon context it raised to Hermes's minimum.
+ * Accept that recorded window; any other Hermes tuning remains outside the supported profile.
+ */
+function hermesOllamaContextProfile(
+  profile: ManagedStartupProfile,
+  expected: ManagedStartupProfile,
+): ManagedStartupProfile {
+  const { contextWindow } = profile.tuning;
+  if (
+    contextWindow === null ||
+    contextWindow < MIN_HERMES_OLLAMA_CONTEXT_WINDOW ||
+    expected.inference?.upstreamProvider !== "ollama-local"
+  ) {
+    return expected;
+  }
+  return { ...expected, tuning: { ...expected.tuning, contextWindow } };
+}
+
 function supportedAgentSettingsProfile(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
@@ -725,7 +748,7 @@ function supportedAgentSettingsProfile(
     agent === expected.agentConfig.agent &&
     (agent === "hermes" || agent === "langchain-deepagents-code")
   ) {
-    return expected;
+    return agent === "hermes" ? hermesOllamaContextProfile(profile, expected) : expected;
   }
   const settings = projectAgentSettings(profile);
   if (
