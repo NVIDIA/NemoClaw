@@ -627,9 +627,15 @@ fn interactive_launch_choices(
                 terminal_text(path),
             ));
         }
+        // Choosing it then says how to free the port and open it later.
+        let detail = if local_port_in_use(port) {
+            format!("Port {port} is in use on this machine; shows how to open the dashboard later")
+        } else {
+            format!("Open {url} in your browser (Ctrl+C to stop)")
+        };
         choices.push(LaunchChoice {
             label: "Start web dashboard".into(),
-            detail: format!("Open {url} in your browser (Ctrl+C to stop)"),
+            detail,
             action: LaunchAction::OpenShell {
                 notice,
                 args,
@@ -1255,6 +1261,42 @@ mod tests {
                 .unwrap();
             assert_eq!(confirmed, expected, "input={input:?}");
         }
+    }
+
+    #[test]
+    fn a_dashboard_whose_port_is_taken_is_offered_as_in_use() {
+        let occupied = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let cli = Cli::try_parse_from(["nemoclaw", "onboard"]).unwrap();
+        let context =
+            RenderContext::for_onboard(&cli, "Apply", "deployment.yaml".into(), "openclaw".into());
+        let result: OperationResult = serde_json::from_value(serde_json::json!({
+            "outcome": "succeeded",
+            "changes": [],
+            "interfaces": [
+                {"sandbox": "assistant", "interface": "dashboard", "port": port, "signIn": "none"}
+            ]
+        }))
+        .unwrap();
+        let choices = interactive_launch_choices("openclaw", &result, &context);
+        let dashboard = &choices[0];
+        assert!(
+            !dashboard.detail.contains("in your browser"),
+            "{}",
+            dashboard.detail
+        );
+        assert!(
+            dashboard.detail.contains(&format!("Port {port} is in use")),
+            "{}",
+            dashboard.detail
+        );
+        drop(occupied);
+        let choices = interactive_launch_choices("openclaw", &result, &context);
+        assert!(
+            choices[0].detail.contains("in your browser"),
+            "{}",
+            choices[0].detail
+        );
     }
 
     #[test]

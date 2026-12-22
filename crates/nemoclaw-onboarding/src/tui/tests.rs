@@ -5525,6 +5525,33 @@ fn enter_on_a_compatible_endpoint_does_not_continue_with_a_placeholder() {
     assert_eq!(wizard.state().values().pointer(&endpoint), None);
     let error = wizard.error.clone().unwrap_or_default();
     assert!(error.contains("placeholder"), "{error}");
+    // The question is on screen; an internal field name adds nothing.
+    assert!(!error.contains("journey:"), "{error}");
+}
+
+#[test]
+fn a_model_question_without_suggestions_asks_only_for_an_id() {
+    let mut wizard = at_the_compatible_endpoint_question();
+    type_text(&mut wizard, "http://192.168.1.20:8000/v1");
+    wizard.press(key(KeyCode::Enter));
+    for _ in 0..6 {
+        let question = wizard.question().unwrap().unwrap();
+        if question.id().ends_with("/overrides/model") {
+            break;
+        }
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let question = wizard.question().unwrap().unwrap();
+    assert!(
+        question.id().ends_with("/overrides/model"),
+        "{}",
+        question.id()
+    );
+    assert!(question.choices().is_empty());
+    let shown = flat(&screen(&wizard, 140, 40));
+    assert!(!shown.contains("Pick a suggestion"), "{shown}");
+    assert!(shown.contains("Enter a model ID"), "{shown}");
 }
 
 #[test]
@@ -5549,6 +5576,9 @@ fn a_loopback_endpoint_is_accepted_and_the_review_says_the_sandbox_cannot_reach_
     }
     assert!(wizard.reviewing(), "{:?}", wizard.question());
     let review = review_text(&wizard).join(" ");
+    // The endpoint's review row has the same label as its rail step.
+    assert!(!review.contains("*: endpoint"), "{review}");
+    assert!(review.contains("Endpoint"), "{review}");
     assert!(
         review.contains("the sandbox can't reach this host's loopback"),
         "{review}"

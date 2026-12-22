@@ -723,7 +723,7 @@ impl JourneyWizard {
         }
         let result = self
             .answer_from_input(&question)
-            .and_then(|value| self.submit(value).map_err(|error| error.to_string()));
+            .and_then(|value| self.submit(value).map_err(|error| answer_error(&error)));
         if let Err(error) = result {
             self.error = Some(error);
         }
@@ -1009,7 +1009,7 @@ impl JourneyWizard {
             if question.required() {
                 self.error = Some("This question is required.".into());
             } else if let Err(error) = self.submit(None) {
-                self.error = Some(error.to_string());
+                self.error = Some(answer_error(&error));
             }
         }
     }
@@ -1187,4 +1187,16 @@ impl JourneyWizard {
 /// Whether the question `id` asks a model's token limit.
 fn is_token_limit(id: &str) -> bool {
     id.ends_with("/overrides/maxTokens") || id.ends_with("/extensions/context_window")
+}
+
+/// Why an answer was refused, for the screen that asks the question. A
+/// diagnostic's field names the question already shown, or the journey
+/// itself, so only the messages are said.
+fn answer_error(error: &Diagnostics) -> String {
+    error
+        .items()
+        .iter()
+        .map(|item| item.message())
+        .collect::<Vec<_>>()
+        .join("; ")
 }

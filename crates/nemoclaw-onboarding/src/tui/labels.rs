@@ -120,6 +120,13 @@ pub(super) fn description(question: &JourneyQuestion) -> Option<String> {
             nemoclaw_sdk::documentation_url(nemoclaw_authoring::BUILD_AGENT_IMAGES),
         ));
     }
+    // A model question with no suggestions, as for an endpoint without a
+    // catalog, can only take a typed ID.
+    if keys(question.id())[1] == "/spec/sandboxes/*/agent/inference/routes/*/overrides/model"
+        && question.choices().is_empty()
+    {
+        return Some("Enter a model ID that your provider serves.".into());
+    }
     question_text(question.id())
         .and_then(|text| text.description.clone())
         .or_else(|| question.description().map(str::to_owned))
