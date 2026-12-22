@@ -61,6 +61,7 @@ Use the owning guide for the selected credential type:
 | Generated managed vLLM key | Private file in a separate retained credential volume, available to runtime root and engine administrators. Recreation reuses it. Retiring the container does not erase the key. | [Managed service authentication](../agents-inference/inference.md#authenticating-a-managed-vllm-service) |
 | Generated external-Ollama proxy key | Private credential volume, available to proxy root and engine administrators. Retained across destroy and recreation and never forwarded to Ollama. | [Ollama proxy](../agents-inference/inference.md#using-external-ollama-through-a-managed-proxy) |
 | Brave or Tavily search key | Caller supplies the value. OpenShell holds it and replaces the agent's placeholder. Destroy removes managed registrations but does not revoke the upstream key. | [Web search](../agents-inference/agents.md#web-search) |
+| Slack bot or app-level token, or Discord bot token | Caller supplies the value. OpenShell holds it and replaces the agent's placeholder. Destroy removes managed registrations but does not revoke the token at the chat service. | [Messaging channels](../agents-inference/messaging.md#rotating-and-retiring-tokens) |
 
 Removing a caller's environment variable does not revoke an upstream key or erase a credential retained by a gateway.
 Unchanged apply does not automatically detect changed values behind the same reference.

@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One Hermes agent that answers in Slack over Socket Mode. OpenShell holds the
+# bot token and the app-level token, and the sandbox receives only their
+# placeholders. Replace the UID, image, endpoint, model, and Slack IDs, and set
+# SLACK_BOT_TOKEN and SLACK_APP_TOKEN on the host that runs apply.
+# docs/agents-inference/messaging.md covers the Slack app, the IDs to replace,
+# and how to verify a reply.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: slack-hermes
+  uid: f6e8342c-3e6c-4bb8-8fa8-04eb223508f0
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    assistant:
+      image:
+        # Replace with the digest from a current Hermes image build.
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      harness:
+        kind: nvidia.fabric.hermes
+        settings:
+          platforms:
+            slack: {enabled: true}
+          slack:
+            # Hermes applies allow_from to direct messages and group_allow_from
+            # to channels, so a sender allowed in both appears in both.
+            allow_from: [U0123456789]
+            group_allow_from: [U0123456789]
+            allowed_channels: [C0123456789]
+            # Hermes's defaults, stated so you can change them.
+            require_mention: true
+            reply_in_thread: true
+      agent:
+        name: assistant
+        integrations:
+          slack:
+            kind: api
+            endpoints: [https://slack.com]
+            credential:
+              env: SLACK_BOT_TOKEN
+            sandboxEnv: SLACK_BOT_TOKEN
+            rules:
+              - allow: {method: GET, path: /api/**}
+              - allow: {method: POST, path: /api/**}
+          slack-app:
+            kind: api
+            endpoints:
+              - https://slack.com/api/apps.connections.open
+              - wss://wss-primary.slack.com
+              - wss://wss-backup.slack.com
+            credential:
+              env: SLACK_APP_TOKEN
+            sandboxEnv: SLACK_APP_TOKEN
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b

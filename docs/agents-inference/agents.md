@@ -214,8 +214,9 @@ Don't infer native API availability from a tracing setting.
 
 Fabric 0.8.0 adds native messaging for managed Hermes and OpenClaw agents.
 Configure Hermes platforms under `harness.settings.platforms` and OpenClaw channels under `harness.settings.channel_config`.
-The adapter owns channel startup, credentials, and sender allowlists.
-Configure the sandbox's network policy to allow the selected service separately.
+The adapter owns channel startup and sender allowlists, and reads each token from a variable.
+Grant the selected service's hosts and register its tokens separately.
+[Connecting Messaging Channels](messaging.md) shows the whole configuration for Slack and Discord, with an example for each harness.
 Follow the pinned [Hermes messaging guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/hermes/hermes-messaging.mdx) or [OpenClaw messaging guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/openclaw/openclaw-messaging.mdx) for the settings each adapter requires.
 
 ## Defining and Attaching Integrations
