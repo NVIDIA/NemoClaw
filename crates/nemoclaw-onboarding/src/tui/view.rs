@@ -575,9 +575,10 @@ impl JourneyWizard {
                     *line = decode_line(line, scene, row_decode, index, 3);
                 }
             }
-            if let Some(images) = images {
+            if is_image_question {
                 let selected_ref = question.choices().get(selected).and_then(Value::as_str);
-                let detail = selected_ref.and_then(|reference| images.details.get(reference));
+                let detail = selected_ref
+                    .and_then(|reference| images.and_then(|images| images.details.get(reference)));
                 let created = detail
                     .and_then(|detail| detail.created)
                     .and_then(|created| time::OffsetDateTime::from_unix_timestamp(created).ok())
@@ -664,10 +665,10 @@ impl JourneyWizard {
             .and_then(|images| images.details.get(reference))
             .map(|details| details.tags.as_slice())
             .unwrap_or(&[]);
-        let agent = self.sandbox_harness_label(Some(question_id));
+        let subject = self.image_subject_label(Some(question_id));
         if self.capabilities.image_release(reference).is_some() {
             return (
-                summary::format_image_value(reference, agent.as_deref(), &self.capabilities),
+                summary::format_image_value(reference, subject.as_deref(), &self.capabilities),
                 digest,
                 ImageGroup::Official,
             );
@@ -677,7 +678,8 @@ impl JourneyWizard {
                 .iter()
                 .find_map(|tag| tag.rsplit_once(':').map(|(_, version)| version))
                 .filter(|version| is_real_tag(version));
-            let base = summary::format_image_value(reference, agent.as_deref(), &self.capabilities);
+            let base =
+                summary::format_image_value(reference, subject.as_deref(), &self.capabilities);
             let label = match version {
                 Some(version) => format!("{base} · {version}"),
                 None => base,
