@@ -64,14 +64,17 @@ impl JourneyState {
         Ok(())
     }
 
-    /// The tier the user chose, while the checklist still holds exactly its
-    /// presets. Custom, an edited selection, or no choice names no tier.
+    /// The tier the user chose, while the checklist holds exactly all of its
+    /// presets. Custom, an edited selection, a tier missing a preset the
+    /// template already defined, or no choice names no tier.
     pub fn network_tier(&self) -> Option<&str> {
-        self.decisions
-            .network_tier
-            .as_deref()
-            .filter(|tier| *tier != "custom")
-            .filter(|_| self.decisions.network_presets == self.decisions.network_tier_selection)
+        let name = self.decisions.network_tier.as_deref()?;
+        let tier = NETWORK_TIERS
+            .iter()
+            .find(|tier| tier.name == name && tier.name != "custom")?;
+        (self.decisions.network_presets == self.decisions.network_tier_selection
+            && self.decisions.network_presets.len() == tier.presets.len())
+        .then_some(tier.name)
     }
 
     /// Presets name OpenClaw and Hermes executables, so a harness without
@@ -593,6 +596,11 @@ mod tests {
         assert_eq!(
             grants["npm"]["endpoints"][0]["host"],
             "registry.example.com"
+        );
+        assert_eq!(
+            state.network_tier(),
+            None,
+            "a tier missing one of its presets is not named"
         );
     }
 

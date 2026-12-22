@@ -980,7 +980,7 @@ impl JourneyWizard {
                     .iter()
                     .map(|item| super::labels::choice(question, item))
                     .collect::<Vec<_>>();
-                super::summary::format_internet_grants(&grants, false, None)
+                super::summary::format_internet_grants(&grants, false, self.state().network_tier())
             }
             Some(Value::Array(items)) if items.is_empty() => "None".to_owned(),
             Some(Value::Array(items)) => items

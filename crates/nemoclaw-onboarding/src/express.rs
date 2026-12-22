@@ -306,6 +306,52 @@ mod tests {
     }
 
     #[test]
+    fn express_with_the_balanced_tier_fits_the_sandbox_policy_annotation() {
+        use nemoclaw_sdk::compile::{Generations, targets};
+        // OpenShell rejects an annotation value over this many bytes, and the
+        // sandbox's policy input is stored in one (#15363).
+        const ANNOTATION_VALUE_LIMIT: usize = 8192;
+        let capabilities = nemoclaw_authoring::Capabilities::available();
+        for host in [spark(), station(vec![gb300(0)])] {
+            let mut template = available(assess(&host, Ok(ENGINE))).template;
+            let digest = format!("@sha256:{}", "1".repeat(64));
+            template["spec"]["sandboxes"]["assistant"]["image"]["ref"] =
+                json!(format!("nc-fabric{digest}"));
+            template["spec"]["services"]["super"]["image"] =
+                json!(format!("nc-prototype-vllm{digest}"));
+            let state = crate::express_journey(&template, &capabilities).unwrap();
+            assert_eq!(state.network_tier(), Some("balanced"));
+            let resolution = state.resolve(&capabilities).unwrap();
+            let document = resolution
+                .assessment()
+                .document()
+                .expect("Express with its images is complete");
+            let generations: Generations = [
+                "workspace",
+                "provider",
+                "sandbox",
+                "managed_gateway",
+                "inference_service",
+                "vllm_service",
+            ]
+            .map(|kind| (kind.into(), "a".repeat(32)))
+            .into();
+            let rows = targets(document, &generations).unwrap();
+            let policy = &rows
+                .iter()
+                .find(|row| row.kind == "sandbox")
+                .unwrap()
+                .values["policy_json"];
+            assert!(
+                policy.len() <= ANNOTATION_VALUE_LIMIT,
+                "{:?}'s policy input is {} bytes",
+                host.firmware,
+                policy.len()
+            );
+        }
+    }
+
+    #[test]
     fn a_dgx_spark_gets_its_live_case_bound_to_this_engine_with_images_left_to_discovery() {
         let express = available(assess(&spark(), Ok(ENGINE)));
         assert_eq!(express.platform, Platform::DgxSpark);

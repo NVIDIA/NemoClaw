@@ -4741,6 +4741,12 @@ fn the_default_balanced_tier_prechecks_its_presets() {
     wizard.advance();
     let grants = &wizard.state().values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
     assert_eq!(grants.as_object().unwrap().len(), 8, "{grants}");
+    let rail = flat(&screen(&wizard, 160, 60));
+    assert!(
+        rail.contains("Balanced — the model endpoint")
+            && !rail.contains("Isolated — only the model endpoint"),
+        "the step list agrees with review: {rail}"
+    );
 }
 
 #[test]
