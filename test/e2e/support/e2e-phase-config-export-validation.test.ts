@@ -152,6 +152,11 @@ function dependencies(
       options.removeDirectory ??
       ((directory) => fs.rmSync(directory, { force: true, recursive: true })),
     validateWithPinnedV1: () => PINNED_CONSUMER_EVIDENCE,
+    // Keep these tests off GitHub if an export ever carries a release line.
+    releasePins: {
+      latestStableRelease: async () => "v0.1.0",
+      releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
+    },
   };
 }
 
@@ -898,42 +903,33 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     expect(test.writes.at(-1)).not.toHaveProperty("export");
     expect(JSON.stringify(test.writes.at(-1))).not.toContain(SECRET);
   });
-  it("withholds export metadata when a comment contains a base64 fixture secret (#11485)", async () => {
-    const encodedSecret = Buffer.from(SECRET, "utf8").toString("base64");
-    const raw = `${JSON.stringify(document())}\n# ${encodedSecret}\n`;
-    expect(raw).not.toContain(SECRET);
-    const test = fixture({ host: successfulHost(raw), secret: SECRET });
+  it.each([
+    ["base64", (secret: Buffer) => secret.toString("base64")],
+    [
+      "percent-encoded",
+      (secret: Buffer) =>
+        [...secret].map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join(""),
+    ],
+  ] as const)(
+    "withholds export metadata when a comment contains a %s fixture secret (#11485)",
+    async (_name, encode) => {
+      const encodedSecret = encode(Buffer.from(SECRET, "utf8"));
+      const raw = `${JSON.stringify(document())}\n# ${encodedSecret}\n`;
+      expect(raw).not.toContain(SECRET);
+      const test = fixture({ host: successfulHost(raw), secret: SECRET });
 
-    await captureFailure(test.phase.from(target("required"), instance()));
+      await captureFailure(test.phase.from(target("required"), instance()));
 
-    expect(test.writes.at(-1)).toMatchObject({
-      classification: "failure",
-      failureStage: "security",
-      security: { knownSecretsAbsent: false },
-    });
-    expect(test.writes.at(-1)).not.toHaveProperty("export");
-    expect(JSON.stringify(test.writes.at(-1))).not.toContain(SECRET);
-    expect(JSON.stringify(test.writes.at(-1))).not.toContain(encodedSecret);
-  });
-  it("withholds export metadata when a comment contains a percent-encoded fixture secret (#11485)", async () => {
-    const encodedSecret = [...Buffer.from(SECRET, "utf8")]
-      .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
-      .join("");
-    const raw = `${JSON.stringify(document())}\n# ${encodedSecret}\n`;
-    expect(raw).not.toContain(SECRET);
-    const test = fixture({ host: successfulHost(raw), secret: SECRET });
-
-    await captureFailure(test.phase.from(target("required"), instance()));
-
-    expect(test.writes.at(-1)).toMatchObject({
-      classification: "failure",
-      failureStage: "security",
-      security: { knownSecretsAbsent: false },
-    });
-    expect(test.writes.at(-1)).not.toHaveProperty("export");
-    expect(JSON.stringify(test.writes.at(-1))).not.toContain(SECRET);
-    expect(JSON.stringify(test.writes.at(-1))).not.toContain(encodedSecret);
-  });
+      expect(test.writes.at(-1)).toMatchObject({
+        classification: "failure",
+        failureStage: "security",
+        security: { knownSecretsAbsent: false },
+      });
+      expect(test.writes.at(-1)).not.toHaveProperty("export");
+      expect(JSON.stringify(test.writes.at(-1))).not.toContain(SECRET);
+      expect(JSON.stringify(test.writes.at(-1))).not.toContain(encodedSecret);
+    },
+  );
   it("withholds export metadata when a comment contains a doubly encoded fixture secret (#11485)", async () => {
     const encodedSecret = [...Buffer.from(SECRET, "utf8")]
       .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
