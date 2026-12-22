@@ -1122,6 +1122,16 @@ assert_status_mode disabled
     expect(env.RANDOM_RUNNER_SECRET).toBeUndefined();
   });
 
+  it("passes the onboarding model to downstream cloud checks", () => {
+    const env = buildCloudExperimentalCommandEnv(
+      "deepagents-sandbox",
+      "secret-key",
+      { NEMOCLAW_MODEL: "unavailable-model" },
+      { model: "nvidia/nemotron-3.5-super-vl-120b-a12b" },
+    );
+    expect(env.CLOUD_EXPERIMENTAL_MODEL).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+  });
+
   it("forwards the immutable base reference only for the fresh Deep Agents Code re-onboard", () => {
     const baseImageReference = `${DCODE_BASE_IMAGE}@sha256:${"a".repeat(64)}`;
     const env = buildCloudExperimentalCommandEnv(

@@ -4,8 +4,8 @@
 #
 # Case: the stock Deep Agents Code sandbox resolves the Nemotron 3 Ultra
 # harness profile, and the installed managed resolver supplies the reviewed
-# Ultra template argument, before later checks intentionally rerun onboarding
-# with another model.
+# Ultra template argument. The live inference model is selected independently;
+# both Ultra aliases are checked offline even when live inference uses another model.
 #
 # This runtime contract builds the same pre-resolved ChatOpenAI settings that
 # DCode uses, then inspects the selected built-in profile. It never invokes the
@@ -127,7 +127,8 @@ assert bootstrap_hash == EXPECTED_BOOTSTRAP_SHA256, bootstrap_hash
 config = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 default_model = config["models"]["default"]
 configured_model_id = default_model.removeprefix("openai:")
-assert configured_model_id in MANAGED_MODEL_IDS, default_model
+expected_model_id = sys.argv[2]
+assert configured_model_id == expected_model_id, (default_model, expected_model_id)
 
 provider = config["models"]["providers"]["openai"]
 assert provider["models"] == [configured_model_id]
@@ -139,7 +140,7 @@ assert provider["enabled"] is True
 REQUIRES_NONEMPTY_CONTENT = sys.argv[1].rstrip("/") != "https://integrate.api.nvidia.com/v1"
 expected_params = {"use_responses_api": False}
 expected_kwargs = {"use_responses_api": False}
-if REQUIRES_NONEMPTY_CONTENT:
+if REQUIRES_NONEMPTY_CONTENT and configured_model_id in MANAGED_MODEL_IDS:
     expected_params[configured_model_id] = {"extra_body": EXPECTED_EXTRA_BODY}
     expected_kwargs["extra_body"] = EXPECTED_EXTRA_BODY
 assert provider["params"] == expected_params
@@ -280,14 +281,19 @@ class ProfileOnlyChatOpenAI(ChatOpenAI):
 
 
 def make_model(model_id):
+    profile_kwargs = {"use_responses_api": False}
+    if REQUIRES_NONEMPTY_CONTENT and model_id in MANAGED_MODEL_IDS:
+        profile_kwargs["extra_body"] = EXPECTED_EXTRA_BODY
     model = ProfileOnlyChatOpenAI(
         model=model_id,
         api_key="nemoclaw-managed-placeholder",
         base_url=provider["base_url"],
-        **model_kwargs,
+        **profile_kwargs,
     )
     assert model.extra_body == (
-        EXPECTED_EXTRA_BODY if REQUIRES_NONEMPTY_CONTENT else None
+        EXPECTED_EXTRA_BODY
+        if REQUIRES_NONEMPTY_CONTENT and model_id in MANAGED_MODEL_IDS
+        else None
     )
     return model
 
@@ -471,10 +477,10 @@ sandbox_exec "test -x /opt/venv/bin/python3" >/dev/null || fail "/opt/venv/bin/p
 profile_source="$(profile_contract_source)"
 profile_output="$(
   openshell sandbox exec --name "$SANDBOX_NAME" -- \
-    /opt/venv/bin/python3 -I -c "$profile_source" "$HOSTED_ENDPOINT" 2>&1
+    /opt/venv/bin/python3 -I -c "$profile_source" "$HOSTED_ENDPOINT" "${CLOUD_EXPERIMENTAL_MODEL:-${NEMOCLAW_MODEL:-nvidia/nvidia/nemotron-3-ultra}}" 2>&1
 )" || fail "Nemotron Ultra harness profile contract failed: $profile_output"
 printf '%s\n' "$profile_output" | grep -Fq "NEMOCLAW_NEMOTRON_ULTRA_PROFILE_OK:" || fail "profile verification marker is missing"
-pass "configured ChatOpenAI resolves the complete Nemotron Ultra profile without inference"
+pass "both Ultra aliases resolve the complete Nemotron profile without inference"
 printf '%s\n' "$profile_output" | grep -Fq "NEMOCLAW_MANAGED_RESOLVER_CONTRACT_OK:" || fail "managed resolver contract marker is missing"
 pass "installed managed resolver matches the tested Ultra, non-Ultra, provider, and network contracts without inference"
 

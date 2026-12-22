@@ -4,6 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { DEFAULT_CLOUD_MODEL } from "../../../src/lib/inference/config.ts";
+import { BUILD_ENDPOINT_URL } from "../../../src/lib/inference/provider-models.ts";
 import { liveTargetTimeoutContract } from "../../../tools/e2e/onboard-timeout-contract.mts";
 import { testTimeout } from "../../helpers/timeouts.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
@@ -117,9 +119,12 @@ for (const [targetIndex, target] of listTargets().entries()) {
       }
       progress.phase("prepare the target lifecycle prerequisites");
       progress.phase("onboard the registry-selected sandbox");
+      const model =
+        process.env.NEMOCLAW_ENDPOINT_URL === BUILD_ENDPOINT_URL ? DEFAULT_CLOUD_MODEL : undefined;
       const instance = await onboard.from(ready, {
         sandboxName: `e2e-reg-${targetIndex.toString(36)}`,
         dcodeBaseImageReference,
+        model,
         ...(timeoutContract.commandTimeoutMs === undefined
           ? {}
           : { timeoutMs: timeoutContract.commandTimeoutMs }),
@@ -164,6 +169,7 @@ for (const [targetIndex, target] of listTargets().entries()) {
           artifacts,
           cleanup,
           dcodeBaseImageReference,
+          model,
           host,
           secrets,
         });

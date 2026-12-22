@@ -176,6 +176,77 @@ describe("onboarding phase fixture", () => {
     expect(runner.calls[0]?.options?.env?.[DCODE_BASE_IMAGE_ENV]).toBeUndefined();
   });
 
+  it.each([
+    ["cloud-openclaw", 0, "onboarded", "required", true],
+    ["cloud-langchain-deepagents-code", 0, "onboarded", "required", true],
+    [
+      "cloud-openclaw-policy-custom-missing-presets",
+      1,
+      "NEMOCLAW_POLICY_PRESETS is required when NEMOCLAW_POLICY_MODE=custom.",
+      "required",
+      true,
+    ],
+    ["cloud-openclaw-no-docker", 1, "Docker is required before onboarding", "missing", false],
+  ] as const)(
+    "passes the selected model through %s",
+    async (onboarding, exitCode, output, expectation, available) => {
+      const runner = new FakeRunner();
+      runner.enqueue(shellResult(exitCode, output));
+      const cleanup = new FakeCleanup();
+      const onboard = new OnboardingPhaseFixture(
+        new HostCliClient(runner),
+        new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" }),
+        cleanup,
+      );
+      const environment = ready({
+        onboarding,
+        runtimeProvider: { ...ready().runtimeProvider, expectation, available },
+      });
+      await withProcessEnvironment(
+        {
+          [DCODE_BASE_IMAGE_ENV]: DCODE_BASE_IMAGE_REF,
+          NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
+          NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1",
+          NEMOCLAW_MODEL: "unavailable-model",
+          NEMOCLAW_COMPAT_MODEL: "unavailable-model",
+        },
+        () =>
+          onboard.from(environment, {
+            sandboxName: "e2e-model",
+            model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          }),
+      );
+      expect(runner.calls[0]?.options?.env).toMatchObject({
+        NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1",
+        COMPATIBLE_API_KEY: "secret-token",
+      });
+      expect(cleanup.calls).toHaveLength(1);
+    },
+  );
+
+  it("preserves a caller's model when no model option is supplied", async () => {
+    const runner = new FakeRunner();
+    runner.enqueue(shellResult(0, "onboarded"));
+    const onboard = new OnboardingPhaseFixture(
+      new HostCliClient(runner),
+      new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" }),
+    );
+    await withProcessEnvironment(
+      {
+        NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
+        NEMOCLAW_MODEL: "caller-model",
+        NEMOCLAW_COMPAT_MODEL: "legacy-model",
+      },
+      () => onboard.from(ready()),
+    );
+    expect(runner.calls[0]?.options?.env).toMatchObject({
+      NEMOCLAW_MODEL: "caller-model",
+      NEMOCLAW_COMPAT_MODEL: "caller-model",
+    });
+  });
+
   it("passes a caller-selected final-handoff timeout to the public command (#9622)", async () => {
     const runner = new FakeRunner();
     runner.enqueue(shellResult(0, "onboarded\n"));
