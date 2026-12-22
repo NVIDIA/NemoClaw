@@ -16,8 +16,10 @@ vi.mock("../../src/lib/adapters/config/live-export-source", async (importOrigina
   createLiveExportSnapshotReader: mocks.createLiveExportSnapshotReader,
 }));
 
-vi.mock("../../src/lib/adapters/config/v1-release-pins", () => ({
+vi.mock("../../src/lib/adapters/config/v1-release-pins", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/lib/adapters/config/v1-release-pins")>()),
   lookupV1ImagePin: mocks.lookupV1ImagePin,
+  latestV1Release: async () => undefined,
 }));
 
 import ConfigExportCommand from "../../src/commands/config/export";
@@ -124,13 +126,18 @@ async function runCliExport(observed: ObservedExportSnapshot, extraArgs: readonl
 
   try {
     await ConfigExportCommand.run(["alpha", "--output", outputPath, ...extraArgs], process.cwd());
-    return {
-      outputMode: fs.statSync(outputPath).mode & 0o777,
-      publishedYaml: fs.readFileSync(outputPath, "utf8"),
-      readCount,
-      stderr: stderrChunks.join(""),
-      stdout: stdoutChunks.join(""),
-    };
+    const descriptor = fs.openSync(outputPath, "r");
+    try {
+      return {
+        outputMode: fs.fstatSync(descriptor).mode & 0o777,
+        publishedYaml: fs.readFileSync(descriptor, "utf8"),
+        readCount,
+        stderr: stderrChunks.join(""),
+        stdout: stdoutChunks.join(""),
+      };
+    } finally {
+      fs.closeSync(descriptor);
+    }
   } finally {
     console.log = originalConsoleLog;
     console.error = originalConsoleError;
