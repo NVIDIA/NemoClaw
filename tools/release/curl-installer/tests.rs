@@ -644,7 +644,7 @@ fn rerunning_the_installer_where_deployment_yaml_exists_keeps_it_and_names_the_n
         "deployment.yaml already exists".to_owned(),
         format!("{} plan deployment.yaml", cli.display()),
         format!("{} apply deployment.yaml", cli.display()),
-        format!("{} onboard --output", cli.display()),
+        format!("change to an empty directory and run: {} onboard", cli.display()),
     ] {
         assert!(
             output.contains(&next),
@@ -685,7 +685,29 @@ fn upgrading_where_an_earlier_release_saved_deployment_yaml_names_that_releases_
         !next.contains("apply deployment.yaml"),
         "the next steps don't apply the earlier release's deployment with this one:\n{output}"
     );
-    assert!(next.contains("onboard --output"), "{output}");
+    assert!(
+        next.contains("change to an empty directory and run:") && !next.contains("--output"),
+        "another deployment starts in its own directory, with its own state:\n{output}"
+    );
+}
+
+#[test]
+fn no_onboard_where_deployment_yaml_exists_names_its_next_steps_not_onboarding() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.1");
+    fixture.latest("v0.1.1");
+    fs::write(fixture.home.join("deployment.yaml"), "kept\n").unwrap();
+
+    let output = fixture.install_in_terminal(&["--no-onboard"]);
+
+    assert_success(&output);
+    let output = text(&output);
+    assert_eq!(fixture.cli_log(), "", "onboarding doesn't start:\n{output}");
+    assert!(output.contains("deployment.yaml already exists"), "{output}");
+    assert!(
+        !output.contains("Next, create deployment YAML"),
+        "the output doesn't suggest creating YAML that exists:\n{output}"
+    );
 }
 
 #[test]

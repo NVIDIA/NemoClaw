@@ -693,6 +693,14 @@ impl JourneyWizard {
             lines.extend(target_lines(assessment, true));
             lines.push(Line::from(""));
         }
+        // An image chosen without its question on screen still needs this.
+        if let Some(warning) = &self.release_warning {
+            lines.push(Line::from(Span::styled(
+                terminal_text(warning),
+                Style::new().fg(WARNING),
+            )));
+            lines.push(Line::from(""));
+        }
         let Some(document) = resolution.materialized_document() else {
             if let Some(assessment) = assessment.filter(|_| !blocked) {
                 lines.extend(target_lines(assessment, false));

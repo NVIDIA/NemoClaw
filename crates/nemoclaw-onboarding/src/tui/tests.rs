@@ -596,6 +596,18 @@ fn review_names_the_default_balanced_tier_without_saving_a_tier() {
     assert!(internet.is_some() && internet < yaml, "{lines:#?}");
 }
 
+#[test]
+fn review_repeats_why_release_images_were_unavailable() {
+    let mut wizard = reviewing_wizard_with("nvidia.fabric.openclaw");
+    wizard.release_warning =
+        Some("Release image suggestions are unavailable for v0.1.2: offline.".into());
+    let text = review_text(&wizard).join("\n");
+    assert!(
+        text.contains("Release image suggestions are unavailable for v0.1.2: offline."),
+        "{text}"
+    );
+}
+
 /// The review's lines as plain text.
 fn review_text(wizard: &JourneyWizard) -> Vec<String> {
     wizard

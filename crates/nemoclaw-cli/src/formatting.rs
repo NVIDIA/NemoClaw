@@ -1220,21 +1220,34 @@ fn binds_another_deployment(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// The state directory to retry in when `state_dir` holds another deployment:
-/// a sibling such as `.nemoclaw-2` that already holds the deployment `uid`
-/// names, or else the first sibling that doesn't exist yet.
+/// a sibling directory, under any name, that already holds the deployment
+/// `uid` names, or else the first numbered sibling, such as `.nemoclaw-2`,
+/// that doesn't exist yet.
 fn separate_state_dir(state_dir: &std::path::Path, uid: Option<&str>) -> PathBuf {
     let Some(name) = state_dir.file_name() else {
         return state_dir.join(".nemoclaw");
     };
-    let name = name.to_string_lossy();
-    let siblings = (2..100).map(|number| state_dir.with_file_name(format!("{name}-{number}")));
     if let Some(uid) = uid
-        && let Some(holder) = siblings
-            .clone()
+        && let Some(holder) = state_dir
+            .parent()
+            .map(|parent| {
+                if parent.as_os_str().is_empty() {
+                    std::path::Path::new(".")
+                } else {
+                    parent
+                }
+            })
+            .and_then(|parent| std::fs::read_dir(parent).ok())
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| state_dir.with_file_name(entry.file_name()))
+            .filter(|candidate| candidate != state_dir)
             .find(|candidate| state_uid(candidate).as_deref() == Some(uid))
     {
         return holder;
     }
+    let name = name.to_string_lossy();
     (2..)
         .map(|number| state_dir.with_file_name(format!("{name}-{number}")))
         .find(|candidate| !candidate.exists())
@@ -1517,6 +1530,21 @@ mod tests {
     use super::*;
     use clap::Parser;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_conflict_retry_finds_this_deployments_state_under_any_sibling_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        let intent = |uid: &str| json!({"document": {"metadata": {"uid": uid}}}).to_string();
+        for (sibling, uid) in [(".nemoclaw", "other"), (".nemoclaw-first", "mine")] {
+            std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
+            std::fs::write(dir.path().join(sibling).join("intent.json"), intent(uid)).unwrap();
+        }
+        assert_eq!(
+            separate_state_dir(&state, Some("mine")),
+            dir.path().join(".nemoclaw-first")
+        );
+    }
 
     #[test]
     fn a_gateway_kind_change_is_not_retried_in_a_separate_state_directory() {

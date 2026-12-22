@@ -42,6 +42,7 @@ cargo release-check "$rc" "$commit"
 ```
 
 The command checks the candidate number against NVIDIA/NemoClaw's remote tags, rejects a patch with an existing final tag, and checks that the commit belongs to `v1` and includes the rescan workflow.
+It also refuses a commit whose `docs/get-started/install.md` `TAG=` lines name another release, because the public docs are built from the tag.
 It renders the final notes from that commit, independent of your working tree. Review the output for accuracy.
 For an early QA candidate only, add `--early` to preview RC notes without the final changelog requirement.
 Any later commit, even a documentation fix, needs a new RC and sign-off.

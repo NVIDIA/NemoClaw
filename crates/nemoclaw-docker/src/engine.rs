@@ -241,7 +241,8 @@ impl Engine {
 
     /// [`remote`], except that a local socket or pipe that refuses this user
     /// or that nothing answers on names this engine and how to reach it.
-    fn remote(&self, error: &bollard::errors::Error) -> Error {
+    /// Use it for any request made through [`Engine::api`].
+    pub fn remote(&self, error: &bollard::errors::Error) -> Error {
         match local_connection_failure(&self.endpoint, error) {
             Some(cause) => ObservationError::EngineUnavailable {
                 endpoint: self.endpoint.as_str().into(),
