@@ -118,7 +118,19 @@ const REPRESENTABLE_BRIDGE_ENDPOINT_KEYS = new Set([
 
 function normalizeSubtreePath(rawPath: string): string {
   if (rawPath === "/**" || rawPath === "/") return "/";
-  return rawPath.endsWith("/**") ? rawPath.slice(0, -3) || "/" : rawPath;
+  return (rawPath.endsWith("/**") ? rawPath.slice(0, -3) : rawPath).replace(/\/+$/gu, "") || "/";
+}
+
+/**
+ * Return the normalized subtree base (`"/"` or `"/mcp"`) only when the OpenShell policy endpoint
+ * grants a full path subtree (`undefined`, `"/**"`, or `"${base}/**"`). Exact paths such as `"/"`
+ * or `"/mcp"` without `"/**"` return `null` so export never widens an exact path into a v1
+ * `Rules::Subtree` (`"${pathname}/**"`) API integration.
+ */
+function parseSubtreeGrantBasePath(rawEndpointPath: unknown): string | null {
+  if (rawEndpointPath === undefined || rawEndpointPath === "/**") return "/";
+  if (typeof rawEndpointPath !== "string" || !rawEndpointPath.endsWith("/**")) return null;
+  return rawEndpointPath.slice(0, -3).replace(/\/+$/gu, "") || "/";
 }
 
 function isRepresentableCredentialBinding(raw: unknown): boolean {
@@ -131,6 +143,7 @@ function isRepresentableBridgeEndpointSurface(endpoint: Record<string, unknown>)
   if (!Object.keys(endpoint).every((key) => REPRESENTABLE_BRIDGE_ENDPOINT_KEYS.has(key))) {
     return false;
   }
+  if (parseSubtreeGrantBasePath(endpoint.path) === null) return false;
   if (endpoint.protocol !== undefined && endpoint.protocol !== "rest") return false;
   if (endpoint.access !== undefined && endpoint.access !== "full") return false;
   if (endpoint.tls !== undefined && endpoint.tls !== "terminate") return false;
@@ -161,7 +174,7 @@ function parsePolicyEndpointSummary(
   if (!ALLOWED_BRIDGE_PROTOCOLS.has(endpoint.protocol as string | undefined)) return null;
   if (typeof endpoint.host !== "string") return null;
   const port = typeof endpoint.port === "number" ? endpoint.port : 443;
-  const path = typeof endpoint.path === "string" ? endpoint.path : "/";
+  const path = typeof endpoint.path === "string" ? endpoint.path : "/**";
   const providerName = extractBindingProvider(endpoint);
   return {
     host: endpoint.host.toLowerCase(),
@@ -278,9 +291,10 @@ function isCompatibleGeneralHttpEndpoint(endpoint: Record<string, unknown>): boo
 }
 
 function coversSubtreePath(rawEndpointPath: unknown, targetPath: string): boolean {
-  if (typeof rawEndpointPath !== "string") return true;
-  const base = normalizeSubtreePath(rawEndpointPath);
-  return base === "/" || targetPath === base || targetPath.startsWith(`${base}/`);
+  const base = parseSubtreeGrantBasePath(rawEndpointPath);
+  if (base === null) return false;
+  const normalizedTarget = targetPath.replace(/\/+$/gu, "") || "/";
+  return base === "/" || normalizedTarget === base || normalizedTarget.startsWith(`${base}/`);
 }
 
 function isUnrestrictedSubtreePolicyEndpoint(
@@ -328,8 +342,8 @@ function normalizeRemoteTransport(raw: string): "streamable-http" | "sse" | null
 }
 
 function matchesMcpBridgeUrl(url: URL, bridge: PolicyMcpBridgeSummary): boolean {
-  const port = Number.parseInt(url.port || (url.protocol === "https:" ? "443" : "80"), 10);
-  const path = url.pathname || "/";
+  const port = Number.parseInt(url.port || (url.protocol === "https:" ? 443 : 80).toString(), 10);
+  const path = url.pathname.replace(/\/+$/gu, "") || "/";
   return (
     url.hostname.toLowerCase() === bridge.host &&
     port === bridge.port &&

@@ -589,6 +589,7 @@ export interface McpBridgePolicyFixtureOptions {
   readonly explicitRules?: ReadonlyArray<{
     readonly allow: { readonly method: string; readonly path: string };
   }>;
+  readonly exactPath?: boolean;
   readonly restRepresentable?: boolean;
 }
 
@@ -596,15 +597,21 @@ function buildRestBridgeFixtureEndpoint(
   parsedUrl: URL,
   providerName: string,
   resolved: Required<
-    Omit<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "binaries" | "explicitRules">
+    Omit<
+      McpBridgePolicyFixtureOptions,
+      "enforcement" | "allowedIps" | "binaries" | "explicitRules" | "exactPath"
+    >
   > &
-    Pick<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "explicitRules">,
+    Pick<
+      McpBridgePolicyFixtureOptions,
+      "enforcement" | "allowedIps" | "explicitRules" | "exactPath"
+    >,
 ): Record<string, unknown> {
   const subtreePath = `${parsedUrl.pathname.replace(/\/+$/gu, "")}/**`;
   return {
     host: parsedUrl.hostname,
     port: 443,
-    path: resolved.explicitRules ? parsedUrl.pathname : subtreePath,
+    path: resolved.explicitRules || resolved.exactPath ? parsedUrl.pathname : subtreePath,
     protocol: "rest",
     credential_binding: { provider: providerName },
     ...(resolved.explicitRules
@@ -622,9 +629,15 @@ function buildMcpBridgeFixtureEndpoint(
   targetUrl: string,
   providerName: string,
   resolved: Required<
-    Omit<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "binaries" | "explicitRules">
+    Omit<
+      McpBridgePolicyFixtureOptions,
+      "enforcement" | "allowedIps" | "binaries" | "explicitRules" | "exactPath"
+    >
   > &
-    Pick<McpBridgePolicyFixtureOptions, "enforcement" | "allowedIps" | "explicitRules">,
+    Pick<
+      McpBridgePolicyFixtureOptions,
+      "enforcement" | "allowedIps" | "explicitRules" | "exactPath"
+    >,
 ): Record<string, unknown> {
   const parsedUrl = new URL(targetUrl);
   if (resolved.restRepresentable) {

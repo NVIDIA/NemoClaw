@@ -170,9 +170,11 @@ const READ_WRITE_METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"] as
 /**
  * The v1 search API for each v0 web-search provider profile in
  * `nemoclaw-blueprint/provider-profiles`, with the profile's endpoint, key placement, and allowed
- * requests. v1 sends an `api` key with every method on every path when `rules` is omitted, so
- * Brave's read-write grant is written as rules. `sandboxEnv` is the variable that OpenClaw's
- * plugin, or Hermes's Tavily client, reads.
+ * requests. When `rules` is omitted (`nemoclaw_openshell::api::Rules::Subtree`), v1 sends an `api`
+ * key with every method on each endpoint URL's `${pathname}/**` subtree—which is `/**` for a bare
+ * host origin like `https://api.search.brave.com`—so Brave's `read-write` grant (excluding
+ * `DELETE`) and Tavily's two exact paths are written as `rules`. `sandboxEnv` is the variable that
+ * OpenClaw's plugin, or Hermes's Tavily client, reads.
  */
 export const SEARCH_API_DEFINITIONS = {
   brave: {
@@ -488,6 +490,17 @@ function exportSandbox(
   };
 }
 
+/**
+ * Project a verified subtree-authorized MCP credential into a v1 `kind: api` integration.
+ *
+ * In v1 (`crates/nemoclaw-openshell/src/api.rs`, `Rules::Subtree`), omitting `rules` compiles
+ * `endpoints: [apiIntegrationEndpointUrl(server.url)]` to `{ host, port, path: "${pathname}/**",
+ * protocol: "rest", access: "full" }`, restricting credential attachment to that exact path
+ * subtree and never authorizing sibling paths on the same host (whereas setting `rules` selects
+ * `Rules::Rest`, which rejects non-root URL paths in v1 and is unsupported by published releases
+ * predating #15365 such as `v0.1.0`). `verify-agent-tooling.ts` admits this projection and drops
+ * `mcp_bridge_*` only when the source policy already grants `access: full` on `${pathname}/**`.
+ */
 function buildMcpApiIntegration(server: VerifiedRemoteMcpServer): V1Alpha1ApiIntegration {
   const cred = server.credential!;
   const customBearerHeader =

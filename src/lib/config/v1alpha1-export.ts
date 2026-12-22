@@ -160,7 +160,13 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
 /** An OpenShell allow rule: the method and path glob the key is sent with. */
 export type V1Alpha1ExportApiRule = Readonly<{ allow: Readonly<{ method: string; path: string }> }>;
 
-/** A key-authenticated HTTP API whose key OpenShell holds and sends only with the allowed requests. */
+/**
+ * A key-authenticated HTTP API (`crates/nemoclaw-openshell/src/api.rs`).
+ * When `rules` is omitted (`Rules::Subtree`), v1 compiles each URL in `endpoints` to
+ * `{ host, port, path: "${pathname}/**", protocol: "rest", access: "full" }`, scoping credential
+ * injection strictly to that URL's path subtree (and never sibling paths on the same host).
+ * When `rules` is set (`Rules::Rest`), `endpoints` must be a single pathless origin URL.
+ */
 export type V1Alpha1ApiIntegration = Readonly<{
   kind: "api";
   endpoints: readonly string[];

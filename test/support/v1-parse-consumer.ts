@@ -55,10 +55,20 @@ function consumerEnvironment(values: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...environment, ...(protoc ? { PROTOC: protoc } : {}), ...values };
 }
 
+export interface V1CompiledApiEndpoint {
+  readonly host: string;
+  readonly port: number;
+  readonly path: string;
+  readonly protocol: string;
+  readonly rules: ReadonlyArray<{ readonly method: string; readonly path: string }>;
+}
+
 export interface V1ParseEvidence {
   revision: typeof V1ALPHA1_CHECKED_REVISION;
   /** The document as the pinned v1 SDK parsed it, after v1 defaulting. */
   document: Record<string, any>;
+  /** Each `kind: api` integration compiled by `nemoclaw_openshell::api::definition`. */
+  apiProfiles?: Readonly<Record<string, { readonly endpoints: readonly V1CompiledApiEndpoint[] }>>;
 }
 
 /** Extract the pinned v1 revision with the consumer example into `consumer`, which must not exist. */
@@ -97,6 +107,15 @@ function prepareSharedWorkspace(root: string) {
       fs.rmSync(staging, { force: true, recursive: true });
     }
   }
+  const installedExample = path.join(
+    consumer,
+    "crates/nemoclaw-sdk/examples/config_export_compatibility.rs",
+  );
+  const sourceBytes = fs.readFileSync(CONSUMER_SOURCE);
+  if (!fs.existsSync(installedExample) || !fs.readFileSync(installedExample).equals(sourceBytes)) {
+    fs.mkdirSync(path.dirname(installedExample), { recursive: true });
+    fs.writeFileSync(installedExample, sourceBytes);
+  }
   return { root, consumer, shared: true };
 }
 
@@ -124,6 +143,7 @@ export function createV1ParseConsumer() {
       const invocation = fs.mkdtempSync(path.join(root, "parse-"));
       const input = path.join(invocation, "export.yaml");
       const output = path.join(invocation, "document.json");
+      const apiProfilesOutput = path.join(invocation, "api-profiles.json");
       try {
         fs.writeFileSync(input, raw, { mode: 0o600 });
         try {
@@ -146,6 +166,7 @@ export function createV1ParseConsumer() {
                 CARGO_PROFILE_DEV_DEBUG: "0",
                 NEMOCLAW_V1_CONFIG_INPUT: input,
                 NEMOCLAW_V1_DOCUMENT_OUTPUT: output,
+                NEMOCLAW_V1_API_PROFILES_OUTPUT: apiProfilesOutput,
               }),
               maxBuffer: 10 * 1024 * 1024,
               stdio: "pipe",
@@ -162,6 +183,7 @@ export function createV1ParseConsumer() {
         return {
           revision: V1ALPHA1_CHECKED_REVISION,
           document: JSON.parse(fs.readFileSync(output, "utf8")),
+          apiProfiles: JSON.parse(fs.readFileSync(apiProfilesOutput, "utf8")),
         };
       } finally {
         fs.rmSync(invocation, { force: true, recursive: true });

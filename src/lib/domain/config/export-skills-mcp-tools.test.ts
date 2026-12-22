@@ -939,6 +939,12 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       category: "unsupported",
     },
     {
+      label: "managed MCP bridge with exact non-subtree path (/mcp without /**)",
+      mutate: () => managedBookingsBridgeCase({ exactPath: true }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
       label: "remote MCP URL with a credential value under a non-credential query key",
       mutate: () => ({
         ...snapshot(),
@@ -1085,6 +1091,17 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
           endpoints: ["https://bookings.example.com/mcp"],
           credentialReference: "BOOKINGS_API_KEY",
         },
+      });
+      expect(parsedOpenClaw.apiProfiles?.["mcp-bookings"]).toEqual({
+        endpoints: [
+          {
+            host: "bookings.example.com",
+            port: 443,
+            path: "/mcp/**",
+            protocol: "rest",
+            rules: [],
+          },
+        ],
       });
       expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["mcp-bookings"]);
       expect(parsedOpenClaw.document.spec.sandboxes.alpha.harness.settings).toEqual({
