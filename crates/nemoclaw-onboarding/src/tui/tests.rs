@@ -5784,3 +5784,212 @@ async fn escape_during_a_read_skips_it_and_keeps_the_question_on_screen() {
         "a read escaped before an answer changed stays skipped"
     );
 }
+
+#[test]
+fn scanning_on_non_loading_question_does_not_reserve_loading_rect() {
+    let wizard = at_network_checklist();
+    let mut t0 = super::motion::Scene::settled();
+    t0.pose.scanning = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 45)).unwrap();
+    terminal
+        .draw(|frame| wizard.render_scene(frame, None, &t0))
+        .unwrap();
+    assert_eq!(
+        wizard.loading.get(),
+        None,
+        "non-image/non-model question must not reserve a loading rect"
+    );
+
+    let mut debounced = t0;
+    debounced.status = Some("Reading the target for defaults…");
+    terminal
+        .draw(|frame| wizard.render_scene(frame, None, &debounced))
+        .unwrap();
+    assert_eq!(wizard.loading.get(), None);
+    let shown = terminal.backend().to_string();
+    assert!(
+        !shown.contains("Reading the target for defaults…"),
+        "non-loading question should not overwrite its lines with a spinner: {shown}"
+    );
+    assert!(shown.contains("GitHub"), "{shown}");
+
+    let image_wizard = at_the_image_question("nvidia.fabric.hermes");
+    let mut image_t0 = super::motion::Scene::settled();
+    image_t0.pose.scanning = true;
+    terminal
+        .draw(|frame| image_wizard.render_scene(frame, None, &image_t0))
+        .unwrap();
+    assert!(
+        image_wizard.loading.get().is_some(),
+        "image question must reserve a loading rect at t=0 for Stage::tick"
+    );
+}
+
+#[test]
+fn review_scan_reserves_loading_rect_and_renders_debounced_status() {
+    let wizard = reviewing_wizard(unverified_engine());
+    let mut t0 = super::motion::Scene::settled();
+    t0.pose.scanning = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 50)).unwrap();
+    let snapshot = terminal
+        .draw(|frame| wizard.render_scene(frame, None, &t0))
+        .unwrap()
+        .buffer
+        .clone();
+    let loading_area = wizard
+        .loading
+        .get()
+        .expect("review scan at t=0 must reserve a loading rect for Stage::tick");
+    let mut debounced = t0;
+    debounced.status = Some("Checking your environment…");
+    terminal
+        .draw(|frame| {
+            let buffer = frame.buffer_mut();
+            buffer.clone_from(&snapshot);
+            super::view::render_loading(buffer, loading_area, &debounced);
+        })
+        .unwrap();
+    let shown = terminal.backend().to_string();
+    assert!(
+        shown.contains("Checking your environment…"),
+        "debounced review scan status should appear via Stage::tick: {shown}"
+    );
+}
+
+#[test]
+fn welcome_scan_reserves_loading_rect_and_renders_debounced_status() {
+    let capabilities = Capabilities::available();
+    let state = load_defaults(&capabilities);
+    let wizard = JourneyWizard::new(capabilities, state);
+    let mut t0 = super::motion::Scene::settled();
+    t0.pose.scanning = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 45)).unwrap();
+    let snapshot = terminal
+        .draw(|frame| wizard.render_scene(frame, None, &t0))
+        .unwrap()
+        .buffer
+        .clone();
+    let loading_area = wizard
+        .loading
+        .get()
+        .expect("welcome scan at t=0 must reserve a loading rect for Stage::tick");
+    let mut debounced = t0;
+    debounced.status = Some("Scanning local engines…");
+    terminal
+        .draw(|frame| {
+            let buffer = frame.buffer_mut();
+            buffer.clone_from(&snapshot);
+            super::view::render_loading(buffer, loading_area, &debounced);
+        })
+        .unwrap();
+    let shown = terminal.backend().to_string();
+    assert!(
+        shown.contains("Scanning local engines…"),
+        "debounced welcome scan status should appear via Stage::tick: {shown}"
+    );
+    assert!(shown.contains("Welcome to NemoClaw"), "{shown}");
+    assert!(shown.contains("Press Enter to start."), "{shown}");
+}
+
+#[test]
+fn review_collapses_preset_tools_companion_grants_to_match_rail() {
+    let mut wizard = at_network_checklist();
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    wizard.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    while wizard.question().unwrap().is_some() {
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let review = flat(&screen(&wizard, 120, 50));
+    assert!(
+        review.contains("plus GitHub and npm"),
+        "review should match the progressive rail: {review}"
+    );
+    assert!(
+        !review.contains("github-tools") && !review.contains("npm-tools"),
+        "internal -tools companion grants should be collapsed in review: {review}"
+    );
+}
+
+#[test]
+fn withdrawing_a_rejected_local_image_prunes_its_stale_rail_row() {
+    use nemoclaw_sdk::discovery::plan_queries;
+    use nemoclaw_sdk::fabric_capabilities::{CapabilityCheck, CompatibilityReport, Support};
+    const REPLACEMENT_IMAGE: &str = "registry.example/agents/hermes@sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    assert!(
+        wizard
+            .rail
+            .iter()
+            .flatten()
+            .any(|step| step.label == "Image"),
+        "auto-selected local image should be on the rail"
+    );
+    while wizard.question().unwrap().is_some() {
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let document = wizard
+        .resolution()
+        .unwrap()
+        .assessment()
+        .document()
+        .cloned()
+        .unwrap();
+    let image_query = plan_queries(&document)
+        .unwrap()
+        .into_iter()
+        .find(|query| matches!(query, DiscoveryQuery::Fabric(_)))
+        .unwrap();
+    wizard.record(
+        image_query,
+        DiscoveryObservation::Fabric(FabricObservation {
+            status: ObservationStatus::Available,
+            compatibility: Some(CompatibilityReport {
+                status: Support::Unsupported,
+                adapter_id: Some("nvidia.fabric.hermes".into()),
+                checks: vec![CapabilityCheck {
+                    requirement: "fabric_configuration".into(),
+                    status: Support::Unsupported,
+                    reason: "unsupported test fixture".into(),
+                }],
+            }),
+            ..FabricObservation::unknown("fixture")
+        }),
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    assert_eq!(wizard.rail.len(), wizard.history.len());
+    assert!(
+        wizard
+            .rail
+            .iter()
+            .flatten()
+            .all(|step| step.label != "Image"),
+        "stale rejected Image row should be pruned from the rail: {:?}",
+        wizard.rail
+    );
+    let reopened = screen(&wizard, 120, 50);
+    assert!(
+        !reopened.contains("◇ Image"),
+        "reopened image prompt should not show stale Image row: {reopened}"
+    );
+    wizard
+        .submit(Some(serde_json::json!(REPLACEMENT_IMAGE)))
+        .unwrap();
+    let image_rows: Vec<_> = wizard
+        .rail
+        .iter()
+        .flatten()
+        .filter(|step| step.label == "Image")
+        .collect();
+    assert_eq!(
+        image_rows.len(),
+        1,
+        "re-selecting an image should leave exactly one Image row: {image_rows:?}"
+    );
+}
