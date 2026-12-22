@@ -363,11 +363,23 @@ async function readMcpProviders(
   return observed;
 }
 
+type SnapshotBudget = Readonly<{
+  signal: AbortSignal;
+  deadlineMs: number;
+}>;
+
+function createSnapshotBudget(): SnapshotBudget {
+  return {
+    signal: AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
+    deadlineMs: Date.now() + CAPTURE_TIMEOUT_MS,
+  };
+}
+
 async function readToolingEvidence(
   entry: Readonly<SandboxEntry>,
   sandbox: ObservedExportSandboxIdentity,
   gatewayName: string,
-  signal: AbortSignal,
+  budget: SnapshotBudget,
   setStage: (stage: ExportSnapshotReadStage) => void,
 ): Promise<{
   readonly mcpProviders?: readonly ObservedExportMcpProvider[];
@@ -378,14 +390,15 @@ async function readToolingEvidence(
     entry.name,
     sandbox.providerNames,
     gatewayName,
-    signal,
+    budget.signal,
   );
   setStage("agent-tooling");
   const agentTooling = await observeLiveAgentTooling({
     sandboxName: entry.name,
     gatewayName,
     agent: entry.agent,
-    signal,
+    signal: budget.signal,
+    deadlineMs: budget.deadlineMs,
   });
   return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
 }
@@ -440,7 +453,8 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
     stage = "gateway-binding";
     const gateway = gatewayFor(entry);
     stage = "sandbox-inventory";
-    const signal = AbortSignal.timeout(CAPTURE_TIMEOUT_MS);
+    const budget = createSnapshotBudget();
+    const { signal } = budget;
     const row = await createSandboxes().get({
       target: namedOpenShellGateway(gateway.name),
       workspace: "default",
@@ -467,7 +481,7 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
       entry,
       sandbox,
       gateway.name,
-      signal,
+      budget,
       setStage,
     );
     stage = "effective-policy";

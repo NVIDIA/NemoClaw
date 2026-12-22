@@ -522,7 +522,8 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
           connect: async () => ({ sandbox: { execStream: stalledStream } }),
         }),
       );
-    const cliSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell");
+    const cliAsyncSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshellAsync");
+    const cliSyncSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell");
 
     try {
       const controller = new AbortController();
@@ -535,7 +536,8 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
           signal: controller.signal,
         }),
       ).rejects.toThrow("The live agent tooling inspection command could not be executed.");
-      expect(cliSpy).not.toHaveBeenCalled();
+      expect(cliAsyncSpy).not.toHaveBeenCalled();
+      expect(cliSyncSpy).not.toHaveBeenCalled();
 
       const { observeStableExportSource } =
         await import("../../actions/config/observe-export-source");
@@ -573,7 +575,8 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
         },
       );
       expect(outcome.ok).toBe(false);
-      expect(cliSpy).not.toHaveBeenCalled();
+      expect(cliAsyncSpy).not.toHaveBeenCalled();
+      expect(cliSyncSpy).not.toHaveBeenCalled();
       expect(publish).not.toHaveBeenCalled();
       expect(writeStdout).not.toHaveBeenCalled();
       expect(outcome).toEqual({
@@ -593,11 +596,117 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       });
     } finally {
       sdkSpy.mockRestore();
-      cliSpy.mockRestore();
+      cliAsyncSpy.mockRestore();
+      cliSyncSpy.mockRestore();
     }
   });
 
-  it("executes SDK streaming inspection and falls back to CLI when SDK is unavailable", async () => {
+  it("does not start CLI fallback after signal expiry when SDK reports unavailable and writes no YAML", async () => {
+    const root = makeSandboxRoot();
+    const outputPath = path.join(root, "refused-expired-cli-fallback.yaml");
+    const release = vi.fn();
+    const sdkSpy = vi
+      .spyOn(sandboxCommandSdk, "createSdkOpenShellSandboxCommandExecutor")
+      .mockImplementation(() => ({
+        runStreaming: async (request) => {
+          await new Promise<void>((resolve) => {
+            request.signal?.aborted
+              ? resolve()
+              : request.signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return {
+            outcome: {
+              kind: "failed",
+              error: { kind: "unavailable", message: "sdk unavailable after deadline" },
+            },
+            release,
+          };
+        },
+      }));
+    const cliAsyncSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshellAsync");
+    const cliSyncSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell");
+
+    try {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 15);
+      await expect(
+        observeLiveAgentTooling({
+          sandboxName: "alpha",
+          gatewayName: "nemoclaw",
+          agent: "openclaw",
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow();
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(cliAsyncSpy).not.toHaveBeenCalled();
+      expect(cliSyncSpy).not.toHaveBeenCalled();
+
+      const { observeStableExportSource } =
+        await import("../../actions/config/observe-export-source");
+      const { runConfigExport } = await import("../../actions/config/export");
+      const { publishExportFile } = await import("../fs/config-export-file");
+      const { parseNemoClawConfigDocumentName, parseNemoClawConfigDocumentUid } =
+        await import("../../config/model");
+      const publish = vi.fn(publishExportFile);
+      const writeStdout = vi.fn();
+      const reader = {
+        read: async (sandboxName: string) =>
+          observeLiveAgentTooling({
+            sandboxName,
+            gatewayName: "nemoclaw",
+            agent: "openclaw",
+            signal: AbortSignal.timeout(15),
+          }).then(
+            () => {
+              throw new Error("expected expired SDK-unavailable inspection to fail");
+            },
+            () => ({ kind: "read-failed" as const, stage: "agent-tooling" as const }),
+          ),
+      };
+      const outcome = await runConfigExport(
+        {
+          sandboxName: "alpha",
+          documentName: parseNemoClawConfigDocumentName("alpha"),
+          target: { kind: "file", outputPath, force: true },
+        },
+        {
+          observe: (name) => observeStableExportSource(name, reader),
+          createDocumentUid: () =>
+            parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174000"),
+          publish,
+          writeStdout,
+        },
+      );
+      expect(outcome.ok).toBe(false);
+      expect(release).toHaveBeenCalledTimes(2);
+      expect(cliAsyncSpy).not.toHaveBeenCalled();
+      expect(cliSyncSpy).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(writeStdout).not.toHaveBeenCalled();
+      expect(fs.existsSync(outputPath)).toBe(false);
+      expect(outcome).toEqual({
+        ok: false,
+        failure: {
+          kind: "observation",
+          attempts: 1,
+          findings: [
+            {
+              field: "source.live",
+              category: "live-verification-failed",
+              diagnostic:
+                "The live agent skills, MCP, and tool configuration could not be read or verified.",
+            },
+          ],
+        },
+      });
+    } finally {
+      sdkSpy.mockRestore();
+      cliAsyncSpy.mockRestore();
+      cliSyncSpy.mockRestore();
+    }
+  });
+
+  it("executes SDK streaming inspection and bounds CLI fallback to the remaining signal deadline", async () => {
     const emptyJson = JSON.stringify({
       skills: {
         enabledSkills: [],
@@ -624,10 +733,18 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
           outcome: { kind: "failed", error: { kind: "unavailable", message: "missing sdk" } },
           release,
         }),
+      }))
+      .mockImplementationOnce(() => ({
+        runStreaming: async () => ({
+          outcome: { kind: "failed", error: { kind: "unavailable", message: "missing sdk" } },
+          release,
+        }),
       }));
-    const cliSpy = vi
-      .spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell")
-      .mockReturnValue({ status: 0, output: emptyJson, stdout: emptyJson, stderr: "" });
+    const cliAsyncSpy = vi
+      .spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshellAsync")
+      .mockResolvedValueOnce({ status: 0, output: emptyJson, stdout: emptyJson, stderr: "" })
+      .mockImplementationOnce(() => new Promise<never>(() => {}));
+    const cliSyncSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell");
 
     try {
       const first = await observeLiveAgentTooling({
@@ -637,20 +754,46 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
         signal: AbortSignal.timeout(5_000),
       });
       expect(first).toEqual(emptyObservedAgentTooling());
-      expect(cliSpy).not.toHaveBeenCalled();
+      expect(cliAsyncSpy).not.toHaveBeenCalled();
+      expect(cliSyncSpy).not.toHaveBeenCalled();
 
+      const nearDeadlineSignal = AbortSignal.timeout(4_800);
       const second = await observeLiveAgentTooling({
         sandboxName: "alpha",
         gatewayName: "nemoclaw",
         agent: "hermes",
-        signal: AbortSignal.timeout(5_000),
+        signal: nearDeadlineSignal,
+        deadlineMs: Date.now() + 4_800,
       });
       expect(second).toEqual(emptyObservedAgentTooling());
-      expect(cliSpy).toHaveBeenCalledTimes(1);
-      expect(release).toHaveBeenCalledTimes(2);
+      expect(cliAsyncSpy).toHaveBeenCalledTimes(1);
+      expect(cliSyncSpy).not.toHaveBeenCalled();
+      const [fallbackArgs, fallbackOpts] = cliAsyncSpy.mock.calls[0]!;
+      const timeoutFlagIndex = fallbackArgs.indexOf("--timeout");
+      expect(Number(fallbackArgs[timeoutFlagIndex + 1])).toBeLessThanOrEqual(5);
+      expect(Number(fallbackArgs[timeoutFlagIndex + 1])).toBeGreaterThanOrEqual(1);
+      expect(fallbackOpts.timeout).toBeLessThanOrEqual(4_800);
+      expect(fallbackOpts.timeout).toBeGreaterThan(0);
+      expect(fallbackOpts.signal).toBe(nearDeadlineSignal);
+
+      const abortInFlight = new AbortController();
+      setTimeout(() => abortInFlight.abort(), 20);
+      await expect(
+        observeLiveAgentTooling({
+          sandboxName: "alpha",
+          gatewayName: "nemoclaw",
+          agent: "hermes",
+          signal: abortInFlight.signal,
+          deadlineMs: Date.now() + 2_000,
+        }),
+      ).rejects.toThrow("The live agent tooling CLI fallback timed out or was cancelled.");
+      expect(cliAsyncSpy).toHaveBeenCalledTimes(2);
+      expect(cliSyncSpy).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledTimes(3);
     } finally {
       sdkSpy.mockRestore();
-      cliSpy.mockRestore();
+      cliAsyncSpy.mockRestore();
+      cliSyncSpy.mockRestore();
     }
   });
 });

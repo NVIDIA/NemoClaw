@@ -112,6 +112,14 @@ describe("MCP and agent tooling live observation (#15306)", () => {
 
     const exported = await exportLiveSource();
     expect(exported.result.ok).toBe(true);
+    expect(observeLiveAgentTooling).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw",
+        signal: expect.any(AbortSignal),
+        deadlineMs: expect.any(Number),
+      }),
+    );
     expect(readCredential).not.toHaveBeenCalled();
     const yaml = exported.writeStdout.mock.calls[0]?.[0] ?? "";
     expect(yaml).not.toContain(readFailureCanary);
