@@ -218,7 +218,8 @@ impl RenderContext {
         }
         let mut command = self.nemoclaw_in(operation, &separate_state_dir(&self.state_dir));
         command.push(' ');
-        match input {
+        // `-` is standard input; quoted as a file's path, it would become `./-`.
+        match input.filter(|path| *path != std::path::Path::new("-")) {
             Some(path) => command.push_str(&shell_word(&path.display().to_string())),
             None => command.push('-'),
         }
@@ -1513,6 +1514,30 @@ mod tests {
             std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
         }
         assert_eq!(separate_state_dir(&state), dir.path().join(".nemoclaw-3"));
+    }
+
+    #[test]
+    fn a_conflict_retry_for_yaml_on_standard_input_reads_standard_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        let state_arg = state.display().to_string();
+        let error = Error::Conflict(nemoclaw_sdk::STATE_BOUND_ELSEWHERE);
+        for verbose in [false, true] {
+            let mut args = vec!["nemoclaw", "--state-dir", &state_arg, "plan", "-"];
+            if verbose {
+                args.insert(1, "--verbose");
+            }
+            let context = RenderContext::new(&Cli::try_parse_from(args).unwrap());
+            let rendered = render_error(&error, OutputFormat::Text, &context);
+            assert!(!rendered.contains("./-"), "{rendered}");
+            assert!(
+                rendered.contains(&format!(
+                    "plan --state-dir {} -",
+                    shell_word(&dir.path().join(".nemoclaw-2").display().to_string())
+                )),
+                "verbose={verbose}: {rendered}"
+            );
+        }
     }
 
     #[test]

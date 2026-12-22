@@ -4,21 +4,18 @@
 
 use std::path::Path;
 
-/// The page whose manual install procedures pin the release with `TAG=`.
+/// The page whose manual install procedures pin the release.
 const INSTALL_PAGE: &str = "docs/get-started/install.md";
 
-/// Fail unless every `TAG=` line in the install page under `root` names
-/// `version`, such as `v0.1.2`. Public docs are built from the release tag,
+/// Fail unless every release the install page under `root` pins, in its
+/// `TAG=` and `$Tag =` lines and its introduction, is `version`, such as
+/// `v0.1.2`. Public docs are built from the release tag,
 /// so a page that still names an earlier release installs that one. A value
 /// in single or double quotes counts as the same tag.
 pub fn check_install_tags(root: &Path, version: &str) -> Result<(), String> {
     let page = std::fs::read_to_string(root.join(INSTALL_PAGE))
         .map_err(|error| format!("cannot read {INSTALL_PAGE}: {error}"))?;
-    let tags: Vec<&str> = page
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("TAG="))
-        .map(unquote)
-        .collect();
+    let tags: Vec<&str> = page.lines().filter_map(release_named).collect();
     if tags.is_empty() {
         return Err(format!("{INSTALL_PAGE} names no release with TAG="));
     }
@@ -27,10 +24,27 @@ pub fn check_install_tags(root: &Path, version: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "{INSTALL_PAGE} installs {} instead of {version}; set its TAG= lines to {version} before releasing",
+            "{INSTALL_PAGE} installs {} instead of {version}; set its TAG= and $Tag lines and its introduction to {version} before releasing",
             wrong.join(", ")
         ))
     }
+}
+
+/// The release a line of the install page pins: a shell `TAG=` line, the
+/// PowerShell `$Tag =` line, or the introduction's "the procedures below
+/// install" sentence.
+fn release_named(line: &str) -> Option<&str> {
+    let line = line.trim();
+    if let Some(value) = line.strip_prefix("TAG=") {
+        return Some(unquote(value));
+    }
+    if let Some(value) = line.strip_prefix("$Tag =") {
+        return Some(unquote(value.trim()));
+    }
+    let (_, rest) = line.split_once("the procedures below install ")?;
+    rest.split_whitespace()
+        .next()
+        .map(|word| word.trim_end_matches(['.', ',', ';']))
 }
 
 /// A shell value without one pair of surrounding quotes.
@@ -72,6 +86,20 @@ mod tests {
     fn quoted_install_tags_naming_the_release_pass() {
         let root = root_with("   TAG=\"v0.1.2\"\n   TAG='v0.1.2'\n");
         assert_eq!(check_install_tags(root.path(), "v0.1.2"), Ok(()));
+    }
+
+    #[test]
+    fn the_powershell_tag_and_the_intro_must_name_the_release_too() {
+        let root =
+            root_with("the procedures below install v0.1.2.\n   TAG=v0.1.3\n   $Tag = 'v0.1.2'\n");
+        let error = check_install_tags(root.path(), "v0.1.3").unwrap_err();
+        assert!(
+            error.contains("installs v0.1.2, v0.1.2 instead of v0.1.3"),
+            "{error}"
+        );
+        let root =
+            root_with("the procedures below install v0.1.3.\n   TAG=v0.1.3\n   $Tag = 'v0.1.3'\n");
+        assert_eq!(check_install_tags(root.path(), "v0.1.3"), Ok(()));
     }
 
     #[test]
