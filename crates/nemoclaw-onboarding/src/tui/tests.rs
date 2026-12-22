@@ -5760,4 +5760,27 @@ async fn escape_during_a_read_skips_it_and_keeps_the_question_on_screen() {
     )
     .await
     .unwrap();
+    // Answering again asks for it once more: the reply may differ now.
+    wizard.back();
+    wizard.advance();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let asked = std::cell::Cell::new(false);
+    discover_before_input(
+        &mut wizard,
+        async |_, cancel: &CancellationToken| {
+            asked.set(true);
+            cancel.cancelled().await;
+            Err(Error::Cancelled)
+        },
+        &CancellationToken::new(),
+        &mut std::collections::VecDeque::new(),
+        || Ok(Some(crossterm::event::Event::Key(key(KeyCode::Esc)))),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        asked.get(),
+        "a read escaped before an answer changed stays skipped"
+    );
 }

@@ -1223,7 +1223,8 @@ fn binds_another_deployment(error: &(dyn std::error::Error + 'static)) -> bool {
 /// a sibling directory, under any name, that already holds the deployment
 /// `uid` names, or else the first numbered sibling, such as `.nemoclaw-2`,
 /// that doesn't exist yet. Numbered siblings are preferred over other names,
-/// such as a `.nemoclaw.bak` copy, and ties go to the lowest name.
+/// and ties go to the lowest name. A copy, such as `.nemoclaw.bak`, is never
+/// chosen: its bindings may be stale.
 fn separate_state_dir(state_dir: &std::path::Path, uid: Option<&str>) -> PathBuf {
     let Some(name) = state_dir.file_name() else {
         return state_dir.join(".nemoclaw");
@@ -1248,6 +1249,7 @@ fn separate_state_dir(state_dir: &std::path::Path, uid: Option<&str>) -> PathBuf
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| state_dir.with_file_name(entry.file_name()))
             .filter(|candidate| candidate != state_dir)
+            .filter(|candidate| !is_copy(candidate))
             .filter(|candidate| state_uid(candidate).as_deref() == Some(uid))
             .collect();
         holders.sort_by(|left, right| {
@@ -1262,6 +1264,19 @@ fn separate_state_dir(state_dir: &std::path::Path, uid: Option<&str>) -> PathBuf
         .map(|number| state_dir.with_file_name(format!("{name}-{number}")))
         .find(|candidate| !candidate.exists())
         .expect("an unused state directory name")
+}
+
+/// Whether `dir` is named like a copy of a directory, such as `.nemoclaw.bak`
+/// or `.nemoclaw~`.
+fn is_copy(dir: &std::path::Path) -> bool {
+    let name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    name.ends_with('~')
+        || [".bak", ".backup", ".old", ".orig", ".copy", ".save", ".tmp"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
 }
 
 /// The deployment UID recorded in a state directory.
@@ -1573,6 +1588,28 @@ mod tests {
         assert_eq!(
             separate_state_dir(&state, Some("mine")),
             dir.path().join(".nemoclaw-3")
+        );
+    }
+
+    #[test]
+    fn a_conflict_retry_never_points_at_a_backup_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".nemoclaw");
+        let intent = |uid: &str| json!({"document": {"metadata": {"uid": uid}}}).to_string();
+        for (sibling, uid) in [
+            (".nemoclaw", "other"),
+            (".nemoclaw.bak", "mine"),
+            (".nemoclaw-first.old", "mine"),
+            (".nemoclaw.orig", "mine"),
+            (".nemoclaw~", "mine"),
+        ] {
+            std::fs::create_dir_all(dir.path().join(sibling)).unwrap();
+            std::fs::write(dir.path().join(sibling).join("intent.json"), intent(uid)).unwrap();
+        }
+        // A copy's bindings may be stale, so retry in a fresh directory.
+        assert_eq!(
+            separate_state_dir(&state, Some("mine")),
+            dir.path().join(".nemoclaw-2")
         );
     }
 

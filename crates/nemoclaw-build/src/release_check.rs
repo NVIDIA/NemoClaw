@@ -91,7 +91,11 @@ impl Check {
             return Err("could not read the release commit".into());
         }
         tar::Archive::new(archive.stdout.as_slice()).unpack(dir.path())?;
-        nemoclaw_build::release_docs::check_install_tags(dir.path(), version)?;
+        // An early candidate precedes the release-prep commit that points
+        // the install page at this release.
+        if !self.early {
+            nemoclaw_build::release_docs::check_install_tags(dir.path(), version)?;
+        }
         let notes = if self.early { &self.rc } else { version };
         let preview = nemoclaw_build::release_notes::support(dir.path(), notes)?;
         let tag = if let Some(id) = self.scan {

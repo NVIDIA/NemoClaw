@@ -133,6 +133,9 @@ esac
         String::from_utf8_lossy(&stale.stderr).contains("installs v0.0.9 instead of v0.1.0"),
         "{stale:?}"
     );
+    // An early candidate precedes the release-prep commit that sets TAG=.
+    let early = check(&["--early"]);
+    assert!(early.status.success(), "{early:?}");
     fs::write(&install, "   TAG=v0.1.0\n").unwrap();
     fs::remove_file(root.path().join(ENTRY)).unwrap();
     assert!(!check(&[]).status.success());

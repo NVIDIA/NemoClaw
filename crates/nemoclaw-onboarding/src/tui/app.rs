@@ -117,7 +117,8 @@ pub(crate) struct JourneyWizard {
     /// Esc was pressed once with answers to lose; the next Esc quits.
     pub(super) quit_pending: bool,
     /// Reads the user escaped. Each is left unread rather than attempted on
-    /// every pass.
+    /// every pass, until the next answer: then only an escaped engine read
+    /// stays skipped, since the answers don't change what an engine says.
     pub(super) skipped_reads: Vec<DiscoveryQuery>,
 }
 
@@ -286,6 +287,13 @@ impl JourneyWizard {
         *self.configuration.borrow_mut() = Some(Some(Err(reason.into())));
     }
 
+    /// Ask again, after an answer, for the reads the user escaped that the
+    /// answers decide.
+    fn forget_skipped_reads(&mut self) {
+        self.skipped_reads
+            .retain(|query| matches!(query, DiscoveryQuery::Engine(_)));
+    }
+
     /// Answer an image question the engine's images settle, then forget what
     /// the old state resolved to.
     fn changed(&mut self) {
@@ -447,6 +455,7 @@ impl JourneyWizard {
         self.history.push((previous, self.checked.take()));
         self.rail.push(Some(step));
         self.returned = false;
+        self.forget_skipped_reads();
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
@@ -503,6 +512,7 @@ impl JourneyWizard {
                 }));
                 self.state = delegated;
                 self.returned = false;
+                self.forget_skipped_reads();
                 self.changed();
                 self.error = None;
             }
