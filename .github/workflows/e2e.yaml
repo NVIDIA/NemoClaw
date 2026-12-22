@@ -3261,8 +3261,8 @@ jobs:
       NEMOCLAW_RUN_LIVE_E2E: "1"
       NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1"
       NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1"
-      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
-      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
+      NEMOCLAW_MODEL: ${{ (matrix.id == 'ubuntu-repo-cloud-openclaw' || matrix.id == 'ubuntu-policy-custom-missing-presets-negative') && 'nvidia/nemotron-3.5-super-vl-120b-a12b' || 'nvidia/nemotron-3-ultra-550b-a55b' }}
+      NEMOCLAW_COMPAT_MODEL: ${{ (matrix.id == 'ubuntu-repo-cloud-openclaw' || matrix.id == 'ubuntu-policy-custom-missing-presets-negative') && 'nvidia/nemotron-3.5-super-vl-120b-a12b' || 'nvidia/nemotron-3-ultra-550b-a55b' }}
       NEMOCLAW_GATEWAY_RUNTIME: ${{ matrix.runtime_provider }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

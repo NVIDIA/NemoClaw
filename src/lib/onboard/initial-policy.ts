@@ -507,14 +507,18 @@ function resolveInitialSandboxCreatePolicy(
     }
   };
   try {
-    if (usesOpenShellNativeProjection(SUPPORTED_OPENSHELL_FALLBACK_VERSION)) {
+    if (
+      SUPPORTED_OPENSHELL_FALLBACK_VERSION === "0.0.116" ||
+      usesOpenShellNativeProjection(SUPPORTED_OPENSHELL_FALLBACK_VERSION)
+    ) {
       const policy = YAML.parse(basePolicy);
       if (
         isObjectRecord(policy) &&
         isObjectRecord(policy.landlock) &&
         policy.landlock.compatibility === "strict"
       ) {
-        // OpenShell 0.1.3 renamed the fail-closed Landlock mode.
+        // OpenShell 0.0.116 and supported 0.1.x parsers require this exact
+        // spelling; "strict" otherwise becomes best-effort enforcement.
         policy.landlock.compatibility = "hard_requirement";
         adoptPolicy(YAML.stringify(policy), "nemoclaw-landlock-policy");
       }
