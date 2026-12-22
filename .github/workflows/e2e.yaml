@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# GitHub requires this path on the default branch to enable manual dispatch.
+# Select v0 to execute its workflow; this branch only registers the manual inputs.
+# Inputs copied from v0 at 973e7bbfbfee272b3564aa2e26e01c5d09617bdb.
+
+name: E2E / Main and Manual Suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Optional comma-separated typed target IDs. Empty jobs and targets select all default registry E2E tests. Manual PR runs require a source branch in NVIDIA/NemoClaw."
+        required: false
+        default: ""
+        type: string
+      jobs:
+        description: "Optional comma-separated E2E test IDs. Empty selectors choose the default suite. Set include_staging_brev_launchable for full Launchable E2E, or select staging-brev-launchable-identity for the explicit identity smoke run. DGX Spark requires its opt-in flag. Manual PR runs require a source branch in NVIDIA/NemoClaw."
+        required: false
+        default: ""
+        type: string
+      include_staging_brev_launchable:
+        description: "Include staging Brev Launchable in a full E2E run when jobs and targets are empty."
+        required: false
+        default: false
+        type: boolean
+      native_hermes_gpu_diagnostic:
+        description: "Run only the existing native Hermes GPU scenario for diagnosis. Requires jobs=hermes-gpu-startup and no targets; full qualification still requires every scenario."
+        required: false
+        default: false
+        type: boolean
+      inference_mode:
+        description: "Inference adapter mode for compatible Vitest E2E jobs: mock, internal-nvidia, or public-nvidia."
+        required: false
+        default: "mock"
+        type: choice
+        options:
+          - mock
+          - internal-nvidia
+          - public-nvidia
+      gateway_runtime:
+        description: "Compatibility input for a single gateway runtime. Prefer gateway_runtimes for parallel runtime coverage."
+        required: false
+        default: "docker"
+        type: choice
+        options:
+          - docker
+          - podman
+      gateway_runtimes:
+        description: "Comma-separated managed gateway runtimes to execute in parallel, for example docker,podman."
+        required: false
+        default: ""
+        type: string
+      allow_dgx_spark_runner_queue:
+        description: "Allow an explicit llama-cpp-dgx-spark-qualification dispatch to queue the protected DGX Spark runner and approval environment."
+        required: false
+        default: false
+        type: boolean
+      pr_number:
+        description: Optional current PR number for manual exact-revision E2E.
+        required: false
+        type: string
+        default: ""
+      post_to_slack:
+        description: Post a selective-dispatch scorecard to the preview Slack route.
+        required: false
+        default: false
+        type: boolean
+      checkout_sha:
+        description: Optional lowercase 40-character PR head or exact PR base SHA for manual E2E.
+        required: false
+        default: ""
+        type: string
+      checkout_repository:
+        description: Source repository for manual PR E2E; must be NVIDIA/NemoClaw.
+        required: false
+        default: ""
+        type: string
+      base_sha:
+        description: Optional lowercase PR base SHA for manual exact-revision E2E.
+        required: false
+        default: ""
+        type: string
+      workflow_sha:
+        description: Optional trusted main workflow SHA for manual E2E.
+        required: false
+        default: ""
+        type: string
+      managed_image_revision:
+        description: Optional ancestor revision whose successful immutable PR managed-image contracts should be reused.
+        required: false
+        default: ""
+        type: string
+      correlation_id:
+        description: Run correlation ID (UUIDv4).
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+jobs:
+  select-classic-branch:
+    name: Select the classic branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Require the classic workflow
+        shell: bash
+        run: |
+          echo "::error::Select branch v0 in Run workflow to run classic E2E. For the CLI, pass --ref v0."
+          exit 1
