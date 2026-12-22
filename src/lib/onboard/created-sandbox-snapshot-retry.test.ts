@@ -23,7 +23,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("created sandbox snapshot retry", () => {
   it.each(
-    (["migration", "route write"] as const).flatMap((failure) =>
+    (["migration", "route write", "gateway readiness"] as const).flatMap((failure) =>
       (["complete", "incomplete", "thrown"] as const).map((cleanup) => ({ failure, cleanup })),
     ),
   )(
@@ -55,12 +55,24 @@ describe("created sandbox snapshot retry", () => {
             },
           }[cleanup],
         );
-      const finish = vi.spyOn(restoreWindow, "finishUnregisteredOpenClawPostRestoreDoctor");
+      const finish = vi
+        .spyOn(restoreWindow, "finishUnregisteredOpenClawPostRestoreDoctor")
+        .mockResolvedValue({
+          ok: false,
+          stage: "restart",
+          detail: "gateway did not become healthy",
+        });
       const recordRecovery = vi.fn();
       const revalidateSnapshotRestoreRetry = vi.fn();
-      const writeRestoredOpenclawInferenceRoute = vi.fn(async () => {
-        throw routeError;
-      });
+      const writeRestoredOpenclawInferenceRoute = vi.fn(
+        {
+          migration: async () => {},
+          "route write": async () => {
+            throw routeError;
+          },
+          "gateway readiness": async () => {},
+        }[failure],
+      );
       const operation = runAsyncWithPostCreateRecovery(
         () =>
           finalizeCreatedSandbox(
@@ -86,12 +98,15 @@ describe("created sandbox snapshot retry", () => {
         {
           complete: {
             name: "OnboardSnapshotRestoreIncompleteError",
-            cause:
-              failure === "route write"
-                ? routeError
-                : expect.objectContaining({
-                    message: "OpenClaw restored state migration failed (doctor).",
-                  }),
+            cause: {
+              migration: expect.objectContaining({
+                message: "OpenClaw restored state migration failed (doctor).",
+              }),
+              "route write": routeError,
+              "gateway readiness": expect.objectContaining({
+                message: "OpenClaw restored gateway did not return healthy (restart).",
+              }),
+            }[failure],
           },
           incomplete: {
             name: "Error",
@@ -107,9 +122,9 @@ describe("created sandbox snapshot retry", () => {
       expect(revalidateSnapshotRestoreRetry).toHaveBeenCalledTimes(cleanup === "complete" ? 1 : 0);
       expect(recordRecovery).toHaveBeenCalledTimes(cleanup === "complete" ? 0 : 1);
       expect(abort).toHaveBeenCalledOnce();
-      expect(finish).not.toHaveBeenCalled();
+      expect(finish).toHaveBeenCalledTimes(failure === "gateway readiness" ? 1 : 0);
       expect(writeRestoredOpenclawInferenceRoute).toHaveBeenCalledTimes(
-        failure === "route write" ? 1 : 0,
+        failure === "migration" ? 0 : 1,
       );
       expect(deps.register).not.toHaveBeenCalled();
     },

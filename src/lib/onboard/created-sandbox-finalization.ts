@@ -1096,11 +1096,13 @@ export async function finalizeCreatedSandbox(
       );
       const resumed = await finishUnregisteredOpenClawPostRestoreDoctor(openClawRestoreWindow);
       if (!resumed.ok) {
-        await abortOpenClawRestoreWindow();
         deps.error(
           `  Restored OpenClaw state, but the replacement gateway did not return healthy (${resumed.stage}: ${resumed.detail}).`,
         );
         deps.error("  Registry metadata was not updated.");
+        await preserveFailedSnapshotRestore(
+          new Error(`OpenClaw restored gateway did not return healthy (${resumed.stage}).`),
+        );
         reportUnregisteredSandboxRecovery();
         deps.error(`  Manual recovery: ${options.restoreBackupPath}`);
         return deps.exitProcess(1);
