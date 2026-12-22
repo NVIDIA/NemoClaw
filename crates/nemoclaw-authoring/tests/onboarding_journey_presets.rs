@@ -450,6 +450,19 @@ fn a_model_the_endpoint_does_not_list_is_reported_without_echoing_it() {
     }
 }
 
+/// NVIDIA Endpoints answers a retired model with HTTP 410, so suggesting one
+/// saves a deployment whose first request fails.
+#[test]
+fn nvidia_endpoints_suggests_no_retired_model() {
+    let retired = "nvidia/nemotron-3-super-120b-a12b";
+    assert!(
+        !ProviderPreset::NvidiaEndpoints
+            .recommended_models()
+            .contains(&retired),
+        "{retired}"
+    );
+}
+
 #[test]
 fn every_vendor_default_is_one_of_its_recommended_models() {
     for preset in ProviderPreset::ALL
