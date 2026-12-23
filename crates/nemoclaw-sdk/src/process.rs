@@ -5,9 +5,15 @@ mod observations;
 
 use crate::{CancellationToken, Error};
 use process_wrap::tokio::{CommandWrap, KillOnDrop};
-use std::{collections::BTreeMap, path::Path, process::Stdio, time::Duration};
+use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::task::AbortOnDropHandle;
+
+/// Internal observer for creations an apply starts, by resource address.
+/// `None` means a creation may have started without its address being
+/// reported. Unlike progress, this channel is never displayed, so addresses
+/// reach it unredacted and even when child progress text is withheld.
+pub(crate) type StartedCreations = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 
 async fn capture(
     mut pipe: impl AsyncRead + Unpin,
@@ -80,6 +86,37 @@ pub(crate) async fn run_with_progress(
         cancel,
         force_stop,
         progress,
+        None,
+        Limits::default(),
+    )
+    .await
+}
+
+/// `run_with_progress` that also reports started creations to
+/// `started_creations`; see [`StartedCreations`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors run_with_progress plus the internal observer"
+)]
+pub(crate) async fn run_with_started_creations(
+    directory: &Path,
+    binary: &Path,
+    args: &[&str],
+    overrides: &BTreeMap<String, String>,
+    cancel: &CancellationToken,
+    force_stop: Option<&CancellationToken>,
+    progress: Option<Arc<dyn Fn(crate::Progress) + Send + Sync>>,
+    started_creations: Option<StartedCreations>,
+) -> Result<Vec<u8>, Error> {
+    run_with_limits(
+        directory,
+        binary,
+        args,
+        overrides,
+        cancel,
+        force_stop,
+        progress,
+        started_creations,
         Limits::default(),
     )
     .await
@@ -98,6 +135,7 @@ async fn run_with_limits(
     cancel: &CancellationToken,
     force_stop: Option<&CancellationToken>,
     progress: Option<std::sync::Arc<dyn Fn(crate::Progress) + Send + Sync>>,
+    started_creations: Option<StartedCreations>,
     limits: Limits,
 ) -> Result<Vec<u8>, Error> {
     if cancel.is_cancelled() {
@@ -106,36 +144,75 @@ async fn run_with_limits(
     let mutation_progress = progress.clone();
     let redactions = std::sync::Arc::new(secret_values(overrides));
     let withhold_child_text = has_short_secret(&redactions);
-    let progress = progress.map(|callback| {
-        let redactions = redactions.clone();
-        std::sync::Arc::new(move |mut event: crate::Progress| {
-            // Omit opaque child identities uniformly; masking their matching
-            // characters would disclose short values and collapse identities.
-            if withhold_child_text {
-                return;
+    // A creation may have started without its address reaching the observer
+    // when the child's output cannot be read to the end. Reporting that
+    // keeps its pending-creation record instead of forgetting it as
+    // never-started.
+    let unreported = {
+        let started_creations = started_creations.clone();
+        let apply = args.first() == Some(&"apply");
+        move || {
+            if apply && let Some(observer) = &started_creations {
+                observer(None);
             }
-            match &mut event {
-                crate::Progress::Resource {
-                    address: Some(address),
-                    ..
-                } => {
-                    redact(address, &redactions);
+        }
+    };
+    let display_progress = progress.is_some();
+    let progress = match (progress, started_creations) {
+        (None, None) => None,
+        (progress, started_creations) => {
+            let redactions = redactions.clone();
+            Some(std::sync::Arc::new(move |mut event: crate::Progress| {
+                // Recovery evidence first, unredacted: the observer is
+                // internal and never displays the address, so withholding
+                // or redacting progress below cannot hide a started
+                // creation from it.
+                if let (
+                    Some(observer),
+                    crate::Progress::Resource {
+                        address,
+                        action: "create" | "replace",
+                        status: "started",
+                        ..
+                    },
+                ) = (&started_creations, &event)
+                {
+                    observer(address.as_deref());
                 }
-                crate::Progress::Download(download) => {
-                    redact(&mut download.resource, &redactions);
-                    redact(&mut download.artifact, &redactions);
-                    if let Some(layer) = &mut download.layer {
-                        redact(layer, &redactions);
+                let Some(callback) = &progress else {
+                    return;
+                };
+                // Omit opaque child identities uniformly; masking their
+                // matching characters would disclose short values and
+                // collapse identities.
+                if withhold_child_text {
+                    return;
+                }
+                match &mut event {
+                    crate::Progress::Resource {
+                        address: Some(address),
+                        ..
+                    } => {
+                        redact(address, &redactions);
                     }
+                    crate::Progress::Download(download) => {
+                        redact(&mut download.resource, &redactions);
+                        redact(&mut download.artifact, &redactions);
+                        if let Some(layer) = &mut download.layer {
+                            redact(layer, &redactions);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
-            callback(event);
-        }) as std::sync::Arc<dyn Fn(crate::Progress) + Send + Sync>
-    });
+                callback(event);
+            })
+                as std::sync::Arc<dyn Fn(crate::Progress) + Send + Sync>)
+        }
+    };
     // Progress is optional: endpoint failures must not prevent an operation.
-    let downloads = progress
-        .as_ref()
+    let downloads = display_progress
+        .then_some(progress.as_ref())
+        .flatten()
         .and_then(|callback| crate::download::Listener::start(callback.clone()).ok());
     let mut command = CommandWrap::with_new(binary, |command| {
         command
@@ -224,14 +301,25 @@ async fn run_with_limits(
             let _=child.start_kill();
             let _=tokio::time::timeout(limits.stop,child.wait()).await;
             let mut diagnostic = Vec::new();
-            if matches!(ended, Some(Ok(_))) {
-                // Deliver the events OpenTofu printed while it stopped.
-                let _=tokio::time::timeout(limits.drain, async {
-                    let _=stdout.await;
+            // Deliver the events OpenTofu printed while it stopped. When it
+            // was stopped before ending, or its output does not drain, a
+            // started creation may never be reported. A failed read or a
+            // malformed UI line stops event forwarding just the same.
+            let drained = if matches!(ended, Some(Ok(_))) {
+                tokio::time::timeout(limits.drain, async {
+                    let delivered = matches!(stdout.await, Ok(Ok((_, _, true))));
                     if let Ok(Ok((bytes, _, _))) = stderr.await {
                         diagnostic = bytes;
                     }
-                }).await;
+                    delivered
+                })
+                .await
+                .unwrap_or(false)
+            } else {
+                false
+            };
+            if !drained {
+                unreported();
             }
             if apply
                 && let Some(callback) = &mutation_progress
@@ -262,10 +350,31 @@ async fn run_with_limits(
             }
         )
     };
-    let ((output, overflow, valid_ui), (mut diagnostic, diagnostic_overflow, _)) = tokio::select! {
-        ()=cancel.cancelled()=>return Err(Error::Cancelled),
-        result=tokio::time::timeout(limits.drain,capture)=>result.map_err(|_|Error::State("child exited but its output streams did not close; retain state for reconciliation"))??,
+    let captured = tokio::select! {
+        ()=cancel.cancelled()=>{
+            unreported();
+            return Err(Error::Cancelled);
+        }
+        result=tokio::time::timeout(limits.drain,capture)=>result,
     };
+    let ((output, overflow, valid_ui), (mut diagnostic, diagnostic_overflow, _)) = match captured {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(error)) => {
+            unreported();
+            return Err(error);
+        }
+        Err(_) => {
+            unreported();
+            return Err(Error::State(
+                "child exited but its output streams did not close; retain state for reconciliation",
+            ));
+        }
+    };
+    if !valid_ui {
+        // Event forwarding stopped at the malformed line, so a creation
+        // started after it went unreported.
+        unreported();
+    }
     if status.as_ref().is_ok_and(|status| status.success()) && !overflow {
         if !valid_ui {
             return Err(Error::State("invalid or unsupported OpenTofu UI stream"));
@@ -917,6 +1026,7 @@ mod tests {
             Some(std::sync::Arc::new(move |event| {
                 recorded.lock().unwrap().push(event)
             })),
+            None,
             Limits {
                 stop: Duration::from_millis(100),
                 ..Limits::default()
@@ -1085,6 +1195,7 @@ else:
             &["-c", script],
             &Default::default(),
             &CancellationToken::new(),
+            None,
             None,
             None,
             Limits {
@@ -1722,4 +1833,191 @@ async fn short_credentials_withhold_child_text_without_preventing_execution() {
         );
     }
     assert!(messages.windows(2).all(|pair| pair[0] == pair[1]));
+}
+
+/// Started creations are recovery evidence, not display text: withholding or
+/// redacting progress for a credential must not make a creation that started
+/// look unstarted, or a failed apply forgets its pending-creation record.
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn started_creations_are_reported_when_progress_is_withheld_or_redacted() {
+    for (credential, address) in [
+        // Too short for safe redaction: all child progress is withheld.
+        ("EMPTY", "openshell_sandbox.alpha"),
+        // Long enough to redact, and part of the resource address.
+        ("secret-sentinel", "openshell_sandbox.secret-sentinel"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("tofu");
+        crate::executable::write_executable(
+            &binary,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' '{{\"type\":\"version\",\"ui\":\"1.0\"}}' \
+                 '{{\"type\":\"apply_start\",\"hook\":{{\"resource\":{{\"resource_type\":\"openshell_sandbox\",\"addr\":\"{address}\"}},\"action\":\"create\"}}}}'\nexit 1\n"
+            ),
+        );
+        let reported = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observer = reported.clone();
+        let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let displayed = progress.clone();
+        let result = run_with_started_creations(
+            directory.path(),
+            &binary,
+            &["apply", "-json"],
+            &[("CUSTOM_CREDENTIAL".into(), credential.into())].into(),
+            &CancellationToken::new(),
+            None,
+            Some(std::sync::Arc::new(move |event| {
+                displayed.lock().unwrap().push(event)
+            })),
+            Some(std::sync::Arc::new(move |address: Option<&str>| {
+                observer.lock().unwrap().push(address.map(str::to_owned))
+            })),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(
+            *reported.lock().unwrap(),
+            [Some(address.to_owned())],
+            "credential {credential:?}"
+        );
+        assert!(
+            !format!("{:?}", progress.lock().unwrap()).contains(credential),
+            "progress disclosed the credential"
+        );
+    }
+}
+
+/// A stream that stops being readable, or is cut short, can hide a started
+/// creation: the observer must hear that an address went unreported so the
+/// caller keeps every pending creation.
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn unreadable_or_undrained_apply_streams_report_unreported_creations() {
+    // A malformed UI line ends event forwarding; later starts are unreported.
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("tofu");
+    crate::executable::write_executable(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"version\",\"ui\":\"1.0\"}' \
+         '{\"type\":\"apply_start\",\"hook\":{\"resource\":{\"resource_type\":\"openshell_sandbox\",\"addr\":\"openshell_sandbox.alpha\"},\"action\":\"create\"}}' \
+         'not-json' \
+         '{\"type\":\"apply_start\",\"hook\":{\"resource\":{\"resource_type\":\"openshell_sandbox\",\"addr\":\"openshell_sandbox.beta\"},\"action\":\"create\"}}'\nexit 1\n",
+    );
+    let reported = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observer = reported.clone();
+    let result = run_with_started_creations(
+        directory.path(),
+        &binary,
+        &["apply", "-json"],
+        &Default::default(),
+        &CancellationToken::new(),
+        None,
+        Some(std::sync::Arc::new(|_| {})),
+        Some(std::sync::Arc::new(move |address: Option<&str>| {
+            observer.lock().unwrap().push(address.map(str::to_owned))
+        })),
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(
+        *reported.lock().unwrap(),
+        [Some("openshell_sandbox.alpha".to_owned()), None]
+    );
+
+    // Force-stop returns without draining stdout; starts still in the pipe
+    // are unreported.
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("tofu");
+    crate::executable::write_executable(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"version\",\"ui\":\"1.0\"}' \
+         '{\"type\":\"apply_start\",\"hook\":{\"resource\":{\"resource_type\":\"openshell_sandbox\",\"addr\":\"openshell_sandbox.alpha\"},\"action\":\"create\"}}'\n\
+         : > ready\nsleep 100\n",
+    );
+    let cancel = CancellationToken::new();
+    let force_stop = CancellationToken::new();
+    let ready = directory.path().join("ready");
+    let (interrupt, stop) = (cancel.clone(), force_stop.clone());
+    tokio::spawn(async move {
+        for _ in 0..300 {
+            if ready.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        interrupt.cancel();
+        stop.cancel();
+    });
+    let reported = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observer = reported.clone();
+    let result = run_with_started_creations(
+        directory.path(),
+        &binary,
+        &["apply", "-json"],
+        &Default::default(),
+        &cancel,
+        Some(&force_stop),
+        Some(std::sync::Arc::new(|_| {})),
+        Some(std::sync::Arc::new(move |address: Option<&str>| {
+            observer.lock().unwrap().push(address.map(str::to_owned))
+        })),
+    )
+    .await;
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(
+        reported.lock().unwrap().contains(&None),
+        "force-stop did not report unreported creations: {:?}",
+        reported.lock().unwrap()
+    );
+}
+#[cfg(all(unix, test))]
+#[tokio::test]
+async fn malformed_stream_during_graceful_cancellation_preserves_unknown_creations() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("tofu");
+    crate::executable::write_executable(
+        &binary,
+        r#"#!/bin/sh
+trap 'touch graceful; exit 1' INT
+printf '%s\n' '{"type":"version","ui":"1.0"}' 'not-json' '{"type":"apply_start","hook":{"resource":{"resource_type":"openshell_sandbox","addr":"openshell_sandbox.beta"},"action":"create"}}'
+touch ready
+for i in $(seq 1 200); do sleep 0.03; done
+exit 1
+"#,
+    );
+    let cancel = CancellationToken::new();
+    let interrupt = cancel.clone();
+    let ready = dir.path().join("ready");
+    tokio::spawn(async move {
+        for _ in 0..200 {
+            if ready.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        interrupt.cancel();
+    });
+    let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observer = reported.clone();
+    let result = run_with_started_creations(
+        dir.path(),
+        &binary,
+        &["apply", "-json"],
+        &Default::default(),
+        &cancel,
+        None,
+        Some(Arc::new(|_| {})),
+        Some(Arc::new(move |address: Option<&str>| {
+            observer.lock().unwrap().push(address.map(str::to_owned))
+        })),
+    )
+    .await;
+    assert!(dir.path().join("graceful").exists());
+    assert!(matches!(result, Err(Error::Cancelled)));
+    let seen = reported.lock().unwrap();
+    assert!(
+        seen.contains(&None) || seen.contains(&Some("openshell_sandbox.beta".to_owned())),
+        "No record of creation or uncertainty: {seen:?}"
+    );
 }

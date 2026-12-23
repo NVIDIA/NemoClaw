@@ -443,3 +443,40 @@ async fn stopping_now_after_an_interrupt_ends_opentofu_at_once() {
         .success();
     assert!(!alive, "OpenTofu is still running after the apply stopped");
 }
+
+/// When OpenTofu's output turns malformed before a creation starts and the
+/// apply is then interrupted, the saved record keeps that creation pending:
+/// the SDK cannot tell whether it started.
+///
+/// Catches an SDK that forgets pending creations as never-started after a
+/// graceful stop whose output it could not read to the end.
+#[tokio::test]
+async fn an_interrupt_after_malformed_output_keeps_the_pending_creations() {
+    let scripted = fresh();
+    scripted.set("root.apply", "malformed");
+    let (cancel, started) = (uncancelled(), scripted.path("control/root.apply-started"));
+    let interrupt = cancel.clone();
+    tokio::spawn(async move {
+        for _ in 0..500 {
+            if started.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        interrupt.cancel();
+    });
+    let result = scripted
+        .deployment(&missing(&scripted))
+        .apply(&original(), &cancel)
+        .await;
+    assert_cancelled(result, "the interrupted apply");
+    let record: serde_json::Value =
+        serde_json::from_str(&scripted.intent().expect("the apply saved no record")).unwrap();
+    assert!(
+        record["pendingCreations"]
+            .get("openshell_sandbox.assistant")
+            .is_some(),
+        "the started sandbox creation was forgotten: {}",
+        record["pendingCreations"]
+    );
+}

@@ -117,7 +117,7 @@ impl Deployment {
             if matches!(args.first(), Some(&"plan" | &"apply")) {
                 let mut args = args.to_vec();
                 args.insert(1, "-json");
-                crate::process::run_with_progress(
+                crate::process::run_with_started_creations(
                     &store.directory,
                     &bundle.tofu(),
                     &args,
@@ -125,6 +125,7 @@ impl Deployment {
                     cancel,
                     Some(&self.force_stop),
                     Some(self.progress.clone()),
+                    self.started_creations.clone(),
                 )
                 .await
             } else {
