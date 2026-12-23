@@ -51,6 +51,7 @@ import {
   exportNativeInferenceReceipt,
 } from "./export-evidence";
 import { inspectAgentInterfaces } from "./verify-agent-interfaces";
+import { retainedReadOnlyHostMountDeclarations } from "../../state/registry/host-mount";
 import type {
   CanonicalExportPolicy,
   ExportFinding,
@@ -400,7 +401,6 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
       entry.sandboxGpuEnabled || entry.sandboxGpuDevice,
       "direct sandbox GPU",
     ],
-    ["spec.sandboxes[].mounts", entry.hostMounts, "host mounts"],
     ["spec.sandboxes[].observability", entry.observabilityEnabled, "observability"],
     [
       "source.webSearch",
@@ -541,6 +541,14 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
       ),
     );
   findings.push(...classifyRegistryProvenance(entry), ...classifyWorkload(entry));
+  if (retainedReadOnlyHostMountDeclarations(entry.hostMounts) === null)
+    findings.push(
+      finding(
+        "spec.sandboxes[].mounts",
+        "unsupported",
+        "Retained host mounts are not valid read-only declarations. Repair the local state first.",
+      ),
+    );
   if (entry.hostLocalInferenceReceipt || entry.hostLocalInferenceProvenance || entry.nimContainer)
     findings.push(
       finding(
@@ -1638,6 +1646,11 @@ function projectVerifiedTools(
   return { tools: { disclosure: authority.profile.tools.disclosure } };
 }
 
+function projectVerifiedHostMounts(entry: ObservedExportRegistry) {
+  const hostMounts = retainedReadOnlyHostMountDeclarations(entry.hostMounts);
+  return hostMounts && hostMounts.length > 0 ? { hostMounts } : {};
+}
+
 function verifiedHermesAuth(entry: ObservedExportRegistry) {
   return entry.agent === "hermes" && entry.hermesAuthMethod === "api_key"
     ? { auth: { method: "api-key" as const } }
@@ -1680,6 +1693,7 @@ function completeVerifiedSource(
     gateway: { name: snapshot.gateway.name, port: snapshot.gateway.port },
     ...projectVerifiedTools(entry, authority),
     ...projectHostSettings(entry, authority),
+    ...projectVerifiedHostMounts(entry),
     inference: projectVerifiedInference(snapshot, selected, settings),
   };
   if (!Check(ExportSourceValuesSchema, values)) {

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,6 +31,7 @@ const ONBOARD_ARGS = [
   "--yes-i-accept-third-party-software",
 ];
 const DEFAULT_TIMEOUT_MS = execTimeout(15 * 60_000);
+const HOST_MOUNT_TARGET = "/sandbox/e2e-host-mount";
 const OPENCLAW_GATEWAY_URL = "http://127.0.0.1:18789";
 const NEGATIVE_PREFLIGHT_LOG = "negative-preflight.log";
 const DOCKER_MISSING_PATTERNS = [
@@ -73,6 +75,8 @@ export interface OnboardingCleanup {
 
 export interface OnboardingOptions {
   dcodeBaseImageReference?: string;
+  /** Add a read-only host mount on Docker, for a caller that checks its export (#15309). */
+  hostMount?: boolean;
   sandboxName?: string;
   timeoutMs?: number;
 }
@@ -80,6 +84,14 @@ export interface OnboardingOptions {
 export type OnboardingExpectedFailure =
   | { phase: "onboarding"; errorClass: "policy-presets-required" }
   | { phase: "preflight"; errorClass: "docker-missing" };
+
+/** A read-only host directory that onboarding exposes to the sandbox (#15309). */
+export interface E2eHostMount {
+  source: string;
+  target: string;
+  /** Random contents of the directory's only file. No export output may contain it. */
+  sentinel: string;
+}
 
 export interface NemoClawInstance {
   onboarding: string;
@@ -91,6 +103,7 @@ export interface NemoClawInstance {
   gatewayUrl: string;
   result: ShellProbeResult;
   expectedFailure?: OnboardingExpectedFailure;
+  hostMount?: E2eHostMount;
 }
 
 function defaultSandboxName(onboarding: string): string {
@@ -219,6 +232,11 @@ export class OnboardingPhaseFixture {
     }
     const sandboxName = sandboxNameFromOptions(environment.onboarding, options);
     const apiKey = this.secrets.required("NVIDIA_INFERENCE_API_KEY");
+    // NemoClaw supports read-only host mounts only with the Docker driver.
+    const hostMount =
+      options.hostMount === true && environment.runtimeProvider.providerId === "docker"
+        ? await this.prepareHostMount()
+        : undefined;
     this.registerSandboxCleanup(sandboxName);
     const policyEnv: NodeJS.ProcessEnv = environment.policyTier
       ? {
@@ -235,7 +253,10 @@ export class OnboardingPhaseFixture {
             : {}),
         }
       : {};
-    const result = await this.host.nemoclaw(ONBOARD_ARGS, {
+    const args = hostMount
+      ? [...ONBOARD_ARGS, "--host-mount", `${hostMount.source}:${hostMount.target}`]
+      : ONBOARD_ARGS;
+    const result = await this.host.nemoclaw(args, {
       artifactName: "onboard-cloud-openclaw",
       env: commandEnv(sandboxName, { NVIDIA_INFERENCE_API_KEY: apiKey, ...policyEnv }),
       redactionValues: [apiKey],
@@ -250,7 +271,20 @@ export class OnboardingPhaseFixture {
       providerEnv: "cloud",
       gatewayUrl: OPENCLAW_GATEWAY_URL,
       result,
+      ...(hostMount ? { hostMount } : {}),
     };
+  }
+
+  /** Create the host directory for a read-only mount. Cleanup removes it after the sandbox. */
+  private async prepareHostMount(): Promise<E2eHostMount> {
+    const source = await mkdtemp(join(tmpdir(), "e2e-host-mount-"));
+    this.cleanup?.add(`remove host mount directory ${source}`, async () => {
+      await rm(source, { recursive: true, force: true });
+    });
+    const sentinel = `e2e-host-mount-${randomUUID()}`;
+    await writeFile(join(source, "sentinel.txt"), `${sentinel}\n`, { mode: 0o644 });
+    await chmod(source, 0o755);
+    return { source, target: HOST_MOUNT_TARGET, sentinel };
   }
 
   async cloudLangchainDeepAgentsCode(

@@ -13,6 +13,19 @@ export function hasUnsafeHostMountTerminalText(value: string): boolean {
   return UNSAFE_TERMINAL_TEXT.test(value);
 }
 
+function isAbsoluteHostMountSource(source: string): boolean {
+  return path.isAbsolute(source);
+}
+
+function isNormalizedSandboxMountTarget(target: string): boolean {
+  // `/sandbox/` normalizes to itself, so require a directory below the sandbox root.
+  return (
+    path.posix.normalize(target) === target &&
+    target.startsWith(SANDBOX_MOUNT_PREFIX) &&
+    target !== SANDBOX_MOUNT_PREFIX
+  );
+}
+
 function failHostMount(value: string, detail: string, cause?: unknown): never {
   throw new Error(
     `Invalid --host-mount '${value}': ${detail}`,
@@ -55,7 +68,7 @@ export function parseReadOnlyHostMount(value: string): SandboxHostMount {
   }
   const requestedSource = value.slice(0, separator);
   const requestedTarget = value.slice(separator + 1);
-  if (!path.isAbsolute(requestedSource)) {
+  if (!isAbsoluteHostMountSource(requestedSource)) {
     failHostMount(value, "host directory must be an absolute path");
   }
   const source = path.resolve(requestedSource);
@@ -70,13 +83,12 @@ export function parseReadOnlyHostMount(value: string): SandboxHostMount {
     failHostMount(value, `host path must be a directory: ${source}`);
   }
 
-  const target = path.posix.normalize(requestedTarget);
-  if (target !== requestedTarget || !target.startsWith(SANDBOX_MOUNT_PREFIX)) {
+  if (!isNormalizedSandboxMountTarget(requestedTarget)) {
     failHostMount(value, "sandbox directory must be a normalized absolute path below /sandbox");
   }
   return {
     source,
-    target,
+    target: requestedTarget,
     readOnly: true,
     sourceIdentity: { device: sourceStat.dev.toString(), inode: sourceStat.ino.toString() },
   };
@@ -128,6 +140,40 @@ export function normalizePersistedSandboxHostMounts(value: unknown): SandboxHost
       { cause: error },
     );
   }
+}
+
+/** A read-only host mount declaration without the source identity that onboarding captures. */
+export type ReadOnlyHostMountDeclaration = Pick<SandboxHostMount, "source" | "target" | "readOnly">;
+
+function retainedHostMountDeclaration(candidate: unknown): ReadOnlyHostMountDeclaration | null {
+  if (typeof candidate !== "object" || candidate === null) return null;
+  const { source, target, readOnly } = candidate as Record<string, unknown>;
+  if (typeof source !== "string" || typeof target !== "string" || readOnly !== true) return null;
+  if (hasUnsafeHostMountTerminalText(source) || hasUnsafeHostMountTerminalText(target)) return null;
+  // Onboarding stores the resolved host directory, so any other spelling was edited by hand.
+  const stored = isAbsoluteHostMountSource(source) && path.resolve(source) === source;
+  return stored && isNormalizedSandboxMountTarget(target) ? { source, target, readOnly } : null;
+}
+
+/**
+ * Check retained read-only host mounts with onboarding's declaration rules, without reading the
+ * host, for readers that must not touch host state, such as config export. The host directory
+ * must be in the resolved form that onboarding stores. Host existence, symbolic links, and source
+ * identity stay with onboarding. Returns `null` when any declaration is invalid.
+ */
+export function retainedReadOnlyHostMountDeclarations(
+  value: unknown,
+): ReadOnlyHostMountDeclaration[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const mounts: ReadOnlyHostMountDeclaration[] = [];
+  for (const candidate of value) {
+    const mount = retainedHostMountDeclaration(candidate);
+    if (mount === null) return null;
+    mounts.push(mount);
+  }
+  const unique = (key: "source" | "target") => new Set(mounts.map((mount) => mount[key])).size;
+  return unique("source") === mounts.length && unique("target") === mounts.length ? mounts : null;
 }
 
 function canonicalHostMounts(mounts: readonly SandboxHostMount[]): string {

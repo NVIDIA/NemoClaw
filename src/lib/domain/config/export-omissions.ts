@@ -139,6 +139,17 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
   return found;
 }
 
+function hostMountOmissions(source: VerifiedExportSource): ExportOmission[] {
+  if (source.hostMounts === undefined) return [];
+  return [
+    omitted(
+      "hostMounts",
+      "by default, OpenShell mounts only approved volumes or PVCs into a v1 sandbox, not host directories. Ask the platform operator for storage that holds these files, mounted read-only at each target.",
+      source.hostMounts,
+    ),
+  ];
+}
+
 /** Which destination images the export took from the release's `version-pins.json`. */
 export interface ExportImagePins {
   readonly agentImage: boolean;
@@ -315,6 +326,7 @@ export function exportOmissions(
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
+    ...hostMountOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),
