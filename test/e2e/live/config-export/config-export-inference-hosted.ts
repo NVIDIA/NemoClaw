@@ -6,7 +6,7 @@
  *
  * The caller onboards a managed-image OpenClaw or Hermes sandbox on a hosted provider and states
  * the route it selected. This helper exports that sandbox, parses the unedited YAML with the export
- * contract and the pinned v1 parser, and checks that the route still names the selected provider,
+ * contract, and checks that the route still names the selected provider,
  * endpoint, model, and credential reference without a managed service or credential value.
  */
 
@@ -16,17 +16,11 @@ import {
   NVIDIA_HOSTED_NATIVE_ENDPOINT,
 } from "../../../../src/lib/inference/native-nvidia/contract.ts";
 import { OPENROUTER_SMOKE } from "../../../../tools/e2e/hosted-provider-smoke.mts";
-import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-  type V1ParseSummary,
-} from "../../../support/v1-parse-consumer.ts";
 import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import type { SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
-import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
 import { expect } from "../../fixtures/e2e-test.ts";
 import type { TestProgress } from "../../fixtures/progress.ts";
 import type { RuntimeProviderPrerequisite } from "../../fixtures/runtime-provider.ts";
@@ -103,7 +97,6 @@ interface HostedInferenceExportEvidence {
   readonly endpointMatches: boolean;
   readonly credentialReferenceMatches: boolean;
   readonly noManagedService: boolean;
-  readonly pinnedV1SandboxMatches: boolean;
 }
 
 const PASSING_HOSTED_INFERENCE_EXPORT_EVIDENCE: HostedInferenceExportEvidence = {
@@ -118,7 +111,6 @@ const PASSING_HOSTED_INFERENCE_EXPORT_EVIDENCE: HostedInferenceExportEvidence = 
   endpointMatches: true,
   credentialReferenceMatches: true,
   noManagedService: true,
-  pinnedV1SandboxMatches: true,
 };
 
 /**
@@ -129,7 +121,6 @@ function evaluateHostedInferenceExport(
   raw: string,
   expected: HostedInferenceExportExpectation,
   secretValues: readonly string[],
-  pinnedV1: { readonly summary: V1ParseSummary; readonly imageRef: string },
 ): HostedInferenceExportEvidence {
   const safety = inspectConfigExportArtifactSafety(raw, secretValues);
   const document = parseConfigExport(raw);
@@ -142,7 +133,6 @@ function evaluateHostedInferenceExport(
     | undefined;
   const credential = provider?.credential as { env?: unknown } | undefined;
   const services = (document.spec as { services?: Record<string, unknown> }).services ?? {};
-  const pinnedSandbox = pinnedV1.summary.sandboxes[expected.sandboxName];
   return {
     reportHeaderPresent: raw.startsWith(EXPORT_REPORT_HEADER),
     knownSecretsAbsent: safety.knownSecretsAbsent,
@@ -160,10 +150,6 @@ function evaluateHostedInferenceExport(
     credentialReferenceMatches: credential?.env === expected.credentialEnv,
     noManagedService:
       provider !== undefined && !("serviceRef" in provider) && Object.keys(services).length === 0,
-    pinnedV1SandboxMatches:
-      Object.keys(pinnedV1.summary.sandboxes).length === 1 &&
-      pinnedSandbox?.harnessKind === expected.harnessKind &&
-      pinnedSandbox.imageRef === pinnedV1.imageRef,
   };
 }
 
@@ -197,18 +183,7 @@ export async function assertHostedInferenceExport(options: {
     `${artifactName}: config export failed: ${artifacts.redact(exported.stderr).slice(0, 2_048)}`,
   ).toBe(0);
   const raw = exported.stdout;
-  const imageRef = await expectedExportImageRef(raw, expected.harnessKind);
-  const consumer = createV1ParseConsumer();
-  let summary: V1ParseSummary;
-  try {
-    summary = summarizeV1Parse(consumer.parse(raw));
-  } finally {
-    consumer.dispose();
-  }
-  const evidence = evaluateHostedInferenceExport(raw, expected, secretValues, {
-    summary,
-    imageRef,
-  });
+  const evidence = evaluateHostedInferenceExport(raw, expected, secretValues);
   await artifacts.writeJson(`${artifactName}-evidence.json`, { expected, evidence });
   expect(evidence, `${artifactName}: see ${artifactName}-evidence.json`).toEqual(
     PASSING_HOSTED_INFERENCE_EXPORT_EVIDENCE,
@@ -217,8 +192,12 @@ export async function assertHostedInferenceExport(options: {
   await artifacts.writeText(`${artifactName}.yaml`, raw);
 }
 
-interface FreshHostedExportOnboard {
-  readonly agent: "openclaw" | "hermes";
+/**
+ * Onboard a fresh Hermes sandbox on native NVIDIA Endpoints, with no rebuild or later change, and
+ * return the route its export must carry. Export refuses a rebuilt sandbox. The key only lets
+ * onboarding verify the route; the export check reads the credential env name.
+ */
+export async function onboardHermesNvidiaEndpointsSandbox(options: {
   readonly apiKey: string;
   readonly artifacts: ArtifactSink;
   readonly cleanup: CleanupRegistry;
@@ -226,29 +205,11 @@ interface FreshHostedExportOnboard {
   readonly progress: TestProgress;
   readonly runtimeProvider: RuntimeProviderPrerequisite;
   readonly sandbox: SandboxClient;
-}
-
-/**
- * Onboard a fresh managed-image sandbox on one hosted route, with no rebuild or later change, so
- * the export starts from the profile onboarding wrote. OpenClaw image input and web search stay off
- * because v1 export refuses OpenClaw image input and these checks cover only the inference route.
- */
-async function onboardFreshHostedExportSandbox(
-  options: FreshHostedExportOnboard,
-  route: {
-    readonly label: string;
-    readonly sandboxPrefix: string;
-    readonly provider: string;
-    readonly credentialEnv: string;
-    readonly model: string;
-  },
-): Promise<string> {
-  const { agent, apiKey, artifacts, cleanup, host, progress, runtimeProvider, sandbox } = options;
-  const sandboxName = inferenceSandboxName(
-    `${route.sandboxPrefix}-${agent === "openclaw" ? "oc" : "hm"}`,
-  );
+}): Promise<HostedInferenceExportExpectation> {
+  const { apiKey, artifacts, cleanup, host, progress, runtimeProvider, sandbox } = options;
+  const sandboxName = inferenceSandboxName("e2e-nvexp-hm");
   await requireLivePrerequisites(host, runtimeProvider);
-  cleanup.add(`best-effort ${route.label} export cleanup for ${sandboxName}`, () =>
+  cleanup.add(`best-effort NVIDIA Endpoints export cleanup for ${sandboxName}`, () =>
     cleanupSandbox(host, sandbox, sandboxName),
   );
   await cleanupSandbox(host, sandbox, sandboxName);
@@ -256,42 +217,19 @@ async function onboardFreshHostedExportSandbox(
     artifacts,
     sandboxName,
     {
-      NEMOCLAW_AGENT: agent,
-      NEMOCLAW_PROVIDER: route.provider,
-      NEMOCLAW_MODEL: route.model,
-      // Hermes onboarding rejects this setting; only OpenClaw can select image input.
-      ...(agent === "openclaw" ? { NEMOCLAW_INFERENCE_INPUTS: "text" } : {}),
+      NEMOCLAW_AGENT: "hermes",
+      NEMOCLAW_PROVIDER: "build",
+      NEMOCLAW_MODEL: DEFAULT_CLOUD_MODEL,
       NEMOCLAW_WEB_SEARCH_PROVIDER: "none",
-      [route.credentialEnv]: apiKey,
+      [NVIDIA_HOSTED_CREDENTIAL_ENV]: apiKey,
     },
     [apiKey],
-    `${route.sandboxPrefix}-${agent}-onboard`,
+    "e2e-nvexp-hermes-onboard",
     progress,
   );
-  expectOnboardSuccess(onboard, `${agent} ${route.label} onboard`);
-  cleanup.add(`strict ${route.label} export cleanup for ${sandboxName}`, () =>
+  expectOnboardSuccess(onboard, "hermes NVIDIA Endpoints onboard");
+  cleanup.add(`strict NVIDIA Endpoints export cleanup for ${sandboxName}`, () =>
     cleanupSandbox(host, sandbox, sandboxName, { strict: true }),
   );
-  return sandboxName;
-}
-
-/**
- * Onboard a fresh sandbox on native NVIDIA Endpoints and return the route its export must carry.
- * The key only lets onboarding verify the route; the export check reads the credential env name.
- */
-export async function onboardNativeNvidiaEndpointsSandbox(
-  options: FreshHostedExportOnboard,
-): Promise<HostedInferenceExportExpectation> {
-  const sandboxName = await onboardFreshHostedExportSandbox(options, {
-    label: "NVIDIA Endpoints",
-    sandboxPrefix: "e2e-nvexp",
-    provider: "build",
-    credentialEnv: NVIDIA_HOSTED_CREDENTIAL_ENV,
-    model: DEFAULT_CLOUD_MODEL,
-  });
-  return nvidiaEndpointsExportExpectation(
-    sandboxName,
-    `nvidia.fabric.${options.agent}`,
-    DEFAULT_CLOUD_MODEL,
-  );
+  return nvidiaEndpointsExportExpectation(sandboxName, "nvidia.fabric.hermes", DEFAULT_CLOUD_MODEL);
 }

@@ -1358,7 +1358,6 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/onboard/sandbox-prebuild.ts",
       "src/lib/onboard/sandbox-recreate-transaction.ts",
       "test/e2e/live/openclaw-inference-switch-helpers.ts",
-      "test/e2e/live/config-export/config-export-inference-hosted.ts",
       "test/e2e/live/gpu-e2e-helpers.ts",
       "test/e2e/live/gpu-e2e-ollama.ts",
       "test/e2e/live/public-nvidia-switch-provider.ts",

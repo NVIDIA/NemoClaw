@@ -10,7 +10,7 @@ import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compati
 import { DEFAULT_HOSTED_INFERENCE_BASE_URL } from "../fixtures/hosted-inference.ts";
 import {
   assertHostedInferenceExport,
-  onboardNativeNvidiaEndpointsSandbox,
+  onboardHermesNvidiaEndpointsSandbox,
 } from "./config-export/config-export-inference-hosted.ts";
 import {
   apiKeyShape,
@@ -610,8 +610,7 @@ test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
     });
     const apiKey = requirePublicNvidiaSwitchKey(secrets.required("NVIDIA_API_KEY"));
     progress.phase("onboard hermes on native NVIDIA Endpoints");
-    const expected = await onboardNativeNvidiaEndpointsSandbox({
-      agent: "hermes",
+    const expected = await onboardHermesNvidiaEndpointsSandbox({
       apiKey,
       artifacts,
       cleanup,
