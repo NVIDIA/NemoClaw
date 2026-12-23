@@ -10,7 +10,7 @@ import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compati
 import { DEFAULT_HOSTED_INFERENCE_BASE_URL } from "../fixtures/hosted-inference.ts";
 import {
   assertHostedInferenceExport,
-  onboardHermesNvidiaEndpointsSandbox,
+  onboardNvidiaEndpointsSandbox,
 } from "./config-export/config-export-inference-hosted.ts";
 import {
   apiKeyShape,
@@ -610,7 +610,8 @@ test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
     });
     const apiKey = requirePublicNvidiaSwitchKey(secrets.required("NVIDIA_API_KEY"));
     progress.phase("onboard hermes on native NVIDIA Endpoints");
-    const expected = await onboardHermesNvidiaEndpointsSandbox({
+    const expected = await onboardNvidiaEndpointsSandbox({
+      agent: "hermes",
       apiKey,
       artifacts,
       cleanup,
@@ -626,6 +627,49 @@ test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
       expected,
       secretValues: [apiKey],
       artifactName: "nvidia-endpoints-export-hermes",
+    });
+  },
+);
+
+// Runs here because openclaw-inference-switch holds port 8080 with its own gateway, so a second
+// onboard in that job is refused.
+test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
+  "OpenClaw exports native NVIDIA Endpoints to v1 YAML (#15307)",
+  {
+    timeout: testTimeout(30 * 60_000),
+    meta: {
+      e2ePhases: [
+        "onboard openclaw on native NVIDIA Endpoints",
+        "export the openclaw NVIDIA Endpoints configuration",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox, secrets }) => {
+    await artifacts.target.declare({
+      id: "openclaw-nvidia-endpoints-config-export",
+      contract: [
+        "Classic config export carries the native NVIDIA Endpoints route, model, and credential reference to v1",
+      ],
+    });
+    const apiKey = requirePublicNvidiaSwitchKey(secrets.required("NVIDIA_API_KEY"));
+    progress.phase("onboard openclaw on native NVIDIA Endpoints");
+    const expected = await onboardNvidiaEndpointsSandbox({
+      agent: "openclaw",
+      apiKey,
+      artifacts,
+      cleanup,
+      host,
+      progress,
+      runtimeProvider,
+      sandbox,
+    });
+    progress.phase("export the openclaw NVIDIA Endpoints configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected,
+      secretValues: [apiKey],
+      artifactName: "nvidia-endpoints-export-openclaw",
     });
   },
 );

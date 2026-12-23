@@ -193,11 +193,12 @@ export async function assertHostedInferenceExport(options: {
 }
 
 /**
- * Onboard a fresh Hermes sandbox on native NVIDIA Endpoints, with no rebuild or later change, and
- * return the route its export must carry. Export refuses a rebuilt sandbox. The key only lets
- * onboarding verify the route; the export check reads the credential env name.
+ * Onboard a fresh sandbox on native NVIDIA Endpoints, with no rebuild or later change, and return
+ * the route its export must carry. Export refuses a rebuilt sandbox. The key only lets onboarding
+ * verify the route; the export check reads the credential env name.
  */
-export async function onboardHermesNvidiaEndpointsSandbox(options: {
+export async function onboardNvidiaEndpointsSandbox(options: {
+  readonly agent: "openclaw" | "hermes";
   readonly apiKey: string;
   readonly artifacts: ArtifactSink;
   readonly cleanup: CleanupRegistry;
@@ -206,8 +207,8 @@ export async function onboardHermesNvidiaEndpointsSandbox(options: {
   readonly runtimeProvider: RuntimeProviderPrerequisite;
   readonly sandbox: SandboxClient;
 }): Promise<HostedInferenceExportExpectation> {
-  const { apiKey, artifacts, cleanup, host, progress, runtimeProvider, sandbox } = options;
-  const sandboxName = inferenceSandboxName("e2e-nvexp-hm");
+  const { agent, apiKey, artifacts, cleanup, host, progress, runtimeProvider, sandbox } = options;
+  const sandboxName = inferenceSandboxName(`e2e-nvexp-${agent === "openclaw" ? "oc" : "hm"}`);
   await requireLivePrerequisites(host, runtimeProvider);
   cleanup.add(`best-effort NVIDIA Endpoints export cleanup for ${sandboxName}`, () =>
     cleanupSandbox(host, sandbox, sandboxName),
@@ -217,19 +218,25 @@ export async function onboardHermesNvidiaEndpointsSandbox(options: {
     artifacts,
     sandboxName,
     {
-      NEMOCLAW_AGENT: "hermes",
+      NEMOCLAW_AGENT: agent,
       NEMOCLAW_PROVIDER: "build",
       NEMOCLAW_MODEL: DEFAULT_CLOUD_MODEL,
       NEMOCLAW_WEB_SEARCH_PROVIDER: "none",
+      // Export refuses OpenClaw image input, which the default model selects. Hermes rejects this setting.
+      ...(agent === "openclaw" ? { NEMOCLAW_INFERENCE_INPUTS: "text" } : {}),
       [NVIDIA_HOSTED_CREDENTIAL_ENV]: apiKey,
     },
     [apiKey],
-    "e2e-nvexp-hermes-onboard",
+    `e2e-nvexp-${agent}-onboard`,
     progress,
   );
-  expectOnboardSuccess(onboard, "hermes NVIDIA Endpoints onboard");
+  expectOnboardSuccess(onboard, `${agent} NVIDIA Endpoints onboard`);
   cleanup.add(`strict NVIDIA Endpoints export cleanup for ${sandboxName}`, () =>
     cleanupSandbox(host, sandbox, sandboxName, { strict: true }),
   );
-  return nvidiaEndpointsExportExpectation(sandboxName, "nvidia.fabric.hermes", DEFAULT_CLOUD_MODEL);
+  return nvidiaEndpointsExportExpectation(
+    sandboxName,
+    `nvidia.fabric.${agent}`,
+    DEFAULT_CLOUD_MODEL,
+  );
 }

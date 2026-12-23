@@ -3083,7 +3083,7 @@ The shared export validation helpers live under [`live/config-export/`](live/con
 | --- | --- | --- |
 | Hosted inference | `config-export-inference-hosted-hermes` and the typed E2E targets | OpenAI-compatible hosted route YAML and Hermes launcher parity |
 | Native OpenRouter | `hosted-inference-openrouter` (TC-INF-07 and TC-INF-07H) | OpenClaw and Hermes route YAML with the OpenRouter endpoint, model, and credential reference |
-| Native NVIDIA Endpoints | `hermes-inference-switch` | Hermes route YAML with the NVIDIA Endpoints URL, model, and `NVIDIA_INFERENCE_API_KEY` reference |
+| Native NVIDIA Endpoints | `hermes-inference-switch` | OpenClaw and Hermes route YAML with the NVIDIA Endpoints URL, model, and `NVIDIA_INFERENCE_API_KEY` reference |
 | Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
 | Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
 | Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | Base policy in the exported YAML, plus refusal for secondary agents or identity drift |
@@ -3099,10 +3099,11 @@ with the export contract, and requires one primary route that selects the
 named hosted provider with the expected endpoint, model, and credential reference. The YAML must not
 contain a managed service or the credential value. Every case exports before any rebuild or route
 change, because export refuses a rebuilt sandbox. TC-INF-07 and TC-INF-07H export their
-`NEMOCLAW_PROVIDER=openrouter` sandbox before their rebuild checks. The Hermes NVIDIA Endpoints case
-onboards a separate `NEMOCLAW_PROVIDER=build` sandbox and runs only in the native NVIDIA variant of
-`hermes-inference-switch`. Onboarding needs the provider key to verify the route; the export check
-reads only the credential env name.
+`NEMOCLAW_PROVIDER=openrouter` sandbox before their rebuild checks. The OpenClaw and
+Hermes NVIDIA Endpoints cases each onboard a separate `NEMOCLAW_PROVIDER=build` sandbox and run only
+in the native NVIDIA variant of `hermes-inference-switch`. The OpenClaw case selects text-only input
+because export refuses image input. Onboarding needs the provider key to verify the route; the
+export check reads only the credential env name.
 
 ## Fixed hosted provider qualification
 
