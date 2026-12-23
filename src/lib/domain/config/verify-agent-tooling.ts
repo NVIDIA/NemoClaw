@@ -29,6 +29,7 @@ import {
   isHermesToolGatewayPreset,
   isMcpBridgeProviderCandidate,
   isProvenSafeMcpLiteralHeader,
+  isProvenSafeMcpStdioArg,
   isProvenSafeMcpStdioEnv,
   isValidMcpServerName,
   type HermesToolGatewayPreset,
@@ -886,7 +887,7 @@ function filterSafeStdioEnv(rawEnv: Readonly<Record<string, string>>): {
 }
 
 function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificationOutcome {
-  if (server.embeddedSecretArg) {
+  if (server.embeddedSecretArg || server.args.some((arg) => !isProvenSafeMcpStdioArg(arg))) {
     return {
       kind: "rejected",
       finding: finding(

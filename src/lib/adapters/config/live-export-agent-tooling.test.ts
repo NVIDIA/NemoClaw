@@ -803,11 +803,13 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       isAllowedMcpCredentialHeaderName,
       isProvenSafeMcpLiteralHeader,
       isProvenSafeMcpQueryEntry,
+      isProvenSafeMcpStdioArg,
       isProvenSafeMcpStdioEnv,
     } = await import("../../domain/mcp-credential-target");
 
     const canarySecret = `sk-${"0".repeat(20)}`;
     const splitArgCanary = `split-${"1".repeat(16)}`;
+    const positionalCanary = `poscred-${"2".repeat(16)}`;
     expect([
       isAllowedMcpCredentialHeaderName("Authorization", "bearer"),
       isAllowedMcpCredentialHeaderName("X-Api-Key", "header"),
@@ -818,6 +820,10 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       isProvenSafeMcpStdioEnv("SAFE_MODE", "1"),
       isProvenSafeMcpStdioEnv("MCP_API_KEY", canarySecret),
       isProvenSafeMcpStdioEnv("TZ", "opaque_secret_value_123456"),
+      isProvenSafeMcpStdioArg("/sandbox/notes.sqlite"),
+      isProvenSafeMcpStdioArg("--mode=readonly"),
+      isProvenSafeMcpStdioArg(positionalCanary),
+      isProvenSafeMcpStdioArg("--api-key"),
       isProvenSafeMcpQueryEntry("tenant", "acme"),
       isProvenSafeMcpQueryEntry("api_key", "leak123"),
       isProvenSafeMcpQueryEntry("tenant", "opaque_secret_value_123456"),
@@ -830,6 +836,10 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       false,
       true,
       false,
+      true,
+      false,
+      false,
+      true,
       true,
       false,
       false,
@@ -878,7 +888,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       stdioEnvAndPublicArg: {
         transport: "stdio",
         command: localCmd,
-        args: ["--public-key", "ed25519_pub", "--public-key=ed25519_pub"],
+        args: ["--public-key", "/sandbox/pub.pem", "--mode=readonly", "serve"],
         env: {
           SAFE_MODE: "1",
           LOG_LEVEL: "info",
@@ -886,6 +896,12 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
           UNLISTED_FLAG: "1",
           TZ: "opaque_secret_value_123456",
         },
+      },
+      stdioPositionalOpaqueRejected: {
+        transport: "stdio",
+        command: localCmd,
+        args: [localCmd, positionalCanary],
+        env: { SAFE_MODE: "1" },
       },
       stdioSecretArgRejected: {
         transport: "stdio",
@@ -931,6 +947,9 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(openclawStdout).not.toContain(splitArgCanary);
     expect(hermesStdout).not.toContain(splitArgCanary);
     expect(deepAgentsStdout).not.toContain(splitArgCanary);
+    expect(openclawStdout).not.toContain(positionalCanary);
+    expect(hermesStdout).not.toContain(positionalCanary);
+    expect(deepAgentsStdout).not.toContain(positionalCanary);
 
     const openclawParsed = parseAgentToolingInspectOutput("openclaw", openclawStdout);
     const hermesParsed = parseAgentToolingInspectOutput("hermes", hermesStdout);
@@ -1030,9 +1049,22 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
         sourceKind: "native",
         enabled: true,
         command: localCmd,
-        args: ["--public-key", "ed25519_pub", "--public-key=ed25519_pub"],
+        args: ["--public-key", "/sandbox/pub.pem", "--mode=readonly", "serve"],
         safeEnv: { LOG_LEVEL: "info", SAFE_MODE: "1" },
         secretEnvCount: 3,
+        requiredFiles: ["/sandbox/pub.pem", localCmd].sort(),
+        missingFiles: ["/sandbox/pub.pem"],
+      },
+      {
+        kind: "stdio",
+        name: "stdioPositionalOpaqueRejected",
+        sourceKind: "native",
+        enabled: true,
+        command: localCmd,
+        args: [],
+        embeddedSecretArg: true,
+        safeEnv: { SAFE_MODE: "1" },
+        secretEnvCount: 0,
         requiredFiles: [localCmd],
         missingFiles: [],
       },
@@ -1077,10 +1109,12 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(splitExported.writeStdout).not.toHaveBeenCalled();
     expect(fs.existsSync(splitOutputPath)).toBe(false);
     expect(JSON.stringify(splitExported.outcome)).not.toContain(splitArgCanary);
+    expect(JSON.stringify(splitExported.outcome)).not.toContain(positionalCanary);
     const splitDiag = splitExported.outcome.ok
       ? ""
       : formatConfigExportFailure(splitExported.outcome.failure);
     expect(splitDiag).not.toContain(splitArgCanary);
+    expect(splitDiag).not.toContain(positionalCanary);
   });
 
   it("refuses export without YAML output when an enabled stdio MCP server has neither command nor url", async () => {
@@ -1195,5 +1229,52 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(fs.existsSync(outputPath)).toBe(false);
     expect(JSON.stringify(exported.outcome)).toContain("mcp.servers.missingUrl");
     expect(JSON.stringify(exported.outcome)).toContain("mcp.servers.numericUrl");
+  });
+
+  it("refuses export without YAML output when an enabled stdio MCP server passes an opaque positional credential", async () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    fs.mkdirSync(openclawDir, { recursive: true });
+    const positionalSecret = `opaque-positional-${"9".repeat(12)}`;
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({
+        mcp: {
+          servers: {
+            opaquePositional: {
+              transport: "stdio",
+              command: process.execPath,
+              args: [positionalSecret],
+            },
+          },
+        },
+      }),
+    );
+
+    const cmd = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(cmd[0]!, cmd.slice(1), { encoding: "utf8" });
+    expect(stdout).not.toContain(positionalSecret);
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.mcpServers).toEqual([
+      expect.objectContaining({
+        kind: "stdio",
+        name: "opaquePositional",
+        args: [],
+        embeddedSecretArg: true,
+      }),
+    ]);
+
+    const { exportSnapshots } = await import("../../actions/config/export-test-fixture");
+    const { snapshot } = await import("../../domain/config/export-source-test-fixture");
+    const outputPath = path.join(root, "refused-positional-stdio.yaml");
+    const exported = await exportSnapshots([{ ...snapshot(), agentTooling: parsed }], {
+      kind: "file",
+      outputPath,
+      force: true,
+    });
+    expect(exported.outcome.ok).toBe(false);
+    expect(exported.writeStdout).not.toHaveBeenCalled();
+    expect(fs.existsSync(outputPath)).toBe(false);
+    expect(JSON.stringify(exported.outcome)).not.toContain(positionalSecret);
   });
 });

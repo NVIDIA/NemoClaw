@@ -145,6 +145,10 @@ export const MCP_EXPORT_CLASSIFIER_SPEC = Object.freeze({
     safeStdioEnvValueFull: "[A-Za-z0-9._/:-]{1,32}",
     opaqueShortTokenFull: "[A-Za-z0-9_.-]{16,}",
     safeQueryValueFull: "[A-Za-z0-9._-]{1,32}",
+    safeStdioArgPathFull: "/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+",
+    safeStdioArgFlagFull: "--?[A-Za-z][A-Za-z0-9_-]{0,31}",
+    safeStdioArgLiteralFullI:
+      "(?:true|false|yes|no|on|off|stdio|http|sse|json|text|readonly|read-only|debug|info|warn|error|serve|run|start|mcp|server|[0-9]{1,5})",
   }),
 });
 
@@ -285,6 +289,47 @@ export function isProvenSafeMcpStdioEnv(key: string, value: string): boolean {
   if (!SAFE_MCP_STDIO_ENV_NAMES.has(key)) return false;
   if (isSensitiveMcpFieldValue(value) || hasMcpHeaderTemplateSyntax(value)) return false;
   return SAFE_MCP_STDIO_ENV_VAL_RE.test(value) && !OPAQUE_STDIO_ENV_VAL_RE.test(value);
+}
+
+const SAFE_MCP_STDIO_ARG_PATH_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeStdioArgPathFull})$`,
+  "u",
+);
+const SAFE_MCP_STDIO_ARG_FLAG_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeStdioArgFlagFull})$`,
+  "u",
+);
+const SAFE_MCP_STDIO_ARG_LITERAL_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeStdioArgLiteralFullI})$`,
+  "iu",
+);
+
+function isProvenSafeStdioPathArg(value: string): boolean {
+  if (value.length > 256 || !SAFE_MCP_STDIO_ARG_PATH_RE.test(value)) return false;
+  const segments = value.slice(1).split("/");
+  if (segments.some((segment) => segment === "." || segment === "..")) return false;
+  const base = segments.at(-1) ?? "";
+  return !isSensitiveMcpFieldKey(base);
+}
+
+export function isProvenSafeMcpStdioArg(arg: string): boolean {
+  if (arg.length === 0 || arg.length > 256) return false;
+  if (isSensitiveMcpFieldValue(arg) || hasMcpHeaderTemplateSyntax(arg)) return false;
+  if (isProvenSafeStdioPathArg(arg)) return true;
+  if (SAFE_MCP_STDIO_ARG_FLAG_RE.test(arg)) {
+    return !isSensitiveMcpFieldKey(arg.replace(/^-+/u, ""));
+  }
+  const eqIndex = arg.indexOf("=");
+  if (eqIndex > 0) {
+    const flag = arg.slice(0, eqIndex);
+    const val = arg.slice(eqIndex + 1);
+    return (
+      SAFE_MCP_STDIO_ARG_FLAG_RE.test(flag) &&
+      !isSensitiveMcpFieldKey(flag.replace(/^-+/u, "")) &&
+      (isProvenSafeStdioPathArg(val) || SAFE_MCP_STDIO_ARG_LITERAL_RE.test(val))
+    );
+  }
+  return SAFE_MCP_STDIO_ARG_LITERAL_RE.test(arg);
 }
 
 const SAFE_MCP_QUERY_KEYS: ReadonlySet<string> = new Set(MCP_EXPORT_CLASSIFIER_SPEC.safeQueryKeys);
