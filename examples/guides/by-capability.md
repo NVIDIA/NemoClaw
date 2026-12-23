@@ -43,6 +43,10 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [discord-openclaw.yaml](../features/discord-openclaw.yaml)
 - [slack-hermes.yaml](../features/slack-hermes.yaml)
 - [slack-openclaw.yaml](../features/slack-openclaw.yaml)
+- [teams-hermes.yaml](../features/teams-hermes.yaml)
+- [teams-openclaw.yaml](../features/teams-openclaw.yaml)
+- [telegram-hermes.yaml](../features/telegram-hermes.yaml)
+- [telegram-openclaw.yaml](../features/telegram-openclaw.yaml)
 
 ## Multi-Tenant Deployments
 

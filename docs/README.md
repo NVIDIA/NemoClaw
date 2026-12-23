@@ -57,7 +57,7 @@ Configure the agent and its inference connection, then verify a reply through a 
 | Reader goal | Guide |
 |---|---|
 | Select and invoke an agent | [Agent Runtimes](agents-inference/agents.md) |
-| Connect an agent to Slack or Discord | [Messaging Channels](agents-inference/messaging.md) |
+| Connect an agent to Slack, Discord, Telegram, or Microsoft Teams | [Messaging Channels](agents-inference/messaging.md) |
 | Reach a native interface | [Agent Interfaces](agents-inference/interfaces.md) |
 | Configure model connections and verify a request | [Inference](agents-inference/inference.md) |
 | Select a managed model | [Models](agents-inference/models.md) |

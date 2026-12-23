@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One OpenClaw agent that answers direct messages in Microsoft Teams.
+# OpenClaw's Teams plugin and its dependencies come from a prepared, approved
+# volume. Teams sends messages to a webhook, so the sandbox exposes the
+# plugin's listener through the gateway, and a public HTTPS route of your own
+# must forward to that URL. OpenShell holds the bot's client secret, and the
+# sandbox's variable holds a placeholder; the guide says how far that protects
+# the secret. Replace the UID, image, endpoint, model, and the three Microsoft
+# Entra IDs, set TEAMS_CLIENT_SECRET on the host that runs apply, and prepare
+# the volume first:
+# docs/agents-inference/messaging.md#preparing-openclaw-channel-plugins. The
+# guide also covers the bot registration, the public route, and how to verify
+# a reply.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: teams-openclaw
+  uid: 0c81fd56-19ba-4dae-be71-17da1a40195a
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+    config:
+      openshell.drivers.docker:
+        allow_driver_config: true
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      driverConfig:
+        docker:
+          mounts:
+            - type: volume
+              source: openclaw-channel-plugins
+              target: /sandbox/plugins
+              read_only: true
+      network:
+        tier: isolated
+        grants:
+          teams:
+            endpoints:
+              # The token request carries the client secret in its body. This
+              # endpoint lets OpenShell replace the placeholder there, in
+              # requests to the tenant's paths only.
+              - host: login.microsoftonline.com
+                port: 443
+                path: /00000000-0000-0000-0000-000000000001/**
+                protocol: rest
+                enforcement: enforce
+                request_body_credential_rewrite: true
+                rules:
+                  - allow: {method: GET, path: /**}
+                  - allow: {method: POST, path: /**}
+              # The keys that sign the bearer token on each request Teams
+              # sends.
+              - host: login.botframework.com
+                port: 443
+                protocol: rest
+                enforcement: enforce
+                rules:
+                  - allow: {method: GET, path: /**}
+              # The Bot Connector host that the harness's Teams SDK sends replies
+              # to by default.
+              - host: smba.trafficmanager.net
+                port: 443
+                protocol: rest
+                enforcement: enforce
+                rules:
+                  - allow: {method: GET, path: /**}
+                  - allow: {method: POST, path: /**}
+                  - allow: {method: PUT, path: /**}
+                  - allow: {method: DELETE, path: /**}
+      serviceExposures:
+        teams:
+          targetPort: 3978
+          # Each request Teams sends carries a bearer token that the plugin
+          # checks.
+          authorizationMode: BEARER_PASSTHROUGH
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          # The Teams plugin brings about 120 packages, so OpenClaw takes longer
+          # to start. 75 is the most the adapter accepts.
+          startup_timeout_seconds: 75
+          plugins:
+            external:
+              paths: [/sandbox/plugins/msteams]
+              entries:
+                msteams: {enabled: true}
+          channel_config:
+            bindings:
+              - agentId: default
+                match: {channel: msteams}
+            channels:
+              msteams:
+                # The Teams plugin starts only when this is true.
+                enabled: true
+                appId: 00000000-0000-0000-0000-000000000002
+                tenantId: 00000000-0000-0000-0000-000000000001
+                appPassword: {source: env, provider: default, id: TEAMS_CLIENT_SECRET}
+                # A listener of its own for the webhook. Without it, OpenClaw's
+                # guide says the plugin serves the webhook on the Gateway's port.
+                legacyWebhook: {host: "127.0.0.1", port: 3978}
+                dmPolicy: allowlist
+                allowFrom: [00000000-0000-0000-0000-000000000003]
+                groupPolicy: disabled
+      agent:
+        name: assistant
+        integrations:
+          teams:
+            kind: api
+            endpoints: [https://login.microsoftonline.com]
+            credential:
+              env: TEAMS_CLIENT_SECRET
+            sandboxEnv: TEAMS_CLIENT_SECRET
+            rules:
+              - allow: {method: GET, path: /**}
+              - allow: {method: POST, path: /**}
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b

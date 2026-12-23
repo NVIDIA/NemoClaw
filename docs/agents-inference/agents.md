@@ -216,7 +216,7 @@ Fabric 0.8.0 adds native messaging for managed Hermes and OpenClaw agents.
 Configure Hermes platforms under `harness.settings.platforms` and OpenClaw channels under `harness.settings.channel_config`.
 The adapter owns channel startup and sender allowlists, and reads each token from a variable.
 Grant the selected service's hosts and register its tokens separately.
-[Connecting Messaging Channels](messaging.md) shows the whole configuration for Slack and Discord, with an example for each harness.
+[Connecting Messaging Channels](messaging.md) shows the whole configuration for Slack, Discord, Telegram, and Microsoft Teams, with an example for each harness.
 Follow the pinned [Hermes messaging guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/hermes/hermes-messaging.mdx) or [OpenClaw messaging guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/openclaw/openclaw-messaging.mdx) for the settings each adapter requires.
 
 ## Defining and Attaching Integrations
@@ -287,6 +287,7 @@ Telegram's Bot API takes its token as `/bot<token>/<method>`, so one placeholder
 ```
 
 A client that reads its token from `TELEGRAM_BOT_TOKEN` builds request paths with the placeholder, and OpenShell replaces the placeholder only in the template's slot at the endpoint's host.
+[Connecting Telegram](messaging.md#connecting-telegram) shows the whole configuration for a Telegram agent.
 
 
 When a client also sends the key in WebSocket messages, such as a chat bot that authenticates to its gateway over a WebSocket, list the gateway's `wss://` URL with the API's HTTPS URLs:
