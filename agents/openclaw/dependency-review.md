@@ -25,6 +25,7 @@ Update it and `agents/openclaw/mcporter-runtime/package*.json` together whenever
 - Security override: `@hono/node-server@2.0.11` (`sha512-bjD221KPLoJTWUwso1J6fGKiTXEUFedG/s0visavY4zakFPkeGURMRNly+FhBHs7T8Dz4qHaZIMX9ZoJHSJtKA==`) replaces the SDK's vulnerable `1.19.14` resolution for `GHSA-frvp-7c67-39w9` and the previously reviewed `2.0.5` resolution affected by `GHSA-9mqv-5hh9-4cgg`. `2.0.5` is the first patched release for `GHSA-frvp-7c67-39w9`. The reviewed v2 range retains the `getRequestListener` API used by `@modelcontextprotocol/sdk`; its Node.js 20 floor is below NemoClaw's Node.js 22.19 floor, and the `/vercel` adapter is not consumed. Mcporter's production path imports the SDK's client transport, not the server adapter, and the image build still exercises the installed CLI after the locked install. Remove the override when the SDK's declared range resolves to a reviewed release outside both affected ranges.
 - Security override: `fast-uri@3.1.9` (`sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ==`) fixes CVE-2026-110306 and retains the previous 3.x fixes. The replacement stays within Ajv's `^3.0.1` range and preserves its API and BSD-3-Clause license. The CLI, OpenClaw, mcporter, MCP discovery bundle, migration runtimes, and weather fixture use this release. OpenClaw's managed plugin overrides use the corresponding fixed 4.x release, `4.2.3`. Remove the overrides when upstream resolves outside the affected ranges.
 - Security override: `hono@4.12.34` (`sha512-GqXJqY/xJkJmuloTrnV1ZEXG3fqte+VjkUqoRNZXcrUidiUOP4fMSIHHY4tsqZBK++kVyWmt/AAfSUuy57/eSA==`) replaces the SDK's vulnerable `4.12.27` resolution.
+- Security override: `es-toolkit@1.53.1` replaces `mcporter`'s `1.49.0` resolution for [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877) (CVE-2026-144776), which affects `>=1.26.0 <1.53.1`. The replacement stays within `mcporter`'s `^1.43.0` range. The reviewed audit reports no high or critical findings for this graph.
   `GHSA-8j4g-w8fx-2239`, `GHSA-54fx-42gc-7vw4`, `GHSA-f23p-vx2j-j53r`, and `GHSA-79qm-7rj5-m7r9` are fixed in `4.12.34`.
   The replacement remains within the SDK's declared `^4.11.4` range and preserves Hono's Node.js `>=16.9.0` contract.
   Before removing or advancing the override, review the replacement and update the exact-version source-of-truth boundary, lock digests, and regression tests together.
@@ -260,6 +261,7 @@ The audit regression test checks that the aggregate graph selects npm 12.2.1.
 `remediate-openclaw-runtime-dependencies.mts` replaces npm's bundled Undici with 6.29.1 and the migration runtime's HTTP client with 8.12.3.
 The image builder applies the same npm repair to its global npm installation.
 OpenClaw's managed-project overrides select Undici 8.12.3, Zod 4.6.6, body-parser 2.4.0, and MSAL Node 7.1.0 for future plugin installs.
+The 2026.9.5, 2026.9.7, and 2026.10.5 workspaces also pin domutils 4.1.0 in copied managed-plugin projects.
 Official plugin provenance is verified before bundled dependency replacement.
 The Discord, Google Chat, and Slack recipes verify source and replacement trees before replacing bundled dependencies.
 Slack's body parser keeps content-type 2.1.0 and qs 6.16.1 locally so ancestor packages cannot select incompatible versions.
@@ -380,8 +382,11 @@ Axios `1.20.0` fixes CVE-2026-101898, CVE-2026-101899, CVE-2026-101900, CVE-2026
 The CLI development graph and managed messaging cache pin this version and `follow-redirects@1.16.1`, which fixes CVE-2026-111755.
 
 OpenClaw copies its workspace overrides into official plugin projects.
-`patch-openclaw-dependency-overrides.mts` verifies the original and replacement workspace digests before changing Axios, follow-redirects, fast-uri, and Undici pins.
+`patch-openclaw-dependency-overrides.mts` verifies the original and replacement workspace digests before changing Axios, follow-redirects, fast-uri, Undici, and domutils pins.
 Both managed image layers apply this patch after the verified OpenClaw install; migration audits apply it to retained runtimes.
+The current runtime, both migration runtimes, managed messaging, and aggregate archive audit pin domutils 4.1.0 for GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr.
+The workspace patch authenticates original, previously repaired, and current bytes so later plugin installs preserve that pin.
+Remove the domutils override only when reviewed upstream runtime and plugin graphs exclude the affected versions and clean installs pass the parser compatibility checks.
 
 WhatsApp 2026.9.2 and 2026.9.5 bundle `music-metadata@11.15.0`; npm overrides leave those bundled bytes intact.
 The archive audit and verified official plugin installation replace that package with `11.16.0` for CVE-2026-107391.
