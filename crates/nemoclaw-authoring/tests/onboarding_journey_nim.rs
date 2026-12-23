@@ -514,3 +514,41 @@ fn changing_the_nim_model_after_its_image_asks_for_the_new_models_image() {
         .answer(&capabilities, image, Some(json!(llama_image)))
         .unwrap();
 }
+
+#[test]
+fn changing_a_template_nims_model_keeps_its_other_settings() {
+    let capabilities = Capabilities::available();
+    let mut template = choose_nim(&[]).values().clone();
+    let other = "meta/llama-3.3-70b-instruct";
+    let service = "/spec/services/local-nim";
+    template["spec"]["services"]["local-nim"]["model"]["name"] = json!(other);
+    template["spec"]["services"]["local-nim"]["serving"]["contextTokens"] = json!(8192);
+    template["spec"]["services"]["local-nim"]["image"] = json!(NANO_IMAGE);
+    *template.pointer_mut(MODEL).unwrap() = json!(other);
+    let mut state = guided_from(&template);
+    state.offer_local_nim(host(&[]));
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+
+    let refused = state.answer(&capabilities, MODEL, Some(json!("example/unqualified")));
+    assert!(refused.is_err(), "the NIM can't serve an unqualified model");
+    assert_eq!(state.values().pointer(MODEL), Some(&json!(other)));
+
+    state
+        .answer(&capabilities, MODEL, Some(json!(LLAMA)))
+        .unwrap();
+    let values = state.values();
+    let nim = values.pointer(service).unwrap();
+    assert_eq!(nim["model"]["name"], LLAMA);
+    assert_eq!(nim["model"]["toolParser"], "llama3_json");
+    assert_eq!(nim["serving"]["contextTokens"], 8192, "{nim}");
+    assert!(nim.get("image").is_none(), "an image serves one model");
+    assert!(
+        state
+            .resolve(&capabilities)
+            .unwrap()
+            .question(&format!("{service}/image"))
+            .is_some()
+    );
+}

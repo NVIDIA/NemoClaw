@@ -298,6 +298,24 @@ impl JourneyState {
         Ok(())
     }
 
+    /// Serve `model` from a template's NIM service, keeping the template's
+    /// other settings. The image is asked again, since it serves one model.
+    pub(super) fn put_template_nim_model(&mut self, model: &NimModel) -> Result<(), Diagnostics> {
+        let (_, _, service) = self
+            .route_nim()
+            .ok_or_else(|| diagnostic("journey", "The route doesn't use a local NIM."))?;
+        let path = format!("/spec/services/{}", escape_pointer(&service));
+        let image = format!("{path}/image");
+        self.authored.put_sdk_field(
+            &format!("{path}/model"),
+            Some(model.service_settings()["model"].clone()),
+        )?;
+        self.authored.put_sdk_field(&image, None)?;
+        self.decisions.reopen(&image, &format!("{path}/model/name"));
+        self.decisions.defaulted.remove(&image);
+        Ok(())
+    }
+
     /// Decide the NIM service's qualified settings and the route's output
     /// limit, so only the image and NGC credential file are asked.
     fn decide_qualified_settings(&mut self) -> Result<(), Diagnostics> {

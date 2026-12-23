@@ -239,19 +239,31 @@ impl JourneyState {
                 if *role == SdkFieldRole::GatewayEngine {
                     candidate.authored.generated_gateway_engine = false;
                 }
-                // A template's NIM keeps the model it was written with.
-                let nim_model_answer = candidate.chose_local_nim()
-                    && candidate.route_nim().is_some()
+                // A NIM serves only the model its service names: another
+                // qualified model rewrites the service, and its image is asked
+                // again. A template's NIM keeps the model it was written with.
+                let nim_model_answer = candidate.route_nim().is_some()
                     && candidate.route_model_path().as_deref() == Some(path.as_str());
-                if candidate.chose_local_nim()
-                    && candidate.route_nim().is_some()
-                    && candidate.route_model_path().as_deref() == Some(path.as_str())
+                if nim_model_answer
                     && let Some(name) = value.as_ref().and_then(Value::as_str)
+                    && previous.as_ref().and_then(Value::as_str) != Some(name)
                 {
                     let model = crate::local_nim::NimModel::named(name).ok_or_else(|| {
-                        diagnostic("journey", "A local NIM serves only its qualified models.")
+                        let names = crate::local_nim::NIM_MODELS
+                            .iter()
+                            .map(|model| model.name)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        diagnostic(
+                            "journey",
+                            &format!("A local NIM serves only its qualified models: {names}."),
+                        )
                     })?;
-                    candidate.put_nim_model(model)?;
+                    if candidate.chose_local_nim() {
+                        candidate.put_nim_model(model)?;
+                    } else {
+                        candidate.put_template_nim_model(model)?;
+                    }
                 }
                 if candidate.chose_local_nim()
                     && let Some(reason) =
