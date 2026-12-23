@@ -1124,4 +1124,76 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(exported.writeStdout).not.toHaveBeenCalled();
     expect(fs.existsSync(outputPath)).toBe(false);
   });
+
+  it("refuses export without YAML output when enabled remote MCP entries omit url or use a non-string url", async () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    const hermesDir = path.join(root, ".hermes");
+    fs.mkdirSync(openclawDir, { recursive: true });
+    fs.mkdirSync(hermesDir, { recursive: true });
+    const malformedServers = {
+      missingUrl: { transport: "streamable-http" },
+      numericUrl: { transport: "sse", url: 12345 },
+    };
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({ mcp: { servers: malformedServers } }),
+    );
+    fs.writeFileSync(
+      path.join(hermesDir, "config.yaml"),
+      JSON.stringify({ mcp_servers: malformedServers }),
+    );
+
+    const openclawCmd = buildAgentToolingInspectCommand("openclaw", root);
+    const openclawParsed = parseAgentToolingInspectOutput(
+      "openclaw",
+      execFileSync(openclawCmd[0]!, openclawCmd.slice(1), { encoding: "utf8" }),
+    );
+    const hermesParsed = parseAgentToolingInspectOutput(
+      "hermes",
+      runPythonInspect(buildAgentToolingInspectCommand("hermes", root)[4]!, true),
+    );
+    expect(openclawParsed.mcpServers).toEqual([
+      expect.objectContaining({
+        kind: "remote",
+        name: "missingUrl",
+        sourceField: "mcp.servers.missingUrl",
+        url: "<invalid-url>",
+      }),
+      expect.objectContaining({
+        kind: "remote",
+        name: "numericUrl",
+        sourceField: "mcp.servers.numericUrl",
+        url: "<invalid-url>",
+      }),
+    ]);
+    expect(hermesParsed.mcpServers).toEqual([
+      expect.objectContaining({
+        kind: "remote",
+        name: "missingUrl",
+        sourceField: "mcp_servers.missingUrl",
+        url: "<invalid-url>",
+      }),
+      expect.objectContaining({
+        kind: "remote",
+        name: "numericUrl",
+        sourceField: "mcp_servers.numericUrl",
+        url: "<invalid-url>",
+      }),
+    ]);
+
+    const { exportSnapshots } = await import("../../actions/config/export-test-fixture");
+    const { snapshot } = await import("../../domain/config/export-source-test-fixture");
+    const outputPath = path.join(root, "refused-malformed-remote.yaml");
+    const exported = await exportSnapshots([{ ...snapshot(), agentTooling: openclawParsed }], {
+      kind: "file",
+      outputPath,
+      force: true,
+    });
+    expect(exported.outcome.ok).toBe(false);
+    expect(exported.writeStdout).not.toHaveBeenCalled();
+    expect(fs.existsSync(outputPath)).toBe(false);
+    expect(JSON.stringify(exported.outcome)).toContain("mcp.servers.missingUrl");
+    expect(JSON.stringify(exported.outcome)).toContain("mcp.servers.numericUrl");
+  });
 });

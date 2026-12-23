@@ -571,11 +571,12 @@ function parseRemoteServerUrl(
   try {
     parsedUrl = new URL(server.url);
   } catch {
+    const label = isValidMcpServerName(server.name) ? ` (${server.sourceField})` : "";
     return {
       error: finding(
         "spec.sandboxes[].agent.mcp.servers",
         "unsupported",
-        "MCP server URL is invalid.",
+        `MCP server URL is invalid${label}.`,
       ),
     };
   }

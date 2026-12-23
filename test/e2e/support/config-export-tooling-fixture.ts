@@ -208,6 +208,8 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly stageToolingFails?: boolean;
   readonly restoreFails?: boolean;
   readonly mcpRemoveFails?: boolean;
+  readonly policyWriteRejects?: boolean;
+  readonly policyRestoreFails?: boolean;
 }) {
   const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-e2e-home-"));
   const disposables: Array<() => void> = [];
@@ -215,6 +217,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   const writtenText: Array<{ name: string; content: string }> = [];
   const hostCalls: string[][] = [];
   const sandboxShellCalls: string[] = [];
+  const policyWriteDocuments: string[] = [];
 
   try {
     fs.mkdirSync(path.join(home, ".nemoclaw"), { recursive: true });
@@ -321,10 +324,22 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
           }),
         } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["policyReader"],
         policyWriter: {
-          setSandboxPolicy: async () => ({
-            status: 0,
-            outcome: { kind: "applied" as const },
-          }),
+          setSandboxPolicy: async (req: { document: string }) => {
+            policyWriteDocuments.push(req.document);
+            if (policyWriteDocuments.length === 1 && options.policyWriteRejects) {
+              throw new Error("gateway policy write timed out after remote apply");
+            }
+            if (policyWriteDocuments.length === 2 && options.policyRestoreFails) {
+              return {
+                status: 1,
+                outcome: { kind: "rejected" as const, message: "policy restore rejected" },
+              };
+            }
+            return {
+              status: 0,
+              outcome: { kind: "applied" as const },
+            };
+          },
         } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["policyWriter"],
         redactionValues: ["nvapi-testHostedInferenceKey999"],
         sandbox: {
@@ -368,7 +383,15 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       error = caught instanceof Error ? caught : new Error(String(caught));
     }
 
-    return { result, error, writtenJson, writtenText, hostCalls, sandboxShellCalls };
+    return {
+      result,
+      error,
+      writtenJson,
+      writtenText,
+      hostCalls,
+      sandboxShellCalls,
+      policyWriteDocuments,
+    };
   } finally {
     for (const dispose of disposables) dispose();
     fs.rmSync(home, { force: true, recursive: true });

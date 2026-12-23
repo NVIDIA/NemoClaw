@@ -384,6 +384,7 @@ export async function verifyOpenClawToolingConfigExportLive(
       input.sandboxName,
       mcpUrl,
     );
+    bridgePolicyRewritten = true;
     const policyWrite = await policyWriter.setSandboxPolicy({
       target: gatewayTarget,
       sandboxName: input.sandboxName,
@@ -396,7 +397,6 @@ export async function verifyOpenClawToolingConfigExportLive(
           : policyWrite.outcome.detail;
       throw new Error(`setting representable MCP bridge policy failed: ${writeDetail}`);
     }
-    bridgePolicyRewritten = true;
 
     const exported = await input.host.command(
       "node",

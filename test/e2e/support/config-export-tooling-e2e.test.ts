@@ -313,6 +313,36 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(run.hostCalls).toHaveLength(0);
   });
 
+  it("restores the original MCP bridge policy after an uncertain policy-write timeout and reports restore failures", async () => {
+    mocks.load.mockImplementation(() => ({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "https://inference.example/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    }));
+    const restored = await runMockedOpenClawToolingLiveFixture({ policyWriteRejects: true });
+    expect(restored.error?.message).toContain("gateway policy write timed out after remote apply");
+    expect(restored.policyWriteDocuments).toHaveLength(2);
+    expect(restored.policyWriteDocuments[0]).toContain("protocol: rest");
+    expect(restored.policyWriteDocuments[1]).toContain("protocol: mcp");
+
+    const restoreFailed = await runMockedOpenClawToolingLiveFixture({
+      policyWriteRejects: true,
+      policyRestoreFails: true,
+    });
+    expect(restoreFailed.error?.message).toContain(
+      "gateway policy write timed out after remote apply",
+    );
+    expect(restoreFailed.error?.message).toContain("restore MCP bridge policy failed");
+    expect(restoreFailed.policyWriteDocuments).toHaveLength(2);
+  });
+
   it.each([
     { label: "restore openclaw.json fails", options: { restoreFails: true } },
     { label: "mcp remove fails", options: { mcpRemoveFails: true } },
