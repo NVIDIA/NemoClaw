@@ -317,7 +317,9 @@ With `--json` and file output, the version 1 result includes `sourceSandbox`, `o
 
 The exporter looks up the image digest for the sandbox's Fabric adapter in the latest published Agent Configs release.
 Prereleases are skipped.
-To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.1`.
+To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.2`.
+Config export requires Agent Configs v0.1.2 or later for both explicit and automatic release selection.
+A v0.1.2 prerelease is older than v0.1.2. An older target release prevents YAML output.
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
 For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.

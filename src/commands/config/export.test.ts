@@ -131,11 +131,11 @@ describe("config export command", () => {
 
   it("reports an explicit release lookup failure before rendering YAML", async () => {
     await expect(
-      ConfigExportCommand.run(["alpha", "--output", "-", "--version", "v0.1.0"], process.cwd()),
+      ConfigExportCommand.run(["alpha", "--output", "-", "--version", "v0.1.2"], process.cwd()),
     ).rejects.toThrow(
-      /Agent Configs release "v0\.1\.0".*nvidia\.fabric\.hermes.*Could not read version-pins\.json/u,
+      /Agent Configs release "v0\.1\.2".*nvidia\.fabric\.hermes.*Could not read version-pins\.json/u,
     );
-    expect(mocks.lookupV1ImagePin).toHaveBeenCalledWith("v0.1.0", "nvidia.fabric.hermes");
+    expect(mocks.lookupV1ImagePin).toHaveBeenCalledWith("v0.1.2", "nvidia.fabric.hermes");
     expect(mocks.buildExportConfig).not.toHaveBeenCalled();
     expect(mocks.publishExportFile).not.toHaveBeenCalled();
   });

@@ -241,12 +241,14 @@ describe("attached Ollama export pipeline", () => {
     },
   );
 
-  const { components, ...pinsWithoutOllamaProxy } = V1_RELEASE_PINS;
+  const targetRelease = "v0.1.2";
+  const exportPins = { ...V1_RELEASE_PINS, release: targetRelease };
+  const { components, ...pinsWithoutOllamaProxy } = exportPins;
   afterEach(() => vi.unstubAllGlobals());
   it.each([
     {
       pins: "an",
-      body: V1_RELEASE_PINS,
+      body: exportPins,
       image: components["ollama-proxy"].image,
       placeholder: false,
     },
@@ -266,7 +268,7 @@ describe("attached Ollama export pipeline", () => {
       mockOllamaSource("qwen3.5:9b", "hermes", {});
       const { result, writeStdout } = await exportLiveSource({
         lookupV1ImagePin,
-        latestV1Release: async () => V1_RELEASE_PINS.release,
+        latestV1Release: async () => targetRelease,
       });
       expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
       const yaml = writeStdout.mock.calls[0]![0];
@@ -275,7 +277,7 @@ describe("attached Ollama export pipeline", () => {
       expect(document.spec.sandboxes.alpha!.image.ref).toBe(
         V1_RELEASE_PINS.agentImages[0]!.reference,
       );
-      expect(yaml).toContain(`# release tag="${V1_RELEASE_PINS.release}"\n`);
+      expect(yaml).toContain(`# release tag="${targetRelease}"\n`);
       expect(yaml.includes("# placeholder services.ollama-auth.image: ")).toBe(placeholder);
     },
   );
