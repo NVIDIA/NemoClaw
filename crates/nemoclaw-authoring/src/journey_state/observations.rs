@@ -674,7 +674,8 @@ impl JourneyState {
             .ok_or_else(|| {
                 diagnostic(
                     "delegation",
-                    "The selected route has no external model catalog to verify.",
+                    "A model the deployment serves itself has no catalog to confirm \
+                     defaults against, so answer the remaining questions.",
                 )
             })?;
         let endpoint = observations
