@@ -43,6 +43,7 @@ const reviewedAuditConfig = JSON.parse(
     integrity: string;
     lockSha256: string;
     packageSpec: string;
+    replacement?: { lockSha256: string };
     tarballUrl: string;
   }>;
 };
@@ -130,6 +131,13 @@ describe("mcporter image supply-chain controls", () => {
         overridden: true,
         resolved: "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.1.tgz",
         version: "7.1.1",
+      }),
+    );
+    expect(findDependency(graph, "es-toolkit")).toEqual(
+      expect.objectContaining({
+        overridden: true,
+        resolved: "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.53.1.tgz",
+        version: "1.53.1",
       }),
     );
     expect(findDependency(graph, "fast-uri")).toEqual(
@@ -288,7 +296,9 @@ describe("mcporter image supply-chain controls", () => {
     });
 
     const lockfile = fs.readFileSync(path.join(runtimeDirectory, "package-lock.json"));
-    expect(createHash("sha256").update(lockfile).digest("hex")).toBe(graph?.lockSha256);
+    expect(createHash("sha256").update(lockfile).digest("hex")).toBe(
+      graph?.replacement?.lockSha256 ?? graph?.lockSha256,
+    );
     expect(reviewedAuditDriver).toContain("NPM_AUDIT_SIGNATURE_ARGV");
   });
 });
