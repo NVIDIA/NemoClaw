@@ -68,7 +68,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
 
   private checkReleaseTag(version: string | undefined, isReleaseTag: (value: string) => boolean) {
     if (version !== undefined && !isReleaseTag(version)) {
-      this.error("--version must be an Agent Configs release tag, such as v0.1.1 or v0.1.2-rc.3.");
+      this.error("--version must be an Agent Configs release tag, such as v0.1.2 or v0.1.3-rc.1.");
     }
   }
 
