@@ -3087,7 +3087,7 @@ The shared export validation helpers live under [`live/config-export/`](live/con
 | --- | --- | --- |
 | Hosted inference | `config-export-inference-hosted-hermes` and the typed E2E targets | OpenAI-compatible hosted route YAML and Hermes launcher parity |
 | Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
-| Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
+| Messaging | `config-export-messaging` | Hermes Discord export published by both launchers |
 | Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | Base policy in the exported YAML, plus refusal for secondary agents or identity drift |
 | v1 validation | [Typed E2E targets](live/registry-targets.test.ts) | Required v1 parsing on Docker, export refusal on Podman, and evidence for targets that produce no sandbox |
 
