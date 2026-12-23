@@ -3,6 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Flags } from "@oclif/core";
+import { isV1ReleaseTag } from "../../lib/domain/config/v1-release";
 import { formatConfigExportFailure } from "../../lib/cli/config-export-diagnostics";
 import type { ConfigExportTarget } from "../../lib/actions/config/export";
 import { NemoClawCommand } from "../../lib/cli/nemoclaw-oclif-command";
@@ -66,8 +67,8 @@ export default class ConfigExportCommand extends NemoClawCommand {
     return output === "-" ? { kind: "stdout" } : { kind: "file", outputPath: output, force };
   }
 
-  private checkReleaseTag(version: string | undefined, isReleaseTag: (value: string) => boolean) {
-    if (version !== undefined && !isReleaseTag(version)) {
+  private checkReleaseTag(version: string | undefined) {
+    if (version !== undefined && !isV1ReleaseTag(version)) {
       this.error("--version must be an Agent Configs release tag, such as v0.1.2 or v0.1.3-rc.1.");
     }
   }
@@ -92,7 +93,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       { runConfigExport },
       { observeStableExportSource },
       { createLiveExportSnapshotReader },
-      { isV1ReleaseTag, lookupV1ImagePin, latestV1Release },
+      { lookupV1ImagePin, latestV1Release },
       { publishExportFile },
     ] = await Promise.all([
       import("../../lib/actions/config/export"),
@@ -101,7 +102,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       import("../../lib/adapters/config/v1-release-pins"),
       import("../../lib/adapters/fs/config-export-file"),
     ]);
-    this.checkReleaseTag(flags.version, isV1ReleaseTag);
+    this.checkReleaseTag(flags.version);
     const snapshotReader = createLiveExportSnapshotReader();
     const outcome = await runConfigExport(
       {

@@ -17,6 +17,7 @@ import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
+import { MINIMUM_V1_RELEASE, meetsMinimumV1Release } from "../../domain/config/v1-release";
 import type { V1ImagePin } from "../../adapters/config/v1-release-pins";
 import type {
   YamlExportFailure,
@@ -27,7 +28,6 @@ import type { ExportObservationResult } from "./observe-export-source";
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const CONFIG_EXPORT_RESULT_VERSION = 1 as const;
-const MINIMUM_V1_RELEASE = "v0.1.2";
 
 export type ConfigExportTarget =
   | { readonly kind: "stdout" }
@@ -142,21 +142,6 @@ async function resolveV1ExportImage(
   return { kind: "release-image", release, adapter, category: pin.kind };
 }
 
-/** Compare a release tag with the minimum stable release. */
-function meetsMinimumV1Release(release: string): boolean {
-  const tag =
-    /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.exec(
-      release,
-    );
-  if (!tag) return false;
-  const minimum = MINIMUM_V1_RELEASE.slice(1).split(".");
-  for (const [index, part] of tag.slice(1, 4).entries()) {
-    const difference = BigInt(part) - BigInt(minimum[index]!);
-    if (difference !== 0n) return difference > 0n;
-  }
-  return tag[4] === undefined;
-}
-
 async function writeExport(
   request: ConfigExportRequest,
   dependencies: ConfigExportDependencies,
@@ -193,6 +178,13 @@ export async function runConfigExport(
   request: ConfigExportRequest,
   dependencies: ConfigExportDependencies,
 ): Promise<ConfigExportOutcome> {
+  const release = await targetV1Release(request.v1Release, dependencies);
+  if (release !== undefined && !meetsMinimumV1Release(release)) {
+    return {
+      ok: false,
+      failure: { kind: "release-version", release, minimumRelease: MINIMUM_V1_RELEASE },
+    };
+  }
   const observation = await dependencies.observe(request.sandboxName);
   if (!observation.ok) {
     return {
@@ -205,13 +197,6 @@ export async function runConfigExport(
     };
   }
   const lookup = dependencies.lookupV1ImagePin;
-  const release = await targetV1Release(request.v1Release, dependencies);
-  if (release !== undefined && !meetsMinimumV1Release(release)) {
-    return {
-      ok: false,
-      failure: { kind: "release-version", release, minimumRelease: MINIMUM_V1_RELEASE },
-    };
-  }
   const image = await resolveV1ExportImage(
     observation.source.agent,
     request.v1Release,

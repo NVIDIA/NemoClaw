@@ -45,6 +45,7 @@ describe("minimum Agent Configs version for Classic exports", () => {
       ok: false,
       failure: { kind: "release-version", release: target, minimumRelease: "v0.1.2" },
     });
+    expect(exported.read).not.toHaveBeenCalled();
     expect(exported.writeStdout).not.toHaveBeenCalled();
     expect(lookup).not.toHaveBeenCalled();
   });

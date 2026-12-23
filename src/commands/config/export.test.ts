@@ -27,7 +27,6 @@ vi.mock("../../lib/domain/config/export-document", () => ({
 vi.mock("../../lib/adapters/config/v1-release-pins", () => ({
   lookupV1ImagePin: mocks.lookupV1ImagePin,
   latestV1Release: async () => undefined,
-  isV1ReleaseTag: () => true,
 }));
 vi.mock("../../lib/config/v1alpha1-export", () => ({
   isV1Alpha1ExportName: (value: unknown) =>
@@ -126,6 +125,16 @@ describe("config export command", () => {
       expect(write).toHaveBeenCalledTimes(1);
       expect(notice.mock.calls).toEqual(notices);
       expect(mocks.publishExportFile).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["0.1.2", "v0.1.03", "v0.1.3-rc..1"])(
+    "rejects the malformed release tag %s before reading the sandbox",
+    async (tag) => {
+      await expect(
+        ConfigExportCommand.run(["alpha", "--output", "-", "--version", tag], process.cwd()),
+      ).rejects.toThrow("such as v0.1.2 or v0.1.3-rc.1");
+      expect(mocks.observeStableExportSource).not.toHaveBeenCalled();
     },
   );
 
