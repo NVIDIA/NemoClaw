@@ -1008,6 +1008,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/inference/native-nvidia/index.ts",
       "managed-inference/provider-profiles/nemoclaw-nvidia-inference-v1.yaml",
       "test/e2e/live/public-nvidia-switch-provider.ts",
+      "test/e2e/live/config-export/config-export-inference-hosted.ts",
     ],
     environment: {
       ...nonInteractive,
