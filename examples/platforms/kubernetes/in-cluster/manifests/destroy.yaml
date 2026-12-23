@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Run only after reviewing a destroy plan against the same state.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: nemoclaw-destroy-
+  namespace: nemoclaw-runner
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: nemoclaw
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 10001 # Omit on OpenShift; restricted-v2 assigns it.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: runner
+          image: ghcr.io/nvidia/nemoclaw/v1/cli@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          args: [destroy, --progress, "off", --output, json, --state-dir, /state/deployment]
+          env:
+            - {name: NEMOCLAW_GATEWAY_TOKEN_FILE, value: /credentials/gateway-token}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: state, mountPath: /state}
+            - {name: scratch, mountPath: /tmp}
+            - {name: credentials, mountPath: /credentials, readOnly: true}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: nemoclaw-state}
+        - name: scratch
+          emptyDir: {}
+        - name: credentials
+          secret:
+            secretName: nemoclaw-credentials
+            # Only the oidc profile needs a token. Never mount the inference key.
+            optional: true
+            items:
+              - {key: gateway-token, path: gateway-token}

@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# The runner has only its pod identity. The existing issuer and model are
+# fixtures in their own namespaces; both credentials come from a Secret.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: hcl-kind-in-cluster
+  uid: 3f6d2b8e-1c4a-4e7f-9b2d-5a8c0e1f7d36
+spec:
+  gateway:
+    management: managed
+    target:
+      kubernetes:
+        namespace: nc-hcl-kind
+        authentication:
+          profile: oidc
+          caConfigMap: issuer-oidc-ca
+          token: {env: NEMOCLAW_GATEWAY_TOKEN}
+    config:
+      openshell.gateway.oidc:
+        issuer: https://issuer-oidc.nc-hcl-kind-issuer.svc.cluster.local:8443
+        audience: 3f6d2b8e-1c4a-4e7f-9b2d-5a8c0e1f7d36
+        roles_claim: roles
+        admin_role: nemoclaw-development-admin
+        user_role: nemoclaw-development-user
+        scopes_claim: scope
+      openshell.drivers.kubernetes:
+        allow_driver_config: true
+        image_pull_secrets: [agent-registry]
+  inferenceProviders:
+    stub:
+      provider: openai
+      endpoint: http://model.nc-hcl-kind-model.svc.cluster.local:8000/v1
+      credential: {env: INFERENCE_API_KEY}
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-registry:5000/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
+      driverConfig:
+        kubernetes:
+          volumes:
+            - name: agent-data
+              persistent_volume_claim: {claim_name: assistant-data, read_only: false}
+          containers:
+            agent:
+              volume_mounts:
+                - {name: agent-data, mount_path: /sandbox/artifacts, sub_path: artifacts, read_only: false}
+                - {name: agent-data, mount_path: /sandbox/workspace, sub_path: workspace, read_only: false}
+                - {name: agent-data, mount_path: /sandbox/.cache, sub_path: cache, read_only: false}
+      network: {tier: isolated}
+      harness: {kind: nvidia.fabric.openclaw}
+      agent:
+        name: main
+        inference:
+          routes:
+            - name: primary
+              providerRef: stub
+              overrides: {model: fixture-model, maxTokens: 2048}

@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# The Jobs and their state live separately from the gateway and sandboxes.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nemoclaw
+  namespace: nemoclaw-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nemoclaw-runner
+rules:
+  - {apiGroups: [""], resources: [namespaces], verbs: [get]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles, clusterrolebindings], verbs: [get, create, delete]}
+  # Kubernetes requires the installer to hold the rules it grants the gateway.
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
+  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], verbs: [get]}
+  - {apiGroups: [scheduling.k8s.io], resources: [priorityclasses], verbs: [get]}
+  - {apiGroups: [authentication.k8s.io], resources: [tokenreviews], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nemoclaw-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nemoclaw-runner
+subjects:
+  - {kind: ServiceAccount, name: nemoclaw, namespace: nemoclaw-runner}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nemoclaw-runner
+  namespace: nemoclaw-agents
+rules:
+  - {apiGroups: [""], resources: [configmaps, serviceaccounts, services], verbs: [get, create, delete]}
+  - {apiGroups: [""], resources: [secrets], verbs: [get, list, create, update, delete]}
+  - {apiGroups: [apps], resources: [deployments, statefulsets], verbs: [get, create, delete]}
+  - {apiGroups: [batch], resources: [jobs], verbs: [get, watch, create, delete]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, create, delete]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, create, delete]}
+  # The chart's Roles for shared workspaces and caller-selected volumes.
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, patch, delete]}
+  - {apiGroups: [""], resources: [events], verbs: [get, list, watch]}
+  - {apiGroups: [agents.x-k8s.io], resources: [sandboxes, sandboxes/status], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nemoclaw-runner
+  namespace: nemoclaw-agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nemoclaw-runner
+subjects:
+  - {kind: ServiceAccount, name: nemoclaw, namespace: nemoclaw-runner}

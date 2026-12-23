@@ -25,6 +25,13 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 - [gateway-only.yaml](../platforms/docker/gateway-only.yaml)
 
+## In-Cluster Deployment Jobs
+
+Use the [runner guide](../platforms/kubernetes/in-cluster/README.md) with these files:
+
+- [Deployment](../platforms/kubernetes/in-cluster/deployment.yaml), [service account and RBAC](../platforms/kubernetes/in-cluster/manifests/rbac.yaml), and [state claim](../platforms/kubernetes/in-cluster/manifests/state.yaml)
+- Jobs to [plan](../platforms/kubernetes/in-cluster/manifests/plan.yaml), [apply](../platforms/kubernetes/in-cluster/manifests/apply.yaml), and [destroy](../platforms/kubernetes/in-cluster/manifests/destroy.yaml)
+
 ## Inference Routing
 
 - [openclaw.yaml](../agents/openclaw.yaml)

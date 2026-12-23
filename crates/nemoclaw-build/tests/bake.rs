@@ -165,6 +165,8 @@ fn reviewed_scans_can_require_local_builds_when_the_candidate_skips_them() {
         (r#"["release-agents"]"#, true),
         (r#"["ollama-proxy"]"#, true),
         (r#"["runtimes"]"#, false),
+        (r#"["cli"]"#, false),
+        (r#"["cli","ollama-proxy"]"#, true),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let outputs = dir.path().join("outputs");
@@ -187,5 +189,15 @@ fn reviewed_scans_can_require_local_builds_when_the_candidate_skips_them() {
                 .any(|line| line == format!("build_agents={build}")),
             "{reviewed}: {plan}"
         );
+        if reviewed.contains("\"cli\"") {
+            for key in ["runtimes=", "runtime_builds="] {
+                let targets = plan
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key))
+                    .unwrap();
+                let targets: Vec<String> = serde_json::from_str(targets).unwrap();
+                assert!(targets.iter().any(|image| image == "cli"), "{plan}");
+            }
+        }
     }
 }

@@ -5,7 +5,7 @@
 
 Use [Staging From a Tag](#staging-from-a-tag) to cut a private release candidate (RC) and [Publishing](#publishing) to release an approved RC.
 The final tag must point to the **same commit** as the approved RC.
-The final CLI reports the final version and the images keep the tested RC digests.
+The CLI archives and runner report the final version. The agent, proxy, and runtime images keep the tested RC digests.
 For an agent-assisted release, use the [maintainer skill](../../.agents/skills/nemoclaw-maintainer-cut-release-tag/SKILL.md).
 
 Run the commands from the repository root with `origin` pointing to `NVIDIA/NemoClaw`, a Git signing key, and GitHub CLI access to Actions and draft releases.
@@ -22,6 +22,7 @@ The package is internal: only members of NVIDIA's enterprise can pull it.
 A package that a workflow's token creates inherits this public repository's visibility, so the workflows never create one: staging pushes only to the internal `v1-ci` package, and final promotion pushes only to `v1/<image>` packages that already exist.
 Before the first push, a maintainer creates each package as internal, which makes them its administrator, and grants this repository's Actions write access:
 
+- `v1/cli` for the Linux CLI runner. Provision it before the first final release that includes the runner.
 - `v1-ci`, which holds per-commit images, recorded SBOMs, and staged release indexes before promotion. It must stay internal. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits while keeping staged release indexes and their platforms.
 - `v1/<image>` for each public release image (`deepagents`, `hermes`, `openclaw`, `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`). Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
 - Create a package by pushing any image to it with a personal token that has `write:packages`; it starts internal.
@@ -77,7 +78,7 @@ Candidate notes and pins reference `ghcr.io/nvidia/nemoclaw/v1-ci@<digest>`. Fin
 
 Only users with push access see a draft release, staged candidate indexes stay internal in `v1-ci`, and public `v1/<image>` packages are preserved.
 
-Staging takes the agent images from the Bake file's `release-agents` group (`deepagents`, `hermes`, and `openclaw`) and the runtime images from `runtimes` (`vllm`, `ollama`, and `llama-cpp`), alongside `ollama-proxy`.
+Staging takes the agent images from the Bake file's `release-agents` group (`deepagents`, `hermes`, and `openclaw`) and the runtime images from `runtimes` (`vllm`, `ollama`, and `llama-cpp`), alongside `ollama-proxy` and `cli`.
 A release doesn't push, list, assess, attest, or publish the other harnesses, and staging doesn't need `v1/<image>` packages for them.
 CI / Images still builds, checks, and pushes the other agent images (including `claude`, which cannot be redistributed; see [image licenses](image-licenses.md#images-releases-dont-publish)) to `v1-ci`.
 
@@ -97,6 +98,12 @@ Only `rc.N` release candidate tags count, not tags such as `v0.1.0-rc1`.
 Under semver comparison, a version's run-numbered builds sort before its source builds, which sort before its release candidates, and each candidate's builds sort after it.
 A manual CI / Bundle run at the tag numbers its own bundles. Only the push run and its retries produce bundles eligible for [signing](#signing) and staging.
 If the push run fails, rerun its failed jobs and then the failed staging jobs.
+
+Staging unpacks both checked Linux archives and builds the [CLI runner](../../image/cli/Dockerfile) from those trees.
+The `cli` Bake target copies each platform's entire bundle into `/opt/nemoclaw` without executing its binaries.
+Staging checks the versions and records the verified index digest as `components.cli.image` in `version-pins.json`.
+The candidate and final runner must both cover Linux AMD64 and ARM64. Their digests differ because the CLI binary and provider paths embed the tag.
+The runner has no agent metadata bundle.
 
 When a final tag `vX.Y.Z` is pushed at the same commit as a `vX.Y.Z-rc.N` tag whose `CI / Bundle` push run already passed, the [validation plan](../../.github/workflows/validation-plan.yml) reuses that candidate's live Docker, Kubernetes, and GPU/HCL E2E results and skips repeating them.
 The final tag's run still builds all four final-version bundles and runs unit, contract, integration, and macOS and Windows installer checks.
@@ -205,7 +212,7 @@ Each bundle holds these programs; everything else in it is data: `manifest.json`
 |---|---|---|---|---|---|
 | `nemoclaw` | `bin/` | NVIDIA, from this repository | Not applicable | NVIDIA | NVIDIA |
 | NemoClaw providers `openshell`, `fabric`, `vllm`, `ollama`, `host` | `providers/nvidia.github.io/nemoclaw/` | NVIDIA, from this repository | Not applicable | NVIDIA | NVIDIA |
-| OpenTofu 1.13.11, `tofu` | `libexec/` | OpenTofu | `SHA256SUMS` and each archive have GPG and Sigstore cosign signatures. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
+| OpenTofu 1.13.12, `tofu` | `libexec/` | OpenTofu | `SHA256SUMS` and each archive have GPG and Sigstore cosign signatures. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
 | Docker provider 4.7.0, `kreuzwerker/docker` | `providers/registry.opentofu.org/kreuzwerker/docker/` | kreuzwerker | `SHA256SUMS` is GPG-signed with key `F31236BA85096E3AE22A8C660DCE698927DAF8EC`. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
 | Helm provider 3.3.0, `hashicorp/helm` | `providers/registry.opentofu.org/hashicorp/helm/` | HashiCorp | `SHA256SUMS` is GPG-signed with key `C874011F0AB405110D02105534365D9472D7468F`. | HashiCorp's Developer ID, team `D38WU7D763`, notarized | HashiCorp's timestamped Authenticode signature |
 
@@ -256,11 +263,11 @@ A component added to `versions.json` is listed only after `release-pins` selects
 Before it publishes a final release, the workflow writes the pins again with the trusted controller, from the tag's `versions.json` and the `inventory.json` that staging recorded, and fails when the draft's `version-pins.json` differs.
 
 Before anything is signed or packaged, the preflight job runs that command, [`release-pins.sh`](../../.github/scripts/release-pins.sh), with the trusted controller in a fresh checkout.
-For a candidate, it joins the agent and proxy platforms without pushing them and leaves the runtime images to build in parallel.
+For a candidate, it joins the agent and proxy platforms without pushing them. The runtimes build in parallel, and staging builds the runner from the tag's archives.
 For a final tag, it reads all the candidate's indexes from the registry and checks the inventory against the one the security scan used.
 In both cases it exports agent metadata and writes the pins under the final version.
 When the preflight fails, nothing is signed, packaged, or staged; its run summary records the controller, the candidate, the image source, the final tag, and the checksums of what it checked.
-Staging stops before it drafts unless the images and metadata it joins, and its other inputs, are the ones the preflight checked; rerun all of the release's jobs after they change.
+Staging checks the reusable indexes and metadata against the preflight and the runner digest against the tag's Bake output before drafting.
 
 ## Testing a Staged Release
 
@@ -318,8 +325,8 @@ git tag -s "$final" "$commit" -m "NemoClaw $final" &&
 ```
 
 1. While CI builds and tests the final-version CLI bundles, Release / Stage repeats the candidate scan with a fresh database and checks the registry indexes, pins, and notes. A failed check stops signing and packaging.
-2. After signing, packaging, and notarization, staging copies the candidate indexes by digest and assembles the final draft.
-3. The final assessment checks the inventory against the one scanned before signing and scans the staged inputs with current `v1` policy and advisories. The workflow then promotes the verified images, attests the artifacts, verifies the [provenance](#verifying-provenance), and publishes the draft.
+2. After signing, packaging, and notarization, staging copies the agent, proxy, and runtime indexes by digest and builds the runner from the final Linux archives.
+3. The final assessment compares the draft inventory with the rescanned candidate. Only the runner's index and platform manifests may change. It scans all staged images, including the final runner, with current `v1` policy and advisories. The workflow then promotes the verified images, attests the artifacts, verifies the [provenance](#verifying-provenance), and publishes the draft.
 
 Follow all three push runs for `$final`. Verify both remote tags resolve to `$commit`, the final release is public (`isDraft` and `isPrerelease` are false), and the expected downloads and documentation are available.
 
@@ -365,6 +372,7 @@ gh attestation verify SHA256SUMS --owner NVIDIA
 ## SBOM Assets
 
 Each image is scanned by the job that pushes it, with Syft 1.57.1: the image workflow scans each agent and proxy image it pushes on `v1`, and staging's runtime jobs scan the vLLM, Ollama, and llama.cpp images they build.
+The stage job records the runner's SBOMs from the two platform manifests it pushes for each tag.
 Syft reads the pushed platform manifest from the registry. The SPDX document's subject is that manifest's digest, and `v1-ci` keeps the document as `sbom-DIGEST`.
 Reusing this document still lets Grype [rescan it for new advisories](image-assessment.md#release-gate-and-code-scanning).
 Staging copies each release platform's document from there.

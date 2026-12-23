@@ -14,6 +14,11 @@ For `v0.1.0` and earlier release candidates (`v0.1.0-rc1` through `v0.1.0-rc12` 
 The development branch provides desired-state YAML, a Rust SDK, the `onboard`/`plan`/`apply`/`export`/`destroy` CLI, and a bundled OpenTofu provider.
 Refer to [the overview](../../docs/about/overview.md) for implemented boundaries and [the CLI reference](../../docs/reference/cli.md) for commands.
 
+### Changes Since v0.1.1
+
+- The CLI bundle uses OpenTofu 1.13.12. OpenClaw, Hermes, and Pi use Node.js 26.15.1, and the managed Ollama image uses Ollama 0.40.25.
+- The CLI runner and the Ollama, llama.cpp, and vLLM runtime images include Ubuntu's `login` and `passwd` security updates.
+
 ### Changes Since v0.1.0
 
 - The managed llama.cpp runtime image builds on llama.cpp's CUDA 13.5 server image from release v1.1.1, with the same GPU architectures and retained notices ([#14968](https://github.com/NVIDIA/NemoClaw/issues/14968)). Rebuild it to use it.

@@ -11,7 +11,7 @@
 # output names only the targets that failed, with why when the probe knows.
 
 terraform {
-  required_version = "= 1.13.11"
+  required_version = "= 1.13.12"
 }
 
 variable "context" {

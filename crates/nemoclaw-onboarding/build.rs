@@ -16,6 +16,9 @@ fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() {
+            if path.ends_with("platforms/kubernetes/in-cluster/manifests") {
+                continue;
+            }
             // Rebuild when an example directory gains or loses a file.
             println!("cargo:rerun-if-changed={}", path.display());
             visit(&path, files);

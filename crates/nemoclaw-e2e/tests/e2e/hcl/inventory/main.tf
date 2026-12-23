@@ -7,7 +7,7 @@
 # listings changes them too, so compare listings taken close together.
 
 terraform {
-  required_version = "= 1.13.11"
+  required_version = "= 1.13.12"
 }
 
 variable "context" {

@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Keep this claim across Jobs, including destroy. Run one Job at a time.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nemoclaw-state
+  namespace: nemoclaw-runner
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
