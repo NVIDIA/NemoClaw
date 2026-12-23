@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Deep Agents on a managed Docker gateway with a managed local Ollama service
+# serving qwen3:1.7b on a single AMD64 NVIDIA L4 GPU (AWS g6.2xlarge on Brev).
+# Live / Brev binds this template to the candidate Deep Agents and Ollama
+# images and a fresh deployment UID.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: brev-deepagents-ollama-l4
+  # CI gives each run a fresh identity.
+  uid: 4c6e8f2a-1d3b-4a9e-8c7f-2b5a9d1e4f60
+spec:
+  gateway:
+    management: managed
+    target:
+      docker:
+        port: 17692
+        engine: unix:///var/run/docker.sock
+        networkCIDR: 172.30.61.0/24
+  services:
+    ollama-server:
+      kind: ollama
+      hardware:
+        profile: l4
+        architecture: amd64
+      # CI binds this template to the candidate Ollama image.
+      image: nc-prototype-ollama@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      model:
+        name: qwen3:1.7b
+        digest: 8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7
+      serving:
+        contextTokens: 32768
+        maxSequences: 1
+      memory:
+        gpuMemoryGiB: 16
+        hostReserveGiB: 6
+  inferenceProviders:
+    local:
+      provider: openai
+      api: openai-completions
+      serviceRef: ollama-server
+  sandboxes:
+    assistant:
+      image:
+        # CI binds this template to the candidate Deep Agents image.
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      harness:
+        kind: nvidia.fabric.langchain.deepagents
+        runtime:
+          timeout_seconds: 300
+      agent:
+        name: assistant
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:1.7b
+                maxTokens: 512

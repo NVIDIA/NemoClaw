@@ -436,3 +436,247 @@ fn qualification_does_not_transfer_the_image_again() {
             .any(|call| call.iter().any(|arg| arg == "candidate/bundle/"))
     );
 }
+
+#[test]
+fn archive_roundtrip_supports_deepagents_and_ollama_targets() {
+    for (target, repo, tag) in [
+        ("deepagents", "nc-fabric", "nc-fabric:deepagents"),
+        (
+            "ollama",
+            "nc-prototype-ollama",
+            "nc-prototype-ollama:rust-v1",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let revision = "a".repeat(40);
+        let digest = format!("sha256:{}", "e".repeat(64));
+        let image = format!("{repo}@{digest}");
+        fs::write(dir.path().join("image.tar"), b"candidate archive").unwrap();
+        fs::write(
+            dir.path().join("metadata.json"),
+            json!({ target: { "containerimage.digest": digest } }).to_string(),
+        )
+        .unwrap();
+        let inspection = json!([{
+            "RepoDigests": [image],
+            "Os": "linux",
+            "Architecture": "amd64",
+        }]);
+        fs::write(dir.path().join("inspect.json"), inspection.to_string()).unwrap();
+        write_executable(
+            &bin.join("docker"),
+            r#"#!/bin/sh
+jq -nc --args '$ARGS.positional' -- "$@" >> "$FAKE_DOCKER_CALLS"
+if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+  cat "$FAKE_DOCKER_INSPECT"
+fi
+"#,
+        );
+        let run = |command: &str, selected_target: &str| {
+            Command::new("bash")
+                .arg(repo_root().join("tools/ci/brev-image.sh"))
+                .arg(command)
+                .arg(dir.path())
+                .arg(&revision)
+                .arg(selected_target)
+                .env("PATH", prepended_path(&bin))
+                .env("FAKE_DOCKER_CALLS", dir.path().join("docker-calls"))
+                .env("FAKE_DOCKER_INSPECT", dir.path().join("inspect.json"))
+                .output()
+                .unwrap()
+        };
+        let recorded = run("record", target);
+        assert!(
+            recorded.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&recorded.stderr)
+        );
+        // Reject loading under a different target before touching Docker.
+        let wrong_target = if target == "ollama" {
+            "deepagents"
+        } else {
+            "ollama"
+        };
+        let mismatched = run("load", wrong_target);
+        assert!(!mismatched.status.success());
+        assert!(read_calls(&dir.path().join("docker-calls")).is_empty());
+
+        let loaded = run("load", target);
+        assert!(
+            loaded.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&loaded.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("image-ref"))
+                .unwrap()
+                .trim(),
+            image
+        );
+        let calls = read_calls(&dir.path().join("docker-calls"));
+        assert!(
+            calls.iter().any(|call| call == &["image", "inspect", tag]),
+            "{target}: {calls:?}"
+        );
+    }
+}
+
+#[test]
+fn l4_qualification_needs_no_hosted_inference_credential() {
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join("command");
+    write_executable(
+        &executable,
+        r#"#!/bin/sh
+cmd=$(basename "$0")
+jq -nc --args '$ARGS.positional' -- "$cmd" "$@" >> "$CALLS"
+if [ "$cmd" = "ssh" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = 'printf %s "$HOME"' ]; then
+      printf '%s
+' '/home/fixture'
+      break
+    fi
+  done
+fi
+"#,
+    );
+    for command in ["brev", "ssh", "rsync"] {
+        symlink(&executable, root.path().join(command)).unwrap();
+    }
+    let output = Command::new("bash")
+        .arg(repo_root().join("tools/e2e/brev-v1-host.sh"))
+        .arg("qualify")
+        .env("PATH", prepended_path(root.path()))
+        .env("RUNNER_TEMP", root.path())
+        .env("CALLS", root.path().join("calls"))
+        .env("INSTANCE_NAME", "nclaw-v1-123-1")
+        .env("BREV_CASE", "deepagents-l4")
+        .env_remove("NVIDIA_INFERENCE_API_KEY")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let calls = read_calls(&root.path().join("calls"));
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.iter().any(|arg| arg.contains("nvidia-api-key"))),
+        "{calls:?}"
+    );
+    assert!(calls.iter().any(|call| {
+        call.first().map(String::as_str) == Some("ssh")
+            && call
+                .last()
+                .is_some_and(|arg| arg.contains("BREV_CASE='deepagents-l4'"))
+    }));
+}
+
+fn run_l4_prepare(search_json: Value) -> (Output, Vec<Vec<String>>) {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("search.json"), format!("{search_json}\n")).unwrap();
+    let executable = root.path().join("command");
+    write_executable(
+        &executable,
+        r#"#!/bin/sh
+cmd=$(basename "$0")
+jq -nc --args '$ARGS.positional' -- "$cmd" "$@" >> "$CALLS"
+if [ "$cmd" = "brev" ] && [ "$1" = "search" ]; then
+  cat "$SEARCH_JSON"
+elif [ "$cmd" = "ssh" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = 'printf %s "$HOME"' ]; then
+      printf '%s
+' '/home/fixture'
+      break
+    fi
+  done
+elif [ "$cmd" = "git" ] && [ "$1" = "rev-parse" ]; then
+  printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'
+elif [ "$cmd" = "git" ] && [ "$1" = "archive" ]; then
+  printf 'fake-tar'
+fi
+"#,
+    );
+    for command in ["brev", "ssh", "rsync", "git"] {
+        symlink(&executable, root.path().join(command)).unwrap();
+    }
+    let output = Command::new("bash")
+        .arg(repo_root().join("tools/e2e/brev-v1-host.sh"))
+        .arg("prepare")
+        .env("PATH", prepended_path(root.path()))
+        .env("RUNNER_TEMP", root.path())
+        .env("CALLS", root.path().join("calls"))
+        .env("SEARCH_JSON", root.path().join("search.json"))
+        .env("INSTANCE_NAME", "nclaw-v1-123-1")
+        .env("BREV_CASE", "deepagents-l4")
+        .output()
+        .unwrap();
+    let calls = read_calls(&root.path().join("calls"));
+    (output, calls)
+}
+
+#[test]
+fn l4_prepare_provisions_aws_g6_2xlarge_without_startup_script_or_jupyter() {
+    let (result, calls) = run_l4_prepare(json!([{
+        "type": "g6.2xlarge",
+        "provider": "aws",
+        "cloud": "aws",
+        "gpu_name": "L4",
+        "gpu_count": 1,
+        "arch": "x86_64",
+    }]));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let create = calls
+        .iter()
+        .find(|call| call.get(0..2) == Some(&["brev".to_owned(), "create".to_owned()]))
+        .expect("brev create must be called");
+    assert_eq!(
+        create,
+        &[
+            "brev",
+            "create",
+            "nclaw-v1-123-1",
+            "--type",
+            "g6.2xlarge",
+            "--provider",
+            "aws",
+            "--min-disk",
+            "100",
+            "--jupyter=false",
+            "--detached",
+        ]
+    );
+}
+
+#[test]
+fn l4_prepare_fails_fast_when_aws_g6_2xlarge_is_unavailable() {
+    let (result, calls) = run_l4_prepare(json!([{
+        "type": "g2-standard-8:nvidia-l4:1",
+        "provider": "gcp",
+        "gpu_name": "L4",
+        "gpu_count": 1,
+        "arch": "x86_64",
+    }]));
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("AWS g6.2xlarge"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.get(0..2) == Some(&["brev".to_owned(), "create".to_owned()])),
+        "{calls:?}"
+    );
+}
