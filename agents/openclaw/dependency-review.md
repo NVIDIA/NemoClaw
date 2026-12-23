@@ -261,6 +261,7 @@ The audit regression test checks that the aggregate graph selects npm 12.2.1.
 `remediate-openclaw-runtime-dependencies.mts` replaces npm's bundled Undici with 6.29.1 and the migration runtime's HTTP client with 8.12.3.
 The image builder applies the same npm repair to its global npm installation.
 OpenClaw's managed-project overrides select Undici 8.12.3, Zod 4.6.6, body-parser 2.4.0, and MSAL Node 7.1.0 for future plugin installs.
+The 2026.9.5, 2026.9.7, and 2026.10.5 workspaces also pin domutils 4.1.0 in copied managed-plugin projects.
 Official plugin provenance is verified before bundled dependency replacement.
 The Discord, Google Chat, and Slack recipes verify source and replacement trees before replacing bundled dependencies.
 Slack's body parser keeps content-type 2.1.0 and qs 6.16.1 locally so ancestor packages cannot select incompatible versions.
@@ -381,8 +382,11 @@ Axios `1.20.0` fixes CVE-2026-101898, CVE-2026-101899, CVE-2026-101900, CVE-2026
 The CLI development graph and managed messaging cache pin this version and `follow-redirects@1.16.1`, which fixes CVE-2026-111755.
 
 OpenClaw copies its workspace overrides into official plugin projects.
-`patch-openclaw-dependency-overrides.mts` verifies the original and replacement workspace digests before changing Axios, follow-redirects, fast-uri, and Undici pins.
+`patch-openclaw-dependency-overrides.mts` verifies the original and replacement workspace digests before changing Axios, follow-redirects, fast-uri, Undici, and domutils pins.
 Both managed image layers apply this patch after the verified OpenClaw install; migration audits apply it to retained runtimes.
+The current runtime, both migration runtimes, managed messaging, and aggregate archive audit pin domutils 4.1.0 for GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr.
+The workspace patch authenticates original, previously repaired, and current bytes so later plugin installs preserve that pin.
+Remove the domutils override only when reviewed upstream runtime and plugin graphs exclude the affected versions and clean installs pass the parser compatibility checks.
 
 WhatsApp 2026.9.2 and 2026.9.5 bundle `music-metadata@11.15.0`; npm overrides leave those bundled bytes intact.
 The archive audit and verified official plugin installation replace that package with `11.16.0` for CVE-2026-107391.
