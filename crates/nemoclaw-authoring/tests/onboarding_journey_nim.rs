@@ -579,3 +579,39 @@ fn delegating_with_local_nim_says_to_answer_the_remaining_questions() {
          so answer the remaining questions."
     );
 }
+
+#[test]
+fn each_qualified_nim_model_has_an_end_to_end_case_with_its_settings() {
+    for (model, yaml) in [
+        (
+            NANO,
+            include_str!("../../nemoclaw-e2e/cases/docker-openclaw-nim-nano.yaml"),
+        ),
+        (
+            LLAMA,
+            include_str!("../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml"),
+        ),
+    ] {
+        nemoclaw_sdk::config::Document::parse(yaml.as_bytes()).unwrap();
+        let case: Value = serde_saphyr::from_str(yaml).unwrap();
+        let service = case.pointer("/spec/services/local-nim").unwrap();
+        let qualified = nemoclaw_authoring::NimModel::named(model)
+            .unwrap()
+            .service_settings();
+        for field in [
+            "kind",
+            "backend",
+            "authentication",
+            "hardware",
+            "model",
+            "serving",
+            "memory",
+        ] {
+            assert_eq!(service.get(field), qualified.get(field), "{model}: {field}");
+        }
+        assert_eq!(
+            case.pointer("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model"),
+            Some(&json!(model))
+        );
+    }
+}

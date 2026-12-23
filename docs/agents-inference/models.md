@@ -80,8 +80,8 @@ Distributed inference is outside the scope of parity with NemoClaw v0.
 Build the opt-in Bake target for the model, `nim-nemotron-3-nano` or `nim-llama-3-1-8b`, and select its resulting immutable image digest, as [building a runtime image](../build-deploy/build.md#building-a-runtime-image) describes.
 It adds the supervisor to the pinned NIM image without modifying native scripts or nginx, and labels the image with the model it serves; a plan refuses an image built for another model, or one without the label, such as an image built before the per-model targets.
 NGC image access and model entitlement remain operator prerequisites.
-The [NIM integration case](../../crates/nemoclaw-e2e/cases/docker-openclaw-nim.yaml) describes the fields.
-Its placeholder image digests aren't deployable.
+The NIM integration cases for [Nemotron 3 Nano](../../crates/nemoclaw-e2e/cases/docker-openclaw-nim-nano.yaml) and [Llama 3.1 8B](../../crates/nemoclaw-e2e/cases/docker-openclaw-nim.yaml) describe the fields.
+Their placeholder image digests aren't deployable.
 
 Each service requires `backend: vllm`, an embedded `model.profile` identifier, profile memory and cache allowances, and a dedicated `backendNetworkCIDR` (canonical private IPv4 /24).
 The backend subnet must differ from gateway, publication, and other model networks on that engine, and must not contain a publication host address.
