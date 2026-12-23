@@ -68,6 +68,7 @@ describe("CLI config export end-to-end with real sandbox filesystem inspection (
     });
     expect(sandbox.agent.tools).toEqual({ blocked: ["web_fetch"] });
     expect(sandbox.harness.settings).toEqual({
+      interfaces: { dashboard: { port: 18789 } },
       tools: {
         toolSearch: true,
         codeMode: true,
@@ -155,6 +156,7 @@ describe("CLI config export end-to-end with real sandbox filesystem inspection (
     });
     expect(sandbox.agent.tools).toEqual({ blocked: ["terminal"] });
     expect(sandbox.harness.settings).toEqual({
+      interfaces: { terminal: { port: 9119 } },
       tools: { tool_search: { enabled: false } },
       plugins: { auto_apply: false },
     });

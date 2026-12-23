@@ -209,8 +209,27 @@ const OpenClawBundledMemoryCorePluginSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const OpenClawInterfacesSchema = Type.Object(
+  {
+    dashboard: Type.Object(
+      { port: Type.Integer({ minimum: 1024, maximum: 65_425 }) },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+const HermesInterfacesSchema = Type.Object(
+  {
+    terminal: Type.Object(
+      { port: Type.Integer({ minimum: 1024, maximum: 65_535 }) },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
 const OpenClawHarnessSettingsSchema = Type.Object(
   {
+    interfaces: Type.Optional(OpenClawInterfacesSchema),
     tools: Type.Optional(
       Type.Object(
         {
@@ -237,6 +256,7 @@ const OpenClawHarnessSettingsSchema = Type.Object(
 );
 const HermesHarnessSettingsSchema = Type.Object(
   {
+    interfaces: Type.Optional(HermesInterfacesSchema),
     tools: Type.Optional(
       Type.Object(
         {
@@ -560,6 +580,7 @@ export interface ConfigExportSemantics {
   agent: string | null;
   runtimeProvider: string | null;
   gatewayPort: number | null;
+  dashboardInterfacePort: number | null;
   imageRef: string | null;
   inferenceProviderName: string | null;
   inferenceProvider: string | null;
@@ -629,6 +650,7 @@ export type ConfigExportRegistryEntry = Pick<
   SandboxEntry,
   | "name"
   | "agent"
+  | "dashboardPort"
   | "openshellDriver"
   | "gatewayName"
   | "gatewayPort"
@@ -943,6 +965,10 @@ function semanticsFromDocument(document: ConfigExportDocument): ConfigExportSema
     agent: sandbox?.harness.kind ?? null,
     runtimeProvider: Object.keys(document.spec.gateway.target)[0] ?? null,
     gatewayPort: document.spec.gateway.target.docker.port,
+    dashboardInterfacePort:
+      sandbox?.harness.kind === "nvidia.fabric.openclaw"
+        ? (sandbox.harness.settings?.interfaces?.dashboard?.port ?? null)
+        : null,
     imageRef: sandbox?.image?.ref ?? null,
     inferenceProviderName: provider ? (providerName ?? null) : null,
     inferenceProvider: provider?.provider ?? null,
@@ -1016,11 +1042,18 @@ async function expectedSemantics(
   const expectedPolicy = exportedExplicitPolicy(
     requiredRecord(YAML.parse(policyDocument), "base policy"),
   );
+  const openClawDashboardPort = entry.agent === "openclaw" ? (entry.dashboardPort ?? 18_789) : null;
   return {
     sandboxName: instance.sandboxName,
     agent: exportedHarnessKind(manifest.document.spec.onboarding.agent),
     runtimeProvider: entry.openshellDriver ?? null,
     gatewayPort: entry.gatewayPort ?? null,
+    dashboardInterfacePort:
+      openClawDashboardPort !== null &&
+      openClawDashboardPort >= 1024 &&
+      openClawDashboardPort <= 65_425
+        ? openClawDashboardPort
+        : null,
     imageRef: V1_IMAGE_REF_PLACEHOLDER,
     inferenceProviderName: exportedProviderName(entry.provider),
     inferenceProvider:
@@ -1046,6 +1079,7 @@ function compareSemantics(
     "agent",
     "runtimeProvider",
     "gatewayPort",
+    "dashboardInterfacePort",
     "imageRef",
     "inferenceProviderName",
     "inferenceProvider",

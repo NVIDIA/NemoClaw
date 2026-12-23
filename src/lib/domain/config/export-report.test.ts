@@ -124,9 +124,27 @@ describe("export report header (#14580)", () => {
     );
   });
 
-  it("reports the V0 interface settings when the source has them", async () => {
-    const header = headerOf(await exported(hermesSnapshot()));
-    expect(header).toMatch(/^# omitted interfaces value=\{"[a-z]+":/m);
+  it("reports OpenClaw 0.0.0.0 remote bind when v1 binds loopback only (#15438)", async () => {
+    const remoteBind = snapshot({
+      registry: entry({
+        dashboardPort: 19_000,
+        dashboardRemoteBindPrepared: true,
+        workload: managedWorkload(
+          profileInput({
+            dashboard: {
+              agent: "openclaw",
+              mode: "remote",
+              url: "http://127.0.0.1:19000",
+              port: 19_000,
+              bindAddress: "0.0.0.0",
+              wslExposure: false,
+            },
+          }),
+        ),
+      }),
+    });
+    const header = headerOf(await exported(remoteBind));
+    expect(header).toMatch(/^# omitted interfaces\.dashboard\.bind value="0\.0\.0\.0":/m);
   });
 
   it("strips userinfo, query and fragment from URL values", () => {

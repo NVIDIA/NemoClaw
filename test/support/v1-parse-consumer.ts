@@ -201,6 +201,27 @@ export function createV1ParseConsumer() {
         this.parse(raw).document.spec.sandboxes,
       ).map((sandbox) => sandbox.harness.kind);
     },
+    /**
+     * Read the Fabric adapter `settings_schema` from `image/fabric/catalog.json` at the pinned v1
+     * revision so tests verify exported `harness.settings` against the real adapter schema.
+     */
+    adapterSettingsSchema(adapterId: string): Record<string, unknown> {
+      workspace ??= prepareWorkspace();
+      const raw = fs.readFileSync(
+        path.join(workspace.consumer, "image/fabric/catalog.json"),
+        "utf8",
+      );
+      const catalog = JSON.parse(raw) as {
+        adapters: Array<{
+          descriptor: { adapter_id: string; settings_schema: Record<string, unknown> };
+        }>;
+      };
+      const match = catalog.adapters.find(({ descriptor }) => descriptor.adapter_id === adapterId);
+      if (!match) {
+        throw new Error(`Pinned v1 catalog has no adapter ${adapterId}.`);
+      }
+      return match.descriptor.settings_schema;
+    },
     dispose(): void {
       if (workspace) {
         if (!workspace.shared) fs.rmSync(workspace.root, { force: true, recursive: true });

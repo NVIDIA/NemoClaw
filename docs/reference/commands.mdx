@@ -414,12 +414,14 @@ Managed OpenShell MCP bridge policies (`mcp_bridge_*`) with a verified MCP crede
 Unmanaged remote MCP servers whose host and port are absent from the source `network_policies`, or that declare unapproved literal custom headers, disallowed credential header names, or multiple header templates, are omitted into the export report (`omitted`) without creating an API integration (only allowlisted non-secret metadata headers, allowlisted non-credential URL query keys and values, and one verified credential placeholder under `Authorization` or an allowed API-key header are exported; managed MCP servers with unapproved headers and any MCP URL with embedded credentials or unapproved query parameters fail export without writing YAML).
 It flags user-supplied skill directories, externally operated MCP services, and local `stdio` MCP file dependencies as `review` entries in the export report.
 The export leaves out settings that have no confirmed v1 equivalent or require manual preparation and lists each one in the export report.
-These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, Deep Agents progressive tool disclosure, enabled Hermes Nous tool gateways, external or user-installed plugins, unsupported MCP transports or literal headers, OpenClaw OTLP observability, and the OpenClaw and Hermes interface settings.
+These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, Deep Agents progressive tool disclosure, enabled Hermes Nous tool gateways, external or user-installed plugins, unsupported MCP transports or literal headers, OpenClaw OTLP observability, OpenClaw remote dashboard bind (`0.0.0.0`), and OpenClaw dashboard ports above `65425`.
+For OpenClaw, export writes `harness.settings.interfaces.dashboard.port` when the retained OpenClaw dashboard port is from `1024` through `65425` (OpenClaw reserves `port` through `port + 110` in v1), and v1 `apply` prints the `openclaw tui` command and dashboard token lookup; ports above `65425` and `0.0.0.0` remote bind are omitted and recorded in the report.
+For Hermes, export writes `harness.settings.interfaces.terminal.port: 9119` while keeping embedded SDK execution enabled; Classic's `dashboard.tui` flag controls browser chat rather than the native TUI, and Classic `api` and `dashboard` settings are not enabled in v1.
 For hosted inference, each route keeps its model and maximum-token setting.
 A retained agent timeout is exported as `harness.runtime.timeout_seconds`.
 The command rejects a managed OpenClaw sandbox with secondary agents and produces no document.
 Secondary-agent export remains deferred until the v1 schema defines that representation.
-Export still verifies the retained Hermes interface settings before it leaves them out.
+Export still verifies the retained Hermes interface settings before mapping the native terminal.
 The retained dashboard URL must be `http://127.0.0.1:<port>` with a port from `1024` through `65535`; a retained `browserUrl` must match it.
 The registry `dashboardPort` must match the URL port, except that it may be absent for port `18789`.
 Export rejects other URL forms, invalid ports, and mismatches.

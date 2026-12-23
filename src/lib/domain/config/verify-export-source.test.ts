@@ -646,27 +646,6 @@ describe("config export source verification (#10938)", () => {
     expect(result.publish).not.toHaveBeenCalled();
   });
 
-  it("exports Hermes direct tool disclosure when registry and profile agree (#15306)", async () => {
-    const workload = managedWorkload(
-      { ...hermesProfileInput(), toolDisclosure: "direct" },
-      hermesImageRef,
-    );
-    const result = await exportSnapshots([hermesSnapshot({ toolDisclosure: "direct", workload })]);
-    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
-    const document = asExportedConfig(YAML.parse(result.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
-      tools: { tool_search: { enabled: false } },
-    });
-  });
-
-  it.each(["progressive", "direct"] as const)(
-    "accepts Hermes tool disclosure %s at the verified value boundary (#15306)",
-    (disclosure) => {
-      const source = verifiedSource(verify(hermesSnapshot()));
-      expect(Check(ExportSourceValuesSchema, { ...source, tools: { disclosure } })).toBe(true);
-    },
-  );
-
   it("exports explicit retained Hermes Nous API-key authentication (#11432)", async () => {
     const observed = hermesManagedAuthSnapshot();
     expect(verifiedSource(verify(observed)).auth).toEqual({ method: "api-key" });
@@ -1220,14 +1199,16 @@ function dashboardSnapshot(
 }
 
 describe("dashboard settings export", () => {
-  it("disables the target-default Hermes dashboard for a canonical source (#12132)", async () => {
+  it("exports Hermes terminal.port 9119 without enabling the v1 dashboard (#12132, #15438)", async () => {
     const exported = await exportSnapshots([hermesSnapshot()]);
     expect(exported.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
-    // Interfaces are left out until v1 and V0 port meanings are confirmed equivalent.
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
-      settings: { tools: { tool_search: { enabled: true } } },
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     });
     expect(document.spec.sandboxes.alpha!.agent).toEqual({
       name: "primary",
@@ -1299,7 +1280,10 @@ describe("dashboard settings export", () => {
     expect(explicit.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(explicit.writeStdout.mock.calls).toEqual(legacy.writeStdout.mock.calls);
     const document = asExportedConfig(YAML.parse(explicit.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
+    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
+      interfaces: { dashboard: { port: 18789 } },
+      tools: { toolSearch: true },
+    });
   });
 
   it("preserves inference and execution tuning alongside dashboard settings (#10904)", async () => {

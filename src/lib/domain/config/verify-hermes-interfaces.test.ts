@@ -102,33 +102,47 @@ describe("Hermes retained interface export", () => {
     expect(source.registry.hermesApiPort).toBe(8643);
   });
 
-  it("preserves an explicitly disabled TUI against the target default (#12132)", async () => {
+  it("exports an explicitly disabled browser TUI while preserving the native terminal (#12132, #15438)", async () => {
     const exported = await exportSnapshots([hermesInterfacesSnapshot(18789, 19119, false, 8642)]);
     expect(exported.outcome.ok).toBe(true);
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
+    expect(document.spec.sandboxes.alpha!.harness).toEqual({
+      kind: "nvidia.fabric.hermes",
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
+    });
   });
 
   it.each([undefined, null, 8642])(
-    "preserves canonical disabled-dashboard output with legacy API %s (#11433, #12132)",
+    "preserves canonical disabled-dashboard output with legacy API %s (#11433, #12132, #15438)",
     async (hermesApiPort) => {
       const current = await exportSnapshots([hermesSnapshot()]);
       const legacy = await exportSnapshots([hermesSnapshot({ hermesApiPort })]);
       expect(legacy.outcome.ok).toBe(true);
       expect(legacy.writeStdout.mock.calls).toEqual(current.writeStdout.mock.calls);
       const document = asExportedConfig(YAML.parse(legacy.writeStdout.mock.calls[0]![0]));
-      expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
+      expect(document.spec.sandboxes.alpha!.harness).toEqual({
+        kind: "nvidia.fabric.hermes",
+        settings: {
+          interfaces: { terminal: { port: 9119 } },
+          tools: { tool_search: { enabled: true } },
+        },
+      });
     },
   );
 
-  it("exports a published nondefault API allocation with the dashboard disabled (#11433)", async () => {
+  it("exports a published nondefault API allocation with the dashboard disabled (#11433, #15438)", async () => {
     const exported = await exportSnapshots([hermesSnapshot({ hermesApiPort: 8643 })]);
     expect(exported.outcome.ok).toBe(true);
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
-    // Interface settings have no confirmed v1 equivalent, so the harness omits interfaces.
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
-      settings: { tools: { tool_search: { enabled: true } } },
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     });
   });
 
@@ -138,7 +152,13 @@ describe("Hermes retained interface export", () => {
     expect(allocated.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(allocated.writeStdout.mock.calls).toEqual(defaultPort.writeStdout.mock.calls);
     const document = asExportedConfig(YAML.parse(allocated.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness.settings).not.toHaveProperty("interfaces");
+    expect(document.spec.sandboxes.alpha!.harness).toEqual({
+      kind: "nvidia.fabric.hermes",
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
+    });
   });
 
   it("exports a disabled dashboard with an allocated port when the profile has no browser URL", async () => {

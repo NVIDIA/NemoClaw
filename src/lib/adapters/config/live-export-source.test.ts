@@ -1161,11 +1161,11 @@ describe("live export snapshot reader", () => {
       expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
       const yaml = writeStdout.mock.calls[0]?.[0] ?? "";
       const document = asExportedConfig(YAML.parse(yaml));
-      // v1 has no confirmed OTLP equivalent, so the settings are left out and reported.
+      // v1 has no confirmed OTLP equivalent, so OTLP is left out while dashboard.port exports.
       expect(document.spec.sandboxes.alpha?.harness).toEqual({
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
-        settings: { tools: { toolSearch: true } },
+        settings: { interfaces: { dashboard: { port: 18789 } }, tools: { toolSearch: true } },
       });
       // The report header names the omitted OTLP settings; the document must not carry them.
       expect(JSON.stringify(document)).not.toContain("otlp");
@@ -1438,11 +1438,10 @@ describe("dashboard export observation", () => {
     const yaml = writeStdout.mock.calls[0]?.[0] ?? "";
     expect(yaml).not.toContain(readFailureCanary);
     const document = asExportedConfig(YAML.parse(yaml));
-    // Interfaces are reported, while OpenClaw tool disclosure maps to harness.settings.tools.toolSearch.
     expect(document.spec.sandboxes.alpha?.harness).toEqual({
       kind: "nvidia.fabric.openclaw",
       runtime: { timeout_seconds: 600 },
-      settings: { tools: { toolSearch: false } },
+      settings: { interfaces: { dashboard: { port: 19000 } }, tools: { toolSearch: false } },
     });
     expect(document.spec.sandboxes.alpha!.agent).not.toHaveProperty("tools");
   });

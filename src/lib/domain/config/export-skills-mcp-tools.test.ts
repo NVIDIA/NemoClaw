@@ -255,6 +255,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     });
     expect(sandbox.agent.integrationRefs).toEqual(["mcp-bookings"]);
     expect(sandbox.harness.settings).toEqual({
+      interfaces: { dashboard: { port: 18789 } },
       tools: {
         toolSearch: false,
         codeMode: false,
@@ -515,6 +516,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     const sandbox = asExportedConfig(YAML.parse(raw)).spec.sandboxes.alpha!;
 
     expect(sandbox.harness.settings).toEqual({
+      interfaces: { terminal: { port: 9119 } },
       tools: { tool_search: { enabled: false } },
       plugins: { isolation: "host", load_timeout_seconds: 25 },
     });
@@ -1105,6 +1107,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       });
       expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["mcp-bookings"]);
       expect(parsedOpenClaw.document.spec.sandboxes.alpha.harness.settings).toEqual({
+        interfaces: { dashboard: { port: 18789 } },
         tools: { toolSearch: false, codeMode: false, exec: { notifyOnExit: false } },
         plugins: {
           bundled: { entries: { "memory-core": { config: { dreaming: { enabled: false } } } } },
@@ -1158,6 +1161,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       expect(hermesExport.outcome.ok).toBe(true);
       const parsedHermes = consumer.parse(hermesExport.writeStdout.mock.calls[0]![0]);
       expect(parsedHermes.document.spec.sandboxes.alpha.harness.settings).toEqual({
+        interfaces: { terminal: { port: 9119 } },
         tools: { tool_search: { enabled: false } },
         plugins: { isolation: "host", load_timeout_seconds: 15 },
       });

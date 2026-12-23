@@ -454,8 +454,9 @@ export async function verifyOpenClawToolingConfigExportLive(
         safety.knownSecretsAbsent &&
         safety.internalTransportsAbsent &&
         refusedSafety.knownSecretsAbsent,
-      harnessToolSettingsMatch: isDeepStrictEqual(sandbox?.harness.settings, {
-        tools: { toolSearch: true, codeMode: true },
+      harnessToolSettingsMatch: isDeepStrictEqual(sandbox?.harness.settings?.tools, {
+        toolSearch: true,
+        codeMode: true,
       }),
       managedMcpIntegrationMatches:
         isDeepStrictEqual(document.spec.integrations, {

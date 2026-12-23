@@ -17,6 +17,7 @@ import {
   openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
+import { mapExportInterfaces } from "./export-interfaces";
 
 /** A JSON value from the V0 source that is safe to repeat in the export report. */
 export type ExportOmissionValue =
@@ -355,16 +356,7 @@ function fabricImageOmissions(
   source: VerifiedExportSource,
   pins: ExportImagePins,
 ): ExportOmission[] {
-  const found: ExportOmission[] = [];
-  if (source.agent !== "langchain-deepagents-code") {
-    found.push(
-      omitted(
-        "interfaces",
-        "no confirmed v1 equivalent: v0 interface ports and v1 interface ports are not known to mean the same thing.",
-        source.interfaces,
-      ),
-    );
-  }
+  const found: ExportOmission[] = [...mapExportInterfaces(source).omissions];
   if ("serving" in source.inference) {
     found.push(...serviceImageOmission(source.inference.serving.backend, pins));
   }

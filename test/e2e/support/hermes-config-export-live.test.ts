@@ -70,7 +70,10 @@ function exportedHermesDocument(imageRef = V1_IMAGE_REF_PLACEHOLDER) {
         hermes: {
           image: { ref: imageRef },
           network: { policy: { explicit: {} } },
-          harness: { kind: "nvidia.fabric.hermes" },
+          harness: {
+            kind: "nvidia.fabric.hermes",
+            settings: { interfaces: { terminal: { port: 9119 } } },
+          },
           agent: {
             name: "primary",
             inference: {
@@ -1224,4 +1227,38 @@ describe("Hermes interface runtime evidence", () => {
       );
     },
   );
+
+  it.each([
+    { label: "missing harness settings", settings: undefined },
+    { label: "wrong terminal port", settings: { interfaces: { terminal: { port: 9200 } } } },
+    {
+      label: "unexpected plugin settings alongside terminal",
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        plugins: {
+          external: {
+            paths: ["/sandbox/plugins/tavily"],
+            entries: { tavily: { enabled: true } },
+          },
+        },
+      },
+    },
+  ] as const)("rejects Hermes live evidence on $label (#15438)", async ({ settings }) => {
+    const candidate = exportedHermesDocument();
+    (candidate.spec.sandboxes.hermes as { harness: unknown }).harness =
+      settings === undefined
+        ? { kind: "nvidia.fabric.hermes" }
+        : { kind: "nvidia.fabric.hermes", settings };
+    const raw = JSON.stringify(candidate);
+    const writeExport = async (_command: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      return { exitCode: 0, stderr: "", stdout: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+  });
 });

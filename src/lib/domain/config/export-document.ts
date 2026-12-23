@@ -18,6 +18,7 @@ import type {
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import { apiIntegrationEndpointUrl } from "../mcp-credential-target";
 import type { VerifiedExportSource } from "./export-evidence";
+import { mapExportInterfaces } from "./export-interfaces";
 import type { VerifiedRemoteMcpServer, VerifiedStdioMcpServer } from "./export-tooling-evidence";
 
 /** A parseable stand-in when the export needs a destination image digest. */
@@ -291,7 +292,12 @@ function exportHarnessSettings(source: VerifiedExportSource): Record<string, unk
 }
 
 function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
-  const settings = exportHarnessSettings(source);
+  const toolingSettings = exportHarnessSettings(source);
+  const { interfaces } = mapExportInterfaces(source);
+  const settings =
+    toolingSettings === undefined && interfaces === undefined
+      ? undefined
+      : { ...(interfaces === undefined ? {} : { interfaces }), ...toolingSettings };
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { NEMOCLAW_CONFIG_KIND } from "./model";
-import type { WebSearchProvider } from "../inference/web-search/provider";
 
 export const V1ALPHA1_EXPORT_API_VERSION = "nemoclaw.nvidia.com/v1alpha1" as const;
 
@@ -125,20 +124,22 @@ export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.hermes"
   | "nvidia.fabric.openclaw";
 
-/** OpenClaw's external plugin settings, which the Fabric adapter passes to OpenClaw unchanged. */
+export type V1Alpha1ExportInterfaces = Readonly<{
+  dashboard?: Readonly<{ port: number }>;
+  terminal?: Readonly<{ port: number }>;
+}>;
+
+/** Harness settings passed to the selected Fabric adapter. */
 export type V1Alpha1ExportHarnessSettings = Readonly<{
-  plugins: Readonly<{
-    external: Readonly<{
-      paths: readonly string[];
-      entries: Readonly<Partial<Record<WebSearchProvider, Readonly<{ enabled: true }>>>>;
-    }>;
-  }>;
+  interfaces?: V1Alpha1ExportInterfaces;
+  tools?: Readonly<Record<string, unknown>>;
+  plugins?: Readonly<Record<string, unknown>>;
 }>;
 
 interface V1Alpha1ExportHarness {
   readonly kind: V1Alpha1FabricHarnessKind;
   readonly runtime?: Readonly<{ timeout_seconds: number }>;
-  readonly settings?: Readonly<Record<string, unknown>>;
+  readonly settings?: V1Alpha1ExportHarnessSettings;
 }
 
 /** A read-only Docker volume the sandbox mounts; the gateway must allow driver configuration. */
