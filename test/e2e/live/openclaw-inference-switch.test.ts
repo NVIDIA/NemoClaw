@@ -47,6 +47,7 @@ import {
 } from "../fixtures/inference-switch-retry.ts";
 import { CLI_ENTRYPOINT } from "../fixtures/paths.ts";
 import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
+import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
 import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
 import { resolveVerifiedCloudflaredBinary } from "./cloudflared-prerequisite.ts";
 import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
@@ -1053,6 +1054,12 @@ test(
       publicApiKey,
       artifacts,
     );
+    await captureSandboxFailureDiagnostics(host, switchResult, {
+      sandboxName: SANDBOX_NAME,
+      artifactPrefix: "inference-switch-failure",
+      redactionValues,
+      env: commandEnv(home),
+    });
     expect(switchResult.exitCode, resultText(switchResult)).toBe(0);
 
     const identityAfter = await openclawGatewayIdentity(sandbox, home, "after");
