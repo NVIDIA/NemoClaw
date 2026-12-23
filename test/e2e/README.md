@@ -1068,10 +1068,10 @@ adapter tests own individual wire shapes and malformed responses, while successf
 export evidence remains with its owning scenarios. The assertion budget is lowered with the removed
 successful-export checks.
 
-The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
-After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
-and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
-the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
+The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 and #15306 in the `security-posture-hermes` target.
+After canonical hosted-inference onboarding, its `hermes-tooling-config-export-live` helper stages a representative Hermes skill (`e2e-export-skill`), invokes `config export` through both the `nemoclaw`
+and `nemohermes` launchers with `publishedTooling` expectations, and removes the staged skill before returning. It requires the validated documents to have identical specs and checks
+the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, exported skill directory, pinned-v1 consumer parse, review report entries, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
@@ -1092,10 +1092,10 @@ any earlier successful launcher result. A diagnostic containing encoded credenti
 with a fixed non-sensitive message. Support tests cover exceptions from each alias, redaction,
 bounded evidence, private-file cleanup, and parsed-document mismatches.
 
-The Hermes security and `hermes-discord` catalogue rows install the checksum-verified pinned V1
-`protoc` through a first-party action pinned to a reviewed main commit, before candidate checkout and
-Docker Hub authentication. The installer runs from the action directory, not the candidate workspace.
-The pinned consumer compiler finds this binary through `PATH`.
+The `security-posture-hermes`, `hermes-discord`, and `openclaw-skill-cli` catalogue rows install the
+checksum-verified pinned V1 `protoc` through a first-party action pinned to a reviewed main commit,
+before candidate checkout and Docker Hub authentication. The installer runs from the action directory,
+not the candidate workspace. The pinned consumer compiler finds this binary through `PATH`.
 
 The `hermes-discord` target owns the live messaging refusal boundary for #12987. After Discord
 onboarding, it requires the persisted sandbox state to contain the configured Discord channel, then
@@ -1108,6 +1108,18 @@ live commands use both CLIs, read the persisted sandbox entry, and require the n
 attached before testing its rewrite. Its health check requires Hermes's `"ok"` response before
 continuing because later phases depend on that instance being ready. No live assertion count
 increases.
+
+The `openclaw-skill-cli` target also owns the live skills export boundary for Issue #15306. After
+`nemoclaw skill install` and agent verification on the live OpenClaw sandbox, its shared
+`openclaw-tooling-config-export-live` fixture runs `nemoclaw config export`, validates the published
+`v1alpha1` YAML, exported `agent.skills.directories`, `# review skills.directories` report line,
+secret omission, and required pinned-v1 parse. Domain (`src/lib/domain/config/export-skills.test.ts`),
+CLI integration (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
+(`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic skill mapping,
+bundled/disabled/unresolved skill handling, cleanup-failure rejection, and pinned-v1 parsing across
+OpenClaw, Hermes, and Deep Agents. The target retires its redundant `fs.existsSync(CLI_ENTRYPOINT)`
+pre-check because subsequent live commands invoke `CLI_ENTRYPOINT` directly and package-contract
+tests own CLI entrypoint presence; no live assertion count increases.
 
 The `ubuntu-repo-cloud-langchain-deepagents-code` target owns live Deep Agents export evidence for
 Issue #11860. Its ordered checks first exercise opt-in observability and thread approval, then restore
@@ -1133,7 +1145,10 @@ The probe compares private state digests and never emits database contents. Dete
 archive readback, and credential rejection in raw sidecar bytes.
 The TUI check then runs without changing that registry baseline. The installed
 CLI on Docker must emit a v1alpha1 document with the `deepagents` harness, hosted OpenAI-compatible route,
-credential reference, and independently observed effective policy.
+credential reference, and independently observed effective policy. On Docker, `verifyDeepAgentsToolingConfigExportIfSelected`
+(`test/e2e/fixtures/deepagents-tooling-config-export-live.ts`) then stages a Deep Agents skill
+(`SKILL.md` with a secret canary) to verify published `agent.skills`, export report lines, secret
+redaction, and pinned-v1 `Document::parse`, and removes the staged skill before continuing.
 On Docker, the fixture compares the registry before and after export. State validation confirms that the
 sandbox remains ready after the read-only command.
 Registry targets on Podman require the unsupported-runtime refusal and no output file.

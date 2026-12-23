@@ -11,6 +11,7 @@ export type OpenShellSandboxCommandRequest = Readonly<{
   tty?: boolean | null;
   timeoutSeconds?: number;
   stdin?: boolean;
+  signal?: AbortSignal;
 }>;
 
 export type OpenShellSandboxBufferedCommandRequest = Readonly<{

@@ -40,15 +40,22 @@ describe("standard E2E execution profile", () => {
       },
     ],
     [
+      "hermes-only protoc scope",
+      (steps, index) => {
+        steps[index]!.if = "${{ inputs.catalogue_id == 'security-posture-hermes' }}";
+      },
+    ],
+    [
       "unconditional",
       (steps, index) => {
         delete steps[index]!.if;
       },
     ],
     [
-      "Hermes security only",
+      "Hermes security and Discord without OpenClaw skill CLI",
       (steps, index) => {
-        steps[index]!.if = "${{ inputs.catalogue_id == 'security-posture-hermes' }}";
+        steps[index]!.if =
+          "${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.catalogue_id == 'hermes-discord' }}";
       },
     ],
     [

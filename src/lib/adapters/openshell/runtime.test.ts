@@ -366,4 +366,37 @@ describe("sanitized OpenShell capture", () => {
       ],
     });
   });
+
+  it("cancels captureResolvedOpenshellAsync on pre-aborted and in-flight AbortSignal", async () => {
+    const openshell = blockingExecutable("openshell");
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const skipped = await captureResolvedOpenshellAsync(["sandbox", "list"], {
+      openshellBinary: openshell,
+      ignoreError: true,
+      includeStreams: true,
+      timeout: 5_000,
+      signal: preAborted.signal,
+    });
+    expect(skipped).toMatchObject({
+      status: 1,
+      signal: "SIGTERM",
+      error: expect.objectContaining({ code: "ECANCELED" }),
+    });
+
+    const inFlight = new AbortController();
+    setTimeout(() => inFlight.abort(), 20);
+    const cancelled = await captureResolvedOpenshellAsync(["sandbox", "list"], {
+      openshellBinary: openshell,
+      ignoreError: true,
+      includeStreams: true,
+      timeout: 5_000,
+      signal: inFlight.signal,
+    });
+    expect(cancelled).toMatchObject({
+      status: 1,
+      signal: "SIGTERM",
+      error: expect.objectContaining({ code: "ECANCELED" }),
+    });
+  });
 });

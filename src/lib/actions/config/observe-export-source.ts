@@ -98,6 +98,7 @@ const LIVE_READ_SOURCE_LABELS = {
   "inference-route": "live gateway inference route",
   "provider-metadata": "live inference provider metadata",
   "web-search-provider": "live web-search provider metadata",
+  "agent-tooling": "live agent skills configuration",
   "managed-serving": "managed serving runtime",
   "ollama-serving": "live Ollama daemon and proxy mapping",
   "effective-policy": "effective OpenShell policy",

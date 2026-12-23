@@ -333,7 +333,7 @@ The report has one line for each setting the export left out, replaced with a pl
 ```
 
 - `kind` is `omitted`, `placeholder`, `changed`, or `review`.
-  A `review` line names exported values that come from the source image and may not exist in the v1 image.
+  A `review` line names an exported value, file reference, or external dependency that requires destination verification or preparation before deployment; source-image path compatibility is one such case.
 - `value` is the setting's value in the source sandbox.
 - `before` and `after` appear on `changed` lines and show the source value and its exported form.
   `after=omitted` means the export drops the field to get the same v1 behavior.
@@ -409,7 +409,8 @@ Export verifies the source's provider and profile binding, including the Hermes-
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
-The export leaves out settings that have no confirmed v1 equivalent and lists each one in the export report.
+The export translates enabled user-supplied skills across OpenClaw, Hermes, and Deep Agents (`agent.skills.directories`, `agent.skills.duplicates: reject`, and representable `agent.skills.bundled` selections), flags user-supplied skill directories as `review` entries in the export report, and records disabled skills, unresolved skill directories, and unrepresentable bundled-skill selections as `omitted`.
+The export leaves out settings that have no confirmed v1 equivalent or require manual preparation and lists each one in the export report.
 These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, OpenClaw remote dashboard bind (`0.0.0.0`), and OpenClaw dashboard ports above `65425`.
 For OpenClaw, export writes `harness.settings.interfaces.dashboard.port` when the retained OpenClaw dashboard port is from `1024` through `65425` (OpenClaw reserves `port` through `port + 110` in v1), and v1 `apply` prints the `openclaw tui` command and dashboard token lookup; ports above `65425` and `0.0.0.0` remote bind are omitted and recorded in the report.
 For Hermes, export writes `harness.settings.interfaces.terminal.port: 9119` while keeping embedded SDK execution enabled; Classic's `dashboard.tui` flag controls browser chat rather than the native TUI, and Classic `api` and `dashboard` settings are not enabled in v1.

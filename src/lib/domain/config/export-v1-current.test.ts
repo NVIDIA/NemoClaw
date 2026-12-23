@@ -5,7 +5,10 @@ import { Check } from "typebox/value";
 import { afterAll, describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { SEARCH_API_DEFINITIONS, V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
-import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
+import {
+  createV1ParseConsumer,
+  summarizeV1Parse,
+} from "../../../../test/support/v1-parse-consumer";
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import {
   braveSnapshot,
@@ -16,6 +19,7 @@ import {
   sandboxId,
   snapshot,
   tavilySnapshot,
+  toolingSnapshot,
   tunedSnapshot,
 } from "./export-source-test-fixture";
 
@@ -43,7 +47,38 @@ const cases = [
   { name: "hermes tavily", source: () => tavilySnapshot("hermes"), example: V1_EXAMPLE.hermes },
   { name: "openclaw proxy", source: proxySnapshot, example: V1_EXAMPLE.openclaw },
   { name: "hermes managed auth", source: hermesManagedAuthSnapshot, example: V1_EXAMPLE.hermes },
+  {
+    name: "openclaw skills",
+    source: () => toolingSnapshot("openclaw"),
+    example: V1_EXAMPLE.openclaw,
+  },
+  {
+    name: "hermes skills",
+    source: () => toolingSnapshot("hermes"),
+    example: V1_EXAMPLE.hermes,
+  },
+  {
+    name: "deepagents skills",
+    source: () => toolingSnapshot("langchain-deepagents-code"),
+    example: V1_EXAMPLE.deepagents,
+  },
 ];
+
+describe("parsed agent skills shape (#15306)", () => {
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
+    "exposes skill directories in the parsed v1 document summary",
+    testTimeoutOptions(15 * 60_000),
+    async () => {
+      const exported = await exportSnapshots([toolingSnapshot("openclaw")]);
+      const summary = summarizeV1Parse(consumer.parse(exported.writeStdout.mock.calls[0]![0]));
+      expect(summary.sandboxes.alpha).toMatchObject({
+        skillDirectories: [
+          { skill: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture" },
+        ],
+      });
+    },
+  );
+});
 
 describe("parsed web-search shape (#14580, #15388)", () => {
   it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([

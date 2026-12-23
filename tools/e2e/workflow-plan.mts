@@ -115,16 +115,24 @@ const REGISTRY_OWNING_PATHS = [
 ] as const;
 const DCODE_OWNING_PATHS = [
   "agents/langchain-deepagents-code/manifest.yaml",
+  "schemas/nemoclaw-config-v1.schema.json",
+  "src/commands/config/export.ts",
   "src/commands/sandbox/skill.ts",
   "src/commands/sandbox/skill/",
+  "src/lib/actions/config/",
   "src/lib/actions/sandbox/skill-install.ts",
+  "src/lib/adapters/config/",
+  "src/lib/adapters/fs/config-export-file.ts",
   "src/lib/adapters/openshell/sandbox-command-sdk.ts",
   "src/lib/agent/skill-integration.ts",
+  "src/lib/config/",
+  "src/lib/domain/config/",
   "src/lib/skill-install.ts",
   "src/lib/state/sandbox.ts",
   "src/lib/state/snapshot/sqlite-credential-scan.ts",
   "test/e2e/e2e-cloud-experimental/checks/07-deepagents-code-headless-inference.sh",
   "test/e2e/e2e-cloud-experimental/checks/12-deepagents-code-thread-auto-approval.sh",
+  "test/e2e/fixtures/deepagents-tooling-config-export-live.ts",
 ] as const;
 const FULL_SUITE_OWNING_PATHS = [
   ".github/actions/docker-auth-setup/",

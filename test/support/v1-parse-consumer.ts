@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { V1ALPHA1_CHECKED_REVISION } from "../../src/lib/domain/config/v1alpha1-checked-revision";
+import { V1ALPHA1_CHECKED_REVISION } from "../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const CONSUMER_SOURCE = path.join(
@@ -210,7 +210,15 @@ export function createV1ParseConsumer() {
 
 export interface V1ParseSummary {
   revision: typeof V1ALPHA1_CHECKED_REVISION;
-  sandboxes: Record<string, { harnessKind: string; imageRef: string; integrationRefs: string[] }>;
+  sandboxes: Record<
+    string,
+    {
+      harnessKind: string;
+      imageRef: string;
+      integrationRefs: string[];
+      skillDirectories?: Array<{ folder?: string; skill?: string }>;
+    }
+  >;
   /** Each integration's API endpoints, which name the search provider, and its key reference. */
   integrations: Record<string, { endpoints: string[]; credentialReference: string }>;
 }
@@ -221,14 +229,20 @@ export function summarizeV1Parse(evidence: V1ParseEvidence): V1ParseSummary {
   return {
     revision: evidence.revision,
     sandboxes: Object.fromEntries(
-      Object.entries<Record<string, any>>(spec.sandboxes ?? {}).map(([name, sandbox]) => [
-        name,
-        {
-          harnessKind: sandbox.harness.kind,
-          imageRef: sandbox.image?.ref,
-          integrationRefs: sandbox.agent.integration_refs ?? sandbox.agent.integrationRefs ?? [],
-        },
-      ]),
+      Object.entries<Record<string, any>>(spec.sandboxes ?? {}).map(([name, sandbox]) => {
+        const directories = sandbox.agent?.skills?.directories as
+          | Array<{ folder?: string; skill?: string }>
+          | undefined;
+        return [
+          name,
+          {
+            harnessKind: sandbox.harness.kind,
+            imageRef: sandbox.image?.ref,
+            integrationRefs: sandbox.agent.integration_refs ?? sandbox.agent.integrationRefs ?? [],
+            ...(directories && directories.length > 0 ? { skillDirectories: directories } : {}),
+          },
+        ];
+      }),
     ),
     integrations: Object.fromEntries(
       Object.entries<Record<string, any>>(spec.integrations ?? {}).map(([name, integration]) => [

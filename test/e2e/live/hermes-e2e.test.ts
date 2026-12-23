@@ -47,6 +47,7 @@ import {
   securityPostureModeEnv,
 } from "../fixtures/security-posture.ts";
 import { assertHermesConfigExport } from "./config-export/config-export-hermes.ts";
+import { assertHermesToolingAndConfigExport } from "../fixtures/hermes-tooling-config-export-live.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { assertHermesCliAdapterLiveContract } from "./hermes-cli-adapter-live.ts";
 import { HERMES_E2E_PHASES } from "./hermes-e2e-phases.ts";
@@ -849,7 +850,7 @@ test(
     });
     expect(logs.exitCode, resultText(logs)).toBe(0);
 
-    const configExportChecked = await assertHermesConfigExport({
+    const configExportChecked = await assertHermesToolingAndConfigExport({
       artifacts,
       cleanup,
       enabled: securityPostureEnabled() || hermesDashboardE2eEnabled(),
@@ -859,6 +860,7 @@ test(
       host,
       redactionValues,
       sandboxName: SANDBOX_NAME,
+      verifyExport: assertHermesConfigExport,
     });
 
     if (rootSupervisorTopology) {

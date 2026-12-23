@@ -1,0 +1,272 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as sandboxCommandSdk from "../openshell/sandbox-command-sdk";
+import * as sanitizedCapture from "../openshell/sanitized-capture";
+import { observeLiveAgentTooling } from "./live-export-agent-tooling";
+import {
+  AGENT_TOOLING_OUTPUT_MAX_BYTES,
+  buildAgentToolingInspectCommand,
+  parseAgentToolingInspectOutput,
+} from "./live-export-agent-tooling-scripts";
+
+const tempDirs: string[] = [];
+
+function makeSandboxRoot(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-skills-inspect-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function runPythonInspect(script: string): string {
+  const uvCheck = spawnSync("uv", ["--version"], { encoding: "utf8", timeout: 5_000 });
+  const args =
+    uvCheck.status === 0
+      ? ["run", "--with", "pyyaml", "python3", "-I", "-c", script]
+      : ["-I", "-c", script];
+  const bin = uvCheck.status === 0 ? "uv" : "python3";
+  return execFileSync(bin, args, { encoding: "utf8" });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  tempDirs.splice(0).map((dir) => fs.rmSync(dir, { recursive: true, force: true }));
+});
+
+describe("live-export-agent-tooling skills sandbox inspection (#15306)", () => {
+  it("inspects OpenClaw workspace skills, extraDirs, bundled selection, disabled skills, and skips symlinks", () => {
+    const root = makeSandboxRoot();
+    const secretCanary = `skill-body-secret-${"4".repeat(12)}`;
+    const openclawDir = path.join(root, ".openclaw");
+    const enabledDir = path.join(openclawDir, "workspace", "skills", "triage");
+    const disabledDir = path.join(openclawDir, "skills", "muted");
+    const extraDir = path.join(root, "extra-skills");
+    const symlinkTarget = path.join(root, "outside-secret");
+    fs.mkdirSync(path.join(enabledDir, "scripts"), { recursive: true });
+    fs.mkdirSync(disabledDir, { recursive: true });
+    fs.mkdirSync(extraDir, { recursive: true });
+    fs.mkdirSync(symlinkTarget, { recursive: true });
+    fs.writeFileSync(
+      path.join(enabledDir, "SKILL.md"),
+      `---\nname: triage-skill\n---\nContains secret ${secretCanary}\n`,
+    );
+    fs.writeFileSync(path.join(enabledDir, "scripts", "run.sh"), "#!/bin/sh\necho ok\n");
+    fs.writeFileSync(path.join(disabledDir, "SKILL.md"), "---\nname: muted\n---\nDisabled\n");
+    fs.writeFileSync(path.join(symlinkTarget, "SKILL.md"), "---\nname: escape\n---\n");
+    fs.symlinkSync(symlinkTarget, path.join(openclawDir, "workspace", "skills", "linked-skill"));
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({
+        skills: {
+          allowBundled: ["github"],
+          entries: { muted: { enabled: false } },
+          load: { extraDirs: [extraDir, "~/tilde-dir"] },
+        },
+      }),
+    );
+
+    const command = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    expect(stdout).not.toContain(secretCanary);
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.skills).toEqual({
+      enabledSkills: [
+        {
+          name: "triage-skill",
+          path: enabledDir,
+          files: ["SKILL.md", "scripts/run.sh"],
+        },
+      ],
+      configuredFolders: [extraDir],
+      unresolvedDirectories: [
+        {
+          field: "skills.load.extraDirs",
+          path: "~/tilde-dir",
+          reason: "Fabric requires an absolute sandbox path without ~ or variable expansion",
+        },
+      ],
+      disabledSkills: [{ field: "skills.entries.muted", name: "muted" }],
+      bundled: { include: ["github"] },
+    });
+  });
+
+  it("inspects Hermes skills filtering .bundled_manifest entries and disabled bundled skills", () => {
+    const root = makeSandboxRoot();
+    const secretCanary = `hermes-skill-secret-${"5".repeat(12)}`;
+    const hermesDir = path.join(root, ".hermes");
+    const bundledDir = path.join(hermesDir, "skills", "bundled-weather");
+    const userDir = path.join(hermesDir, "skills", "ops-triage");
+    fs.mkdirSync(bundledDir, { recursive: true });
+    fs.mkdirSync(userDir, { recursive: true });
+    fs.writeFileSync(path.join(bundledDir, "SKILL.md"), "---\nname: bundled-weather\n---\n");
+    fs.writeFileSync(
+      path.join(userDir, "SKILL.md"),
+      `---\nname: ops-triage\n---\nSecret ${secretCanary}\n`,
+    );
+    fs.writeFileSync(
+      path.join(hermesDir, "skills", ".bundled_manifest"),
+      JSON.stringify({ "bundled-weather/SKILL.md": "abc" }),
+    );
+    fs.writeFileSync(
+      path.join(hermesDir, "config.yaml"),
+      [
+        "skills:",
+        "  disabled:",
+        "    - bundled-weather",
+        "    - disabled-user",
+        "  external_dirs:",
+        "    - ${HOME}/rel",
+      ].join("\n"),
+    );
+
+    const command = buildAgentToolingInspectCommand("hermes", root);
+    const stdout = runPythonInspect(command.at(-1)!);
+    expect(stdout).not.toContain(secretCanary);
+    const parsed = parseAgentToolingInspectOutput("hermes", stdout);
+    expect(parsed.skills).toEqual({
+      enabledSkills: [{ name: "ops-triage", path: userDir, files: ["SKILL.md"] }],
+      configuredFolders: [],
+      unresolvedDirectories: [
+        {
+          field: "skills.external_dirs",
+          path: "${HOME}/rel",
+          reason: "Fabric requires an absolute sandbox path without ~ or variable expansion",
+        },
+      ],
+      disabledSkills: [{ field: "skills.disabled", name: "disabled-user" }],
+      bundled: { exclude: ["bundled-weather"] },
+    });
+  });
+
+  it("inspects Deep Agents skills under .deepagents and .agents without leaking SKILL.md bodies", () => {
+    const root = makeSandboxRoot();
+    const secretCanary = `dcode-skill-secret-${"6".repeat(12)}`;
+    const primarySkill = path.join(root, ".deepagents", "agent", "skills", "repo-helper");
+    const altSkill = path.join(root, ".agents", "skills", "lint-helper");
+    fs.mkdirSync(primarySkill, { recursive: true });
+    fs.mkdirSync(altSkill, { recursive: true });
+    fs.writeFileSync(
+      path.join(primarySkill, "SKILL.md"),
+      `---\nname: repo-helper\n---\nSecret ${secretCanary}\n`,
+    );
+    fs.writeFileSync(path.join(altSkill, "SKILL.md"), "---\nname: lint-helper\n---\n");
+
+    const command = buildAgentToolingInspectCommand("langchain-deepagents-code", root);
+    const stdout = runPythonInspect(command.at(-1)!);
+    expect(stdout).not.toContain(secretCanary);
+    const parsed = parseAgentToolingInspectOutput("langchain-deepagents-code", stdout);
+    expect(parsed.skills.enabledSkills).toEqual([
+      { name: "repo-helper", path: primarySkill, files: ["SKILL.md"] },
+      { name: "lint-helper", path: altSkill, files: ["SKILL.md"] },
+    ]);
+  });
+
+  it("rejects oversized or non-object inspection stdout", () => {
+    expect(() =>
+      parseAgentToolingInspectOutput("openclaw", " ".repeat(AGENT_TOOLING_OUTPUT_MAX_BYTES + 1)),
+    ).toThrow("exceeded the size budget");
+    expect(() => parseAgentToolingInspectOutput("openclaw", "[]")).toThrow("non-object payload");
+  });
+
+  it("aborts a stalled SDK tooling stream on signal expiry without invoking CLI fallback", async () => {
+    const originalCreate = sandboxCommandSdk.createSdkOpenShellSandboxCommandExecutor;
+    const stalledStream = () => ({
+      [Symbol.asyncIterator]: () => ({
+        next: () => new Promise<never>(() => {}),
+        return: async () => ({ done: true as const, value: undefined }),
+      }),
+    });
+    vi.spyOn(sandboxCommandSdk, "createSdkOpenShellSandboxCommandExecutor").mockImplementation(
+      (deps) =>
+        originalCreate({
+          ...deps,
+          connect: async () => ({ sandbox: { execStream: stalledStream } }),
+        }),
+    );
+    const cliAsyncSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshellAsync");
+    const cliSyncSpy = vi.spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshell");
+
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    await expect(
+      observeLiveAgentTooling({
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw",
+        agent: "openclaw",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("The live agent tooling inspection command could not be executed.");
+    expect(cliAsyncSpy).not.toHaveBeenCalled();
+    expect(cliSyncSpy).not.toHaveBeenCalled();
+  });
+
+  it("bounds CLI fallback when SDK is unavailable and aborts cleanly on signal expiry", async () => {
+    const release = vi.fn();
+    vi.spyOn(sandboxCommandSdk, "createSdkOpenShellSandboxCommandExecutor").mockImplementation(
+      () => ({
+        runStreaming: async () => ({
+          outcome: {
+            kind: "failed",
+            error: { kind: "unavailable", message: "sdk unavailable" },
+          },
+          release,
+        }),
+      }),
+    );
+    const cliAsyncSpy = vi
+      .spyOn(sanitizedCapture, "captureSanitizedResolvedOpenshellAsync")
+      .mockResolvedValue({
+        status: 0,
+        output: JSON.stringify({
+          skills: {
+            enabledSkills: [
+              {
+                name: "cli-fallback-skill",
+                path: "/sandbox/.openclaw/workspace/skills/cli-fallback-skill",
+                files: ["SKILL.md"],
+              },
+            ],
+            configuredFolders: [],
+            unresolvedDirectories: [],
+            disabledSkills: [],
+          },
+        }),
+        stdout: JSON.stringify({
+          skills: {
+            enabledSkills: [
+              {
+                name: "cli-fallback-skill",
+                path: "/sandbox/.openclaw/workspace/skills/cli-fallback-skill",
+                files: ["SKILL.md"],
+              },
+            ],
+            configuredFolders: [],
+            unresolvedDirectories: [],
+            disabledSkills: [],
+          },
+        }),
+        stderr: "",
+      });
+
+    const observed = await observeLiveAgentTooling({
+      sandboxName: "alpha",
+      gatewayName: "nemoclaw",
+      agent: "openclaw",
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(cliAsyncSpy).toHaveBeenCalledTimes(1);
+    expect(observed.skills.enabledSkills).toEqual([
+      {
+        name: "cli-fallback-skill",
+        path: "/sandbox/.openclaw/workspace/skills/cli-fallback-skill",
+        files: ["SKILL.md"],
+      },
+    ]);
+  });
+});

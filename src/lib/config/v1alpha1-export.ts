@@ -69,6 +69,20 @@ export interface V1Alpha1VllmService {
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
 
+export type V1Alpha1SkillDirectoryEntry =
+  | Readonly<{ folder: string }>
+  | Readonly<{ skill: string }>;
+
+export interface V1Alpha1ExportSkills {
+  readonly directories?: readonly V1Alpha1SkillDirectoryEntry[];
+  readonly duplicates?: "reject";
+  readonly bundled?: Readonly<{
+    enabled?: boolean;
+    include?: readonly string[];
+    exclude?: readonly string[];
+  }>;
+}
+
 export interface V1Alpha1ExportAgent {
   readonly name: string;
   readonly inference: Readonly<{
@@ -80,6 +94,7 @@ export interface V1Alpha1ExportAgent {
   }>;
   readonly auth?: Readonly<{ method: "api-key" }>;
   readonly integrationRefs?: readonly `${WebSearchProvider}-search`[];
+  readonly skills?: V1Alpha1ExportSkills;
 }
 
 interface V1Alpha1ExportSandboxBase {
