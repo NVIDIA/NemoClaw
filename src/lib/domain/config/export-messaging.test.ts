@@ -102,6 +102,11 @@ const DISCORD_API = {
   headerName: "Authorization",
 };
 const secretRef = (id: string) => ({ source: "env", provider: "default", id });
+// Beside its channels, each export holds the interface that v1 serves for the harness.
+const INTERFACES = {
+  hermes: { terminal: { port: 9119 } },
+  openclaw: { dashboard: { port: 18_789 } },
+} as const;
 const TEAMS = CHANNEL_INPUTS.teams;
 
 describe("messaging export (#15389)", () => {
@@ -113,6 +118,7 @@ describe("messaging export (#15389)", () => {
     const networks = sandbox.network.policy.explicit.network_policies;
 
     expect(sandbox.harness.settings).toEqual({
+      interfaces: INTERFACES.hermes,
       platforms: {
         telegram: { enabled: true },
         discord: { enabled: true },
@@ -165,6 +171,7 @@ describe("messaging export (#15389)", () => {
     );
 
     expect(sandbox.harness.settings).toEqual({
+      interfaces: INTERFACES.openclaw,
       plugins: {
         external: {
           paths: ["/sandbox/plugins/tavily", "/sandbox/plugins/discord", "/sandbox/plugins/slack"],
@@ -282,6 +289,7 @@ describe("messaging export (#15389)", () => {
       // The YAML's report header says what apply checks for a webhook channel.
       written: "v1 waits for the channel's listener to start",
       settings: {
+        interfaces: INTERFACES.hermes,
         platforms: {
           teams: {
             enabled: true,
@@ -307,6 +315,7 @@ describe("messaging export (#15389)", () => {
       // v1's parser reads a plain `off` as a boolean, so the export quotes it.
       written: 'mode: "off"',
       settings: {
+        interfaces: INTERFACES.openclaw,
         // OpenClaw starts slowly with the Teams plugin, so the export raises the start deadline.
         startup_timeout_seconds: 75,
         plugins: {
@@ -427,7 +436,7 @@ describe("messaging export (#15389)", () => {
   ] as const)("exports the %s sandbox without %j and reports why", async (agent, channel, why) => {
     const { text, document, sandbox, omissions } = await exportMessaging(agent, [channel]);
 
-    expect(sandbox.harness.settings).toBeUndefined();
+    expect(sandbox.harness.settings).toEqual({ interfaces: INTERFACES[agent] });
     expect(document.spec.integrations).toBeUndefined();
     expect(Object.keys(sandbox.network.policy.explicit.network_policies)).toEqual(["api"]);
     expect(omissions).toContainEqual(

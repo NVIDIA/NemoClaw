@@ -577,7 +577,11 @@ export async function verifyHermesConfigExportLive(
       nemohermesDriftDiagnostics.includes("drifted"),
     agentImageMatches:
       sandbox.image.ref === consumer.expected.sandboxes[input.sandboxName]?.imageRef,
-    interfacesOmitted: !("interfaces" in (sandbox.harness.settings ?? {})),
+    // Beside the terminal interface, the settings hold only what the published channels need.
+    interfacesOmitted: isDeepStrictEqual(sandbox.harness.settings, {
+      ...messaging.settings,
+      interfaces: { terminal: { port: 9119 } },
+    }),
     // The report names every source channel, whether the export writes it or leaves it out.
     messagingChannelsReported: messagingChannelIds(entry).every(
       (channelId) =>

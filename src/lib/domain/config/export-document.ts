@@ -14,6 +14,7 @@ import type {
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
+import { mapExportInterfaces } from "./export-interfaces";
 import type { MessagingExport } from "./export-messaging-document";
 import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
 
@@ -262,8 +263,11 @@ function exportHarness(
   messaging: MessagingExport,
 ): V1Alpha1ExportSandbox["harness"] {
   const plugins = pluginSettings(source, messaging);
+  const { interfaces } = mapExportInterfaces(source);
   const settings =
-    plugins || messaging.settings ? { ...plugins, ...messaging.settings } : undefined;
+    plugins || interfaces || messaging.settings
+      ? { ...plugins, ...(interfaces ? { interfaces } : {}), ...messaging.settings }
+      : undefined;
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined

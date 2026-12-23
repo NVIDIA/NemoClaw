@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { Check } from "typebox/value";
 import { afterAll, describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { SEARCH_API_DEFINITIONS, V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
@@ -84,16 +85,24 @@ describe("parsed web-search shape (#14580, #15388)", () => {
     { provider: "brave", source: braveSnapshot },
     { provider: "tavily", source: () => tavilySnapshot("openclaw") },
   ] as const)(
-    "OpenClaw $provider keeps its plugin, volume, and driver setting through Document::parse",
+    "OpenClaw $provider keeps its plugin, dashboard port, volume, and driver setting through Document::parse",
     testTimeoutOptions(15 * 60_000),
     async ({ source, provider }) => {
       const exported = await exportSnapshots([source()]);
       const { document } = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
       const sandbox = document.spec.sandboxes.alpha;
-      expect(sandbox.harness.settings.plugins.external).toEqual({
-        paths: [`/sandbox/plugins/${provider}`],
-        entries: { [provider]: { enabled: true } },
+      expect(sandbox.harness.settings).toEqual({
+        interfaces: { dashboard: { port: 18_789 } },
+        plugins: {
+          external: {
+            paths: [`/sandbox/plugins/${provider}`],
+            entries: { [provider]: { enabled: true } },
+          },
+        },
       });
+      expect(
+        Check(consumer.adapterSettingsSchema("nvidia.fabric.openclaw"), sandbox.harness.settings),
+      ).toBe(true);
       expect(sandbox.driverConfig.docker.mounts).toEqual([
         {
           type: "volume",
@@ -105,6 +114,33 @@ describe("parsed web-search shape (#14580, #15388)", () => {
       expect(document.spec.gateway.config).toEqual({
         "openshell.drivers.docker": { allow_driver_config: true },
       });
+    },
+  );
+});
+
+describe("parsed terminal interface shape and Fabric adapter schemas (#15438)", () => {
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1").each([
+    {
+      label: "OpenClaw gateway-backed dashboard.port",
+      source: snapshot,
+      adapter: "nvidia.fabric.openclaw",
+      expectedSettings: { interfaces: { dashboard: { port: 18_789 } } },
+    },
+    {
+      label: "Hermes terminal.port 9119",
+      source: hermesSnapshot,
+      adapter: "nvidia.fabric.hermes",
+      expectedSettings: { interfaces: { terminal: { port: 9119 } } },
+    },
+  ] as const)(
+    "parses $label and validates against the pinned Fabric adapter schema",
+    testTimeoutOptions(15 * 60_000),
+    async ({ source, adapter, expectedSettings }) => {
+      const exported = await exportSnapshots([source()]);
+      const { document } = consumer.parse(exported.writeStdout.mock.calls[0]![0]);
+      const settings = document.spec.sandboxes.alpha.harness.settings;
+      expect(settings).toEqual(expectedSettings);
+      expect(Check(consumer.adapterSettingsSchema(adapter), settings)).toBe(true);
     },
   );
 });

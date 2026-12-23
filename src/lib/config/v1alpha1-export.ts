@@ -132,15 +132,22 @@ export type V1Alpha1ExportMessagingSettings = Readonly<{
   startup_timeout_seconds?: number;
 }>;
 
+export type V1Alpha1ExportInterfaces = Readonly<{
+  dashboard?: Readonly<{ port: number }>;
+  terminal?: Readonly<{ port: number }>;
+}>;
+
 /** An OpenClaw plugin the v1 image lacks, which the sandbox loads from a prepared volume. */
 export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord" | "slack" | "msteams";
 
 /**
- * Native harness settings, which the Fabric adapter passes to the harness unchanged: OpenClaw's
- * external plugins and each harness's messaging channels.
+ * Harness settings passed to the selected Fabric adapter: the interfaces it serves, and the
+ * native settings it passes to the harness unchanged, which are OpenClaw's external plugins and
+ * each harness's messaging channels.
  */
 export type V1Alpha1ExportHarnessSettings = V1Alpha1ExportMessagingSettings &
   Readonly<{
+    interfaces?: V1Alpha1ExportInterfaces;
     plugins?: Readonly<{
       external: Readonly<{
         paths: readonly string[];
