@@ -126,3 +126,14 @@ ignore:
   # https://pkg.go.dev/vuln/GO-2026-7052
   - { vulnerability: GO-2026-7052, package: { name: "stdlib", version: "go1.26.10" } }
   - { vulnerability: GO-2026-7052, package: { name: "golang.org/x/net", version: "v0.60.0" } }
+  # OpenClaw 2026.11.13 bundles two domutils versions. Reassess at each release review (#15512).
+  # Each exception expires when OpenClaw ships the corresponding fix.
+  # https://github.com/advisories/GHSA-42h4-gpjh-8xhf
+  - { vulnerability: GHSA-42h4-gpjh-8xhf, package: { name: "domutils", version: "3.2.2" } }
+  - { vulnerability: GHSA-42h4-gpjh-8xhf, package: { name: "domutils", version: "4.0.2" } }
+  # https://github.com/advisories/GHSA-67qx-9g9r-35qr
+  - { vulnerability: GHSA-67qx-9g9r-35qr, package: { name: "domutils", version: "3.2.2" } }
+  - { vulnerability: GHSA-67qx-9g9r-35qr, package: { name: "domutils", version: "4.0.2" } }
+  # vLLM 0.34.0 bundles Transformers. Reassess at each release review (#15512).
+  # Expires when vLLM ships the fix. https://github.com/advisories/GHSA-p9cj-vqc4-6qf6
+  - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: "transformers", version: "5.22.2" } }
