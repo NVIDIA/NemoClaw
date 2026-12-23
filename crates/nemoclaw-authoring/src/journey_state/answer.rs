@@ -243,13 +243,16 @@ impl JourneyState {
                         candidate.answered_engines.as_deref().unwrap_or_default(),
                     )?;
                     candidate.authored.sync_gateway_port()?;
-                    if !candidate.is_managed_docker_gateway()
-                        && !candidate.decisions.authored_services.is_empty()
-                    {
-                        candidate.put_inference_preset(ProviderPreset::NvidiaEndpoints)?;
-                        candidate.decisions.accepted_presets.clear();
-                        candidate.decisions.reopen(INFERENCE_PRESET, path);
-                    }
+                }
+                if matches!(
+                    role,
+                    SdkFieldRole::GatewayTarget
+                        | SdkFieldRole::GatewayManagement
+                        | SdkFieldRole::GatewayEngine
+                ) && !candidate.is_managed_docker_gateway()
+                    && !candidate.decisions.authored_services.is_empty()
+                {
+                    candidate.revert_authored_services_to_hosted(path)?;
                 }
                 if self
                     .definition

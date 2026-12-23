@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use nemoclaw_authoring::{
-    JourneyQuestion, JourneyQuestionKind, ManagedServiceKind, ProviderPreset, managed_model_entry,
+    JourneyQuestion, JourneyQuestionKind, ManagedServiceKind, ProviderPreset, managed_model_label,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -156,7 +156,7 @@ pub(super) fn choice(question: &JourneyQuestion, value: &Value) -> String {
         })
         .or_else(|| {
             (question.id() == "inference:managed_model")
-                .then(|| managed_model_entry(value.as_str()?).map(|entry| entry.label.to_owned()))
+                .then(|| managed_model_label(value.as_str()?).map(str::to_owned))
                 .flatten()
         })
         .unwrap_or_else(|| display_value(value))

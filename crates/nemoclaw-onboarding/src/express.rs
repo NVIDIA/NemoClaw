@@ -79,17 +79,18 @@ impl Host {
             .gpus
             .iter()
             .map(|gpu| {
-                // On DGX Spark hosts whose firmware reports a placeholder GPU
-                // name, normalize to the GB10 family name so HardwareProfile::for_gpu
-                // recognizes it consistently with ServiceHardware::check_compatibility.
-                let name = if self.firmware == FirmwareIdentity::DgxSpark
-                    && !HardwareProfile::DgxSpark.matches_gpu(&gpu.name)
-                    && capacity.matches_gpu_name(gpu, HardwareProfile::DgxSpark.gpu_family())
-                {
-                    HardwareProfile::DgxSpark.gpu_family().to_owned()
-                } else {
-                    gpu.name.clone()
-                };
+                // On DGX Spark or RTX Spark hosts whose firmware/WSL2 reports
+                // a placeholder GPU name, normalize to the profile's GPU family
+                // name so HardwareProfile::for_gpu matches consistently with
+                // ServiceHardware::check_compatibility.
+                let normalized = [HardwareProfile::DgxSpark, HardwareProfile::RtxSpark]
+                    .into_iter()
+                    .find(|profile| {
+                        !profile.matches_gpu(&gpu.name)
+                            && capacity.matches_gpu_name(gpu, profile.gpu_family())
+                    })
+                    .map(|profile| profile.gpu_family().to_owned());
+                let name = normalized.unwrap_or_else(|| gpu.name.clone());
                 GpuObservation {
                     id: Some(gpu.uuid.clone()),
                     name: Some(name),

@@ -118,20 +118,18 @@ impl<'a> QuestionPolicy<'a> {
                 return false;
             }
             if let QuestionTarget::SdkField { path, .. } = target
-                && self
-                    .authored_service
-                    .as_ref()
-                    .is_some_and(|service| path.starts_with(&format!("/spec/services/{service}/")))
+                && self.authored_service.as_ref().is_some_and(|service| {
+                    path.starts_with(&format!("/spec/services/{}/", escape_pointer(service)))
+                })
             {
                 return false;
             }
         }
         if self.managed_model_pending
             && let QuestionTarget::SdkField { path, .. } = target
-            && self
-                .authored_service
-                .as_ref()
-                .is_some_and(|service| path.starts_with(&format!("/spec/services/{service}/")))
+            && self.authored_service.as_ref().is_some_and(|service| {
+                path.starts_with(&format!("/spec/services/{}/", escape_pointer(service)))
+            })
         {
             return false;
         }

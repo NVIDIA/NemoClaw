@@ -30,38 +30,107 @@ impl JourneyState {
             .collect()
     }
 
-    pub(super) fn remove_authored_service_for_route(&mut self, route_index: usize) {
-        let Some(service_name) = self.decisions.authored_services.remove(&route_index) else {
-            return;
-        };
-        if let Some(services) = self
+    fn unique_service_name(&self, base: &str) -> String {
+        let existing = self
             .authored
             .values
-            .pointer_mut("/spec/services")
-            .and_then(Value::as_object_mut)
-        {
-            services.remove(&service_name);
-            if services.is_empty()
-                && let Some(spec) = self
-                    .authored
-                    .values
-                    .pointer_mut("/spec")
-                    .and_then(Value::as_object_mut)
-            {
-                spec.remove("services");
+            .pointer("/spec/services")
+            .and_then(Value::as_object);
+        let taken = |name: &str| existing.is_some_and(|services| services.contains_key(name));
+        if !taken(base) {
+            return base.to_owned();
+        }
+        for n in 2.. {
+            let candidate = format!("{base}-{n}");
+            if !taken(&candidate) {
+                return candidate;
             }
         }
-        let prefix = format!("/spec/services/{}/", escape_pointer(&service_name));
+        unreachable!()
+    }
+
+    pub(super) fn remove_authored_service_for_routes(&mut self, routes: &[usize]) {
+        let mut removed_names = Vec::new();
+        for &route_index in routes {
+            if let Some(service_name) = self.decisions.authored_services.remove(&route_index) {
+                removed_names.push(service_name);
+            }
+        }
+        for service_name in removed_names {
+            // Keep the service if another route still references it.
+            if self
+                .decisions
+                .authored_services
+                .values()
+                .any(|other| other == &service_name)
+            {
+                continue;
+            }
+            if let Some(services) = self
+                .authored
+                .values
+                .pointer_mut("/spec/services")
+                .and_then(Value::as_object_mut)
+            {
+                services.remove(&service_name);
+                if services.is_empty()
+                    && let Some(spec) = self
+                        .authored
+                        .values
+                        .pointer_mut("/spec")
+                        .and_then(Value::as_object_mut)
+                {
+                    spec.remove("services");
+                }
+            }
+            let prefix = format!("/spec/services/{}/", escape_pointer(&service_name));
+            self.decisions
+                .accepted
+                .retain(|id| !id.starts_with(&prefix));
+            self.decisions.omitted.retain(|id| !id.starts_with(&prefix));
+            self.decisions
+                .defaulted
+                .retain(|id| !id.starts_with(&prefix));
+            self.decisions
+                .reopened_by
+                .retain(|id, _| !id.starts_with(&prefix));
+        }
+    }
+
+    fn apply_managed_route_overrides(
+        &mut self,
+        routes_base: &str,
+        route_index: usize,
+        model_id: &str,
+        max_tokens: Option<u32>,
+    ) -> Result<(), Diagnostics> {
+        let route_path = format!("{routes_base}/{route_index}");
+        let route = self
+            .authored
+            .values
+            .pointer_mut(&route_path)
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| diagnostic("journey", "The route must be an object."))?;
+        let overrides = route
+            .entry("overrides")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| diagnostic("journey", "The route needs model overrides."))?;
+        overrides.insert("model".into(), Value::String(model_id.into()));
+        let max_tokens_path = format!("{route_path}/overrides/maxTokens");
+        if let Some(tokens) = max_tokens {
+            overrides.insert("maxTokens".into(), serde_json::json!(tokens));
+            self.decisions.authored_max_tokens.insert(route_index);
+            self.decisions.accepted.insert(max_tokens_path);
+        } else if self.decisions.authored_max_tokens.remove(&route_index) {
+            overrides.remove("maxTokens");
+            self.decisions.accepted.remove(&max_tokens_path);
+        }
         self.decisions
             .accepted
-            .retain(|id| !id.starts_with(&prefix));
-        self.decisions.omitted.retain(|id| !id.starts_with(&prefix));
-        self.decisions
-            .defaulted
-            .retain(|id| !id.starts_with(&prefix));
-        self.decisions
-            .reopened_by
-            .retain(|id, _| !id.starts_with(&prefix));
+            .insert(format!("{route_path}/overrides/model"));
+        self.decisions.forget_model_settings(route_index);
+        Ok(())
     }
 
     pub(super) fn put_managed_inference(
@@ -74,6 +143,12 @@ impl JourneyState {
                 "Managed inference requires a selected route with an editable provider.",
             )
         })?;
+        // Re-confirming the same managed kind preserves the chosen model and image.
+        if self.decisions.selected_managed_inference.get(&route_index) == Some(&kind)
+            && self.decisions.authored_services.contains_key(&route_index)
+        {
+            return Ok(());
+        }
         let qualifying = self.qualifying_managed_models(kind);
         let initial = qualifying.first().ok_or_else(|| {
             diagnostic(
@@ -82,13 +157,11 @@ impl JourneyState {
             )
         })?;
         let provider_path = format!("/spec/inferenceProviders/{}", escape_pointer(&name));
-        let route_path = format!(
-            "{}/{route_index}",
-            routes_path(&self.authored.values)
-                .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?
-        );
-        self.remove_authored_service_for_route(route_index);
-        let service_name = kind.service_name().to_owned();
+        let routes_base = routes_path(&self.authored.values)
+            .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?;
+        let sibling_routes = self.routes_for_provider(&name);
+        self.remove_authored_service_for_routes(&sibling_routes);
+        let service_name = self.unique_service_name(kind.service_name());
         let spec = self
             .authored
             .values
@@ -114,38 +187,23 @@ impl JourneyState {
         provider.remove("credential");
         provider.remove("api");
 
-        let route = self
-            .authored
-            .values
-            .pointer_mut(&route_path)
-            .and_then(Value::as_object_mut)
-            .ok_or_else(|| diagnostic("journey", "The route must be an object."))?;
-        let overrides = route
-            .entry("overrides")
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-            .ok_or_else(|| diagnostic("journey", "The route needs model overrides."))?;
-        overrides.insert("model".into(), Value::String(initial.entry.id.into()));
-        if let Some(max_tokens) = initial.entry.max_tokens {
-            overrides.insert("maxTokens".into(), serde_json::json!(max_tokens));
-        } else {
-            overrides.remove("maxTokens");
+        for route in &sibling_routes {
+            self.apply_managed_route_overrides(
+                &routes_base,
+                *route,
+                initial.entry.id,
+                initial.entry.max_tokens,
+            )?;
+            self.decisions.selected_presets.remove(route);
+            self.decisions.accepted_presets.remove(route);
+            self.decisions
+                .selected_managed_inference
+                .insert(*route, kind);
+            self.decisions
+                .authored_services
+                .insert(*route, service_name.clone());
+            self.decisions.accepted_managed_models.remove(route);
         }
-
-        let model_path = format!("{route_path}/overrides/model");
-        for route in self.routes_for_provider(&name) {
-            self.decisions.selected_presets.remove(&route);
-            self.decisions.accepted_presets.remove(&route);
-        }
-        self.decisions
-            .selected_managed_inference
-            .insert(route_index, kind);
-        self.decisions
-            .authored_services
-            .insert(route_index, service_name);
-        self.decisions.accepted_managed_models.remove(&route_index);
-        self.decisions.accepted.insert(model_path);
-        self.decisions.forget_model_settings(route_index);
         Ok(())
     }
 
@@ -154,7 +212,7 @@ impl JourneyState {
         kind: ManagedServiceKind,
         model_id: &str,
     ) -> Result<(), Diagnostics> {
-        let (route_index, _) = self.preset_route_provider().ok_or_else(|| {
+        let (route_index, name) = self.preset_route_provider().ok_or_else(|| {
             diagnostic(
                 "journey",
                 "Managed model selection requires a selected route.",
@@ -175,7 +233,7 @@ impl JourneyState {
             .authored_services
             .get(&route_index)
             .cloned()
-            .unwrap_or_else(|| kind.service_name().to_owned());
+            .unwrap_or_else(|| self.unique_service_name(kind.service_name()));
         let existing_image = self
             .authored
             .values
@@ -198,32 +256,44 @@ impl JourneyState {
             .ok_or_else(|| diagnostic("journey", "Services must be an object."))?;
         services.insert(service_name, service_value);
 
-        let route_path = format!(
-            "{}/{route_index}",
-            routes_path(&self.authored.values)
-                .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?
-        );
-        let route = self
-            .authored
-            .values
-            .pointer_mut(&route_path)
-            .and_then(Value::as_object_mut)
-            .ok_or_else(|| diagnostic("journey", "The route must be an object."))?;
-        let overrides = route
-            .entry("overrides")
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-            .ok_or_else(|| diagnostic("journey", "The route needs model overrides."))?;
-        overrides.insert("model".into(), Value::String(chosen.entry.id.into()));
-        if let Some(max_tokens) = chosen.entry.max_tokens {
-            overrides.insert("maxTokens".into(), serde_json::json!(max_tokens));
-        } else {
-            overrides.remove("maxTokens");
+        let routes_base = routes_path(&self.authored.values)
+            .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?;
+        for route in self.routes_for_provider(&name) {
+            self.apply_managed_route_overrides(
+                &routes_base,
+                route,
+                chosen.entry.id,
+                chosen.entry.max_tokens,
+            )?;
         }
-        self.decisions
-            .accepted
-            .insert(format!("{route_path}/overrides/model"));
-        self.decisions.forget_model_settings(route_index);
+        Ok(())
+    }
+
+    /// Revert every journey-authored managed service back to the default hosted
+    /// preset when the gateway is no longer a local managed Docker target.
+    pub(super) fn revert_authored_services_to_hosted(
+        &mut self,
+        cause: &str,
+    ) -> Result<(), Diagnostics> {
+        let managed_routes: Vec<usize> = self.decisions.authored_services.keys().copied().collect();
+        if managed_routes.is_empty() {
+            return Ok(());
+        }
+        let saved_route = self.position.selected_route;
+        let mut reverted_routes = Vec::new();
+        for route in managed_routes {
+            if !self.decisions.authored_services.contains_key(&route) {
+                continue;
+            }
+            self.position.selected_route = Some(route);
+            self.put_inference_preset(ProviderPreset::NvidiaEndpoints)?;
+            reverted_routes.push(route);
+        }
+        self.position.selected_route = saved_route;
+        for route in reverted_routes {
+            self.decisions.accepted_presets.remove(&route);
+        }
+        self.decisions.reopen(INFERENCE_PRESET, cause);
         Ok(())
     }
 
@@ -238,13 +308,12 @@ impl JourneyState {
             )
         })?;
         let provider_path = format!("/spec/inferenceProviders/{}", escape_pointer(&name));
-        let route_path = format!(
-            "{}/{route_index}",
-            routes_path(&self.authored.values)
-                .ok_or_else(|| { diagnostic("journey", "Inference routes are unavailable.") })?
-        );
+        let routes_base = routes_path(&self.authored.values)
+            .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?;
+        let route_path = format!("{routes_base}/{route_index}");
         let api_path = format!("{provider_path}/api");
         let endpoint_path = format!("{provider_path}/endpoint");
+        let sibling_routes = self.routes_for_provider(&name);
         let was_managed = self
             .decisions
             .selected_managed_inference
@@ -255,11 +324,23 @@ impl JourneyState {
             return Ok(());
         }
         if was_managed {
-            self.remove_authored_service_for_route(route_index);
-            self.decisions
-                .selected_managed_inference
-                .remove(&route_index);
-            self.decisions.accepted_managed_models.remove(&route_index);
+            self.remove_authored_service_for_routes(&sibling_routes);
+            for &route in &sibling_routes {
+                self.decisions.selected_managed_inference.remove(&route);
+                self.decisions.accepted_managed_models.remove(&route);
+                if self.decisions.authored_max_tokens.remove(&route) {
+                    let max_tokens_path = format!("{routes_base}/{route}/overrides/maxTokens");
+                    if let Some(overrides) = self
+                        .authored
+                        .values
+                        .pointer_mut(&format!("{routes_base}/{route}/overrides"))
+                        .and_then(Value::as_object_mut)
+                    {
+                        overrides.remove("maxTokens");
+                    }
+                    self.decisions.accepted.remove(&max_tokens_path);
+                }
+            }
         }
         let before_values = self.authored.values.clone();
         let profile = preset.profile();

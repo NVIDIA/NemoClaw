@@ -69,6 +69,10 @@ pub struct ManagedModelEntry {
     pub label: &'static str,
     pub service_kind: ManagedServiceKind,
     pub profile: HardwareProfile,
+    /// Minimum total host memory in GiB required by the entry's memory budget.
+    pub min_host_memory_gib: u64,
+    /// Minimum dedicated GPU memory in GiB for dedicated-memory profiles.
+    pub min_gpu_memory_gib: Option<u64>,
     /// Route `overrides.maxTokens` default when the example specifies one.
     pub max_tokens: Option<u32>,
     build_service: fn(Option<&str>, Option<&str>) -> Value,
@@ -99,6 +103,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "NVIDIA Nemotron 3 Super 120B (NVFP4)",
         service_kind: ManagedServiceKind::Vllm,
         profile: HardwareProfile::DgxSpark,
+        min_host_memory_gib: 118,
+        min_gpu_memory_gib: None,
         max_tokens: Some(8192),
         build_service: vllm_dgx_spark_nemotron_super,
     },
@@ -107,6 +113,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "Qwen3 4B",
         service_kind: ManagedServiceKind::Vllm,
         profile: HardwareProfile::DgxSpark,
+        min_host_memory_gib: 118,
+        min_gpu_memory_gib: None,
         max_tokens: Some(8192),
         build_service: vllm_dgx_spark_qwen3_4b,
     },
@@ -115,6 +123,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "NVIDIA Nemotron 3 Nano 4B",
         service_kind: ManagedServiceKind::Ollama,
         profile: HardwareProfile::DgxSpark,
+        min_host_memory_gib: 118,
+        min_gpu_memory_gib: None,
         max_tokens: None,
         build_service: ollama_dgx_spark_nemotron_nano,
     },
@@ -123,6 +133,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "Qwen3 0.6B",
         service_kind: ManagedServiceKind::Ollama,
         profile: HardwareProfile::DgxSpark,
+        min_host_memory_gib: 118,
+        min_gpu_memory_gib: None,
         max_tokens: Some(2048),
         build_service: ollama_dgx_spark_qwen3,
     },
@@ -132,6 +144,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "NVIDIA Nemotron 3.5 Super VL 120B (NVFP4)",
         service_kind: ManagedServiceKind::Vllm,
         profile: HardwareProfile::DgxStation,
+        min_host_memory_gib: 32,
+        min_gpu_memory_gib: Some(88),
         max_tokens: Some(8192),
         build_service: vllm_dgx_station_nemotron_super_vl,
     },
@@ -141,6 +155,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "Qwen3.6 35B-A3B (NVFP4)",
         service_kind: ManagedServiceKind::Vllm,
         profile: HardwareProfile::RtxSpark,
+        min_host_memory_gib: 60,
+        min_gpu_memory_gib: None,
         max_tokens: Some(8192),
         build_service: vllm_rtx_spark_qwen36,
     },
@@ -150,6 +166,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "Qwen3 4B",
         service_kind: ManagedServiceKind::Vllm,
         profile: HardwareProfile::RtxPro6000Blackwell,
+        min_host_memory_gib: 32,
+        min_gpu_memory_gib: Some(20),
         max_tokens: Some(16384),
         build_service: vllm_rtx_pro_6000_qwen3_4b,
     },
@@ -158,14 +176,16 @@ static CATALOG: &[ManagedModelEntry] = &[
         label: "Qwen3 0.6B",
         service_kind: ManagedServiceKind::Ollama,
         profile: HardwareProfile::RtxPro6000Blackwell,
+        min_host_memory_gib: 16,
+        min_gpu_memory_gib: Some(16),
         max_tokens: Some(2048),
         build_service: ollama_rtx_pro_6000_qwen3,
     },
 ];
 
-/// Look up a catalog entry's display label by its model ID.
-pub fn managed_model_entry(id: &str) -> Option<&'static ManagedModelEntry> {
-    CATALOG.iter().find(|entry| entry.id == id)
+/// Look up a catalog model's human-readable label by its model ID.
+pub fn managed_model_label(id: &str) -> Option<&'static str> {
+    CATALOG.iter().find(|entry| entry.id == id).map(|e| e.label)
 }
 
 /// Qualified catalog entries for `kind` on `observation`.
@@ -205,13 +225,20 @@ pub fn qualifying_models(
         let [gpu] = matching.as_slice() else {
             continue;
         };
-        if !profile_compatible(entry.profile, host_arch, observation, gpu) {
+        if !entry_compatible(entry, host_arch, observation, gpu) {
             continue;
         }
+        // On a multi-GPU host, the runtime's single-GPU contract requires
+        // pinning the selected GPU by UUID in container.gpuDevices.
+        let gpu_uuid = if observation.gpus.len() > 1 {
+            let Some(uuid) = gpu.id.as_deref().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            Some(uuid.to_owned())
+        } else {
+            None
+        };
         let architecture = entry.profile.architecture().is_none().then_some(host_arch);
-        let gpu_uuid = (observation.gpus.len() > 1)
-            .then(|| gpu.id.clone())
-            .flatten();
         results.push(QualifiedManagedModel {
             entry,
             architecture,
@@ -229,18 +256,21 @@ fn normalize_architecture(arch: &str) -> Option<&'static str> {
     }
 }
 
-fn profile_compatible(
-    profile: HardwareProfile,
+fn entry_compatible(
+    entry: &ManagedModelEntry,
     host_arch: &str,
     observation: &HardwareObservation,
     gpu: &GpuObservation,
 ) -> bool {
+    let profile = entry.profile;
     if let Some(required_arch) = profile.architecture()
         && required_arch != host_arch
     {
         return false;
     }
-    let min_host_memory = profile.min_host_memory_bytes();
+    let min_host_memory = profile
+        .min_host_memory_bytes()
+        .max(entry.min_host_memory_gib * GIB);
     if min_host_memory > 0
         && !observation
             .memory_bytes
@@ -261,13 +291,15 @@ fn profile_compatible(
         return false;
     }
     if !HardwareProfile::UNIFIED_MEMORY.contains(&profile) {
-        let Some(total) = gpu.memory_total_bytes else {
+        let (Some(total), Some(free)) = (gpu.memory_total_bytes, gpu.memory_free_bytes) else {
             return false;
         };
-        if total < MIN_DEDICATED_GPU_MEMORY_BYTES {
-            return false;
-        }
-        if gpu.memory_free_bytes.is_some_and(|free| free > total) {
+        let required_gpu_memory = entry
+            .min_gpu_memory_gib
+            .map_or(MIN_DEDICATED_GPU_MEMORY_BYTES, |gib| {
+                (gib * GIB).max(MIN_DEDICATED_GPU_MEMORY_BYTES)
+            });
+        if total < required_gpu_memory || free > total {
             return false;
         }
     }

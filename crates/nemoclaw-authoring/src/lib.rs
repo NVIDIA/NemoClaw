@@ -38,7 +38,7 @@ pub use journey_state::{
     JourneyResolution, JourneyState,
 };
 pub use managed_models::{
-    ManagedModelEntry, ManagedServiceKind, QualifiedManagedModel, managed_model_entry,
+    ManagedModelEntry, ManagedServiceKind, QualifiedManagedModel, managed_model_label,
     qualifying_models,
 };
 pub use network_presets::{

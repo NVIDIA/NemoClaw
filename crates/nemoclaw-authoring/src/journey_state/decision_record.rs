@@ -20,6 +20,8 @@ pub(super) struct DecisionRecord {
     pub(super) accepted_managed_models: BTreeSet<usize>,
     /// Managed `spec.services.<name>` created by the journey for a route.
     pub(super) authored_services: BTreeMap<usize, String>,
+    /// Routes where managed inference wrote `overrides.maxTokens`.
+    pub(super) authored_max_tokens: BTreeSet<usize>,
     pub(super) accepted_model_settings: BTreeSet<(usize, String)>,
     pub(super) omitted_model_settings: BTreeSet<(usize, String)>,
     pub(super) reopened_model_settings: BTreeMap<(usize, String), String>,

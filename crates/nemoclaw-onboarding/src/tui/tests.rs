@@ -6244,11 +6244,13 @@ fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
         .submit(Some(serde_json::json!("Qwen/Qwen3-4B")))
         .unwrap();
     let vllm_image = format!("ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:{}", "d".repeat(64));
+    let mut seen_questions = Vec::new();
     for _ in 0..10 {
         if wizard.reviewing() {
             break;
         }
         let q = wizard.question().unwrap().unwrap();
+        seen_questions.push(q.id().to_owned());
         if q.id().ends_with("/image/ref") {
             wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
         } else if q.id() == "/spec/services/vllm/image" {
@@ -6258,6 +6260,16 @@ fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
         }
         assert!(wizard.error.is_none(), "{:?}", wizard.error);
     }
+    assert!(
+        !seen_questions
+            .iter()
+            .any(|id| id.ends_with("/overrides/maxTokens")),
+        "unexpected maxTokens prompt in guided managed vLLM: {seen_questions:?}"
+    );
+    assert!(
+        seen_questions.contains(&"/spec/services/vllm/image".to_owned()),
+        "expected service image question: {seen_questions:?}"
+    );
     assert!(wizard.reviewing(), "{:?}", wizard.question());
     let yaml = wizard.saved_yaml().unwrap();
     assert!(yaml.contains("kind: vllm"), "{yaml}");

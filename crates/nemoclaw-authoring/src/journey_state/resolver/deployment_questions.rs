@@ -34,7 +34,7 @@ impl QuestionResolver<'_> {
                 if field.schema != Value::Bool(false)
                     && self.decisions.authored_services.values().any(|service| {
                         let prefix = format!("/spec/services/{}/", escape_pointer(service));
-                        field.path.starts_with(&prefix) && !field.path.ends_with("/image")
+                        field.path.starts_with(&prefix) && field.path != format!("{prefix}image")
                     })
                 {
                     continue;

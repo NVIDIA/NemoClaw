@@ -51,7 +51,16 @@ fn guided_with_hardware(hardware: Option<HardwareObservation>) -> nemoclaw_autho
         .ask(["/spec/gateway/target", "inference:preset"])
         .ask([JourneyScope::InferenceApi])
         .ask([JourneyScope::RouteModels])
+        .ask([JourneyScope::DeploymentFields])
         .omit([JourneyScope::ActiveAdapterSettings])
+        .omit([
+            "/spec/gateway/target/docker/port",
+            "/spec/gateway/target/docker/networkCIDR",
+            "/spec/gateway/target/podman/port",
+            "/spec/gateway/target/podman/networkCIDR",
+            "/spec/sandboxes/assistant/network/tier",
+            "/spec/sandboxes/assistant/image/ref",
+        ])
         .start(&capabilities)
         .unwrap();
     let engine_request = DiscoveryRequest {
@@ -155,9 +164,10 @@ fn an_author_can_install_managed_vllm_after_hardware_discovery() {
         .answer(&capabilities, &image_id, Some(json!(digest)))
         .unwrap();
     let resolution = state.resolve(&capabilities).unwrap();
-    let document = resolution
-        .materialized_document()
-        .expect("completed managed vLLM journey materializes a valid SDK Document");
+    let document = resolution.materialized_document().unwrap_or_else(|| {
+        let qs: Vec<_> = resolution.questions().iter().map(|q| q.id()).collect();
+        panic!("expected materialized Document, open questions: {qs:?}")
+    });
     let (service_name, service) = document
         .spec
         .services
@@ -561,6 +571,13 @@ fn switching_between_managed_and_hosted_or_away_from_docker_cleans_up_services()
             .pointer("/spec/inferenceProviders/nvidia-prod/endpoint")
             .is_some()
     );
+    assert_eq!(
+        state
+            .values()
+            .pointer("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/maxTokens"),
+        None,
+        "switching back to hosted must not leak managed maxTokens"
+    );
 
     // Pick managed vLLM again, then switch gateway target to Podman -> service cleaned up and preset reopened
     state
@@ -582,4 +599,127 @@ fn switching_between_managed_and_hosted_or_away_from_docker_cleans_up_services()
             .question("inference:preset")
             .is_some()
     );
+}
+
+#[test]
+fn reconfirming_managed_kind_and_switching_models_preserve_image_and_skip_tuning_prompts() {
+    let capabilities = Capabilities::available();
+    let mut state = guided_with_hardware(Some(spark_hardware()));
+    state
+        .answer(&capabilities, "/spec/gateway/target", Some(json!("docker")))
+        .unwrap();
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!("managed-vllm")),
+        )
+        .unwrap();
+    state
+        .answer(
+            &capabilities,
+            "inference:managed_model",
+            Some(json!("Qwen/Qwen3-4B")),
+        )
+        .unwrap();
+    let vllm_image = format!("ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:{}", "e".repeat(64));
+    state
+        .answer(
+            &capabilities,
+            "/spec/services/vllm/image",
+            Some(json!(vllm_image)),
+        )
+        .unwrap();
+
+    // DeploymentFields must not prompt for catalog-owned tuning fields or maxTokens.
+    let remaining: Vec<String> = state
+        .resolve(&capabilities)
+        .unwrap()
+        .questions()
+        .iter()
+        .map(|q| q.id().to_owned())
+        .collect();
+    assert!(
+        !remaining
+            .iter()
+            .any(|id| id.starts_with("/spec/services/vllm/")),
+        "unexpected service field questions: {remaining:?}"
+    );
+    assert!(
+        !remaining
+            .iter()
+            .any(|id| id.ends_with("/overrides/maxTokens")),
+        "unexpected maxTokens question: {remaining:?}"
+    );
+
+    // Re-confirming managed-vllm preserves both model and image.
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!("managed-vllm")),
+        )
+        .unwrap();
+    assert_eq!(
+        state
+            .values()
+            .pointer("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model"),
+        Some(&json!("Qwen/Qwen3-4B"))
+    );
+    assert_eq!(
+        state.values().pointer("/spec/services/vllm/image"),
+        Some(&json!(vllm_image))
+    );
+
+    // Switching models within managed-vllm also preserves the accepted image.
+    state
+        .answer(
+            &capabilities,
+            "inference:managed_model",
+            Some(json!("nemotron-3-super")),
+        )
+        .unwrap();
+    assert_eq!(
+        state.values().pointer("/spec/services/vllm/image"),
+        Some(&json!(vllm_image))
+    );
+}
+
+#[test]
+fn multi_gpu_without_uuid_and_insufficient_dedicated_host_ram_do_not_qualify() {
+    let capabilities = Capabilities::available();
+
+    // Multi-GPU host where the matching GPU has no UUID cannot pin container.gpuDevices.
+    let display = gpu("GPU-0", "NVIDIA RTX PRO 2000 Blackwell", 580, 120, Some(16));
+    let mut gb300_no_id = gpu("GPU-1", "NVIDIA GB300", 580, 103, Some(252));
+    gb300_no_id.id = None;
+    let mut no_uuid =
+        guided_with_hardware(Some(hardware("arm64", 768, vec![display, gb300_no_id])));
+    no_uuid
+        .answer(&capabilities, "/spec/gateway/target", Some(json!("docker")))
+        .unwrap();
+    let choices = no_uuid
+        .resolve(&capabilities)
+        .unwrap()
+        .question("inference:preset")
+        .unwrap()
+        .choices()
+        .to_vec();
+    assert!(!choices.contains(&json!("managed-vllm")));
+
+    // RTX PRO 6000 vLLM requires hostReserveGiB 32; a 16 GiB host only qualifies for Ollama (16 GiB).
+    let rtx_pro = gpu("GPU-3", "NVIDIA RTX PRO 6000 Blackwell", 580, 120, Some(96));
+    let mut low_ram = guided_with_hardware(Some(hardware("amd64", 16, vec![rtx_pro])));
+    low_ram
+        .answer(&capabilities, "/spec/gateway/target", Some(json!("docker")))
+        .unwrap();
+    let choices = low_ram
+        .resolve(&capabilities)
+        .unwrap()
+        .question("inference:preset")
+        .unwrap()
+        .choices()
+        .to_vec();
+    assert!(!choices.contains(&json!("managed-vllm")));
+    assert!(choices.contains(&json!("managed-ollama")));
 }

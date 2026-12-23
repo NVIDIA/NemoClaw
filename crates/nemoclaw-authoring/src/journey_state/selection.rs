@@ -49,9 +49,17 @@ impl SelectionView<'_> {
             ))?
             .as_str()?;
         let provider = self.provider(reference)?;
-        (provider.get("serviceRef").is_none()
-            || self.decisions.authored_services.contains_key(&route))
-        .then(|| (route, reference.to_owned()))
+        let authored_service = provider
+            .get("serviceRef")
+            .and_then(Value::as_str)
+            .is_some_and(|service| {
+                self.decisions
+                    .authored_services
+                    .values()
+                    .any(|authored| authored == service)
+            });
+        (provider.get("serviceRef").is_none() || authored_service)
+            .then(|| (route, reference.to_owned()))
     }
 
     fn provider(&self, name: &str) -> Option<&Value> {
@@ -69,11 +77,21 @@ impl SelectionView<'_> {
     }
 
     fn is_managed_docker_gateway(&self) -> bool {
-        self.values
+        if self
+            .values
             .pointer("/spec/gateway/management")
             .and_then(Value::as_str)
-            == Some("managed")
-            && gateway_target(self.values) == Some("docker")
+            != Some("managed")
+            || gateway_target(self.values) != Some("docker")
+        {
+            return false;
+        }
+        // Only qualify against this host's GPUs when the Docker engine is
+        // unset (local default) or a local socket / Windows named pipe.
+        self.values
+            .pointer("/spec/gateway/target/docker/engine")
+            .and_then(Value::as_str)
+            .is_none_or(|engine| engine.starts_with("unix:///") || engine.starts_with("npipe://"))
     }
 
     fn qualifying_managed_models(&self, kind: ManagedServiceKind) -> Vec<QualifiedManagedModel> {

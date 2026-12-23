@@ -25,4 +25,3 @@ Both commands require a new output path.
 ## Design and Backlog
 
 The [authoring domain model](../../internal-docs/design/authoring-domain.md) and [onboarding journeys](../../internal-docs/design/onboarding-journeys.md) define how questions are resolved, when **Ctrl+D** can accept suggestions, and what review requires before saving.
-[Onboarding design](../../internal-docs/design/onboarding-journeys.md) documents the guided authoring contract.
