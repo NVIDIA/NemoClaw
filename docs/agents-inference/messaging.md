@@ -20,7 +20,7 @@ Run an example with the [shared run procedure](../../examples/README.md#prepare-
 Replace the IDs in the example's row with your own.
 Give each deployment its own bot: the examples assume that one agent receives the bot's messages.
 
-A reply has been verified for the Slack and Discord examples and for the Hermes Teams example; [#14986](https://github.com/NVIDIA/NemoClaw/issues/14986) tracks the rest.
+A reply has been verified for the Slack, Discord, and Telegram examples and for the Hermes Teams example; [#14986](https://github.com/NVIDIA/NemoClaw/issues/14986) tracks the rest.
 The Telegram and Teams sections say what is untested for each.
 
 ## Parts of a Channel Configuration
@@ -261,7 +261,8 @@ The note on [conversation history](#openclaw-settings-for-slack) applies to Disc
 ## Connecting Telegram
 
 Both harnesses poll Telegram's Bot API for messages, which needs no inbound route to the sandbox.
-No request from these examples has reached Telegram, and groups, media, and webhook mode are untested.
+Each example has answered a direct message from a sender on its allowlist.
+Groups, media, and webhook mode are untested.
 
 1. Create a bot with Telegram's BotFather and copy its token.
    The native guides cover the bot's privacy mode, which decides the group messages that Telegram delivers to it.
@@ -621,7 +622,9 @@ If the agent doesn't reply:
 - When a line shows `DENIED`, no definition admits what the harness called.
   A denied request names its method and URL, and a denied connection appears as `NET:OPEN` with the host.
   Add a grant for it, or turn off the feature that calls it.
-- A Telegram agent's log can show `DENIED` lines that need no grant: Hermes's lookups at `dns.google` and `cloudflare-dns.com`, and, when `api.telegram.org` is unreachable, either harness's connection to a numeric IP address.
+- A Telegram agent's log can show `DENIED` lines that need no grant.
+  For Hermes, they are its lookups at `dns.google` and `cloudflare-dns.com` and its connections to Telegram's numeric IP addresses.
+  For OpenClaw, they are its connections to a numeric IP address when `api.telegram.org` is unreachable.
 
 ## Rotating and Retiring Tokens
 
