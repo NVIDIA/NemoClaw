@@ -9,15 +9,15 @@ This page covers Slack, Discord, Telegram, and Microsoft Teams with a managed Do
 
 Each channel has an example for each harness:
 
-| Channel | Hermes | OpenClaw | IDs to replace |
-|---|---|---|---|
-| Slack | [slack-hermes.yaml](../../examples/features/slack-hermes.yaml) | [slack-openclaw.yaml](../../examples/features/slack-openclaw.yaml) | `U0123456789` and `C0123456789` |
-| Discord | [discord-hermes.yaml](../../examples/features/discord-hermes.yaml) | [discord-openclaw.yaml](../../examples/features/discord-openclaw.yaml) | `111111111111111111` and `222222222222222222` |
-| Telegram | [telegram-hermes.yaml](../../examples/features/telegram-hermes.yaml) | [telegram-openclaw.yaml](../../examples/features/telegram-openclaw.yaml) | `123456789`, and `-1001234567890` for OpenClaw |
-| Microsoft Teams | [teams-hermes.yaml](../../examples/features/teams-hermes.yaml) | [teams-openclaw.yaml](../../examples/features/teams-openclaw.yaml) | The three IDs that start with `00000000-0000-0000-0000-` |
+| Channel | Hermes | OpenClaw |
+|---|---|---|
+| Slack | [slack-hermes.yaml](../../examples/features/slack-hermes.yaml) | [slack-openclaw.yaml](../../examples/features/slack-openclaw.yaml) |
+| Discord | [discord-hermes.yaml](../../examples/features/discord-hermes.yaml) | [discord-openclaw.yaml](../../examples/features/discord-openclaw.yaml) |
+| Telegram | [telegram-hermes.yaml](../../examples/features/telegram-hermes.yaml) | [telegram-openclaw.yaml](../../examples/features/telegram-openclaw.yaml) |
+| Microsoft Teams | [teams-hermes.yaml](../../examples/features/teams-hermes.yaml) | [teams-openclaw.yaml](../../examples/features/teams-openclaw.yaml) |
 
 Run an example with the [shared run procedure](../../examples/README.md#prepare-and-run-a-yaml-example).
-Replace the IDs in the example's row with your own.
+Replace the IDs in an example with your own; its channel's section names them.
 Give each deployment its own bot: the examples assume that one agent receives the bot's messages.
 
 A reply has been verified for the Slack, Discord, and Telegram examples and for the Hermes Teams example; [#14986](https://github.com/NVIDIA/NemoClaw/issues/14986) tracks the rest.
@@ -355,7 +355,7 @@ A reply from the OpenClaw example hasn't been verified, and a sender outside the
    The native guides list the steps and the permissions.
    Give the registration no permission beyond those.
    Copy the application (client) ID, the tenant ID, and the client secret.
-   Use the tenant's ID and not its domain name: the grant turns on the secret's replacement only beneath `/TENANT_ID/`.
+   Use the tenant's ID and not its domain name, in the settings and in the grant's `path`: the grant turns on the secret's replacement only beneath `/TENANT_ID/`.
 2. Note the Microsoft Entra object ID of each person who can message the agent.
 3. Set `TEAMS_CLIENT_SECRET` on the applying host.
 4. Declare a grant and a service exposure on the sandbox, and the integration on its agent:
