@@ -211,7 +211,45 @@ pub(crate) fn constrain_schema(
     }
 }
 
+/// How to replace a placeholder digest with an image that a release publishes.
+pub(crate) const RELEASE_OR_BUILT_IMAGE: &str = "the image's reference from the Images table of the release notes for this CLI's release, or with the digest of an image you built";
+
 impl ServiceDefinition {
+    /// The service's image reference.
+    pub(crate) fn image(&self) -> &str {
+        match self {
+            Self::Ollama(service) => &service.image,
+            Self::OllamaProxy(service) => &service.image,
+            Self::Vllm(service) => &service.image,
+            Self::LlamaCpp(service) => &service.image,
+            Self::Nim(service) => &service.image,
+            Self::Container(service) => &service.image,
+        }
+    }
+
+    /// Where the image that replaces a placeholder in [`Self::image`] comes
+    /// from: a release's runtime or proxy image, or one the user builds.
+    pub(crate) fn image_source(&self) -> String {
+        let release = RELEASE_OR_BUILT_IMAGE;
+        match self {
+            Self::Ollama(_) | Self::Vllm(_) | Self::LlamaCpp(_) => format!(
+                "{release}; see {}",
+                crate::documentation_url("docs/build-deploy/build.md#building-a-runtime-image")
+            ),
+            Self::OllamaProxy(_) => format!(
+                "{release}; see {}",
+                crate::documentation_url(
+                    "docs/build-deploy/build.md#building-the-ollama-proxy-image"
+                )
+            ),
+            Self::Nim(_) => format!(
+                "the digest of the NIM image you built; see {}",
+                crate::documentation_url("docs/agents-inference/models.md#native-nim-candidate")
+            ),
+            Self::Container(_) => "the digest of the application's image".into(),
+        }
+    }
+
     /// Update policy of a managed model; none for a proxy or application.
     pub(crate) fn update_policy(&self) -> Option<super::ServiceUpdatePolicy> {
         match self {

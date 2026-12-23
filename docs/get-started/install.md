@@ -4,7 +4,7 @@
 # Installing the CLI
 
 Install a verified [release bundle](https://github.com/NVIDIA/NemoClaw/releases) on the machine that runs the CLI.
-[Deploying Your First Agent](first-deployment.md) requires v0.1.2 or later; the procedures below install v0.1.2.
+[Deploying Your First Agent](first-deployment.md) requires v0.1.2 or later. On each supported platform, the procedures below install v0.1.3.
 On Windows, the native x64 bundle is separate from the first-reply path: [prepare WSL2](prerequisites.md#preparing-windows-with-wsl2) and install the Linux bundle inside Ubuntu for the tutorial.
 OpenShell 0.1.12 does not provide a native Windows CLI.
 
@@ -104,7 +104,7 @@ If you already installed a package, follow [the upgrade procedure](install.md?la
    ```sh
    (
      set -e
-     TAG=v0.1.2
+     TAG=v0.1.3
      PKG="nemoclaw-$TAG-darwin_arm64.pkg"
      RELEASE="https://github.com/NVIDIA/NemoClaw/releases/download/$TAG"
      curl -fLO "$RELEASE/$PKG"
@@ -164,7 +164,7 @@ The archive requires `tar.exe`, which ships with Windows 10 version 1803 or late
    ```powershell
    & {
      $ErrorActionPreference = 'Stop'
-     $Tag = 'v0.1.2'
+     $Tag = 'v0.1.3'
      $UseArchive = $false
      $Release = "https://github.com/NVIDIA/NemoClaw/releases/download/$Tag"
      $Asset = if ($UseArchive) { "nemoclaw-$Tag-windows_amd64.tar.gz" }
@@ -263,7 +263,7 @@ Do not remove quarantine or bypass Gatekeeper to qualify a release.
    Set `INSTALL` to an unused directory if the default version directory exists.
 
    ```sh
-   TAG=v0.1.2
+   TAG=v0.1.3
    PLATFORM=linux_amd64
    ARCHIVE="nemoclaw-$TAG-$PLATFORM.tar.gz"
    RELEASE="https://github.com/NVIDIA/NemoClaw/releases/download/$TAG"

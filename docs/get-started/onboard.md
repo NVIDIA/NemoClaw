@@ -40,10 +40,16 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    A release or release candidate CLI selects the harness's image from its release, so onboarding does not ask for an image.
    To change the image, choose another harness, or name the image for that harness in your template.
 4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
+   On menus with nine or fewer entries, press **1**–**9** to choose an entry and continue (or toggle it in a checklist).
+   On longer single-choice menus, press **/** to filter choices by text and **Esc** to close the filter.
+   When typing an answer, **Left Arrow** moves the cursor through your text (with nothing typed, it goes back); press **Shift+Tab** or **Alt+Left Arrow** to return to the previous question while typing.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
    Ctrl+D confirms the image only when the image is already on the engine, and a release image usually is not pulled yet.
    While you type a custom answer, **Esc** leaves the text field.
-   Before you answer anything, **Esc** quits. After you answer a question, **Esc** asks you to confirm first. Either way, onboarding exits without saving and says that nothing was saved.
+   Before you answer anything, **Esc** quits when no filter is open. After you answer a question, **Esc** asks you to confirm first. Either way, onboarding exits without saving and says that nothing was saved.
+
+Set `REDUCED_MOTION` or `CI` to a non-empty value other than `0` or `false` to disable TUI animations.
+Set `NO_COLOR` to any non-empty value to disable terminal colors and inline terminal logo graphics; an empty `NO_COLOR` behaves like unset.
 
 ## Using Express on DGX Spark and DGX Station
 
@@ -67,7 +73,7 @@ On a DGX Spark or DGX Station that doesn't qualify, the welcome screen names the
    ```
 
 2. On the welcome screen, press **Enter** for Express, or **G** to choose step by step.
-3. If the Docker engine holds more than one OpenClaw or vLLM runtime image, choose one. Onboarding selects a sole image itself, or the release's image when the engine has none.
+3. Choose an image if prompted. On a release or release candidate CLI, onboarding selects the release's OpenClaw image when the release lists exactly one. For the vLLM runtime image, or for OpenClaw on a non-release build, onboarding selects a sole matching image on the Docker engine, asks you to choose when the engine holds several, or falls back to the release's vLLM runtime image when the engine holds none.
 4. Review the summary and press **Enter** to save.
 
 The saved file targets the Docker engine that answered, leaves ports and the gateway network at their defaults, and adds the [Balanced network tier](#choosing-a-network-tier).
@@ -108,7 +114,7 @@ If apply fails, it can retain deployment resources; follow [deployment recovery]
 
 Each selection writes two ordinary named grants: `<preset>` for the agent and `<preset>-tools` for the preset's command line tools.
 Both grants use the same endpoint restrictions.
-Review lists the grants in the **Network** row, and export retains them.
+Review lists the grants in the **Internet** row, and export retains them.
 The executable paths match the shipped OpenClaw and Hermes images; review them before switching to an image with a different layout.
 
 Supplied grants are preserved. If either generated grant name already exists, including in `grantRefs`, that preset is unavailable; rename the supplied grant or edit network access manually.

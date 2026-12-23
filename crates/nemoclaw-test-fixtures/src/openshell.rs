@@ -183,13 +183,16 @@ impl State {
 pub struct Fixture {
     pub state: Arc<Mutex<State>>,
     pub endpoint: String,
+    stopped: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Fixture {
-    /// Stop serving, as a gateway process that exited: new connections are
-    /// refused.
+    /// Stop serving, as a gateway process that exited: each new connection
+    /// closes unanswered. The fixture keeps its port, because tests run in
+    /// parallel processes, and a fake gateway that another test starts there
+    /// would report each of this gateway's objects absent.
     pub fn stop(&self) {
-        self.task.abort();
+        self.stopped.notify_one();
     }
     pub async fn start() -> Self {
         Self::start_with_tls(None).await
@@ -213,33 +216,53 @@ impl Fixture {
             listener.local_addr().unwrap()
         );
         let service = Service(state.clone());
+        let stopped = Arc::new(tokio::sync::Notify::new());
+        let stop = stopped.clone();
         let task = tokio::spawn(async move {
             let mut server = tonic::transport::Server::builder();
             if let Some(tls) = tls {
                 server = server.tls_config(tls).unwrap();
             }
-            server
+            let serving = server
                 .add_service(InferenceService(service.clone()))
                 .add_service(service)
                 // gRPC replies are small writes; without TCP_NODELAY, each
                 // waits on Nagle's algorithm and the provider's delayed
                 // acknowledgment, about 40 ms per call on Linux.
                 .serve_with_incoming(tokio_stream::StreamExt::map(
-                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    Incoming(&listener),
                     |stream| {
                         let stream = stream?;
                         stream.set_nodelay(true)?;
                         Ok::<_, std::io::Error>(stream)
                     },
-                ))
-                .await
-                .unwrap();
+                ));
+            tokio::select! {
+                biased;
+                () = stop.notified() => {}
+                served = serving => served.unwrap(),
+            }
+            loop {
+                drop(listener.accept().await);
+            }
         });
         Self {
             state,
             endpoint,
+            stopped,
             task,
         }
+    }
+}
+/// Accepts connections from a listener that outlives the server, so that a
+/// stopped fixture keeps its port.
+struct Incoming<'a>(&'a tokio::net::TcpListener);
+impl tokio_stream::Stream for Incoming<'_> {
+    type Item = std::io::Result<tokio::net::TcpStream>;
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0
+            .poll_accept(cx)
+            .map(|accepted| Some(accepted.map(|(stream, _)| stream)))
     }
 }
 impl Fixture {
