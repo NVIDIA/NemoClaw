@@ -36,6 +36,16 @@ function expireAfterOneAttempt(): void {
   vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(1_000);
 }
 
+function fakeClock(): { advance: (ms: number) => void } {
+  let nowMs = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+  vi.spyOn(Atomics, "wait").mockImplementation((_array, _index, _value, ms) => {
+    nowMs += ms ?? 0;
+    return "timed-out";
+  });
+  return { advance: (ms) => void (nowMs += ms) };
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -190,6 +200,7 @@ describe("waitForPort", () => {
     expect(waitForPort(8_080, 1)).toBe(true);
     expect(spawnSync).toHaveBeenCalledWith("nc", ["-z", "127.0.0.1", "8080"], {
       stdio: "ignore",
+      timeout: expect.any(Number),
     });
   });
 
@@ -210,27 +221,72 @@ describe("waitForPort", () => {
   });
 
   it("returns false when the Node TCP probe times out", () => {
-    expireAfterOneAttempt();
+    const clock = fakeClock();
     const spawnSync = vi
       .spyOn(childProcess, "spawnSync")
-      .mockReturnValueOnce(spawnResult(null, new Error("spawnSync nc ENOENT")))
-      .mockReturnValueOnce(spawnResult(null, undefined, "SIGTERM"));
+      .mockReturnValue(spawnResult(1))
+      .mockImplementationOnce(() => spawnResult(null, new Error("spawnSync nc ENOENT")))
+      .mockImplementationOnce(() => {
+        clock.advance(2_000);
+        return spawnResult(null, undefined, "SIGTERM");
+      });
 
-    expect(waitForPort(8_080, 1)).toBe(false);
-    expect(spawnSync).toHaveBeenCalledTimes(2);
+    expect(waitForPort(8_080, 3)).toBe(false);
     expect(spawnSync.mock.calls[1]?.[2]).toMatchObject({ timeout: 2_000 });
   });
 
   it("returns false after an unsuccessful probe reaches its deadline", () => {
-    expireAfterOneAttempt();
-    const spawnSync = vi.spyOn(childProcess, "spawnSync").mockReturnValue(spawnResult(1));
+    const clock = fakeClock();
+    const spawnSync = vi.spyOn(childProcess, "spawnSync").mockImplementation(() => {
+      clock.advance(1_000);
+      return spawnResult(1);
+    });
 
     expect(waitForPort(9_999, 1)).toBe(false);
     expect(spawnSync).toHaveBeenCalledOnce();
   });
 
+  it("bounds a slow netcat by the remaining budget and skips the fallback", () => {
+    const clock = fakeClock();
+    const spawnSync = vi.spyOn(childProcess, "spawnSync").mockImplementation(() => {
+      clock.advance(800);
+      return spawnResult(1);
+    });
+
+    expect(waitForPort(8_080, 1)).toBe(false);
+    expect(spawnSync.mock.calls[0]?.[2]).toMatchObject({ timeout: 1_000 });
+    expect(spawnSync.mock.calls.every(([command]) => command === "nc")).toBe(true);
+  });
+
+  it("does not start the Node probe when netcat used the whole budget", () => {
+    const clock = fakeClock();
+    const timedOut = Object.assign(new Error("spawnSync nc ETIMEDOUT"), { code: "ETIMEDOUT" });
+    const spawnSync = vi.spyOn(childProcess, "spawnSync").mockImplementation(() => {
+      clock.advance(1_000);
+      return spawnResult(null, timedOut, "SIGTERM");
+    });
+
+    expect(waitForPort(8_080, 1)).toBe(false);
+    expect(spawnSync).toHaveBeenCalledOnce();
+    expect(spawnSync.mock.calls[0]?.[0]).toBe("nc");
+  });
+
+  it("caps the Node probe at the remaining budget", () => {
+    const clock = fakeClock();
+    const spawnSync = vi
+      .spyOn(childProcess, "spawnSync")
+      .mockImplementationOnce(() => {
+        clock.advance(800);
+        return spawnResult(null, new Error("spawnSync nc ENOENT"));
+      })
+      .mockReturnValueOnce(spawnResult(0));
+
+    expect(waitForPort(8_080, 1)).toBe(true);
+    expect(spawnSync.mock.calls[1]?.[2]).toMatchObject({ timeout: 200 });
+  });
+
   it("returns false when the port probe throws", () => {
-    expireAfterOneAttempt();
+    fakeClock();
     vi.spyOn(childProcess, "spawnSync").mockImplementation(() => {
       throw new Error("probe failed");
     });
