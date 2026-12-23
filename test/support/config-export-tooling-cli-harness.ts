@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 
 import ConfigExportCommand from "../../src/commands/config/export.ts";
 import {
@@ -12,14 +13,32 @@ import {
   parseAgentToolingInspectOutput,
 } from "../../src/lib/adapters/config/live-export-agent-tooling-scripts.ts";
 import type { ObservedExportSnapshot } from "../../src/lib/domain/config/export-evidence.ts";
+import type { ObservedExportAgentTooling } from "../../src/lib/domain/config/export-tooling-evidence.ts";
 import {
   dcodeSnapshot,
+  entry,
+  hermesImageRef,
+  hermesProfileInput,
   hermesSnapshot,
+  managedWorkload,
+  mcpBridgePolicyDocument,
+  policy,
+  profileInput,
   snapshot,
   type ToolingAgent,
 } from "../../src/lib/domain/config/export-source-test-fixture.ts";
 
 export const CLI_SKILL_SECRET_CANARY = "test-fake-skill-body-secret-canary";
+export const CLI_STDIO_SECRET_CANARY = "sk-test-stdio-secret-canary-000000000000";
+export const CLI_EMBEDDED_URL_SECRET_CANARY = "test-fake-embedded-url-secret-canary";
+
+export type CliToolingScenario =
+  | "valid"
+  | "mcp-restricted-bridge"
+  | "deny-tools-bridge"
+  | "drifted-mcp-url"
+  | "embedded-url-secret"
+  | "orphan-mcp-provider";
 
 function runPythonScript(script: string): string {
   const uvProbe = spawnSync("uv", ["--version"], {
@@ -34,7 +53,7 @@ function runPythonScript(script: string): string {
           killSignal: "SIGKILL",
           timeout: 30_000,
         })
-      : spawnSync("python3", ["-I", "-c", script], {
+      : spawnSync("python3", ["-c", script], {
           encoding: "utf8",
           killSignal: "SIGKILL",
           timeout: 15_000,
@@ -58,64 +77,304 @@ function executeRealSandboxInspect(agent: ToolingAgent, sandboxRoot: string) {
     }
     return parseAgentToolingInspectOutput(agent, result.stdout);
   }
-  return parseAgentToolingInspectOutput(agent, runPythonScript(command.at(-1)!));
+  const script = command.at(-1)!;
+  return parseAgentToolingInspectOutput(agent, runPythonScript(script));
 }
 
-function populateSandboxFilesystem(agent: ToolingAgent, sandboxRoot: string): void {
+function populateSandboxFilesystem(
+  agent: ToolingAgent,
+  sandboxRoot: string,
+  scenario: CliToolingScenario,
+): void {
+  const bookingsUrl =
+    scenario === "drifted-mcp-url"
+      ? "https://drifted.example.com/mcp"
+      : scenario === "embedded-url-secret"
+        ? `https://user:${CLI_EMBEDDED_URL_SECRET_CANARY}@api.githubcopilot.com/mcp`
+        : "https://api.githubcopilot.com/mcp";
+
   if (agent === "openclaw") {
     const skillDir = path.join(sandboxRoot, ".openclaw", "workspace", "skills", "triage-helper");
     fs.mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
     fs.writeFileSync(
       path.join(skillDir, "SKILL.md"),
-      `---\nname: triage-helper\n---\nNever leak ${CLI_SKILL_SECRET_CANARY}\n`,
+      "---\nname: triage-helper\ndescription: Triage helper skill\n---\n# Triage\n",
     );
-    fs.writeFileSync(path.join(skillDir, "scripts", "run.sh"), "#!/bin/sh\necho ok\n");
+    fs.writeFileSync(
+      path.join(skillDir, "scripts", "run.sh"),
+      `#!/bin/sh\necho ${CLI_SKILL_SECRET_CANARY}\n`,
+    );
+    const servers: Record<string, unknown> = {
+      zephyr: {
+        transport: "sse",
+        url: "https://alerts.example.com/sse",
+        headers: {
+          "X-Api-Key": "${BOOKINGS_API_KEY}",
+          "X-Client": "nemoclaw",
+        },
+      },
+      "local-notes": {
+        command: "node",
+        args: ["/sandbox/missing-notes.mjs"],
+        env: {
+          LOG_LEVEL: "info",
+          API_SECRET: CLI_STDIO_SECRET_CANARY,
+        },
+      },
+    };
+    if (scenario !== "orphan-mcp-provider") {
+      servers.bookings = {
+        transport: "streamable-http",
+        url: bookingsUrl,
+        headers: {
+          Authorization:
+            scenario === "valid"
+              ? "Bearer ${BOOKINGS_API_KEY}"
+              : "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY",
+        },
+      };
+    }
     fs.writeFileSync(
       path.join(sandboxRoot, ".openclaw", "openclaw.json"),
-      JSON.stringify({
-        skills: {
-          allowBundled: ["github"],
-          load: { extraDirs: ["~/rel-dir"] },
+      JSON.stringify(
+        {
+          skills: { allowBundled: ["github"] },
+          mcp: { servers },
+          tools: {
+            codeMode: true,
+            exec: { notifyOnExit: false },
+            deny: ["web_fetch"],
+          },
+          plugins: {
+            entries: {
+              "memory-core": { config: { dreaming: { enabled: true } } },
+              "custom-ext": { enabled: true },
+            },
+          },
         },
-      }),
+        null,
+        2,
+      ),
     );
     return;
   }
+
   if (agent === "hermes") {
-    const hermesDir = path.join(sandboxRoot, ".hermes");
-    const bundledDir = path.join(hermesDir, "skills", "bundled-weather");
-    const userDir = path.join(hermesDir, "skills", "ops-notes");
-    fs.mkdirSync(bundledDir, { recursive: true });
-    fs.mkdirSync(userDir, { recursive: true });
-    fs.writeFileSync(path.join(bundledDir, "SKILL.md"), "---\nname: bundled-weather\n---\n");
+    const bundledSkillDir = path.join(sandboxRoot, ".hermes", "skills", "bundled-core");
+    const userSkillDir = path.join(sandboxRoot, ".hermes", "skills", "user-audit");
+    fs.mkdirSync(bundledSkillDir, { recursive: true });
+    fs.mkdirSync(userSkillDir, { recursive: true });
     fs.writeFileSync(
-      path.join(userDir, "SKILL.md"),
-      `---\nname: ops-notes\n---\nNever leak ${CLI_SKILL_SECRET_CANARY}\n`,
+      path.join(bundledSkillDir, "SKILL.md"),
+      "---\nname: bundled-core\n---\n# Bundled\n",
     );
     fs.writeFileSync(
-      path.join(hermesDir, "skills", ".bundled_manifest"),
-      JSON.stringify({ "bundled-weather/SKILL.md": "hash-1" }),
+      path.join(userSkillDir, "SKILL.md"),
+      `---\nname: user-audit\n---\n# User Audit (${CLI_SKILL_SECRET_CANARY})\n`,
     );
     fs.writeFileSync(
-      path.join(hermesDir, "config.yaml"),
-      "skills:\n  disabled:\n    - bundled-weather\n",
+      path.join(sandboxRoot, ".hermes", "skills", ".bundled_manifest"),
+      JSON.stringify({ "bundled-core/SKILL.md": "0123456789abcdef" }),
+    );
+    const mcpBlock =
+      scenario === "orphan-mcp-provider"
+        ? []
+        : [
+            "mcp_servers:",
+            "  bookings:",
+            `    url: ${JSON.stringify(bookingsUrl)}`,
+            "    headers:",
+            scenario === "valid"
+              ? '      Authorization: "Bearer ${BOOKINGS_API_KEY}"'
+              : '      Authorization: "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY"',
+          ];
+    fs.writeFileSync(
+      path.join(sandboxRoot, ".hermes", "config.yaml"),
+      [
+        "agent:",
+        "  disabled_toolsets:",
+        "    - terminal",
+        "skills:",
+        "  disabled:",
+        "    - bundled-core",
+        ...mcpBlock,
+        "plugins:",
+        "  auto_apply: false",
+      ].join("\n") + "\n",
     );
     return;
   }
-  const dcodeSkill = path.join(sandboxRoot, ".deepagents", "agent", "skills", "repo-helper");
-  fs.mkdirSync(dcodeSkill, { recursive: true });
+
+  const skillDir = path.join(sandboxRoot, ".deepagents", "agent", "skills", "repo-helper");
+  fs.mkdirSync(skillDir, { recursive: true });
   fs.writeFileSync(
-    path.join(dcodeSkill, "SKILL.md"),
-    `---\nname: repo-helper\n---\nNever leak ${CLI_SKILL_SECRET_CANARY}\n`,
+    path.join(skillDir, "SKILL.md"),
+    `---\nname: repo-helper\n---\n# Repo Helper (${CLI_SKILL_SECRET_CANARY})\n`,
+  );
+  fs.writeFileSync(
+    path.join(sandboxRoot, ".deepagents", ".mcp.json"),
+    JSON.stringify(
+      {
+        mcpServers:
+          scenario === "orphan-mcp-provider"
+            ? {}
+            : {
+                bookings: {
+                  type: "http",
+                  url: bookingsUrl,
+                  headers: {
+                    Authorization:
+                      scenario === "valid"
+                        ? "Bearer ${BOOKINGS_API_KEY}"
+                        : "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY",
+                  },
+                },
+              },
+      },
+      null,
+      2,
+    ),
   );
 }
 
-function buildSnapshot(agent: ToolingAgent, sandboxRoot: string): ObservedExportSnapshot {
-  const base =
-    agent === "openclaw" ? snapshot() : agent === "hermes" ? hermesSnapshot() : dcodeSnapshot();
+function rewriteSandboxPaths(
+  tooling: ObservedExportAgentTooling,
+  sandboxRoot: string,
+): ObservedExportAgentTooling {
+  const replacePrefix = (p: string) =>
+    p.startsWith(sandboxRoot) ? `/sandbox${p.slice(sandboxRoot.length)}` : p;
+  return {
+    ...tooling,
+    skills: {
+      ...tooling.skills,
+      enabledSkills: tooling.skills.enabledSkills.map((s) => ({
+        ...s,
+        path: replacePrefix(s.path),
+      })),
+      configuredFolders: tooling.skills.configuredFolders.map(replacePrefix),
+      unresolvedDirectories: tooling.skills.unresolvedDirectories.map((u) => ({
+        ...u,
+        path: replacePrefix(u.path),
+      })),
+    },
+  };
+}
+
+function buildRawSnapshotForFilesystem(
+  agent: ToolingAgent,
+  sandboxRoot: string,
+  scenario: CliToolingScenario,
+): ObservedExportSnapshot {
+  const agentTooling = rewriteSandboxPaths(
+    executeRealSandboxInspect(agent, sandboxRoot),
+    sandboxRoot,
+  );
+  const usesManagedBridge = scenario !== "valid";
+  const mcpProviders = usesManagedBridge
+    ? [
+        {
+          gatewayName: "nemoclaw",
+          workspace: "default",
+          name: "alpha-mcp-bookings",
+          id: "mcp-provider-cli-e2e",
+          resourceVersion: "5",
+          type: "nemoclaw-mcp-v1",
+          credentialKeys: ["BOOKINGS_API_KEY"],
+          configKeys: [],
+        },
+      ]
+    : [];
+  const validPolicyParsed = YAML.parse(policy) as Record<string, any>;
+  validPolicyParsed.network_policies.api.endpoints.push(
+    { host: "api.githubcopilot.com", port: 443 },
+    { host: "alerts.example.com", port: 443 },
+  );
+  const policyDocument = usesManagedBridge
+    ? mcpBridgePolicyDocument({
+        sandboxName: "alpha",
+        server: "bookings",
+        url: "https://api.githubcopilot.com/mcp",
+        extraApiHosts: ["alerts.example.com", "openclaw.ai"],
+        includeProviderPolicy: true,
+        denyTools: scenario === "deny-tools-bridge" ? ["cancel_booking"] : [],
+        restRepresentable: scenario !== "mcp-restricted-bridge",
+      })
+    : YAML.stringify(validPolicyParsed);
+
+  if (agent === "openclaw") {
+    const base = snapshot({
+      registry: entry({
+        toolDisclosure: "progressive",
+        workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
+      }),
+    });
+    return {
+      ...base,
+      sandbox: {
+        ...base.sandbox,
+        providerNames: usesManagedBridge
+          ? [...base.sandbox.providerNames, "alpha-mcp-bookings"]
+          : [...base.sandbox.providerNames],
+      },
+      mcpProviders,
+      policy: { ...base.policy, document: policyDocument },
+      agentTooling,
+    };
+  }
+
+  if (agent === "hermes") {
+    const base = hermesSnapshot({
+      toolDisclosure: "direct",
+      hermesToolGateways: ["nous-web"],
+      workload: managedWorkload(
+        {
+          ...hermesProfileInput(),
+          toolDisclosure: "direct",
+          hermesToolGateways: ["nous-web"],
+        },
+        hermesImageRef,
+      ),
+    });
+    return {
+      ...base,
+      sandbox: {
+        ...base.sandbox,
+        providerNames: [
+          ...base.sandbox.providerNames,
+          ...(usesManagedBridge ? ["alpha-mcp-bookings"] : []),
+          "alpha-hermes-tool-gateway",
+        ],
+      },
+      mcpProviders: [
+        ...mcpProviders,
+        {
+          gatewayName: "nemoclaw",
+          workspace: "default",
+          name: "alpha-hermes-tool-gateway",
+          id: "hermes-gw-cli-e2e",
+          resourceVersion: "1",
+          type: "nemoclaw-hermes-tool-gateway-v1",
+          credentialKeys: ["NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN"],
+          configKeys: [],
+        },
+      ],
+      policy: { ...base.policy, document: policyDocument },
+      agentTooling,
+    };
+  }
+
+  const base = dcodeSnapshot();
   return {
     ...base,
-    agentTooling: executeRealSandboxInspect(agent, sandboxRoot),
+    sandbox: {
+      ...base.sandbox,
+      providerNames: usesManagedBridge
+        ? [...base.sandbox.providerNames, "alpha-mcp-bookings"]
+        : [...base.sandbox.providerNames],
+    },
+    mcpProviders,
+    policy: { ...base.policy, document: policyDocument },
+    agentTooling,
   };
 }
 
@@ -133,20 +392,22 @@ export async function runConfigExportCliRoundtrip(
   installReader: (reader: { read: () => Promise<ObservedExportSnapshot> }) => void,
   options: {
     readonly agent: ToolingAgent;
+    readonly scenario?: CliToolingScenario;
     readonly extraArgs?: readonly string[];
   },
 ): Promise<CliToolingE2eOutcome> {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `nemoclaw-cli-skills-${options.agent}-`));
+  const scenario = options.scenario ?? "valid";
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cli-tooling-e2e-"));
   const sandboxRoot = path.join(workDir, "sandbox");
   const outputPath = path.join(workDir, "exported.yaml");
   fs.mkdirSync(sandboxRoot, { recursive: true });
-  populateSandboxFilesystem(options.agent, sandboxRoot);
+  populateSandboxFilesystem(options.agent, sandboxRoot, scenario);
 
   let readCount = 0;
   installReader({
     read: async () => {
       readCount += 1;
-      return buildSnapshot(options.agent, sandboxRoot);
+      return buildRawSnapshotForFilesystem(options.agent, sandboxRoot, scenario);
     },
   });
 

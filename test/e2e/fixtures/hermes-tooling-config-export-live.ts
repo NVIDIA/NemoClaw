@@ -13,18 +13,58 @@ import { redactString } from "./redaction.ts";
 
 export const HERMES_TOOLING_SKILL_NAME = "e2e-export-skill";
 export const HERMES_TOOLING_SKILL_PATH = `/sandbox/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
+export const HERMES_TOOLING_MCP_SERVER = "nous-docs";
+export const HERMES_TOOLING_MCP_ORIGIN = "https://hermes-agent.nousresearch.com";
+export const HERMES_TOOLING_MCP_URL = `${HERMES_TOOLING_MCP_ORIGIN}/mcp`;
+export const HERMES_TOOLING_MCP_ENV = "NOUS_DOCS_MCP_TOKEN";
 export const HERMES_TOOLING_SKILL_SECRET_CANARY = "test-fake-hermes-skill-body-secret-canary";
 
 export const HERMES_LIVE_PUBLISHED_TOOLING: HermesPublishedToolingExpectations = {
   skillDirectories: [{ skill: HERMES_TOOLING_SKILL_PATH }],
-  reportSubstrings: ["# review skills.directories"],
+  mcpServers: [HERMES_TOOLING_MCP_SERVER],
+  reportSubstrings: [
+    "# review skills.directories",
+    `# review mcp_servers.${HERMES_TOOLING_MCP_SERVER}`,
+  ],
 };
 
-export function buildStageHermesToolingScript(sandboxRoot = "/sandbox"): string {
+const HERMES_CONFIG_PATH = "/sandbox/.hermes/config.yaml";
+const HERMES_CONFIG_BACKUP_NAME = "nemoclaw-e2e-hermes-config-before-tooling-export.yaml";
+const HERMES_CONFIG_ABSENT_NAME = "nemoclaw-e2e-hermes-config-was-absent";
+
+export function buildStageHermesToolingScript(
+  sandboxRoot = "/sandbox",
+  backupDir = "/tmp",
+): string {
+  const cfgPath = `${sandboxRoot}/.hermes/config.yaml`;
+  const bakPath = `${backupDir}/${HERMES_CONFIG_BACKUP_NAME}`;
+  const absPath = `${backupDir}/${HERMES_CONFIG_ABSENT_NAME}`;
   const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
   const py = [
-    "import pathlib",
+    "import os, pathlib, shutil, yaml",
+    `cfg_path = pathlib.Path(${JSON.stringify(cfgPath)})`,
+    `bak_path = pathlib.Path(${JSON.stringify(bakPath)})`,
+    `abs_path = pathlib.Path(${JSON.stringify(absPath)})`,
     `skill_dir = pathlib.Path(${JSON.stringify(skillPath)})`,
+    "bak_path.unlink(missing_ok=True)",
+    "abs_path.unlink(missing_ok=True)",
+    "if cfg_path.exists():",
+    "    shutil.copy2(cfg_path, bak_path)",
+    "    raw = cfg_path.read_text(encoding='utf-8')",
+    "    cfg = yaml.safe_load(raw) if raw.strip() else {}",
+    "else:",
+    "    abs_path.write_text('1', encoding='utf-8')",
+    "    cfg_path.parent.mkdir(parents=True, exist_ok=True)",
+    "    cfg = {}",
+    "if not isinstance(cfg, dict):",
+    "    cfg = {}",
+    "mcp = dict(cfg.get('mcp_servers') or {}) if isinstance(cfg.get('mcp_servers'), dict) else {}",
+    `mcp[${JSON.stringify(HERMES_TOOLING_MCP_SERVER)}] = {`,
+    "    'transport': 'streamable-http',",
+    `    'url': ${JSON.stringify(HERMES_TOOLING_MCP_URL)},`,
+    "}",
+    "cfg['mcp_servers'] = mcp",
+    "cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding='utf-8')",
     "skill_dir.mkdir(parents=True, exist_ok=True)",
     `(skill_dir / 'SKILL.md').write_text(${JSON.stringify(
       `---\nname: ${HERMES_TOOLING_SKILL_NAME}\n---\nSecret canary: ${HERMES_TOOLING_SKILL_SECRET_CANARY}\n`,
@@ -33,9 +73,27 @@ export function buildStageHermesToolingScript(sandboxRoot = "/sandbox"): string 
   return `set -eu; if [ -x /opt/hermes/.venv/bin/python ]; then PY=/opt/hermes/.venv/bin/python; else PY=python3; fi; "$PY" -I -c ${shellQuote(py)}`;
 }
 
-export function buildRestoreHermesToolingScript(sandboxRoot = "/sandbox"): string {
+export function buildRestoreHermesToolingScript(
+  sandboxRoot = "/sandbox",
+  backupDir = "/tmp",
+): string {
+  const cfgPath = `${sandboxRoot}/.hermes/config.yaml`;
+  const bakPath = `${backupDir}/${HERMES_CONFIG_BACKUP_NAME}`;
+  const absPath = `${backupDir}/${HERMES_CONFIG_ABSENT_NAME}`;
   const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
-  return ["set -eu", `rm -rf ${shellQuote(skillPath)}`].join("\n");
+  return [
+    "set -eu",
+    `rm -rf ${shellQuote(skillPath)}`,
+    `if [ -f ${shellQuote(bakPath)} ]; then`,
+    `  cp -p ${shellQuote(bakPath)} ${shellQuote(cfgPath)}`,
+    `  rm -f ${shellQuote(bakPath)} ${shellQuote(absPath)}`,
+    `elif [ -f ${shellQuote(absPath)} ]; then`,
+    `  rm -f ${shellQuote(cfgPath)} ${shellQuote(absPath)}`,
+    "else",
+    "  echo 'missing Hermes config backup state' >&2",
+    "  exit 1",
+    "fi",
+  ].join("\n");
 }
 
 function shouldStagePublishedHermesTooling(input: HermesConfigExportLiveInput): boolean {
@@ -50,73 +108,77 @@ function shouldStagePublishedHermesTooling(input: HermesConfigExportLiveInput): 
   return !credentialHttp;
 }
 
+export interface HermesToolingConfigExportCallerInput extends HermesConfigExportLiveInput {
+  readonly verifyExport: (input: HermesConfigExportLiveInput) => Promise<boolean>;
+}
+
+/**
+ * Stage a representative Hermes skill and policy-authorized MCP server on the
+ * live Hermes sandbox, verify candidate-CLI export + pinned-v1 parse + report
+ * entries + redaction through `assertHermesConfigExport`, and restore the exact
+ * pre-export Hermes configuration before returning.
+ */
 export async function assertHermesToolingAndConfigExport(
-  input: HermesConfigExportLiveInput & {
-    readonly verifyExport: (nextInput: HermesConfigExportLiveInput) => Promise<boolean>;
-  },
+  input: HermesToolingConfigExportCallerInput,
 ): Promise<boolean> {
   const { verifyExport, ...baseInput } = input;
   if (!shouldStagePublishedHermesTooling(baseInput) || !baseInput.sandbox) {
     return verifyExport(baseInput);
   }
+
   const allSecrets = [...baseInput.redactionValues, HERMES_TOOLING_SKILL_SECRET_CANARY];
-  const stage = await baseInput.sandbox.execShell(
+  const staged = await baseInput.sandbox.execShell(
     baseInput.sandboxName,
     trustedSandboxShellScript(buildStageHermesToolingScript()),
     {
-      artifactName: "hermes-tooling-stage-skills",
+      artifactName: "phase-6-stage-hermes-tooling-export",
       env: baseInput.env,
-      timeoutMs: 60_000,
+      timeoutMs: 30_000,
     },
   );
-  if (stage.exitCode !== 0) {
+  if (staged.exitCode !== 0) {
     throw new Error(
-      `staging Hermes skill fixture failed: ${redactString(resultText(stage), allSecrets).slice(0, 1_000)}`,
+      `staging Hermes skill and MCP export fixture failed: ${redactString(resultText(staged), allSecrets).slice(0, 400)}`,
     );
   }
 
-  let primaryError: unknown = null;
+  let primaryError: unknown;
+  let restoreFailureMessage: string | undefined;
   let checked = false;
   try {
     checked = await verifyExport({
       ...baseInput,
-      publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
       redactionValues: allSecrets,
+      publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
     });
   } catch (error) {
     primaryError = error;
-  }
-
-  let restoreError: Error | null = null;
-  try {
-    const restore = await baseInput.sandbox.execShell(
-      baseInput.sandboxName,
-      trustedSandboxShellScript(buildRestoreHermesToolingScript()),
-      {
-        artifactName: "hermes-tooling-restore-skills",
-        env: baseInput.env,
-        timeoutMs: 60_000,
-      },
-    );
-    if (restore.exitCode !== 0) {
-      restoreError = new Error(
-        `restoring Hermes skill fixture failed (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(resultText(restore), allSecrets).slice(0, 1_000)}`,
+  } finally {
+    try {
+      const restored = await baseInput.sandbox.execShell(
+        baseInput.sandboxName,
+        trustedSandboxShellScript(buildRestoreHermesToolingScript()),
+        {
+          artifactName: "phase-6-restore-hermes-tooling-export",
+          env: baseInput.env,
+          timeoutMs: 30_000,
+        },
       );
+      if (restored.exitCode !== 0) {
+        restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(resultText(restored), allSecrets).slice(0, 400)}`;
+      }
+    } catch (restoreError) {
+      const rawMsg = restoreError instanceof Error ? restoreError.message : String(restoreError);
+      restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(rawMsg, allSecrets).slice(0, 400)}`;
     }
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    restoreError = new Error(
-      `restoring Hermes skill fixture threw (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(msg, allSecrets).slice(0, 1_000)}`,
-    );
   }
-
-  if (primaryError && restoreError) {
+  if (primaryError && restoreFailureMessage) {
     const primaryMsg = primaryError instanceof Error ? primaryError.message : String(primaryError);
     throw new Error(
-      `${redactString(primaryMsg, allSecrets)}; additionally, ${restoreError.message}`,
+      `${redactString(primaryMsg, allSecrets).slice(0, 600)}; ${restoreFailureMessage}`,
     );
   }
+  if (restoreFailureMessage) throw new Error(restoreFailureMessage);
   if (primaryError) throw primaryError;
-  if (restoreError) throw restoreError;
   return checked;
 }

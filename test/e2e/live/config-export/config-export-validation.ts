@@ -120,6 +120,37 @@ const ExportSkillsSchema = Type.Object(
   },
   { additionalProperties: false, minProperties: 1 },
 );
+const ExportStdioMcpServerSchema = Type.Object(
+  {
+    transport: Type.Literal("stdio"),
+    url: NonEmptyStringSchema,
+    args: Type.Optional(Type.Array(Type.String(), { minItems: 1 })),
+    env: Type.Optional(Type.Record(NonEmptyStringSchema, Type.String(), { minProperties: 1 })),
+    exposure: Type.Literal("harness_native"),
+  },
+  { additionalProperties: false },
+);
+const ExportRemoteMcpServerSchema = Type.Object(
+  {
+    transport: Type.Union([Type.Literal("streamable-http"), Type.Literal("sse")]),
+    url: NonEmptyStringSchema,
+    exposure: Type.Literal("harness_native"),
+    custom_headers: Type.Optional(
+      Type.Record(NonEmptyStringSchema, Type.String(), { minProperties: 1 }),
+    ),
+  },
+  { additionalProperties: false },
+);
+const ExportMcpSchema = Type.Object(
+  {
+    servers: Type.Record(
+      NonEmptyStringSchema,
+      Type.Union([ExportStdioMcpServerSchema, ExportRemoteMcpServerSchema]),
+      { minProperties: 1 },
+    ),
+  },
+  { additionalProperties: false },
+);
 const ExportAgentSchema = Type.Object(
   {
     name: LocalNameSchema,
@@ -130,14 +161,10 @@ const ExportAgentSchema = Type.Object(
     auth: Type.Optional(
       Type.Object({ method: Type.Literal("api-key") }, { additionalProperties: false }),
     ),
-    integrationRefs: Type.Optional(
-      Type.Array(Type.Union([Type.Literal("brave-search"), Type.Literal("tavily-search")]), {
-        minItems: 1,
-        maxItems: 1,
-      }),
-    ),
+    integrationRefs: Type.Optional(Type.Array(LocalNameSchema, { minItems: 1, uniqueItems: true })),
     tools: Type.Optional(ExportToolsSchema),
     skills: Type.Optional(ExportSkillsSchema),
+    mcp: Type.Optional(ExportMcpSchema),
   },
   { additionalProperties: false },
 );
@@ -245,31 +272,6 @@ const HermesHarnessSettingsSchema = Type.Object(
 const ExportHarnessRuntimeSchema = Type.Optional(
   Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
 );
-const ExportHarnessSchema = Type.Union([
-  Type.Object(
-    {
-      kind: Type.Literal("nvidia.fabric.openclaw"),
-      runtime: ExportHarnessRuntimeSchema,
-      settings: Type.Optional(OpenClawHarnessSettingsSchema),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("nvidia.fabric.hermes"),
-      runtime: ExportHarnessRuntimeSchema,
-      settings: Type.Optional(HermesHarnessSettingsSchema),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("nvidia.fabric.langchain.deepagents"),
-      runtime: ExportHarnessRuntimeSchema,
-    },
-    { additionalProperties: false },
-  ),
-]);
 const ExportSandboxFields = {
   image: Type.Object(
     { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
@@ -314,36 +316,82 @@ const ApiRuleSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-const ExportIntegrationsSchema = Type.Union([
+const BraveSearchApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Tuple([Type.Literal("https://api.search.brave.com")]),
+    credential: CredentialSchema,
+    sandboxEnv: Type.Literal("BRAVE_API_KEY"),
+    authStyle: Type.Literal("header"),
+    headerName: Type.Literal("X-Subscription-Token"),
+    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+  },
+  { additionalProperties: false },
+);
+const TavilySearchApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Tuple([Type.Literal("https://api.tavily.com")]),
+    credential: CredentialSchema,
+    sandboxEnv: Type.Literal("TAVILY_API_KEY"),
+    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+  },
+  { additionalProperties: false },
+);
+const ExportApiIntegrationSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1 }),
+    credential: CredentialSchema,
+    sandboxEnv: Type.Optional(NonEmptyStringSchema),
+    authStyle: Type.Optional(Type.Union([Type.Literal("bearer"), Type.Literal("header")])),
+    headerName: Type.Optional(NonEmptyStringSchema),
+    rules: Type.Optional(Type.Array(ApiRuleSchema, { minItems: 1 })),
+  },
+  { additionalProperties: false },
+);
+const ExportIntegrationsSchema = Type.Refine(
+  Type.Record(
+    LocalNameSchema,
+    Type.Union([BraveSearchApiSchema, TavilySearchApiSchema, ExportApiIntegrationSchema]),
+    { minProperties: 1 },
+  ),
+  (value) => {
+    if ("brave-search" in value && "tavily-search" in value) return false;
+    return Object.entries(value).every(([name, entry]) => {
+      if (name === "brave-search") return Check(BraveSearchApiSchema, entry);
+      if (name === "tavily-search") return Check(TavilySearchApiSchema, entry);
+      return (
+        entry.endpoints[0] !== "https://api.search.brave.com" &&
+        entry.endpoints[0] !== "https://api.tavily.com" &&
+        (!("authStyle" in entry) ||
+          entry.authStyle !== "header" ||
+          ("headerName" in entry && entry.headerName !== undefined))
+      );
+    });
+  },
+);
+const ExportHarnessSchema = Type.Union([
   Type.Object(
     {
-      "brave-search": Type.Object(
-        {
-          kind: Type.Literal("api"),
-          endpoints: Type.Tuple([Type.Literal("https://api.search.brave.com")]),
-          credential: CredentialSchema,
-          sandboxEnv: Type.Literal("BRAVE_API_KEY"),
-          authStyle: Type.Literal("header"),
-          headerName: Type.Literal("X-Subscription-Token"),
-          rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
-        },
-        { additionalProperties: false },
-      ),
+      kind: Type.Literal("nvidia.fabric.openclaw"),
+      runtime: ExportHarnessRuntimeSchema,
+      settings: Type.Optional(OpenClawHarnessSettingsSchema),
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
-      "tavily-search": Type.Object(
-        {
-          kind: Type.Literal("api"),
-          endpoints: Type.Tuple([Type.Literal("https://api.tavily.com")]),
-          credential: CredentialSchema,
-          sandboxEnv: Type.Literal("TAVILY_API_KEY"),
-          rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
-        },
-        { additionalProperties: false },
-      ),
+      kind: Type.Literal("nvidia.fabric.hermes"),
+      runtime: ExportHarnessRuntimeSchema,
+      settings: Type.Optional(HermesHarnessSettingsSchema),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("nvidia.fabric.langchain.deepagents"),
+      runtime: ExportHarnessRuntimeSchema,
     },
     { additionalProperties: false },
   ),

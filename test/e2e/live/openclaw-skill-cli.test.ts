@@ -127,7 +127,7 @@ test(
         "install and onboard the OpenClaw sandbox",
         "confirm OpenClaw runtime directories",
         "install and list the workspace skill through NemoClaw",
-        "export the installed workspace skill to v1alpha1",
+        "export skills, MCP, and tool settings and refuse drifted MCP state",
         "remove only the canonical writable-root copy",
         "record the stateless native-agent contract",
       ],
@@ -148,7 +148,7 @@ test(
         "a fresh OpenClaw session consumes only the replacement skill token",
         "the installed SKILL.md lands under ${OPENCLAW_WORKSPACE_DIR}/skills/<id>",
         "nemoclaw skill list streams the native OpenClaw list",
-        "nemoclaw config export publishes the installed workspace skill without secrets",
+        "nemoclaw config export publishes the installed skill, MCP bridge, stdio MCP, and tool settings without secrets and refuses drifted MCP state",
         "nemoclaw skill remove deletes only the canonical writable-root copy",
         "a same-name OpenClaw copy outside that root remains untouched",
       ],
@@ -275,7 +275,7 @@ test(
     expect(agentVerify.exitCode, resultText(agentVerify)).toBe(0);
     expect(resultText(agentVerify)).not.toContain(STALE_SKILL_TOKEN);
 
-    progress.phase("export the installed workspace skill to v1alpha1");
+    progress.phase("export skills, MCP, and tool settings and refuse drifted MCP state");
     const toolingExport = await verifyOpenClawToolingConfigExportLive({
       artifacts,
       cleanup,

@@ -22,7 +22,10 @@ import {
   EXPORT_REGISTRY_EVIDENCE_KEYS,
   exportWebSearchBinding,
 } from "../../domain/config/export-evidence";
-import { deriveHermesToolGatewayProviderName } from "../../domain/mcp-credential-target";
+import {
+  deriveHermesToolGatewayProviderName,
+  isMcpBridgeProviderCandidate,
+} from "../../domain/mcp-credential-target";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
 import type {
   ExportSnapshotReadStage,
@@ -321,65 +324,19 @@ async function readWebSearchProvider(
   };
 }
 
-async function effectivePolicy(gateway: ObservedExportGateway, row: Sandbox, signal: AbortSignal) {
-  const { policy, ...configuration } = await createSandboxConfig().get({
-    target: namedOpenShellGateway(gateway.name),
-    workspace: row.workspace,
-    sandboxId: row.id,
-    signal,
-  });
-  if (policy.appliedRevision === null) {
-    throw new Error("The effective OpenShell policy and its applied revision could not be read.");
-  }
-  if (!isSandboxPolicyCredentialFree(policy.document)) {
-    throw new Error("The effective OpenShell policy is not credential-free.");
-  }
-  if (
-    row.policyVersion !== policy.appliedRevision ||
-    configuration.revision !== policy.appliedRevision
-  ) {
-    throw new Error("The effective OpenShell policy revision does not match the live sandbox.");
-  }
-  return {
-    sandboxId: row.id,
-    revision: String(policy.appliedRevision),
-    document: policy.document,
-    configuration,
-  };
-}
-
-type SnapshotBudget = Readonly<{
-  signal: AbortSignal;
-  deadlineMs: number;
-}>;
-
-function createSnapshotBudget(): SnapshotBudget {
-  return {
-    signal: AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
-    deadlineMs: Date.now() + CAPTURE_TIMEOUT_MS,
-  };
-}
-
-async function optionalWebSearchProvider(
-  entry: Readonly<SandboxEntry>,
-  gatewayName: string,
-  signal: AbortSignal,
-  setStage: (stage: ExportSnapshotReadStage) => void,
-): Promise<ObservedExportWebSearchProvider | undefined> {
-  const search = exportWebSearchBinding(entry);
-  if (!search) return undefined;
-  setStage("web-search-provider");
-  return readWebSearchProvider(search, gatewayName, signal);
-}
-
 async function readMcpProviders(
   sandboxName: string,
   providerNames: readonly string[],
   gatewayName: string,
   signal: AbortSignal,
 ): Promise<readonly ObservedExportMcpProvider[] | undefined> {
-  const gatewayProvider = deriveHermesToolGatewayProviderName(sandboxName);
-  const candidates = [...new Set(providerNames)].filter((name) => name === gatewayProvider).sort();
+  const candidates = [...new Set(providerNames)]
+    .filter(
+      (name) =>
+        isMcpBridgeProviderCandidate(sandboxName, name) ||
+        name === deriveHermesToolGatewayProviderName(sandboxName),
+    )
+    .sort();
   if (candidates.length === 0) return undefined;
   const providers = createProviders();
   const observed: ObservedExportMcpProvider[] = [];
@@ -404,6 +361,18 @@ async function readMcpProviders(
     });
   }
   return observed;
+}
+
+type SnapshotBudget = Readonly<{
+  signal: AbortSignal;
+  deadlineMs: number;
+}>;
+
+function createSnapshotBudget(): SnapshotBudget {
+  return {
+    signal: AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
+    deadlineMs: Date.now() + CAPTURE_TIMEOUT_MS,
+  };
 }
 
 async function readToolingEvidence(
@@ -432,6 +401,45 @@ async function readToolingEvidence(
     deadlineMs: budget.deadlineMs,
   });
   return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
+}
+
+async function effectivePolicy(gateway: ObservedExportGateway, row: Sandbox, signal: AbortSignal) {
+  const { policy, ...configuration } = await createSandboxConfig().get({
+    target: namedOpenShellGateway(gateway.name),
+    workspace: row.workspace,
+    sandboxId: row.id,
+    signal,
+  });
+  if (policy.appliedRevision === null) {
+    throw new Error("The effective OpenShell policy and its applied revision could not be read.");
+  }
+  if (!isSandboxPolicyCredentialFree(policy.document)) {
+    throw new Error("The effective OpenShell policy is not credential-free.");
+  }
+  if (
+    row.policyVersion !== policy.appliedRevision ||
+    configuration.revision !== policy.appliedRevision
+  ) {
+    throw new Error("The effective OpenShell policy revision does not match the live sandbox.");
+  }
+  return {
+    sandboxId: row.id,
+    revision: String(policy.appliedRevision),
+    document: policy.document,
+    configuration,
+  };
+}
+
+async function optionalWebSearchProvider(
+  entry: Readonly<SandboxEntry>,
+  gatewayName: string,
+  signal: AbortSignal,
+  setStage: (stage: ExportSnapshotReadStage) => void,
+): Promise<ObservedExportWebSearchProvider | undefined> {
+  const search = exportWebSearchBinding(entry);
+  if (!search) return undefined;
+  setStage("web-search-provider");
+  return readWebSearchProvider(search, gatewayName, signal);
 }
 
 async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {

@@ -5,17 +5,22 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 
 import {
   buildAgentToolingInspectCommand,
   parseAgentToolingInspectOutput,
 } from "../../../src/lib/adapters/config/live-export-agent-tooling-scripts.ts";
+import { formatConfigExportFailure } from "../../../src/lib/cli/config-export-diagnostics.ts";
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
 import {
-  dcodeSnapshot,
   emptyObservedTooling,
-  hermesSnapshot,
+  entry,
+  managedWorkload,
+  mcpBridgePolicyDocument,
+  profileInput,
+  snapshot,
   toolingSnapshot,
   type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
@@ -23,23 +28,35 @@ import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alph
 import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import {
   DEEPAGENTS_LIVE_EXPORT_TARGET_ID,
+  DEEPAGENTS_TOOLING_MCP_SERVER,
+  DEEPAGENTS_TOOLING_MISSING_SCRIPT,
+  DEEPAGENTS_TOOLING_PYTHON_BIN,
   DEEPAGENTS_TOOLING_SECRET_CANARY,
   DEEPAGENTS_TOOLING_SKILL_DIR,
   DEEPAGENTS_TOOLING_SKILL_NAME,
   type DeepAgentsToolingConfigExportPublishedEvidence,
+  buildBackupAndStageConflictScript,
+  buildRemoveLegacyConflictScript,
   buildRestoreDeepAgentsToolingScript,
-  buildStageDeepAgentsSkillScript,
   verifyDeepAgentsToolingConfigExportIfSelected,
   verifyDeepAgentsToolingConfigExportLive,
 } from "../fixtures/deepagents-tooling-config-export-live.ts";
 import {
   HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_MCP_SERVER,
   HERMES_TOOLING_SKILL_NAME,
   HERMES_TOOLING_SKILL_SECRET_CANARY,
   buildRestoreHermesToolingScript,
   buildStageHermesToolingScript,
 } from "../fixtures/hermes-tooling-config-export-live.ts";
 import {
+  OPENCLAW_TOOLING_MCP_ENV,
+  OPENCLAW_TOOLING_MCP_SERVER,
+  OPENCLAW_TOOLING_MCP_URL,
+  OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT,
+  OPENCLAW_TOOLING_REMOTE_SERVER,
+  OPENCLAW_TOOLING_REMOTE_URL,
+  OPENCLAW_TOOLING_STDIO_SERVER,
   type OpenClawToolingConfigExportPublishedEvidence,
   verifyOpenClawToolingConfigExportLive,
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
@@ -56,21 +73,143 @@ export async function renderToolingExport(agent: ToolingAgent): Promise<string> 
   return exported.writeStdout.mock.calls[0]![0];
 }
 
+export async function renderOpenClawLiveFixtureExport(): Promise<string> {
+  const base = snapshot({
+    registry: entry({
+      toolDisclosure: "progressive",
+      workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
+    }),
+  });
+  const source = {
+    ...base,
+    sandbox: {
+      ...base.sandbox,
+      providerNames: [...base.sandbox.providerNames, "alpha-mcp-bookings"],
+    },
+    mcpProviders: [
+      {
+        gatewayName: "nemoclaw",
+        workspace: "default",
+        name: "alpha-mcp-bookings",
+        id: "mcp-provider-live-1",
+        resourceVersion: "1",
+        type: "nemoclaw-mcp-v1",
+        credentialKeys: [OPENCLAW_TOOLING_MCP_ENV],
+        configKeys: [],
+      },
+    ],
+    policy: {
+      ...base.policy,
+      document: mcpBridgePolicyDocument({
+        sandboxName: "alpha",
+        server: OPENCLAW_TOOLING_MCP_SERVER,
+        url: OPENCLAW_TOOLING_MCP_URL,
+        extraApiHosts: ["openclaw.ai"],
+        includeProviderPolicy: true,
+      }),
+    },
+    agentTooling: emptyObservedTooling({
+      skills: {
+        enabledSkills: [
+          {
+            name: "openclaw-skill-cli-fixture",
+            path: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture",
+            files: ["SKILL.md"],
+          },
+        ],
+        configuredFolders: [],
+        unresolvedDirectories: [],
+        disabledSkills: [],
+      },
+      mcpServers: [
+        {
+          kind: "remote",
+          name: OPENCLAW_TOOLING_MCP_SERVER,
+          sourceField: `mcp.servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
+          sourceKind: "native",
+          enabled: true,
+          transport: "streamable-http",
+          url: OPENCLAW_TOOLING_MCP_URL,
+          embeddedCredentials: false,
+          credentialEnv: OPENCLAW_TOOLING_MCP_ENV,
+          credentialOrigin: "openshell-placeholder",
+          authStyle: "bearer",
+          headerName: "Authorization",
+          safeCustomHeaders: {},
+          literalSecretHeaderCount: 0,
+          oauthConfigured: false,
+        },
+        {
+          kind: "stdio",
+          name: OPENCLAW_TOOLING_STDIO_SERVER,
+          sourceField: `mcp.servers.${OPENCLAW_TOOLING_STDIO_SERVER}`,
+          sourceKind: "native",
+          enabled: true,
+          command: "node",
+          args: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
+          embeddedSecretArg: false,
+          safeEnv: {},
+          secretEnvCount: 0,
+          requiredFiles: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
+          missingFiles: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
+        },
+        {
+          kind: "remote",
+          name: OPENCLAW_TOOLING_REMOTE_SERVER,
+          sourceField: `mcp.servers.${OPENCLAW_TOOLING_REMOTE_SERVER}`,
+          sourceKind: "native",
+          enabled: true,
+          transport: "streamable-http",
+          url: OPENCLAW_TOOLING_REMOTE_URL,
+          embeddedCredentials: false,
+          safeCustomHeaders: {},
+          literalSecretHeaderCount: 0,
+          oauthConfigured: false,
+        },
+      ],
+      toolSettings: {
+        blockedTools: [],
+        openclawCodeMode: true,
+        omittedToolSettings: [],
+        omittedPlugins: [],
+      },
+    }),
+  };
+  const exported = await exportSnapshots([source]);
+  if (!exported.outcome.ok) {
+    throw new Error("expected OpenClaw live fixture export to succeed");
+  }
+  return exported.writeStdout.mock.calls[0]![0];
+}
+
 export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPublishedEvidence {
   return {
     outcome: "published",
     agentMatches: true,
+    cleanupSucceeded: true,
     consumerChecked: true,
     consumerPassed: true,
     credentialValuesOmitted: true,
     harnessToolSettingsMatch: true,
+    managedMcpIntegrationMatches: true,
+    mcpProviderRulesOmitted: true,
+    mcpServersMatch: true,
     reportLinesMatch: true,
+    restrictedBridgePreventedPublication: true,
+    restrictedBridgeReported: true,
     skillsMatch: true,
   };
 }
 
 export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly endpointUrl?: string;
+  readonly mutatePublishedRaw?: (raw: string) => string;
+  readonly driftedSucceeds?: boolean;
+  readonly stageToolingFails?: boolean;
+  readonly restoreFails?: boolean;
+  readonly mcpRemoveFails?: boolean;
+  readonly policyWriteRejects?: boolean;
+  readonly policyRestoreFails?: boolean;
   readonly refusedDiagnosticLeaksTransport?: boolean;
 }) {
   const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-e2e-home-"));
@@ -78,6 +217,8 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   const writtenJson: Array<{ name: string; payload: unknown }> = [];
   const writtenText: Array<{ name: string; content: string }> = [];
   const hostCalls: string[][] = [];
+  const sandboxShellCalls: string[] = [];
+  const policyWriteDocuments: string[] = [];
 
   try {
     fs.mkdirSync(path.join(home, ".nemoclaw"), { recursive: true });
@@ -98,66 +239,164 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       }),
     );
 
-    const publishedRaw = await renderToolingExport("openclaw");
-    const result = await verifyOpenClawToolingConfigExportLive({
-      artifacts: {
-        writeJson: async (name: string, payload: unknown) => {
-          writtenJson.push({ name, payload });
-        },
-        writeText: async (name: string, content: string) => {
-          writtenText.push({ name, content });
-        },
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["artifacts"],
-      cleanup: {
-        trackDisposable: (_label: string, fn: () => void) => {
-          disposables.push(fn);
-        },
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["cleanup"],
-      env: { HOME: home },
-      expectedSkillPath: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture/SKILL.md",
-      host: {
-        command: async (_bin: string, args: string[]) => {
-          hostCalls.push(args);
-          const outIdx = args.indexOf("--output");
-          const outPath = args[outIdx + 1]!;
-          if ((options.endpointUrl ?? "https://").startsWith("http:")) {
-            const leak = options.refusedDiagnosticLeaksTransport
-              ? "\nopenshell:resolve:env:COMPATIBLE_API_KEY"
-              : "";
+    const baseRaw = await renderOpenClawLiveFixtureExport();
+    const publishedRaw = options.mutatePublishedRaw ? options.mutatePublishedRaw(baseRaw) : baseRaw;
+    let exportCount = 0;
+    let shellCount = 0;
+    let result: { passed: boolean } | null = null;
+    let error: Error | null = null;
+
+    try {
+      result = await verifyOpenClawToolingConfigExportLive({
+        artifacts: {
+          writeJson: async (name: string, payload: unknown) => {
+            writtenJson.push({ name, payload });
+          },
+          writeText: async (name: string, content: string) => {
+            writtenText.push({ name, content });
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["artifacts"],
+        cleanup: {
+          trackDisposable: (_label: string, fn: () => void) => {
+            disposables.push(fn);
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["cleanup"],
+        env: { HOME: home },
+        expectedSkillPath:
+          "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture/SKILL.md",
+        host: {
+          command: async (_bin: string, args: string[]) => {
+            hostCalls.push(args);
+            if (args[2] === "mcp" && args[3] === "remove" && options.mcpRemoveFails) {
+              return {
+                exitCode: 1,
+                signal: null,
+                timedOut: false,
+                stdout: "",
+                stderr: "mcp remove failed",
+              };
+            }
+            if (args[1] === "config" && args[2] === "export") {
+              exportCount += 1;
+              const outIdx = args.indexOf("--output");
+              const outPath = args[outIdx + 1]!;
+              if ((options.endpointUrl ?? "https://").startsWith("http:")) {
+                const leak = options.refusedDiagnosticLeaksTransport
+                  ? "\nopenshell:resolve:env:COMPATIBLE_API_KEY"
+                  : "";
+                return {
+                  exitCode: 2,
+                  signal: null,
+                  timedOut: false,
+                  stdout: "",
+                  stderr: `Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): HTTPS required.${leak}`,
+                };
+              }
+              if (exportCount === 1) {
+                if (options.driftedSucceeds) {
+                  fs.writeFileSync(outPath, publishedRaw);
+                  return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+                }
+                const leak = options.refusedDiagnosticLeaksTransport
+                  ? `\nopenshell:resolve:env:${OPENCLAW_TOOLING_MCP_ENV}`
+                  : "";
+                return {
+                  exitCode: 2,
+                  signal: null,
+                  timedOut: false,
+                  stdout: "",
+                  stderr: `Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Managed MCP server policy declares OpenShell MCP controls that v1 API integrations cannot enforce.${leak}`,
+                };
+              }
+              fs.writeFileSync(outPath, publishedRaw);
+              return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+            }
+            return { exitCode: 0, signal: null, timedOut: false, stdout: "ok", stderr: "" };
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["host"],
+        policyReader: {
+          readSandboxPolicy: async () => ({
+            ok: true,
+            value: {
+              metadata: { activeVersion: 1 },
+              document: mcpBridgePolicyDocument({
+                sandboxName: "alpha",
+                server: OPENCLAW_TOOLING_MCP_SERVER,
+                url: OPENCLAW_TOOLING_MCP_URL,
+                restRepresentable: false,
+              }),
+            },
+          }),
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["policyReader"],
+        policyWriter: {
+          setSandboxPolicy: async (req: { document: string }) => {
+            policyWriteDocuments.push(req.document);
+            if (policyWriteDocuments.length === 1 && options.policyWriteRejects) {
+              throw new Error("gateway policy write timed out after remote apply");
+            }
+            if (policyWriteDocuments.length === 2 && options.policyRestoreFails) {
+              return {
+                status: 1,
+                outcome: { kind: "rejected" as const, message: "policy restore rejected" },
+              };
+            }
             return {
-              exitCode: 2,
-              signal: null,
-              timedOut: false,
-              stdout: "",
-              stderr: `Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): HTTPS required.${leak}`,
+              status: 0,
+              outcome: { kind: "applied" as const },
             };
-          }
-          fs.writeFileSync(outPath, publishedRaw);
-          return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["policyWriter"],
+        redactionValues: ["nvapi-testHostedInferenceKey999"],
+        sandbox: {
+          execShell: async (_sandboxName: string, script: unknown) => {
+            shellCount += 1;
+            const text = String(script);
+            sandboxShellCalls.push(text);
+            if (shellCount === 2 && options.stageToolingFails) {
+              return {
+                exitCode: 1,
+                signal: null,
+                timedOut: false,
+                stdout: "",
+                stderr: "stage failed after backup",
+              };
+            }
+            if (text.includes("mv -f") && options.restoreFails) {
+              return {
+                exitCode: 1,
+                signal: null,
+                timedOut: false,
+                stdout: "",
+                stderr: "restore failed",
+              };
+            }
+            return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+          },
+        } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
+        sandboxName: "alpha",
+        validateWithPinnedV1: (raw: string): V1ParseSummary =>
+          summarizeV1Parse({
+            revision: V1ALPHA1_CHECKED_REVISION,
+            document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
+          }),
+        releasePins: {
+          latestStableRelease: async () => "v0.1.0",
+          releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
         },
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["host"],
-      redactionValues: ["nvapi-testHostedInferenceKey999"],
-      sandbox: {
-        execShell: async () => ({
-          exitCode: 0,
-          signal: null,
-          timedOut: false,
-          stdout: "",
-          stderr: "",
-        }),
-      } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
-      sandboxName: "alpha",
-      validateWithPinnedV1: (raw: string): V1ParseSummary =>
-        summarizeV1Parse({
-          revision: V1ALPHA1_CHECKED_REVISION,
-          document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-        }),
-      releasePins: {
-        latestStableRelease: async () => "v0.1.0",
-        releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
-      },
-    });
-    return { result, writtenJson, writtenText, hostCalls };
+      });
+    } catch (caught) {
+      error = caught instanceof Error ? caught : new Error(String(caught));
+    }
+
+    return {
+      result,
+      error,
+      writtenJson,
+      writtenText,
+      hostCalls,
+      sandboxShellCalls,
+      policyWriteDocuments,
+    };
   } finally {
     for (const dispose of disposables) dispose();
     fs.rmSync(home, { force: true, recursive: true });
@@ -169,15 +408,20 @@ export function passingDeepAgentsToolingEvidence(): DeepAgentsToolingConfigExpor
     outcome: "published",
     agentMatches: true,
     cleanupSucceeded: true,
+    conflictRefusalPreventedPublication: true,
+    conflictRefusalReported: true,
     consumerChecked: true,
     consumerPassed: true,
     credentialValuesOmitted: true,
+    mcpServersMatch: true,
     reportLinesMatch: true,
     skillsMatch: true,
   };
 }
 
 export async function renderDeepAgentsLiveFixtureExport(): Promise<string> {
+  const { dcodeSnapshot } =
+    await import("../../../src/lib/domain/config/export-source-test-fixture.ts");
   const base = dcodeSnapshot();
   const source = {
     ...base,
@@ -194,6 +438,22 @@ export async function renderDeepAgentsLiveFixtureExport(): Promise<string> {
         unresolvedDirectories: [],
         disabledSkills: [],
       },
+      mcpServers: [
+        {
+          kind: "stdio",
+          name: DEEPAGENTS_TOOLING_MCP_SERVER,
+          sourceField: `mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}`,
+          sourceKind: "native",
+          enabled: true,
+          command: DEEPAGENTS_TOOLING_PYTHON_BIN,
+          args: [DEEPAGENTS_TOOLING_MISSING_SCRIPT],
+          embeddedSecretArg: false,
+          safeEnv: { SAFE_MODE: "1" },
+          secretEnvCount: 1,
+          requiredFiles: [DEEPAGENTS_TOOLING_PYTHON_BIN, DEEPAGENTS_TOOLING_MISSING_SCRIPT],
+          missingFiles: [DEEPAGENTS_TOOLING_MISSING_SCRIPT],
+        },
+      ],
     }),
   };
   const exported = await exportSnapshots([source]);
@@ -204,7 +464,9 @@ export async function renderDeepAgentsLiveFixtureExport(): Promise<string> {
 }
 
 export async function runMockedDeepAgentsToolingLiveFixture(options: {
+  readonly conflictPublishes?: boolean;
   readonly restoreFails?: boolean;
+  readonly refusedDiagnosticLeaksTransport?: boolean;
 }) {
   const disposables: Array<() => void> = [];
   const writtenJson: Array<{ name: string; payload: unknown }> = [];
@@ -214,6 +476,7 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
 
   try {
     const publishedRaw = await renderDeepAgentsLiveFixtureExport();
+    let exportCount = 0;
     let shellCount = 0;
     const result = await verifyDeepAgentsToolingConfigExportLive({
       artifacts: {
@@ -233,8 +496,21 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
       host: {
         command: async (_bin: string, args: string[]) => {
           hostCalls.push(args);
+          exportCount += 1;
           const outIdx = args.indexOf("--output");
           const outPath = args[outIdx + 1]!;
+          if (exportCount === 1 && !options.conflictPublishes) {
+            const leak = options.refusedDiagnosticLeaksTransport
+              ? "\nopenshell:resolve:env:BOOKINGS_API_KEY"
+              : "";
+            return {
+              exitCode: 2,
+              signal: null,
+              timedOut: false,
+              stdout: "",
+              stderr: `Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): Agent MCP configuration sources define duplicate server names.${leak}`,
+            };
+          }
           fs.writeFileSync(outPath, publishedRaw);
           return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
         },
@@ -247,8 +523,9 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
       sandbox: {
         execShell: async (_sandboxName: string, script: unknown) => {
           shellCount += 1;
-          sandboxShellCalls.push(String(script));
-          if (shellCount === 2 && options.restoreFails) {
+          const text = String(script);
+          sandboxShellCalls.push(text);
+          if (shellCount === 3 && options.restoreFails) {
             return {
               exitCode: 1,
               signal: null,
@@ -282,10 +559,12 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
 }
 
 export async function runLiveShellStagingRoundtrip() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-live-skills-stage-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-live-stage-shell-"));
   const sandboxRoot = path.join(root, "sandbox");
+  const backupRoot = path.join(root, "backup");
   const binDir = path.join(root, "bin");
   fs.mkdirSync(sandboxRoot, { recursive: true });
+  fs.mkdirSync(backupRoot, { recursive: true });
   fs.mkdirSync(binDir, { recursive: true });
 
   const hasUv = spawnSync("uv", ["--version"], { stdio: "ignore" }).status === 0;
@@ -301,7 +580,9 @@ export async function runLiveShellStagingRoundtrip() {
   };
 
   try {
-    execFileSync("bash", ["-c", buildStageDeepAgentsSkillScript(sandboxRoot)], {
+    // 1. Deep Agents real bash + python staging, conflict refusal, clean export, and restore.
+    const dcodeBackupDir = path.join(backupRoot, "dcode");
+    execFileSync("bash", ["-c", buildBackupAndStageConflictScript(sandboxRoot, dcodeBackupDir)], {
       env,
       encoding: "utf8",
     });
@@ -309,58 +590,147 @@ export async function runLiveShellStagingRoundtrip() {
       "langchain-deepagents-code",
       sandboxRoot,
     );
-    const dcodeStdout = execFileSync(
+    const dcodeConflictStdout = execFileSync(
       "bash",
       ["-c", dcodeInspectCmd[2]!, "sh", dcodeInspectCmd[4]!],
       { env, encoding: "utf8" },
     );
-    const dcodeTooling = parseAgentToolingInspectOutput("langchain-deepagents-code", dcodeStdout);
-    const dcodeExport = await exportSnapshots([{ ...dcodeSnapshot(), agentTooling: dcodeTooling }]);
-    const dcodeYaml = dcodeExport.outcome.ok ? dcodeExport.writeStdout.mock.calls[0]![0] : "";
-    execFileSync("bash", ["-c", buildRestoreDeepAgentsToolingScript(sandboxRoot)], {
-      env,
-      encoding: "utf8",
-    });
+    const dcodeConflictTooling = parseAgentToolingInspectOutput(
+      "langchain-deepagents-code",
+      dcodeConflictStdout,
+    );
+    const { dcodeSnapshot, hermesSnapshot } =
+      await import("../../../src/lib/domain/config/export-source-test-fixture.ts");
+    const conflictExport = await exportSnapshots([
+      { ...dcodeSnapshot(), agentTooling: dcodeConflictTooling },
+    ]);
+    const conflictDiag = conflictExport.outcome.ok
+      ? ""
+      : formatConfigExportFailure(conflictExport.outcome.failure);
 
-    execFileSync("bash", ["-c", buildStageHermesToolingScript(sandboxRoot)], {
+    execFileSync("bash", ["-c", buildRemoveLegacyConflictScript(sandboxRoot)], {
       env,
       encoding: "utf8",
     });
-    const hermesInspectCmd = buildAgentToolingInspectCommand("hermes", sandboxRoot);
-    const hermesStdout = execFileSync(
+    const dcodeCleanStdout = execFileSync(
       "bash",
-      ["-c", hermesInspectCmd[2]!, "sh", hermesInspectCmd[4]!],
+      ["-c", dcodeInspectCmd[2]!, "sh", dcodeInspectCmd[4]!],
       { env, encoding: "utf8" },
     );
-    const hermesTooling = parseAgentToolingInspectOutput("hermes", hermesStdout);
-    const hermesExport = await exportSnapshots([
-      { ...hermesSnapshot(), agentTooling: hermesTooling },
+    const dcodeCleanTooling = parseAgentToolingInspectOutput(
+      "langchain-deepagents-code",
+      dcodeCleanStdout,
+    );
+    const dcodeCleanExport = await exportSnapshots([
+      { ...dcodeSnapshot(), agentTooling: dcodeCleanTooling },
     ]);
-    const hermesYaml = hermesExport.outcome.ok ? hermesExport.writeStdout.mock.calls[0]![0] : "";
-    execFileSync("bash", ["-c", buildRestoreHermesToolingScript(sandboxRoot)], {
+    const dcodeYaml = dcodeCleanExport.outcome.ok
+      ? dcodeCleanExport.writeStdout.mock.calls[0]![0]
+      : "";
+
+    execFileSync("bash", ["-c", buildRestoreDeepAgentsToolingScript(sandboxRoot, dcodeBackupDir)], {
       env,
       encoding: "utf8",
     });
 
-    return {
-      dcodeCleanOk: dcodeExport.outcome.ok,
-      dcodeReportMatches: ["# nemoclaw-export-report: 1", "# review skills.directories"].every(
-        (sub) => dcodeYaml.includes(sub),
-      ),
-      dcodeSecretRedacted: !dcodeYaml.includes(DEEPAGENTS_TOOLING_SECRET_CANARY),
-      dcodeRestored: !fs.existsSync(
-        path.join(sandboxRoot, ".deepagents", "agent", "skills", DEEPAGENTS_TOOLING_SKILL_NAME),
-      ),
-      hermesReportMatches: (HERMES_LIVE_PUBLISHED_TOOLING.reportSubstrings ?? []).every((sub) =>
-        hermesYaml.includes(sub),
-      ),
-      hermesSecretRedacted:
+    // 2. Hermes real bash + python staging, inspect, export report check, and restore.
+    const hermesConfigPath = path.join(sandboxRoot, ".hermes", "config.yaml");
+    fs.mkdirSync(path.dirname(hermesConfigPath), { recursive: true });
+    const originalHermesConfig = "tools:\n  tool_search:\n    enabled: 'on'\n";
+    fs.writeFileSync(hermesConfigPath, originalHermesConfig);
+
+    let hermesChecked = false;
+    let hermesReportMatches = false;
+    let hermesSecretRedacted = false;
+    let hermesConfigRestored = false;
+    let hermesSkillRemoved = false;
+    if (hasUv || hasSystemPyYaml) {
+      hermesChecked = true;
+      execFileSync("bash", ["-c", buildStageHermesToolingScript(sandboxRoot, backupRoot)], {
+        env,
+        encoding: "utf8",
+      });
+      const hermesInspectCmd = buildAgentToolingInspectCommand("hermes", sandboxRoot);
+      const hermesStdout = execFileSync(
+        "bash",
+        ["-c", hermesInspectCmd[2]!, "sh", hermesInspectCmd[4]!],
+        { env, encoding: "utf8" },
+      );
+      const hermesTooling = parseAgentToolingInspectOutput("hermes", hermesStdout);
+      const baseHermes = hermesSnapshot();
+      const parsedPolicy = YAML.parse(baseHermes.policy.document) as {
+        network_policies: Record<string, unknown>;
+      };
+      parsedPolicy.network_policies.nous_research = {
+        name: "nous_research",
+        endpoints: [
+          {
+            host: "hermes-agent.nousresearch.com",
+            port: 443,
+            protocol: "rest",
+            enforcement: "enforce",
+            rules: [
+              { allow: { method: "GET", path: "/**" } },
+              { allow: { method: "POST", path: "/**" } },
+            ],
+          },
+        ],
+        binaries: [{ path: "/usr/bin/python3" }],
+      };
+      const hermesExport = await exportSnapshots([
+        {
+          ...baseHermes,
+          policy: {
+            ...baseHermes.policy,
+            document: YAML.stringify(parsedPolicy),
+          },
+          agentTooling: hermesTooling,
+        },
+      ]);
+      const hermesYaml = hermesExport.outcome.ok ? hermesExport.writeStdout.mock.calls[0]![0] : "";
+      const hermesReportSubstrings = HERMES_LIVE_PUBLISHED_TOOLING.reportSubstrings ?? [];
+      hermesReportMatches =
+        hermesReportSubstrings.length > 0 &&
+        hermesReportSubstrings.every((sub) => hermesYaml.includes(sub));
+      hermesSecretRedacted =
         hermesExport.outcome.ok &&
         !hermesYaml.includes(HERMES_TOOLING_SKILL_SECRET_CANARY) &&
-        hermesYaml.includes(HERMES_TOOLING_SKILL_NAME),
-      hermesSkillRemoved: !fs.existsSync(
+        hermesYaml.includes(HERMES_TOOLING_MCP_SERVER) &&
+        hermesYaml.includes(HERMES_TOOLING_SKILL_NAME);
+      execFileSync("bash", ["-c", buildRestoreHermesToolingScript(sandboxRoot, backupRoot)], {
+        env,
+        encoding: "utf8",
+      });
+      hermesConfigRestored = fs.readFileSync(hermesConfigPath, "utf8") === originalHermesConfig;
+      hermesSkillRemoved = !fs.existsSync(
         path.join(sandboxRoot, ".hermes", "skills", HERMES_TOOLING_SKILL_NAME),
-      ),
+      );
+    }
+
+    return {
+      dcodeConflictOk: conflictExport.outcome.ok,
+      dcodeConflictDiagHasDrifted:
+        conflictDiag.includes("drifted") &&
+        conflictDiag.includes("spec.sandboxes[].agent.mcp.servers"),
+      dcodeCleanOk: dcodeCleanExport.outcome.ok,
+      dcodeReportMatches: [
+        "# nemoclaw-export-report: 1",
+        "# review skills.directories",
+        `# review mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}`,
+        `# omitted mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}.env`,
+      ].every((sub) => dcodeYaml.includes(sub)),
+      dcodeSecretRedacted: !dcodeYaml.includes(DEEPAGENTS_TOOLING_SECRET_CANARY),
+      dcodeRestored:
+        !fs.existsSync(path.join(sandboxRoot, ".deepagents", ".mcp.json")) &&
+        !fs.existsSync(path.join(sandboxRoot, ".deepagents", ".nemoclaw-mcp.json")) &&
+        !fs.existsSync(
+          path.join(sandboxRoot, ".deepagents", "agent", "skills", DEEPAGENTS_TOOLING_SKILL_NAME),
+        ),
+      hermesChecked,
+      hermesReportMatches,
+      hermesSecretRedacted,
+      hermesConfigRestored,
+      hermesSkillRemoved,
     };
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
