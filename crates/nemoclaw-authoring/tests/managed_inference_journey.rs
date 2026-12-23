@@ -10,7 +10,7 @@ use nemoclaw_sdk::{
         DiscoveryObservation, DiscoveryObservations, DiscoveryQuery, DiscoveryRequest,
         EngineObservation, ObservationStatus, RuntimeImagesObservation,
     },
-    hardware_discovery::{EngineFeatures, GpuObservation, HardwareObservation},
+    hardware_discovery::{GpuObservation, HardwareObservation},
 };
 use serde_json::{Value, json};
 
@@ -32,19 +32,15 @@ fn gpu(uuid: &str, name: &str, driver: u32, cc: u32, vram_gib: Option<u64>) -> G
 fn hardware(arch: &str, memory_gib: u64, gpus: Vec<GpuObservation>) -> HardwareObservation {
     HardwareObservation {
         status: ObservationStatus::Available,
-        reason: None,
         source: "host_nvidia_smi".into(),
-        engine_id: None,
         architecture: Some(arch.into()),
         operating_system: Some("linux".into()),
         memory_bytes: Some(memory_gib * GIB),
         available_memory_bytes: Some(memory_gib.saturating_sub(8) * GIB),
-        cpus: Some(16),
-        disk_free_bytes: None,
         gpu_status: ObservationStatus::Available,
         gpu_inventory_complete: true,
         gpus,
-        engine_features: EngineFeatures::default(),
+        ..HardwareObservation::unknown()
     }
 }
 

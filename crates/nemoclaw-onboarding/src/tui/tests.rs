@@ -6164,25 +6164,8 @@ fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
 
     let capabilities = Capabilities::available();
     let state = load_journey(Source::Defaults, &capabilities).unwrap();
-    let request = DiscoveryRequest {
-        compute_driver: ComputeDriver::Docker,
-        engine: "unix:///var/run/docker.sock".into(),
-    };
-    let mut wizard =
-        JourneyWizard::new(capabilities, state).with_local_engine_candidates(vec![request.clone()]);
-    wizard.remember(DiscoveryObservations::new().with(
-        DiscoveryQuery::Engine(request),
-        DiscoveryObservation::Engine(EngineObservation {
-            status: ObservationStatus::Available,
-            reason: None,
-            source: "fixture".into(),
-            server_version: Some("28.0.0".into()),
-            architecture: Some("amd64".into()),
-            operating_system: Some("linux".into()),
-            memory_bytes: Some(128 * GIB),
-            cpus: Some(16),
-        }),
-    ));
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
     let mut capacity = Capacity {
         firmware: FirmwareIdentity::Other,
         architecture: "amd64".into(),
@@ -6210,14 +6193,9 @@ fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
     // Non-DGX host gets no Express offer, but its GPU still feeds guided onboarding.
     assert!(!super::terminal::check_express(&mut wizard, ExpressMode::Offer, host).unwrap());
     wizard.begin(false);
-    // Harness, name, target -> inference:preset
-    wizard
-        .submit(Some(serde_json::json!("nvidia.fabric.openclaw")))
-        .unwrap();
-    wizard
-        .submit(Some(serde_json::json!("local-vllm")))
-        .unwrap();
-    wizard.submit(Some(serde_json::json!("docker"))).unwrap();
+    for answer in ["nvidia.fabric.openclaw", "local-vllm", "docker"] {
+        wizard.submit(Some(serde_json::json!(answer))).unwrap();
+    }
 
     let preset = wizard.question().unwrap().unwrap();
     assert_eq!(preset.id(), "inference:preset");
