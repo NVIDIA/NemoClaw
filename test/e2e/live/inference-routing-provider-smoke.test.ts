@@ -663,10 +663,12 @@ console.log(JSON.stringify({
         .at(-1);
       return { response, document, text: parseOpenClawAgentText(response.stdout) };
     };
+    // Switch to the OpenRouter onboarding default. OpenRouter serves Nemotron 3
+    // Super through one provider, and the CI key receives HTTP 404 for it.
     const alternateModel =
-      model === "nvidia/nemotron-3-super-120b-a12b"
+      model === "nvidia/nemotron-3.5-super-vl"
         ? "nvidia/nemotron-3-ultra-550b-a55b"
-        : "nvidia/nemotron-3-super-120b-a12b";
+        : "nvidia/nemotron-3.5-super-vl";
     const switchEnv = buildChildEnv(
       { ...process.env, OPENROUTER_API_KEY: apiKey },
       {
