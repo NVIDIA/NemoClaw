@@ -97,7 +97,9 @@ Choosing Local NVIDIA NIM does the following:
 - Asks for the absolute path of a file on the Docker host that holds your NGC API key, readable by UID 1000. NIM reads the key to download the model; the YAML holds only the path.
 - Asks for the NIM image. Releases don't publish NIM images, so [build the image for the model](../build-deploy/build.md#building-a-runtime-image) with NGC access. Onboarding offers only images built for the chosen model.
 
-Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced.
+Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced, except settings you changed while it was chosen.
+Switching the agent away from OpenClaw does the same.
+If you choose Local NVIDIA NIM again, onboarding keeps the NGC key file you gave it, and the image too if the model is the same.
 While Local NVIDIA NIM is chosen, onboarding refuses a gateway it can't run beside; choose another provider first.
 A template that already defines a NIM keeps its model and service settings as written.
 The first apply downloads the model into the service's cache before the agent starts.

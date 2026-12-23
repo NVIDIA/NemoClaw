@@ -120,6 +120,7 @@ impl JourneyState {
                 }
             }
             QuestionTarget::Harness => {
+                candidate.keep_local_nim_for(value.as_ref().and_then(Value::as_str))?;
                 candidate.authored.put_harness(
                     &candidate.position,
                     value.expect("required"),

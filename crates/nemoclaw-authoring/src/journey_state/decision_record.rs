@@ -22,11 +22,34 @@ pub(super) struct DecisionRecord {
     /// Questions the journey answered itself, such as an image question the
     /// engine's one image for the harness settles, until the user answers them.
     pub(super) defaulted: BTreeSet<String>,
-    /// What choosing local NIM replaced, each path with its earlier value,
-    /// which another provider choice restores.
-    pub(super) before_local_nim: Option<Vec<(String, Option<Value>)>>,
+    /// What choosing local NIM replaced, which another provider choice restores.
+    pub(super) before_local_nim: Option<Vec<ReplacedByNim>>,
+    /// The chosen NIM's model, NGC credential and image when another provider
+    /// replaced it, which choosing local NIM again reuses.
+    pub(super) left_local_nim: Option<LeftLocalNim>,
     /// The qualified settings the local NIM choice decided, which aren't asked.
     pub(super) local_nim_decided: BTreeSet<String>,
+}
+
+/// A value choosing local NIM replaced.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ReplacedByNim {
+    pub(super) path: String,
+    pub(super) before: Option<Value>,
+    /// What the NIM choice wrote there.
+    pub(super) written: Option<Value>,
+    /// Whether only the NIM choice uses the value, so leaving it always
+    /// restores the earlier one. A value other answers share is restored only
+    /// while it still holds what the NIM choice wrote.
+    pub(super) nim_only: bool,
+}
+
+/// What the user gave a chosen NIM that another provider then replaced.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LeftLocalNim {
+    pub(super) model: String,
+    pub(super) ngc_credential: Option<Value>,
+    pub(super) image: Option<Value>,
 }
 
 impl DecisionRecord {

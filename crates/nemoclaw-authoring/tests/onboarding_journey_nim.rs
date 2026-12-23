@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 const NANO: &str = "nvidia/nemotron-3-nano";
 const LLAMA: &str = "meta/llama-3.1-8b-instruct";
+const NANO_IMAGE: &str = "nc-prototype-nim-nemotron-3-nano@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MODEL: &str = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model";
 
 fn guided() -> JourneyState {
@@ -364,4 +365,124 @@ fn a_template_nim_keeps_the_model_it_was_written_with() {
             other
         );
     }
+}
+
+#[test]
+fn switching_the_agent_away_from_openclaw_removes_the_local_nim() {
+    let capabilities = Capabilities::available();
+    let mut state = choose_nim(&[]);
+    state
+        .answer(
+            &capabilities,
+            "/spec/sandboxes/assistant/harness/kind",
+            Some(json!("nvidia.fabric.hermes")),
+        )
+        .unwrap();
+    let values = state.values();
+    assert!(values.pointer("/spec/services/local-nim").is_none());
+    assert!(
+        values
+            .pointer("/spec/inferenceProviders/local-nim")
+            .is_none()
+    );
+    assert_ne!(
+        values.pointer("/spec/sandboxes/assistant/agent/inference/routes/0/providerRef"),
+        Some(&json!("local-nim"))
+    );
+    assert_ne!(
+        values.pointer("/spec/sandboxes/assistant/agent/tools"),
+        Some(&json!({"enabled": ["read", "write"]}))
+    );
+}
+
+#[test]
+fn returning_to_local_nim_keeps_the_ngc_key_file_and_image() {
+    let capabilities = Capabilities::available();
+    let mut state = choose_nim(&[]);
+    let file = "/spec/services/local-nim/ngcCredential/file";
+    let image = "/spec/services/local-nim/image";
+    state
+        .answer(&capabilities, file, Some(json!("/home/me/ngc-key")))
+        .unwrap();
+    state
+        .answer(&capabilities, image, Some(json!(NANO_IMAGE)))
+        .unwrap();
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!(ProviderPreset::NvidiaEndpoints.id())),
+        )
+        .unwrap();
+    assert!(state.values().pointer(file).is_none());
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    assert_eq!(
+        state.values().pointer(file),
+        Some(&json!("/home/me/ngc-key"))
+    );
+    assert_eq!(state.values().pointer(image), Some(&json!(NANO_IMAGE)));
+
+    // An image built for one model isn't reused for another.
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!(ProviderPreset::NvidiaEndpoints.id())),
+        )
+        .unwrap();
+    state.offer_local_nim(host(&[(NANO, "needs more GPU memory")]));
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    assert_eq!(
+        state.values().pointer(file),
+        Some(&json!("/home/me/ngc-key"))
+    );
+    assert_eq!(
+        state
+            .values()
+            .pointer("/spec/services/local-nim/model/name"),
+        Some(&json!(LLAMA))
+    );
+    assert_eq!(state.values().pointer(image), None);
+}
+
+#[test]
+fn leaving_local_nim_keeps_answers_given_while_it_was_chosen() {
+    let capabilities = Capabilities::available();
+    let base =
+        PartialDocument::from_yaml(include_bytes!("../../../examples/onboarding/openclaw.yaml"))
+            .unwrap();
+    let setting = "adapter:nvidia.fabric.openclaw:/connect_timeout_seconds";
+    let mut state = JourneyDefinition::new("guided-nim", base)
+        .ask(["inference:preset", setting])
+        .ask([JourneyScope::RouteModels])
+        .ask([JourneyScope::DeploymentFields])
+        .start(&capabilities)
+        .unwrap();
+    state.offer_local_nim(host(&[]));
+    let hosted = json!(ProviderPreset::NvidiaEndpoints.id());
+    for _ in 0..2 {
+        state
+            .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+            .unwrap();
+        state
+            .answer(&capabilities, "inference:preset", Some(hosted.clone()))
+            .unwrap();
+    }
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    state
+        .answer(&capabilities, setting, Some(json!(45)))
+        .unwrap();
+    state
+        .answer(&capabilities, "inference:preset", Some(hosted))
+        .unwrap();
+    let settings = &state.values()["spec"]["sandboxes"]["assistant"]["harness"]["settings"];
+    assert_eq!(settings["connect_timeout_seconds"], 45);
+    assert!(settings.get("tools").is_none(), "{settings}");
+    assert!(state.values().pointer("/spec/services").is_none());
 }

@@ -4,6 +4,7 @@
 //! The local NVIDIA NIM provider choice: a qualified NIM service on this
 //! machine's GPU, and the agent settings it was qualified with.
 
+use super::decision_record::{LeftLocalNim, ReplacedByNim};
 use super::*;
 use crate::local_nim::NimModel;
 
@@ -108,24 +109,31 @@ impl JourneyState {
             .any(|other| other != route_index);
         let before = self.authored.values.clone();
         let replaced = [
-            hosted_path.clone(),
-            format!("/spec/inferenceProviders/{SERVICE}"),
-            format!("/spec/services/{SERVICE}"),
-            format!("{route}/providerRef"),
-            format!("{route}/overrides"),
-            format!("{agent}/tools"),
-            format!("{agent}/skills"),
-            format!("{sandbox}/harness/settings"),
-        ]
-        .map(|path| {
-            let value = before.pointer(&path).cloned();
-            (path, value)
-        });
+            (hosted_path.clone(), false),
+            (format!("/spec/inferenceProviders/{SERVICE}"), true),
+            (format!("/spec/services/{SERVICE}"), true),
+            (format!("{route}/providerRef"), true),
+            (format!("{route}/overrides"), true),
+            (format!("{agent}/tools"), false),
+            (format!("{agent}/skills"), false),
+            (format!("{sandbox}/harness/settings/tools"), false),
+        ];
         let uid = before
             .pointer("/metadata/uid")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let mut service = model.service_settings();
+        // Choosing local NIM again keeps what the user gave it before.
+        if let Some(left) = &self.decisions.left_local_nim {
+            if let Some(credential) = &left.ngc_credential {
+                service["ngcCredential"] = credential.clone();
+            }
+            if left.model == model.name
+                && let Some(image) = &left.image
+            {
+                service["image"] = image.clone();
+            }
+        }
         // The gateway's default network is 172.30.N.0/24 from the same digest.
         service["backendNetworkCIDR"] = Value::String(format!(
             "172.31.{}.0/24",
@@ -170,12 +178,31 @@ impl JourneyState {
             Some(serde_json::json!({"toolSearch": false, "codeMode": false})),
         )?;
         self.decisions.selected_presets.remove(&route_index);
-        self.decisions.before_local_nim = Some(replaced.to_vec());
+        self.decisions.before_local_nim = Some(
+            replaced
+                .into_iter()
+                .map(|(path, nim_only)| ReplacedByNim {
+                    before: before.pointer(&path).cloned(),
+                    written: self.authored.values.pointer(&path).cloned(),
+                    path,
+                    nim_only,
+                })
+                .collect(),
+        );
         self.reopen_changed(&before, INFERENCE_PRESET);
         self.decide_qualified_settings()?;
         self.decisions
             .reopen(&format!("{route}/overrides/model"), INFERENCE_PRESET);
         self.decisions.forget_model_settings(route_index);
+        Ok(())
+    }
+
+    /// Leave the chosen local NIM before the sandbox switches to `harness`,
+    /// unless it's the harness the NIM models were qualified with.
+    pub(super) fn keep_local_nim_for(&mut self, harness: Option<&str>) -> Result<(), Diagnostics> {
+        if self.chose_local_nim() && harness != Some(QUALIFIED_HARNESS) {
+            self.leave_local_nim()?;
+        }
         Ok(())
     }
 
@@ -190,9 +217,37 @@ impl JourneyState {
         for decided in std::mem::take(&mut self.decisions.local_nim_decided) {
             self.decisions.accepted.remove(&decided);
         }
+        let service = format!("/spec/services/{SERVICE}");
+        if let Some(chosen) = self.authored.values.pointer(&service) {
+            self.decisions.left_local_nim = Some(LeftLocalNim {
+                model: chosen
+                    .pointer("/model/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                ngc_credential: chosen.get("ngcCredential").cloned(),
+                image: chosen.get("image").cloned(),
+            });
+        }
         let before = self.authored.values.clone();
-        for (path, value) in replaced {
-            self.authored.put_sdk_field(&path, value)?;
+        for replaced in replaced {
+            let current = before.pointer(&replaced.path).cloned();
+            if replaced.nim_only || current == replaced.written {
+                self.authored
+                    .put_sdk_field(&replaced.path, replaced.before)?;
+            }
+        }
+        // Drop the settings object left empty without the NIM's tool settings.
+        let sandbox = sandbox_path(&self.authored.values).unwrap_or_default();
+        let settings = format!("{sandbox}/harness/settings");
+        if self
+            .authored
+            .values
+            .pointer(&settings)
+            .and_then(Value::as_object)
+            .is_some_and(Map::is_empty)
+        {
+            self.authored.put_sdk_field(&settings, None)?;
         }
         if self
             .authored
