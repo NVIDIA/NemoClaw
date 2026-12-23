@@ -20,7 +20,7 @@ Run an example with the [shared run procedure](../../examples/README.md#prepare-
 Replace the IDs in the example's row with your own.
 Give each deployment its own bot: the examples assume that one agent receives the bot's messages.
 
-A reply has been verified for the Slack and Discord examples only; [#14986](https://github.com/NVIDIA/NemoClaw/issues/14986) tracks the rest.
+A reply has been verified for the Slack and Discord examples and for the Hermes Teams example; [#14986](https://github.com/NVIDIA/NemoClaw/issues/14986) tracks the rest.
 The Telegram and Teams sections say what is untested for each.
 
 ## Parts of a Channel Configuration
@@ -347,7 +347,8 @@ Teams sends each message to the bot's messaging endpoint, which is a public HTTP
 A Teams agent therefore needs an inbound route that the other channels don't: the harness listens on port 3978 in the sandbox, a service exposure makes that listener reachable at a URL the gateway serves, and a public route of your own forwards to that URL.
 
 The examples configure direct messages only, as Fabric's guides do for Teams.
-No Teams message has been exchanged with these examples, so deliveries from Teams, replies, the sender rules, and the public route are untested.
+The Hermes example has answered a direct message from a sender on its allowlist, delivered through a public route.
+A reply from the OpenClaw example hasn't been verified, and a sender outside the allowlist is untested for both.
 
 1. Register a single-tenant bot for Teams in your Microsoft Entra tenant, with a client secret, and install its app in Teams.
    The native guides list the steps and the permissions.
@@ -490,16 +491,18 @@ A successful apply lists the exposure's URL under **Service URLs**, as [Exposing
 With a managed Docker gateway, the URL has the form `http://WORKSPACE--assistant--teams.openshell.localhost:PORT/`.
 The gateway serves it on the gateway's own port and picks the sandbox from the request's host name.
 
-NemoClaw doesn't create the public route, and no public route has been run with these examples.
+NemoClaw doesn't create the public route.
 Put a reverse proxy of your own on the gateway's host, and point any tunnel at that proxy, never at the gateway's port:
 
-- It serves HTTPS with a certificate that Teams trusts.
+- It serves HTTPS with a certificate that Teams trusts, unless a tunnel in front of it does.
 - It forwards only `POST /api/messages`, to `http://127.0.0.1:PORT/api/messages`.
 - It sets the `Host` header to the service URL's host name on every request, in place of the caller's.
 
 A managed Docker gateway's listener is plain HTTP on the host's loopback address, and it also serves the gateway's own API without user authentication.
 A route that passes the caller's host name through doesn't reach the exposure, and a route that forwards the whole port publishes that API.
 Then set the bot's messaging endpoint to the public URL with the path `/api/messages`.
+A tunnel that serves HTTPS and ends at such a proxy has carried a direct message to the Hermes example, with the proxy listening in plain HTTP on the host's loopback address.
+A proxy that serves HTTPS itself is untested.
 
 To check the exposure without Teams, send it a request that carries no bearer token.
 On the gateway's host, with the service URL's host name as `SERVICE_HOST` and the gateway's port as `PORT`:
