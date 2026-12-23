@@ -486,3 +486,31 @@ fn leaving_local_nim_keeps_answers_given_while_it_was_chosen() {
     assert!(settings.get("tools").is_none(), "{settings}");
     assert!(state.values().pointer("/spec/services").is_none());
 }
+
+#[test]
+fn changing_the_nim_model_after_its_image_asks_for_the_new_models_image() {
+    let capabilities = Capabilities::available();
+    let mut state = choose_nim(&[]);
+    let file = "/spec/services/local-nim/ngcCredential/file";
+    let image = "/spec/services/local-nim/image";
+    state
+        .answer(&capabilities, file, Some(json!("/home/me/ngc-key")))
+        .unwrap();
+    state
+        .answer(&capabilities, image, Some(json!(NANO_IMAGE)))
+        .unwrap();
+    state
+        .answer(&capabilities, MODEL, Some(json!(LLAMA)))
+        .unwrap();
+    assert_eq!(state.values().pointer(image), None);
+    assert_eq!(
+        state.values().pointer(file),
+        Some(&json!("/home/me/ngc-key"))
+    );
+    let resolution = state.resolve(&capabilities).unwrap();
+    assert!(resolution.question(image).is_some());
+    let llama_image = format!("nc-prototype-nim-llama-3-1-8b@sha256:{}", "b".repeat(64));
+    state
+        .answer(&capabilities, image, Some(json!(llama_image)))
+        .unwrap();
+}

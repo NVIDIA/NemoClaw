@@ -240,6 +240,9 @@ impl JourneyState {
                     candidate.authored.generated_gateway_engine = false;
                 }
                 // A template's NIM keeps the model it was written with.
+                let nim_model_answer = candidate.chose_local_nim()
+                    && candidate.route_nim().is_some()
+                    && candidate.route_model_path().as_deref() == Some(path.as_str());
                 if candidate.chose_local_nim()
                     && candidate.route_nim().is_some()
                     && candidate.route_model_path().as_deref() == Some(path.as_str())
@@ -268,10 +271,12 @@ impl JourneyState {
                     )?;
                     candidate.authored.sync_gateway_port()?;
                 }
-                if self
-                    .definition
-                    .ask_scopes
-                    .contains(&JourneyScope::DeploymentFields)
+                // Another NIM model needs its own image, which is asked again.
+                if !nim_model_answer
+                    && self
+                        .definition
+                        .ask_scopes
+                        .contains(&JourneyScope::DeploymentFields)
                     && !self
                         .definition
                         .for_harness(harness_kind(&self.authored.values))

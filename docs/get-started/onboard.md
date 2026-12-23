@@ -99,6 +99,7 @@ Choosing Local NVIDIA NIM does the following:
 
 Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced, except settings you changed while it was chosen.
 Switching the agent away from OpenClaw does the same.
+Choosing another NIM model keeps the NGC key file and asks for an image built for that model.
 If you choose Local NVIDIA NIM again, onboarding keeps the NGC key file you gave it, and the image too if the model is the same.
 While Local NVIDIA NIM is chosen, onboarding refuses a gateway it can't run beside; choose another provider first.
 A template that already defines a NIM keeps its model and service settings as written.
