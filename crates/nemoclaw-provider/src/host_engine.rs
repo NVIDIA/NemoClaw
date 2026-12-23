@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `host_engine`: a container engine's facts and advertised hardware, from one
 //! read of its API. It never runs a collector or a probe container.
-use crate::provider::ConfiguredBackend;
+use crate::configured_backend::ConfiguredBackend;
 use async_trait::async_trait;
 use nemoclaw_discovery::{ObservationStatus, observe_host};
 use serde::{Deserialize, Serialize};

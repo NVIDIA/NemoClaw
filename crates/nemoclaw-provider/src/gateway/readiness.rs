@@ -3,7 +3,7 @@
 //! Waits for a managed Docker gateway process to serve its API.
 
 use super::process::ManagedGateway;
-use crate::provider::ConfiguredBackend;
+use crate::configured_backend::ConfiguredBackend;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
