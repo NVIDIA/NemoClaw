@@ -1103,9 +1103,10 @@ channel, then uses the shared Hermes export fixture to run both real CLI launche
 names Discord as the channel it expects the export to publish. Both launchers must publish a
 document that holds the Discord integration, keeps only the policy endpoints that bind no source
 provider, and names the channel in the export report, and neither may expose a credential. The
-E2E support tests cover the integration, policy, and report checks with the exporter's real
-output. They also cover the refusal selection and category comparison for a messaging plan that
-cannot be verified.
+fixture parses both documents with the pinned V1 consumer, so this catalogue row needs the pinned
+`protoc`. The E2E support tests cover the integration, policy, and report checks with the
+exporter's real output. They also cover the refusal selection and category comparison for a
+messaging plan that cannot be verified.
 The target owns the shared export fixture in the catalogue so fixture changes select this live check.
 The target removes redundant CLI-presence, sandbox-list, and standalone provider-get probes: later
 live commands use both CLIs, read the persisted sandbox entry, and require the named provider to be
