@@ -103,7 +103,7 @@ fn string_end(source: &str, start: usize) -> Result<usize, Unsupported> {
                 b'\\' => index += 2,
                 b'"' => return Ok(index + 1),
                 b'\n' => return Err(Unsupported("a line break in a quoted string")),
-                _ => index += 1,
+                _ => index += rest.chars().next().map_or(1, char::len_utf8),
             }
         }
     }
@@ -273,6 +273,16 @@ mod tests {
         assert_eq!(
             replace_literal("a$nc-1 nc-1", "nc-1", "${w}"),
             "a$nc-1 ${w}"
+        );
+    }
+
+    #[test]
+    fn non_ascii_strings_inside_interpolations_keep_character_boundaries() {
+        assert_eq!(interpolation_only(r#"${ "café" }"#), Some("\"café\""));
+        let source = r#"préfixe ${format("%s", "日本語")} suffix"#;
+        assert_eq!(
+            quoted(source).unwrap(),
+            r#""préfixe ${format("%s", "日本語")} suffix""#
         );
     }
 }
