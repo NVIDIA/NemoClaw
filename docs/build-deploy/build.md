@@ -365,7 +365,9 @@ The following table lists the build command and local image for each service:
 | NVIDIA NIM with Llama 3.1 8B Instruct | `docker buildx bake nim-llama-3-1-8b` | `nc-prototype-nim-llama-3-1-8b:rust-v1` | [Native NIM](../agents-inference/models.md#native-nim-candidate) |
 
 Each NIM image serves one model and names it in its `org.nemoclaw.nim.model` label.
-A plan refuses a NIM image whose label doesn't match the service's `model.name`, and onboarding offers only images built for the chosen model.
+A plan refuses a NIM image whose label is missing or doesn't match the service's `model.name`, and onboarding offers only images built for the chosen model.
+Rebuild NIM images built before these targets existed, which carry no label.
+For another model, build `image/nim/Dockerfile` with the model's NGC image as `NIM_BASE` and its name as `NIM_MODEL`.
 `docker buildx bake runtimes` doesn't build the NIM images.
 
 To build a runtime image and select it, perform the following steps:

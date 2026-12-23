@@ -78,16 +78,16 @@ To skip the offer, run `nemoclaw onboard --no-express`; to start Express without
 ## Running a Local NVIDIA NIM
 
 The provider question can offer **Local NVIDIA NIM**, which serves the model from a [native NIM](../agents-inference/models.md#native-nim-candidate) on this machine's GPU instead of a hosted endpoint, as NemoClaw v0's experimental local NIM choice did.
-It is offered for OpenClaw, the harness its models are qualified with.
+It is offered for OpenClaw, the harness its models are qualified with, when the gateway is managed and runs on this machine's local Docker engine; Podman, a remote engine, and a cluster don't run it.
 
 Onboarding reads the machine's GPUs with `nvidia-smi` and offers each qualified model that one GPU runs:
 
 | Model | Requirements |
 |---|---|
-| Nemotron 3 Nano 30B, FP8 (default) | Linux on AMD64; one NVIDIA GPU with 40 GiB of memory, compute capability 8.9 or later, and driver 580 or later |
+| Nemotron 3 Nano 30B, FP8 (default) | Linux on AMD64 with at least 32 GiB of memory; one NVIDIA GPU with 40 GiB of memory, compute capability 8.9 or later, and driver 580 or later |
 | Llama 3.1 8B Instruct, BF16 | The same |
 
-If the GPUs can't be read or no model fits, the provider question doesn't offer Local NVIDIA NIM and says why, and it names each model that doesn't fit.
+If the GPUs can't be read, you skip the GPU check with Esc, or no model fits, the provider question doesn't offer Local NVIDIA NIM and says why, and it names each model that doesn't fit.
 On a machine with several GPUs, the saved file selects the GPU that was checked by UUID in the service's `container.gpuDevices`, so the file is specific to that machine.
 
 Choosing Local NVIDIA NIM does the following:
@@ -98,6 +98,8 @@ Choosing Local NVIDIA NIM does the following:
 - Asks for the NIM image. Releases don't publish NIM images, so [build the image for the model](../build-deploy/build.md#building-a-runtime-image) with NGC access. Onboarding offers only images built for the chosen model.
 
 Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced.
+While Local NVIDIA NIM is chosen, onboarding refuses a gateway it can't run beside; choose another provider first.
+A template that already defines a NIM keeps its model and service settings as written.
 The first apply downloads the model into the service's cache before the agent starts.
 
 NemoClaw v0 also listed the following NIM models, which v1 doesn't offer:

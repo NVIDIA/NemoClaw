@@ -78,7 +78,7 @@ Other NIM engines and distributed inference are unsupported.
 Distributed inference is outside the scope of parity with NemoClaw v0.
 
 Build the opt-in Bake target for the model, `nim-nemotron-3-nano` or `nim-llama-3-1-8b`, and select its resulting immutable image digest, as [building a runtime image](../build-deploy/build.md#building-a-runtime-image) describes.
-It adds the supervisor to the pinned NIM image without modifying native scripts or nginx, and labels the image with the model it serves; a plan refuses an image built for another model.
+It adds the supervisor to the pinned NIM image without modifying native scripts or nginx, and labels the image with the model it serves; a plan refuses an image built for another model, or one without the label, such as an image built before the per-model targets.
 NGC image access and model entitlement remain operator prerequisites.
 The [NIM integration case](../../crates/nemoclaw-e2e/cases/docker-openclaw-nim.yaml) describes the fields.
 Its placeholder image digests aren't deployable.

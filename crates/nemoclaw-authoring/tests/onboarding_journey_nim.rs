@@ -278,3 +278,90 @@ fn on_a_machine_with_several_gpus_the_nim_service_selects_the_one_that_was_check
         "another model keeps the GPU"
     );
 }
+
+/// The guided journey started from `values` instead of the OpenClaw example.
+fn guided_from(values: &Value) -> JourneyState {
+    let capabilities = Capabilities::available();
+    let base = PartialDocument::from_yaml(values.to_string().as_bytes()).unwrap();
+    JourneyDefinition::new("guided-nim", base)
+        .ask([
+            "/spec/sandboxes/assistant/harness/kind",
+            "/spec/gateway/target",
+            "inference:preset",
+        ])
+        .ask([JourneyScope::InferenceApi])
+        .ask([JourneyScope::RouteModels])
+        .ask([JourneyScope::DeploymentFields])
+        .ask([MODEL])
+        .start(&capabilities)
+        .unwrap()
+}
+
+fn example() -> Value {
+    guided().values().clone()
+}
+
+#[test]
+fn local_nim_is_offered_only_beside_a_managed_gateway_on_local_docker() {
+    let mut remote = example();
+    remote["spec"]["gateway"]["target"]["docker"]["engine"] = json!("ssh://builder@gpu-host");
+    let mut podman = example();
+    podman["spec"]["gateway"]["target"] = json!({"podman": {}});
+    for values in [remote, podman] {
+        let mut state = guided_from(&values);
+        state.offer_local_nim(host(&[]));
+        assert!(
+            !preset_choices(&state).contains(&json!(LOCAL_NIM)),
+            "{}",
+            values["spec"]["gateway"]
+        );
+        let resolution = state.resolve(&Capabilities::available()).unwrap();
+        let note = resolution.question("inference:preset").unwrap().note();
+        assert!(
+            note.is_some_and(|note| note.contains("local Docker engine")),
+            "{note:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chosen_local_nim_keeps_the_gateway_on_local_docker() {
+    let capabilities = Capabilities::available();
+    let mut state = guided_from(&example());
+    state.offer_local_nim(host(&[]));
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    let before = state.values().clone();
+    let error = state
+        .answer(&capabilities, "/spec/gateway/target", Some(json!("podman")))
+        .unwrap_err();
+    assert!(error.to_string().contains("local Docker engine"), "{error}");
+    assert_eq!(state.values(), &before);
+}
+
+#[test]
+fn a_template_nim_keeps_the_model_it_was_written_with() {
+    let capabilities = Capabilities::available();
+    let mut template = choose_nim(&[]).values().clone();
+    let other = "meta/llama-3.3-70b-instruct";
+    template["spec"]["services"]["local-nim"]["model"]["name"] = json!(other);
+    *template.pointer_mut(MODEL).unwrap() = json!(other);
+    for host in [LocalNimHost::Unread, host(&[])] {
+        let mut state = guided_from(&template);
+        state.offer_local_nim(host);
+        state
+            .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+            .unwrap();
+        let resolution = state.resolve(&capabilities).unwrap();
+        let question = resolution.question(MODEL).expect("the model is asked");
+        assert!(question.choices().is_empty(), "{:?}", question.choices());
+        state
+            .answer(&capabilities, MODEL, Some(json!(other)))
+            .unwrap();
+        assert_eq!(
+            state.values()["spec"]["services"]["local-nim"]["model"]["name"],
+            other
+        );
+    }
+}

@@ -134,9 +134,16 @@ async fn observe(
         .find(|(key, value)| labels.and_then(|labels| labels.get(*key)) != Some(*value))
         .map(|(key, _)| key)
     {
+        // A NIM image serves one model; images from the earlier NIM target
+        // and other self-built ones name none.
+        let advice = if key == nemoclaw_sdk::services::installers::NIM_MODEL_LABEL {
+            "; the image must be built for this service's model: rebuild it with docker buildx bake nim, or for another model, build image/nim/Dockerfile with that model's NIM_BASE and NIM_MODEL"
+        } else {
+            ""
+        };
         return Err(Error::Configuration(
             nemoclaw_sdk::config::ConfigError::from(format!(
-                "image label {key} is missing or does not match the required value"
+                "image label {key} is missing or does not match the required value{advice}"
             )),
         ));
     }
@@ -233,6 +240,33 @@ mod tests {
     use crate::docker::fixture::Fixture;
     use nemoclaw_sdk::{compile, config::Document};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn an_unlabeled_nim_image_is_refused_with_how_to_rebuild_it() {
+        let model = nemoclaw_sdk::services::installers::NIM_MODEL_LABEL;
+        let required = Requirements {
+            engine: "unix:///var/run/docker.sock".into(),
+            image: format!("nim@sha256:{}", "a".repeat(64)),
+            architecture: "amd64".into(),
+            labels: [
+                ("org.nemoclaw.backend".into(), "nim".into()),
+                (model.into(), "nvidia/nemotron-3-nano".into()),
+            ]
+            .into(),
+        };
+        // Built by the earlier NIM target, which labeled no model.
+        let image = json!({"Id":"sha256:runtime", "Os":"linux", "Architecture":"amd64",
+            "Config":{"Labels":{"org.nemoclaw.backend":"nim"}}});
+        let fixture =
+            Fixture::engine(move |_| Some((200, serde_json::to_vec(&image).unwrap()))).await;
+        let connections = Connections::fixed([fixture.engine_for(&required.engine)]).unwrap();
+        let message = observe(&connections, &required, None, true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains(model), "{message}");
+        assert!(message.contains("docker buildx bake nim"), "{message}");
+    }
 
     #[test]
     fn requirements_validate_offline_and_defer_unknown_values() {

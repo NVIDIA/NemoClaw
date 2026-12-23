@@ -4714,6 +4714,13 @@ async fn escape_cancels_the_express_host_read_and_ctrl_c_cancels_onboarding() {
     assert!(continued.unwrap());
     assert!(wizard.express.is_none());
     assert!(!host_pending(&wizard));
+    // The provider question says why it offers no local NIM.
+    let resolution = wizard.resolution().unwrap();
+    let note = resolution
+        .question("inference:preset")
+        .and_then(|question| question.note())
+        .unwrap_or_default();
+    assert!(note.contains("GPU check was skipped"), "{note}");
     let (cancelled, _) =
         run_with_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)).await;
     let err = cancelled.unwrap_err();

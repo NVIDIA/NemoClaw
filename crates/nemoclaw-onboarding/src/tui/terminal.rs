@@ -912,8 +912,12 @@ pub(super) async fn prepare_before_input(
             if express == ExpressMode::Require {
                 return Err(Error::Cancelled.into());
             }
-            // Esc cancels the read: the welcome screen offers no Express.
+            // Esc cancels the read: the welcome screen offers no Express, and
+            // the provider question says why it offers no local NIM.
             wizard.express_checked = true;
+            wizard.offer_local_nim(nemoclaw_authoring::LocalNimHost::Unreadable(
+                "the GPU check was skipped".into(),
+            ));
             return Ok(true);
         };
         wizard.express_checked = true;

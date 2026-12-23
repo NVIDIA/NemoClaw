@@ -238,7 +238,9 @@ impl JourneyState {
                 if *role == SdkFieldRole::GatewayEngine {
                     candidate.authored.generated_gateway_engine = false;
                 }
-                if candidate.route_nim().is_some()
+                // A template's NIM keeps the model it was written with.
+                if candidate.chose_local_nim()
+                    && candidate.route_nim().is_some()
                     && candidate.route_model_path().as_deref() == Some(path.as_str())
                     && let Some(name) = value.as_ref().and_then(Value::as_str)
                 {
@@ -246,6 +248,15 @@ impl JourneyState {
                         diagnostic("journey", "A local NIM serves only its qualified models.")
                     })?;
                     candidate.put_nim_model(model)?;
+                }
+                if candidate.chose_local_nim()
+                    && let Some(reason) =
+                        super::local_nim::gateway_blocks_nim(&candidate.authored.values)
+                {
+                    return Err(diagnostic(
+                        "journey",
+                        &format!("{reason} Choose another provider first."),
+                    ));
                 }
                 if matches!(
                     role,

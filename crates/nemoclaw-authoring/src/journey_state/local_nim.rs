@@ -18,10 +18,29 @@ pub(super) fn offered_nim_models(
     values: &Value,
     host: &crate::local_nim::LocalNimHost,
 ) -> Vec<&'static NimModel> {
-    if harness_kind(values) != Some(QUALIFIED_HARNESS) {
+    if harness_kind(values) != Some(QUALIFIED_HARNESS) || gateway_blocks_nim(values).is_some() {
         return Vec::new();
     }
     host.models()
+}
+
+/// Why `values`' gateway can't run the NIM this choice writes, which runs
+/// beside a managed gateway on this machine's Docker engine. `None` while
+/// the gateway allows it or is still unchosen.
+pub(super) fn gateway_blocks_nim(values: &Value) -> Option<&'static str> {
+    let management = values
+        .pointer("/spec/gateway/management")
+        .and_then(Value::as_str);
+    let target = super::paths::gateway_target(values);
+    let engine = values
+        .pointer("/spec/gateway/target/docker/engine")
+        .and_then(Value::as_str);
+    (management.is_some_and(|management| management != "managed")
+        || target.is_some_and(|target| target != "docker")
+        || engine.is_some_and(|engine| nemoclaw_sdk::config::engine_socket(engine).is_none()))
+    .then_some(
+        "Local NVIDIA NIM runs only beside a managed gateway on this machine's local Docker engine.",
+    )
 }
 
 /// Why the provider question doesn't offer local NIM, or some of its models,
@@ -34,10 +53,19 @@ pub(super) fn local_nim_note(
         return (*host != crate::local_nim::LocalNimHost::Unread)
             .then(|| "Local NVIDIA NIM is qualified with OpenClaw only.".to_owned());
     }
+    if let Some(reason) = gateway_blocks_nim(values) {
+        return Some(reason.to_owned());
+    }
     host.note()
 }
 
 impl JourneyState {
+    /// Whether the selected route's NIM is the one the provider choice
+    /// wrote, rather than one the template came with.
+    pub(super) fn chose_local_nim(&self) -> bool {
+        self.decisions.before_local_nim.is_some()
+    }
+
     pub(super) fn offered_nim_models(&self) -> Vec<&'static NimModel> {
         offered_nim_models(&self.authored.values, &self.local_nim)
     }

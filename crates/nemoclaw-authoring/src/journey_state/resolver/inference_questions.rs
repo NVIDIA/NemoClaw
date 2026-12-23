@@ -199,8 +199,10 @@ impl QuestionResolver<'_> {
             });
         }
 
-        // A local NIM serves only the qualified models this machine runs.
+        // A local NIM the provider choice wrote serves only the qualified
+        // models this machine runs; a template's NIM keeps its own.
         if route_nim.is_some()
+            && self.decisions.before_local_nim.is_some()
             && let Some(path) = self.route_model_path()
             && let Some(question) = questions.iter_mut().find(|question| question.id == path)
         {
