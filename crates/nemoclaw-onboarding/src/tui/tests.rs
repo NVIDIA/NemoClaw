@@ -243,6 +243,61 @@ fn a_field_that_takes_text_or_an_object_accepts_plain_text() {
 }
 
 #[test]
+fn enter_on_a_suggestion_keeps_its_type() {
+    use nemoclaw_authoring::{JourneyScope, LOCAL_NIM, LocalNimHost, NIM_MODELS};
+
+    // The Llama NIM's `tools_in_user_message: false` has no declared type;
+    // saved as the text "false", the chat template reads it as true.
+    let capabilities = Capabilities::available();
+    let mut chosen = JourneyDefinition::new(
+        "nim",
+        PartialDocument::from_yaml(include_bytes!(
+            "../../../../examples/onboarding/openclaw.yaml"
+        ))
+        .unwrap(),
+    )
+    .ask(["inference:preset"])
+    .start(&capabilities)
+    .unwrap();
+    chosen.offer_local_nim(LocalNimHost::Read {
+        gpu: None,
+        models: NIM_MODELS
+            .iter()
+            .map(|model| (model.name.to_owned(), None))
+            .collect(),
+    });
+    chosen
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(serde_json::json!(LOCAL_NIM)),
+        )
+        .unwrap();
+    let mut values = chosen.values().clone();
+    values["spec"]["services"]["local-nim"]["model"]["chatTemplateKwargs"] =
+        serde_json::json!({"tools_in_user_message": false});
+    let state = JourneyDefinition::new(
+        "template-nim",
+        PartialDocument::from_yaml(values.to_string().as_bytes()).unwrap(),
+    )
+    .ask([JourneyScope::DeploymentFields])
+    .start(&capabilities)
+    .unwrap();
+    let id = "/spec/services/local-nim/model/chatTemplateKwargs/tools_in_user_message";
+    let question = state
+        .resolve(&capabilities)
+        .unwrap()
+        .question(id)
+        .cloned()
+        .expect("a template's NIM chat template setting is asked");
+    let wizard = JourneyWizard::new(capabilities, state);
+    assert_eq!(
+        wizard.answer_from_input(&question).unwrap(),
+        Some(serde_json::json!(false))
+    );
+}
+
+#[test]
 fn resolver_failure_is_not_reported_as_a_finished_questionnaire() {
     use nemoclaw_sdk::fabric_catalog::FabricCatalog;
 

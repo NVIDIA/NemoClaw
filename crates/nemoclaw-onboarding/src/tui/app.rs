@@ -663,11 +663,14 @@ impl JourneyWizard {
             }
             return Ok(question.choices().get(self.choice_index(question)).cloned());
         }
-        let raw = if self.input.is_empty() {
-            self.placeholder(question).unwrap_or_default()
-        } else {
-            self.input.clone()
-        };
+        // Enter on the suggestion answers with it as it is, keeping its type.
+        if self.input.is_empty()
+            && self.placeholder(question).is_some()
+            && let Some(suggested) = question.suggestion()
+        {
+            return Ok(Some(suggested.clone()));
+        }
+        let raw = self.input.clone();
         if raw.trim().is_empty() {
             return if !question.omittable() {
                 Err("A value is required.".into())
