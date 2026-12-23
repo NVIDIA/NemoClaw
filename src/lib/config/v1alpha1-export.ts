@@ -94,9 +94,15 @@ export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.hermes"
   | "nvidia.fabric.openclaw";
 
-/** OpenClaw's external plugin settings, which the Fabric adapter passes to OpenClaw unchanged. */
+export type V1Alpha1ExportInterfaces = Readonly<{
+  dashboard?: Readonly<{ port: number }>;
+  terminal?: Readonly<{ port: number }>;
+}>;
+
+/** Harness settings passed to the selected Fabric adapter. */
 export type V1Alpha1ExportHarnessSettings = Readonly<{
-  plugins: Readonly<{
+  interfaces?: V1Alpha1ExportInterfaces;
+  plugins?: Readonly<{
     external: Readonly<{
       paths: readonly string[];
       entries: Readonly<Partial<Record<WebSearchProvider, Readonly<{ enabled: true }>>>>;

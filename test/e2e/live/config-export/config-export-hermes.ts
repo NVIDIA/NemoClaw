@@ -543,7 +543,9 @@ export async function verifyHermesConfigExportLive(
       nemohermesDriftDiagnostics.includes("drifted"),
     agentImageMatches:
       sandbox.image.ref === consumer.expected.sandboxes[input.sandboxName]?.imageRef,
-    interfacesOmitted: !("settings" in sandbox.harness),
+    interfacesOmitted: isDeepStrictEqual(sandbox.harness.settings, {
+      interfaces: { terminal: { port: 9119 } },
+    }),
     dashboardRuntimeMatches: await dashboardRuntimeMatches(input),
     inferenceEndpointMatches: hostedProvider?.endpoint === entry.endpointUrl,
     launchersSucceeded,
