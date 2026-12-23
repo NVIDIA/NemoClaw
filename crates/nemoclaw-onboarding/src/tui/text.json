@@ -253,8 +253,13 @@
     },
     "inference:preset": {
       "title": "Which model provider should your agent use?",
-      "description": "You'll be asked for an API key later; it's kept out of the YAML.",
+      "description": "Hosted providers ask for an API key at deploy time (kept out of the YAML); local GPU choices run a managed model server on this machine.",
       "step": "Provider"
+    },
+    "inference:managed_model": {
+      "title": "Which local model should your agent use?",
+      "description": "Choose a qualified model for this machine's GPU and memory.",
+      "step": "Model"
     },
     "network:tier": {
       "title": "How much internet access should your agent start with?",

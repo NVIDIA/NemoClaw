@@ -31,6 +31,15 @@ impl QuestionResolver<'_> {
                 {
                     continue;
                 }
+                if field.schema != Value::Bool(false)
+                    && self.decisions.managed_routes.values().any(|managed| {
+                        let prefix =
+                            format!("/spec/services/{}/", escape_pointer(&managed.service));
+                        field.path.starts_with(&prefix) && field.path != format!("{prefix}image")
+                    })
+                {
+                    continue;
+                }
                 if self.decisions.accepted.contains(&field.path)
                     || questions.iter().any(|question| question.id == field.path)
                     || known_engine.as_ref() == Some(&field.path)

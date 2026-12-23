@@ -13,20 +13,22 @@ use nemoclaw_sdk::discovery::{
     AgentImagesRequest, DiscoveryObservations, DiscoveryRequest, ObservationStatus,
     RuntimeImagesRequest,
 };
+use nemoclaw_sdk::hardware_discovery::HardwareObservation;
 use nemoclaw_sdk::inference_discovery::AuthenticationStatus;
 use nemoclaw_sdk::json_schema::schema_accepts;
 use serde_json::{Map, Value};
 
 use crate::{
-    Capabilities, CompatibilityStatus, Diagnostics, DiscoveryAssessment, PartialAssessment,
-    PartialDocument, PartialIssueKind, ProviderPreset,
+    Capabilities, CompatibilityStatus, Diagnostics, DiscoveryAssessment, ManagedServiceKind,
+    PartialAssessment, PartialDocument, PartialIssueKind, ProviderPreset,
     diagnostics::diagnostic,
     identity::new_deployment_uid,
     journey_definition::{
-        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, NETWORK_PRESETS, NETWORK_TIER,
-        adapter_field, adapter_schema, harness_question, is_harness_question, native_field,
-        sandbox_path,
+        INFERENCE_PRESET, JourneyDefinition, JourneyScope, MANAGED_MODEL, NAME, NETWORK_PRESETS,
+        NETWORK_TIER, adapter_field, adapter_schema, harness_question, is_harness_question,
+        native_field, sandbox_path,
     },
+    managed_models::{QualifiedManagedModel, qualifying_models},
     sdk_schema::{
         finite_choices, sdk_discriminator, sdk_exclusive_required_fields, sdk_field_possible,
         sdk_field_schema, sdk_field_schema_for, sdk_selected_branch, sdk_variant_choice,
@@ -75,13 +77,34 @@ enum QuestionTarget {
     NetworkPresets,
     NetworkTier,
     Harness,
-    SdkField { path: String, role: SdkFieldRole },
-    StructuralForm { path: String },
-    RouteSelection { routes: Vec<(String, usize)> },
-    InferencePreset { route: usize },
-    AdapterSetting { adapter: String, pointer: String },
-    WorkflowSetting { pointer: String },
-    ModelSetting { route: usize, pointer: String },
+    SdkField {
+        path: String,
+        role: SdkFieldRole,
+    },
+    StructuralForm {
+        path: String,
+    },
+    RouteSelection {
+        routes: Vec<(String, usize)>,
+    },
+    InferencePreset {
+        route: usize,
+    },
+    ManagedModel {
+        route: usize,
+        kind: ManagedServiceKind,
+    },
+    AdapterSetting {
+        adapter: String,
+        pointer: String,
+    },
+    WorkflowSetting {
+        pointer: String,
+    },
+    ModelSetting {
+        route: usize,
+        pointer: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,6 +332,8 @@ pub struct JourneyState {
     /// This machine's engines that answered, in the order they were asked;
     /// `None` until the machine has been asked.
     answered_engines: Option<Vec<DiscoveryRequest>>,
+    /// Observed host hardware for qualifying managed local vLLM/Ollama choices.
+    local_hardware: Option<HardwareObservation>,
 }
 
 impl JourneyState {
@@ -328,6 +353,7 @@ impl JourneyState {
             decisions: DecisionRecord::default(),
             position: JourneyPosition::new(selected_route),
             answered_engines: None,
+            local_hardware: None,
         })
     }
 
@@ -351,6 +377,12 @@ impl JourneyState {
                 .cloned()
                 .collect(),
         );
+    }
+
+    /// Record this host's observed hardware so guided onboarding can offer
+    /// qualified managed vLLM and Ollama setups for it.
+    pub fn use_local_hardware(&mut self, observation: HardwareObservation) {
+        self.local_hardware = Some(observation);
     }
 
     /// Give the managed gateway `port` whenever its local target names none,
@@ -469,10 +501,12 @@ impl JourneyState {
             decisions,
             position,
             answered_engines,
+            local_hardware,
         } = self;
         *decisions == other.decisions
             && *position == other.position
             && *answered_engines == other.answered_engines
+            && *local_hardware == other.local_hardware
             && *authored == other.authored
             && *definition == other.definition
     }

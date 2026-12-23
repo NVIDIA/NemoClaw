@@ -25,4 +25,3 @@ Both commands require a new output path.
 ## Design and Backlog
 
 The [authoring domain model](../../internal-docs/design/authoring-domain.md) and [onboarding journeys](../../internal-docs/design/onboarding-journeys.md) define how questions are resolved, when **Ctrl+D** can accept suggestions, and what review requires before saving.
-Journeys onboarding does not offer yet are recorded in [`unsupported_onboarding_journeys.rs`](../nemoclaw-authoring/tests/unsupported_onboarding_journeys.rs).

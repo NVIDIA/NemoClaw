@@ -5,6 +5,15 @@
 
 use super::*;
 
+/// State of a route that the journey switched to a managed local service.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ManagedRoute {
+    pub(super) kind: ManagedServiceKind,
+    pub(super) service: String,
+    pub(super) model_accepted: bool,
+    pub(super) wrote_max_tokens: bool,
+}
+
 /// The user's decisions about applicable questions, separate from supplied values.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct DecisionRecord {
@@ -16,6 +25,7 @@ pub(super) struct DecisionRecord {
     pub(super) network_tier: Option<String>,
     pub(super) selected_presets: BTreeMap<usize, ProviderPreset>,
     pub(super) accepted_presets: BTreeSet<usize>,
+    pub(super) managed_routes: BTreeMap<usize, ManagedRoute>,
     pub(super) accepted_model_settings: BTreeSet<(usize, String)>,
     pub(super) omitted_model_settings: BTreeSet<(usize, String)>,
     pub(super) reopened_model_settings: BTreeMap<(usize, String), String>,
@@ -57,6 +67,20 @@ impl DecisionRecord {
                 DecisionStatus::Unreviewed
             };
         }
+        if matches!(
+            self.targets.get(id),
+            Some(QuestionTarget::ManagedModel { .. })
+        ) {
+            return if selected_route.is_some_and(|route| {
+                self.managed_routes
+                    .get(&route)
+                    .is_some_and(|managed| managed.model_accepted)
+            }) {
+                DecisionStatus::Accepted
+            } else {
+                DecisionStatus::Unreviewed
+            };
+        }
         if let Some(because) = self.reopened_by.get(id) {
             DecisionStatus::Reopened {
                 because: because.clone(),
@@ -86,6 +110,10 @@ impl DecisionRecord {
             }
         } else if let QuestionTarget::InferencePreset { route } = target {
             self.accepted_presets.insert(*route);
+        } else if let QuestionTarget::ManagedModel { route, .. } = target {
+            if let Some(managed) = self.managed_routes.get_mut(route) {
+                managed.model_accepted = true;
+            }
         } else if omitted {
             self.omitted.insert(id.into());
         } else {
