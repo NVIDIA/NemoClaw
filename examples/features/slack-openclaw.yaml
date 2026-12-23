@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One OpenClaw agent that answers in Slack over Socket Mode. OpenClaw's Slack
+# plugin comes from a prepared, approved volume. OpenShell holds the bot token
+# and the app-level token, and the sandbox receives only their placeholders.
+# Replace the UID, image, endpoint, model, and Slack IDs, set SLACK_BOT_TOKEN
+# and SLACK_APP_TOKEN on the host that runs apply, and prepare the volume first:
+# docs/agents-inference/messaging.md#preparing-openclaw-channel-plugins. The
+# guide also covers the Slack app and how to verify a reply.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: slack-openclaw
+  uid: 37b855a3-18e7-4a5b-b8ca-c06900416f85
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+    config:
+      openshell.drivers.docker:
+        allow_driver_config: true
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      driverConfig:
+        docker:
+          mounts:
+            - type: volume
+              source: openclaw-channel-plugins
+              target: /sandbox/plugins
+              read_only: true
+      network:
+        tier: isolated
+        grants:
+          # OpenClaw's Slack plugin also sends the bot token in the body of
+          # auth.test. This endpoint lets OpenShell replace the placeholder in
+          # that request's body, and in no other.
+          slack-auth-test:
+            endpoints:
+              - host: slack.com
+                port: 443
+                path: /api/auth.test
+                protocol: rest
+                enforcement: enforce
+                request_body_credential_rewrite: true
+                rules:
+                  - allow: {method: POST, path: /api/auth.test}
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          plugins:
+            external:
+              paths: [/sandbox/plugins/slack]
+              entries:
+                slack: {enabled: true}
+          channel_config:
+            bindings:
+              - agentId: default
+                match: {channel: slack}
+            channels:
+              slack:
+                mode: socket
+                botToken: {source: env, provider: default, id: SLACK_BOT_TOKEN}
+                appToken: {source: env, provider: default, id: SLACK_APP_TOKEN}
+                dmPolicy: allowlist
+                allowFrom: [U0123456789]
+                groupPolicy: allowlist
+                channels:
+                  C0123456789:
+                    requireMention: true
+                    users: [U0123456789]
+      agent:
+        name: assistant
+        integrations:
+          slack:
+            kind: api
+            endpoints: [https://slack.com]
+            credential:
+              env: SLACK_BOT_TOKEN
+            sandboxEnv: SLACK_BOT_TOKEN
+            rules:
+              - allow: {method: GET, path: /api/**}
+              - allow: {method: POST, path: /api/**}
+          slack-app:
+            kind: api
+            endpoints:
+              - https://slack.com/api/apps.connections.open
+              - wss://wss-primary.slack.com
+              - wss://wss-backup.slack.com
+            credential:
+              env: SLACK_APP_TOKEN
+            sandboxEnv: SLACK_APP_TOKEN
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b

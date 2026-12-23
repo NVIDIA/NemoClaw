@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One Hermes agent that answers in Telegram. Hermes polls Telegram's Bot API,
+# so the sandbox needs no inbound route. OpenShell holds the bot token and puts
+# it in the path of the agent's requests, and the sandbox receives only its
+# placeholder. Replace the UID, image, endpoint, model, and Telegram user ID,
+# and set TELEGRAM_BOT_TOKEN on the host that runs apply.
+# docs/agents-inference/messaging.md covers the bot, the ID to replace, and how
+# to verify a reply.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: telegram-hermes
+  uid: 8564a4d4-046c-4896-9b8c-d3663841b5aa
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    assistant:
+      image:
+        # Replace with the digest from a current Hermes image build.
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      harness:
+        kind: nvidia.fabric.hermes
+        settings:
+          platforms:
+            telegram: {enabled: true}
+          telegram:
+            allow_from: ["123456789"]
+            # Hermes's guide says that without this, Hermes answers every group
+            # message from an allowed sender.
+            require_mention: true
+      agent:
+        name: assistant
+        integrations:
+          telegram:
+            kind: api
+            endpoints: [https://api.telegram.org]
+            credential:
+              env: TELEGRAM_BOT_TOKEN
+            sandboxEnv: TELEGRAM_BOT_TOKEN
+            # Telegram takes the token in the path, as /bot<token>/<method>.
+            # The client builds the path with the placeholder, and OpenShell
+            # replaces it in paths beneath the template.
+            authStyle: pathSubtree
+            pathTemplate: /bot{credential}
+            rules:
+              - allow: {method: GET, path: /bot*/**}
+              - allow: {method: POST, path: /bot*/**}
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b
