@@ -101,7 +101,7 @@ describe("standard E2E execution profile", () => {
         steps.push(...steps.splice(index, 1));
       },
     ],
-  ])("rejects %s pinned protoc setup for the pinned v1 parse rows", (_scenario, mutate) => {
+  ])("rejects %s pinned protoc setup for the rows that need it", (_scenario, mutate) => {
     const profile = YAML.parse(
       fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/e2e-standard-profile.yaml"), "utf8"),
     );
