@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +10,7 @@ import { ensureManagedGatewayStateRoot } from "../../onboard/gateway/state-dir";
 import { writeDockerDriverGatewayBinding } from "../../onboard/gateway/state-dir";
 import { connectManagedOpenShellSdk } from "./sdk";
 import { createSdkOpenShellSandboxCommandExecutor } from "./sandbox-command-sdk";
+import { wrapSandboxCommandWithDeadline } from "./sandbox-command-deadline";
 
 const roots: string[] = [];
 const request = (timeoutSeconds = 120) =>
@@ -22,7 +22,7 @@ const request = (timeoutSeconds = 120) =>
   }) as const;
 
 function tlsBundle(): string {
-  const stateDir = fs.mkdtempSync(path.join(os.homedir(), ".nemoclaw-sdk-test-"));
+  const stateDir = fs.mkdtempSync(path.join(import.meta.dirname, ".nemoclaw-sdk-test-"));
   roots.push(stateDir);
   ensureManagedGatewayStateRoot({
     gatewayName: "nemoclaw-9443",
@@ -37,7 +37,7 @@ function tlsBundle(): string {
 }
 
 function unmarkedDefaultTlsBundle(): { homeDir: string; stateDir: string } {
-  const homeDir = fs.mkdtempSync(path.join(os.homedir(), ".nemoclaw-sdk-default-test-"));
+  const homeDir = fs.mkdtempSync(path.join(import.meta.dirname, ".nemoclaw-sdk-default-test-"));
   roots.push(homeDir);
   const stateDir = path.join(homeDir, ".local", "state", "nemoclaw", "openshell-docker-gateway");
   fs.mkdirSync(path.join(stateDir, "tls", "client"), { mode: 0o700, recursive: true });
@@ -48,7 +48,7 @@ function unmarkedDefaultTlsBundle(): { homeDir: string; stateDir: string } {
 }
 
 function externalTlsBundle(port = 9443): { declaration: string; stateDir: string } {
-  const stateDir = fs.mkdtempSync(path.join(os.homedir(), ".nemoclaw-sdk-external-test-"));
+  const stateDir = fs.mkdtempSync(path.join(import.meta.dirname, ".nemoclaw-sdk-external-test-"));
   roots.push(stateDir);
   fs.mkdirSync(path.join(stateDir, "tls", "client"), { mode: 0o700, recursive: true });
   fs.writeFileSync(path.join(stateDir, "tls", "ca.crt"), "ca");
@@ -98,7 +98,7 @@ describe("OpenShell SDK sandbox command executor", () => {
       clientKey: Buffer.from("key"),
     });
 
-    const homeDir = fs.mkdtempSync(path.join(os.homedir(), ".nemoclaw-sdk-binding-test-"));
+    const homeDir = fs.mkdtempSync(path.join(import.meta.dirname, ".nemoclaw-sdk-binding-test-"));
     roots.push(homeDir);
     writeDockerDriverGatewayBinding(homeDir, 9443, {
       stateDir,
@@ -155,7 +155,9 @@ describe("OpenShell SDK sandbox command executor", () => {
         },
       ),
     ).rejects.toThrow(/managed gateway state root marker/u);
-    const homeDir = fs.mkdtempSync(path.join(os.homedir(), ".nemoclaw-sdk-unmarked-binding-"));
+    const homeDir = fs.mkdtempSync(
+      path.join(import.meta.dirname, ".nemoclaw-sdk-unmarked-binding-"),
+    );
     roots.push(homeDir);
     writeDockerDriverGatewayBinding(homeDir, 8080, {
       stateDir,
@@ -281,6 +283,9 @@ describe("OpenShell SDK sandbox command executor", () => {
       noLoginShell: true,
       timeoutSecs: 120,
     });
+    expect(execStream.mock.calls[0]?.[1]).toEqual(
+      wrapSandboxCommandWithDeadline(request().command, 120),
+    );
     completion.release();
   });
 

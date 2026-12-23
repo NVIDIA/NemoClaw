@@ -3,6 +3,7 @@
 
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { wrapSandboxCommandWithDeadline } from "./sandbox-command-deadline";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createCliOpenShellSandboxSessionExecutor,
@@ -185,10 +186,7 @@ describe("OpenShell sessions", () => {
         "--timeout",
         "90",
         "--",
-        "openclaw",
-        "agent",
-        "-m",
-        "hello",
+        ...wrapSandboxCommandWithDeadline(["openclaw", "agent", "-m", "hello"], 90),
       ],
       { cwd: "/workspace", env: { PATH: "/bin" }, stdio: ["ignore", "pipe", "pipe"] },
     );

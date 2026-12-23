@@ -196,6 +196,10 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)test\/process-recovery\/sandbox-exec-deadline\.fixture\.py$/,
+    testsToRun: runTests("test/process-recovery/sandbox-exec-deadline.test.ts"),
+  },
+  {
     pattern:
       /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-shell-cancellation\.py|Dockerfile)$/,
     testsToRun: runTests(
