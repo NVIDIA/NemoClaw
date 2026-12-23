@@ -7,6 +7,7 @@ use nemoclaw_authoring::{
     Capabilities, JourneyDefinition, JourneyScope, JourneyState, LOCAL_NIM, LocalNimHost,
     NIM_MODELS, PartialDocument, ProviderPreset,
 };
+use nemoclaw_sdk::discovery::DiscoveryObservations;
 use serde_json::{Value, json};
 
 const NANO: &str = "nvidia/nemotron-3-nano";
@@ -550,5 +551,31 @@ fn changing_a_template_nims_model_keeps_its_other_settings() {
             .unwrap()
             .question(&format!("{service}/image"))
             .is_some()
+    );
+}
+
+#[test]
+fn delegating_with_local_nim_says_to_answer_the_remaining_questions() {
+    let capabilities = Capabilities::available();
+    let mut state = guided();
+    state
+        .answer(
+            &capabilities,
+            "/spec/sandboxes/assistant/harness/kind",
+            Some(json!("nvidia.fabric.openclaw")),
+        )
+        .unwrap();
+    state.offer_local_nim(host(&[]));
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+
+    let refusal = state
+        .delegate_remaining(&capabilities, &DiscoveryObservations::new())
+        .unwrap_err();
+    assert_eq!(
+        refusal.to_string(),
+        "delegation: Local NVIDIA NIM has no model catalog to confirm defaults against, \
+         so answer the remaining questions."
     );
 }

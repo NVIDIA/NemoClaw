@@ -651,6 +651,13 @@ impl JourneyState {
                 "Choose a harness before delegating settings.",
             ));
         }
+        if self.route_nim().is_some() {
+            return Err(diagnostic(
+                "delegation",
+                "Local NVIDIA NIM has no model catalog to confirm defaults against, \
+                 so answer the remaining questions.",
+            ));
+        }
         let resolution = self.resolve(capabilities)?;
         let document = resolution
             .assessment()

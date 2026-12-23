@@ -102,6 +102,7 @@ Switching the agent away from OpenClaw does the same.
 Choosing another NIM model keeps the NGC key file and asks for an image built for that model.
 If you choose Local NVIDIA NIM again, onboarding keeps the NGC key file you gave it, and the image too if the model is the same.
 While Local NVIDIA NIM is chosen, onboarding refuses a gateway it can't run beside; choose another provider first.
+Ctrl+D doesn't fill in the rest while Local NVIDIA NIM is chosen, because NIM has no model catalog to confirm the suggestions against; answer the remaining questions instead.
 A template that already defines a NIM keeps its model and service settings as written; changing its model to a qualified one rewrites only the service's model settings and asks for an image built for it.
 The first apply downloads the model into the service's cache before the agent starts.
 
