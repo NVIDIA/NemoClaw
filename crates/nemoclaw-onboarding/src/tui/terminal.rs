@@ -281,6 +281,7 @@ pub(crate) async fn run(
     let mut wizard = JourneyWizard::new(capabilities, state)
         .with_local_engine_candidates(nemoclaw_discovery::local_engine_candidates())
         .with_output(output.to_owned());
+    wizard.check_host_files = true;
     if let Some(warning) = notes.release_warning {
         wizard = wizard.with_release_warning(warning);
     }

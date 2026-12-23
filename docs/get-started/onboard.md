@@ -94,7 +94,7 @@ Choosing Local NVIDIA NIM does the following:
 
 - Replaces the route's hosted provider with a `local-nim` service and a provider that refers to it.
 - Writes the model's qualified service settings, and the agent settings it was qualified with: only the read and write tools, no bundled skills, tool search, or Code Mode, a 2,048-token output limit, and temperature 0.
-- Asks for the absolute path of a file on the Docker host that holds your NGC API key, readable by UID 1000. NIM reads the key to download the model; the YAML holds only the path.
+- Asks for the absolute path of a file on the Docker host that holds your NGC API key, readable by UID 1000. NIM reads the key to download the model; the YAML holds only the path. Onboarding refuses a file that doesn't exist, doesn't hold a single key, or that UID 1000 can't read, and says how to fix it; it doesn't check that NGC accepts the key.
 - Asks for the NIM image. Releases don't publish NIM images, so [build the image for the model](../build-deploy/build.md#building-a-runtime-image) with NGC access. Onboarding offers only images built for the chosen model.
 
 Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced, except settings you changed while it was chosen.

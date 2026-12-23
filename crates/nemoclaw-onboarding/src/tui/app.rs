@@ -120,6 +120,10 @@ pub(crate) struct JourneyWizard {
     /// every pass, until the next answer: then only an escaped engine read
     /// stays skipped, since the answers don't change what an engine says.
     pub(super) skipped_reads: Vec<DiscoveryQuery>,
+    /// Whether answers naming a file on this machine, such as a local NIM's
+    /// NGC key file, are checked against it. Only a real run reads the
+    /// machine.
+    pub(super) check_host_files: bool,
 }
 
 /// What the first Esc says once answers would be lost.
@@ -162,6 +166,7 @@ impl JourneyWizard {
             welcome_notice: None,
             quit_pending: false,
             skipped_reads: Vec::new(),
+            check_host_files: false,
         }
     }
 
@@ -712,6 +717,34 @@ impl JourneyWizard {
         }
     }
 
+    /// Refuse a local NIM's NGC key file that NIM couldn't read on this
+    /// machine, before apply would find out.
+    fn check_host_file(
+        &self,
+        question: &JourneyQuestion,
+        answer: Option<&Value>,
+    ) -> Result<(), String> {
+        #[cfg(unix)]
+        if self.check_host_files
+            && question.id().ends_with("/ngcCredential/file")
+            && let Some(Value::String(path)) = answer
+            && path.starts_with('/')
+            // A remote engine's key file is on that engine's host.
+            && self
+                .state
+                .values()
+                .pointer("/spec/gateway/target/docker/engine")
+                .and_then(Value::as_str)
+                .is_none_or(|engine| nemoclaw_sdk::config::engine_socket(engine).is_some())
+            && let Some(problem) = crate::local_nim::ngc_key_problem(std::path::Path::new(path))
+        {
+            return Err(problem);
+        }
+        #[cfg(not(unix))]
+        let _ = (question, answer);
+        Ok(())
+    }
+
     pub(super) fn advance(&mut self) {
         if !self.started {
             self.begin(true);
@@ -740,9 +773,10 @@ impl JourneyWizard {
             self.clear_input();
             return;
         }
-        let result = self
-            .answer_from_input(&question)
-            .and_then(|value| self.submit(value).map_err(|error| answer_error(&error)));
+        let result = self.answer_from_input(&question).and_then(|value| {
+            self.check_host_file(&question, value.as_ref())?;
+            self.submit(value).map_err(|error| answer_error(&error))
+        });
         if let Err(error) = result {
             self.error = Some(error);
         }

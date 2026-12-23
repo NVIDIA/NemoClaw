@@ -185,6 +185,80 @@ fn root_adapter_alternatives_accept_json_object_input() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn the_ngc_key_file_is_checked_on_this_machine_before_it_is_accepted() {
+    use nemoclaw_authoring::{LOCAL_NIM, LocalNimHost, NIM_MODELS};
+    use std::os::unix::fs::PermissionsExt;
+
+    let capabilities = Capabilities::available();
+    let base = PartialDocument::from_yaml(include_bytes!(
+        "../../../../examples/onboarding/openclaw.yaml"
+    ))
+    .unwrap();
+    let mut state = JourneyDefinition::new("nim", base)
+        .ask(["inference:preset"])
+        .ask([nemoclaw_authoring::JourneyScope::DeploymentFields])
+        .start(&capabilities)
+        .unwrap();
+    state.offer_local_nim(LocalNimHost::Read {
+        gpu: None,
+        models: NIM_MODELS
+            .iter()
+            .map(|model| (model.name.to_owned(), None))
+            .collect(),
+    });
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(serde_json::json!(LOCAL_NIM)),
+        )
+        .unwrap();
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    wizard.started = true;
+    wizard.check_host_files = true;
+    let id = "/spec/services/local-nim/ngcCredential/file";
+    wizard.submit(Some(serde_json::json!(NIM_IMAGE))).unwrap();
+    let at_key_question = |wizard: &JourneyWizard| {
+        wizard
+            .question()
+            .unwrap()
+            .is_some_and(|question| question.id() == id)
+    };
+    assert!(
+        at_key_question(&wizard),
+        "{:?}",
+        wizard.question().unwrap().map(|q| q.id().to_owned())
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ngc-key");
+    wizard.input = path.display().to_string();
+    wizard.advance();
+    assert_eq!(
+        wizard.error.as_deref(),
+        Some(
+            format!(
+                "{} doesn't exist. Save your NGC API key in a file on this machine and give its path.",
+                path.display()
+            )
+            .as_str()
+        )
+    );
+    assert!(
+        at_key_question(&wizard),
+        "a missing key file isn't accepted"
+    );
+
+    std::fs::write(&path, "nvapi-0123456789abcdef\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    wizard.input = path.display().to_string();
+    wizard.advance();
+    assert_eq!(wizard.error, None);
+    assert!(!at_key_question(&wizard), "a readable key file is accepted");
+}
+
 #[test]
 fn a_field_that_takes_text_or_an_object_accepts_plain_text() {
     use nemoclaw_authoring::{JourneyScope, LOCAL_NIM, LocalNimHost, NIM_MODELS};
