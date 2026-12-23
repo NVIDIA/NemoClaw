@@ -3097,13 +3097,14 @@ The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on
 native hosted route after onboarding. It runs the installed Classic export, parses the unedited YAML
 with the export contract and the pinned v1 parser, and requires one primary route that selects the
 named hosted provider with the expected endpoint, model, and credential reference. The YAML must not
-contain a managed service or the credential value. Each case onboards a separate text-only sandbox,
+contain a managed service or the credential value. Each case onboards a separate sandbox,
 exports it before any rebuild or route change, and removes it. A refused export therefore cannot
 skip the TC-INF-07 and TC-INF-07H rebuild and model-switch checks. The OpenRouter cases use
 `NEMOCLAW_PROVIDER=openrouter`. The NVIDIA Endpoints cases use `NEMOCLAW_PROVIDER=build` and run
 only in the native NVIDIA variants of the switch targets. Onboarding needs the provider key to
-verify the route; the export check reads only the credential env name. Text-only input is required
-because v1 export refuses OpenClaw image input.
+verify the route; the export check reads only the credential env name. OpenClaw cases select
+text-only input because v1 export refuses OpenClaw image input; Hermes onboarding rejects that
+setting.
 
 ## Fixed hosted provider qualification
 

@@ -230,8 +230,8 @@ interface FreshHostedExportOnboard {
 
 /**
  * Onboard a fresh managed-image sandbox on one hosted route, with no rebuild or later change, so
- * the export starts from the profile onboarding wrote. Image input and web search stay off because
- * v1 export refuses OpenClaw image input and these checks cover only the inference route.
+ * the export starts from the profile onboarding wrote. OpenClaw image input and web search stay off
+ * because v1 export refuses OpenClaw image input and these checks cover only the inference route.
  */
 async function onboardFreshHostedExportSandbox(
   options: FreshHostedExportOnboard,
@@ -259,7 +259,8 @@ async function onboardFreshHostedExportSandbox(
       NEMOCLAW_AGENT: agent,
       NEMOCLAW_PROVIDER: route.provider,
       NEMOCLAW_MODEL: route.model,
-      NEMOCLAW_INFERENCE_INPUTS: "text",
+      // Hermes onboarding rejects this setting; only OpenClaw can select image input.
+      ...(agent === "openclaw" ? { NEMOCLAW_INFERENCE_INPUTS: "text" } : {}),
       NEMOCLAW_WEB_SEARCH_PROVIDER: "none",
       [route.credentialEnv]: apiKey,
     },
