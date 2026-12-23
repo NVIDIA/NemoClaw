@@ -1,9 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 
+import {
+  buildAgentToolingInspectCommand,
+  parseAgentToolingInspectOutput,
+} from "../../../src/lib/adapters/config/live-export-agent-tooling-scripts.ts";
+import { formatConfigExportFailure } from "../../../src/lib/cli/config-export-diagnostics.ts";
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
 import {
@@ -23,12 +31,24 @@ import {
   DEEPAGENTS_TOOLING_MCP_SERVER,
   DEEPAGENTS_TOOLING_MISSING_SCRIPT,
   DEEPAGENTS_TOOLING_PYTHON_BIN,
+  DEEPAGENTS_TOOLING_SECRET_CANARY,
   DEEPAGENTS_TOOLING_SKILL_DIR,
   DEEPAGENTS_TOOLING_SKILL_NAME,
   type DeepAgentsToolingConfigExportPublishedEvidence,
+  buildBackupAndStageConflictScript,
+  buildRemoveLegacyConflictScript,
+  buildRestoreDeepAgentsToolingScript,
   verifyDeepAgentsToolingConfigExportIfSelected,
   verifyDeepAgentsToolingConfigExportLive,
 } from "../fixtures/deepagents-tooling-config-export-live.ts";
+import {
+  HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_MCP_SERVER,
+  HERMES_TOOLING_SKILL_NAME,
+  HERMES_TOOLING_SKILL_SECRET_CANARY,
+  buildRestoreHermesToolingScript,
+  buildStageHermesToolingScript,
+} from "../fixtures/hermes-tooling-config-export-live.ts";
 import {
   OPENCLAW_TOOLING_MCP_ENV,
   OPENCLAW_TOOLING_MCP_SERVER,
@@ -457,7 +477,7 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
               timedOut: false,
               stdout: "",
               stderr:
-                "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Duplicate MCP server name across .mcp.json and .nemoclaw-mcp.json.",
+                "Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): Agent MCP configuration sources define duplicate server names.",
             };
           }
           fs.writeFileSync(outPath, publishedRaw);
@@ -504,5 +524,184 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
     };
   } finally {
     for (const dispose of disposables) dispose();
+  }
+}
+
+export async function runLiveShellStagingRoundtrip() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-live-stage-shell-"));
+  const sandboxRoot = path.join(root, "sandbox");
+  const backupRoot = path.join(root, "backup");
+  const binDir = path.join(root, "bin");
+  fs.mkdirSync(sandboxRoot, { recursive: true });
+  fs.mkdirSync(backupRoot, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+
+  const hasUv = spawnSync("uv", ["--version"], { stdio: "ignore" }).status === 0;
+  const hasSystemPyYaml =
+    spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0;
+  if (hasUv && !hasSystemPyYaml) {
+    const shim = path.join(binDir, "python3");
+    fs.writeFileSync(shim, `#!/bin/sh\nexec uv run --with pyyaml python3 "$@"\n`, { mode: 0o755 });
+  }
+  const env = {
+    ...process.env,
+    PATH: `${binDir}:${process.env.PATH ?? ""}`,
+  };
+
+  try {
+    // 1. Deep Agents real bash + python staging, conflict refusal, clean export, and restore.
+    const dcodeBackupDir = path.join(backupRoot, "dcode");
+    execFileSync("bash", ["-c", buildBackupAndStageConflictScript(sandboxRoot, dcodeBackupDir)], {
+      env,
+      encoding: "utf8",
+    });
+    const dcodeInspectCmd = buildAgentToolingInspectCommand(
+      "langchain-deepagents-code",
+      sandboxRoot,
+    );
+    const dcodeConflictStdout = execFileSync(
+      "bash",
+      ["-c", dcodeInspectCmd[2]!, "sh", dcodeInspectCmd[4]!],
+      { env, encoding: "utf8" },
+    );
+    const dcodeConflictTooling = parseAgentToolingInspectOutput(
+      "langchain-deepagents-code",
+      dcodeConflictStdout,
+    );
+    const { dcodeSnapshot, hermesSnapshot } =
+      await import("../../../src/lib/domain/config/export-source-test-fixture.ts");
+    const conflictExport = await exportSnapshots([
+      { ...dcodeSnapshot(), agentTooling: dcodeConflictTooling },
+    ]);
+    const conflictDiag = conflictExport.outcome.ok
+      ? ""
+      : formatConfigExportFailure(conflictExport.outcome.failure);
+
+    execFileSync("bash", ["-c", buildRemoveLegacyConflictScript(sandboxRoot)], {
+      env,
+      encoding: "utf8",
+    });
+    const dcodeCleanStdout = execFileSync(
+      "bash",
+      ["-c", dcodeInspectCmd[2]!, "sh", dcodeInspectCmd[4]!],
+      { env, encoding: "utf8" },
+    );
+    const dcodeCleanTooling = parseAgentToolingInspectOutput(
+      "langchain-deepagents-code",
+      dcodeCleanStdout,
+    );
+    const dcodeCleanExport = await exportSnapshots([
+      { ...dcodeSnapshot(), agentTooling: dcodeCleanTooling },
+    ]);
+    const dcodeYaml = dcodeCleanExport.outcome.ok
+      ? dcodeCleanExport.writeStdout.mock.calls[0]![0]
+      : "";
+
+    execFileSync("bash", ["-c", buildRestoreDeepAgentsToolingScript(sandboxRoot, dcodeBackupDir)], {
+      env,
+      encoding: "utf8",
+    });
+
+    // 2. Hermes real bash + python staging, inspect, export report check, and restore.
+    const hermesConfigPath = path.join(sandboxRoot, ".hermes", "config.yaml");
+    fs.mkdirSync(path.dirname(hermesConfigPath), { recursive: true });
+    const originalHermesConfig = "tools:\n  tool_search:\n    enabled: 'on'\n";
+    fs.writeFileSync(hermesConfigPath, originalHermesConfig);
+
+    let hermesChecked = false;
+    let hermesReportMatches = false;
+    let hermesSecretRedacted = false;
+    let hermesConfigRestored = false;
+    let hermesSkillRemoved = false;
+    if (hasUv || hasSystemPyYaml) {
+      hermesChecked = true;
+      execFileSync("bash", ["-c", buildStageHermesToolingScript(sandboxRoot, backupRoot)], {
+        env,
+        encoding: "utf8",
+      });
+      const hermesInspectCmd = buildAgentToolingInspectCommand("hermes", sandboxRoot);
+      const hermesStdout = execFileSync(
+        "bash",
+        ["-c", hermesInspectCmd[2]!, "sh", hermesInspectCmd[4]!],
+        { env, encoding: "utf8" },
+      );
+      const hermesTooling = parseAgentToolingInspectOutput("hermes", hermesStdout);
+      const baseHermes = hermesSnapshot();
+      const parsedPolicy = YAML.parse(baseHermes.policy.document) as {
+        network_policies: Record<string, unknown>;
+      };
+      parsedPolicy.network_policies.nous_research = {
+        name: "nous_research",
+        endpoints: [
+          {
+            host: "hermes-agent.nousresearch.com",
+            port: 443,
+            protocol: "rest",
+            enforcement: "enforce",
+            rules: [
+              { allow: { method: "GET", path: "/**" } },
+              { allow: { method: "POST", path: "/**" } },
+            ],
+          },
+        ],
+        binaries: [{ path: "/usr/bin/python3" }],
+      };
+      const hermesExport = await exportSnapshots([
+        {
+          ...baseHermes,
+          policy: {
+            ...baseHermes.policy,
+            document: YAML.stringify(parsedPolicy),
+          },
+          agentTooling: hermesTooling,
+        },
+      ]);
+      const hermesYaml = hermesExport.outcome.ok ? hermesExport.writeStdout.mock.calls[0]![0] : "";
+      const hermesReportSubstrings = HERMES_LIVE_PUBLISHED_TOOLING.reportSubstrings ?? [];
+      hermesReportMatches =
+        hermesReportSubstrings.length > 0 &&
+        hermesReportSubstrings.every((sub) => hermesYaml.includes(sub));
+      hermesSecretRedacted =
+        hermesExport.outcome.ok &&
+        !hermesYaml.includes(HERMES_TOOLING_SKILL_SECRET_CANARY) &&
+        hermesYaml.includes(HERMES_TOOLING_MCP_SERVER) &&
+        hermesYaml.includes(HERMES_TOOLING_SKILL_NAME);
+      execFileSync("bash", ["-c", buildRestoreHermesToolingScript(sandboxRoot, backupRoot)], {
+        env,
+        encoding: "utf8",
+      });
+      hermesConfigRestored = fs.readFileSync(hermesConfigPath, "utf8") === originalHermesConfig;
+      hermesSkillRemoved = !fs.existsSync(
+        path.join(sandboxRoot, ".hermes", "skills", HERMES_TOOLING_SKILL_NAME),
+      );
+    }
+
+    return {
+      dcodeConflictOk: conflictExport.outcome.ok,
+      dcodeConflictDiagHasDrifted:
+        conflictDiag.includes("drifted") &&
+        conflictDiag.includes("spec.sandboxes[].agent.mcp.servers"),
+      dcodeCleanOk: dcodeCleanExport.outcome.ok,
+      dcodeReportMatches: [
+        "# nemoclaw-export-report: 1",
+        "# review skills.directories",
+        `# review mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}`,
+        `# omitted mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}.env`,
+      ].every((sub) => dcodeYaml.includes(sub)),
+      dcodeSecretRedacted: !dcodeYaml.includes(DEEPAGENTS_TOOLING_SECRET_CANARY),
+      dcodeRestored:
+        !fs.existsSync(path.join(sandboxRoot, ".deepagents", ".mcp.json")) &&
+        !fs.existsSync(path.join(sandboxRoot, ".deepagents", ".nemoclaw-mcp.json")) &&
+        !fs.existsSync(
+          path.join(sandboxRoot, ".deepagents", "agent", "skills", DEEPAGENTS_TOOLING_SKILL_NAME),
+        ),
+      hermesChecked,
+      hermesReportMatches,
+      hermesSecretRedacted,
+      hermesConfigRestored,
+      hermesSkillRemoved,
+    };
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
   }
 }

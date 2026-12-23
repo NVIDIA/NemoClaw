@@ -7,7 +7,7 @@ import type {
   HermesConfigExportLiveInput,
   HermesPublishedToolingExpectations,
 } from "../live/config-export/config-export-hermes.ts";
-import { resultText } from "./clients/command.ts";
+import { resultText, shellQuote } from "./clients/command.ts";
 import { trustedSandboxShellScript } from "./clients/sandbox.ts";
 import { redactString } from "./redaction.ts";
 
@@ -24,21 +24,28 @@ export const HERMES_LIVE_PUBLISHED_TOOLING: HermesPublishedToolingExpectations =
   mcpServers: [HERMES_TOOLING_MCP_SERVER],
   reportSubstrings: [
     "# review skills.directories",
-    `# review mcp.servers.${HERMES_TOOLING_MCP_SERVER}`,
+    `# review mcp_servers.${HERMES_TOOLING_MCP_SERVER}`,
   ],
 };
 
 const HERMES_CONFIG_PATH = "/sandbox/.hermes/config.yaml";
-const HERMES_CONFIG_BACKUP_PATH = "/tmp/nemoclaw-e2e-hermes-config-before-tooling-export.yaml";
-const HERMES_CONFIG_ABSENT_SENTINEL = "/tmp/nemoclaw-e2e-hermes-config-was-absent";
+const HERMES_CONFIG_BACKUP_NAME = "nemoclaw-e2e-hermes-config-before-tooling-export.yaml";
+const HERMES_CONFIG_ABSENT_NAME = "nemoclaw-e2e-hermes-config-was-absent";
 
-function buildStageHermesToolingScript(): string {
+export function buildStageHermesToolingScript(
+  sandboxRoot = "/sandbox",
+  backupDir = "/tmp",
+): string {
+  const cfgPath = `${sandboxRoot}/.hermes/config.yaml`;
+  const bakPath = `${backupDir}/${HERMES_CONFIG_BACKUP_NAME}`;
+  const absPath = `${backupDir}/${HERMES_CONFIG_ABSENT_NAME}`;
+  const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
   const py = [
     "import os, pathlib, shutil, yaml",
-    `cfg_path = pathlib.Path(${JSON.stringify(HERMES_CONFIG_PATH)})`,
-    `bak_path = pathlib.Path(${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)})`,
-    `abs_path = pathlib.Path(${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)})`,
-    `skill_dir = pathlib.Path(${JSON.stringify(HERMES_TOOLING_SKILL_PATH)})`,
+    `cfg_path = pathlib.Path(${JSON.stringify(cfgPath)})`,
+    `bak_path = pathlib.Path(${JSON.stringify(bakPath)})`,
+    `abs_path = pathlib.Path(${JSON.stringify(absPath)})`,
+    `skill_dir = pathlib.Path(${JSON.stringify(skillPath)})`,
     "bak_path.unlink(missing_ok=True)",
     "abs_path.unlink(missing_ok=True)",
     "if cfg_path.exists():",
@@ -63,18 +70,25 @@ function buildStageHermesToolingScript(): string {
       `---\nname: ${HERMES_TOOLING_SKILL_NAME}\n---\nSecret canary: ${HERMES_TOOLING_SKILL_SECRET_CANARY}\n`,
     )}, encoding='utf-8')`,
   ].join("\n");
-  return `set -eu; if [ -x /opt/hermes/.venv/bin/python ]; then PY=/opt/hermes/.venv/bin/python; else PY=python3; fi; "$PY" -I -c ${JSON.stringify(py)}`;
+  return `set -eu; if [ -x /opt/hermes/.venv/bin/python ]; then PY=/opt/hermes/.venv/bin/python; else PY=python3; fi; "$PY" -I -c ${shellQuote(py)}`;
 }
 
-function buildRestoreHermesToolingScript(): string {
+export function buildRestoreHermesToolingScript(
+  sandboxRoot = "/sandbox",
+  backupDir = "/tmp",
+): string {
+  const cfgPath = `${sandboxRoot}/.hermes/config.yaml`;
+  const bakPath = `${backupDir}/${HERMES_CONFIG_BACKUP_NAME}`;
+  const absPath = `${backupDir}/${HERMES_CONFIG_ABSENT_NAME}`;
+  const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
   return [
     "set -eu",
-    `rm -rf ${JSON.stringify(HERMES_TOOLING_SKILL_PATH)}`,
-    `if [ -f ${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)} ]; then`,
-    `  cp -p ${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)} ${JSON.stringify(HERMES_CONFIG_PATH)}`,
-    `  rm -f ${JSON.stringify(HERMES_CONFIG_BACKUP_PATH)} ${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)}`,
-    `elif [ -f ${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)} ]; then`,
-    `  rm -f ${JSON.stringify(HERMES_CONFIG_PATH)} ${JSON.stringify(HERMES_CONFIG_ABSENT_SENTINEL)}`,
+    `rm -rf ${shellQuote(skillPath)}`,
+    `if [ -f ${shellQuote(bakPath)} ]; then`,
+    `  cp -p ${shellQuote(bakPath)} ${shellQuote(cfgPath)}`,
+    `  rm -f ${shellQuote(bakPath)} ${shellQuote(absPath)}`,
+    `elif [ -f ${shellQuote(absPath)} ]; then`,
+    `  rm -f ${shellQuote(cfgPath)} ${shellQuote(absPath)}`,
     "else",
     "  echo 'missing Hermes config backup state' >&2",
     "  exit 1",

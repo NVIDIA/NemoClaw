@@ -11,6 +11,7 @@ import {
   passingDeepAgentsToolingEvidence,
   passingOpenClawToolingEvidence,
   renderToolingExport,
+  runLiveShellStagingRoundtrip,
   runMockedDeepAgentsToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
   toolingSnapshot,
@@ -512,6 +513,23 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(restoreFail.writtenText).toHaveLength(0);
     expect(restoreFail.writtenJson[0]?.payload).toMatchObject({
       cleanupSucceeded: false,
+    });
+  });
+
+  it("executes generated Hermes and Deep Agents live staging and restoration shell scripts end to end", async () => {
+    const outcome = await runLiveShellStagingRoundtrip();
+    expect(outcome).toEqual({
+      dcodeConflictOk: false,
+      dcodeConflictDiagHasDrifted: true,
+      dcodeCleanOk: true,
+      dcodeReportMatches: true,
+      dcodeSecretRedacted: true,
+      dcodeRestored: true,
+      hermesChecked: outcome.hermesChecked,
+      hermesReportMatches: outcome.hermesChecked,
+      hermesSecretRedacted: outcome.hermesChecked,
+      hermesConfigRestored: outcome.hermesChecked,
+      hermesSkillRemoved: outcome.hermesChecked,
     });
   });
 });

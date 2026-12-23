@@ -14,7 +14,7 @@ import {
 } from "../../support/v1-parse-consumer.ts";
 import type { ArtifactSink } from "./artifacts.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
-import { resultText } from "./clients/command.ts";
+import { resultText, shellQuote } from "./clients/command.ts";
 import type { HostCliClient } from "./clients/host.ts";
 import { type SandboxClient, trustedSandboxShellScript } from "./clients/sandbox.ts";
 import { expectedExportImageRef, type ReleasePinSource } from "./config-export-image-evidence.ts";
@@ -35,8 +35,6 @@ export const DEEPAGENTS_TOOLING_MISSING_SCRIPT = "/sandbox/missing-dcode-mcp.py"
 export const DEEPAGENTS_TOOLING_SECRET_CANARY = "test-fake-deepagents-tooling-secret-canary";
 
 const COMMAND_TIMEOUT_MS = 120_000;
-const DCODE_MCP_PATH = "/sandbox/.deepagents/.mcp.json";
-const DCODE_LEGACY_MCP_PATH = "/sandbox/.deepagents/.nemoclaw-mcp.json";
 const DCODE_BACKUP_DIR = "/tmp/nemoclaw-e2e-deepagents-tooling-backup";
 
 export interface DeepAgentsToolingConfigExportLiveInput {
@@ -123,15 +121,21 @@ function readPublishedText(filePath: string): string | null {
   }
 }
 
-function buildBackupAndStageConflictScript(): string {
+export function buildBackupAndStageConflictScript(
+  sandboxRoot = "/sandbox",
+  backupDir = DCODE_BACKUP_DIR,
+): string {
+  const mcpPath = `${sandboxRoot}/.deepagents/.mcp.json`;
+  const legPath = `${sandboxRoot}/.deepagents/.nemoclaw-mcp.json`;
+  const skillDir = `${sandboxRoot}/.deepagents/agent/skills/${DEEPAGENTS_TOOLING_SKILL_NAME}`;
   const py = [
     "import json, pathlib, shutil",
-    `bdir = pathlib.Path(${JSON.stringify(DCODE_BACKUP_DIR)})`,
+    `bdir = pathlib.Path(${JSON.stringify(backupDir)})`,
     "shutil.rmtree(bdir, ignore_errors=True)",
     "bdir.mkdir(parents=True, exist_ok=True)",
-    `mcp_path = pathlib.Path(${JSON.stringify(DCODE_MCP_PATH)})`,
-    `leg_path = pathlib.Path(${JSON.stringify(DCODE_LEGACY_MCP_PATH)})`,
-    `skill_dir = pathlib.Path(${JSON.stringify(DEEPAGENTS_TOOLING_SKILL_DIR)})`,
+    `mcp_path = pathlib.Path(${JSON.stringify(mcpPath)})`,
+    `leg_path = pathlib.Path(${JSON.stringify(legPath)})`,
+    `skill_dir = pathlib.Path(${JSON.stringify(skillDir)})`,
     "for label, src in [('mcp', mcp_path), ('legacy', leg_path)]:",
     "    if src.exists():",
     "        shutil.copy2(src, bdir / f'{label}.bak')",
@@ -157,23 +161,29 @@ function buildBackupAndStageConflictScript(): string {
       `${JSON.stringify(DEEPAGENTS_TOOLING_MCP_SERVER)}: {'type': 'stdio', 'command': ${JSON.stringify(DEEPAGENTS_TOOLING_PYTHON_BIN)}}` +
       "}}, indent=2), encoding='utf-8')",
   ].join("\n");
-  return `set -eu; if [ -x /opt/venv/bin/python3 ]; then PY=/opt/venv/bin/python3; else PY=python3; fi; "$PY" -I -c ${JSON.stringify(py)}`;
+  return `set -eu; if [ -x /opt/venv/bin/python3 ]; then PY=/opt/venv/bin/python3; else PY=python3; fi; "$PY" -I -c ${shellQuote(py)}`;
 }
 
-function buildRemoveLegacyConflictScript(): string {
-  return `set -eu; rm -f ${JSON.stringify(DCODE_LEGACY_MCP_PATH)}`;
+export function buildRemoveLegacyConflictScript(sandboxRoot = "/sandbox"): string {
+  return `set -eu; rm -f ${shellQuote(`${sandboxRoot}/.deepagents/.nemoclaw-mcp.json`)}`;
 }
 
-function buildRestoreDeepAgentsToolingScript(): string {
+export function buildRestoreDeepAgentsToolingScript(
+  sandboxRoot = "/sandbox",
+  backupDir = DCODE_BACKUP_DIR,
+): string {
+  const mcpPath = `${sandboxRoot}/.deepagents/.mcp.json`;
+  const legPath = `${sandboxRoot}/.deepagents/.nemoclaw-mcp.json`;
+  const skillDir = `${sandboxRoot}/.deepagents/agent/skills/${DEEPAGENTS_TOOLING_SKILL_NAME}`;
   const py = [
     "import pathlib, shutil, sys",
-    `bdir = pathlib.Path(${JSON.stringify(DCODE_BACKUP_DIR)})`,
-    `skill_dir = pathlib.Path(${JSON.stringify(DEEPAGENTS_TOOLING_SKILL_DIR)})`,
+    `bdir = pathlib.Path(${JSON.stringify(backupDir)})`,
+    `skill_dir = pathlib.Path(${JSON.stringify(skillDir)})`,
     "shutil.rmtree(skill_dir, ignore_errors=True)",
     "if not bdir.is_dir():",
     "    sys.stderr.write('missing Deep Agents tooling backup directory\\n')",
     "    sys.exit(1)",
-    `for label, dst in [('mcp', pathlib.Path(${JSON.stringify(DCODE_MCP_PATH)})), ('legacy', pathlib.Path(${JSON.stringify(DCODE_LEGACY_MCP_PATH)}))]:`,
+    `for label, dst in [('mcp', pathlib.Path(${JSON.stringify(mcpPath)})), ('legacy', pathlib.Path(${JSON.stringify(legPath)}))]:`,
     "    bak = bdir / f'{label}.bak'",
     "    abs_f = bdir / f'{label}.absent'",
     "    if bak.is_file():",
@@ -185,7 +195,7 @@ function buildRestoreDeepAgentsToolingScript(): string {
     "        sys.exit(1)",
     "shutil.rmtree(bdir, ignore_errors=True)",
   ].join("\n");
-  return `set -eu; if [ -x /opt/venv/bin/python3 ]; then PY=/opt/venv/bin/python3; else PY=python3; fi; "$PY" -I -c ${JSON.stringify(py)}`;
+  return `set -eu; if [ -x /opt/venv/bin/python3 ]; then PY=/opt/venv/bin/python3; else PY=python3; fi; "$PY" -I -c ${shellQuote(py)}`;
 }
 
 function expectedConsumerSummary(sandboxName: string, imageRef: string): V1ParseSummary {
@@ -313,7 +323,7 @@ export async function verifyDeepAgentsToolingConfigExportLive(
       agentMatches: sandbox?.harness.kind === "nvidia.fabric.langchain.deepagents",
       conflictRefusalPreventedPublication: refused.exitCode !== 0 && refusedAbsent,
       conflictRefusalReported:
-        refusedDiag.includes("unsupported") &&
+        refusedDiag.includes("drifted") &&
         refusedDiag.includes("spec.sandboxes[].agent.mcp.servers"),
       consumerChecked: true,
       consumerPassed,
