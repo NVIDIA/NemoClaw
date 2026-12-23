@@ -1431,7 +1431,7 @@ COPY --from=openclaw-runtime-payload /usr/local/share/ /usr/local/share/
 
 RUN chmod 755 /scripts/generate-openclaw-config.mts \
         /scripts/validate-openclaw-tool-search.mts /src /src/lib \
-    && chmod 444 /src/lib/*.ts \
+    && find /src/lib -name '*.ts' -exec chmod 444 {} + \
     && chmod 755 /usr/local/share/nemoclaw \
         /usr/local/share/nemoclaw/openclaw-plugins \
     && find /usr/local/share/nemoclaw/openclaw-plugins -type d -exec chmod 755 {} + \
@@ -1771,8 +1771,7 @@ RUN chmod 755 /usr/local/bin/nemoclaw-start /usr/local/bin/nemoclaw-codex-acp \
         /usr/local/lib/nemoclaw/sandbox-init.sh \
         /scripts/generate-openclaw-config.mts \
         /scripts/validate-openclaw-tool-search.mts /src /src/lib \
-    && chmod 444 /src/lib/*.ts \
-        /usr/local/lib/nemoclaw/entrypoint-env-wrapper.sh \
+    && find /src/lib -name '*.ts' -exec chmod 444 {} + \
     && chmod 444 /usr/local/lib/nemoclaw/entrypoint-env-wrapper.sh \
         /usr/local/lib/nemoclaw/sandbox-rlimits.sh \
     && chmod 644 /usr/local/lib/nemoclaw/openclaw_device_approval_policy.py \
