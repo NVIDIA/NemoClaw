@@ -10,6 +10,7 @@
 //! `scenarios` runs the rows of `examples/scenarios.md` that this machine can
 //! run, each through `hcl/scenarios/lifecycle.tftest.hcl`.
 
+mod claude_mem;
 #[path = "hcl_live.rs"]
 mod hcl_live;
 #[path = "hosted_parity.rs"]

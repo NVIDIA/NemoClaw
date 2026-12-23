@@ -322,9 +322,22 @@ RUN mkdir -p /src/cua \
     && tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
         -I 'gzip -n' -cf /sources/cua-driver-source.tar.gz LICENSE.md package.json libs/cua-driver
 
+FROM bun AS claude-mem-build
+USER root
+WORKDIR /build
+COPY --from=sources /claude-mem.tar.gz /zod.tgz ./
+RUN mkdir -p node_modules/zod /out \
+    && tar xzf claude-mem.tar.gz --strip-components=1 \
+    && tar xzf zod.tgz -C node_modules/zod --strip-components=1 \
+    && cp LICENSE NOTICE /out/ && cp node_modules/zod/LICENSE /out/ZOD-LICENSE
+COPY image/fabric/claude-mem/build.js image/fabric/claude-mem/sqlite.js image/fabric/claude-mem/memory.ts ./
+RUN bun build.js
+
 FROM interactive AS openclaw
 # Upstream owns /app as its own user; the sandbox only reads it.
 COPY --from=openclaw-upstream --chown=0:0 /app /app
+COPY --from=claude-mem-build /out/ /app/claude-mem/
+COPY image/fabric/claude-mem/*.json image/fabric/claude-mem/index.js /app/dist/extensions/claude-mem/
 # OpenClaw's published image omits its license.
 COPY --from=sources --chmod=0644 /openclaw-LICENSE /opt/nemoclaw/source/openclaw-LICENSE
 COPY --from=openclaw-sources --chmod=0644 /sources/ubrn-source.tgz /sources/cua-driver-source.tar.gz /sources/README.md /opt/nemoclaw/source/openclaw/

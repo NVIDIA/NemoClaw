@@ -192,6 +192,39 @@ NemoClaw doesn't choose a native timeout from the adapter name.
 The adapter's own startup, connection, and shutdown timeouts belong in `harness.settings` under the schema supplied by Fabric.
 See the [full OpenClaw example](../../examples/platforms/docker/vllm/remote/amd64/full-featured-openclaw.yaml) and [timeout budgets](inference.md#understanding-timeout-budgets).
 
+## Local Memory in OpenClaw
+
+OpenClaw images built from this checkout include Claude-Mem and enable it by default.
+The plugin runs inside the sandbox with OpenClaw's Node.js runtime.
+To upgrade, select the new image digest in your deployment, review the plan, and apply it.
+Updating the CLI alone leaves a pinned image unchanged.
+
+Before a model call, the plugin saves short English statements about preferences and decisions, such as “Our Atlas database is PostgreSQL.”
+When you ask “Which database does Atlas use?”, it can add up to three matching notes to the request as untrusted context.
+Your configured inference provider receives that context.
+The plugin skips multiline messages, markup, and some common credential patterns. Filtering can miss sensitive text.
+It doesn't save assistant replies or tool results and doesn't require a separate memory service.
+
+Fabric Chat Completions recall stays within the same agent, session key, and session ID.
+When OpenClaw explicitly marks a turn as private to an owner, that agent can recall owner notes across sessions.
+The plugin skips turns without a supported scope. A memory error leaves the turn running without recall.
+
+To turn off both capture and recall, set the following fields under the sandbox in your deployment before applying it.
+
+```yaml
+harness:
+  kind: nvidia.fabric.openclaw
+  environment:
+    env:
+      NEMOCLAW_CLAUDE_MEM: "off"
+```
+
+The plugin stores notes in `/sandbox/.claude-mem` until you remove the directory or replace the sandbox.
+Processes with access to that directory can read the notes.
+Disabling the plugin leaves existing files alone, but applying a configuration change can replace the sandbox.
+To retain notes across replacements, use a dedicated [mounted volume](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) for that directory.
+Don't share the volume between sandboxes. Retaining files doesn't grant a new session access to another session's notes.
+
 ## OpenClaw Tracing
 
 The OpenClaw adapter supports NeMo Relay telemetry for SDK, native API, browser, terminal, and messaging turns.
