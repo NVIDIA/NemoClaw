@@ -295,20 +295,3 @@ export async function onboardNativeNvidiaEndpointsSandbox(
     DEFAULT_CLOUD_MODEL,
   );
 }
-
-/**
- * Onboard a fresh sandbox on native OpenRouter and return the route its export must carry. It
- * exports before any rebuild, unlike TC-INF-07 and TC-INF-07H, which keep the rebuild checks.
- */
-export async function onboardOpenRouterExportSandbox(
-  options: FreshHostedExportOnboard & { readonly model: string },
-): Promise<HostedInferenceExportExpectation> {
-  const sandboxName = await onboardFreshHostedExportSandbox(options, {
-    label: "OpenRouter",
-    sandboxPrefix: "e2e-orexp",
-    provider: OPENROUTER_SMOKE.provider,
-    credentialEnv: OPENROUTER_SMOKE.credential,
-    model: options.model,
-  });
-  return openRouterExportExpectation(sandboxName, `nvidia.fabric.${options.agent}`, options.model);
-}
