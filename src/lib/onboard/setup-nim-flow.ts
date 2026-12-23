@@ -110,12 +110,14 @@ export interface SetupNimRemoteProviderConfigEntry {
   providerName: string;
   endpointUrl: string;
   credentialEnv: string;
+  defaultModel: string;
 }
 
 export interface SetupNimRemoteSelectionArgs {
   gatewayName: string | null;
   selected: ProviderMenuChoice;
   requestedModel: string | null;
+  defaultModel: string;
   recoveredFromSandbox: boolean;
   recoveredModel: string | null;
   sandboxName: string | null;
@@ -746,10 +748,15 @@ async function handleEndpointProviderSelection(input: {
   if (!remoteConfig) throw new Error(`Missing remote provider config for '${selected.key}'.`);
   const resumed = selected.key === "build" ? input.resumedNvidiaModel : null;
   if (resumed?.source) state.onModelSelected?.(resumed.model, resumed.source);
+  const agentDefaultModel = resolveAgentDefaultCloudModel(agent);
   const result = await deps.handleRemoteProviderSelection(
     {
       selected,
       requestedModel: requestedModel ?? resumed?.model ?? null,
+      defaultModel:
+        selected.key === "openrouter"
+          ? (OPENROUTER_FEATURED_MODEL_ID_ALIASES.get(agentDefaultModel) ?? agentDefaultModel)
+          : remoteConfig.defaultModel,
       recoveredFromSandbox,
       recoveredModel,
       sandboxName,

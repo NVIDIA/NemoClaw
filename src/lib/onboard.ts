@@ -1972,7 +1972,7 @@ async function handleRemoteProviderSelection(
       (typeof state.model === "string" && state.model) ||
       _envModelRemote ||
       (recoveredFromSandbox && recoveredModel) ||
-      remoteConfig.defaultModel;
+      args.defaultModel;
     const selectedCredentialEnv = requireValue(
       state.credentialEnv,
       `Missing credential env for ${remoteConfig.label}`,
