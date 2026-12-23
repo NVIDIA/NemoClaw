@@ -186,6 +186,63 @@ fn root_adapter_alternatives_accept_json_object_input() {
 }
 
 #[test]
+fn a_field_that_takes_text_or_an_object_accepts_plain_text() {
+    use nemoclaw_authoring::{JourneyScope, LOCAL_NIM, LocalNimHost, NIM_MODELS};
+
+    // A NIM service's `authentication` is `bearer` or an object; Enter on its
+    // `bearer` suggestion, or typing it, must not be read as JSON.
+    let capabilities = Capabilities::available();
+    let base = || {
+        PartialDocument::from_yaml(include_bytes!(
+            "../../../../examples/onboarding/openclaw.yaml"
+        ))
+        .unwrap()
+    };
+    let mut chosen = JourneyDefinition::new("nim", base())
+        .ask(["inference:preset"])
+        .start(&capabilities)
+        .unwrap();
+    chosen.offer_local_nim(LocalNimHost::Read {
+        gpu: None,
+        models: NIM_MODELS
+            .iter()
+            .map(|model| (model.name.to_owned(), None))
+            .collect(),
+    });
+    chosen
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(serde_json::json!(LOCAL_NIM)),
+        )
+        .unwrap();
+    let template = PartialDocument::from_yaml(chosen.values().to_string().as_bytes()).unwrap();
+    let state = JourneyDefinition::new("template-nim", template)
+        .ask([JourneyScope::DeploymentFields])
+        .start(&capabilities)
+        .unwrap();
+    let id = "/spec/services/local-nim/authentication";
+    let question = state
+        .resolve(&capabilities)
+        .unwrap()
+        .question(id)
+        .cloned()
+        .expect("a template's NIM authentication is asked");
+    assert_eq!(question.suggestion(), Some(&serde_json::json!("bearer")));
+    let mut wizard = JourneyWizard::new(capabilities, state);
+    assert_eq!(
+        wizard.answer_from_input(&question).unwrap(),
+        Some(serde_json::json!("bearer")),
+        "Enter accepts the suggestion"
+    );
+    wizard.input = "bearer".into();
+    assert_eq!(
+        wizard.answer_from_input(&question).unwrap(),
+        Some(serde_json::json!("bearer"))
+    );
+}
+
+#[test]
 fn resolver_failure_is_not_reported_as_a_finished_questionnaire() {
     use nemoclaw_sdk::fabric_catalog::FabricCatalog;
 

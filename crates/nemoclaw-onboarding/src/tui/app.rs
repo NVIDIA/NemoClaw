@@ -697,9 +697,15 @@ impl JourneyWizard {
         {
             Ok(Some(Value::String(raw)))
         } else {
-            serde_json::from_str(&raw)
-                .map(Some)
-                .map_err(|error| format!("Enter a JSON value: {error}"))
+            // A field that also takes text, such as `bearer` or an object,
+            // takes text that isn't JSON as itself; the schema check decides.
+            serde_json::from_str(&raw).map(Some).or_else(|error| {
+                if accepts_text(question.schema()) {
+                    Ok(Some(Value::String(raw)))
+                } else {
+                    Err(format!("Enter a JSON value: {error}"))
+                }
+            })
         }
     }
 
@@ -1209,4 +1215,22 @@ fn answer_error(error: &Diagnostics) -> String {
         .map(|item| item.message())
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// Whether `schema` takes a string in one of its alternatives, following a
+/// local `$ref` to its definition.
+fn accepts_text(schema: &Value) -> bool {
+    let is_text = |alternative: &Value| {
+        let alternative = alternative["$ref"]
+            .as_str()
+            .and_then(|reference| reference.strip_prefix('#'))
+            .and_then(|pointer| schema.pointer(pointer))
+            .unwrap_or(alternative);
+        alternative["type"] == "string"
+    };
+    ["oneOf", "anyOf"].iter().any(|key| {
+        schema[*key]
+            .as_array()
+            .is_some_and(|alternatives| alternatives.iter().any(is_text))
+    })
 }
