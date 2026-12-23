@@ -52,6 +52,13 @@ describe("standard E2E execution profile", () => {
       },
     ],
     [
+      "Hermes rows only",
+      (steps, index) => {
+        steps[index]!.if =
+          "${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.catalogue_id == 'hermes-discord' }}";
+      },
+    ],
+    [
       "different installer",
       (steps, index) => {
         steps[index]!.run = "protoc --version";
