@@ -12,6 +12,7 @@ import type {
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
+import { mapExportInterfaces } from "./export-interfaces";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -241,7 +242,12 @@ export function exportFabricAdapter(
 }
 
 function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
-  const settings = searchPluginSettings(source);
+  const pluginSettings = searchPluginSettings(source);
+  const { interfaces } = mapExportInterfaces(source);
+  const settings =
+    pluginSettings === undefined && interfaces === undefined
+      ? undefined
+      : { ...pluginSettings, ...(interfaces === undefined ? {} : { interfaces }) };
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
