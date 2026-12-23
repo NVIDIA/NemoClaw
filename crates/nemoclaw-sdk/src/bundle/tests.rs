@@ -275,3 +275,28 @@ fn an_unchanged_bundle_is_hashed_once_and_any_written_file_is_hashed_again() {
     verified.open(other.path()).unwrap();
     assert_eq!(verified.hashings(), 5);
 }
+
+/// Windows tools such as cmd.exe can't run a program at a verbatim (`\\?\`)
+/// path, and a compiled project's README names the bundle's OpenTofu there.
+#[cfg(windows)]
+#[test]
+fn an_opened_bundle_names_its_directory_as_a_plain_drive_path() {
+    use std::path::Prefix;
+    let directory = tempfile::tempdir().unwrap();
+    fixture_bundle(directory.path());
+    let plain = |path: &Path| {
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+        )
+    };
+    let bundle = Bundle::open(directory.path()).unwrap();
+    assert!(plain(&bundle.directory), "{}", bundle.directory.display());
+    assert!(plain(&bundle.tofu()), "{}", bundle.tofu().display());
+    let verified = VerifiedBundle::default().open(directory.path()).unwrap();
+    assert!(
+        plain(&verified.directory),
+        "{}",
+        verified.directory.display()
+    );
+}

@@ -3258,6 +3258,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bollard-stubs",
+ "dunce",
  "futures-util",
  "getrandom 0.4.4",
  "interprocess",
