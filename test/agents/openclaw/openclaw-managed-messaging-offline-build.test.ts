@@ -108,6 +108,7 @@ describe("OpenClaw managed messaging offline image build", () => {
       npm: { ".": "12.2.1", undici: "6.29.1" },
       "@azure/msal-node": "7.1.0",
       "body-parser": "2.4.0",
+      domutils: "4.1.0",
       qs: "6.16.1",
       zod: "4.6.6",
       "follow-redirects": "1.16.1",
