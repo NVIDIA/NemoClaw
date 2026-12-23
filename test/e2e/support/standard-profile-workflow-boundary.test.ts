@@ -52,6 +52,13 @@ describe("standard E2E execution profile", () => {
       },
     ],
     [
+      "Hermes rows only",
+      (steps, index) => {
+        steps[index]!.if =
+          "${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.catalogue_id == 'hermes-discord' }}";
+      },
+    ],
+    [
       "different installer",
       (steps, index) => {
         steps[index]!.run = "protoc --version";
@@ -94,7 +101,7 @@ describe("standard E2E execution profile", () => {
         steps.push(...steps.splice(index, 1));
       },
     ],
-  ])("rejects %s pinned protoc setup for the Hermes rows", (_scenario, mutate) => {
+  ])("rejects %s pinned protoc setup for the pinned v1 parse rows", (_scenario, mutate) => {
     const profile = YAML.parse(
       fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/e2e-standard-profile.yaml"), "utf8"),
     );
