@@ -385,8 +385,9 @@ fn service_image_rejects_tags_and_placeholder_digests_with_helpful_messages() {
         .unwrap_err()
         .to_string();
     assert!(
-        placeholder_err.contains("all-zero placeholder digest"),
-        "expected placeholder rejection, got: {placeholder_err}"
+        placeholder_err.contains("all-zero placeholder digest")
+            && placeholder_err.contains("service image"),
+        "expected service placeholder rejection, got: {placeholder_err}"
     );
     assert_eq!(state.values(), &before);
 }

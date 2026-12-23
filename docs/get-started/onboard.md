@@ -40,7 +40,7 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    A release or release candidate CLI selects the harness's image from its release, so onboarding does not ask for an image.
    To change the image, choose another harness, or name the image for that harness in your template.
 4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
-   On menus with nine or fewer entries, press **1**–**9** to select an entry (or toggle it in a checklist).
+   On menus with nine or fewer entries, press **1**–**9** to choose an entry and continue (or toggle it in a checklist).
    On longer single-choice menus, press **/** to filter choices by text and **Esc** to close the filter.
    When typing an answer, **Left Arrow** moves the cursor through your text (with nothing typed, it goes back); press **Shift+Tab** or **Alt+Left Arrow** to return to the previous question while typing.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.

@@ -74,17 +74,19 @@ impl JourneyState {
             ));
         }
         // A template's placeholder digest satisfies the schema but names no
-        // image, and apply refuses it.
+        // image.
         if is_image_ref_question(id)
             && value
                 .as_ref()
                 .and_then(Value::as_str)
                 .is_some_and(nemoclaw_sdk::config::is_placeholder_image)
         {
-            return Err(diagnostic(
-                "journey",
-                "This is the template's all-zero placeholder digest, which names no image. Enter the image's reference from the Images table of the release notes, or the digest of an image you built.",
-            ));
+            let message = if id.starts_with("/spec/services/") {
+                "This is the template's all-zero placeholder digest, which names no image. Enter the digest of the service image."
+            } else {
+                "This is the template's all-zero placeholder digest, which names no image. Enter the image's reference from the Images table of the release notes, or the digest of an image you built."
+            };
+            return Err(diagnostic("journey", message));
         }
         if matches!(
             question.target,
