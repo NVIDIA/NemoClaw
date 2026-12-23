@@ -392,11 +392,39 @@ update_path() {
   say "Open a new shell to run this release as nemoclaw, or run: $path_command"
 }
 
+# Onboarding suggests commands that run nemoclaw by name, which this shell
+# doesn't find this release by yet.
+repeat_path_command() {
+  [ "$run" = nemoclaw ] || say "To run this release as nemoclaw in this shell, run: $path_command"
+}
+
+# Onboarding never replaces deployment.yaml, so rerunning the installer to
+# upgrade where it already exists skips onboarding and names the next steps.
+keep_deployment() {
+  say ""
+  say "deployment.yaml already exists in $(pwd), so onboarding doesn't start. NemoClaw $tag is installed."
+  if [ -n "$previous" ] && [ "$previous" != "$target" ]; then
+    # A deployment stays with the release that created it.
+    say "If the previous release created it, keep managing it with that release's CLI: $(quote "$prefix/$previous/bin/nemoclaw")"
+  else
+    say "To preview and apply it with this release, run:"
+    say "  $run plan deployment.yaml"
+    say "  $run apply deployment.yaml"
+  fi
+  # Another deployment needs its own state, which .nemoclaw here already holds.
+  say "To onboard another deployment with this release, change to an empty directory and run: $run onboard"
+  repeat_path_command
+}
+
 # Onboarding reads keys from standard input, which is this script under
 # `curl | sh`, so it reads the terminal on standard error instead. Not
 # /dev/tty: on macOS, the CLI's terminal library can't wait for input on a
 # descriptor for /dev/tty and fails with "Failed to initialize input reader".
 start_onboarding() {
+  if [ -e deployment.yaml ] || [ -L deployment.yaml ]; then
+    keep_deployment
+    return 0
+  fi
   if [ "$onboard" = false ]; then
     say "Next, create deployment YAML with: $run onboard"
     return 0
@@ -414,7 +442,9 @@ start_onboarding() {
   status=0
   "$cli" onboard <&2 || status=$?
   trap 'exit 130' INT
+  repeat_path_command
   if [ "$status" -ne 0 ]; then
+    # Onboarding started without deployment.yaml, so one there now is its own.
     if [ -e "$(pwd)/deployment.yaml" ]; then
       printf 'Onboarding exited with status %s. NemoClaw %s stays installed, and deployment.yaml was saved in %s.\n' \
         "$status" "$tag" "$(pwd)" >&2

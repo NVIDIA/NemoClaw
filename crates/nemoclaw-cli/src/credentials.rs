@@ -307,26 +307,52 @@ where
         .into());
     }
     if matches!(prompt_mode, PromptMode::Unavailable) && !missing.is_empty() {
+        let names = missing.join(", ");
         return Err(FulfillmentError(format!(
-            "cannot prompt for credentials while reading configuration from stdin; set environment variables or use --non-interactive (missing: {})",
-            missing.join(", ")
+            "cannot prompt for credentials while reading configuration from standard input; set {names} in the environment before running, or pass the YAML as a file path instead of - so the command can prompt for {}",
+            if missing.len() == 1 { "it" } else { "them" }
         ))
         .into());
     }
     for reference in missing {
-        let echo = matches!(prompt_mode, PromptMode::Hidden)
-            .then(EchoGuard::stdin)
-            .transpose()?;
-        let value = read_credential(prompt_prefix, reference, lines, prompts, cancel, echo).await?;
-        if value.is_empty() {
-            return Err(
-                FulfillmentError(format!("credential {reference} must not be empty")).into(),
-            );
+        if let Some(url) = nemoclaw_authoring::ProviderPreset::for_credential_reference(reference)
+            .and_then(nemoclaw_authoring::ProviderPreset::key_url)
+        {
+            writeln!(prompts, "{prompt_prefix}Get a key at {url}")?;
         }
+        let mut attempts = 0;
+        let value = loop {
+            attempts += 1;
+            let echo = matches!(prompt_mode, PromptMode::Hidden)
+                .then(EchoGuard::stdin)
+                .transpose()?;
+            let value =
+                read_credential(prompt_prefix, reference, lines, prompts, cancel, echo).await?;
+            if !value.is_empty() {
+                break value;
+            }
+            if attempts == CREDENTIAL_ATTEMPTS {
+                return Err(
+                    FulfillmentError(format!("credential {reference} must not be empty")).into(),
+                );
+            }
+            // A hidden prompt already ended its line; a visible one read
+            // input that a terminal didn't echo.
+            if matches!(prompt_mode, PromptMode::Visible) {
+                writeln!(prompts)?;
+            }
+            writeln!(
+                prompts,
+                "{prompt_prefix}{reference} can't be empty; enter its value, or press Ctrl+C to stop."
+            )?;
+        };
         secrets.0.insert(reference.to_owned(), value);
     }
     Ok(())
 }
+
+/// How many times an empty credential answer is asked for before failing.
+const CREDENTIAL_ATTEMPTS: usize = 3;
 
 async fn read_credential<R: AsyncBufRead + Unpin>(
     prefix: &str,
@@ -467,13 +493,86 @@ mod tests {
         .await
         .unwrap_err();
 
+        let error = error.to_string();
+        assert!(error.contains("standard input"), "{error}");
         assert!(
-            error
-                .to_string()
-                .contains("reading configuration from stdin")
+            error.contains("set API_KEY in the environment before running"),
+            "{error}"
         );
-        assert!(error.to_string().contains("API_KEY"));
+        assert!(error.contains("pass the YAML as a file path"), "{error}");
+        assert!(!error.contains("--non-interactive"), "{error}");
         assert!(prompts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_hosted_providers_credential_prompt_says_where_to_get_a_key() {
+        let mut prompts = Vec::new();
+        let mut input = tokio::io::BufReader::new(&b"nvidia-secret\nother-secret\n"[..]).lines();
+        fulfill_references(
+            ["NVIDIA_API_KEY", "OTHER_KEY"],
+            false,
+            |_| None,
+            PromptMode::Visible,
+            &mut input,
+            &mut prompts,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(prompts).unwrap(),
+            "Get a key at https://build.nvidia.com/settings/api-keys\nCredential for NVIDIA_API_KEY: Credential for OTHER_KEY: "
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_credential_is_asked_for_again_up_to_three_times() {
+        let mut prompts = Vec::new();
+        let mut input = tokio::io::BufReader::new(&b"\n\nsecond-try\n"[..]).lines();
+        let resolver = fulfill_references(
+            ["API_KEY"],
+            false,
+            |_| None,
+            PromptMode::Visible,
+            &mut input,
+            &mut prompts,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolver.resolve("API_KEY").unwrap(), "second-try");
+        let prompts = String::from_utf8(prompts).unwrap();
+        assert_eq!(
+            prompts.matches("Credential for API_KEY: ").count(),
+            3,
+            "{prompts}"
+        );
+        assert!(prompts.contains("API_KEY can't be empty"), "{prompts}");
+
+        let mut prompts = Vec::new();
+        let mut input = tokio::io::BufReader::new(&b"\n\n\nnever-read\n"[..]).lines();
+        let error = fulfill_references(
+            ["API_KEY"],
+            false,
+            |_| None,
+            PromptMode::Visible,
+            &mut input,
+            &mut prompts,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "credential API_KEY must not be empty");
+        let prompts = String::from_utf8(prompts).unwrap();
+        assert_eq!(
+            prompts.matches("Credential for API_KEY: ").count(),
+            3,
+            "{prompts}"
+        );
+        assert_eq!(
+            input.next_line().await.unwrap().as_deref(),
+            Some("never-read")
+        );
     }
 
     #[tokio::test]

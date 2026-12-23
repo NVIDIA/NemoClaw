@@ -51,7 +51,7 @@
           "slug": "from-source"
         },
         {
-          "title": "Authoring Deployment YAML With Onboarding",
+          "title": "Authoring and Launching a Deployment With Onboarding",
           "source": "docs/get-started/onboard.md",
           "slug": "onboard"
         },

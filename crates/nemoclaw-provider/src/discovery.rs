@@ -180,7 +180,7 @@ impl DataSource for GatewayPrerequisitesDataSource {
                     Ok(Ok(())) => (ObservationStatus::Available, None),
                     Ok(Err(nemoclaw_sdk::Error::Conflict(GATEWAY_PORT_TAKEN))) => (
                         ObservationStatus::Unavailable,
-                        Some(GATEWAY_PORT_TAKEN.into()),
+                        Some(port_taken_reason(endpoint, driver)),
                     ),
                     Ok(Err(_)) | Err(_) => {
                         // An incomplete inventory cannot establish that the
@@ -196,6 +196,17 @@ impl DataSource for GatewayPrerequisitesDataSource {
             outputs(diags, &observation, observation.status)?;
         Some(config)
     }
+}
+
+/// [`GATEWAY_PORT_TAKEN`], naming the port and the field that moves it.
+fn port_taken_reason(endpoint: &str, driver: &str) -> String {
+    let port = endpoint
+        .rsplit_once(':')
+        .map(|(_, port)| port.trim_end_matches('/'))
+        .unwrap_or("?");
+    format!(
+        "the gateway's port {port} is in use by another container or process; free it, or, before this deployment's first successful plan, set spec.gateway.target.{driver}.port to a free one"
+    )
 }
 
 #[cfg(test)]
@@ -291,7 +302,7 @@ mod tests {
             if expected == "unavailable" {
                 assert_eq!(
                     observation["reason"],
-                    "the gateway's port is in use by another container or process; free the port, or, before this deployment's first successful plan, set the gateway target's port to a free one"
+                    "the gateway's port 17695 is in use by another container or process; free it, or, before this deployment's first successful plan, set spec.gateway.target.docker.port to a free one"
                 );
             }
         }

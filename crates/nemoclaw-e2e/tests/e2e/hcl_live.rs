@@ -423,6 +423,13 @@ struct ExpressDriver {
 }
 
 #[cfg(unix)]
+fn active_choice_line(screen: &str) -> Option<&str> {
+    screen.lines().find(|line| {
+        line.contains('●') && !line.contains("Sandbox image") && !line.contains("Service image")
+    })
+}
+
+#[cfg(unix)]
 impl ExpressDriver {
     fn new(expected_agent: Option<String>, expected_runtime: Option<String>) -> Self {
         Self {
@@ -441,9 +448,7 @@ impl ExpressDriver {
         if screen.contains("Ready to set up") && screen.contains("Enter  save") {
             return Some(ExpressAction::Save);
         }
-        let active = screen.lines().find(|line| {
-            line.contains('●') && !line.contains("Sandbox image") && !line.contains("Service image")
-        })?;
+        let active = active_choice_line(screen)?;
         let choose = |expected: Option<&str>, steps: &mut usize, answered: &mut bool| {
             let Some(digest) = expected.and_then(short_digest) else {
                 *answered = true;
@@ -522,6 +527,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
         .args(["onboard", "--express", "--write-only", "--output"])
         .arg(&output_path)
         .env("TERM", "xterm-256color")
+        .env("REDUCED_MOTION", "1")
         .stdin(pty.slave.try_clone().unwrap())
         .stdout(pty.slave.try_clone().unwrap())
         .stderr(pty.slave.try_clone().unwrap());
@@ -603,9 +609,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                 std::thread::sleep(Duration::from_millis(100));
             }
         } else if ready_for_step {
-            let active_preview = shown
-                .lines()
-                .find(|line| line.contains('●'))
+            let active_preview = active_choice_line(&shown)
                 .map(str::trim)
                 .unwrap_or("<none>");
             match driver.next_action(&shown) {
@@ -621,13 +625,7 @@ fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Pat
                     last_step_seq = Some(seq);
                     let _ = master.write_all(b"\r");
                 }
-                Some(ExpressAction::Save) => {
-                    if ready_for_save {
-                        trace.push("action=Save".to_owned());
-                        last_review_enter = Some(Instant::now());
-                        let _ = master.write_all(b"\r");
-                    }
-                }
+                Some(ExpressAction::Save) => {}
                 Some(ExpressAction::NotFound) => {
                     trace.push(format!("action=NotFound active={active_preview}"));
                     not_found = true;

@@ -78,7 +78,13 @@ impl JourneyState {
             "api".into(),
             serde_json::to_value(api).expect("SDK API serializes"),
         );
-        provider.insert("endpoint".into(), Value::String(profile.endpoint.into()));
+        // A compatible preset's endpoint is a placeholder that names no
+        // server; the endpoint question asks for the user's own.
+        if profile.custom_endpoint {
+            provider.remove("endpoint");
+        } else {
+            provider.insert("endpoint".into(), Value::String(profile.endpoint.into()));
+        }
         provider.insert(
             "credential".into(),
             serde_json::json!({"env": profile.credential}),
