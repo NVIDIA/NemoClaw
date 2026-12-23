@@ -19,6 +19,7 @@ mod gateway_source;
 mod gpu;
 mod limits;
 mod network;
+mod policy_snapshot;
 mod profile;
 mod provider;
 mod services;
@@ -301,11 +302,7 @@ fn sandbox_row(
         .get(agent::LAUNCH)
         .ok_or(ObservationError::Incomplete)?
         .clone();
-    let policy_input = meta
-        .annotations
-        .get(agent::POLICY)
-        .ok_or(ObservationError::Incomplete)?
-        .clone();
+    let policy_input = policy_snapshot::unpack(&meta.annotations)?;
     let launch = nemoclaw_openshell::runtime::Launch::from_json(&launch_json)?;
     let input: nemoclaw_openshell::runtime::PolicyInput =
         serde_json::from_str(&policy_input).map_err(|_| ObservationError::Incomplete)?;
