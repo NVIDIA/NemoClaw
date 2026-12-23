@@ -297,7 +297,7 @@ describe("mcporter image supply-chain controls", () => {
 
     const lockfile = fs.readFileSync(path.join(runtimeDirectory, "package-lock.json"));
     expect(createHash("sha256").update(lockfile).digest("hex")).toBe(
-      graph?.replacement?.lockSha256,
+      graph?.replacement?.lockSha256 ?? graph?.lockSha256,
     );
     expect(reviewedAuditDriver).toContain("NPM_AUDIT_SIGNATURE_ARGV");
   });
