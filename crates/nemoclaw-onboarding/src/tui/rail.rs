@@ -266,10 +266,7 @@ pub(super) fn render_loading(buffer: &mut Buffer, area: Rect, scene: &Scene) {
             }
         }
     }
-    for (row, line) in loading_lines(scene, usize::from(area.width))
-        .into_iter()
-        .enumerate()
-    {
+    for (row, line) in loading_lines(scene).into_iter().enumerate() {
         let y = area.y + row as u16;
         if y >= area.bottom() {
             break;
@@ -278,7 +275,7 @@ pub(super) fn render_loading(buffer: &mut Buffer, area: Rect, scene: &Scene) {
     }
 }
 
-pub(super) fn loading_lines(scene: &Scene, _width: usize) -> Vec<Line<'static>> {
+pub(super) fn loading_lines(scene: &Scene) -> Vec<Line<'static>> {
     const SPINNER: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
     const DOTS: [char; 6] = ['⠁', '⠂', '⠄', '⡀', '⢀', '⠐'];
     let time = scene.pose.time;

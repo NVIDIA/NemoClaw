@@ -47,6 +47,9 @@ pub async fn author(
     if output.try_exists()? {
         return Err("output already exists; choose a new path with --output".into());
     }
+    if express == ExpressMode::Require && (!discover || !matches!(source, Source::Defaults)) {
+        return Err("Express needs discovery and the built-in defaults, not a template".into());
+    }
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return Err("onboarding requires a terminal on stdin and stderr".into());
     }
@@ -57,9 +60,6 @@ pub async fn author(
         cancel,
     )
     .await?;
-    if express == ExpressMode::Require && (!discover || !matches!(source, Source::Defaults)) {
-        return Err("Express needs discovery and the built-in defaults, not a template".into());
-    }
     let express = match source {
         Source::Defaults if discover => express,
         _ => ExpressMode::Off,
@@ -657,5 +657,48 @@ mod tests {
             "the template names no model"
         );
         assert_eq!(state.values().pointer(model), written.pointer(model));
+    }
+
+    #[tokio::test]
+    async fn express_require_rejects_conflicting_flags_before_terminal_or_network() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("out.yaml");
+        let cancel = CancellationToken::new();
+
+        let err = author(
+            Source::Defaults,
+            &output,
+            false,
+            ExpressMode::Require,
+            &cancel,
+            Some("v0.1.0"),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            err,
+            "Express needs discovery and the built-in defaults, not a template"
+        );
+
+        let template =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/onboarding/openclaw.yaml");
+        let err = author(
+            Source::Template(&template),
+            &output,
+            true,
+            ExpressMode::Require,
+            &cancel,
+            Some("v0.1.0"),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            err,
+            "Express needs discovery and the built-in defaults, not a template"
+        );
     }
 }
