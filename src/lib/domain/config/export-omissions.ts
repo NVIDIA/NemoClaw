@@ -5,6 +5,7 @@ import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import {
+  exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
@@ -274,11 +275,14 @@ function binaryReview(
   source: VerifiedExportSource,
   channelPolicies: ReadonlySet<string>,
 ): ExportOmission[] {
-  const networks = (source.policy as { network_policies?: Record<string, { binaries?: unknown }> })
-    .network_policies;
+  // The exported entries. Provider-composed entries and the channel entries that the export
+  // drops whole are not written.
+  const networks = exportedExplicitPolicy(source.policy, channelPolicies).network_policies as
+    | Record<string, { binaries?: unknown }>
+    | undefined;
   const paths = new Set<string>();
-  for (const [name, network] of Object.entries(networks ?? {})) {
-    if (isLeftOutPolicy(name, channelPolicies) || !Array.isArray(network.binaries)) continue;
+  for (const network of Object.values(networks ?? {})) {
+    if (!Array.isArray(network.binaries)) continue;
     for (const binary of network.binaries) {
       const path = (binary as { path?: unknown }).path;
       if (typeof path === "string") paths.add(path);

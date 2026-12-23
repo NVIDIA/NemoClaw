@@ -26,6 +26,12 @@ describe("network-policy curl probe", () => {
     );
   });
 
+  it("sends another method only when asked", () => {
+    expect(buildNetworkPolicyCurlProbe("http://h:1/", "POST")).toBe(
+      String.raw`curl -sS --connect-timeout 10 --max-time 20 -X POST -w '\nSTATUS_%{http_code}\n' 'http://h:1/' 2>&1`,
+    );
+  });
+
   it.each([
     [
       "a terminal LF record",

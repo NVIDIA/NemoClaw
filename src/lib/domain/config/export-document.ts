@@ -32,6 +32,20 @@ export function isOpenShellProviderRule(name: string): boolean {
   return name.startsWith(OPENSHELL_PROVIDER_RULE_PREFIX);
 }
 
+/**
+ * OpenShell marks an endpoint `advisor_proposed` when an approved policy-advisor proposal adds it
+ * or merges into an authored endpoint for the same host and port. OpenShell lets such an endpoint
+ * reach only public addresses, while an authored exact host may also reach private ones. v1 has
+ * no marker for that limit, so the export stops instead of writing these endpoints.
+ */
+export function isAdvisorProposedEndpoint(endpoint: unknown): boolean {
+  return (
+    typeof endpoint === "object" &&
+    endpoint !== null &&
+    (endpoint as { advisor_proposed?: unknown }).advisor_proposed === true
+  );
+}
+
 /** Explicit-policy sections that describe the source image rather than its network access. */
 export const IMAGE_POLICY_SECTIONS = ["filesystem_policy", "process", "landlock"] as const;
 
@@ -309,6 +323,7 @@ function exportAgent(
 
 function targetEndpoint(endpoint: Record<string, unknown>): void {
   delete endpoint.provider_credentialed;
+  delete endpoint.advisor_proposed;
   // v1 names a raw TLS tunnel `skip`; OpenShell called the same behavior `passthrough`.
   if (endpoint.tls === "passthrough") endpoint.tls = "skip";
   // Omitting `tls` is v1's automatic TLS detection and termination, which `terminate` named.

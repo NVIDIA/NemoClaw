@@ -341,10 +341,10 @@ export function exportMessaging(source: MessagingSource): MessagingExport {
 }
 
 /**
- * What the export writes for the channels of a registry row with this policy. Live checks hold
- * the row, not a verified source, and reuse this so their expectations cannot drift from the
- * export. It hydrates without the startup profile's proxy, which changes no setting,
- * integration, or policy entry that the export writes.
+ * What the export writes for the channels of a registry row with this policy. Live checks and
+ * the policy representation check hold the row, not a verified source, and reuse this so they
+ * cannot drift from the export. It hydrates without the startup profile's proxy, which changes
+ * no setting, integration, or policy entry that the export writes.
  */
 export function exportMessagingForEntry(
   entry: ObservedExportRegistry,

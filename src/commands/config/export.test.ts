@@ -16,14 +16,16 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../lib/domain/config/export-omissions", () => ({
   exportOmissions: mocks.exportOmissions,
 }));
-vi.mock("../../lib/domain/config/export-messaging-document", () => ({
+vi.mock("../../lib/domain/config/export-messaging-document", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/domain/config/export-messaging-document")>()),
   exportMessaging: () => ({ integrations: {} }),
 }));
 
 vi.mock("../../lib/config/canonical", () => ({
   renderCanonicalNemoClawConfig: mocks.renderCanonicalNemoClawConfig,
 }));
-vi.mock("../../lib/domain/config/export-document", () => ({
+vi.mock("../../lib/domain/config/export-document", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/domain/config/export-document")>()),
   buildExportConfig: mocks.buildExportConfig,
   exportFabricAdapter: () => "nvidia.fabric.hermes",
 }));
