@@ -129,7 +129,51 @@ async fn a_refused_unix_socket_is_reported_as_permission_denied() {
     if std::os::unix::net::UnixStream::connect(&path).is_ok() {
         return;
     }
-    let engine = Engine::connect(&format!("unix://{}", path.display())).unwrap();
-    let error = engine.info().await.unwrap_err();
-    assert_eq!(error.to_string(), "observation permission denied");
+    let endpoint = format!("unix://{}", path.display());
+    let engine = Engine::connect(&endpoint).unwrap();
+    let error = engine.info().await.unwrap_err().to_string();
+    assert!(
+        error.starts_with(&format!(
+            "Cannot connect to engine {endpoint}: permission denied"
+        )),
+        "{error}"
+    );
+    assert!(
+        error.contains("add your user to the docker group"),
+        "{error}"
+    );
+    assert!(error.contains("new login shell"), "{error}");
+    assert!(!error.contains("start Docker"), "{error}");
+}
+
+/// A socket file nothing listens on, as a stopped engine can leave, names the
+/// engine and says to start it, not that access is missing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_unix_socket_nothing_answers_on_says_to_start_the_engine() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker.sock");
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    let endpoint = format!("unix://{}", path.display());
+    let engine = Engine::connect(&endpoint).unwrap();
+    for error in [
+        engine.info().await.unwrap_err(),
+        engine.container("owned").await.unwrap_err(),
+        engine.podman_json("info").await.unwrap_err(),
+    ] {
+        let error = error.to_string();
+        assert!(
+            error.starts_with(&format!("Cannot connect to engine {endpoint}: ")),
+            "{error}"
+        );
+        assert!(
+            error.contains("isn't running or isn't reachable"),
+            "{error}"
+        );
+        assert!(
+            error.contains("start Docker Desktop or the Docker service"),
+            "{error}"
+        );
+        assert!(!error.contains("docker group"), "{error}");
+    }
 }

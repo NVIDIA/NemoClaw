@@ -131,11 +131,9 @@ impl ProviderPreset {
         // defaults first. Onboarding offers these alone, narrowed to the ones
         // the endpoint lists; catalog updates belong to source review.
         match self {
-            Self::NvidiaEndpoints => &[
-                NVIDIA_MODEL,
-                "nvidia/nemotron-3-ultra-550b-a55b",
-                "nvidia/nemotron-3-super-120b-a12b",
-            ],
+            // nemotron-3-super-120b-a12b reached end of life on NVIDIA
+            // Endpoints on 2026-10-03 and answers HTTP 410.
+            Self::NvidiaEndpoints => &[NVIDIA_MODEL, "nvidia/nemotron-3-ultra-550b-a55b"],
             Self::OpenRouter => &[
                 OPENROUTER_MODEL,
                 "nvidia/nemotron-3-ultra-550b-a55b",

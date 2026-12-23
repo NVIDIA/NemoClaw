@@ -635,3 +635,28 @@ async fn image_pull_reports_layer_bytes_without_claiming_whole_image_percentage(
     );
     assert_eq!(events.last().unwrap().phase, DownloadPhase::Complete);
 }
+
+/// Mutations name a local engine that nothing answers on, and how to start it,
+/// as the engine's own reads do.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pull_on_a_unix_socket_nothing_answers_on_says_to_start_the_engine() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker.sock");
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    let endpoint = format!("unix://{}", path.display());
+    let engine = Engine::connect(&endpoint).unwrap();
+    let error = engine
+        .pull_image("example.invalid/image:tag")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(&format!("Cannot connect to engine {endpoint}: ")),
+        "{error}"
+    );
+    assert!(
+        error.contains("isn't running or isn't reachable"),
+        "{error}"
+    );
+}

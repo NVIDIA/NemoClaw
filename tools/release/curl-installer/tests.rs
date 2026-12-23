@@ -172,6 +172,8 @@ fn sha256(path: &Path) -> String {
 
 /// The stand-in CLI: it reports `version` and records each other command,
 /// with whether standard input was a terminal, in `$HOME/nemoclaw.log`.
+/// Like the real CLI, `onboard` refuses to replace an existing
+/// `deployment.yaml`, and on success suggests a bare `nemoclaw` command.
 fn stand_in_cli(version: &str) -> String {
     format!(
         r#"#!/bin/sh
@@ -181,13 +183,22 @@ if [ "$1" = --version ]; then
 fi
 if [ -t 0 ]; then input=terminal; else input=other; fi
 echo "{version} $* stdin=$input cwd=$(pwd)" >> "$HOME/nemoclaw.log"
+if [ "$1" = onboard ] && [ -e deployment.yaml ]; then
+  echo "output already exists; choose a new path with --output" >&2
+  exit 1
+fi
 if [ -n "${{NEMOCLAW_TEST_WRITE_DEPLOYMENT:-}}" ]; then
   printf 'saved\n' > deployment.yaml
 fi
-exit "${{NEMOCLAW_TEST_ONBOARD_EXIT:-0}}"
+status=${{NEMOCLAW_TEST_ONBOARD_EXIT:-0}}
+[ "$status" -ne 0 ] || echo "{ONBOARDED}"
+exit "$status"
 "#
     )
 }
+
+/// What the stand-in CLI prints when onboarding succeeds.
+const ONBOARDED: &str = "Onboarded. Next, run: nemoclaw apply deployment.yaml";
 
 impl Fixture {
     fn new() -> Self {
@@ -599,6 +610,151 @@ fn failed_onboarding_does_not_suggest_rerunning_onboard_when_deployment_yaml_was
     assert!(
         unsaved_text.contains("rerun onboarding with:"),
         "unsaved failure must suggest rerunning onboard:\n{unsaved_text}"
+    );
+    assert!(
+        !unsaved_text.contains("was saved"),
+        "unsaved failure must not claim deployment.yaml was saved:\n{unsaved_text}"
+    );
+    assert!(
+        !fixture.home.join("deployment.yaml").exists(),
+        "onboarding saved nothing"
+    );
+}
+
+#[test]
+fn rerunning_the_installer_where_deployment_yaml_exists_keeps_it_and_names_the_next_steps() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.1");
+    fixture.latest("v0.1.1");
+    let deployment = fixture.home.join("deployment.yaml");
+    fs::write(&deployment, "kept\n").unwrap();
+
+    let output = fixture.install_in_terminal(&[]);
+
+    assert_success(&output);
+    let output = text(&output);
+    assert_eq!(fixture.cli_log(), "", "onboarding doesn't start:\n{output}");
+    assert_eq!(fs::read_to_string(&deployment).unwrap(), "kept\n");
+    assert!(
+        !output.contains("was saved"),
+        "the output doesn't claim the installer saved deployment.yaml:\n{output}"
+    );
+    let cli = fixture.prefix().join("current/bin/nemoclaw");
+    for next in [
+        "deployment.yaml already exists".to_owned(),
+        format!("{} plan deployment.yaml", cli.display()),
+        format!("{} apply deployment.yaml", cli.display()),
+        format!(
+            "change to an empty directory and run: {} onboard",
+            cli.display()
+        ),
+    ] {
+        assert!(
+            output.contains(&next),
+            "the output names {next:?}:\n{output}"
+        );
+    }
+    let path = format!("export PATH={}", cli.parent().unwrap().display());
+    assert!(
+        output[output.find("deployment.yaml already exists").unwrap()..].contains(&path),
+        "the PATH command follows the next steps:\n{output}"
+    );
+}
+
+#[test]
+fn upgrading_where_an_earlier_release_saved_deployment_yaml_names_that_releases_cli() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.1");
+    fixture.latest("v0.1.1");
+    let deployment = fixture.home.join("deployment.yaml");
+    fs::write(&deployment, "kept\n").unwrap();
+    assert_success(&fixture.install_in_terminal(&[]));
+    fixture.release("v0.1.2");
+    fixture.latest("v0.1.2");
+
+    let output = fixture.install_in_terminal(&[]);
+
+    assert_success(&output);
+    let output = text(&output);
+    assert_eq!(fs::read_to_string(&deployment).unwrap(), "kept\n");
+    let next = &output[output
+        .find("deployment.yaml already exists")
+        .unwrap_or_else(|| panic!("onboarding was skipped:\n{output}"))..];
+    assert!(
+        next.contains("v0.1.1") && next.contains("bin/nemoclaw"),
+        "the next steps name the earlier release's CLI:\n{output}"
+    );
+    assert!(
+        !next.contains("apply deployment.yaml"),
+        "the next steps don't apply the earlier release's deployment with this one:\n{output}"
+    );
+    assert!(
+        next.contains("change to an empty directory and run:") && !next.contains("--output"),
+        "another deployment starts in its own directory, with its own state:\n{output}"
+    );
+}
+
+#[test]
+fn no_onboard_where_deployment_yaml_exists_names_its_next_steps_not_onboarding() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.1");
+    fixture.latest("v0.1.1");
+    fs::write(fixture.home.join("deployment.yaml"), "kept\n").unwrap();
+
+    let output = fixture.install_in_terminal(&["--no-onboard"]);
+
+    assert_success(&output);
+    let output = text(&output);
+    assert_eq!(fixture.cli_log(), "", "onboarding doesn't start:\n{output}");
+    assert!(
+        output.contains("deployment.yaml already exists"),
+        "{output}"
+    );
+    assert!(
+        !output.contains("Next, create deployment YAML"),
+        "the output doesn't suggest creating YAML that exists:\n{output}"
+    );
+}
+
+#[test]
+fn the_path_command_is_repeated_after_onboarding_only_when_nemoclaw_isnt_this_release() {
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    let bin = fixture.prefix().join("current/bin");
+    let path = format!("export PATH={}", bin.display());
+
+    let output = fixture.install_in_terminal(&[]);
+
+    assert_success(&output);
+    let output = text(&output);
+    let after = &output[output
+        .find(ONBOARDED)
+        .unwrap_or_else(|| panic!("onboarding finished:\n{output}"))..];
+    assert!(
+        after.contains(&path),
+        "after onboarding, the output names the PATH command again:\n{output}"
+    );
+
+    let fixture = Fixture::new();
+    fixture.release("v0.1.0");
+    fixture.latest("v0.1.0");
+    let bin = fixture.prefix().join("current/bin");
+    let on_path = format!("{}:{}", bin.display(), fixture.path());
+
+    let output = fixture
+        .terminal(&[])
+        .env("PATH", &on_path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+
+    assert_success(&output);
+    let output = text(&output);
+    assert!(output.contains(ONBOARDED), "onboarding finished:\n{output}");
+    assert!(
+        !output.contains("export PATH="),
+        "with this release first on PATH, no PATH command is needed:\n{output}"
     );
 }
 

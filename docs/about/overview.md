@@ -58,6 +58,6 @@ Refer to [Compatibility Across Releases](../reference/compatibility.md) and [Rel
 
 Use these guides to write a deployment document or explore the components.
 
-- [Authoring Deployment YAML With Onboarding](../get-started/onboard.md)
+- [Authoring and Launching a Deployment With Onboarding](../get-started/onboard.md)
 - [Architecture Overview](architecture-overview.md)
 - [Ecosystem](ecosystem.md)

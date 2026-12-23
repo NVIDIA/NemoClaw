@@ -219,7 +219,7 @@ fn export_to_github(tools: &Tools<'_>) -> Result<()> {
     clippy::too_many_arguments,
     reason = "each option applies to a different step"
 )]
-fn run_step(
+async fn run_step(
     tools: &Tools<'_>,
     platform: &str,
     step: Step,
@@ -259,6 +259,8 @@ fn run_step(
     match step {
         Step::Tools => unreachable!("tools install in-process"),
         Step::LiveDocker => {
+            // The interface case forwards and reads tokens with the CLI.
+            live_docker::install_openshell(tools.pins, platform).await?;
             return live_docker::run_live_docker(
                 tools.pins,
                 platform,
@@ -389,6 +391,21 @@ fn run_step(
             // The bundle supplies pinned OpenTofu and the providers; each
             // provider's contract tests use the one Cargo built with them.
             command.env("NEMOCLAW_TEST_BUNDLE", &bundle);
+        }
+        // Nextest runs each chart scenario in a separate process. Share one
+        // verified chart for the lifetime of this contract partition.
+        let chart;
+        if step == Step::Contract {
+            let pin = tools
+                .pins
+                .images
+                .get("gatewayChart")
+                .ok_or("missing gatewayChart pin")?;
+            let bytes = nemoclaw_build::images::gateway_chart(pin).await?;
+            let mut archive = tempfile::Builder::new().suffix(".tgz").tempfile()?;
+            archive.write_all(&bytes)?;
+            chart = archive.into_temp_path();
+            command.env("NEMOCLAW_TEST_GATEWAY_CHART", &chart);
         }
         run(&mut command)?;
     }
@@ -665,21 +682,6 @@ pub(super) async fn run_steps(
                 hcl_cases,
             )
             .await
-        } else if step == Step::LiveDocker {
-            // The interface case forwards and reads tokens with the CLI.
-            match live_docker::install_openshell(tools.pins, &platform).await {
-                Ok(()) => run_step(
-                    &tools,
-                    &platform,
-                    step,
-                    partition,
-                    archive_file,
-                    images,
-                    hcl_cases,
-                    executables,
-                ),
-                Err(error) => Err(error),
-            }
         } else {
             run_step(
                 &tools,
@@ -688,9 +690,10 @@ pub(super) async fn run_steps(
                 partition,
                 archive_file,
                 images,
-                None,
+                hcl_cases,
                 executables,
             )
+            .await
         };
         let elapsed = begun.elapsed().as_secs();
         if matches!(step, Step::Build | Step::Bundle) {

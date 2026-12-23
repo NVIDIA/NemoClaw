@@ -30,7 +30,7 @@ On Windows, the first-reply tutorials run in WSL2, not in the native Windows CLI
 | Install, upgrade, or uninstall the CLI using a platform installer or archive | [Installing the CLI](get-started/install.md) |
 | Deploy OpenClaw or Hermes from the release with onboarding and local Docker, or with existing services | [Deploying Your First Agent](get-started/first-deployment.md) |
 | Build from source and deploy Hermes with a managed Docker gateway on an Apple silicon Mac or in WSL2 | [Onboarding From Source on macOS or WSL2](get-started/from-source.md) |
-| Write YAML for a separate deployment | [Authoring Deployment YAML With Onboarding](get-started/onboard.md) |
+| Write YAML for a separate deployment | [Authoring and Launching a Deployment With Onboarding](get-started/onboard.md) |
 | Evaluate NemoClaw v0 settings without changing the original deployment | [Evaluating NemoClaw Agent Configs Alongside NemoClaw v0](get-started/migration.md) |
 
 ## Building and Deploying

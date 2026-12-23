@@ -43,11 +43,12 @@ pub(super) async fn load(
     };
     match fetched.and_then(|bytes| capabilities.clone().with_release_pins(&bytes, &tag)) {
         Ok(enriched) => Ok((enriched, None)),
-        Err(_) => {
+        Err(reason) => {
             let build_guide =
                 nemoclaw_sdk::documentation_url(nemoclaw_authoring::BUILD_AGENT_IMAGES);
+            let reason = reason.trim_end_matches('.');
             let warning = format!(
-                "Release image suggestions are unavailable for {tag}. Choose a local image or enter a digest. Build guide: {build_guide}"
+                "Release image suggestions are unavailable for {tag}: {reason}. Choose a local image or enter a digest. Build guide: {build_guide}"
             );
             Ok((capabilities, Some(warning)))
         }
@@ -121,6 +122,25 @@ mod tests {
                 "{version} looked up release pins"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_release_build_that_cannot_read_its_pins_warns_with_the_reason() {
+        let server = Fixture::start_tcp(|_| Some((404, Vec::new()))).await;
+        let (_, warning) = load(
+            Capabilities::available(),
+            Some("0.1.0"),
+            &server.endpoint,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let warning = warning.unwrap();
+        assert!(
+            warning.starts_with("Release image suggestions are unavailable for v0.1.0: "),
+            "{warning}"
+        );
+        assert!(warning.contains("404"), "{warning}");
     }
 
     #[tokio::test]
