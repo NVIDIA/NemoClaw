@@ -16,6 +16,38 @@
         "Audit materialization verifies the reviewed package and archive identities.",
         "Reviewed dependency installs disable lifecycle scripts and omit development dependencies."
       ]
+    },
+    {
+      "advisory": "GHSA-42h4-gpjh-8xhf",
+      "package": "domutils",
+      "installedVersion": "3.2.2",
+      "graph": "reviewed-archive-graph",
+      "severity": "high",
+      "decision": "temporary-risk-acceptance",
+      "expires": "2027-01-21",
+      "owner": "NemoClaw maintainers",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/issues/15507",
+      "rationale": "The advisory affects domutils through the upstream OpenClaw dependency graph, and the nested 3.x copies have no patched release. Adopt the upstream repair and remove this exception when OpenClaw resolves domutils 4.1.0 or later.",
+      "compensatingControls": [
+        "Audit materialization verifies the reviewed package and archive identities.",
+        "Reviewed dependency installs disable lifecycle scripts and omit development dependencies."
+      ]
+    },
+    {
+      "advisory": "GHSA-67qx-9g9r-35qr",
+      "package": "domutils",
+      "installedVersion": "3.2.2",
+      "graph": "reviewed-archive-graph",
+      "severity": "high",
+      "decision": "temporary-risk-acceptance",
+      "expires": "2027-01-21",
+      "owner": "NemoClaw maintainers",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/issues/15507",
+      "rationale": "The advisory affects domutils through the upstream OpenClaw dependency graph, and the nested 3.x copies have no patched release. Adopt the upstream repair and remove this exception when OpenClaw resolves domutils 4.1.0 or later.",
+      "compensatingControls": [
+        "Audit materialization verifies the reviewed package and archive identities.",
+        "Reviewed dependency installs disable lifecycle scripts and omit development dependencies."
+      ]
     }
   ]
 }
