@@ -47,7 +47,16 @@ async fn main() -> ExitCode {
         .template
         .as_deref()
         .map_or(Source::Defaults, Source::Template);
-    let result = author(source, &cli.output, false, ExpressMode::Off, &cancel, None).await;
+    let result = author(
+        source,
+        &cli.output,
+        false,
+        ExpressMode::Off,
+        &cancel,
+        None,
+        None,
+    )
+    .await;
     signals.abort();
     match result {
         Ok(saved) => {

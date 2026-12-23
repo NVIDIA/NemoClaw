@@ -9,10 +9,7 @@ use super::{
     keys::CREDENTIAL_KEY_PATH,
     observation::{verify_labels, verify_network, verify_volume},
 };
-use crate::{
-    Error, ObservationError,
-    docker::{Engine, remote},
-};
+use crate::{Error, ObservationError, docker::Engine};
 use bollard::{
     models::{ContainerCreateBody, ContainerInspectResponse, VolumeCreateRequest},
     query_parameters::{CreateContainerOptions, WaitContainerOptions},
@@ -158,7 +155,7 @@ impl Engine {
                         ..Default::default()
                     })
                     .await
-                    .map_err(|error| remote(&error))?;
+                    .map_err(|error| self.remote(&error))?;
                 volume = self.volume(&spec.volume()).await?;
                 verify_volume(
                     spec,
@@ -280,7 +277,7 @@ impl Engine {
                     initializer(spec, data_path)?,
                 )
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
             if created.id.is_empty() {
                 return Err(ObservationError::Incomplete.into());
             }
@@ -298,7 +295,7 @@ impl Engine {
             self.api
                 .start_container(helper_id, None)
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
         }
         let mut wait = self.api.wait_container(
             helper_id,
@@ -310,7 +307,7 @@ impl Engine {
             .next()
             .await
             .ok_or(ObservationError::Incomplete)?
-            .map_err(|error| remote(&error))?;
+            .map_err(|error| self.remote(&error))?;
         if status.status_code != 0 || status.error.is_some() {
             return Err(Error::Conflict(
                 "gateway credential initialization failed; container retained",

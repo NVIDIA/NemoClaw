@@ -24,4 +24,4 @@ mod view;
 pub(crate) use app::JourneyWizard;
 pub use select::{SelectOption, SelectOutcome, select_inline};
 pub(crate) use terminal::color_enabled;
-pub(crate) use terminal::run;
+pub(crate) use terminal::{Notes, run};

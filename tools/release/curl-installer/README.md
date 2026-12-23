@@ -28,6 +28,8 @@ It refuses other hosts before downloading anything.
 5. With a terminal on standard error, it runs `nemoclaw onboard` with that terminal as standard input, since standard input is the script under `curl | sh`.
    It doesn't use `/dev/tty`: on macOS, the CLI can't wait for input on it and fails with `Failed to initialize input reader`.
    Onboarding saves `deployment.yaml` in the current directory, previews the plan, and asks before applying. Without a terminal, the script prints the command instead.
+   Onboarding never replaces `deployment.yaml`, so when one already exists in the current directory, as when the command is rerun to upgrade, the script skips onboarding and prints the `plan` and `apply` commands for it and how to onboard another deployment.
+   When `nemoclaw` on the current `PATH` isn't the installed CLI, the script repeats the `PATH` command after onboarding, so the bare `nemoclaw` commands onboarding suggests work in that shell.
 
 The script doesn't install Docker or other prerequisites.
 

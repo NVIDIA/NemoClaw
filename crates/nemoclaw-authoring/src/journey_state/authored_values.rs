@@ -12,6 +12,9 @@ pub(super) struct AuthoredValues {
     pub(super) values: Value,
     pub(super) inactive_settings: BTreeMap<String, Value>,
     pub(super) generated_gateway_engine: bool,
+    /// The port a managed gateway on a local engine takes when its target
+    /// names none, because this machine already uses the default.
+    pub(super) gateway_port: Option<u16>,
 }
 
 impl AuthoredValues {
@@ -20,6 +23,7 @@ impl AuthoredValues {
             values,
             inactive_settings: BTreeMap::new(),
             generated_gateway_engine: false,
+            gateway_port: None,
         }
     }
 }
@@ -354,6 +358,34 @@ impl AuthoredValues {
         }
         self.generated_gateway_engine = engine.is_some();
         self.put_sdk_field(&path, engine)
+    }
+}
+
+impl AuthoredValues {
+    /// Give a managed gateway's target [`Self::gateway_port`] when the
+    /// target takes a port and names none, so a runtime chosen later keeps it.
+    pub(super) fn sync_gateway_port(&mut self) -> Result<(), Diagnostics> {
+        let Some(port) = self.gateway_port else {
+            return Ok(());
+        };
+        if self
+            .values
+            .pointer("/spec/gateway/management")
+            .and_then(Value::as_str)
+            != Some("managed")
+        {
+            return Ok(());
+        }
+        let Some(target) = gateway_target(&self.values) else {
+            return Ok(());
+        };
+        let path = format!("{GATEWAY_TARGET}/{}/port", escape_pointer(target));
+        if sdk_field_schema_for(&self.values, &path).is_none()
+            || self.values.pointer(&path).is_some()
+        {
+            return Ok(());
+        }
+        self.put_sdk_field(&path, Some(Value::from(port)))
     }
 }
 

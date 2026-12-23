@@ -45,7 +45,8 @@ To build from a checkout, follow [Onboarding From Source](from-source.md) on App
    When typing an answer, **Left Arrow** moves the cursor through your text (with nothing typed, it goes back); press **Shift+Tab** or **Alt+Left Arrow** to return to the previous question while typing.
    As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
    Ctrl+D confirms the image only when the image is already on the engine, and a release image usually is not pulled yet.
-   **Esc** exits without saving when no filter is open.
+   While you type a custom answer, **Esc** leaves the text field.
+   Before you answer anything, **Esc** quits when no filter is open. After you answer a question, **Esc** asks you to confirm first. Either way, onboarding exits without saving and says that nothing was saved.
 
 Set `REDUCED_MOTION` or `CI` to a non-empty value other than `0` or `false` to disable TUI animations.
 Set `NO_COLOR` to any non-empty value to disable terminal colors and inline terminal logo graphics; an empty `NO_COLOR` behaves like unset.
@@ -126,6 +127,7 @@ Templates with an explicit policy or `policyRef`, and gateways whose policy is m
 Onboarding checks responding Docker and Podman engines, the selected image and its harness metadata, and the selected route's model catalog.
 For a managed gateway, it also checks engine prerequisites.
 These reads do not change the target.
+Without a template, when another deployment or program already holds the gateway's default port, 17681, on this machine, onboarding sets the managed gateway's `port` to the first free port above it, so a second deployment's first plan doesn't fail on the port.
 If a template uses an external Docker or Podman gateway, specify the image inspection engine in `spec.gateway.target.docker.engine` or `spec.gateway.target.podman.engine`.
 Without it, onboarding cannot verify the image on the selected engine.
 
@@ -157,8 +159,8 @@ The file names credential variables, not values.
    Onboarding can omit settings that the deployment uses by default, such as `network.tier: isolated`.
    The summary describes the resulting default network access.
 6. Press **Enter** on the review screen to save.
-   - By default, onboarding runs `plan` against the saved file, shows a concise summary of what will start, and asks before running `apply`.
-   - Confirming runs `apply`, prompts with hidden terminal input for any credentials missing from the environment, prints interactive access commands (terminal UI, dashboard, and sandbox shell), and offers to open the terminal UI or start a foreground dashboard port forward.
+   - By default, onboarding runs `plan` against the saved file, shows a concise summary of what will start, and asks `Launch NAME now? [y/N]` before running `apply`.
+   - Confirming runs `apply` and prompts with hidden terminal input for any credentials missing from the environment. The prompt shows where to get the key when the provider has a key page, and asks again on an empty answer. Onboarding then prints interactive access commands (terminal UI, dashboard, and sandbox shell), and offers to open the terminal UI or start a foreground dashboard port forward.
    - Declining keeps the saved YAML and prints the `nemoclaw apply` command for later.
    - If `plan` or `apply` fails or is interrupted after saving, the YAML stays on disk, the output names the saved file and retry command, and `nemoclaw diagnostics` captures the failed setup.
    - Pass `--write-only` to save the YAML and exit without running `plan` or `apply`, and pass `--verbose` to show full `plan` and `apply` resource details.

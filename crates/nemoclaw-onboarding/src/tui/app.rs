@@ -9,7 +9,10 @@ use nemoclaw_authoring::{
     JourneyResolution, JourneyState,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
-use nemoclaw_sdk::{config::Document, discovery::DiscoveryRequest};
+use nemoclaw_sdk::{
+    config::Document,
+    discovery::{DiscoveryQuery, DiscoveryRequest},
+};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
@@ -105,7 +108,22 @@ pub(crate) struct JourneyWizard {
     pub(super) hero: Cell<Option<(ratatui::layout::Rect, bool)>>,
     /// Where the inline loading shimmer sits while discovery fetches options.
     pub(super) loading: Cell<Option<ratatui::layout::Rect>>,
+    /// Why the release's image suggestions couldn't be read, for the
+    /// sandbox image question.
+    pub(super) release_warning: Option<String>,
+    /// What the caller wants said before the first question, such as a
+    /// state directory that already holds another deployment.
+    pub(super) welcome_notice: Option<String>,
+    /// Esc was pressed once with answers to lose; the next Esc quits.
+    pub(super) quit_pending: bool,
+    /// Reads the user escaped. Each is left unread rather than attempted on
+    /// every pass, until the next answer: then only an escaped engine read
+    /// stays skipped, since the answers don't change what an engine says.
+    pub(super) skipped_reads: Vec<DiscoveryQuery>,
 }
+
+/// What the first Esc says once answers would be lost.
+pub(super) const QUIT_PROMPT: &str = "Press Esc again to quit; nothing is saved.";
 
 impl JourneyWizard {
     pub(crate) fn new(capabilities: Capabilities, state: JourneyState) -> Self {
@@ -140,7 +158,24 @@ impl JourneyWizard {
             express_checked: false,
             hero: Cell::new(None),
             loading: Cell::new(None),
+            release_warning: None,
+            welcome_notice: None,
+            quit_pending: false,
+            skipped_reads: Vec::new(),
         }
+    }
+
+    /// Say `warning` on the sandbox image question: the release's image
+    /// suggestions couldn't be read.
+    pub(crate) fn with_release_warning(mut self, warning: String) -> Self {
+        self.release_warning = Some(warning);
+        self
+    }
+
+    /// Say `notice` on the welcome screen, before the first question.
+    pub(crate) fn with_welcome_notice(mut self, notice: String) -> Self {
+        self.welcome_notice = Some(notice);
+        self
     }
 
     /// Offer `express`, which starts `state`, beside the guided journey.
@@ -250,6 +285,13 @@ impl JourneyWizard {
     #[cfg(test)]
     pub(super) fn fail_configuration(&self, reason: &str) {
         *self.configuration.borrow_mut() = Some(Some(Err(reason.into())));
+    }
+
+    /// Ask again, after an answer, for the reads the user escaped that the
+    /// answers decide.
+    fn forget_skipped_reads(&mut self) {
+        self.skipped_reads
+            .retain(|query| matches!(query, DiscoveryQuery::Engine(_)));
     }
 
     /// Answer an image question the engine's images settle, then forget what
@@ -429,6 +471,7 @@ impl JourneyWizard {
         self.history.push((previous, self.checked.take()));
         self.rail.push(Some(step));
         self.returned = false;
+        self.forget_skipped_reads();
         self.changed();
         self.selected = 0;
         self.selection_changed = false;
@@ -437,6 +480,32 @@ impl JourneyWizard {
         self.clear_input();
         self.error = None;
         Ok(())
+    }
+
+    /// Esc outside a filter: leave a custom answer's text for the choices,
+    /// or quit, asking first when that would lose answers. Returns whether
+    /// to quit.
+    pub(super) fn escape(&mut self) -> bool {
+        if self.custom_answer && !self.quit_pending {
+            self.custom_answer = false;
+            self.clear_input();
+            self.error = None;
+            return false;
+        }
+        if self.quit_pending || self.history.is_empty() {
+            return true;
+        }
+        self.quit_pending = true;
+        self.error = Some(QUIT_PROMPT.into());
+        false
+    }
+
+    /// Take back the first Esc: the next one asks again.
+    pub(super) fn dismiss_quit(&mut self) {
+        self.quit_pending = false;
+        if self.error.as_deref() == Some(QUIT_PROMPT) {
+            self.error = None;
+        }
     }
 
     pub(super) fn can_delegate(&self) -> bool {
@@ -459,6 +528,7 @@ impl JourneyWizard {
                 }));
                 self.state = delegated;
                 self.returned = false;
+                self.forget_skipped_reads();
                 self.changed();
                 self.error = None;
             }
@@ -595,6 +665,21 @@ impl JourneyWizard {
                 Ok(None)
             };
         }
+        if question.schema()["type"] == "integer" {
+            // A JSON parse error says nothing a person can act on, and a
+            // unit such as `128k` is a common way to write a token limit.
+            return raw
+                .trim()
+                .parse::<i64>()
+                .map(|number| Some(number.into()))
+                .map_err(|_| {
+                    if is_token_limit(question.id()) {
+                        "Enter a whole number of tokens.".into()
+                    } else {
+                        "Enter a whole number.".into()
+                    }
+                });
+        }
         if question.schema()["type"] == "string"
             || (question.schema()["type"].is_null()
                 && question.schema().get("oneOf").is_none()
@@ -638,7 +723,7 @@ impl JourneyWizard {
         }
         let result = self
             .answer_from_input(&question)
-            .and_then(|value| self.submit(value).map_err(|error| error.to_string()));
+            .and_then(|value| self.submit(value).map_err(|error| answer_error(&error)));
         if let Err(error) = result {
             self.error = Some(error);
         }
@@ -968,7 +1053,7 @@ impl JourneyWizard {
             if question.required() {
                 self.error = Some("This question is required.".into());
             } else if let Err(error) = self.submit(None) {
-                self.error = Some(error.to_string());
+                self.error = Some(answer_error(&error));
             }
         }
     }
@@ -1071,6 +1156,25 @@ impl JourneyWizard {
         RailStep { label, value }
     }
 
+    /// The note on `question`. A sandbox image note names the agent by its
+    /// label, not by the adapter ID the journey uses.
+    pub(super) fn note(&self, question: &JourneyQuestion) -> Option<String> {
+        let note = question.note()?;
+        let kind = question
+            .id()
+            .strip_suffix("/image/ref")
+            .and_then(|sandbox| {
+                self.state
+                    .values()
+                    .pointer(&format!("{sandbox}/harness/kind"))
+            })
+            .and_then(Value::as_str);
+        match (kind, self.sandbox_harness_label(Some(question.id()))) {
+            (Some(kind), Some(label)) => Some(note.replace(kind, &label)),
+            _ => Some(note.to_owned()),
+        }
+    }
+
     /// Friendly subject label for an image question: the runtime backend name
     /// (e.g. "vLLM", "Ollama") for `/spec/services/<name>/image`, or the
     /// sandbox harness label (e.g. "OpenClaw", "Hermes") for a sandbox image.
@@ -1122,4 +1226,21 @@ impl JourneyWizard {
             kind,
         ))
     }
+}
+
+/// Whether the question `id` asks a model's token limit.
+fn is_token_limit(id: &str) -> bool {
+    id.ends_with("/overrides/maxTokens") || id.ends_with("/extensions/context_window")
+}
+
+/// Why an answer was refused, for the screen that asks the question. A
+/// diagnostic's field names the question already shown, or the journey
+/// itself, so only the messages are said.
+fn answer_error(error: &Diagnostics) -> String {
+    error
+        .items()
+        .iter()
+        .map(|item| item.message())
+        .collect::<Vec<_>>()
+        .join("; ")
 }

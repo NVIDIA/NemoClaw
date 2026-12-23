@@ -137,7 +137,7 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
                     && ProviderPreset::for_endpoint(provider.unwrap().provider, endpoint).is_none()
                 {
                     rows.push(Row::plain(
-                        labels::step_for_id("/spec/providers/*/endpoint"),
+                        labels::step_for_id("/spec/inferenceProviders/*/endpoint"),
                         endpoint.to_owned(),
                     ));
                 }

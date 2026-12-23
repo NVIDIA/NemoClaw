@@ -263,7 +263,7 @@
     },
     "network:presets": {
       "title": "What else may your agent reach on the internet?",
-      "description": "By default it can reach only its model provider. Press Space to add access, then Enter to continue.",
+      "description": "It can always reach its model provider; each checked item adds access. Press Space to change an item, then Enter to continue.",
       "step": "Internet"
     },
     "model:/max_tokens": {
