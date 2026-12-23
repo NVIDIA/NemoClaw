@@ -119,7 +119,7 @@
         "packageSpec": "openclaw@2026.10.5",
         "integrity": "sha512-9rCuXMweqVKZIK3KBtGcLzesz9G6+FmQ30lvwomRhmcNWDcOtlBoqdLbPditoJMuTP55jPqXpt1AA0L8tSzFHg==",
         "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.10.5.tgz",
-        "lockSha256": "bc9df915cace8e19af6c659da59c951d12c6c460c2dec5c9d4d27f7b6086f349",
+        "lockSha256": "8f6dbe4520f7f7afcf1b68dbff68cb16df435859f2b1f00f209c64ade71fae94",
         "exceptionFile": "ci/npm-audit-exceptions-tar8.json"
       }
     },
@@ -167,7 +167,7 @@
         "packageSpec": "openclaw@2026.9.5",
         "integrity": "sha512-TCO/ImVLh5HkF4tdfo7iriIa7kT6iYkIr/jR5ZOkePGFGhUx5Oe7DE716Y1DzzG2teRAVDdCjgJDu1A24Yta7w==",
         "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.5.tgz",
-        "lockSha256": "5fb32d7ca8d34934602b15b3276d8a90d2191ff32b78f7d3c5a422137ee11d1a",
+        "lockSha256": "8943e8ba8135dd597d959c9ea2aeff7d77614a3345f42b34281add3db0f62596",
         "exceptionFile": "ci/npm-audit-exceptions-tar8.json"
       }
     },
@@ -184,7 +184,7 @@
         "packageSpec": "openclaw@2026.9.7",
         "integrity": "sha512-/8N2LnfTFQPvnZizi8qKSFfnLQaPvSG3Cb4xo1YV7b4JhYiUc43ZNRpXJ01bWghLK0Ezk3HVeo/DGHcIRQwRWA==",
         "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.7.tgz",
-        "lockSha256": "f0675109e1d480ac122acdc4eb82edf4471c82cb1a7db96a726b8e89c171262a",
+        "lockSha256": "e3508ea3adf7433a5d0e27402ddf760ef5a8cf18e3703566ad857c900ebc035e",
         "exceptionFile": "ci/npm-audit-exceptions-tar8.json"
       }
     }
