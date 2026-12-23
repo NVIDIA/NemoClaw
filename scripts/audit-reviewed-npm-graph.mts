@@ -307,6 +307,7 @@ export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
       "@modelcontextprotocol/sdk": "1.32.0",
       "@azure/msal-node": "7.1.0",
       "body-parser": "2.4.0",
+      domutils: "4.1.0",
       // npm bundles its private HTTP client; the installed recipe below
       // replaces that copy before this graph is audited.
       npm: { ".": "12.2.1", undici: "6.29.1" },
