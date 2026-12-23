@@ -1261,4 +1261,30 @@ describe("Hermes interface runtime evidence", () => {
 
     await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
   });
+
+  it("rejects Hermes live evidence when an expected published MCP server is absent (#15306)", async () => {
+    const raw = JSON.stringify(exportedHermesDocument());
+    const writeExport = async (_command: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      return { exitCode: 0, stderr: "", stdout: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+    await expect(
+      verifyHermesConfigExportLive({
+        artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
+        cleanup: { trackDisposable: vi.fn() } as never,
+        enabled: true,
+        env: {},
+        host: { command: mocks.command } as never,
+        publishedTooling: { mcpServers: ["nous-docs"] },
+        redactionValues: [],
+        sandboxName: "hermes",
+        validateWithPinnedV1: () => pinnedConsumerEvidence(),
+      }),
+    ).resolves.toEqual({ checked: true, passed: false });
+  });
 });
