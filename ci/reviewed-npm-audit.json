@@ -12,9 +12,7 @@
     "integrity": "sha512-MFnyX2vs47f/yVJRUXKmA7C6wZDH03ZGFFg+R5gZME+yMQDg9WF6G4Kdz/APM7nCUpaoGk2bwNEdUUmR60J54A==",
     "tarballUrl": "https://npm.pkg.github.com/download/@nvidia/openshell-sdk/0.0.116/3380652847354127ed1bb8010490f8815040ada3"
   },
-  "sourceNestedShrinkwrapPackages": [
-    "@earendil-works/pi-coding-agent@0.80.6"
-  ],
+  "sourceNestedShrinkwrapPackages": ["@earendil-works/pi-coding-agent@0.80.6"],
   "sourceRegistryPackagesWithoutIntegrity": [
     {
       "label": "Pi agent core 0.80.6 nested shrinkwrap entry",
@@ -130,7 +128,14 @@
       "integrity": "sha512-egoPVYqTnWb3NjRIxo+xc8OrAI0dlPrJm9pAiZx0pImuNIV5rKhGtTnIfH/Y1ldGPVu74ibj3KR5c9U/QSdQFA==",
       "tarballUrl": "https://registry.npmjs.org/mcporter/-/mcporter-0.7.3.tgz",
       "directory": "agents/openclaw/mcporter-runtime",
-      "lockSha256": "6061ac5e004a189e50744eef27ecd1d12b39ddebaa2eeb6ab9da920dbd4ca14a"
+      "lockSha256": "6061ac5e004a189e50744eef27ecd1d12b39ddebaa2eeb6ab9da920dbd4ca14a",
+      "replacement": {
+        "label": "mcporter 0.7.3 locked runtime graph",
+        "packageSpec": "mcporter@0.7.3",
+        "integrity": "sha512-egoPVYqTnWb3NjRIxo+xc8OrAI0dlPrJm9pAiZx0pImuNIV5rKhGtTnIfH/Y1ldGPVu74ibj3KR5c9U/QSdQFA==",
+        "tarballUrl": "https://registry.npmjs.org/mcporter/-/mcporter-0.7.3.tgz",
+        "lockSha256": "95af6dbd710ab573013055a0ed39d4b2349a1166da980311451a83183295564d"
+      }
     },
     {
       "id": "wechat-runtime",
