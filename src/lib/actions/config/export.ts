@@ -18,6 +18,7 @@ import { buildExportConfig, exportFabricAdapter } from "../../domain/config/expo
 import { exportMessaging } from "../../domain/config/export-messaging-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
+import { MINIMUM_V1_RELEASE, meetsMinimumV1Release } from "../../domain/config/v1-release";
 import type { V1ImagePin } from "../../adapters/config/v1-release-pins";
 import type {
   YamlExportFailure,
@@ -28,9 +29,6 @@ import type { ExportObservationResult } from "./observe-export-source";
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
 export const CONFIG_EXPORT_RESULT_VERSION = 1 as const;
-// Web search exports write `kind: api` integrations with REST `rules`, which v1 added in
-// NVIDIA/NemoClaw#15365. List each supported release whose parser reads them.
-const V1_RELEASES_WITH_API_RULES: readonly string[] = [];
 
 export type ConfigExportTarget =
   | { readonly kind: "stdout" }
@@ -87,7 +85,7 @@ export type ConfigExportFailure =
       readonly adapter: V1Alpha1FabricHarnessKind;
       readonly category: Exclude<V1ImagePin["kind"], "pinned">;
     }
-  | { readonly kind: "release-integration"; readonly release: string; readonly field: string }
+  | { readonly kind: "release-version"; readonly release: string; readonly minimumRelease: string }
   | { readonly kind: "output"; readonly target: "stdout"; readonly category: "unsafe-output" }
   | ({ readonly kind: "output"; readonly target: "file" } & YamlExportFailure);
 
@@ -145,23 +143,6 @@ async function resolveV1ExportImage(
   return { kind: "release-image", release, adapter, category: pin.kind };
 }
 
-/**
- * A release whose parser predates `kind: api` rules rejects a web search export. The export
- * targets the requested release, or the latest published one when it looks up release image pins.
- */
-function webSearchReleaseFailure(
-  source: VerifiedExportSource,
-  targetRelease: string | undefined,
-  lookup: ConfigExportDependencies["lookupV1ImagePin"],
-): Extract<ConfigExportFailure, { kind: "release-integration" }> | undefined {
-  if (source.webSearch === undefined) return undefined;
-  if (lookup === undefined && targetRelease === undefined) return undefined;
-  // Without a known latest release, still refuse rather than guess.
-  const release = targetRelease ?? "latest";
-  if (V1_RELEASES_WITH_API_RULES.includes(release)) return undefined;
-  return { kind: "release-integration", release, field: "source.webSearch" };
-}
-
 async function writeExport(
   request: ConfigExportRequest,
   dependencies: ConfigExportDependencies,
@@ -198,6 +179,13 @@ export async function runConfigExport(
   request: ConfigExportRequest,
   dependencies: ConfigExportDependencies,
 ): Promise<ConfigExportOutcome> {
+  const release = await targetV1Release(request.v1Release, dependencies);
+  if (release !== undefined && !meetsMinimumV1Release(release)) {
+    return {
+      ok: false,
+      failure: { kind: "release-version", release, minimumRelease: MINIMUM_V1_RELEASE },
+    };
+  }
   const observation = await dependencies.observe(request.sandboxName);
   if (!observation.ok) {
     return {
@@ -210,7 +198,6 @@ export async function runConfigExport(
     };
   }
   const lookup = dependencies.lookupV1ImagePin;
-  const release = await targetV1Release(request.v1Release, dependencies);
   const image = await resolveV1ExportImage(
     observation.source.agent,
     request.v1Release,
@@ -218,8 +205,6 @@ export async function runConfigExport(
     lookup,
   );
   if (image?.kind === "release-image") return { ok: false, failure: image };
-  const unreadable = webSearchReleaseFailure(observation.source, release, lookup);
-  if (unreadable) return { ok: false, failure: unreadable };
   const documentUid = dependencies.createDocumentUid();
   const images = releaseImages(image);
   // The YAML and the report read this one mapping of the channels.

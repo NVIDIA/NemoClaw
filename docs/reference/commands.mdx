@@ -316,7 +316,9 @@ With `--json` and file output, the version 1 result includes `sourceSandbox`, `o
 
 The exporter looks up the image digest for the sandbox's Fabric adapter in the latest published Agent Configs release.
 Prereleases are skipped.
-To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.1`.
+To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.2`.
+Config export requires Agent Configs v0.1.2 or later for both explicit and automatic release selection.
+A v0.1.2 prerelease is older than v0.1.2. An older target release prevents YAML output.
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
 For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
@@ -401,7 +403,6 @@ When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-se
 Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.
 Only the primary agent references the integration.
 Its `rules` keep the requests that the source's provider profile allowed: Brave's read-write methods on every path, or Tavily's `POST /search` and `POST /extract`.
-Published Agent Configs releases can't read these `rules` yet, so the command stops without writing output when you export a sandbox with web search.
 An OpenClaw export also loads the provider's search plugin from a volume named `openclaw-plugins-` followed by the document's `metadata.uid`, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
 Each export names its own volume, because OpenShell admits a volume for one workspace and v1 names each deployment's workspace from its UID.
 The v1 OpenClaw image doesn't include the plugin, so the export report asks you to prepare that volume before apply and notes that v1 can't pin OpenClaw's search provider.
