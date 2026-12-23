@@ -217,12 +217,7 @@ export async function assertHostedInferenceExport(options: {
   await artifacts.writeText(`${artifactName}.yaml`, raw);
 }
 
-/**
- * Onboard a fresh managed-image sandbox on native NVIDIA Endpoints and return the route its export
- * must carry. The key only lets onboarding verify the route; the export check reads the credential
- * env name. Image input stays off because v1 export refuses OpenClaw image input.
- */
-export async function onboardNativeNvidiaEndpointsSandbox(options: {
+interface FreshHostedExportOnboard {
   readonly agent: "openclaw" | "hermes";
   readonly apiKey: string;
   readonly artifacts: ArtifactSink;
@@ -231,11 +226,29 @@ export async function onboardNativeNvidiaEndpointsSandbox(options: {
   readonly progress: TestProgress;
   readonly runtimeProvider: RuntimeProviderPrerequisite;
   readonly sandbox: SandboxClient;
-}): Promise<HostedInferenceExportExpectation> {
+}
+
+/**
+ * Onboard a fresh managed-image sandbox on one hosted route, with no rebuild or later change, so
+ * the export starts from the profile onboarding wrote. Image input and web search stay off because
+ * v1 export refuses OpenClaw image input and these checks cover only the inference route.
+ */
+async function onboardFreshHostedExportSandbox(
+  options: FreshHostedExportOnboard,
+  route: {
+    readonly label: string;
+    readonly sandboxPrefix: string;
+    readonly provider: string;
+    readonly credentialEnv: string;
+    readonly model: string;
+  },
+): Promise<string> {
   const { agent, apiKey, artifacts, cleanup, host, progress, runtimeProvider, sandbox } = options;
-  const sandboxName = inferenceSandboxName(`e2e-nvexp-${agent === "openclaw" ? "oc" : "hm"}`);
+  const sandboxName = inferenceSandboxName(
+    `${route.sandboxPrefix}-${agent === "openclaw" ? "oc" : "hm"}`,
+  );
   await requireLivePrerequisites(host, runtimeProvider);
-  cleanup.add(`best-effort NVIDIA Endpoints export cleanup for ${sandboxName}`, () =>
+  cleanup.add(`best-effort ${route.label} export cleanup for ${sandboxName}`, () =>
     cleanupSandbox(host, sandbox, sandboxName),
   );
   await cleanupSandbox(host, sandbox, sandboxName);
@@ -244,23 +257,57 @@ export async function onboardNativeNvidiaEndpointsSandbox(options: {
     sandboxName,
     {
       NEMOCLAW_AGENT: agent,
-      NEMOCLAW_PROVIDER: "build",
-      NEMOCLAW_MODEL: DEFAULT_CLOUD_MODEL,
+      NEMOCLAW_PROVIDER: route.provider,
+      NEMOCLAW_MODEL: route.model,
       NEMOCLAW_INFERENCE_INPUTS: "text",
       NEMOCLAW_WEB_SEARCH_PROVIDER: "none",
-      [NVIDIA_HOSTED_CREDENTIAL_ENV]: apiKey,
+      [route.credentialEnv]: apiKey,
     },
     [apiKey],
-    `nvidia-endpoints-export-${agent}-onboard`,
+    `${route.sandboxPrefix}-${agent}-onboard`,
     progress,
   );
-  expectOnboardSuccess(onboard, `${agent} NVIDIA Endpoints onboard`);
-  cleanup.add(`strict NVIDIA Endpoints export cleanup for ${sandboxName}`, () =>
+  expectOnboardSuccess(onboard, `${agent} ${route.label} onboard`);
+  cleanup.add(`strict ${route.label} export cleanup for ${sandboxName}`, () =>
     cleanupSandbox(host, sandbox, sandboxName, { strict: true }),
   );
+  return sandboxName;
+}
+
+/**
+ * Onboard a fresh sandbox on native NVIDIA Endpoints and return the route its export must carry.
+ * The key only lets onboarding verify the route; the export check reads the credential env name.
+ */
+export async function onboardNativeNvidiaEndpointsSandbox(
+  options: FreshHostedExportOnboard,
+): Promise<HostedInferenceExportExpectation> {
+  const sandboxName = await onboardFreshHostedExportSandbox(options, {
+    label: "NVIDIA Endpoints",
+    sandboxPrefix: "e2e-nvexp",
+    provider: "build",
+    credentialEnv: NVIDIA_HOSTED_CREDENTIAL_ENV,
+    model: DEFAULT_CLOUD_MODEL,
+  });
   return nvidiaEndpointsExportExpectation(
     sandboxName,
-    `nvidia.fabric.${agent}`,
+    `nvidia.fabric.${options.agent}`,
     DEFAULT_CLOUD_MODEL,
   );
+}
+
+/**
+ * Onboard a fresh sandbox on native OpenRouter and return the route its export must carry. It
+ * exports before any rebuild, unlike TC-INF-07 and TC-INF-07H, which keep the rebuild checks.
+ */
+export async function onboardOpenRouterExportSandbox(
+  options: FreshHostedExportOnboard & { readonly model: string },
+): Promise<HostedInferenceExportExpectation> {
+  const sandboxName = await onboardFreshHostedExportSandbox(options, {
+    label: "OpenRouter",
+    sandboxPrefix: "e2e-orexp",
+    provider: OPENROUTER_SMOKE.provider,
+    credentialEnv: OPENROUTER_SMOKE.credential,
+    model: options.model,
+  });
+  return openRouterExportExpectation(sandboxName, `nvidia.fabric.${options.agent}`, options.model);
 }

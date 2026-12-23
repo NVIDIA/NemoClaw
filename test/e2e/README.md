@@ -3082,7 +3082,7 @@ The shared export validation helpers live under [`live/config-export/`](live/con
 | Migration feature | Selector or job | Export evidence |
 | --- | --- | --- |
 | Hosted inference | `config-export-inference-hosted-hermes` and the typed E2E targets | OpenAI-compatible hosted route YAML and Hermes launcher parity |
-| Native OpenRouter | `hosted-inference-openrouter` (TC-INF-07 and TC-INF-07H) | OpenClaw and Hermes route YAML with the OpenRouter endpoint, model, and credential reference |
+| Native OpenRouter | `hosted-inference-openrouter` (TC-INF-07E and TC-INF-07HE) | OpenClaw and Hermes route YAML with the OpenRouter endpoint, model, and credential reference |
 | Native NVIDIA Endpoints | `openclaw-inference-switch` and `hermes-inference-switch` | OpenClaw and Hermes route YAML with the NVIDIA Endpoints URL, model, and `NVIDIA_INFERENCE_API_KEY` reference |
 | Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
 | Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
@@ -3097,12 +3097,13 @@ The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on
 native hosted route after onboarding. It runs the installed Classic export, parses the unedited YAML
 with the export contract and the pinned v1 parser, and requires one primary route that selects the
 named hosted provider with the expected endpoint, model, and credential reference. The YAML must not
-contain a managed service or the credential value. The OpenRouter cases export the sandbox they
-already onboarded. The NVIDIA Endpoints cases run only in the native NVIDIA variants of the switch
-targets. Each one onboards a separate text-only sandbox with `NEMOCLAW_PROVIDER=build`, exports it,
-and removes it. Onboarding needs the public NVIDIA key to verify the route; the export check reads
-only the credential env name. Text-only input is required because v1 export refuses OpenClaw image
-input.
+contain a managed service or the credential value. Each case onboards a separate text-only sandbox,
+exports it before any rebuild or route change, and removes it. A refused export therefore cannot
+skip the TC-INF-07 and TC-INF-07H rebuild and model-switch checks. The OpenRouter cases use
+`NEMOCLAW_PROVIDER=openrouter`. The NVIDIA Endpoints cases use `NEMOCLAW_PROVIDER=build` and run
+only in the native NVIDIA variants of the switch targets. Onboarding needs the provider key to
+verify the route; the export check reads only the credential env name. Text-only input is required
+because v1 export refuses OpenClaw image input.
 
 ## Fixed hosted provider qualification
 

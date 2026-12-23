@@ -26,7 +26,7 @@ import { expect, test } from "../fixtures/e2e-test.ts";
 import { buildChildEnv } from "../fixtures/redaction.ts";
 import {
   assertHostedInferenceExport,
-  openRouterExportExpectation,
+  onboardOpenRouterExportSandbox,
 } from "./config-export/config-export-inference-hosted.ts";
 import {
   cleanupSandbox,
@@ -252,7 +252,6 @@ test(
         "rebuild without a host credential",
         "verify the rebuilt sandbox connect probe",
         "verify the first Hermes turn after rebuild",
-        "export the Hermes OpenRouter configuration",
       ],
     },
   },
@@ -277,7 +276,6 @@ test(
       contract: [
         "Hermes completes a native OpenRouter turn before rebuild",
         "the first Hermes turn after rebuild authenticates without a fresh host credential",
-        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
       ],
     });
 
@@ -364,15 +362,6 @@ test(
       turnSucceeded,
       `Hermes OpenRouter first post-rebuild turn failed: ${JSON.stringify(diagnostic)}`,
     ).toBe(true);
-
-    progress.phase("export the Hermes OpenRouter configuration");
-    await assertHostedInferenceExport({
-      host,
-      artifacts,
-      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.hermes", model),
-      secretValues: [apiKey],
-      artifactName: "tc-inf-07h-config-export",
-    });
   },
 );
 
@@ -511,7 +500,6 @@ test(
         "onboard the hosted provider",
         "exercise the selected hosted lifecycle",
         "verify native agent configuration",
-        "export the OpenClaw OpenRouter configuration",
         "verify hosted credential isolation",
         "switch OpenRouter models when selected",
         "request a fresh agent response",
@@ -541,7 +529,6 @@ test(
         "hosted provider onboards",
         "OpenRouter remains usable after rebuild without a fresh host credential",
         "agent uses the native endpoint with a credential placeholder",
-        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
         "selected credential is absent from sandbox environment, process arguments, and sampled files",
         "fresh agent request answers with the selected model",
         "both OpenRouter model switches preserve a fresh agent response",
@@ -625,14 +612,6 @@ console.log(JSON.stringify({
     expect(providerConfig).toMatchObject({
       endpointMatches: true,
       credentialHandleMatches: true,
-    });
-    progress.phase("export the OpenClaw OpenRouter configuration");
-    await assertHostedInferenceExport({
-      host,
-      artifacts,
-      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.openclaw", model),
-      secretValues: [apiKey],
-      artifactName: `${selected.id}-config-export`,
     });
     progress.phase("verify hosted credential isolation");
     const isolation = await sandbox.exec(sandboxName, hostedCredentialScanCommand(apiKey), {
@@ -768,5 +747,107 @@ console.log(JSON.stringify({
       model,
     });
     expect(text.trim()).not.toBe("");
+  },
+);
+
+// Exports a freshly onboarded sandbox, so a refused export cannot skip the TC-INF-07/07H checks.
+test(
+  "TC-INF-07E OpenClaw exports native OpenRouter to v1 YAML (#15307)",
+  {
+    timeout: 30 * 60_000,
+    meta: {
+      e2ePhases: [
+        "confirm hosted OpenRouter prerequisites",
+        "onboard openclaw on native OpenRouter",
+        "export the openclaw OpenRouter configuration",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox, secrets, skip }) => {
+    progress.phase("confirm hosted OpenRouter prerequisites");
+    requireProviderSmokeSelected("openrouter", skip);
+    const environment = openRouterSmokeEnvironment({
+      OPENROUTER_API_KEY: secrets.optional("OPENROUTER_API_KEY"),
+      NEMOCLAW_OPENROUTER_MODEL: process.env.NEMOCLAW_OPENROUTER_MODEL,
+    });
+    const apiKey = environment.OPENROUTER_API_KEY!;
+    await artifacts.target.declare({
+      id: "inference-routing-openrouter-openclaw-config-export",
+      model: environment.NEMOCLAW_OPENROUTER_MODEL!,
+      contract: [
+        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
+      ],
+    });
+    progress.phase("onboard openclaw on native OpenRouter");
+    const expected = await onboardOpenRouterExportSandbox({
+      agent: "openclaw",
+      apiKey,
+      artifacts,
+      cleanup,
+      host,
+      model: environment.NEMOCLAW_OPENROUTER_MODEL!,
+      progress,
+      runtimeProvider,
+      sandbox,
+    });
+    progress.phase("export the openclaw OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected,
+      secretValues: [apiKey],
+      artifactName: "openrouter-export-openclaw",
+    });
+  },
+);
+
+// Exports a freshly onboarded sandbox, so a refused export cannot skip the TC-INF-07/07H checks.
+test(
+  "TC-INF-07HE Hermes exports native OpenRouter to v1 YAML (#15307)",
+  {
+    timeout: 30 * 60_000,
+    meta: {
+      e2ePhases: [
+        "confirm hosted OpenRouter prerequisites",
+        "onboard hermes on native OpenRouter",
+        "export the hermes OpenRouter configuration",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox, secrets, skip }) => {
+    progress.phase("confirm hosted OpenRouter prerequisites");
+    requireProviderSmokeSelected("openrouter", skip);
+    const environment = openRouterSmokeEnvironment({
+      OPENROUTER_API_KEY: secrets.optional("OPENROUTER_API_KEY"),
+      NEMOCLAW_OPENROUTER_MODEL: process.env.NEMOCLAW_OPENROUTER_MODEL,
+    });
+    const apiKey = environment.OPENROUTER_API_KEY!;
+    await artifacts.target.declare({
+      id: "inference-routing-openrouter-hermes-config-export",
+      model: environment.NEMOCLAW_OPENROUTER_MODEL!,
+      contract: [
+        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
+      ],
+    });
+    progress.phase("onboard hermes on native OpenRouter");
+    const expected = await onboardOpenRouterExportSandbox({
+      agent: "hermes",
+      apiKey,
+      artifacts,
+      cleanup,
+      host,
+      model: environment.NEMOCLAW_OPENROUTER_MODEL!,
+      progress,
+      runtimeProvider,
+      sandbox,
+    });
+    progress.phase("export the hermes OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected,
+      secretValues: [apiKey],
+      artifactName: "openrouter-export-hermes",
+    });
   },
 );
