@@ -14,7 +14,7 @@ The examples come from [`examples/features/travel/hcl`](../../examples/features/
 The travel-team overview compares the single-root project with the version split into gateway, inference, and agents modules, and explains when to choose each layout.
 An integration test applies each example unchanged with the bundle's providers, a mocked Docker provider, and a fixture gateway, image engine, and model server.
 As the [provider reference](../reference/provider.md#resource-and-state-ownership) states, no test qualifies a complete deployment from hand-written HCL on live resources.
-The steps use OpenTofu: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and CI runs the providers under Terraform only as an advisory check, as [compatibility](../reference/compatibility.md#hand-written-hcl) states ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
+The steps use OpenTofu, and [Using Terraform](#using-terraform) lists what differs under Terraform.
 
 ## Choosing a Path
 
@@ -115,6 +115,15 @@ After moving to a bundle with another version, update the pins and run `tofu ini
 Without `-upgrade`, `tofu init` refuses a lock file whose versions no longer match the pins.
 After moving to a bundle whose providers keep their version but have other files, remove the NVIDIA providers' entries from `.terraform.lock.hcl` and run `tofu init` again.
 After either move, record the other platforms' checksums again, as [Running From CI/CD](#running-from-cicd) describes.
+
+## Using Terraform
+
+The steps also work with Terraform 1.12 or a later 1.x release; run `terraform` wherever they write `tofu`.
+CI applies the `travel` and `travel-team` examples under Terraform 1.12.2 with every provider installed from the bundle, as [compatibility](../reference/compatibility.md#hand-written-hcl) states.
+Terraform reads the same CLI configuration file from `TF_CLI_CONFIG_FILE` and records checksums in the same `.terraform.lock.hcl`, with these differences:
+
+- In step 3, also add `registry.opentofu.org/kreuzwerker/docker` to both lists, so that Terraform installs the examples' Docker provider from the bundle, as CI does, instead of downloading it from the OpenTofu registry. List it with the NVIDIA providers in `terraform providers lock` too.
+- Terraform has no `-exclude` option, so to keep the OpenShell workspace or another resource during [teardown](#tearing-the-configuration-down), name each resource to delete with `-target` instead.
 
 ## Keeping State in Your Backend
 
