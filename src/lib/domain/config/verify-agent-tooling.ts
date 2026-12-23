@@ -22,7 +22,9 @@ import {
   apiIntegrationEndpointUrl,
   deriveHermesToolGatewayProviderName,
   deriveMcpBridgePolicyKey,
+  deriveMcpBridgePolicyName,
   deriveMcpBridgeProviderName,
+  findDerivedMcpResourceCollision,
   hasCredentialBearingMcpUrl,
   hasMcpHeaderTemplateSyntax,
   isAllowedMcpCredentialHeaderName,
@@ -30,6 +32,7 @@ import {
   isMcpBridgeProviderCandidate,
   isProvenSafeMcpLiteralHeader,
   isProvenSafeMcpStdioArg,
+  isProvenSafeMcpStdioCommand,
   isProvenSafeMcpStdioEnv,
   isValidMcpServerName,
   type HermesToolGatewayPreset,
@@ -887,7 +890,12 @@ function filterSafeStdioEnv(rawEnv: Readonly<Record<string, string>>): {
 }
 
 function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificationOutcome {
-  if (server.embeddedSecretArg || server.args.some((arg) => !isProvenSafeMcpStdioArg(arg))) {
+  const command = server.command.trim();
+  if (
+    server.embeddedSecretArg ||
+    server.args.some((arg) => !isProvenSafeMcpStdioArg(arg)) ||
+    (command.length > 0 && !isProvenSafeMcpStdioCommand(command))
+  ) {
     return {
       kind: "rejected",
       finding: finding(
@@ -908,7 +916,6 @@ function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificatio
       },
     };
   }
-  const command = server.command.trim();
   if (!command) {
     return {
       kind: "rejected",
@@ -1172,6 +1179,41 @@ function collectVerifiedMcpServers(
   return { verifiedServers, omittedServers, findings };
 }
 
+function normalizedMcpServerCollisionFindings(
+  sandboxName: string,
+  observed: QualifiedExportSnapshot["agentTooling"],
+): ExportFinding[] {
+  const findings: ExportFinding[] = [];
+  if (observed?.legacyMcpConflict) {
+    findings.push(
+      finding(
+        "spec.sandboxes[].agent.mcp.servers",
+        "drifted",
+        "Agent MCP configuration sources define duplicate server names.",
+      ),
+    );
+  }
+  const collision = findDerivedMcpResourceCollision(
+    (observed?.mcpServers ?? [])
+      .filter((server) => isValidMcpServerName(server.name))
+      .map((server) => ({
+        server: server.name,
+        policyName: deriveMcpBridgePolicyName(server.name),
+        providerName: deriveMcpBridgeProviderName(sandboxName, server.name),
+      })),
+  );
+  if (collision) {
+    findings.push(
+      finding(
+        "spec.sandboxes[].agent.mcp.servers",
+        "drifted",
+        "MCP server names collide after OpenShell resource-name normalization.",
+      ),
+    );
+  }
+  return findings;
+}
+
 export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentToolingVerification {
   const policy = snapshot.policy.kind === "verified" ? snapshot.policy.canonical : undefined;
   const bridges = readPolicyMcpBridges(policy);
@@ -1190,15 +1232,7 @@ export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentTool
   const findings: ExportFinding[] = [
     ...gatewayFindings,
     ...hermesAttachment.findings,
-    ...(observed?.legacyMcpConflict
-      ? [
-          finding(
-            "spec.sandboxes[].agent.mcp.servers",
-            "drifted",
-            "Agent MCP configuration sources define duplicate server names.",
-          ),
-        ]
-      : []),
+    ...normalizedMcpServerCollisionFindings(snapshot.sandboxName, observed),
     ...mcpOutcome.findings,
     ...checkOrphanedMcpState(snapshot, bridges, context.matchedBridges, context.matchedProviders),
   ];

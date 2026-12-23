@@ -13,6 +13,7 @@ import {
   isAllowedMcpCredentialHeaderName,
   isProvenSafeMcpLiteralHeader,
   isProvenSafeMcpStdioArg,
+  isProvenSafeMcpStdioCommand,
   isProvenSafeMcpStdioEnv,
 } from "../../domain/mcp-credential-target";
 
@@ -99,6 +100,7 @@ const NODE_IO_HELPERS = [
   "const SAFE_QRY_VAL_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeQueryValueFull + ')$');",
   "const SAFE_ARG_PATH_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioArgPathFull + ')$');",
   "const SAFE_ARG_FLAG_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioArgFlagFull + ')$');",
+  "const SAFE_CMD_NAME_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioCommandNameFull + ')$');",
   "const SAFE_ARG_LIT_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioArgLiteralFullI + ')$', 'i');",
   "const SAFE_HDR_NAMES = new Set(MCP_SPEC.safeLiteralHeaderNames);",
   "const SAFE_CRED_HDR_NAMES = new Set(MCP_SPEC.credentialHeaderNames);",
@@ -169,9 +171,12 @@ const NODE_MCP_HELPERS = [
   "}",
   "function isSafeStdioPathArg(v) { if (typeof v !== 'string' || v.length > 256 || !SAFE_ARG_PATH_RE.test(v)) return false; const segs = v.slice(1).split('/'); return !segs.some((s) => s === '.' || s === '..') && !isSecretKey(segs[segs.length - 1] || ''); }",
   "function isSafeStdioArg(a) { if (typeof a !== 'string' || !a || a.length > 256 || isSecretVal(a) || TPL_SYNTAX_RE.test(a)) return false; if (isSafeStdioPathArg(a)) return true; if (SAFE_ARG_FLAG_RE.test(a)) return !isSecretKey(a.replace(/^-+/, '')); const eq = a.indexOf('='); if (eq > 0) { const f = a.slice(0, eq); const v = a.slice(eq + 1); return SAFE_ARG_FLAG_RE.test(f) && !isSecretKey(f.replace(/^-+/, '')) && (isSafeStdioPathArg(v) || SAFE_ARG_LIT_RE.test(v)); } return SAFE_ARG_LIT_RE.test(a); }",
+  "function isSafeStdioCmd(c) { if (typeof c !== 'string' || !c || c.length > 256 || isSecretVal(c) || TPL_SYNTAX_RE.test(c)) return false; return isSafeStdioPathArg(c) || (SAFE_CMD_NAME_RE.test(c) && !isSecretKey(c)); }",
   "function inspectStdio(name, sourceField, sourceKind, enabled, cmd, rawArgs, rawEnv) {",
   "  const args = Array.isArray(rawArgs) ? rawArgs.filter((a) => typeof a === 'string') : [];",
-  "  const embeddedSecretArg = args.some((a) => !isSafeStdioArg(a));",
+  "  const unsafeCmd = Boolean(cmd) && !isSafeStdioCmd(cmd);",
+  "  const safeCmd = unsafeCmd ? '<unsafe-command>' : cmd;",
+  "  const embeddedSecretArg = unsafeCmd || args.some((a) => !isSafeStdioArg(a));",
   "  const safeArgs = embeddedSecretArg ? [] : args;",
   "  const safeEnv = {}; let secretEnvCount = 0;",
   "  if (rawEnv && typeof rawEnv === 'object' && !Array.isArray(rawEnv)) {",
@@ -181,10 +186,10 @@ const NODE_MCP_HELPERS = [
   "      else secretEnvCount += 1;",
   "    }",
   "  }",
-  "  const candidates = [cmd, ...safeArgs].filter((s) => typeof s === 'string' && s.startsWith('/'));",
+  "  const candidates = [safeCmd, ...safeArgs].filter((s) => typeof s === 'string' && s.startsWith('/'));",
   "  const requiredFiles = [...new Set(candidates)].sort();",
   "  const missingFiles = requiredFiles.filter((f) => { try { return !fs.existsSync(f); } catch { return true; } });",
-  "  return { kind: 'stdio', name, sourceField, sourceKind, enabled, command: cmd, args: safeArgs, embeddedSecretArg, safeEnv, secretEnvCount, requiredFiles, missingFiles };",
+  "  return { kind: 'stdio', name, sourceField, sourceKind, enabled, command: safeCmd, args: safeArgs, embeddedSecretArg, safeEnv, secretEnvCount, requiredFiles, missingFiles };",
   "}",
   "function inspectServer(name, val, sourceField, sourceKind) {",
   "  if (!val || typeof val !== 'object' || Array.isArray(val)) return { kind: 'remote', name, sourceField, sourceKind, enabled: true, transport: '', url: '<invalid-url>', embeddedCredentials: false, safeCustomHeaders: {}, literalSecretHeaderCount: 0, oauthConfigured: false };",
@@ -303,6 +308,7 @@ const PYTHON_IO_HELPERS = [
   "SAFE_QRY_VAL_RE = re.compile(_P['safeQueryValueFull'], re.A)",
   "SAFE_ARG_PATH_RE = re.compile(_P['safeStdioArgPathFull'], re.A)",
   "SAFE_ARG_FLAG_RE = re.compile(_P['safeStdioArgFlagFull'], re.A)",
+  "SAFE_CMD_NAME_RE = re.compile(_P['safeStdioCommandNameFull'], re.A)",
   "SAFE_ARG_LIT_RE = re.compile(_P['safeStdioArgLiteralFullI'], re.I | re.A)",
   "SAFE_HDR_NAMES = set(MCP_SPEC['safeLiteralHeaderNames'])",
   "SAFE_CRED_HDR_NAMES = set(MCP_SPEC['credentialHeaderNames'])",
@@ -385,9 +391,14 @@ const PYTHON_MCP_HELPERS = [
   "        f, v = a.split('=', 1)",
   "        return bool(SAFE_ARG_FLAG_RE.fullmatch(f)) and not is_secret_key(f.lstrip('-')) and (is_safe_stdio_path_arg(v) or bool(SAFE_ARG_LIT_RE.fullmatch(v)))",
   "    return bool(SAFE_ARG_LIT_RE.fullmatch(a))",
+  "def is_safe_stdio_cmd(c):",
+  "    if not isinstance(c, str) or not c or len(c) > 256 or is_secret_val(c) or bool(TPL_SYNTAX_RE.search(c)): return False",
+  "    return is_safe_stdio_path_arg(c) or (bool(SAFE_CMD_NAME_RE.fullmatch(c)) and not is_secret_key(c))",
   "def inspect_stdio(name, sf, sk, enabled, cmd, raw_args, raw_env):",
   "    args = [a for a in raw_args if isinstance(a, str)] if isinstance(raw_args, list) else []",
-  "    emb = any(not is_safe_stdio_arg(a) for a in args)",
+  "    unsafe_cmd = bool(cmd) and not is_safe_stdio_cmd(cmd)",
+  "    safe_cmd = '<unsafe-command>' if unsafe_cmd else cmd",
+  "    emb = unsafe_cmd or any(not is_safe_stdio_arg(a) for a in args)",
   "    safe_args = [] if emb else args",
   "    safe_env = {}; sec_cnt = 0",
   "    if isinstance(raw_env, dict):",
@@ -395,9 +406,9 @@ const PYTHON_MCP_HELPERS = [
   "            if not isinstance(k, str) or not isinstance(v, str): continue",
   "            if is_safe_env_pair(k, v): safe_env[k] = v",
   "            else: sec_cnt += 1",
-  "    req = sorted({s for s in [cmd, *safe_args] if isinstance(s, str) and s.startswith('/')})",
+  "    req = sorted({s for s in [safe_cmd, *safe_args] if isinstance(s, str) and s.startswith('/')})",
   "    miss = [f for f in req if not os.path.exists(f)]",
-  "    return {'kind': 'stdio', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'command': cmd, 'args': safe_args, 'embeddedSecretArg': emb, 'safeEnv': safe_env, 'secretEnvCount': sec_cnt, 'requiredFiles': req, 'missingFiles': miss}",
+  "    return {'kind': 'stdio', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'command': safe_cmd, 'args': safe_args, 'embeddedSecretArg': emb, 'safeEnv': safe_env, 'secretEnvCount': sec_cnt, 'requiredFiles': req, 'missingFiles': miss}",
   "def inspect_server(name, val, sf, sk):",
   "    if not isinstance(val, dict): return {'kind': 'remote', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': True, 'transport': '', 'url': '<invalid-url>', 'embeddedCredentials': False, 'safeCustomHeaders': {}, 'literalSecretHeaderCount': 0, 'oauthConfigured': False}",
   "    enabled = val.get('enabled') is not False",
@@ -679,6 +690,22 @@ function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServe
   };
 }
 
+function sanitizeStdioCommandAndArgs(
+  command: string,
+  rawArgs: readonly string[],
+  reportedEmbedded: boolean,
+): { command: string; args: string[]; embeddedSecretArg: boolean } {
+  const trimmedCmd = command.trim();
+  const unsafeCmd = trimmedCmd.length > 0 && !isProvenSafeMcpStdioCommand(trimmedCmd);
+  const embeddedSecretArg =
+    reportedEmbedded || unsafeCmd || rawArgs.some((arg) => !isProvenSafeMcpStdioArg(arg));
+  return {
+    command: unsafeCmd ? "<unsafe-command>" : command,
+    args: embeddedSecretArg ? [] : [...rawArgs],
+    embeddedSecretArg,
+  };
+}
+
 function parseStdioServer(raw: Record<string, unknown>): ObservedStdioMcpServer | null {
   if (
     typeof raw.name !== "string" ||
@@ -689,18 +716,20 @@ function parseStdioServer(raw: Record<string, unknown>): ObservedStdioMcpServer 
   }
   const envCheck = sanitizeAllowedStdioEnv(raw.safeEnv);
   const rawSecretEnvCount = typeof raw.secretEnvCount === "number" ? raw.secretEnvCount : 0;
-  const rawArgs = stringList(raw.args);
-  const embeddedSecretArg =
-    raw.embeddedSecretArg === true || rawArgs.some((arg) => !isProvenSafeMcpStdioArg(arg));
+  const sanitized = sanitizeStdioCommandAndArgs(
+    raw.command,
+    stringList(raw.args),
+    raw.embeddedSecretArg === true,
+  );
   return {
     kind: "stdio",
     name: raw.name,
     sourceField: raw.sourceField,
     sourceKind: raw.sourceKind === "legacy" ? "legacy" : "native",
     enabled: raw.enabled !== false,
-    command: raw.command,
-    args: embeddedSecretArg ? [] : rawArgs,
-    ...(embeddedSecretArg ? { embeddedSecretArg: true } : {}),
+    command: sanitized.command,
+    args: sanitized.args,
+    ...(sanitized.embeddedSecretArg ? { embeddedSecretArg: true } : {}),
     safeEnv: envCheck.safe,
     secretEnvCount: rawSecretEnvCount + envCheck.droppedCount,
     requiredFiles: stringList(raw.requiredFiles),

@@ -391,6 +391,15 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       restrictedBridgePreventedPublication: false,
       restrictedBridgeReported: false,
     });
+
+    const leaked = await runMockedOpenClawToolingLiveFixture({
+      refusedDiagnosticLeaksTransport: true,
+    });
+    expect(leaked.result).toEqual({ passed: false });
+    expect(leaked.writtenText).toHaveLength(0);
+    expect(leaked.writtenJson[0]?.payload).toMatchObject({
+      credentialValuesOmitted: false,
+    });
   });
 
   it("records expected HTTP credential refusal for OpenClaw live tooling export in mock HTTP mode", async () => {
@@ -414,6 +423,19 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(run.writtenJson[0]?.payload).toEqual({
       outcome: "expected-http-credential-refusal",
       credentialValuesOmitted: true,
+      outputFileAbsent: true,
+      refusalReported: true,
+    });
+
+    const leaked = await runMockedOpenClawToolingLiveFixture({
+      endpointUrl: "http://host.openshell.internal:18080/v1",
+      refusedDiagnosticLeaksTransport: true,
+    });
+    expect(leaked.result).toEqual({ passed: false });
+    expect(leaked.writtenText).toHaveLength(0);
+    expect(leaked.writtenJson[0]?.payload).toEqual({
+      outcome: "expected-http-credential-refusal",
+      credentialValuesOmitted: false,
       outputFileAbsent: true,
       refusalReported: true,
     });
@@ -543,6 +565,15 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(restoreFail.writtenText).toHaveLength(0);
     expect(restoreFail.writtenJson[0]?.payload).toMatchObject({
       cleanupSucceeded: false,
+    });
+
+    const dcodeTransportLeak = await runMockedDeepAgentsToolingLiveFixture({
+      refusedDiagnosticLeaksTransport: true,
+    });
+    expect(dcodeTransportLeak.result).toEqual({ passed: false });
+    expect(dcodeTransportLeak.writtenText).toHaveLength(0);
+    expect(dcodeTransportLeak.writtenJson[0]?.payload).toMatchObject({
+      credentialValuesOmitted: false,
     });
   });
 

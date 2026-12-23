@@ -330,7 +330,8 @@ export async function verifyDeepAgentsToolingConfigExportLive(
       credentialValuesOmitted:
         safety.knownSecretsAbsent &&
         safety.internalTransportsAbsent &&
-        refusedSafety.knownSecretsAbsent,
+        refusedSafety.knownSecretsAbsent &&
+        refusedSafety.internalTransportsAbsent,
       mcpServersMatch: isDeepStrictEqual(sandbox?.agent.mcp?.servers, {
         [DEEPAGENTS_TOOLING_MCP_SERVER]: {
           transport: "stdio",

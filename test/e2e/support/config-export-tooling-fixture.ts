@@ -210,6 +210,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly mcpRemoveFails?: boolean;
   readonly policyWriteRejects?: boolean;
   readonly policyRestoreFails?: boolean;
+  readonly refusedDiagnosticLeaksTransport?: boolean;
 }) {
   const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-e2e-home-"));
   const disposables: Array<() => void> = [];
@@ -280,13 +281,15 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
               const outIdx = args.indexOf("--output");
               const outPath = args[outIdx + 1]!;
               if ((options.endpointUrl ?? "https://").startsWith("http:")) {
+                const leak = options.refusedDiagnosticLeaksTransport
+                  ? "\nopenshell:resolve:env:COMPATIBLE_API_KEY"
+                  : "";
                 return {
                   exitCode: 2,
                   signal: null,
                   timedOut: false,
                   stdout: "",
-                  stderr:
-                    "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): HTTPS required.",
+                  stderr: `Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): HTTPS required.${leak}`,
                 };
               }
               if (exportCount === 1) {
@@ -294,13 +297,15 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
                   fs.writeFileSync(outPath, publishedRaw);
                   return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
                 }
+                const leak = options.refusedDiagnosticLeaksTransport
+                  ? `\nopenshell:resolve:env:${OPENCLAW_TOOLING_MCP_ENV}`
+                  : "";
                 return {
                   exitCode: 2,
                   signal: null,
                   timedOut: false,
                   stdout: "",
-                  stderr:
-                    "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Managed MCP server policy declares OpenShell MCP controls that v1 API integrations cannot enforce.",
+                  stderr: `Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): Managed MCP server policy declares OpenShell MCP controls that v1 API integrations cannot enforce.${leak}`,
                 };
               }
               fs.writeFileSync(outPath, publishedRaw);
@@ -461,6 +466,7 @@ export async function renderDeepAgentsLiveFixtureExport(): Promise<string> {
 export async function runMockedDeepAgentsToolingLiveFixture(options: {
   readonly conflictPublishes?: boolean;
   readonly restoreFails?: boolean;
+  readonly refusedDiagnosticLeaksTransport?: boolean;
 }) {
   const disposables: Array<() => void> = [];
   const writtenJson: Array<{ name: string; payload: unknown }> = [];
@@ -494,13 +500,15 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
           const outIdx = args.indexOf("--output");
           const outPath = args[outIdx + 1]!;
           if (exportCount === 1 && !options.conflictPublishes) {
+            const leak = options.refusedDiagnosticLeaksTransport
+              ? "\nopenshell:resolve:env:BOOKINGS_API_KEY"
+              : "";
             return {
               exitCode: 2,
               signal: null,
               timedOut: false,
               stdout: "",
-              stderr:
-                "Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): Agent MCP configuration sources define duplicate server names.",
+              stderr: `Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): Agent MCP configuration sources define duplicate server names.${leak}`,
             };
           }
           fs.writeFileSync(outPath, publishedRaw);

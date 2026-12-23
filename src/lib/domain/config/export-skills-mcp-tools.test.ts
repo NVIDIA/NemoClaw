@@ -36,6 +36,7 @@ import {
   type McpBridgePolicyFixtureOptions,
   profileInput,
   snapshot,
+  stdioServer,
 } from "./export-source-test-fixture";
 
 const consumer = createV1ParseConsumer();
@@ -976,6 +977,42 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       field: "spec.sandboxes[].agent.tools",
       category: "drifted",
     },
+    {
+      label: "MCP server names normalizing to the same managed policy key",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            stdioServer({ name: "team-bookings", command: "npx", args: ["-y", "@org/mcp"] }),
+            stdioServer({ name: "team_bookings", command: "npx", args: ["-y", "@org/mcp"] }),
+          ],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "drifted",
+    },
+    {
+      label: "stdio MCP command containing embedded credential or template",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [stdioServer({ command: `/usr/local/bin/mcp?token=${SECRET_CANARY}` })],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
+    {
+      label: "disabled stdio MCP server with credential-bearing argument",
+      mutate: () => ({
+        ...snapshot(),
+        agentTooling: emptyTooling({
+          mcpServers: [stdioServer({ enabled: false, embeddedSecretArg: true })],
+        }),
+      }),
+      field: "spec.sandboxes[].agent.mcp.servers",
+      category: "unsupported",
+    },
   ])(
     "refuses $label without writing YAML or leaking secrets",
     async ({ mutate, field, category }) => {
@@ -1439,20 +1476,10 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
         ...snapshot(),
         agentTooling: emptyTooling({
           mcpServers: [
-            {
-              kind: "stdio",
-              name: "localCli",
-              sourceField: "mcp.servers.localCli",
-              sourceKind: "native",
-              enabled: true,
-              command: "/usr/bin/node",
-              args: [],
+            stdioServer({
               embeddedSecretArg: true,
-              safeEnv: {},
-              secretEnvCount: 0,
               requiredFiles: ["/usr/bin/node"],
-              missingFiles: [],
-            },
+            }),
           ],
         }),
       },

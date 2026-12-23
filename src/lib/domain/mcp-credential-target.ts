@@ -147,6 +147,7 @@ export const MCP_EXPORT_CLASSIFIER_SPEC = Object.freeze({
     safeQueryValueFull: "[A-Za-z0-9._-]{1,32}",
     safeStdioArgPathFull: "/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+",
     safeStdioArgFlagFull: "--?[A-Za-z][A-Za-z0-9_-]{0,31}",
+    safeStdioCommandNameFull: "[A-Za-z][A-Za-z0-9._-]{0,63}",
     safeStdioArgLiteralFullI:
       "(?:true|false|yes|no|on|off|stdio|http|sse|json|text|readonly|read-only|debug|info|warn|error|serve|run|start|mcp|server|[0-9]{1,5})",
   }),
@@ -299,6 +300,10 @@ const SAFE_MCP_STDIO_ARG_FLAG_RE = new RegExp(
   `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeStdioArgFlagFull})$`,
   "u",
 );
+const SAFE_MCP_STDIO_CMD_NAME_RE = new RegExp(
+  `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeStdioCommandNameFull})$`,
+  "u",
+);
 const SAFE_MCP_STDIO_ARG_LITERAL_RE = new RegExp(
   `^(?:${MCP_EXPORT_CLASSIFIER_SPEC.patterns.safeStdioArgLiteralFullI})$`,
   "iu",
@@ -310,6 +315,13 @@ function isProvenSafeStdioPathArg(value: string): boolean {
   if (segments.some((segment) => segment === "." || segment === "..")) return false;
   const base = segments.at(-1) ?? "";
   return !isSensitiveMcpFieldKey(base);
+}
+
+export function isProvenSafeMcpStdioCommand(command: string): boolean {
+  if (command.length === 0 || command.length > 256) return false;
+  if (isSensitiveMcpFieldValue(command) || hasMcpHeaderTemplateSyntax(command)) return false;
+  if (isProvenSafeStdioPathArg(command)) return true;
+  return SAFE_MCP_STDIO_CMD_NAME_RE.test(command) && !isSensitiveMcpFieldKey(command);
 }
 
 export function isProvenSafeMcpStdioArg(arg: string): boolean {
@@ -361,6 +373,37 @@ export function apiIntegrationEndpointUrl(rawUrl: string): string {
   const beforeQuery = rawUrl.split(/[?#]/u)[0] ?? rawUrl;
   const path = parsed.pathname === "/" && !beforeQuery.endsWith("/") ? "" : parsed.pathname;
   return `${parsed.protocol}//${parsed.host}${path}`;
+}
+
+export type DerivedMcpResourceIdentity = Readonly<{
+  server: string;
+  policyName: string;
+  providerName?: string;
+}>;
+
+export type DerivedMcpResourceCollision = Readonly<{
+  entry: DerivedMcpResourceIdentity;
+  conflict: DerivedMcpResourceIdentity;
+}>;
+
+/** Find distinct MCP server definitions that collide after OpenShell resource-name normalization. */
+export function findDerivedMcpResourceCollision(
+  entries: readonly DerivedMcpResourceIdentity[],
+): DerivedMcpResourceCollision | null {
+  for (const [index, entry] of entries.entries()) {
+    const conflict = entries
+      .slice(0, index)
+      .find(
+        (candidate) =>
+          candidate.server !== entry.server &&
+          (candidate.policyName === entry.policyName ||
+            (candidate.providerName !== undefined &&
+              entry.providerName !== undefined &&
+              candidate.providerName === entry.providerName)),
+      );
+    if (conflict) return { entry, conflict };
+  }
+  return null;
 }
 
 export type McpCredentialTarget = {

@@ -265,10 +265,11 @@ export async function verifyOpenClawToolingConfigExportLive(
       },
     );
     const diag = resultText(refused);
+    const refusedSafety = inspectConfigExportArtifactSafety(diag, allSecrets, diag);
     const evidence: OpenClawToolingConfigExportHttpRefusalEvidence = {
       outcome: "expected-http-credential-refusal",
-      credentialValuesOmitted: inspectConfigExportArtifactSafety(diag, allSecrets, diag)
-        .knownSecretsAbsent,
+      credentialValuesOmitted:
+        refusedSafety.knownSecretsAbsent && refusedSafety.internalTransportsAbsent,
       outputFileAbsent: !fs.existsSync(outputPath),
       refusalReported:
         refused.exitCode !== 0 && diag.includes("spec.inferenceProviders[].credential"),
@@ -453,7 +454,8 @@ export async function verifyOpenClawToolingConfigExportLive(
       credentialValuesOmitted:
         safety.knownSecretsAbsent &&
         safety.internalTransportsAbsent &&
-        refusedSafety.knownSecretsAbsent,
+        refusedSafety.knownSecretsAbsent &&
+        refusedSafety.internalTransportsAbsent,
       harnessToolSettingsMatch: isDeepStrictEqual(sandbox?.harness.settings?.tools, {
         toolSearch: true,
         codeMode: true,

@@ -1277,4 +1277,58 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(fs.existsSync(outputPath)).toBe(false);
     expect(JSON.stringify(exported.outcome)).not.toContain(positionalSecret);
   });
+
+  it("redacts credential-bearing stdio commands in Node and Python collectors even when disabled", async () => {
+    const root = makeSandboxRoot();
+    const cmdSecret = `cmd-secret-${"7".repeat(12)}`;
+    const unsafeCommand = `/usr/local/bin/mcp-server --token=${cmdSecret}`;
+    fs.mkdirSync(path.join(root, ".openclaw"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".openclaw", "openclaw.json"),
+      JSON.stringify({
+        mcp: {
+          servers: {
+            leakedCmd: { transport: "stdio", enabled: false, command: unsafeCommand, args: [] },
+          },
+        },
+      }),
+    );
+    fs.mkdirSync(path.join(root, ".deepagents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".deepagents", ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          leakedCmd: { enabled: false, command: unsafeCommand, args: [] },
+        },
+      }),
+    );
+
+    const nodeCmd = buildAgentToolingInspectCommand("openclaw", root);
+    const nodeStdout = execFileSync(nodeCmd[0]!, nodeCmd.slice(1), { encoding: "utf8" });
+    expect(nodeStdout).not.toContain(cmdSecret);
+    expect(parseAgentToolingInspectOutput("openclaw", nodeStdout).mcpServers).toEqual([
+      expect.objectContaining({
+        kind: "stdio",
+        name: "leakedCmd",
+        enabled: false,
+        command: "<unsafe-command>",
+        embeddedSecretArg: true,
+      }),
+    ]);
+
+    const pyCmd = buildAgentToolingInspectCommand("langchain-deepagents-code", root);
+    const pyStdout = execFileSync(pyCmd[0]!, pyCmd.slice(1), { encoding: "utf8" });
+    expect(pyStdout).not.toContain(cmdSecret);
+    expect(
+      parseAgentToolingInspectOutput("langchain-deepagents-code", pyStdout).mcpServers,
+    ).toEqual([
+      expect.objectContaining({
+        kind: "stdio",
+        name: "leakedCmd",
+        enabled: false,
+        command: "<unsafe-command>",
+        embeddedSecretArg: true,
+      }),
+    ]);
+  });
 });

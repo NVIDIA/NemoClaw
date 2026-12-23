@@ -11,7 +11,7 @@ import {
   deriveMcpBridgePolicyKey,
   deriveMcpBridgeProviderName,
 } from "../mcp-credential-target";
-import type { ObservedExportAgentTooling } from "./export-tooling-evidence";
+import type { ObservedExportAgentTooling, ObservedStdioMcpServer } from "./export-tooling-evidence";
 import { verifyExportSource } from "./verify-export-source";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
@@ -967,6 +967,26 @@ function dcodeToolingSnapshot() {
         omittedPlugins: [],
       },
     }),
+  };
+}
+
+export function stdioServer(
+  overrides: Partial<ObservedStdioMcpServer> = {},
+): ObservedStdioMcpServer {
+  const name = overrides.name ?? "localCli";
+  return {
+    kind: "stdio" as const,
+    name,
+    sourceField: `mcp.servers.${name}`,
+    sourceKind: "native" as const,
+    enabled: true,
+    command: "/usr/bin/node",
+    args: [] as string[],
+    safeEnv: {} as Record<string, string>,
+    secretEnvCount: 0,
+    requiredFiles: [] as string[],
+    missingFiles: [] as string[],
+    ...overrides,
   };
 }
 
