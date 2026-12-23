@@ -303,10 +303,11 @@ async fn run_with_limits(
             let mut diagnostic = Vec::new();
             // Deliver the events OpenTofu printed while it stopped. When it
             // was stopped before ending, or its output does not drain, a
-            // started creation may never be reported.
+            // started creation may never be reported. A failed read or a
+            // malformed UI line stops event forwarding just the same.
             let drained = if matches!(ended, Some(Ok(_))) {
                 tokio::time::timeout(limits.drain, async {
-                    let delivered = stdout.await.is_ok();
+                    let delivered = matches!(stdout.await, Ok(Ok((_, _, true))));
                     if let Ok(Ok((bytes, _, _))) = stderr.await {
                         diagnostic = bytes;
                     }
@@ -1968,5 +1969,55 @@ async fn unreadable_or_undrained_apply_streams_report_unreported_creations() {
         reported.lock().unwrap().contains(&None),
         "force-stop did not report unreported creations: {:?}",
         reported.lock().unwrap()
+    );
+}
+#[cfg(all(unix, test))]
+#[tokio::test]
+async fn malformed_stream_during_graceful_cancellation_preserves_unknown_creations() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("tofu");
+    crate::executable::write_executable(
+        &binary,
+        r#"#!/bin/sh
+trap 'touch graceful; exit 1' INT
+printf '%s\n' '{"type":"version","ui":"1.0"}' 'not-json' '{"type":"apply_start","hook":{"resource":{"resource_type":"openshell_sandbox","addr":"openshell_sandbox.beta"},"action":"create"}}'
+touch ready
+for i in $(seq 1 200); do sleep 0.03; done
+exit 1
+"#,
+    );
+    let cancel = CancellationToken::new();
+    let interrupt = cancel.clone();
+    let ready = dir.path().join("ready");
+    tokio::spawn(async move {
+        for _ in 0..200 {
+            if ready.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        interrupt.cancel();
+    });
+    let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observer = reported.clone();
+    let result = run_with_started_creations(
+        dir.path(),
+        &binary,
+        &["apply", "-json"],
+        &Default::default(),
+        &cancel,
+        None,
+        Some(Arc::new(|_| {})),
+        Some(Arc::new(move |address: Option<&str>| {
+            observer.lock().unwrap().push(address.map(str::to_owned))
+        })),
+    )
+    .await;
+    assert!(dir.path().join("graceful").exists());
+    assert!(matches!(result, Err(Error::Cancelled)));
+    let seen = reported.lock().unwrap();
+    assert!(
+        seen.contains(&None) || seen.contains(&Some("openshell_sandbox.beta".to_owned())),
+        "No record of creation or uncertainty: {seen:?}"
     );
 }
