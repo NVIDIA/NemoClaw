@@ -16,6 +16,10 @@ pub(super) struct DecisionRecord {
     pub(super) network_tier: Option<String>,
     pub(super) selected_presets: BTreeMap<usize, ProviderPreset>,
     pub(super) accepted_presets: BTreeSet<usize>,
+    pub(super) selected_managed_inference: BTreeMap<usize, ManagedServiceKind>,
+    pub(super) accepted_managed_models: BTreeSet<usize>,
+    /// Managed `spec.services.<name>` created by the journey for a route.
+    pub(super) authored_services: BTreeMap<usize, String>,
     pub(super) accepted_model_settings: BTreeSet<(usize, String)>,
     pub(super) omitted_model_settings: BTreeSet<(usize, String)>,
     pub(super) reopened_model_settings: BTreeMap<(usize, String), String>,
@@ -57,6 +61,18 @@ impl DecisionRecord {
                 DecisionStatus::Unreviewed
             };
         }
+        if matches!(
+            self.targets.get(id),
+            Some(QuestionTarget::ManagedModel { .. })
+        ) {
+            return if selected_route
+                .is_some_and(|route| self.accepted_managed_models.contains(&route))
+            {
+                DecisionStatus::Accepted
+            } else {
+                DecisionStatus::Unreviewed
+            };
+        }
         if let Some(because) = self.reopened_by.get(id) {
             DecisionStatus::Reopened {
                 because: because.clone(),
@@ -86,6 +102,8 @@ impl DecisionRecord {
             }
         } else if let QuestionTarget::InferencePreset { route } = target {
             self.accepted_presets.insert(*route);
+        } else if let QuestionTarget::ManagedModel { route, .. } = target {
+            self.accepted_managed_models.insert(*route);
         } else if omitted {
             self.omitted.insert(id.into());
         } else {

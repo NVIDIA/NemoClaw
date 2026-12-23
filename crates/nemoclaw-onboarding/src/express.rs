@@ -57,19 +57,71 @@ pub(crate) struct Host {
 }
 
 impl Host {
-    /// Read this machine's firmware identity and, on a DGX Spark or DGX
-    /// Station, its memory and GPUs. Other machines run no GPU query.
+    /// Read this machine's firmware identity and, on Linux, its memory and
+    /// GPUs through `nvidia-smi`.
     pub(crate) async fn read() -> Self {
         let firmware = FirmwareIdentity::read(std::path::Path::new("/"));
-        let capacity = if matches!(
-            firmware,
-            FirmwareIdentity::DgxSpark | FirmwareIdentity::DgxStation
-        ) {
-            read_capacity().await
-        } else {
-            Err("not read".into())
-        };
+        let capacity = read_capacity().await;
         Self { firmware, capacity }
+    }
+
+    /// Project this machine's observed memory and GPUs into a discovery
+    /// `HardwareObservation` for guided managed-inference qualification.
+    pub(crate) fn hardware_observation(
+        &self,
+    ) -> Option<nemoclaw_sdk::hardware_discovery::HardwareObservation> {
+        use nemoclaw_sdk::{
+            discovery::ObservationStatus,
+            hardware_discovery::{EngineFeatures, GpuObservation, HardwareObservation},
+        };
+        let capacity = self.capacity.as_ref().ok()?;
+        let gpus: Vec<GpuObservation> = capacity
+            .gpus
+            .iter()
+            .map(|gpu| {
+                // On DGX Spark hosts whose firmware reports a placeholder GPU
+                // name, normalize to the GB10 family name so HardwareProfile::for_gpu
+                // recognizes it consistently with ServiceHardware::check_compatibility.
+                let name = if self.firmware == FirmwareIdentity::DgxSpark
+                    && !HardwareProfile::DgxSpark.matches_gpu(&gpu.name)
+                    && capacity.matches_gpu_name(gpu, HardwareProfile::DgxSpark.gpu_family())
+                {
+                    HardwareProfile::DgxSpark.gpu_family().to_owned()
+                } else {
+                    gpu.name.clone()
+                };
+                GpuObservation {
+                    id: Some(gpu.uuid.clone()),
+                    name: Some(name),
+                    memory_total_bytes: gpu.memory.as_ref().map(|m| m.total),
+                    memory_free_bytes: gpu.memory.as_ref().map(|m| m.free),
+                    memory_supported: Some(gpu.memory.is_some()),
+                    driver_major: Some(gpu.driver_major),
+                    compute_capability: Some(gpu.compute_capability),
+                }
+            })
+            .collect();
+        let gpu_status = if gpus.is_empty() {
+            ObservationStatus::Unavailable
+        } else {
+            ObservationStatus::Available
+        };
+        Some(HardwareObservation {
+            status: ObservationStatus::Available,
+            reason: None,
+            source: "host_nvidia_smi".into(),
+            engine_id: None,
+            architecture: Some(capacity.architecture.clone()),
+            operating_system: Some("linux".into()),
+            memory_bytes: Some(capacity.total),
+            available_memory_bytes: Some(capacity.available),
+            cpus: None,
+            disk_free_bytes: None,
+            gpu_status,
+            gpu_inventory_complete: true,
+            gpus,
+            engine_features: EngineFeatures::default(),
+        })
     }
 }
 
@@ -414,6 +466,8 @@ mod tests {
             vec![gpu(0, "NVIDIA JMJWOA-Generic-GPU", 121, None)],
         );
         available(assess(&placeholder, Ok(ENGINE)));
+        let observation = placeholder.hardware_observation().unwrap();
+        assert_eq!(observation.gpus[0].name.as_deref(), Some("NVIDIA GB10"));
     }
 
     #[test]

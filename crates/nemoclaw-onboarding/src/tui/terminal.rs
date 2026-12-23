@@ -620,6 +620,9 @@ pub(super) fn check_express(
     host: Host,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     wizard.express_checked = true;
+    if let Some(observation) = host.hardware_observation() {
+        wizard.use_local_hardware(observation);
+    }
     let engine = local_docker_engine(wizard);
     match express::assess(&host, engine.as_deref().map_err(Clone::clone)) {
         Some(Offer::Available(offer)) => {

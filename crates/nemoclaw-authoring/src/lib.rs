@@ -18,6 +18,7 @@ mod identity;
 mod journey_definition;
 mod journey_state;
 mod journey_tree;
+mod managed_models;
 mod network_presets;
 mod partial_document;
 mod provider_presets;
@@ -35,6 +36,10 @@ pub use journey_definition::{
 pub use journey_state::{
     AgentImageSource, DecisionStatus, JourneyQuestion, JourneyQuestionKind, JourneyQuestionReason,
     JourneyResolution, JourneyState,
+};
+pub use managed_models::{
+    ManagedModelEntry, ManagedServiceKind, QualifiedManagedModel, managed_model_entry,
+    qualifying_models,
 };
 pub use network_presets::{
     DEFAULT_NETWORK_TIER, NETWORK_TIERS, NetworkPreset, NetworkTier, network_presets,

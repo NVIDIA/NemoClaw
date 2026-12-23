@@ -8,6 +8,7 @@ struct SelectionView<'a> {
     values: &'a Value,
     decisions: &'a DecisionRecord,
     position: &'a JourneyPosition,
+    local_hardware: Option<&'a HardwareObservation>,
 }
 
 impl SelectionView<'_> {
@@ -35,6 +36,24 @@ impl SelectionView<'_> {
             .then(|| (route, reference.to_owned()))
     }
 
+    /// The selected route and provider when eligible for `inference:preset`:
+    /// either an external provider or one the journey itself switched to a
+    /// managed service. Pre-authored managed templates stay untouched.
+    fn preset_route_provider(&self) -> Option<(usize, String)> {
+        let route = self.position.selected_route?;
+        let reference = self
+            .values
+            .pointer(&format!(
+                "{}/{route}/providerRef",
+                routes_path(self.values)?
+            ))?
+            .as_str()?;
+        let provider = self.provider(reference)?;
+        (provider.get("serviceRef").is_none()
+            || self.decisions.authored_services.contains_key(&route))
+        .then(|| (route, reference.to_owned()))
+    }
+
     fn provider(&self, name: &str) -> Option<&Value> {
         self.values.pointer("/spec/inferenceProviders")?.get(name)
     }
@@ -42,6 +61,50 @@ impl SelectionView<'_> {
     fn provider_path(&self) -> Option<String> {
         self.route_provider()
             .map(|(_, provider)| format!("/spec/inferenceProviders/{}", escape_pointer(&provider)))
+    }
+
+    fn preset_provider_path(&self) -> Option<String> {
+        self.preset_route_provider()
+            .map(|(_, provider)| format!("/spec/inferenceProviders/{}", escape_pointer(&provider)))
+    }
+
+    fn is_managed_docker_gateway(&self) -> bool {
+        self.values
+            .pointer("/spec/gateway/management")
+            .and_then(Value::as_str)
+            == Some("managed")
+            && gateway_target(self.values) == Some("docker")
+    }
+
+    fn qualifying_managed_models(&self, kind: ManagedServiceKind) -> Vec<QualifiedManagedModel> {
+        if !self.is_managed_docker_gateway() {
+            return Vec::new();
+        }
+        self.local_hardware
+            .map(|hardware| qualifying_models(hardware, kind))
+            .unwrap_or_default()
+    }
+
+    fn qualifying_managed_kinds(&self) -> Vec<ManagedServiceKind> {
+        ManagedServiceKind::ALL
+            .into_iter()
+            .filter(|kind| !self.qualifying_managed_models(*kind).is_empty())
+            .collect()
+    }
+
+    fn current_managed_kind(&self) -> Option<ManagedServiceKind> {
+        let route = self.position.selected_route?;
+        self.decisions
+            .selected_managed_inference
+            .get(&route)
+            .copied()
+    }
+
+    fn current_preset_choice(&self) -> Option<String> {
+        if let Some(kind) = self.current_managed_kind() {
+            return Some(kind.preset_id().to_owned());
+        }
+        self.current_preset().map(|preset| preset.id().to_owned())
     }
 
     fn current_preset(&self) -> Option<ProviderPreset> {
@@ -93,16 +156,29 @@ impl JourneyState {
             values: &self.authored.values,
             decisions: &self.decisions,
             position: &self.position,
+            local_hardware: self.local_hardware.as_ref(),
         }
     }
     pub(super) fn route_model_path(&self) -> Option<String> {
         self.selection().route_model_path()
     }
-    pub(super) fn route_provider(&self) -> Option<(usize, String)> {
-        self.selection().route_provider()
+    pub(super) fn preset_route_provider(&self) -> Option<(usize, String)> {
+        self.selection().preset_route_provider()
     }
     pub(super) fn current_preset(&self) -> Option<ProviderPreset> {
         self.selection().current_preset()
+    }
+    pub(super) fn current_preset_choice(&self) -> Option<String> {
+        self.selection().current_preset_choice()
+    }
+    pub(super) fn is_managed_docker_gateway(&self) -> bool {
+        self.selection().is_managed_docker_gateway()
+    }
+    pub(super) fn qualifying_managed_models(
+        &self,
+        kind: ManagedServiceKind,
+    ) -> Vec<QualifiedManagedModel> {
+        self.selection().qualifying_managed_models(kind)
     }
 
     pub(super) fn catalog_preset(&self) -> Option<ProviderPreset> {
@@ -116,6 +192,7 @@ impl super::resolver::QuestionResolver<'_> {
             values: &self.authored.values,
             decisions: self.decisions,
             position: self.position,
+            local_hardware: self.local_hardware,
         }
     }
     pub(super) fn route_model_path(&self) -> Option<String> {
@@ -124,8 +201,26 @@ impl super::resolver::QuestionResolver<'_> {
     pub(super) fn provider_path(&self) -> Option<String> {
         self.selection().provider_path()
     }
+    pub(super) fn preset_provider_path(&self) -> Option<String> {
+        self.selection().preset_provider_path()
+    }
     pub(super) fn current_preset(&self) -> Option<ProviderPreset> {
         self.selection().current_preset()
+    }
+    pub(super) fn current_preset_choice(&self) -> Option<String> {
+        self.selection().current_preset_choice()
+    }
+    pub(super) fn current_managed_kind(&self) -> Option<ManagedServiceKind> {
+        self.selection().current_managed_kind()
+    }
+    pub(super) fn qualifying_managed_kinds(&self) -> Vec<ManagedServiceKind> {
+        self.selection().qualifying_managed_kinds()
+    }
+    pub(super) fn qualifying_managed_models(
+        &self,
+        kind: ManagedServiceKind,
+    ) -> Vec<QualifiedManagedModel> {
+        self.selection().qualifying_managed_models(kind)
     }
 
     pub(super) fn catalog_preset(&self) -> Option<ProviderPreset> {

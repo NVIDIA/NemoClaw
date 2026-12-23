@@ -255,6 +255,11 @@
       "description": "You'll be asked for an API key later; it's kept out of the YAML.",
       "step": "Provider"
     },
+    "inference:managed_model": {
+      "title": "Which local model should your agent use?",
+      "description": "Choose a qualified model for this machine's GPU and memory.",
+      "step": "Model"
+    },
     "network:tier": {
       "title": "How much internet access should your agent start with?",
       "description": "You can adjust the selection on the next step.",

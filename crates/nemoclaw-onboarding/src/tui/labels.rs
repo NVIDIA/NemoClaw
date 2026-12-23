@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use nemoclaw_authoring::{JourneyQuestion, JourneyQuestionKind, ProviderPreset};
+use nemoclaw_authoring::{
+    JourneyQuestion, JourneyQuestionKind, ManagedServiceKind, ProviderPreset, managed_model_entry,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
@@ -142,8 +144,19 @@ pub(super) fn choice(question: &JourneyQuestion, value: &Value) -> String {
         .or_else(|| {
             (question.id() == "inference:preset")
                 .then(|| {
-                    ProviderPreset::from_id(value.as_str()?).map(|preset| preset.label().to_owned())
+                    let id = value.as_str()?;
+                    ProviderPreset::from_id(id)
+                        .map(|preset| preset.label().to_owned())
+                        .or_else(|| {
+                            ManagedServiceKind::from_preset_id(id)
+                                .map(|kind| kind.label().to_owned())
+                        })
                 })
+                .flatten()
+        })
+        .or_else(|| {
+            (question.id() == "inference:managed_model")
+                .then(|| managed_model_entry(value.as_str()?).map(|entry| entry.label.to_owned()))
                 .flatten()
         })
         .unwrap_or_else(|| display_value(value))
