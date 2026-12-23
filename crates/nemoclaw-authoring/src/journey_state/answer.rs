@@ -250,7 +250,7 @@ impl JourneyState {
                         | SdkFieldRole::GatewayManagement
                         | SdkFieldRole::GatewayEngine
                 ) && !candidate.is_managed_docker_gateway()
-                    && !candidate.decisions.authored_services.is_empty()
+                    && !candidate.decisions.managed_routes.is_empty()
                 {
                     candidate.revert_authored_services_to_hosted(path)?;
                 }
@@ -311,8 +311,10 @@ impl JourneyState {
         if let QuestionTarget::InferencePreset { route } = target {
             previous.decisions.accepted_presets.remove(&route);
         }
-        if let QuestionTarget::ManagedModel { route, .. } = target {
-            previous.decisions.accepted_managed_models.remove(&route);
+        if let QuestionTarget::ManagedModel { route, .. } = target
+            && let Some(managed) = previous.decisions.managed_routes.get_mut(&route)
+        {
+            managed.model_accepted = false;
         }
         previous.decisions.omitted.remove(id);
         let suggestion = match &target {

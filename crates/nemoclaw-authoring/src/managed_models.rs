@@ -3,8 +3,9 @@
 
 //! Hardware-to-model catalog for guided managed vLLM and Ollama onboarding.
 //!
-//! Each entry pairs a [`HardwareProfile`] with a qualified, pinned model and
-//! its serving and memory settings from the canonical platform examples.
+//! Service definitions are extracted directly from the canonical platform
+//! examples (with `image` and fixed `serving.port` removed) so the catalog
+//! cannot drift from the maintained YAML files.
 
 use nemoclaw_sdk::{
     discovery::ObservationStatus,
@@ -16,6 +17,20 @@ use serde_json::{Value, json};
 const GIB: u64 = 1 << 30;
 const MIN_DRIVER_MAJOR: u32 = 580;
 const MIN_DEDICATED_GPU_MEMORY_BYTES: u64 = 4 * GIB;
+
+const SPARK_NEMOTRON_SUPER: &[u8] =
+    include_bytes!("../../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml");
+const SPARK_QWEN3_4B: &[u8] =
+    include_bytes!("../../../examples/platforms/docker/vllm/dgx-spark/vllm.yaml");
+const SPARK_OLLAMA_NEMOTRON: &[u8] =
+    include_bytes!("../../../examples/platforms/docker/ollama/dgx-spark/managed-hermes.yaml");
+const SPARK_OLLAMA_QWEN3: &[u8] =
+    include_bytes!("../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama-gpu.yaml");
+const STATION_NEMOTRON_SUPER_VL: &[u8] =
+    include_bytes!("../../../examples/platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml");
+const RTX_SPARK_QWEN36: &[u8] = include_bytes!(
+    "../../../examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml"
+);
 
 /// Local managed inference backend offered by guided onboarding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,7 +90,7 @@ pub struct ManagedModelEntry {
     pub min_gpu_memory_gib: Option<u64>,
     /// Route `overrides.maxTokens` default when the example specifies one.
     pub max_tokens: Option<u32>,
-    build_service: fn(Option<&str>, Option<&str>) -> Value,
+    example_yaml: &'static [u8],
 }
 
 /// A catalog entry bound to an observed host's architecture and GPU selection.
@@ -89,15 +104,48 @@ pub struct QualifiedManagedModel {
 }
 
 impl QualifiedManagedModel {
-    /// Sparse `spec.services.<name>` object without `image`, so discovery
-    /// resolves or prompts for `/spec/services/<name>/image`.
+    /// Sparse `spec.services.<name>` object extracted from the canonical
+    /// example without `image` or a fixed `serving.port`.
     pub fn service_value(&self) -> Value {
-        (self.entry.build_service)(self.architecture, self.gpu_uuid.as_deref())
+        let doc: Value = serde_saphyr::from_slice(self.entry.example_yaml)
+            .expect("canonical example YAML parses");
+        let mut service = doc
+            .pointer("/spec/services")
+            .and_then(Value::as_object)
+            .and_then(|services| services.values().next())
+            .cloned()
+            .expect("canonical example declares one service");
+        let object = service
+            .as_object_mut()
+            .expect("service definition is an object");
+        object.remove("image");
+        if self.entry.service_kind == ManagedServiceKind::Vllm {
+            object.insert("authentication".into(), json!("bearer"));
+        }
+        if let Some(serving) = object.get_mut("serving").and_then(Value::as_object_mut) {
+            serving.remove("port");
+        }
+        let profile = serde_json::to_value(self.entry.profile).expect("profile serializes");
+        object.insert(
+            "hardware".into(),
+            match self.architecture {
+                Some(arch) => json!({ "profile": profile, "architecture": arch }),
+                None => json!({ "profile": profile }),
+            },
+        );
+        if let Some(uuid) = &self.gpu_uuid {
+            let container = object
+                .entry("container")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .expect("container is an object");
+            container.insert("gpuDevices".into(), json!([uuid]));
+        }
+        service
     }
 }
 
 static CATALOG: &[ManagedModelEntry] = &[
-    // DGX Spark (GB10, 128 GiB unified memory, ARM64)
     ManagedModelEntry {
         id: "nemotron-3-super",
         label: "NVIDIA Nemotron 3 Super 120B (NVFP4)",
@@ -106,7 +154,7 @@ static CATALOG: &[ManagedModelEntry] = &[
         min_host_memory_gib: 118,
         min_gpu_memory_gib: None,
         max_tokens: Some(8192),
-        build_service: vllm_dgx_spark_nemotron_super,
+        example_yaml: SPARK_NEMOTRON_SUPER,
     },
     ManagedModelEntry {
         id: "Qwen/Qwen3-4B",
@@ -115,8 +163,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         profile: HardwareProfile::DgxSpark,
         min_host_memory_gib: 118,
         min_gpu_memory_gib: None,
-        max_tokens: Some(8192),
-        build_service: vllm_dgx_spark_qwen3_4b,
+        max_tokens: None,
+        example_yaml: SPARK_QWEN3_4B,
     },
     ManagedModelEntry {
         id: "nemotron-3-nano:4b",
@@ -126,7 +174,7 @@ static CATALOG: &[ManagedModelEntry] = &[
         min_host_memory_gib: 118,
         min_gpu_memory_gib: None,
         max_tokens: None,
-        build_service: ollama_dgx_spark_nemotron_nano,
+        example_yaml: SPARK_OLLAMA_NEMOTRON,
     },
     ManagedModelEntry {
         id: "qwen3:0.6b",
@@ -136,9 +184,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         min_host_memory_gib: 118,
         min_gpu_memory_gib: None,
         max_tokens: Some(2048),
-        build_service: ollama_dgx_spark_qwen3,
+        example_yaml: SPARK_OLLAMA_QWEN3,
     },
-    // DGX Station (GB300, ARM64)
     ManagedModelEntry {
         id: "nemotron-3.5-super-vl",
         label: "NVIDIA Nemotron 3.5 Super VL 120B (NVFP4)",
@@ -147,9 +194,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         min_host_memory_gib: 32,
         min_gpu_memory_gib: Some(88),
         max_tokens: Some(8192),
-        build_service: vllm_dgx_station_nemotron_super_vl,
+        example_yaml: STATION_NEMOTRON_SUPER_VL,
     },
-    // RTX Spark (N1X, unified memory, ARM64)
     ManagedModelEntry {
         id: "nvidia/Qwen3.6-35B-A3B-NVFP4",
         label: "Qwen3.6 35B-A3B (NVFP4)",
@@ -158,9 +204,8 @@ static CATALOG: &[ManagedModelEntry] = &[
         min_host_memory_gib: 60,
         min_gpu_memory_gib: None,
         max_tokens: Some(8192),
-        build_service: vllm_rtx_spark_qwen36,
+        example_yaml: RTX_SPARK_QWEN36,
     },
-    // RTX PRO 6000 Blackwell (dedicated memory)
     ManagedModelEntry {
         id: "Qwen/Qwen3-4B",
         label: "Qwen3 4B",
@@ -169,7 +214,7 @@ static CATALOG: &[ManagedModelEntry] = &[
         min_host_memory_gib: 32,
         min_gpu_memory_gib: Some(20),
         max_tokens: Some(16384),
-        build_service: vllm_rtx_pro_6000_qwen3_4b,
+        example_yaml: SPARK_QWEN3_4B,
     },
     ManagedModelEntry {
         id: "qwen3:0.6b",
@@ -179,7 +224,7 @@ static CATALOG: &[ManagedModelEntry] = &[
         min_host_memory_gib: 16,
         min_gpu_memory_gib: Some(16),
         max_tokens: Some(2048),
-        build_service: ollama_rtx_pro_6000_qwen3,
+        example_yaml: SPARK_OLLAMA_QWEN3,
     },
 ];
 
@@ -189,10 +234,6 @@ pub fn managed_model_label(id: &str) -> Option<&'static str> {
 }
 
 /// Qualified catalog entries for `kind` on `observation`.
-///
-/// Maps each observed GPU name through [`HardwareProfile::for_gpu`], requires
-/// exactly one GPU of a profile's family, and checks the profile's architecture,
-/// host memory, driver, compute capability, and dedicated-memory requirements.
 pub fn qualifying_models(
     observation: &HardwareObservation,
     kind: ManagedServiceKind,
@@ -210,42 +251,38 @@ pub fn qualifying_models(
     else {
         return Vec::new();
     };
-    let mut results = Vec::new();
-    for entry in CATALOG.iter().filter(|entry| entry.service_kind == kind) {
-        let matching: Vec<&GpuObservation> = observation
-            .gpus
-            .iter()
-            .filter(|gpu| {
-                gpu.name
-                    .as_deref()
-                    .and_then(HardwareProfile::for_gpu)
-                    .is_some_and(|matched| matched == entry.profile)
-            })
-            .collect();
-        let [gpu] = matching.as_slice() else {
-            continue;
-        };
-        if !entry_compatible(entry, host_arch, observation, gpu) {
-            continue;
-        }
-        // On a multi-GPU host, the runtime's single-GPU contract requires
-        // pinning the selected GPU by UUID in container.gpuDevices.
-        let gpu_uuid = if observation.gpus.len() > 1 {
-            let Some(uuid) = gpu.id.as_deref().filter(|id| !id.is_empty()) else {
-                continue;
+    CATALOG
+        .iter()
+        .filter(|entry| entry.service_kind == kind)
+        .filter_map(|entry| {
+            let matching: Vec<&GpuObservation> = observation
+                .gpus
+                .iter()
+                .filter(|gpu| {
+                    gpu.name
+                        .as_deref()
+                        .and_then(HardwareProfile::for_gpu)
+                        .is_some_and(|matched| matched == entry.profile)
+                })
+                .collect();
+            let [gpu] = matching.as_slice() else {
+                return None;
             };
-            Some(uuid.to_owned())
-        } else {
-            None
-        };
-        let architecture = entry.profile.architecture().is_none().then_some(host_arch);
-        results.push(QualifiedManagedModel {
-            entry,
-            architecture,
-            gpu_uuid,
-        });
-    }
-    results
+            if !entry_compatible(entry, host_arch, observation, gpu) {
+                return None;
+            }
+            let gpu_uuid = if observation.gpus.len() > 1 {
+                Some(gpu.id.as_deref().filter(|id| !id.is_empty())?.to_owned())
+            } else {
+                None
+            };
+            Some(QualifiedManagedModel {
+                entry,
+                architecture: entry.profile.architecture().is_none().then_some(host_arch),
+                gpu_uuid,
+            })
+        })
+        .collect()
 }
 
 fn normalize_architecture(arch: &str) -> Option<&'static str> {
@@ -263,30 +300,19 @@ fn entry_compatible(
     gpu: &GpuObservation,
 ) -> bool {
     let profile = entry.profile;
-    if let Some(required_arch) = profile.architecture()
-        && required_arch != host_arch
-    {
+    if profile.architecture().is_some_and(|req| req != host_arch) {
         return false;
     }
-    let min_host_memory = profile
+    let min_host = profile
         .min_host_memory_bytes()
         .max(entry.min_host_memory_gib * GIB);
-    if min_host_memory > 0
-        && !observation
-            .memory_bytes
-            .is_some_and(|total| total >= min_host_memory)
-    {
+    if min_host > 0 && !observation.memory_bytes.is_some_and(|t| t >= min_host) {
         return false;
     }
-    if !gpu
-        .driver_major
-        .is_some_and(|major| major >= MIN_DRIVER_MAJOR)
-    {
-        return false;
-    }
-    if !gpu
-        .compute_capability
-        .is_some_and(|cc| cc >= profile.compute_capability())
+    if !gpu.driver_major.is_some_and(|m| m >= MIN_DRIVER_MAJOR)
+        || !gpu
+            .compute_capability
+            .is_some_and(|cc| cc >= profile.compute_capability())
     {
         return false;
     }
@@ -294,273 +320,14 @@ fn entry_compatible(
         let (Some(total), Some(free)) = (gpu.memory_total_bytes, gpu.memory_free_bytes) else {
             return false;
         };
-        let required_gpu_memory = entry
+        let min_gpu = entry
             .min_gpu_memory_gib
             .map_or(MIN_DEDICATED_GPU_MEMORY_BYTES, |gib| {
                 (gib * GIB).max(MIN_DEDICATED_GPU_MEMORY_BYTES)
             });
-        if total < required_gpu_memory || free > total {
+        if total < min_gpu || free > total {
             return false;
         }
     }
     true
-}
-
-fn hardware_object(profile: &str, architecture: Option<&str>) -> Value {
-    match architecture {
-        Some(arch) => json!({ "profile": profile, "architecture": arch }),
-        None => json!({ "profile": profile }),
-    }
-}
-
-fn attach_gpu_device(service: &mut Value, gpu_uuid: Option<&str>) {
-    let Some(uuid) = gpu_uuid else {
-        return;
-    };
-    let object = service
-        .as_object_mut()
-        .expect("managed service is a JSON object");
-    let container = object
-        .entry("container")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .expect("container is a JSON object");
-    container.insert("gpuDevices".into(), json!([uuid]));
-}
-
-fn vllm_dgx_spark_nemotron_super(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "vllm",
-        "hardware": hardware_object("dgx-spark", architecture),
-        "authentication": "bearer",
-        "model": {
-            "repository": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
-            "revision": "ff433f5493e25d631c9f12b5d55c674229923d02"
-        },
-        "container": {
-            "ipc": "host",
-            "sharedMemoryGiB": 32
-        },
-        "serving": {
-            "modelName": "nemotron-3-super",
-            "toolParser": "qwen3_coder",
-            "reasoningParser": "nemotron_v3",
-            "mambaBackend": "flashinfer",
-            "enforceEager": true,
-            "contextTokens": 65536,
-            "maxSequences": 1,
-            "batchTokens": 1024,
-            "speculativeTokens": 0,
-            "startupTimeoutSeconds": 3600
-        },
-        "memory": {
-            "gpuMemoryGiB": 88,
-            "hostReserveGiB": 28,
-            "kvCacheGiB": 8,
-            "minAvailableGiB": 8,
-            "minFreeGiB": 3,
-            "freeGateGiB": 12,
-            "consecutiveSamples": 5
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
-}
-
-fn vllm_dgx_spark_qwen3_4b(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "vllm",
-        "hardware": hardware_object("dgx-spark", architecture),
-        "authentication": "bearer",
-        "model": {
-            "repository": "Qwen/Qwen3-4B",
-            "revision": "1cfa9a7208912126459214e8b04321603b3df60c"
-        },
-        "serving": {
-            "toolParser": "hermes",
-            "reasoningParser": "qwen3",
-            "contextTokens": 32768,
-            "maxSequences": 1,
-            "batchTokens": 1024,
-            "speculativeTokens": 0,
-            "startupTimeoutSeconds": 1800
-        },
-        "memory": {
-            "gpuMemoryGiB": 20,
-            "hostReserveGiB": 32,
-            "kvCacheGiB": 6,
-            "minAvailableGiB": 8,
-            "minFreeGiB": 3,
-            "freeGateGiB": 12,
-            "consecutiveSamples": 5
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
-}
-
-fn vllm_dgx_station_nemotron_super_vl(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "vllm",
-        "hardware": hardware_object("dgx-station", architecture),
-        "authentication": "bearer",
-        "model": {
-            "repository": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
-            "revision": "da5b2650a835292c678994a1fa3fb653250fb508"
-        },
-        "container": {
-            "ipc": "host",
-            "sharedMemoryGiB": 32
-        },
-        "serving": {
-            "modelName": "nemotron-3.5-super-vl",
-            "toolParser": "qwen3_coder",
-            "reasoningParser": "nemotron_v3",
-            "mambaBackend": "flashinfer",
-            "enforceEager": true,
-            "contextTokens": 65536,
-            "maxSequences": 1,
-            "batchTokens": 1024,
-            "speculativeTokens": 0,
-            "startupTimeoutSeconds": 3600
-        },
-        "memory": {
-            "gpuMemoryGiB": 88,
-            "hostReserveGiB": 32,
-            "kvCacheGiB": 8,
-            "minAvailableGiB": 8,
-            "minFreeGiB": 3,
-            "freeGateGiB": 12,
-            "consecutiveSamples": 5
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
-}
-
-fn vllm_rtx_spark_qwen36(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "vllm",
-        "hardware": hardware_object("rtx-spark", architecture),
-        "authentication": "bearer",
-        "model": {
-            "repository": "nvidia/Qwen3.6-35B-A3B-NVFP4",
-            "revision": "1355db6a052410cfd62085d94b58866fd0f2c3c5"
-        },
-        "container": {
-            "ipc": "host",
-            "sharedMemoryGiB": 32
-        },
-        "serving": {
-            "toolParser": "qwen3_coder",
-            "reasoningParser": "qwen3",
-            "enforceEager": true,
-            "contextTokens": 32768,
-            "maxSequences": 1,
-            "batchTokens": 1024,
-            "speculativeTokens": 0,
-            "startupTimeoutSeconds": 1800
-        },
-        "memory": {
-            "gpuMemoryGiB": 32,
-            "hostReserveGiB": 28,
-            "kvCacheGiB": 4,
-            "minAvailableGiB": 8,
-            "minFreeGiB": 3,
-            "freeGateGiB": 12,
-            "consecutiveSamples": 5
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
-}
-
-fn vllm_rtx_pro_6000_qwen3_4b(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "vllm",
-        "hardware": hardware_object("rtx-pro-6000-blackwell", architecture),
-        "authentication": "bearer",
-        "model": {
-            "repository": "Qwen/Qwen3-4B",
-            "revision": "1cfa9a7208912126459214e8b04321603b3df60c"
-        },
-        "serving": {
-            "toolParser": "hermes",
-            "reasoningParser": "qwen3",
-            "contextTokens": 32768,
-            "maxSequences": 1,
-            "batchTokens": 1024,
-            "speculativeTokens": 0,
-            "startupTimeoutSeconds": 1800
-        },
-        "memory": {
-            "gpuMemoryGiB": 20,
-            "hostReserveGiB": 32,
-            "kvCacheGiB": 6,
-            "minAvailableGiB": 8,
-            "minFreeGiB": 3,
-            "freeGateGiB": 12,
-            "consecutiveSamples": 5
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
-}
-
-fn ollama_dgx_spark_nemotron_nano(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "ollama",
-        "hardware": hardware_object("dgx-spark", architecture),
-        "model": {
-            "name": "nemotron-3-nano:4b",
-            "digest": "d94b6dfae26d340fd16599d8cd5301945bb42b6bd7a7c70f2078559562f60cbe"
-        },
-        "serving": {
-            "contextTokens": 65536
-        },
-        "memory": {
-            "gpuMemoryGiB": 16
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
-}
-
-fn ollama_dgx_spark_qwen3(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "ollama",
-        "hardware": hardware_object("dgx-spark", architecture),
-        "model": {
-            "name": "qwen3:0.6b",
-            "digest": "7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435"
-        },
-        "serving": {
-            "contextTokens": 32768,
-            "maxSequences": 1
-        },
-        "memory": {
-            "gpuMemoryGiB": 16
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
-}
-
-fn ollama_rtx_pro_6000_qwen3(architecture: Option<&str>, gpu_uuid: Option<&str>) -> Value {
-    let mut service = json!({
-        "kind": "ollama",
-        "hardware": hardware_object("rtx-pro-6000-blackwell", architecture),
-        "model": {
-            "name": "qwen3:0.6b",
-            "digest": "7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435"
-        },
-        "serving": {
-            "contextTokens": 32768
-        },
-        "memory": {
-            "gpuMemoryGiB": 16
-        }
-    });
-    attach_gpu_device(&mut service, gpu_uuid);
-    service
 }

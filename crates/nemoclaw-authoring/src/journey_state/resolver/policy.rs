@@ -30,16 +30,18 @@ impl<'a> QuestionPolicy<'a> {
                 .selected_route
                 .is_some_and(|route| resolver.decisions.accepted_presets.contains(&route));
         let managed_model_pending = !preset_pending
-            && resolver.current_managed_kind().is_some()
-            && !resolver
-                .position
-                .selected_route
-                .is_some_and(|route| resolver.decisions.accepted_managed_models.contains(&route));
+            && resolver.position.selected_route.is_some_and(|route| {
+                resolver
+                    .decisions
+                    .managed_routes
+                    .get(&route)
+                    .is_some_and(|managed| !managed.model_accepted)
+            });
         let authored_service = resolver
             .position
             .selected_route
-            .and_then(|route| resolver.decisions.authored_services.get(&route))
-            .cloned();
+            .and_then(|route| resolver.decisions.managed_routes.get(&route))
+            .map(|managed| managed.service.clone());
         let endpoint_pending = resolver
             .position
             .selected_route

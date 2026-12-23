@@ -54,9 +54,9 @@ impl SelectionView<'_> {
             .and_then(Value::as_str)
             .is_some_and(|service| {
                 self.decisions
-                    .authored_services
+                    .managed_routes
                     .values()
-                    .any(|authored| authored == service)
+                    .any(|managed| managed.service == service)
             });
         (provider.get("serviceRef").is_none() || authored_service)
             .then(|| (route, reference.to_owned()))
@@ -113,9 +113,9 @@ impl SelectionView<'_> {
     fn current_managed_kind(&self) -> Option<ManagedServiceKind> {
         let route = self.position.selected_route?;
         self.decisions
-            .selected_managed_inference
+            .managed_routes
             .get(&route)
-            .copied()
+            .map(|managed| managed.kind)
     }
 
     fn current_preset_choice(&self) -> Option<String> {
