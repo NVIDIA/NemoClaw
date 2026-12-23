@@ -50,11 +50,12 @@ const CONFIG = JSON.parse(
 };
 
 describe("reviewed archive graph materialization", () => {
-  it("selects patched npm for the aggregate archive audit", () => {
+  it("selects patched npm and domutils for the aggregate archive audit", () => {
     expect(reviewedArchiveGraphManifest("8.1.0").overrides.npm).toEqual({
       ".": "12.2.1",
       undici: "6.29.1",
     });
+    expect(reviewedArchiveGraphManifest("8.1.0").overrides.domutils).toBe("4.1.0");
   });
 
   it("rejects an affected tar release", () => {
