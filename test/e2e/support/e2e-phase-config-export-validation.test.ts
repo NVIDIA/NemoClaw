@@ -215,6 +215,7 @@ if (process.argv.includes("--output")) {
         "agent",
         "runtimeProvider",
         "gatewayPort",
+        "dashboardInterfacePort",
         "imageRef",
         "inferenceProvider",
         "inferenceApi",
@@ -504,15 +505,25 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
       expect.objectContaining({ id: "sourceRegistryUnchanged", passed: false }),
     );
   });
-  it("fails when export changes the registry gateway port (#14696)", async () => {
-    const exported = document({ gatewayPort: 18_081 });
-    const deps = dependencies({ parsedDocument: exported });
-    const test = fixture({ dependencies: deps, host: successfulHost(serialized(exported)) });
-    await captureFailure(test.phase.from(target("required"), instance()));
-    const port = test.writes.at(-1)?.verifications.find(({ id }) => id === "gatewayPort");
-    expect(port).toEqual({ id: "gatewayPort", passed: false, expected: 8080, actual: 18_081 });
-    expect(test.writes.at(-1)).not.toHaveProperty("export");
-  });
+  it.each([
+    ["gatewayPort", { gatewayPort: 18_081 }, 8080, 18_081],
+    ["dashboardInterfacePort", { dashboardPort: 19_001 }, 18_789, 19_001],
+  ] as const)(
+    "fails when export changes %s (#14696, #15438)",
+    async (id, overrides, expected, actual) => {
+      const exported = document(overrides);
+      const deps = dependencies({ parsedDocument: exported });
+      const test = fixture({ dependencies: deps, host: successfulHost(serialized(exported)) });
+      await captureFailure(test.phase.from(target("required"), instance()));
+      expect(test.writes.at(-1)?.verifications.find((entry) => entry.id === id)).toEqual({
+        id,
+        passed: false,
+        expected,
+        actual,
+      });
+      expect(test.writes.at(-1)).not.toHaveProperty("export");
+    },
+  );
   it("validates the current v1alpha1 Deep Agents document (#11860)", () => {
     const candidate = structuredClone(document());
     const sandbox = candidate.spec.sandboxes.sandbox!;
@@ -1090,7 +1101,6 @@ process.exitCode = 1;
         },
       }),
     });
-
     await captureFailure(test.phase.from(target("required"), instance()));
     expect(test.writes.at(-1)).toMatchObject({
       classification: "failure",
@@ -1110,9 +1120,7 @@ process.exitCode = 1;
       throw new Error("invalid exported configuration");
     };
     const test = fixture({ dependencies: invalid });
-
     await captureFailure(test.phase.from(target("required"), instance()));
-
     expect(test.writes.at(-1)).toMatchObject({
       classification: "failure",
       failureStage: "verification",
@@ -1126,15 +1134,11 @@ process.exitCode = 1;
       const artifactRoot = fs.mkdtempSync(path.join(os.tmpdir(), "config-export-evidence-"));
       createdDirectories.push(artifactRoot);
       const artifacts = new ArtifactSink(artifactRoot, [SECRET]);
-      const host = refusalHost(`Config export failed (unsupported). ${representedSecret}`);
-      const test = fixture({
-        artifacts,
-        host: host as ReturnType<typeof successfulHost>,
-        secret: SECRET,
-      });
-
+      const host = refusalHost(
+        `Config export failed (unsupported). ${representedSecret}`,
+      ) as ReturnType<typeof successfulHost>;
+      const test = fixture({ artifacts, host, secret: SECRET });
       await test.phase.from(target("expected-refusal"), instance());
-
       const stored = fs.readFileSync(
         path.join(artifactRoot, "config-export-evidence.v1.json"),
         "utf8",
@@ -1145,14 +1149,11 @@ process.exitCode = 1;
     },
   );
   it("redacts encoded secrets from required-export failure diagnostics (#11485)", async () => {
-    const host = refusalHost(`export failed: ${ENCODED_SECRET}`);
-    const test = fixture({
-      host: host as ReturnType<typeof successfulHost>,
-      secret: SECRET,
-    });
-
+    const host = refusalHost(`export failed: ${ENCODED_SECRET}`) as ReturnType<
+      typeof successfulHost
+    >;
+    const test = fixture({ host, secret: SECRET });
     await captureFailure(test.phase.from(target("required"), instance()));
-
     expect(host.nemoclaw).toHaveBeenCalledWith(
       expect.any(Array),
       expect.objectContaining({ persistArtifacts: false }),
@@ -1170,14 +1171,11 @@ process.exitCode = 1;
       const artifactRoot = fs.mkdtempSync(path.join(os.tmpdir(), "config-export-evidence-"));
       createdDirectories.push(artifactRoot);
       const artifacts = new ArtifactSink(artifactRoot);
-      const host = refusalHost(`Config export failed (unsupported). ${value}`);
-      const test = fixture({
-        artifacts,
-        host: host as ReturnType<typeof successfulHost>,
-      });
-
+      const host = refusalHost(`Config export failed (unsupported). ${value}`) as ReturnType<
+        typeof successfulHost
+      >;
+      const test = fixture({ artifacts, host });
       await test.phase.from(target("expected-refusal"), instance());
-
       const stored = fs.readFileSync(
         path.join(artifactRoot, "config-export-evidence.v1.json"),
         "utf8",
@@ -1188,11 +1186,11 @@ process.exitCode = 1;
     },
   );
   it("redacts encoded internal credential transports from required-export failures (#11485)", async () => {
-    const host = refusalHost(`export failed: ${ENCODED_INTERNAL_TRANSPORT}`);
-    const test = fixture({ host: host as ReturnType<typeof successfulHost> });
-
+    const host = refusalHost(`export failed: ${ENCODED_INTERNAL_TRANSPORT}`) as ReturnType<
+      typeof successfulHost
+    >;
+    const test = fixture({ host });
     await captureFailure(test.phase.from(target("required"), instance()));
-
     expect(test.writes.at(-1)).toMatchObject({
       classification: "failure",
       failureStage: "export",

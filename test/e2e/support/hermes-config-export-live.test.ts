@@ -13,6 +13,10 @@ import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/mess
 import { normalizeNativeHostedProviderAuthorities } from "../../../src/lib/state/registry/native-provider-authority-state.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
+import {
+  HERMES_RELEASE_IMAGE,
+  exportedHermesDocument,
+} from "./hermes-config-export-document-fixture.ts";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(),
@@ -43,56 +47,9 @@ import {
 } from "../live/config-export/config-export-hermes.ts";
 
 const IMAGE_REF = "nvcr.io/nvidia/nemoclaw@sha256:" + "a".repeat(64);
-const HERMES_RELEASE_IMAGE = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
-  adapters.includes("nvidia.fabric.hermes"),
-)!.reference;
 const RELEASE_HEADER = `# release tag="${V1_RELEASE_PINS.release}"\n`;
 const WEB_SEARCH_RELEASE_REFUSAL = `Config export failed for Agent Configs release "v0.1.0". source.webSearch: this release can't read the kind: api rules that the exported web search integration uses.`;
 const EMPTY_MESSAGING_PLAN = MessagingSetupApplier.emptyPlan("hermes", "hermes");
-
-function exportedHermesDocument(imageRef = HERMES_RELEASE_IMAGE) {
-  return {
-    apiVersion: "nemoclaw.nvidia.com/v1alpha1",
-    kind: "NemoClawConfig",
-    metadata: {
-      name: "hermes",
-      uid: "123e4567-e89b-42d3-a456-426614174000",
-    },
-    spec: {
-      gateway: {
-        management: "managed",
-        target: { docker: { port: 8080 } },
-      },
-      inferenceProviders: {
-        "hosted-compatible-endpoint": {
-          provider: "openai",
-          api: "openai-completions",
-          endpoint: "https://integrate.api.nvidia.com/v1",
-          credential: { env: "NVIDIA_API_KEY" },
-        },
-      },
-      sandboxes: {
-        hermes: {
-          image: { ref: imageRef },
-          network: { policy: { explicit: {} } },
-          harness: { kind: "nvidia.fabric.hermes" },
-          agent: {
-            name: "primary",
-            inference: {
-              routes: [
-                {
-                  name: "primary",
-                  providerRef: "hosted-compatible-endpoint",
-                  overrides: { model: "nvidia/model" },
-                },
-              ],
-            },
-          },
-        },
-      },
-    },
-  };
-}
 
 function exportedHermesYaml(): string {
   return RELEASE_HEADER + JSON.stringify(exportedHermesDocument());
@@ -1488,4 +1445,38 @@ describe("Hermes interface runtime evidence", () => {
       );
     },
   );
+
+  it.each([
+    { label: "missing harness settings", settings: undefined },
+    { label: "wrong terminal port", settings: { interfaces: { terminal: { port: 9200 } } } },
+    {
+      label: "unexpected plugin settings alongside terminal",
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        plugins: {
+          external: {
+            paths: ["/sandbox/plugins/tavily"],
+            entries: { tavily: { enabled: true } },
+          },
+        },
+      },
+    },
+  ] as const)("rejects Hermes live evidence on $label (#15438)", async ({ settings }) => {
+    const candidate = exportedHermesDocument();
+    (candidate.spec.sandboxes.hermes as { harness: unknown }).harness =
+      settings === undefined
+        ? { kind: "nvidia.fabric.hermes" }
+        : { kind: "nvidia.fabric.hermes", settings };
+    const raw = RELEASE_HEADER + JSON.stringify(candidate);
+    const writeExport = async (_command: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      return { exitCode: 0, stderr: "", stdout: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+  });
 });
