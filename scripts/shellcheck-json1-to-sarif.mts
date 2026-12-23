@@ -106,6 +106,10 @@ function sarifLevel(level: string): SarifLevel {
   return "note";
 }
 
+function artifactUri(file: string): string {
+  return file.split("/").map(encodeURIComponent).join("/");
+}
+
 function ruleId(code: number): string {
   return `SC${code}`;
 }
@@ -146,7 +150,7 @@ export function convertShellCheckJson1(input: unknown) {
       locations: [
         {
           physicalLocation: {
-            artifactLocation: { uri: comment.file },
+            artifactLocation: { uri: artifactUri(comment.file) },
             region,
           },
         },

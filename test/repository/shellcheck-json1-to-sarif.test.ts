@@ -117,6 +117,25 @@ describe("ShellCheck JSON1 to SARIF conversion", () => {
     ]);
   });
 
+  it("URI-encodes each path segment of a finding location", () => {
+    const sarif = convertShellCheckJson1({
+      comments: [
+        {
+          file: "scripts/generated #1/run %check.sh",
+          line: 1,
+          column: 1,
+          level: "warning",
+          code: 2086,
+          message: "Double quote this expansion.",
+        },
+      ],
+    });
+
+    expect(sarif.runs[0].results[0]?.locations[0].physicalLocation.artifactLocation.uri).toBe(
+      "scripts/generated%20%231/run%20%25check.sh",
+    );
+  });
+
   it("keeps a valid empty ShellCheck report as one empty SARIF run (#6959)", () => {
     const sarif = convertShellCheckJson1({ comments: [] });
 
