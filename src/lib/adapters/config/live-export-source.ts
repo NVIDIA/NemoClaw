@@ -22,6 +22,7 @@ import {
   EXPORT_REGISTRY_EVIDENCE_KEYS,
   exportWebSearchBinding,
 } from "../../domain/config/export-evidence";
+import { deriveHermesToolGatewayProviderName } from "../../domain/mcp-credential-target";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
 import type {
   ExportSnapshotReadStage,
@@ -29,6 +30,7 @@ import type {
   ObservedExportAgentTooling,
   ObservedExportGateway,
   ObservedExportInference,
+  ObservedExportMcpProvider,
   ObservedExportWebSearchProvider,
   ObservedManagedVllmRuntime,
   ObservedExportEndpointEvidence,
@@ -370,12 +372,57 @@ async function optionalWebSearchProvider(
   return readWebSearchProvider(search, gatewayName, signal);
 }
 
+async function readMcpProviders(
+  sandboxName: string,
+  providerNames: readonly string[],
+  gatewayName: string,
+  signal: AbortSignal,
+): Promise<readonly ObservedExportMcpProvider[] | undefined> {
+  const gatewayProvider = deriveHermesToolGatewayProviderName(sandboxName);
+  const candidates = [...new Set(providerNames)].filter((name) => name === gatewayProvider).sort();
+  if (candidates.length === 0) return undefined;
+  const providers = createProviders();
+  const observed: ObservedExportMcpProvider[] = [];
+  for (const name of candidates) {
+    const provider = await providers.get({
+      target: namedOpenShellGateway(gatewayName),
+      workspace: "default",
+      name,
+      configKeys: [],
+      signal,
+    });
+    if (!provider) continue;
+    observed.push({
+      gatewayName,
+      workspace: provider.workspace,
+      name: provider.name,
+      id: provider.id,
+      resourceVersion: provider.resourceVersion,
+      type: provider.type,
+      credentialKeys: provider.credentialKeys,
+      configKeys: provider.configKeys,
+    });
+  }
+  return observed;
+}
+
 async function readToolingEvidence(
   entry: Readonly<SandboxEntry>,
+  sandbox: ObservedExportSandboxIdentity,
   gatewayName: string,
   budget: SnapshotBudget,
   setStage: (stage: ExportSnapshotReadStage) => void,
-): Promise<{ readonly agentTooling: ObservedExportAgentTooling }> {
+): Promise<{
+  readonly mcpProviders?: readonly ObservedExportMcpProvider[];
+  readonly agentTooling: ObservedExportAgentTooling;
+}> {
+  setStage("mcp-providers");
+  const mcpProviders = await readMcpProviders(
+    entry.name,
+    sandbox.providerNames,
+    gatewayName,
+    budget.signal,
+  );
   setStage("agent-tooling");
   const agentTooling = await observeLiveAgentTooling({
     sandboxName: entry.name,
@@ -384,7 +431,7 @@ async function readToolingEvidence(
     signal: budget.signal,
     deadlineMs: budget.deadlineMs,
   });
-  return { agentTooling };
+  return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
 }
 
 async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
@@ -422,7 +469,13 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
       signal,
       setStage,
     );
-    const toolingEvidence = await readToolingEvidence(entry, gateway.name, budget, setStage);
+    const toolingEvidence = await readToolingEvidence(
+      entry,
+      sandbox,
+      gateway.name,
+      budget,
+      setStage,
+    );
     stage = "effective-policy";
     const { configuration, ...policy } = await effectivePolicy(gateway, row, signal);
     return {

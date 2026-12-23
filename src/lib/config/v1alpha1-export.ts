@@ -83,6 +83,11 @@ export interface V1Alpha1ExportSkills {
   }>;
 }
 
+export interface V1Alpha1ExportTools {
+  readonly enabled?: readonly string[];
+  readonly blocked?: readonly string[];
+}
+
 export interface V1Alpha1ExportAgent {
   readonly name: string;
   readonly inference: Readonly<{
@@ -94,7 +99,8 @@ export interface V1Alpha1ExportAgent {
   }>;
   readonly auth?: Readonly<{ method: "api-key" }>;
   readonly integrationRefs?: readonly `${WebSearchProvider}-search`[];
-  readonly skills?: V1Alpha1ExportSkills;
+  readonly tools?: Readonly<V1Alpha1ExportTools>;
+  readonly skills?: Readonly<V1Alpha1ExportSkills>;
 }
 
 interface V1Alpha1ExportSandboxBase {
@@ -117,12 +123,8 @@ export type V1Alpha1ExportInterfaces = Readonly<{
 /** Harness settings passed to the selected Fabric adapter. */
 export type V1Alpha1ExportHarnessSettings = Readonly<{
   interfaces?: V1Alpha1ExportInterfaces;
-  plugins?: Readonly<{
-    external: Readonly<{
-      paths: readonly string[];
-      entries: Readonly<Partial<Record<WebSearchProvider, Readonly<{ enabled: true }>>>>;
-    }>;
-  }>;
+  tools?: Readonly<Record<string, unknown>>;
+  plugins?: Readonly<Record<string, unknown>>;
 }>;
 
 interface V1Alpha1ExportHarness {

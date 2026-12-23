@@ -27,6 +27,11 @@ describe("live agent skills export observation (#15306)", () => {
         unresolvedDirectories: [],
         disabledSkills: [],
       },
+      toolSettings: {
+        blockedTools: [],
+        omittedToolSettings: [],
+        omittedPlugins: [],
+      },
     });
 
     const exported = await exportLiveSource();
@@ -50,7 +55,7 @@ describe("live agent skills export observation (#15306)", () => {
       category: "live-verification-failed",
     });
     expect(JSON.stringify(exported.result)).toContain(
-      "The live agent skills configuration could not be read or verified.",
+      "The live agent skills and tool configuration could not be read or verified.",
     );
   });
 });

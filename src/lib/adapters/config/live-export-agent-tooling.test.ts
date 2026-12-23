@@ -269,4 +269,99 @@ describe("live-export-agent-tooling skills sandbox inspection (#15306)", () => {
       },
     ]);
   });
+
+  it("collects OpenClaw native tool settings, dreaming flag, and plugin omissions while skipping baseline plugins", () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    fs.mkdirSync(openclawDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(openclawDir, "openclaw.json"),
+      JSON.stringify({
+        tools: {
+          allow: ["read"],
+          deny: ["browser"],
+          codeMode: true,
+          exec: { notifyOnExit: false },
+          alsoAllow: ["extra"],
+        },
+        plugins: {
+          entries: {
+            nemoclaw: { enabled: true },
+            "memory-core": { config: { dreaming: { enabled: true } } },
+            "user-plugin": { enabled: true },
+          },
+        },
+      }),
+    );
+
+    const command = buildAgentToolingInspectCommand("openclaw", root);
+    const stdout = execFileSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    const parsed = parseAgentToolingInspectOutput("openclaw", stdout);
+    expect(parsed.toolSettings).toEqual({
+      enabledTools: ["read"],
+      blockedTools: ["browser"],
+      openclawCodeMode: true,
+      openclawNotifyOnExit: false,
+      memoryCoreDreaming: true,
+      omittedToolSettings: [
+        {
+          field: "tools.alsoAllow",
+          reason:
+            "nvidia.fabric.openclaw does not accept tools.alsoAllow; configure MCP servers under agent.mcp.servers (exposure: harness_native) or list allowed tools in agent.tools.enabled on the destination deployment.",
+        },
+      ],
+      omittedPlugins: [
+        {
+          id: "user-plugin",
+          sourceField: "plugins.entries.user-plugin",
+          reason:
+            "external or user-enabled OpenClaw plugins require a prepared volume or bundled entry under harness.settings.plugins.",
+        },
+      ],
+    });
+  });
+
+  it("collects Hermes disabled_toolsets, plugin controls, and external plugin directories", () => {
+    const root = makeSandboxRoot();
+    const hermesDir = path.join(root, ".hermes");
+    fs.mkdirSync(path.join(hermesDir, "plugins", "my-plugin"), { recursive: true });
+    fs.writeFileSync(
+      path.join(hermesDir, "config.yaml"),
+      [
+        "agent:",
+        "  disabled_toolsets:",
+        "    - terminal",
+        "plugins:",
+        "  auto_apply: false",
+        "  isolation: host",
+        "  enabled:",
+        "    - nemoclaw",
+        "    - extra-plugin",
+      ].join("\n"),
+    );
+
+    const command = buildAgentToolingInspectCommand("hermes", root);
+    const stdout = runPythonInspect(command.at(-1)!);
+    const parsed = parseAgentToolingInspectOutput("hermes", stdout);
+    expect(parsed.toolSettings).toEqual({
+      blockedTools: ["terminal"],
+      hermesPluginControls: { auto_apply: false, isolation: "host" },
+      omittedToolSettings: [],
+      omittedPlugins: [
+        {
+          id: "my-plugin",
+          sourceField: ".hermes/plugins/my-plugin",
+          path: path.join(hermesDir, "plugins", "my-plugin"),
+          reason:
+            "Hermes plugin directories require a mounted volume with plugin.yaml and importable dependencies under harness.settings.plugins.external.",
+        },
+        {
+          id: "extra-plugin",
+          sourceField: "plugins.enabled.extra-plugin",
+          reason:
+            "verify whether the plugin ships with the v1 Hermes image (harness.settings.plugins.bundled) or provide its folder via harness.settings.plugins.external.",
+        },
+      ],
+    });
+  });
 });

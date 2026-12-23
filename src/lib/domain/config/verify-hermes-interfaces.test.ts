@@ -108,7 +108,10 @@ describe("Hermes retained interface export", () => {
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
-      settings: { interfaces: { terminal: { port: 9119 } } },
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     });
   });
 
@@ -122,7 +125,10 @@ describe("Hermes retained interface export", () => {
       const document = asExportedConfig(YAML.parse(legacy.writeStdout.mock.calls[0]![0]));
       expect(document.spec.sandboxes.alpha!.harness).toEqual({
         kind: "nvidia.fabric.hermes",
-        settings: { interfaces: { terminal: { port: 9119 } } },
+        settings: {
+          interfaces: { terminal: { port: 9119 } },
+          tools: { tool_search: { enabled: true } },
+        },
       });
     },
   );
@@ -133,7 +139,10 @@ describe("Hermes retained interface export", () => {
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
-      settings: { interfaces: { terminal: { port: 9119 } } },
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     });
   });
 
@@ -145,7 +154,10 @@ describe("Hermes retained interface export", () => {
     const document = asExportedConfig(YAML.parse(allocated.writeStdout.mock.calls[0]![0]));
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
-      settings: { interfaces: { terminal: { port: 9119 } } },
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     });
   });
 

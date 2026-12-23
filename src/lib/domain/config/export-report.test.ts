@@ -62,7 +62,7 @@ describe("export report header (#14580)", () => {
     expect(header).toMatch(/^# omitted inference\.reasoning value=(true|false): /m);
     expect(header).toMatch(/^# omitted inference\.reasoningEffort value="[a-z]+": /m);
     expect(header).toMatch(/^# omitted execution\.heartbeatEvery value="[^"]+": /m);
-    expect(header).toMatch(/^# omitted tools\.disclosure value="(progressive|direct)": /m);
+    expect(header).not.toMatch(/^# omitted tools\.disclosure/m);
     expect(header).toMatch(/^# placeholder image\.ref: /m);
   });
 

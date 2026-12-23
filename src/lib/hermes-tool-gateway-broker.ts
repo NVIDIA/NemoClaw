@@ -19,6 +19,7 @@ const {
   HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
   HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
   LEGACY_HERMES_TOOL_GATEWAY_PROVIDER_TYPE,
+  deriveHermesToolGatewayProviderName,
   importHermesToolGatewayProfile,
   matchHermesToolGatewayProviderType,
 } = require("./hermes-tool-gateway-provider-profile");
@@ -156,7 +157,7 @@ function validateProviderName(value, label) {
 
 function getHermesToolGatewayProviderName(sandboxName) {
   return validateProviderName(
-    `${validateName(sandboxName, "sandbox name")}-hermes-tool-gateway`,
+    deriveHermesToolGatewayProviderName(validateName(sandboxName, "sandbox name")),
     "Hermes tool-gateway provider name",
   );
 }

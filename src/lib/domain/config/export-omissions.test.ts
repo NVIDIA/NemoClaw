@@ -31,7 +31,6 @@ async function omittedFields(source: Parameters<typeof exportSnapshots>[0][numbe
 describe("export omissions (#14580)", () => {
   it("reports each tuned setting v1 cannot represent, once per field", async () => {
     expect(await omittedFields(tunedSnapshot())).toEqual([
-      "tools.disclosure",
       "inference.contextWindow",
       "inference.reasoning",
       "inference.reasoningEffort",
@@ -95,16 +94,16 @@ describe("export omissions (#14580)", () => {
 });
 
 describe("export omissions for always-reported settings (#14580)", () => {
-  it("warns about tuning and tool disclosure even when v0 holds its own defaults", async () => {
+  it("warns about tuning defaults without reporting exported interfaces or tool disclosure", async () => {
     const fields = await omittedFields(snapshot());
     expect(fields).toEqual(
       expect.arrayContaining([
-        "tools.disclosure",
         "inference.contextWindow",
         "inference.reasoning",
         "inference.reasoningEffort",
       ]),
     );
+    expect(fields).not.toContain("tools.disclosure");
     expect(fields).not.toContain("interfaces");
     expect(fields).not.toContain("execution.heartbeatEvery");
     expect(fields).not.toContain("proxy");

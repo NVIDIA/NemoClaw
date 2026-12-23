@@ -60,9 +60,52 @@ export const VerifiedExportSkillsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const HermesPluginControlsSchema = Type.Object(
+  {
+    auto_apply: Type.Optional(Type.Boolean()),
+    auto_update_check_hours: Type.Optional(Type.Number()),
+    clone_timeout_seconds: Type.Optional(Type.Number()),
+    hook_callback_timeout: Type.Optional(Type.Number()),
+    isolation: Type.Optional(Type.Union([Type.Literal("in_process"), Type.Literal("host")])),
+    load_timeout_seconds: Type.Optional(Type.Number()),
+  },
+  { additionalProperties: false },
+);
+
+export const OmittedPluginEntrySchema = Type.Object(
+  {
+    id: BoundedString,
+    sourceField: BoundedString,
+    path: Type.Optional(BoundedProseString),
+    reason: BoundedProseString,
+  },
+  { additionalProperties: false },
+);
+
+export const VerifiedToolSettingsSchema = Type.Object(
+  {
+    enabledTools: Type.Optional(Type.Array(BoundedString, { maxItems: 256 })),
+    blockedTools: Type.Array(BoundedString, { maxItems: 256 }),
+    openclawCodeMode: Type.Optional(Type.Boolean()),
+    openclawNotifyOnExit: Type.Optional(Type.Boolean()),
+    memoryCoreDreaming: Type.Optional(Type.Boolean()),
+    hermesPluginControls: Type.Optional(HermesPluginControlsSchema),
+    omittedToolSettings: Type.Array(
+      Type.Object(
+        { field: BoundedString, reason: BoundedProseString },
+        { additionalProperties: false },
+      ),
+      { maxItems: 64 },
+    ),
+    omittedPlugins: Type.Array(OmittedPluginEntrySchema, { maxItems: 128 }),
+  },
+  { additionalProperties: false },
+);
+
 export const VerifiedExportAgentToolingSchema = Type.Object(
   {
     skills: VerifiedExportSkillsSchema,
+    toolSettings: VerifiedToolSettingsSchema,
   },
   { additionalProperties: false },
 );
@@ -103,4 +146,37 @@ export interface ObservedExportAgentTooling {
     }>;
     unsupportedBundledReason?: string;
   }>;
+  readonly toolSettings: Readonly<{
+    enabledTools?: readonly string[];
+    blockedTools: readonly string[];
+    openclawCodeMode?: boolean;
+    openclawNotifyOnExit?: boolean;
+    memoryCoreDreaming?: boolean;
+    hermesPluginControls?: Readonly<{
+      auto_apply?: boolean;
+      auto_update_check_hours?: number;
+      clone_timeout_seconds?: number;
+      hook_callback_timeout?: number;
+      isolation?: "in_process" | "host";
+      load_timeout_seconds?: number;
+    }>;
+    omittedToolSettings: readonly Readonly<{ field: string; reason: string }>[];
+    omittedPlugins: readonly Readonly<{
+      id: string;
+      sourceField: string;
+      path?: string;
+      reason: string;
+    }>[];
+  }>;
+}
+
+export interface ObservedExportMcpProvider {
+  readonly gatewayName: string;
+  readonly workspace: string;
+  readonly name: string;
+  readonly id: string;
+  readonly resourceVersion: string;
+  readonly type: string;
+  readonly credentialKeys: readonly string[];
+  readonly configKeys: readonly string[];
 }

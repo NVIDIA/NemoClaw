@@ -9,6 +9,48 @@ import type {
 /** Bound untrusted stdout collected from inside a sandbox. */
 export const AGENT_TOOLING_OUTPUT_MAX_BYTES = 262_144;
 
+const OPENCLAW_BASELINE_PLUGINS = new Set([
+  "bonjour",
+  "nemoclaw",
+  "diagnostics-otel",
+  "brave",
+  "tavily",
+  "telegram",
+  "discord",
+  "openclaw-weixin",
+  "slack",
+  "whatsapp",
+  "msteams",
+  "googlechat",
+  "a2a",
+  "reef",
+  "x",
+]);
+
+const OPENCLAW_EXPORTED_TOOL_KEYS = new Set(["toolSearch", "codeMode", "exec", "allow", "deny"]);
+
+function toolSettingOmissionReason(
+  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  key: string,
+): string {
+  if (agent === "openclaw" && key === "alsoAllow") {
+    return "nvidia.fabric.openclaw does not accept tools.alsoAllow; configure MCP servers under agent.mcp.servers (exposure: harness_native) or list allowed tools in agent.tools.enabled on the destination deployment.";
+  }
+  if (agent === "openclaw" && key === "web") {
+    return "nvidia.fabric.openclaw does not accept tools.web; managed Brave or Tavily search exports via spec.integrations and the OpenClaw search plugin volume, and custom tools.web.fetch or search overrides require destination image configuration.";
+  }
+  return "the selected Fabric adapter schema does not accept this native tool setting.";
+}
+
+const HERMES_PLUGIN_CONTROL_KEYS = new Set([
+  "auto_apply",
+  "auto_update_check_hours",
+  "clone_timeout_seconds",
+  "hook_callback_timeout",
+  "isolation",
+  "load_timeout_seconds",
+]);
+
 export function emptyObservedAgentTooling(): ObservedExportAgentTooling {
   return {
     skills: {
@@ -16,6 +58,11 @@ export function emptyObservedAgentTooling(): ObservedExportAgentTooling {
       configuredFolders: [],
       unresolvedDirectories: [],
       disabledSkills: [],
+    },
+    toolSettings: {
+      blockedTools: [],
+      omittedToolSettings: [],
+      omittedPlugins: [],
     },
   };
 }
@@ -112,7 +159,24 @@ const NODE_OPENCLAW_COLLECTOR = [
   "    enabledSkills.push({ name: skillName, path: skillDir, files: listSkillFiles(skillDir) });",
   "  }",
   "}",
-  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) } }));",
+  "const toolsObj = cfg.tools && typeof cfg.tools === 'object' && !Array.isArray(cfg.tools) ? cfg.tools : {};",
+  "const enabledTools = Array.isArray(toolsObj.allow) && toolsObj.allow.every((t) => typeof t === 'string') ? [...toolsObj.allow] : undefined;",
+  "const blockedTools = Array.isArray(toolsObj.deny) && toolsObj.deny.every((t) => typeof t === 'string') ? [...toolsObj.deny] : [];",
+  "const openclawCodeMode = typeof toolsObj.codeMode === 'boolean' ? toolsObj.codeMode : undefined;",
+  "const openclawNotifyOnExit = typeof toolsObj.exec?.notifyOnExit === 'boolean' ? toolsObj.exec.notifyOnExit : undefined;",
+  "const extraToolKeys = Object.keys(toolsObj).sort();",
+  "const pluginsObj = cfg.plugins && typeof cfg.plugins === 'object' && !Array.isArray(cfg.plugins) ? cfg.plugins : {};",
+  "const memoryCoreDreaming = typeof pluginsObj.entries?.['memory-core']?.config?.dreaming?.enabled === 'boolean' ? pluginsObj.entries['memory-core'].config.dreaming.enabled : undefined;",
+  "const pluginEntries = [];",
+  "if (pluginsObj.entries && typeof pluginsObj.entries === 'object') {",
+  "  for (const [id, pv] of Object.entries(pluginsObj.entries).sort(([a], [b]) => a.localeCompare(b))) {",
+  "    if (id === 'memory-core' && pv && typeof pv === 'object' && pv.enabled === undefined) continue;",
+  "    pluginEntries.push({ id, enabled: Boolean(pv && typeof pv === 'object' && pv.enabled !== false) });",
+  "  }",
+  "}",
+  "const pluginLoadPaths = Array.isArray(pluginsObj.load?.paths) ? pluginsObj.load.paths.filter((p) => typeof p === 'string') : [];",
+  "const pluginInstalls = pluginsObj.installs && typeof pluginsObj.installs === 'object' ? Object.keys(pluginsObj.installs).sort() : [];",
+  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, rawTools: { enabledTools, blockedTools, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls } }));",
 ];
 
 function buildOpenClawInspectNodeScript(sandboxRoot = "/sandbox"): string {
@@ -218,14 +282,38 @@ const PYTHON_HERMES_SKILLS_SECTION = [
   "        sname = frontmatter_name(md, n)",
   "        if sname in disabled_set: continue",
   "        seen.add(sds); enabled_skills.append({'name': sname, 'path': sds, 'files': list_skill_files(sd)})",
-  "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': configured_folders, 'unresolvedDirectories': unresolved, 'disabledSkills': disabled_skills}}",
+];
+
+const PYTHON_HERMES_TOOLS_AND_PLUGINS_SECTION = [
+  "agent_cfg = cfg.get('agent') if isinstance(cfg.get('agent'), dict) else {}",
+  "blocked = [t for t in (agent_cfg.get('disabled_toolsets') or []) if isinstance(t, str)] if isinstance(agent_cfg.get('disabled_toolsets'), list) else []",
+  "tools_cfg = cfg.get('tools') if isinstance(cfg.get('tools'), dict) else {}",
+  "extra_tool_keys = sorted([k for k in tools_cfg.keys() if k != 'tool_search' and isinstance(k, str)])",
+  "plugins_cfg = cfg.get('plugins') if isinstance(cfg.get('plugins'), dict) else {}",
+  "enabled_plugins = [p for p in (plugins_cfg.get('enabled') or []) if isinstance(p, str) and p != 'nemoclaw'] if isinstance(plugins_cfg.get('enabled'), list) else []",
+  "plugin_entries = sorted([k for k in (plugins_cfg.get('entries') or {}).keys() if isinstance(k, str)]) if isinstance(plugins_cfg.get('entries'), dict) else []",
+  "plugin_dirs = []",
+  "for sub in ('plugins', 'installs'):",
+  "    pdir = hdir / sub",
+  "    try:",
+  "        for n in sorted(os.listdir(pdir)):",
+  "            if not n.startswith('.') and n != 'nemoclaw': plugin_dirs.append({'id': n, 'path': str(pdir / n), 'field': f'.hermes/{sub}'})",
+  "    except OSError: pass",
+  "controls = {}",
+  "for ck in ('auto_apply', 'auto_update_check_hours', 'clone_timeout_seconds', 'hook_callback_timeout', 'isolation', 'load_timeout_seconds'):",
+  "    if ck in plugins_cfg and isinstance(plugins_cfg[ck], (bool, int, float, str)): controls[ck] = plugins_cfg[ck]",
+  "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': configured_folders, 'unresolvedDirectories': unresolved, 'disabledSkills': disabled_skills}, 'rawTools': {'blockedTools': blocked, 'extraToolKeys': extra_tool_keys}, 'rawPlugins': {'enabledPlugins': enabled_plugins, 'pluginEntries': plugin_entries, 'pluginDirs': plugin_dirs, 'controls': controls}}",
   "if bundled: out['skills']['bundled'] = bundled",
   "if unsupported_bundled: out['skills']['unsupportedBundledReason'] = unsupported_bundled",
   "sys.stdout.write(json.dumps(out))",
 ];
 
 function buildHermesInspectPythonScript(sandboxRoot = "/sandbox"): string {
-  return [...buildPythonHelpers(sandboxRoot), ...PYTHON_HERMES_SKILLS_SECTION].join("\n");
+  return [
+    ...buildPythonHelpers(sandboxRoot),
+    ...PYTHON_HERMES_SKILLS_SECTION,
+    ...PYTHON_HERMES_TOOLS_AND_PLUGINS_SECTION,
+  ].join("\n");
 }
 
 function buildDeepAgentsInspectPythonScript(sandboxRoot = "/sandbox"): string {
@@ -245,7 +333,7 @@ function buildDeepAgentsInspectPythonScript(sandboxRoot = "/sandbox"): string {
     "        md = read_no_follow(sd / 'SKILL.md')",
     "        if md is None: continue",
     "        seen.add(sds); enabled_skills.append({'name': frontmatter_name(md, n), 'path': sds, 'files': list_skill_files(sd)})",
-    "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': [], 'unresolvedDirectories': [], 'disabledSkills': []}}",
+    "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': [], 'unresolvedDirectories': [], 'disabledSkills': []}, 'rawTools': {'blockedTools': [], 'extraToolKeys': []}, 'rawPlugins': {}}",
     "sys.stdout.write(json.dumps(out))",
   ].join("\n");
 }
@@ -288,6 +376,107 @@ function stringList(value: unknown): string[] {
 function parseObservedSkill(raw: unknown): ObservedSkillEntry | null {
   if (!isRecord(raw) || typeof raw.name !== "string" || typeof raw.path !== "string") return null;
   return { name: raw.name, path: raw.path, files: stringList(raw.files) };
+}
+
+type OmittedPluginItem = { id: string; sourceField: string; path?: string; reason: string };
+
+function collectOpenClawEnabledEntries(
+  rawEntries: unknown,
+  seen: Set<string>,
+): OmittedPluginItem[] {
+  if (!Array.isArray(rawEntries)) return [];
+  const omitted: OmittedPluginItem[] = [];
+  for (const item of rawEntries) {
+    if (!isRecord(item) || typeof item.id !== "string" || item.enabled !== true) continue;
+    if (OPENCLAW_BASELINE_PLUGINS.has(item.id)) continue;
+    seen.add(item.id);
+    omitted.push({
+      id: item.id,
+      sourceField: `plugins.entries.${item.id}`,
+      reason:
+        "external or user-enabled OpenClaw plugins require a prepared volume or bundled entry under harness.settings.plugins.",
+    });
+  }
+  return omitted;
+}
+
+function collectOpenClawOmittedPlugins(rawPlugins: Record<string, unknown>): OmittedPluginItem[] {
+  const seen = new Set<string>();
+  const omitted = collectOpenClawEnabledEntries(rawPlugins.pluginEntries, seen);
+  for (const id of stringList(rawPlugins.pluginInstalls)) {
+    if (OPENCLAW_BASELINE_PLUGINS.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    omitted.push({
+      id,
+      sourceField: `plugins.installs.${id}`,
+      reason:
+        "installed OpenClaw plugin packages are not copied by export; prepare a plugin volume and configure harness.settings.plugins.external.",
+    });
+  }
+  for (const loadPath of stringList(rawPlugins.pluginLoadPaths)) {
+    omitted.push({
+      id: loadPath,
+      sourceField: "plugins.load.paths",
+      path: loadPath,
+      reason:
+        "plugin load paths require a mounted volume and matching harness.settings.plugins.external entries.",
+    });
+  }
+  return omitted;
+}
+
+function collectHermesPluginDirs(rawDirs: unknown, seen: Set<string>): OmittedPluginItem[] {
+  if (!Array.isArray(rawDirs)) return [];
+  const omitted: OmittedPluginItem[] = [];
+  for (const item of rawDirs) {
+    if (!isRecord(item) || typeof item.id !== "string" || typeof item.field !== "string") continue;
+    seen.add(item.id);
+    omitted.push({
+      id: item.id,
+      sourceField: `${item.field}/${item.id}`,
+      ...(typeof item.path === "string" ? { path: item.path } : {}),
+      reason:
+        "Hermes plugin directories require a mounted volume with plugin.yaml and importable dependencies under harness.settings.plugins.external.",
+    });
+  }
+  return omitted;
+}
+
+function collectHermesOmittedPlugins(rawPlugins: Record<string, unknown>): OmittedPluginItem[] {
+  const seen = new Set<string>();
+  const omitted = collectHermesPluginDirs(rawPlugins.pluginDirs, seen);
+  const sources = [
+    [stringList(rawPlugins.enabledPlugins), "plugins.enabled"],
+    [stringList(rawPlugins.pluginEntries), "plugins.entries"],
+  ] as const;
+  for (const [ids, prefix] of sources) {
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      omitted.push({
+        id,
+        sourceField: `${prefix}.${id}`,
+        reason:
+          "verify whether the plugin ships with the v1 Hermes image (harness.settings.plugins.bundled) or provide its folder via harness.settings.plugins.external.",
+      });
+    }
+  }
+  return omitted;
+}
+
+function extractHermesControls(
+  rawPlugins: Record<string, unknown>,
+): ObservedExportAgentTooling["toolSettings"]["hermesPluginControls"] {
+  if (!isRecord(rawPlugins.controls)) return undefined;
+  const controls: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rawPlugins.controls)) {
+    if (!HERMES_PLUGIN_CONTROL_KEYS.has(key)) continue;
+    if (key === "isolation" && value !== "in_process" && value !== "host") continue;
+    controls[key] = value;
+  }
+  return Object.keys(controls).length > 0
+    ? (controls as ObservedExportAgentTooling["toolSettings"]["hermesPluginControls"])
+    : undefined;
 }
 
 function parseUnresolvedDirs(
@@ -351,8 +540,44 @@ function parseSkillsSection(
   };
 }
 
+function parseToolSettingsSection(
+  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  rawTools: Record<string, unknown>,
+  rawPlugins: Record<string, unknown>,
+): ObservedExportAgentTooling["toolSettings"] {
+  const omittedToolSettings = stringList(rawTools.extraToolKeys)
+    .filter((k) => !(agent === "openclaw" && OPENCLAW_EXPORTED_TOOL_KEYS.has(k)))
+    .map((k) => ({
+      field: `tools.${k}`,
+      reason: toolSettingOmissionReason(agent, k),
+    }));
+  const omittedPlugins =
+    agent === "openclaw"
+      ? collectOpenClawOmittedPlugins(rawPlugins)
+      : collectHermesOmittedPlugins(rawPlugins);
+  const hermesControls = agent === "hermes" ? extractHermesControls(rawPlugins) : undefined;
+  return {
+    ...(Array.isArray(rawTools.enabledTools)
+      ? { enabledTools: stringList(rawTools.enabledTools) }
+      : {}),
+    blockedTools: stringList(rawTools.blockedTools),
+    ...(typeof rawTools.openclawCodeMode === "boolean"
+      ? { openclawCodeMode: rawTools.openclawCodeMode }
+      : {}),
+    ...(typeof rawTools.openclawNotifyOnExit === "boolean"
+      ? { openclawNotifyOnExit: rawTools.openclawNotifyOnExit }
+      : {}),
+    ...(typeof rawPlugins.memoryCoreDreaming === "boolean"
+      ? { memoryCoreDreaming: rawPlugins.memoryCoreDreaming }
+      : {}),
+    ...(hermesControls ? { hermesPluginControls: hermesControls } : {}),
+    omittedToolSettings,
+    omittedPlugins,
+  };
+}
+
 export function parseAgentToolingInspectOutput(
-  _agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
   rawStdout: string,
 ): ObservedExportAgentTooling {
   if (Buffer.byteLength(rawStdout, "utf8") > AGENT_TOOLING_OUTPUT_MAX_BYTES) {
@@ -363,7 +588,10 @@ export function parseAgentToolingInspectOutput(
     throw new Error("Live agent tooling inspection returned a non-object payload.");
   }
   const rawSkills = isRecord(parsed.skills) ? parsed.skills : {};
+  const rawTools = isRecord(parsed.rawTools) ? parsed.rawTools : {};
+  const rawPlugins = isRecord(parsed.rawPlugins) ? parsed.rawPlugins : {};
   return {
     skills: parseSkillsSection(rawSkills),
+    toolSettings: parseToolSettingsSection(agent, rawTools, rawPlugins),
   };
 }

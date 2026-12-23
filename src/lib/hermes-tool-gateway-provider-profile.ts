@@ -6,13 +6,20 @@ import path from "node:path";
 import type { OpenShellProviderAdapter } from "./adapters/openshell/provider-adapter";
 import type { OpenShellGatewayTarget } from "./adapters/openshell/sandbox-observer";
 import {
+  HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+  HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
+  deriveHermesToolGatewayProviderName,
+} from "./domain/mcp-credential-target";
+import {
   matchesGatewayCredentialOnlyProviderBinding,
   type GatewayProviderMetadata,
 } from "./onboard/gateway-provider-metadata";
 
-export const HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV =
-  "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN";
-export const HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE = "nemoclaw-hermes-tool-gateway-v1";
+export {
+  HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+  HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
+  deriveHermesToolGatewayProviderName,
+};
 export const LEGACY_HERMES_TOOL_GATEWAY_PROVIDER_TYPE = "generic";
 
 /** Import or verify the NemoClaw-owned profile on the given gateway. */
