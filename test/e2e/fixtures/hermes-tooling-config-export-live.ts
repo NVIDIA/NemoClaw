@@ -20,12 +20,21 @@ export const HERMES_LIVE_PUBLISHED_TOOLING: HermesPublishedToolingExpectations =
   reportSubstrings: ["# review skills.directories"],
 };
 
+const HERMES_SKILL_OWNERSHIP_MARKER = ".nemoclaw-e2e-owned";
+
 export function buildStageHermesToolingScript(sandboxRoot = "/sandbox"): string {
   const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
   const py = [
-    "import pathlib",
+    "import pathlib, sys",
     `skill_dir = pathlib.Path(${JSON.stringify(skillPath)})`,
-    "skill_dir.mkdir(parents=True, exist_ok=True)",
+    "if skill_dir.exists() or skill_dir.is_symlink():",
+    `    sys.stderr.write(${JSON.stringify(
+      `Refusing to overwrite pre-existing fixture skill directory ${skillPath}; remove or move it manually before rerunning.\\n`,
+    )})`,
+    "    sys.exit(2)",
+    "skill_dir.parent.mkdir(parents=True, exist_ok=True)",
+    "skill_dir.mkdir(exist_ok=False)",
+    `(skill_dir / ${JSON.stringify(HERMES_SKILL_OWNERSHIP_MARKER)}).write_text('1\\n', encoding='utf-8')`,
     `(skill_dir / 'SKILL.md').write_text(${JSON.stringify(
       `---\nname: ${HERMES_TOOLING_SKILL_NAME}\n---\nSecret canary: ${HERMES_TOOLING_SKILL_SECRET_CANARY}\n`,
     )}, encoding='utf-8')`,
@@ -35,7 +44,13 @@ export function buildStageHermesToolingScript(sandboxRoot = "/sandbox"): string 
 
 export function buildRestoreHermesToolingScript(sandboxRoot = "/sandbox"): string {
   const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
-  return ["set -eu", `rm -rf ${shellQuote(skillPath)}`].join("\n");
+  const marker = `${skillPath}/${HERMES_SKILL_OWNERSHIP_MARKER}`;
+  return [
+    "set -eu",
+    `if [ ! -e ${shellQuote(skillPath)} ] && [ ! -L ${shellQuote(skillPath)} ]; then exit 0; fi`,
+    `if [ -L ${shellQuote(skillPath)} ] || [ ! -f ${shellQuote(marker)} ]; then echo ${shellQuote(`Refusing to remove unowned skill directory ${skillPath}`)} >&2; exit 1; fi`,
+    `rm -rf ${shellQuote(skillPath)}`,
+  ].join("\n");
 }
 
 function shouldStagePublishedHermesTooling(input: HermesConfigExportLiveInput): boolean {

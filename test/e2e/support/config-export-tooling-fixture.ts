@@ -365,3 +365,50 @@ export async function runLiveShellStagingRoundtrip() {
     fs.rmSync(root, { force: true, recursive: true });
   }
 }
+
+export function runPreexistingFixtureSkillOwnershipCheck() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-preexisting-skill-"));
+  const sandboxRoot = path.join(root, "sandbox");
+  const dcodeDir = path.join(
+    sandboxRoot,
+    ".deepagents",
+    "agent",
+    "skills",
+    DEEPAGENTS_TOOLING_SKILL_NAME,
+  );
+  const hermesDir = path.join(sandboxRoot, ".hermes", "skills", HERMES_TOOLING_SKILL_NAME);
+  const sentinel = "---\nname: preexisting-user-skill\n---\nKeep intact\n";
+  fs.mkdirSync(dcodeDir, { recursive: true });
+  fs.mkdirSync(hermesDir, { recursive: true });
+  fs.writeFileSync(path.join(dcodeDir, "SKILL.md"), sentinel);
+  fs.writeFileSync(path.join(hermesDir, "SKILL.md"), sentinel);
+
+  try {
+    const dcodeStage = spawnSync("bash", ["-c", buildStageDeepAgentsSkillScript(sandboxRoot)], {
+      encoding: "utf8",
+    });
+    const dcodeRestore = spawnSync(
+      "bash",
+      ["-c", buildRestoreDeepAgentsToolingScript(sandboxRoot)],
+      { encoding: "utf8" },
+    );
+    const hermesStage = spawnSync("bash", ["-c", buildStageHermesToolingScript(sandboxRoot)], {
+      encoding: "utf8",
+    });
+    const hermesRestore = spawnSync("bash", ["-c", buildRestoreHermesToolingScript(sandboxRoot)], {
+      encoding: "utf8",
+    });
+    return {
+      dcodeStageExit: dcodeStage.status,
+      dcodeStageMentionsPath: dcodeStage.stderr.includes(dcodeDir),
+      dcodeRestoreExit: dcodeRestore.status,
+      dcodeSkillUnchanged: fs.readFileSync(path.join(dcodeDir, "SKILL.md"), "utf8") === sentinel,
+      hermesStageExit: hermesStage.status,
+      hermesStageMentionsPath: hermesStage.stderr.includes(hermesDir),
+      hermesRestoreExit: hermesRestore.status,
+      hermesSkillUnchanged: fs.readFileSync(path.join(hermesDir, "SKILL.md"), "utf8") === sentinel,
+    };
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+}
