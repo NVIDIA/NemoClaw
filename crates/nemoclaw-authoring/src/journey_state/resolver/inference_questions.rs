@@ -146,6 +146,11 @@ impl QuestionResolver<'_> {
                     .and_then(|path| self.authored.values.pointer(&path).cloned())
                     .filter(|value| choices.contains(value));
                 let suggestion = current.or_else(|| choices.first().cloned());
+                let description = if kind == ManagedServiceKind::OllamaProxy {
+                    "Choose an installed model from your local Ollama daemon (Ollama must listen only on loopback)."
+                } else {
+                    "Choose a qualified model for this host's GPU and memory."
+                };
                 questions.push(JourneyQuestion {
                     target: QuestionTarget::ManagedModel { route, kind },
                     kind: JourneyQuestionKind::Field,
@@ -158,9 +163,7 @@ impl QuestionResolver<'_> {
                     suggestion,
                     schema: serde_json::json!({"type":"string"}),
                     title: Some(format!("{} model", kind.label())),
-                    description: Some(
-                        "Choose a qualified model for this host's GPU and memory.".into(),
-                    ),
+                    description: Some(description.into()),
                 });
             }
         }

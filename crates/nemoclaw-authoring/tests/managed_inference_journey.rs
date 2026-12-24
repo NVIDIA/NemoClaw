@@ -476,8 +476,13 @@ fn an_author_can_reuse_local_ollama_via_proxy_after_tags_discovery() {
     let mut state = guided(None);
     state.use_local_ollama(LocalOllamaObservation {
         upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
-        proxy_endpoint: "http://127.0.0.1:11435/v1".into(),
+        proxy_port: 11435,
         models: vec![
+            // Names failing MODEL_PATTERN (slash / uppercase / missing tag) are filtered out.
+            LocalOllamaModel {
+                name: "hf.co/org/Repo-GGUF:Q4_K_M".into(),
+                digest: "9".repeat(64),
+            },
             LocalOllamaModel {
                 name: "qwen3:0.6b".into(),
                 digest: "a".repeat(64),
@@ -566,36 +571,61 @@ fn an_author_can_reuse_local_ollama_via_proxy_after_tags_discovery() {
             .pointer("/spec/services/ollama-proxy/upstream/model/digest"),
         Some(&json!("b".repeat(64)))
     );
-    assert_eq!(
-        state
-            .values()
-            .pointer("/spec/services/ollama-proxy/endpoint"),
-        Some(&json!("http://127.0.0.1:11435/v1"))
-    );
-
-    // Switching back to hosted cleans up ollama-proxy.
-    state
-        .answer(&caps, "inference:preset", Some(json!("nvidia-endpoints")))
-        .unwrap();
-    assert!(state.values().pointer("/spec/services").is_none());
-
-    // Empty /api/tags inventory or non-Docker target does not offer reuse-local-ollama.
-    let mut empty = guided(None);
-    empty.use_local_ollama(LocalOllamaObservation {
-        upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
-        proxy_endpoint: "http://127.0.0.1:11435/v1".into(),
-        models: Vec::new(),
-    });
-    empty
-        .answer(&caps, "/spec/gateway/target", Some(json!("docker")))
+    let endpoint = state
+        .values()
+        .pointer("/spec/services/ollama-proxy/endpoint")
+        .and_then(Value::as_str)
         .unwrap();
     assert!(
-        !empty
+        endpoint.starts_with("http://172.30.") && endpoint.ends_with(".1:11435/v1"),
+        "expected gateway bridge endpoint, got {endpoint}"
+    );
+
+    // Switching models preserves the accepted proxy image.
+    state
+        .answer(&caps, "inference:managed_model", Some(json!("qwen3:0.6b")))
+        .unwrap();
+    assert_eq!(state.values().pointer(image_id), Some(&json!(proxy_image)));
+
+    // Switching target away from Docker removes ollama-proxy and reopens preset.
+    state
+        .answer(&caps, "/spec/gateway/target", Some(json!("podman")))
+        .unwrap();
+    assert!(state.values().pointer("/spec/services").is_none());
+    assert!(
+        state
             .resolve(&caps)
             .unwrap()
             .question("inference:preset")
-            .unwrap()
-            .choices()
-            .contains(&json!("reuse-local-ollama"))
+            .is_some()
     );
+
+    // Podman target with valid models or Docker with empty inventory do not offer reuse.
+    for (target, models) in [
+        (
+            "podman",
+            vec![LocalOllamaModel {
+                name: "qwen3:0.6b".into(),
+                digest: "a".repeat(64),
+            }],
+        ),
+        ("docker", Vec::new()),
+    ] {
+        let mut s = guided(None);
+        s.use_local_ollama(LocalOllamaObservation {
+            upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
+            proxy_port: 11435,
+            models,
+        });
+        s.answer(&caps, "/spec/gateway/target", Some(json!(target)))
+            .unwrap();
+        assert!(
+            !s.resolve(&caps)
+                .unwrap()
+                .question("inference:preset")
+                .unwrap()
+                .choices()
+                .contains(&json!("reuse-local-ollama"))
+        );
+    }
 }

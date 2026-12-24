@@ -207,7 +207,11 @@ impl JourneyState {
             .ok_or_else(|| {
                 diagnostic(
                     "journey",
-                    "No qualified model is available for this host's observed hardware.",
+                    if kind == ManagedServiceKind::OllamaProxy {
+                        "No installed model is available from the local Ollama daemon."
+                    } else {
+                        "No qualified model is available for this host's observed hardware."
+                    },
                 )
             })?;
         let routes_base = routes_path(&self.authored.values)
@@ -268,7 +272,11 @@ impl JourneyState {
             .ok_or_else(|| {
                 diagnostic(
                     "journey",
-                    "The selected model does not qualify for this host's hardware.",
+                    if kind == ManagedServiceKind::OllamaProxy {
+                        "The selected model is not installed on the local Ollama daemon."
+                    } else {
+                        "The selected model does not qualify for this host's hardware."
+                    },
                 )
             })?;
         let service_name = self

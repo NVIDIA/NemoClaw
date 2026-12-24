@@ -29,16 +29,17 @@ pub struct LocalOllamaModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalOllamaObservation {
     pub upstream_endpoint: String,
-    pub proxy_endpoint: String,
+    /// First free port for the managed authenticating proxy on the gateway bridge.
+    pub proxy_port: u16,
     pub models: Vec<LocalOllamaModel>,
 }
 
 impl LocalOllamaObservation {
     /// Sparse `spec.services.<name>` object for `kind: ollamaProxy` without `image`.
-    pub(crate) fn service_value(&self, model: &LocalOllamaModel) -> Value {
+    pub(crate) fn service_value(&self, proxy_endpoint: &str, model: &LocalOllamaModel) -> Value {
         json!({
             "kind": "ollamaProxy",
-            "endpoint": self.proxy_endpoint,
+            "endpoint": proxy_endpoint,
             "upstream": {
                 "endpoint": self.upstream_endpoint,
                 "model": {
@@ -48,6 +49,24 @@ impl LocalOllamaObservation {
             }
         })
     }
+}
+
+/// Whether `name` satisfies the SDK's `ExternalOllamaModel.name` pattern
+/// (`^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$`).
+pub(crate) fn valid_ollama_model_name(name: &str) -> bool {
+    let Some((repo, tag)) = name.split_once(':') else {
+        return false;
+    };
+    let valid_part = |part: &str| {
+        let mut bytes = part.bytes();
+        bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && bytes.all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+            })
+    };
+    !tag.contains(':') && valid_part(repo) && valid_part(tag)
 }
 
 /// One resolved local-inference model choice (from the hardware catalog or

@@ -6271,7 +6271,7 @@ fn guided_onboarding_offers_and_saves_reused_local_ollama_proxy() {
         capacity: Err("no gpu".into()),
         ollama: Some(LocalOllamaObservation {
             upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
-            proxy_endpoint: "http://127.0.0.1:11435/v1".into(),
+            proxy_port: 11435,
             models: vec![LocalOllamaModel {
                 name: "llama3.2:3b".into(),
                 digest: "c".repeat(64),
@@ -6291,6 +6291,9 @@ fn guided_onboarding_offers_and_saves_reused_local_ollama_proxy() {
     wizard
         .submit(Some(serde_json::json!("reuse-local-ollama")))
         .unwrap();
+    let model_q = wizard.question().unwrap().unwrap();
+    assert_eq!(model_q.id(), "inference:managed_model");
+    assert_eq!(model_q.choices(), &[serde_json::json!("llama3.2:3b")]);
     wizard
         .submit(Some(serde_json::json!("llama3.2:3b")))
         .unwrap();
@@ -6319,5 +6322,10 @@ fn guided_onboarding_offers_and_saves_reused_local_ollama_proxy() {
     assert!(wizard.reviewing(), "{:?}", wizard.question());
     let yaml = wizard.saved_yaml().unwrap();
     assert!(yaml.contains("kind: ollamaProxy"), "{yaml}");
-    assert!(yaml.contains("http://127.0.0.1:11435/v1"), "{yaml}");
+    assert!(yaml.contains("serviceRef: ollama-proxy"), "{yaml}");
+    assert!(yaml.contains(&"c".repeat(64)), "{yaml}");
+    assert!(
+        !yaml.contains("endpoint: http://127.0.0.1:11435/v1"),
+        "proxy endpoint must use the gateway bridge IP, not loopback: {yaml}"
+    );
 }

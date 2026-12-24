@@ -4,12 +4,16 @@
 //! Express onboarding on DGX Spark and DGX Station: the OpenClaw deployment
 //! that each platform's live case runs (`SPARK-OPENCLAW` and
 //! `STATION-OPENCLAW` in `examples/scenarios.md`), bound to this machine.
-use nemoclaw_authoring::{LocalOllamaModel, LocalOllamaObservation};
+#[cfg(any(target_os = "linux", test))]
+use nemoclaw_authoring::LocalOllamaModel;
+use nemoclaw_authoring::LocalOllamaObservation;
 use nemoclaw_runtime::hardware::{Capacity, firmware::FirmwareIdentity};
 use nemoclaw_runtime::vllm::{HardwareProfile, ServiceHardware};
 use serde_json::{Value, json};
 
+#[cfg(target_os = "linux")]
 const LOCAL_OLLAMA_ENDPOINT: &str = "http://127.0.0.1:11434/v1";
+#[cfg(any(target_os = "linux", test))]
 const DEFAULT_OLLAMA_PROXY_PORT: u16 = 11435;
 
 /// Whether onboarding offers Express, requires it, or skips it.
@@ -63,14 +67,11 @@ pub(crate) struct Host {
 }
 
 impl Host {
-    /// Read this machine's firmware identity, Linux memory/GPUs through
-    /// `nvidia-smi`, and any local loopback Ollama daemon's `/api/tags`.
+    /// Read this machine's firmware identity and, on Linux, its memory, GPUs
+    /// through `nvidia-smi`, and any local loopback Ollama daemon's `/api/tags`.
     pub(crate) async fn read() -> Self {
         let firmware = FirmwareIdentity::read(std::path::Path::new("/"));
-        let (capacity, ollama) = tokio::join!(
-            read_capacity(),
-            probe_local_ollama(LOCAL_OLLAMA_ENDPOINT, crate::host_port_taken),
-        );
+        let (capacity, ollama) = tokio::join!(read_capacity(), read_local_ollama());
         Self {
             firmware,
             capacity,
@@ -156,17 +157,39 @@ async fn read_capacity() -> Result<Capacity, String> {
     Err("Express needs Linux".into())
 }
 
+#[cfg(target_os = "linux")]
+async fn read_local_ollama() -> Option<LocalOllamaObservation> {
+    probe_local_ollama(LOCAL_OLLAMA_ENDPOINT, crate::host_port_taken).await
+}
+
+/// `ollamaProxy` runs with `network_mode: host` to reach the loopback Ollama
+/// daemon, which requires a native Linux Docker host (not a macOS/Windows VM).
+#[cfg(not(target_os = "linux"))]
+async fn read_local_ollama() -> Option<LocalOllamaObservation> {
+    None
+}
+
 /// Probe a local loopback Ollama daemon's `/api/tags` without mutating or
-/// pulling models, returning `None` if unreachable or empty.
+/// pulling models, returning `None` if unreachable, empty, or cloud-only.
+#[cfg(any(target_os = "linux", test))]
 async fn probe_local_ollama(
     upstream_endpoint: &str,
     port_taken: impl Fn(u16) -> bool,
 ) -> Option<LocalOllamaObservation> {
     let client = nemoclaw_runtime::ollama::Models::new(upstream_endpoint).ok()?;
-    let models = tokio::time::timeout(std::time::Duration::from_secs(2), client.list())
-        .await
-        .ok()?
-        .ok()?;
+    let models: Vec<LocalOllamaModel> =
+        tokio::time::timeout(std::time::Duration::from_secs(2), client.list())
+            .await
+            .ok()?
+            .ok()?
+            .into_iter()
+            // Skip Ollama cloud models routed to remote hosts.
+            .filter(|model| model.remote_host.is_none() && model.remote_model.is_none())
+            .map(|model| LocalOllamaModel {
+                name: model.name,
+                digest: model.digest,
+            })
+            .collect();
     if models.is_empty() {
         return None;
     }
@@ -174,14 +197,8 @@ async fn probe_local_ollama(
         .find(|port| !port_taken(*port))?;
     Some(LocalOllamaObservation {
         upstream_endpoint: upstream_endpoint.to_owned(),
-        proxy_endpoint: format!("http://127.0.0.1:{proxy_port}/v1"),
-        models: models
-            .into_iter()
-            .map(|model| LocalOllamaModel {
-                name: model.name,
-                digest: model.digest,
-            })
-            .collect(),
+        proxy_port,
+        models,
     })
 }
 
@@ -560,11 +577,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_ollama_probe_reads_api_tags_and_skips_taken_proxy_ports() {
+    async fn local_ollama_probe_reads_api_tags_skips_cloud_models_and_handles_edge_cases() {
         let digest = "A".repeat(64);
         let body = serde_json::json!({
             "models": [
-                {"name": "qwen3:0.6b", "digest": digest, "size": 522_000_000u64}
+                {"name": "qwen3:0.6b", "digest": digest, "size": 522_000_000u64},
+                {
+                    "name": "gpt-oss:120b-cloud",
+                    "digest": "b".repeat(64),
+                    "size": 1000u64,
+                    "remote_model": "gpt-oss:120b",
+                    "remote_host": "https://ollama.com:443"
+                }
             ]
         })
         .to_string()
@@ -578,16 +602,29 @@ mod tests {
             .await
             .expect("local Ollama fixture returned installed models");
         assert_eq!(observed.upstream_endpoint, endpoint);
-        assert_eq!(
-            observed.proxy_endpoint,
-            format!("http://127.0.0.1:{}/v1", DEFAULT_OLLAMA_PROXY_PORT + 1)
-        );
+        assert_eq!(observed.proxy_port, DEFAULT_OLLAMA_PROXY_PORT + 1);
         assert_eq!(
             observed.models,
             vec![LocalOllamaModel {
                 name: "qwen3:0.6b".into(),
                 digest: "a".repeat(64),
             }]
+        );
+        // All proxy ports taken -> None.
+        assert_eq!(probe_local_ollama(&endpoint, |_| true).await, None);
+
+        // Empty inventory -> None.
+        let empty =
+            crate::http::Fixture::start_tcp(|_| Some((200, br#"{"models":[]}"#.to_vec()))).await;
+        assert_eq!(
+            probe_local_ollama(&format!("{}/v1", empty.endpoint), |_| false).await,
+            None
+        );
+
+        // Unreachable endpoint -> None.
+        assert_eq!(
+            probe_local_ollama("http://127.0.0.1:1/v1", |_| false).await,
+            None
         );
     }
 }
