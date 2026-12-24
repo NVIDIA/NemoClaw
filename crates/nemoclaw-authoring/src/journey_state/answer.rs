@@ -168,9 +168,23 @@ impl JourneyState {
                 let local = candidate.route_nim().is_some();
                 if choice == crate::local_nim::LOCAL_NIM {
                     if !local {
-                        let model = *candidate.offered_nim_models().first().ok_or_else(|| {
-                            diagnostic("journey", "No qualified NIM model runs on this machine.")
-                        })?;
+                        // The model chosen before, if this machine still runs it.
+                        let offered = candidate.offered_nim_models();
+                        let left = candidate
+                            .decisions
+                            .left_local_nim
+                            .as_ref()
+                            .map(|left| left.model.as_str());
+                        let model = *offered
+                            .iter()
+                            .find(|model| Some(model.name) == left)
+                            .or_else(|| offered.first())
+                            .ok_or_else(|| {
+                                diagnostic(
+                                    "journey",
+                                    "No qualified NIM model runs on this machine.",
+                                )
+                            })?;
                         candidate.put_local_nim(model)?;
                     }
                 } else {

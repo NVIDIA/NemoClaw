@@ -113,8 +113,12 @@ impl QuestionResolver<'_> {
                 .into_iter()
                 .map(|preset| Value::String(preset.id().into()))
                 .collect();
+            let runs_nim = self.decisions.before_local_nim.is_none()
+                && crate::journey_state::local_nim::runs_nim(&self.authored.values);
             if chose_nim_here
-                || (!nim_models.is_empty() && self.decisions.before_local_nim.is_none())
+                || (!nim_models.is_empty()
+                    && self.decisions.before_local_nim.is_none()
+                    && !runs_nim)
             {
                 choices.push(Value::String(crate::local_nim::LOCAL_NIM.into()));
             }
@@ -127,10 +131,14 @@ impl QuestionResolver<'_> {
                 },
                 kind: JourneyQuestionKind::Field,
                 reopened_because: None,
-                note: crate::journey_state::local_nim::local_nim_note(
-                    &self.authored.values,
-                    self.local_nim,
-                ),
+                note: if runs_nim && !nim_models.is_empty() {
+                    Some(crate::journey_state::local_nim::RUNS_NIM.to_owned())
+                } else {
+                    crate::journey_state::local_nim::local_nim_note(
+                        &self.authored.values,
+                        self.local_nim,
+                    )
+                },
                 id: INFERENCE_PRESET.into(),
                 reason: if suggestion.is_some() {
                     JourneyQuestionReason::ExplicitAsk

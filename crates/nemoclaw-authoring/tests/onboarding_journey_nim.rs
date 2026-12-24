@@ -714,3 +714,165 @@ fn local_nim_chosen_on_one_route_leaves_other_routes_as_they_were() {
         "answering the hosted route leaves the NIM as it was"
     );
 }
+
+/// A journey over `values` that asks only the provider and its settings, for
+/// sandboxes that refer to a shared harness or inference.
+fn guided_shared(values: &Value) -> JourneyState {
+    let base = PartialDocument::from_yaml(values.to_string().as_bytes()).unwrap();
+    let mut state = JourneyDefinition::new("guided-nim", base)
+        .ask(["inference:preset"])
+        .ask([JourneyScope::InferenceApi])
+        .ask([JourneyScope::RouteModels])
+        .ask([JourneyScope::DeploymentFields])
+        .start(&Capabilities::available())
+        .unwrap();
+    state.offer_local_nim(host(&[]));
+    state
+}
+
+/// The example with its harness moved to `spec.harnesses.shared`.
+fn shared_harness() -> Value {
+    let mut values = example();
+    let harness = values["spec"]["sandboxes"]["assistant"]
+        .as_object_mut()
+        .unwrap()
+        .remove("harness")
+        .unwrap();
+    values["spec"]["harnesses"] = json!({"shared": harness});
+    values["spec"]["sandboxes"]["assistant"]["harnessRef"] = json!("shared");
+    values
+}
+
+/// The example with its routes moved to `spec.inferences.chat`.
+fn shared_inference() -> Value {
+    let mut values = example();
+    let inference = values["spec"]["sandboxes"]["assistant"]["agent"]
+        .as_object_mut()
+        .unwrap()
+        .remove("inference")
+        .unwrap();
+    values["spec"]["inferences"] = json!({"chat": inference});
+    values["spec"]["sandboxes"]["assistant"]["agent"]["inferenceRef"] = json!("chat");
+    values
+}
+
+#[test]
+fn local_nim_writes_its_tool_settings_to_a_shared_harness() {
+    let capabilities = Capabilities::available();
+    let mut state = guided_shared(&shared_harness());
+    let hosted = state.clone();
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    let values = state.values();
+    assert_eq!(
+        values.pointer("/spec/harnesses/shared/settings/tools"),
+        Some(&json!({"toolSearch": false, "codeMode": false}))
+    );
+    assert!(
+        values
+            .pointer("/spec/sandboxes/assistant/harness")
+            .is_none(),
+        "{}",
+        values["spec"]["sandboxes"]["assistant"]
+    );
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!(ProviderPreset::NvidiaEndpoints.id())),
+        )
+        .unwrap();
+    let mut expected = hosted;
+    expected
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!(ProviderPreset::NvidiaEndpoints.id())),
+        )
+        .unwrap();
+    assert_eq!(state.values(), expected.values());
+}
+
+#[test]
+fn local_nim_serves_routes_from_a_shared_inference() {
+    let capabilities = Capabilities::available();
+    let mut state = guided_shared(&shared_inference());
+    assert!(preset_choices(&state).contains(&json!(LOCAL_NIM)));
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    let values = state.values();
+    assert_eq!(
+        values.pointer("/spec/inferences/chat/routes/0/providerRef"),
+        Some(&json!("local-nim"))
+    );
+    assert_eq!(
+        values.pointer("/spec/sandboxes/assistant/agent/tools"),
+        Some(&json!({"enabled": ["read", "write"]}))
+    );
+    assert!(
+        values
+            .pointer("/spec/sandboxes/assistant/agent/inference")
+            .is_none()
+    );
+}
+
+#[test]
+fn choosing_local_nim_again_keeps_the_model_chosen_before() {
+    let capabilities = Capabilities::available();
+    let mut state = choose_nim(&[]);
+    state
+        .answer(&capabilities, MODEL, Some(json!(LLAMA)))
+        .unwrap();
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!(ProviderPreset::NvidiaEndpoints.id())),
+        )
+        .unwrap();
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    assert_eq!(
+        state
+            .values()
+            .pointer("/spec/services/local-nim/model/name"),
+        Some(&json!(LLAMA))
+    );
+    assert_eq!(state.values().pointer(MODEL), Some(&json!(LLAMA)));
+}
+
+#[test]
+fn a_template_that_runs_a_nim_isnt_offered_another() {
+    let capabilities = Capabilities::available();
+    // Route `secondary` serves the template's own NIM, `my-nim`.
+    let nim = choose_nim(&[]).values().clone();
+    let mut values = two_routes();
+    values["spec"]["services"] = json!({"my-nim": nim["spec"]["services"]["local-nim"]});
+    values["spec"]["inferenceProviders"]["my-nim"] =
+        json!({"provider": "openai", "serviceRef": "my-nim"});
+    let secondary = "/spec/sandboxes/assistant/agent/inference/routes/1";
+    *values
+        .pointer_mut(&format!("{secondary}/providerRef"))
+        .unwrap() = json!("my-nim");
+    values.pointer_mut(secondary).unwrap()["overrides"] = json!({"model": NANO});
+    let mut state = guided_from(&values);
+    state.offer_local_nim(host(&[]));
+    state
+        .answer(&capabilities, "route:selection", Some(json!("primary")))
+        .unwrap();
+    assert!(!preset_choices(&state).contains(&json!(LOCAL_NIM)));
+    let resolution = state.resolve(&capabilities).unwrap();
+    let note = resolution.question("inference:preset").unwrap().note();
+    assert!(
+        note.is_some_and(|note| note.contains("already runs")),
+        "{note:?}"
+    );
+    assert!(
+        state
+            .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+            .is_err()
+    );
+}

@@ -74,6 +74,7 @@ The saved file targets the Docker engine that answered, leaves ports and the gat
 On a DGX Station that also shows a display GPU, the file selects the GB300 by UUID in the model service's `container.gpuDevices`, so it is specific to that machine.
 The first apply downloads the model weights before the agent starts.
 To skip the offer, run `nemoclaw onboard --no-express`; to start Express without the offer, or learn why the machine doesn't qualify, run `nemoclaw onboard --express`.
+With `--no-express`, onboarding still reads the GPUs to decide whether to offer a [local NVIDIA NIM](#running-a-local-nvidia-nim); press Esc to skip that read.
 
 ## Running a Local NVIDIA NIM
 
@@ -116,6 +117,8 @@ Ctrl+D doesn't fill in the rest while Local NVIDIA NIM is chosen, because NIM ha
 A template that already defines a NIM keeps its model and service settings as written; changing its model to a qualified one rewrites only the service's model settings and asks for an image built for it.
 Onboarding doesn't ask for that route's provider, because replacing a template's NIM means editing the template.
 One local NIM serves one route; choosing it on one route leaves the others as they were.
+A template that already runs a NIM on any route isn't offered a second one, since each needs its own GPU budget.
+Choosing the local NIM again after switching away keeps the model chosen before, when this machine still runs it.
 The first apply downloads the model into the service's cache before the agent starts.
 
 NemoClaw v0 also listed the following NIM models, which v1 doesn't offer:

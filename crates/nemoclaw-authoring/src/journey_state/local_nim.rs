@@ -44,6 +44,23 @@ pub(super) fn gateway_blocks_nim(values: &Value) -> Option<&'static str> {
     )
 }
 
+/// Whether `values` already run a NIM service, which the provider choice
+/// doesn't add a second of: each needs a GPU of its own.
+pub(super) fn runs_nim(values: &Value) -> bool {
+    values
+        .pointer("/spec/services")
+        .and_then(Value::as_object)
+        .is_some_and(|services| {
+            services
+                .values()
+                .any(|service| service.get("kind").and_then(Value::as_str) == Some("nim"))
+        })
+}
+
+/// What the provider question says when the template already runs a NIM.
+pub(super) const RUNS_NIM: &str =
+    "The template already runs a NIM service; edit the template to serve another route from it.";
+
 /// Why the provider question doesn't offer local NIM, or some of its models,
 /// for `values` on `host`.
 pub(super) fn local_nim_note(
@@ -84,6 +101,9 @@ impl JourneyState {
                 "Local NIM already serves another route; one local NIM serves one route.",
             ));
         }
+        if runs_nim(&self.authored.values) {
+            return Err(diagnostic("journey", RUNS_NIM));
+        }
         if self
             .authored
             .values
@@ -104,11 +124,12 @@ impl JourneyState {
         let routes = routes_path(&self.authored.values)
             .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?;
         let route = format!("{routes}/{route_index}");
-        let agent = routes
-            .strip_suffix("/inference/routes")
-            .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?
-            .to_owned();
-        let sandbox = agent.strip_suffix("/agent").unwrap_or(&agent).to_owned();
+        // The sandbox's own agent, and the harness settings it reads, which
+        // a reference may place in a shared harness.
+        let agent = agent_path(&self.authored.values)
+            .ok_or_else(|| diagnostic("journey", "The sandbox has no agent."))?;
+        let settings = settings_path(&self.authored.values)
+            .ok_or_else(|| diagnostic("journey", "The sandbox has no harness."))?;
         let hosted_path = format!("/spec/inferenceProviders/{}", escape_pointer(&hosted));
         let shared = self
             .routes_for_provider(&hosted)
@@ -123,7 +144,7 @@ impl JourneyState {
             (format!("{route}/overrides"), true),
             (format!("{agent}/tools"), false),
             (format!("{agent}/skills"), false),
-            (format!("{sandbox}/harness/settings/tools"), false),
+            (format!("{settings}/tools"), false),
         ];
         let uid = before
             .pointer("/metadata/uid")
@@ -181,7 +202,7 @@ impl JourneyState {
             Some(serde_json::json!({"bundled": {"enabled": false}})),
         )?;
         values.put_sdk_field(
-            &format!("{sandbox}/harness/settings/tools"),
+            &format!("{settings}/tools"),
             Some(serde_json::json!({"toolSearch": false, "codeMode": false})),
         )?;
         self.decisions.selected_presets.remove(&route_index);
@@ -247,14 +268,13 @@ impl JourneyState {
             }
         }
         // Drop the settings object left empty without the NIM's tool settings.
-        let sandbox = sandbox_path(&self.authored.values).unwrap_or_default();
-        let settings = format!("{sandbox}/harness/settings");
-        if self
-            .authored
-            .values
-            .pointer(&settings)
-            .and_then(Value::as_object)
-            .is_some_and(Map::is_empty)
+        if let Some(settings) = settings_path(&self.authored.values)
+            && self
+                .authored
+                .values
+                .pointer(&settings)
+                .and_then(Value::as_object)
+                .is_some_and(Map::is_empty)
         {
             self.authored.put_sdk_field(&settings, None)?;
         }
