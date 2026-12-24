@@ -123,7 +123,10 @@ pub(crate) struct JourneyWizard {
     /// Whether answers naming a file on this machine, such as a local NIM's
     /// NGC key file, are checked against it. Only a real run reads the
     /// machine.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "only Unix checks who owns a host file")
+    )]
     pub(super) check_host_files: bool,
 }
 
