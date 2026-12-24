@@ -181,6 +181,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-managed-deepagents-code\.py|dcode-wrapper\.sh|dcode-launcher\.sh|start\.sh)$/,
     testsToRun: runTests(
       "test/agents/deepagents/langchain-deepagents-code-managed-entrypoints.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-dotenv-reload.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-headless-runtime.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-nemotron-profile-plugin.test.ts",
       "test/agents/deepagents/dcode-non-interactive-json.test.ts",
