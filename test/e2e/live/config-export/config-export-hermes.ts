@@ -43,7 +43,12 @@ import {
   parseConfigExport,
 } from "./config-export-validation.ts";
 
-interface HermesConfigExportLiveInput {
+export interface HermesPublishedToolingExpectations {
+  readonly skillDirectories?: ReadonlyArray<{ folder?: string; skill?: string }>;
+  readonly reportSubstrings?: readonly string[];
+}
+
+export interface HermesConfigExportLiveInput {
   readonly artifacts: ArtifactSink;
   readonly cleanup: CleanupRegistry;
   readonly enabled: boolean;
@@ -53,6 +58,7 @@ interface HermesConfigExportLiveInput {
   readonly host: HostCliClient;
   readonly redactionValues: readonly string[];
   readonly sandboxName: string;
+  readonly publishedTooling?: HermesPublishedToolingExpectations;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
   /** Replaces the GitHub release lookup, for unit tests. */
   readonly releasePins?: ReleasePinSource;
@@ -76,6 +82,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly identityDriftReported: boolean;
   readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
+  readonly toolingMatches: boolean;
   readonly dashboardRuntimeMatches: boolean;
   readonly inferenceEndpointMatches: boolean;
   readonly launchersSucceeded: boolean;
@@ -161,6 +168,7 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.identityDriftReported &&
     evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
+    evidence.toolingMatches &&
     evidence.dashboardRuntimeMatches &&
     evidence.inferenceEndpointMatches &&
     evidence.launchersSucceeded &&
@@ -173,6 +181,7 @@ function expectedHermesConsumerEvidence(
   input: HermesConfigExportLiveInput,
   imageRef = V1_IMAGE_REF_PLACEHOLDER,
 ): V1ParseSummary {
+  const skillDirectories = input.publishedTooling?.skillDirectories?.map((entry) => ({ ...entry }));
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
     sandboxes: {
@@ -180,6 +189,7 @@ function expectedHermesConsumerEvidence(
         harnessKind: "nvidia.fabric.hermes",
         imageRef,
         integrationRefs: [],
+        ...(skillDirectories && skillDirectories.length > 0 ? { skillDirectories } : {}),
       },
     },
     integrations: {},
@@ -447,6 +457,7 @@ export async function verifyHermesConfigExportLive(
       identityDriftReported: false,
       agentImageMatches: false,
       interfacesOmitted: false,
+      toolingMatches: false,
       dashboardRuntimeMatches: false,
       inferenceEndpointMatches: false,
       launchersSucceeded,
@@ -522,6 +533,15 @@ export async function verifyHermesConfigExportLive(
     save(registry);
   }
 
+  const expectedReportSubstrings = input.publishedTooling?.reportSubstrings ?? [];
+  const observedSkills = sandbox.agent.skills?.directories ?? [];
+  const expectedSkills = input.publishedTooling?.skillDirectories ?? [];
+  const toolingMatches =
+    isDeepStrictEqual(observedSkills, expectedSkills) &&
+    expectedReportSubstrings.every(
+      (line) => nemoclawRaw.includes(line) && nemohermesRaw.includes(line),
+    );
+
   const evidence: HermesConfigExportLiveEvidence = {
     outcome: "published",
     aliasesEquivalent: isDeepStrictEqual(nemohermesDocument.spec, nemoclawDocument.spec),
@@ -546,6 +566,7 @@ export async function verifyHermesConfigExportLive(
     interfacesOmitted: isDeepStrictEqual(sandbox.harness.settings, {
       interfaces: { terminal: { port: 9119 } },
     }),
+    toolingMatches,
     dashboardRuntimeMatches: await dashboardRuntimeMatches(input),
     inferenceEndpointMatches: hostedProvider?.endpoint === entry.endpointUrl,
     launchersSucceeded,

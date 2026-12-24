@@ -300,4 +300,73 @@ describe("OpenShell SDK sandbox command executor", () => {
     });
     completion.release();
   });
+
+  it("cancels an in-flight connect signal and closes a late-resolving SDK client on abort", async () => {
+    let connectSignal: AbortSignal | undefined;
+    let resolveConnect!: () => void;
+    const close = vi.fn().mockResolvedValue(undefined);
+    const execStream = vi.fn(async function* () {
+      yield { type: "exit" as const, exitCode: 0 };
+    });
+    const executor = createSdkOpenShellSandboxCommandExecutor({
+      connect: (_target, signal) => {
+        connectSignal = signal;
+        return new Promise((resolve) => {
+          resolveConnect = () => resolve({ sandbox: { execStream }, close });
+        });
+      },
+    });
+
+    const controller = new AbortController();
+    const pending = executor.runStreaming({ ...request(), signal: controller.signal });
+    controller.abort();
+    const completion = await pending;
+
+    expect(completion.outcome).toMatchObject({
+      kind: "failed",
+      error: { kind: "cancelled" },
+    });
+    expect(connectSignal?.aborted).toBe(true);
+    expect(execStream).not.toHaveBeenCalled();
+
+    resolveConnect();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledTimes(1);
+    completion.release();
+  });
+
+  it("bounds hanging client.close() after cancellation and returns the cancelled outcome", async () => {
+    const close = vi.fn(() => new Promise<void>(() => {}));
+    const onCleanupTimeout = vi.fn();
+    const executor = createSdkOpenShellSandboxCommandExecutor({
+      closeTimeoutMs: 25,
+      onCleanupTimeout,
+      connect: async () => ({
+        sandbox: {
+          execStream: () => ({
+            [Symbol.asyncIterator]: () => ({
+              next: () => new Promise<never>(() => {}),
+              return: async () => ({ done: true as const, value: undefined }),
+            }),
+          }),
+        },
+        close,
+      }),
+    });
+
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 15);
+    const completion = await executor.runStreaming({ ...request(), signal: controller.signal });
+
+    expect(completion.outcome).toMatchObject({
+      kind: "failed",
+      error: { kind: "cancelled" },
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(onCleanupTimeout).toHaveBeenCalledWith(
+      "OpenShell SDK client close timed out after 25ms.",
+    );
+    completion.release();
+  });
 });

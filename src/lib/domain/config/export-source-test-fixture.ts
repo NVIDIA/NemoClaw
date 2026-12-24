@@ -16,6 +16,7 @@ import type {
   ObservedExportSnapshot,
   QualifiedExportSnapshot,
 } from "./export-evidence";
+import type { ObservedExportAgentTooling } from "./export-tooling-evidence";
 
 export const sandboxId = "018f47e2-9d93-7d15-9c41-3ecf70b2550f";
 export const fingerprint = fingerprintOpenShellSandboxId(sandboxId)!;
@@ -562,4 +563,78 @@ export function proxySnapshot(
     ...snapshot(),
     registry: { ...entry(), workload: managedWorkload(profileInput({ environment })) },
   } satisfies ObservedExportSnapshot;
+}
+
+export type ToolingAgent = "openclaw" | "hermes" | "langchain-deepagents-code";
+
+export function emptyObservedTooling(
+  overrides: Partial<ObservedExportAgentTooling> = {},
+): ObservedExportAgentTooling {
+  return {
+    skills: {
+      enabledSkills: [],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+      ...overrides.skills,
+    },
+  };
+}
+
+export function toolingSnapshot(agent: ToolingAgent): ObservedExportSnapshot {
+  if (agent === "openclaw") {
+    return {
+      ...snapshot(),
+      agentTooling: emptyObservedTooling({
+        skills: {
+          enabledSkills: [
+            {
+              name: "openclaw-skill-cli-fixture",
+              path: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture",
+              files: ["SKILL.md"],
+            },
+          ],
+          configuredFolders: [],
+          unresolvedDirectories: [],
+          disabledSkills: [],
+        },
+      }),
+    };
+  }
+  if (agent === "hermes") {
+    return {
+      ...hermesSnapshot(),
+      agentTooling: emptyObservedTooling({
+        skills: {
+          enabledSkills: [
+            {
+              name: "ops-triage",
+              path: "/sandbox/.hermes/skills/ops-triage",
+              files: ["SKILL.md"],
+            },
+          ],
+          configuredFolders: [],
+          unresolvedDirectories: [],
+          disabledSkills: [],
+        },
+      }),
+    };
+  }
+  return {
+    ...dcodeSnapshot(),
+    agentTooling: emptyObservedTooling({
+      skills: {
+        enabledSkills: [
+          {
+            name: "repo-helper",
+            path: "/sandbox/.deepagents/agent/skills/repo-helper",
+            files: ["SKILL.md"],
+          },
+        ],
+        configuredFolders: [],
+        unresolvedDirectories: [],
+        disabledSkills: [],
+      },
+    }),
+  };
 }

@@ -8,7 +8,9 @@ import type {
   V1Alpha1ExportAgent,
   V1Alpha1ExportIntegration,
   V1Alpha1ExportSandbox,
+  V1Alpha1ExportSkills,
   V1Alpha1FabricHarnessKind,
+  V1Alpha1SkillDirectoryEntry,
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
@@ -269,14 +271,43 @@ function routeOverrides(source: VerifiedExportSource) {
   };
 }
 
+function exportSkillDirectories(source: VerifiedExportSource): V1Alpha1SkillDirectoryEntry[] {
+  const skills = source.agentTooling?.skills;
+  if (!skills) return [];
+  const entries: V1Alpha1SkillDirectoryEntry[] = skills.enabledSkills.map((entry) => ({
+    skill: entry.path,
+  }));
+  for (const folder of skills.configuredFolders) {
+    const coveredBySkill = skills.enabledSkills.some((entry) =>
+      entry.path.startsWith(`${folder}/`),
+    );
+    if (!coveredBySkill) entries.push({ folder });
+  }
+  return entries;
+}
+
+function exportAgentSkills(source: VerifiedExportSource): V1Alpha1ExportSkills | undefined {
+  const skills = source.agentTooling?.skills;
+  if (!skills) return undefined;
+  const directories = exportSkillDirectories(source);
+  const bundled = skills.bundled;
+  if (directories.length === 0 && !bundled) return undefined;
+  return {
+    ...(directories.length > 0 ? { directories, duplicates: "reject" as const } : {}),
+    ...(bundled ? { bundled } : {}),
+  };
+}
+
 function exportAgent(source: VerifiedExportSource, providerName: string): V1Alpha1ExportAgent {
   // v0's tool `disclosure` is an adapter-native control with no v1 home, so it is not exported.
+  const skills = exportAgentSkills(source);
   return {
     name: "primary",
     ...(source.webSearch === undefined
       ? {}
       : { integrationRefs: [`${source.webSearch.provider}-search` as const] }),
     ...(source.auth !== undefined ? { auth: { method: source.auth.method } } : {}),
+    ...(skills ? { skills } : {}),
     inference: {
       routes: [{ name: "primary", providerRef: providerName, overrides: routeOverrides(source) }],
     },

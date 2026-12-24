@@ -565,12 +565,12 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
   if (
     !isDeepStrictEqual(protoc, {
       name: "Set up the pinned v1 protoc",
-      if: "${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.catalogue_id == 'hermes-discord' || inputs.catalogue_id == 'network-policy' || inputs.catalogue_id == 'hosted-inference-openrouter' || inputs.catalogue_id == 'hermes-inference-switch' }}",
+      if: "${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.catalogue_id == 'hermes-discord' || inputs.catalogue_id == 'network-policy' || inputs.catalogue_id == 'hosted-inference-openrouter' || inputs.catalogue_id == 'hermes-inference-switch' || inputs.catalogue_id == 'openclaw-skill-cli' }}",
       uses: "NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62",
     })
   ) {
     errors.push(
-      "standard E2E profile must install pinned protoc from its reviewed trusted action for Hermes security, Hermes Discord, network policy, and hosted inference export",
+      "standard E2E profile must install pinned protoc from its reviewed trusted action for Hermes security, Hermes Discord, network policy, hosted inference export, and OpenClaw skill CLI",
     );
   }
 

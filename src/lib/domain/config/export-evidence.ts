@@ -35,6 +35,12 @@ import type { SandboxEntry } from "../../state/registry/types";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { webSearchEnvFor } from "../../inference/web-search";
 import { webSearchProviderProfileId } from "../../inference/web-search/provider-profile";
+import {
+  VerifiedExportAgentToolingSchema,
+  type ObservedExportAgentTooling,
+} from "./export-tooling-evidence";
+
+export type { ObservedExportAgentTooling };
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
@@ -254,6 +260,7 @@ export type ExportSnapshotReadStage =
   | "inference-route"
   | "provider-metadata"
   | "web-search-provider"
+  | "agent-tooling"
   | "managed-serving"
   | "ollama-serving"
   | "effective-policy";
@@ -273,6 +280,7 @@ export type RawExportSnapshot =
       gateway: ObservedExportGateway;
       inference: ObservedExportInference;
       webSearchProvider?: ObservedExportWebSearchProvider;
+      agentTooling?: ObservedExportAgentTooling;
       policy: ObservedExportPolicy;
       configuration: SandboxConfiguration;
     }>;
@@ -369,6 +377,7 @@ const exportSourceFields = {
   inference: ExportInferenceSchema,
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
+  agentTooling: Type.Optional(VerifiedExportAgentToolingSchema),
 };
 
 export const ExportSourceValuesSchema = Type.Refine(

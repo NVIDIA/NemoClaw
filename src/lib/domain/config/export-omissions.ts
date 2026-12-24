@@ -3,6 +3,7 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
 import {
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
@@ -306,6 +307,53 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
+function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  if (skills.enabledSkills.length > 0 || skills.configuredFolders.length > 0) {
+    found.push({
+      field: "skills.directories",
+      kind: "review",
+      message:
+        "skills.directories references user-supplied skill files in the V0 sandbox that export does not copy. Mount a volume or build a derived v1 image providing these paths, or update agent.skills.directories to match the destination mount target.",
+      value: {
+        ...(skills.configuredFolders.length > 0 ? { folders: skills.configuredFolders } : {}),
+        skills: skills.enabledSkills.map((entry) => ({
+          name: entry.name,
+          path: entry.path,
+          files: entry.files,
+        })),
+      },
+    });
+  }
+  for (const unresolved of skills.unresolvedDirectories) {
+    found.push(
+      omitted(
+        unresolved.field,
+        `${unresolved.reason}; mount a prepared directory at an absolute sandbox path and add it to agent.skills.directories.`,
+        unresolved.path,
+      ),
+    );
+  }
+  for (const disabled of skills.disabledSkills) {
+    found.push(
+      omitted(
+        disabled.field,
+        "disabled skills are left out of agent.skills.directories.",
+        disabled.name,
+      ),
+    );
+  }
+  if (skills.unsupportedBundledReason) {
+    found.push(omitted("skills.bundled", skills.unsupportedBundledReason));
+  }
+  return found;
+}
+
+function agentToolingOmissions(source: VerifiedExportSource): ExportOmission[] {
+  if (!source.agentTooling) return [];
+  return skillOmissions(source.agentTooling.skills);
+}
+
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
@@ -318,6 +366,7 @@ export function exportOmissions(
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
+    ...agentToolingOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),
