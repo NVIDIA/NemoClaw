@@ -140,25 +140,26 @@ export async function assertHermesToolingAndConfigExport(
   }
 
   const allSecrets = [...baseInput.redactionValues, HERMES_TOOLING_SKILL_SECRET_CANARY];
-  const staged = await baseInput.sandbox.execShell(
-    baseInput.sandboxName,
-    trustedSandboxShellScript(buildStageHermesToolingScript()),
-    {
-      artifactName: "phase-6-stage-hermes-tooling-export",
-      env: baseInput.env,
-      timeoutMs: 30_000,
-    },
-  );
-  if (staged.exitCode !== 0) {
-    throw new Error(
-      `staging Hermes skill and MCP export fixture failed: ${redactString(resultText(staged), allSecrets).slice(0, 400)}`,
-    );
-  }
-
   let primaryError: unknown;
   let restoreFailureMessage: string | undefined;
   let checked = false;
+  let shouldRestore = true;
   try {
+    const staged = await baseInput.sandbox.execShell(
+      baseInput.sandboxName,
+      trustedSandboxShellScript(buildStageHermesToolingScript()),
+      {
+        artifactName: "phase-6-stage-hermes-tooling-export",
+        env: baseInput.env,
+        timeoutMs: 30_000,
+      },
+    );
+    if (staged.exitCode !== 0) {
+      if (staged.exitCode === 2) shouldRestore = false;
+      throw new Error(
+        `staging Hermes skill and MCP export fixture failed: ${redactString(resultText(staged), allSecrets).slice(0, 400)}`,
+      );
+    }
     checked = await verifyExport({
       ...baseInput,
       redactionValues: allSecrets,
@@ -167,22 +168,24 @@ export async function assertHermesToolingAndConfigExport(
   } catch (error) {
     primaryError = error;
   } finally {
-    try {
-      const restored = await baseInput.sandbox.execShell(
-        baseInput.sandboxName,
-        trustedSandboxShellScript(buildRestoreHermesToolingScript()),
-        {
-          artifactName: "phase-6-restore-hermes-tooling-export",
-          env: baseInput.env,
-          timeoutMs: 30_000,
-        },
-      );
-      if (restored.exitCode !== 0) {
-        restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(resultText(restored), allSecrets).slice(0, 400)}`;
+    if (shouldRestore) {
+      try {
+        const restored = await baseInput.sandbox.execShell(
+          baseInput.sandboxName,
+          trustedSandboxShellScript(buildRestoreHermesToolingScript()),
+          {
+            artifactName: "phase-6-restore-hermes-tooling-export",
+            env: baseInput.env,
+            timeoutMs: 30_000,
+          },
+        );
+        if (restored.exitCode !== 0) {
+          restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(resultText(restored), allSecrets).slice(0, 400)}`;
+        }
+      } catch (restoreError) {
+        const rawMsg = restoreError instanceof Error ? restoreError.message : String(restoreError);
+        restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(rawMsg, allSecrets).slice(0, 400)}`;
       }
-    } catch (restoreError) {
-      const rawMsg = restoreError instanceof Error ? restoreError.message : String(restoreError);
-      restoreFailureMessage = `restoring Hermes config after tooling export failed (${HERMES_CONFIG_PATH} may remain modified and must be restored before retrying): ${redactString(rawMsg, allSecrets).slice(0, 400)}`;
     }
   }
   if (primaryError && restoreFailureMessage) {

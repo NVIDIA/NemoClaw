@@ -247,6 +247,7 @@ export async function verifyDeepAgentsToolingConfigExportLive(
   const cleanupDiagnostics: string[] = [];
 
   try {
+    staged = true;
     const stageResult = await input.sandbox.execShell(
       input.sandboxName,
       trustedSandboxShellScript(buildBackupAndStageConflictScript()),
@@ -257,11 +258,11 @@ export async function verifyDeepAgentsToolingConfigExportLive(
       },
     );
     if (stageResult.exitCode !== 0) {
+      if (stageResult.exitCode === 2) staged = false;
       throw new Error(
         `staging Deep Agents skill and MCP fixture failed: ${sanitizeDiagnostic(resultText(stageResult), allSecrets)}`,
       );
     }
-    staged = true;
 
     const refusedPath = path.join(exportDir, "deepagents-tooling-refused-conflict.yaml");
     const refused = await input.host.command(

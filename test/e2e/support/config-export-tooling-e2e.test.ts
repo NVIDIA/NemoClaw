@@ -14,6 +14,7 @@ import {
   runLiveShellStagingRoundtrip,
   runMockedDeepAgentsToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
+  runInterruptedStagingReconciliationCheck,
   runPreexistingFixtureSkillOwnershipCheck,
   toolingSnapshot,
 } from "./config-export-tooling-fixture.ts";
@@ -605,6 +606,30 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       hermesStageMentionsPath: true,
       hermesRestoreExit: 1,
       hermesSkillUnchanged: true,
+    });
+  });
+
+  it("reconciles owned Deep Agents and Hermes fixture skills when staging throws after creating them", async () => {
+    mocks.load.mockReturnValue({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "hermes",
+          openshellDriver: "docker",
+          credentialEnv: "NVIDIA_API_KEY",
+          endpointUrl: "https://integrate.api.nvidia.com/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    });
+    expect(await runInterruptedStagingReconciliationCheck()).toEqual({
+      dcodeCalls: 2,
+      dcodeError: "dcode stage transport interrupted",
+      dcodeDirAbsent: true,
+      hermesCalls: 2,
+      hermesError: "hermes stage transport interrupted",
+      hermesDirAbsent: true,
     });
   });
 });
