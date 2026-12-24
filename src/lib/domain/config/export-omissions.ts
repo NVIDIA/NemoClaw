@@ -133,9 +133,22 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
-  if (source.tools !== undefined) {
+  if (source.agent === "langchain-deepagents-code" && source.tools?.disclosure === "progressive") {
     found.push(
-      omitted("tools.disclosure", "v1 has no equivalent setting.", source.tools.disclosure),
+      omitted(
+        "tools.disclosure",
+        "nvidia.fabric.langchain.deepagents has no tool-search setting in its Fabric adapter schema; v1 presents Deep Agents tools directly unless custom middleware is provided in a derived image.",
+        source.tools.disclosure,
+      ),
+    );
+  }
+  if (source.tools?.enabledGateways && source.tools.enabledGateways.length > 0) {
+    found.push(
+      omitted(
+        "tools.enabledGateways",
+        "Agent Configs has no Nous tool-gateway broker. Configure equivalent api integrations, MCP servers, or plugins on the destination deployment.",
+        source.tools.enabledGateways,
+      ),
     );
   }
   return found;
@@ -349,9 +362,30 @@ function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmi
   return found;
 }
 
+function toolAndPluginOmissions(
+  toolSettings: VerifiedExportAgentTooling["toolSettings"],
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  for (const entry of toolSettings.omittedToolSettings) {
+    found.push(omitted(entry.field, entry.reason));
+  }
+  for (const plugin of toolSettings.omittedPlugins) {
+    found.push(
+      omitted(plugin.sourceField, plugin.reason, {
+        id: plugin.id,
+        ...(plugin.path ? { path: plugin.path } : {}),
+      }),
+    );
+  }
+  return found;
+}
+
 function agentToolingOmissions(source: VerifiedExportSource): ExportOmission[] {
   if (!source.agentTooling) return [];
-  return skillOmissions(source.agentTooling.skills);
+  return [
+    ...skillOmissions(source.agentTooling.skills),
+    ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+  ];
 }
 
 /**

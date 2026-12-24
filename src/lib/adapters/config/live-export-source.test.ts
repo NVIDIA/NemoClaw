@@ -1165,7 +1165,7 @@ describe("live export snapshot reader", () => {
       expect(document.spec.sandboxes.alpha?.harness).toEqual({
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
-        settings: { interfaces: { dashboard: { port: 18789 } } },
+        settings: { interfaces: { dashboard: { port: 18789 } }, tools: { toolSearch: true } },
       });
       // The report header names the omitted OTLP settings; the document must not carry them.
       expect(JSON.stringify(document)).not.toContain("otlp");
@@ -1438,11 +1438,10 @@ describe("dashboard export observation", () => {
     const yaml = writeStdout.mock.calls[0]?.[0] ?? "";
     expect(yaml).not.toContain(readFailureCanary);
     const document = asExportedConfig(YAML.parse(yaml));
-    // Tool disclosure is reported, while loopback dashboard.port carries over to v1.
     expect(document.spec.sandboxes.alpha?.harness).toEqual({
       kind: "nvidia.fabric.openclaw",
       runtime: { timeout_seconds: 600 },
-      settings: { interfaces: { dashboard: { port: 19000 } } },
+      settings: { interfaces: { dashboard: { port: 19000 } }, tools: { toolSearch: false } },
     });
     expect(document.spec.sandboxes.alpha!.agent).not.toHaveProperty("tools");
   });

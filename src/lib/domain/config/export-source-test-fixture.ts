@@ -578,6 +578,12 @@ export function emptyObservedTooling(
       disabledSkills: [],
       ...overrides.skills,
     },
+    toolSettings: {
+      blockedTools: [],
+      omittedToolSettings: [],
+      omittedPlugins: [],
+      ...overrides.toolSettings,
+    },
   };
 }
 

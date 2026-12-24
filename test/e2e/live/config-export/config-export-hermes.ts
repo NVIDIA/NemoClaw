@@ -82,6 +82,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly identityDriftReported: boolean;
   readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
+  readonly toolDisclosureMatches: boolean;
   readonly toolingMatches: boolean;
   readonly dashboardRuntimeMatches: boolean;
   readonly inferenceEndpointMatches: boolean;
@@ -168,6 +169,7 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.identityDriftReported &&
     evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
+    evidence.toolDisclosureMatches &&
     evidence.toolingMatches &&
     evidence.dashboardRuntimeMatches &&
     evidence.inferenceEndpointMatches &&
@@ -457,6 +459,7 @@ export async function verifyHermesConfigExportLive(
       identityDriftReported: false,
       agentImageMatches: false,
       interfacesOmitted: false,
+      toolDisclosureMatches: false,
       toolingMatches: false,
       dashboardRuntimeMatches: false,
       inferenceEndpointMatches: false,
@@ -533,6 +536,14 @@ export async function verifyHermesConfigExportLive(
     save(registry);
   }
 
+  const toolSearchSetting = (
+    sandbox.harness.settings?.tools as { tool_search?: { enabled?: unknown } } | undefined
+  )?.tool_search?.enabled;
+  const expectedToolSearch = (entry.toolDisclosure ?? "progressive") === "progressive";
+  const toolDisclosureMatches =
+    toolSearchSetting === undefined
+      ? entry.toolDisclosure === undefined
+      : toolSearchSetting === expectedToolSearch;
   const expectedReportSubstrings = input.publishedTooling?.reportSubstrings ?? [];
   const observedSkills = sandbox.agent.skills?.directories ?? [];
   const expectedSkills = input.publishedTooling?.skillDirectories ?? [];
@@ -563,9 +574,17 @@ export async function verifyHermesConfigExportLive(
       nemohermesDriftDiagnostics.includes("drifted"),
     agentImageMatches:
       sandbox.image.ref === consumer.expected.sandboxes[input.sandboxName]?.imageRef,
-    interfacesOmitted: isDeepStrictEqual(sandbox.harness.settings, {
-      interfaces: { terminal: { port: 9119 } },
-    }),
+    interfacesOmitted:
+      isDeepStrictEqual(sandbox.harness.settings?.interfaces, {
+        terminal: { port: 9119 },
+      }) &&
+      (input.publishedTooling !== undefined
+        ? !(
+            "external" in
+            ((sandbox.harness.settings?.plugins as Record<string, unknown> | undefined) ?? {})
+          )
+        : sandbox.harness.settings?.plugins === undefined),
+    toolDisclosureMatches,
     toolingMatches,
     dashboardRuntimeMatches: await dashboardRuntimeMatches(input),
     inferenceEndpointMatches: hostedProvider?.endpoint === entry.endpointUrl,

@@ -119,6 +119,7 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
     "consumerChecked",
     "consumerPassed",
     "credentialValuesOmitted",
+    "harnessToolSettingsMatch",
     "reportLinesMatch",
     "skillsMatch",
   ] as const)("rejects OpenClaw live skills evidence when %s is false", (field) => {

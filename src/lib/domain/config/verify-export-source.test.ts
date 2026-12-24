@@ -617,32 +617,34 @@ describe("config export source verification (#10938)", () => {
   });
 
   it.each([
-    { label: "stale direct selection", selection: "direct", retained: "progressive" },
-    { label: "unregistered direct profile", selection: undefined, retained: "direct" },
-    { label: "matching direct selection and profile", selection: "direct", retained: "direct" },
-  ] as const)("does not publish Hermes with $label", async ({ selection, retained }) => {
+    {
+      label: "stale direct selection",
+      selection: "direct",
+      retained: "progressive",
+      category: "drifted",
+    },
+    {
+      label: "unregistered direct profile",
+      selection: undefined,
+      retained: "direct",
+      category: "missing-provenance",
+    },
+  ] as const)("does not publish Hermes with $label", async ({ selection, retained, category }) => {
     const workload = managedWorkload(
       { ...hermesProfileInput(), toolDisclosure: retained },
       hermesImageRef,
     );
     const result = await exportSnapshots([hermesSnapshot({ toolDisclosure: selection, workload })]);
-    expect(result.outcome).toMatchObject({ ok: false, failure: { kind: "observation" } });
-    expect(result.outcome).not.toMatchObject({
+    expect(result.outcome).toMatchObject({
+      ok: false,
       failure: {
-        findings: expect.arrayContaining([expect.objectContaining({ category: "drifted" })]),
+        kind: "observation",
+        findings: expect.arrayContaining([expect.objectContaining({ category })]),
       },
     });
     expect(result.writeStdout).not.toHaveBeenCalled();
     expect(result.publish).not.toHaveBeenCalled();
   });
-
-  it.each(["progressive", "direct"])(
-    "rejects Hermes tool disclosure %s at the verified value boundary",
-    (disclosure) => {
-      const source = verifiedSource(verify(hermesSnapshot()));
-      expect(Check(ExportSourceValuesSchema, { ...source, tools: { disclosure } })).toBe(false);
-    },
-  );
 
   it("exports explicit retained Hermes Nous API-key authentication (#11432)", async () => {
     const observed = hermesManagedAuthSnapshot();
@@ -1203,7 +1205,10 @@ describe("dashboard settings export", () => {
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
-      settings: { interfaces: { terminal: { port: 9119 } } },
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     });
     expect(document.spec.sandboxes.alpha!.agent).toEqual({
       name: "primary",
@@ -1277,6 +1282,7 @@ describe("dashboard settings export", () => {
     const document = asExportedConfig(YAML.parse(explicit.writeStdout.mock.calls[0]![0]));
     expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
       interfaces: { dashboard: { port: 18789 } },
+      tools: { toolSearch: true },
     });
   });
 

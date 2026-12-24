@@ -114,6 +114,7 @@ describe("parsed web-search shape (#14580, #15388)", () => {
       const sandbox = document.spec.sandboxes.alpha;
       expect(sandbox.harness.settings).toEqual({
         interfaces: { dashboard: { port: 18_789 } },
+        tools: { toolSearch: true },
         plugins: {
           external: {
             paths: [`/sandbox/plugins/${provider}`],
@@ -145,13 +146,19 @@ describe("parsed terminal interface shape and Fabric adapter schemas (#15438)", 
       label: "OpenClaw gateway-backed dashboard.port",
       source: snapshot,
       adapter: "nvidia.fabric.openclaw",
-      expectedSettings: { interfaces: { dashboard: { port: 18_789 } } },
+      expectedSettings: {
+        interfaces: { dashboard: { port: 18_789 } },
+        tools: { toolSearch: true },
+      },
     },
     {
       label: "Hermes terminal.port 9119",
       source: hermesSnapshot,
       adapter: "nvidia.fabric.hermes",
-      expectedSettings: { interfaces: { terminal: { port: 9119 } } },
+      expectedSettings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     },
   ] as const)(
     "parses $label and validates against the pinned Fabric adapter schema",

@@ -35,12 +35,17 @@ import type { SandboxEntry } from "../../state/registry/types";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { webSearchEnvFor } from "../../inference/web-search";
 import { webSearchProviderProfileId } from "../../inference/web-search/provider-profile";
+import { HERMES_TOOL_GATEWAY_PRESET_IDS } from "../mcp-credential-target";
 import {
   VerifiedExportAgentToolingSchema,
   type ObservedExportAgentTooling,
+  type ObservedExportMcpProvider,
 } from "./export-tooling-evidence";
 
-export type { ObservedExportAgentTooling };
+export {
+  type ObservedExportAgentTooling,
+  type ObservedExportMcpProvider,
+} from "./export-tooling-evidence";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
@@ -260,6 +265,7 @@ export type ExportSnapshotReadStage =
   | "inference-route"
   | "provider-metadata"
   | "web-search-provider"
+  | "mcp-providers"
   | "agent-tooling"
   | "managed-serving"
   | "ollama-serving"
@@ -280,6 +286,7 @@ export type RawExportSnapshot =
       gateway: ObservedExportGateway;
       inference: ObservedExportInference;
       webSearchProvider?: ObservedExportWebSearchProvider;
+      mcpProviders?: readonly ObservedExportMcpProvider[];
       agentTooling?: ObservedExportAgentTooling;
       policy: ObservedExportPolicy;
       configuration: SandboxConfiguration;
@@ -362,11 +369,26 @@ const ExportWebSearchSchema = Type.Object(
   { additionalProperties: false },
 );
 
+const ExportAgentToolsSchema = Type.Object(
+  {
+    ...NemoClawAgentToolDisclosureSchema.properties,
+    enabledGateways: Type.Optional(
+      Type.Array(Type.Union(HERMES_TOOL_GATEWAY_PRESET_IDS.map((preset) => Type.Literal(preset))), {
+        minItems: 1,
+        maxItems: HERMES_TOOL_GATEWAY_PRESET_IDS.length,
+        uniqueItems: true,
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+
 /** Representable values only; provenance and policy qualification remain separate. */
 const exportSourceFields = {
   sandboxName: Type.Refine(SandboxNameSchema, isValidNemoClawSandboxName),
   execution: Type.Optional(NemoClawAgentExecutionSchema),
-  tools: Type.Optional(NemoClawAgentToolDisclosureSchema),
+  tools: Type.Optional(ExportAgentToolsSchema),
+  agentTooling: Type.Optional(VerifiedExportAgentToolingSchema),
   auth: Type.Optional(Type.Object({ method: Type.Literal("api-key") })),
   runtime: Type.Object({
     provider: RuntimeProviderSchema,
@@ -377,8 +399,38 @@ const exportSourceFields = {
   inference: ExportInferenceSchema,
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
-  agentTooling: Type.Optional(VerifiedExportAgentToolingSchema),
 };
+
+function isValidDeepAgentsSourceValues(value: {
+  readonly auth?: unknown;
+  readonly webSearch?: unknown;
+  readonly interfaces?: unknown;
+  readonly tools?: { readonly enabledGateways?: unknown };
+}): boolean {
+  return (
+    value.auth === undefined &&
+    value.webSearch === undefined &&
+    value.interfaces === undefined &&
+    value.tools?.enabledGateways === undefined
+  );
+}
+
+function isValidExportSourceValues(value: {
+  readonly agent: "openclaw" | "hermes" | "langchain-deepagents-code";
+  readonly execution?: unknown;
+  readonly observability?: unknown;
+  readonly auth?: unknown;
+  readonly interfaces?: unknown;
+  readonly webSearch?: { readonly provider: "brave" | "tavily" };
+  readonly tools?: { readonly enabledGateways?: unknown };
+}): boolean {
+  if (value.agent === "openclaw") return value.tools?.enabledGateways === undefined;
+  if (value.execution !== undefined || value.observability !== undefined) return false;
+  if (value.agent === "hermes") {
+    return value.webSearch === undefined || value.webSearch.provider === "tavily";
+  }
+  return isValidDeepAgentsSourceValues(value);
+}
 
 export const ExportSourceValuesSchema = Type.Refine(
   Type.Union([
@@ -398,18 +450,7 @@ export const ExportSourceValuesSchema = Type.Refine(
       interfaces: Type.Optional(Type.Never()),
     }),
   ]),
-  (value) => {
-    if (value.agent === "openclaw") return true;
-    if (
-      value.execution !== undefined ||
-      value.tools !== undefined ||
-      value.observability !== undefined
-    )
-      return false;
-    return value.agent === "hermes"
-      ? value.webSearch === undefined || value.webSearch.provider === "tavily"
-      : value.auth === undefined && value.webSearch === undefined && value.interfaces === undefined;
-  },
+  isValidExportSourceValues,
 );
 
 type ExportSourceValues = DeepReadonly<TypeBoxModule.Type.Static<typeof ExportSourceValuesSchema>>;

@@ -88,7 +88,10 @@ describe("terminal UI interface export (#15438)", () => {
       expectedHarness: {
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
-        settings: { interfaces: { dashboard: { port: 18_789 } } },
+        settings: {
+          interfaces: { dashboard: { port: 18_789 } },
+          tools: { toolSearch: true },
+        },
       },
       expectedInterfaceOmissions: [],
     },
@@ -98,7 +101,10 @@ describe("terminal UI interface export (#15438)", () => {
       expectedHarness: {
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
-        settings: { interfaces: { dashboard: { port: 1024 } } },
+        settings: {
+          interfaces: { dashboard: { port: 1024 } },
+          tools: { toolSearch: true },
+        },
       },
       expectedInterfaceOmissions: [],
     },
@@ -108,7 +114,10 @@ describe("terminal UI interface export (#15438)", () => {
       expectedHarness: {
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
-        settings: { interfaces: { dashboard: { port: 65_425 } } },
+        settings: {
+          interfaces: { dashboard: { port: 65_425 } },
+          tools: { toolSearch: true },
+        },
       },
       expectedInterfaceOmissions: [],
     },
@@ -120,6 +129,7 @@ describe("terminal UI interface export (#15438)", () => {
         runtime: { timeout_seconds: 600 },
         settings: {
           interfaces: { dashboard: { port: 18_789 } },
+          tools: { toolSearch: true },
           plugins: {
             external: {
               paths: ["/sandbox/plugins/brave"],
@@ -136,7 +146,10 @@ describe("terminal UI interface export (#15438)", () => {
       expectedHarness: {
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
-        settings: { interfaces: { dashboard: { port: 19_000 } } },
+        settings: {
+          interfaces: { dashboard: { port: 19_000 } },
+          tools: { toolSearch: true },
+        },
       },
       expectedInterfaceOmissions: [{ field: "interfaces.dashboard.bind", value: "0.0.0.0" }],
     },
@@ -146,6 +159,7 @@ describe("terminal UI interface export (#15438)", () => {
       expectedHarness: {
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
+        settings: { tools: { toolSearch: true } },
       },
       expectedInterfaceOmissions: [{ field: "interfaces.dashboard.port", value: 65_426 }],
     },
@@ -155,6 +169,7 @@ describe("terminal UI interface export (#15438)", () => {
       expectedHarness: {
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
+        settings: { tools: { toolSearch: true } },
       },
       expectedInterfaceOmissions: [
         { field: "interfaces.dashboard.bind", value: "0.0.0.0" },
@@ -166,7 +181,10 @@ describe("terminal UI interface export (#15438)", () => {
       source: hermesSnapshot,
       expectedHarness: {
         kind: "nvidia.fabric.hermes",
-        settings: { interfaces: { terminal: { port: 9119 } } },
+        settings: {
+          interfaces: { terminal: { port: 9119 } },
+          tools: { tool_search: { enabled: true } },
+        },
       },
       expectedInterfaceOmissions: [],
     },
@@ -175,7 +193,10 @@ describe("terminal UI interface export (#15438)", () => {
       source: () => hermesEnabledDashboardSnapshot(true),
       expectedHarness: {
         kind: "nvidia.fabric.hermes",
-        settings: { interfaces: { terminal: { port: 9119 } } },
+        settings: {
+          interfaces: { terminal: { port: 9119 } },
+          tools: { tool_search: { enabled: true } },
+        },
       },
       expectedInterfaceOmissions: [],
     },
@@ -185,7 +206,10 @@ describe("terminal UI interface export (#15438)", () => {
       source: () => hermesEnabledDashboardSnapshot(false),
       expectedHarness: {
         kind: "nvidia.fabric.hermes",
-        settings: { interfaces: { terminal: { port: 9119 } } },
+        settings: {
+          interfaces: { terminal: { port: 9119 } },
+          tools: { tool_search: { enabled: true } },
+        },
       },
       expectedInterfaceOmissions: [],
     },

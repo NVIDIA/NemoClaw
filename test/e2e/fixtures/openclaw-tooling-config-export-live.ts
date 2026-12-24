@@ -48,6 +48,7 @@ export interface OpenClawToolingConfigExportPublishedEvidence {
   readonly consumerChecked: boolean;
   readonly consumerPassed: boolean;
   readonly credentialValuesOmitted: boolean;
+  readonly harnessToolSettingsMatch: boolean;
   readonly reportLinesMatch: boolean;
   readonly skillsMatch: boolean;
 }
@@ -80,6 +81,7 @@ export function passesOpenClawToolingConfigExportLiveEvidence(
     evidence.consumerChecked &&
     evidence.consumerPassed &&
     evidence.credentialValuesOmitted &&
+    evidence.harnessToolSettingsMatch &&
     evidence.reportLinesMatch &&
     evidence.skillsMatch
   );
@@ -211,12 +213,15 @@ export async function verifyOpenClawToolingConfigExportLive(
     consumerPassed = false;
   }
 
+  const openclawSettings =
+    sandbox?.harness.kind === "nvidia.fabric.openclaw" ? sandbox.harness.settings : undefined;
   const evidence: OpenClawToolingConfigExportPublishedEvidence = {
     outcome: "published",
     agentMatches: sandbox?.harness.kind === "nvidia.fabric.openclaw",
     consumerChecked: true,
     consumerPassed,
     credentialValuesOmitted: safety.knownSecretsAbsent && safety.internalTransportsAbsent,
+    harnessToolSettingsMatch: typeof openclawSettings?.tools?.toolSearch === "boolean",
     reportLinesMatch: ["# nemoclaw-export-report: 1", "# review skills.directories"].every((line) =>
       raw.includes(line),
     ),

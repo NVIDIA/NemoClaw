@@ -64,6 +64,7 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
     consumerChecked: true,
     consumerPassed: true,
     credentialValuesOmitted: true,
+    harnessToolSettingsMatch: true,
     reportLinesMatch: true,
     skillsMatch: true,
   };
