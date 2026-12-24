@@ -15,6 +15,15 @@ use std::collections::BTreeMap;
 /// The image label naming the one model a NIM runtime image serves.
 pub const NIM_MODEL_LABEL: &str = "org.nemoclaw.nim.model";
 
+/// The `docker-bake.hcl` target that builds the NIM image serving `model`.
+pub fn nim_bake_target(model: &str) -> Option<&'static str> {
+    match model {
+        "nvidia/nemotron-3-nano" => Some("nim-nemotron-3-nano"),
+        "meta/llama-3.1-8b-instruct" => Some("nim-llama-3-1-8b"),
+        _ => None,
+    }
+}
+
 /// The labels a managed service's runtime image must carry for `backend`, the
 /// `org.nemoclaw.backend` value such as `vllm`, when the service is
 /// `authenticated`. A vLLM recipe can require more; plans check them all on the

@@ -137,9 +137,18 @@ async fn observe(
         // A NIM image serves one model; images from the earlier NIM target
         // and other self-built ones name none.
         let advice = if key == nemoclaw_sdk::services::installers::NIM_MODEL_LABEL {
-            "; the image must be built for this service's model: rebuild it with docker buildx bake nim, or for another model, build image/nim/Dockerfile with that model's NIM_BASE and NIM_MODEL"
+            match required
+                .labels
+                .get(key)
+                .and_then(|model| nemoclaw_sdk::services::installers::nim_bake_target(model))
+            {
+                Some(target) => format!(
+                    "; the image must be built for this service's model: rebuild it with docker buildx bake {target}"
+                ),
+                None => "; the image must be built for this service's model: build image/nim/Dockerfile with that model's NIM_BASE and NIM_MODEL".to_owned(),
+            }
         } else {
-            ""
+            String::new()
         };
         return Err(Error::Configuration(
             nemoclaw_sdk::config::ConfigError::from(format!(
@@ -265,7 +274,11 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(message.contains(model), "{message}");
-        assert!(message.contains("docker buildx bake nim"), "{message}");
+        // Only the model's own target, which needs NGC access to that model.
+        assert!(
+            message.ends_with("docker buildx bake nim-nemotron-3-nano"),
+            "{message}"
+        );
     }
 
     #[test]

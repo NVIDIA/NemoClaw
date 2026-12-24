@@ -115,6 +115,15 @@ fn ci_lists_the_runtime_images_each_live_case_runs() {
         "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-llama-cpp.tftest.hcl",
         "\n",
     );
+    // A NIM image serves one model, so each model has its own target.
+    write(
+        "crates/nemoclaw-e2e/cases/docker-nim.yaml",
+        "kind: NemoClawConfig\nspec:\n  services:\n    model:\n      kind: nim\n      model:\n        name: nvidia/nemotron-3-nano\n",
+    );
+    write(
+        "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-nim.tftest.hcl",
+        "\n",
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
         .args(["images", "runtimes"])
         .current_dir(root.path())
@@ -128,8 +137,29 @@ fn ci_lists_the_runtime_images_each_live_case_runs() {
     let runtimes: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         runtimes,
-        json!({"docker-hosted": [], "docker-vllm": ["vllm"], "docker-llama-cpp": ["llama-cpp"]})
+        json!({
+            "docker-hosted": [],
+            "docker-vllm": ["vllm"],
+            "docker-llama-cpp": ["llama-cpp"],
+            "docker-nim": ["nim-nemotron-3-nano"],
+        })
     );
+}
+
+#[test]
+fn each_nim_target_is_a_bake_target_for_its_model() {
+    let bake = include_str!("../../../docker-bake.hcl");
+    for (model, target) in nemoclaw_build::images::NIM_TARGETS {
+        let key = target.strip_prefix("nim-").unwrap();
+        let entry = bake
+            .split_once(&format!("    {key} = {{"))
+            .map(|(_, rest)| rest.split_once('}').unwrap().0)
+            .unwrap_or_else(|| panic!("docker-bake.hcl has no {key} NIM model"));
+        assert!(
+            entry.contains(&format!("model = \"{model}\"")),
+            "{key}: {entry}"
+        );
+    }
 }
 
 /// Pins one source for the agent images and one for the Ollama image in

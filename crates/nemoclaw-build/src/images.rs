@@ -25,34 +25,51 @@ const REFERENCE_ADAPTER: &str = "org.nemoclaw.dummy";
 // The reference runtime starts and answers without a model.
 const QUALIFY_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The model runtime images, by Bake target. A managed service whose `kind`
-/// names one runs the image that target builds from `image/<target>/` and the
-/// supervisor in [`RUNTIME_SUPERVISOR`]. CI builds a live HCL case's runtime
+/// The model runtime images, by their directory `image/<name>/`. A managed
+/// service whose `kind` names one runs the image the Bake target of that name
+/// builds, with the supervisor in [`RUNTIME_SUPERVISOR`]; a NIM service runs
+/// its model's target in [`NIM_TARGETS`]. CI builds a live HCL case's runtime
 /// images from this list, and `changes cases` uses it to select the cases
 /// whose runtime images a change affects.
 pub const RUNTIMES: [&str; 4] = ["ollama", "vllm", "llama-cpp", "nim"];
 /// The directory of the supervisor that every runtime image includes.
 pub const RUNTIME_SUPERVISOR: &str = "image/supervisor";
 
+/// The Bake target that builds the NIM image for each qualified model,
+/// from `docker-bake.hcl`'s `NIM_MODELS`. A NIM image serves one model.
+pub const NIM_TARGETS: [(&str, &str); 2] = [
+    ("nvidia/nemotron-3-nano", "nim-nemotron-3-nano"),
+    ("meta/llama-3.1-8b-instruct", "nim-llama-3-1-8b"),
+];
+
 /// The runtime images, as Bake targets, that a NemoClaw document's managed
-/// services run.
+/// services run. A NIM service runs its model's target.
 pub fn runtime_targets(document: &str) -> Result<BTreeSet<&'static str>> {
     let document: Value =
         serde_saphyr::from_str(document).map_err(|error| format!("invalid document: {error}"))?;
     let services = document["spec"]["services"].as_object();
-    Ok(services
-        .into_iter()
-        .flat_map(|services| services.values())
-        .filter_map(|service| service["kind"].as_str())
-        .filter_map(|kind| {
-            let target = if kind == "llamaCpp" {
-                "llama-cpp"
-            } else {
-                kind
-            };
-            RUNTIMES.into_iter().find(|runtime| *runtime == target)
-        })
-        .collect())
+    let mut targets = BTreeSet::new();
+    for service in services.into_iter().flat_map(|services| services.values()) {
+        let Some(kind) = service["kind"].as_str() else {
+            continue;
+        };
+        if kind == "nim" {
+            let model = service["model"]["name"].as_str().unwrap_or_default();
+            let (_, target) = NIM_TARGETS
+                .into_iter()
+                .find(|(name, _)| *name == model)
+                .ok_or_else(|| format!("no NIM image target builds the model {model:?}"))?;
+            targets.insert(target);
+            continue;
+        }
+        let target = if kind == "llamaCpp" {
+            "llama-cpp"
+        } else {
+            kind
+        };
+        targets.extend(RUNTIMES.into_iter().find(|runtime| *runtime == target));
+    }
+    Ok(targets)
 }
 
 fn docker() -> Command {
