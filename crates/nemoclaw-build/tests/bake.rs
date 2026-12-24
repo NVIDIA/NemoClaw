@@ -213,6 +213,8 @@ fn each_nim_target_builds_an_image_for_its_model() {
             serde_json::json!([format!("nc-prototype-{target}:rust-v1")]),
             "{target}"
         );
+        // The image job builds this tool without the SDK.
+        #[cfg(feature = "sdk")]
         assert_eq!(
             nemoclaw_sdk::services::installers::nim_bake_target(model),
             Some(target),
