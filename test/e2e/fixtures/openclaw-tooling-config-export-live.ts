@@ -5,8 +5,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import YAML from "yaml";
 
+import {
+  cliOpenShellSandboxPolicyReader,
+  cliOpenShellSandboxPolicyWriter,
+  namedOpenShellGateway,
+  type OpenShellSandboxPolicyReader,
+  type OpenShellSandboxPolicyWriter,
+} from "../../../src/lib/adapters/openshell/sandbox-policy-cli.ts";
 import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
+import {
+  deriveMcpBridgePolicyKey,
+  deriveMcpBridgeProviderName,
+} from "../../../src/lib/domain/mcp-credential-target.ts";
 import { load } from "../../../src/lib/state/registry/persistence.ts";
 import {
   createV1ParseConsumer,
@@ -17,7 +29,7 @@ import type { ArtifactSink } from "./artifacts.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
 import { resultText } from "./clients/command.ts";
 import type { HostCliClient } from "./clients/host.ts";
-import type { SandboxClient } from "./clients/sandbox.ts";
+import { type SandboxClient, trustedSandboxShellScript } from "./clients/sandbox.ts";
 import { expectedExportImageRef, type ReleasePinSource } from "./config-export-image-evidence.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "./paths.ts";
 import {
@@ -26,7 +38,18 @@ import {
 } from "../live/config-export/config-export-validation.ts";
 import { redactString } from "./redaction.ts";
 
+export const OPENCLAW_TOOLING_REMOTE_SERVER = "remote-docs";
+export const OPENCLAW_TOOLING_REMOTE_URL = "https://openclaw.ai/mcp";
+export const OPENCLAW_TOOLING_MCP_SERVER = "bookings";
+export const OPENCLAW_TOOLING_STDIO_SERVER = "local-notes";
+export const OPENCLAW_TOOLING_MCP_URL = "https://api.githubcopilot.com/mcp";
+export const OPENCLAW_TOOLING_MCP_ENV = "BOOKINGS_API_KEY";
+export const OPENCLAW_TOOLING_MCP_SECRET = "test-fake-bookings-mcp-bridge-secret-canary";
+export const OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT = "/sandbox/missing-notes.mjs";
+
 const COMMAND_TIMEOUT_MS = 120_000;
+const OPENCLAW_CONFIG_PATH = "/sandbox/.openclaw/openclaw.json";
+const OPENCLAW_CONFIG_BACKUP_PATH = "/tmp/nemoclaw-e2e-openclaw-before-tooling-export.json";
 
 export interface OpenClawToolingConfigExportLiveInput {
   readonly artifacts: ArtifactSink;
@@ -34,7 +57,11 @@ export interface OpenClawToolingConfigExportLiveInput {
   readonly env: NodeJS.ProcessEnv;
   readonly expectedSkillPath: string;
   readonly host: HostCliClient;
+  readonly mcpServerUrl?: string;
+  readonly policyReader?: OpenShellSandboxPolicyReader;
+  readonly policyWriter?: OpenShellSandboxPolicyWriter;
   readonly redactionValues: readonly string[];
+  readonly remoteDocServerUrl?: string;
   readonly sandbox: SandboxClient;
   readonly sandboxName: string;
   readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
@@ -45,11 +72,18 @@ export interface OpenClawToolingConfigExportLiveInput {
 export interface OpenClawToolingConfigExportPublishedEvidence {
   readonly outcome: "published";
   readonly agentMatches: boolean;
+  readonly cleanupDiagnostics?: readonly string[];
+  readonly cleanupSucceeded: boolean;
   readonly consumerChecked: boolean;
   readonly consumerPassed: boolean;
   readonly credentialValuesOmitted: boolean;
   readonly harnessToolSettingsMatch: boolean;
+  readonly managedMcpIntegrationMatches: boolean;
+  readonly mcpProviderRulesOmitted: boolean;
+  readonly mcpServersMatch: boolean;
   readonly reportLinesMatch: boolean;
+  readonly restrictedBridgePreventedPublication: boolean;
+  readonly restrictedBridgeReported: boolean;
   readonly skillsMatch: boolean;
 }
 
@@ -78,11 +112,17 @@ export function passesOpenClawToolingConfigExportLiveEvidence(
   }
   return (
     evidence.agentMatches &&
+    evidence.cleanupSucceeded &&
     evidence.consumerChecked &&
     evidence.consumerPassed &&
     evidence.credentialValuesOmitted &&
     evidence.harnessToolSettingsMatch &&
+    evidence.managedMcpIntegrationMatches &&
+    evidence.mcpProviderRulesOmitted &&
+    evidence.mcpServersMatch &&
     evidence.reportLinesMatch &&
+    evidence.restrictedBridgePreventedPublication &&
+    evidence.restrictedBridgeReported &&
     evidence.skillsMatch
   );
 }
@@ -101,13 +141,14 @@ function sanitizeDiagnostic(raw: string, secrets: readonly string[]): string {
   const safe = inspectConfigExportArtifactSafety(redacted, secrets, redacted);
   return safe.knownSecretsAbsent && safe.internalTransportsAbsent
     ? redacted
-    : "[REDACTED] OpenClaw skills export live diagnostic contained sensitive material.";
+    : "[REDACTED] OpenClaw tooling live diagnostic contained sensitive material.";
 }
 
 function expectedConsumerSummary(
   sandboxName: string,
-  expectedSkillDir: string,
   imageRef: string,
+  expectedSkillDir: string,
+  mcpUrl: string,
 ): V1ParseSummary {
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
@@ -115,35 +156,97 @@ function expectedConsumerSummary(
       [sandboxName]: {
         harnessKind: "nvidia.fabric.openclaw",
         imageRef,
-        integrationRefs: [],
+        integrationRefs: [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`],
         skillDirectories: [{ skill: expectedSkillDir }],
+        mcpServers: [
+          OPENCLAW_TOOLING_MCP_SERVER,
+          OPENCLAW_TOOLING_STDIO_SERVER,
+          OPENCLAW_TOOLING_REMOTE_SERVER,
+        ].sort(),
       },
     },
-    integrations: {},
+    integrations: {
+      [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
+        endpoints: [mcpUrl],
+        credentialReference: OPENCLAW_TOOLING_MCP_ENV,
+      },
+    },
   };
+}
+
+function stageRemoteStdioMcpAndCodeModeScript(remoteUrl: string): string {
+  return [
+    "node -e '",
+    `const fs = require("node:fs");`,
+    `const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(OPENCLAW_CONFIG_PATH)}, "utf8"));`,
+    `cfg.mcp = cfg.mcp && typeof cfg.mcp === "object" ? cfg.mcp : {};`,
+    `cfg.mcp.servers = cfg.mcp.servers && typeof cfg.mcp.servers === "object" ? cfg.mcp.servers : {};`,
+    `cfg.mcp.servers[${JSON.stringify(OPENCLAW_TOOLING_REMOTE_SERVER)}] = { transport: "streamable-http", url: ${JSON.stringify(remoteUrl)} };`,
+    `cfg.mcp.servers[${JSON.stringify(OPENCLAW_TOOLING_STDIO_SERVER)}] = { command: "node", args: [${JSON.stringify(OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT)}] };`,
+    `cfg.tools = cfg.tools && typeof cfg.tools === "object" ? cfg.tools : {};`,
+    `cfg.tools.codeMode = true;`,
+    `fs.writeFileSync(${JSON.stringify(OPENCLAW_CONFIG_PATH)}, JSON.stringify(cfg, null, 2));`,
+    "'",
+  ].join("");
+}
+
+function renderRepresentableBridgePolicy(
+  baseDocument: string,
+  sandboxName: string,
+  mcpUrl: string,
+): string {
+  const parsedUrl = new URL(mcpUrl);
+  const parsedPolicy = YAML.parse(baseDocument) as {
+    network_policies?: Record<string, unknown>;
+  };
+  const bridgeKey = deriveMcpBridgePolicyKey(OPENCLAW_TOOLING_MCP_SERVER);
+  const providerName = deriveMcpBridgeProviderName(sandboxName, OPENCLAW_TOOLING_MCP_SERVER);
+  const subtreePath = `${parsedUrl.pathname.replace(/\/+$/gu, "")}/**`;
+  parsedPolicy.network_policies ??= {};
+  parsedPolicy.network_policies[bridgeKey] = {
+    name: bridgeKey,
+    endpoints: [
+      {
+        host: parsedUrl.hostname,
+        port: Number(parsedUrl.port || 443),
+        path: subtreePath,
+        protocol: "rest",
+        access: "full",
+        credential_binding: { provider: providerName },
+      },
+    ],
+    binaries: [{ path: "/**" }],
+  };
+  return YAML.stringify(parsedPolicy);
 }
 
 export async function verifyOpenClawToolingConfigExportLive(
   input: OpenClawToolingConfigExportLiveInput,
 ): Promise<OpenClawToolingConfigExportLiveResult> {
-  const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-skill-export-"));
-  input.cleanup.trackDisposable("openclaw skills export temp dir", () => {
+  const mcpUrl = (input.mcpServerUrl ?? OPENCLAW_TOOLING_MCP_URL).replace(/\/+$/u, "");
+  const remoteDocUrl = (input.remoteDocServerUrl ?? OPENCLAW_TOOLING_REMOTE_URL).replace(
+    /\/+$/u,
+    "",
+  );
+  const policyReader = input.policyReader ?? cliOpenShellSandboxPolicyReader;
+  const policyWriter = input.policyWriter ?? cliOpenShellSandboxPolicyWriter;
+  const allSecrets = [...input.redactionValues, OPENCLAW_TOOLING_MCP_SECRET];
+  const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-tooling-export-"));
+  input.cleanup.trackDisposable("remove private OpenClaw tooling export directory", () => {
     fs.rmSync(exportDir, { force: true, recursive: true });
   });
-  const allSecrets = [...input.redactionValues];
-  const expectedSkillDir = path.posix.dirname(input.expectedSkillPath);
 
   const previousHome = process.env.HOME;
-  if (input.env.HOME) process.env.HOME = input.env.HOME;
   let entry: ReturnType<typeof load>["sandboxes"][string] | undefined;
   try {
+    if (input.env.HOME) process.env.HOME = input.env.HOME;
     entry = load().sandboxes[input.sandboxName];
   } finally {
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
   }
 
-  const outputPath = path.join(exportDir, "openclaw-skills.yaml");
+  const outputPath = path.join(exportDir, "openclaw-tooling.yaml");
   if (
     entry &&
     typeof entry.credentialEnv === "string" &&
@@ -175,64 +278,325 @@ export async function verifyOpenClawToolingConfigExportLive(
     return { passed: passesOpenClawToolingConfigExportLiveEvidence(evidence) };
   }
 
-  const exported = await input.host.command(
-    "node",
-    [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", outputPath],
-    {
-      artifactName: "openclaw-tooling-config-export",
-      cwd: REPO_ROOT,
-      env: input.env,
-      redactionValues: allSecrets,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-    },
+  const gatewayTarget = namedOpenShellGateway(
+    entry?.gatewayName ?? input.env.OPENSHELL_GATEWAY ?? "nemoclaw",
   );
-  if (exported.exitCode !== 0 || !fs.existsSync(outputPath)) {
-    throw new Error(
-      `OpenClaw skills config export failed (exit=${exported.exitCode}): ${sanitizeDiagnostic(resultText(exported), allSecrets)}`,
-    );
-  }
-  const raw = fs.readFileSync(outputPath, "utf8");
-  const document = parseConfigExport(raw);
-  const safety = inspectConfigExportArtifactSafety(raw, allSecrets, document);
-  const sandbox = document.spec.sandboxes[input.sandboxName];
-  const expectedImageRef = await expectedExportImageRef(
-    raw,
-    "nvidia.fabric.openclaw",
-    input.releasePins,
-  );
-  const expectedSummary = expectedConsumerSummary(
-    input.sandboxName,
-    expectedSkillDir,
-    expectedImageRef,
-  );
-  let consumerPassed = false;
+  let mcpAdded = false;
+  let bridgePolicyRewritten = false;
+  let originalBridgePolicyYaml: string | null = null;
+  let configBackedUp = false;
+  let raw = "";
+  let partialEvidence: Omit<
+    OpenClawToolingConfigExportPublishedEvidence,
+    "cleanupSucceeded" | "cleanupDiagnostics"
+  > | null = null;
+  let primaryError: unknown = null;
+  const cleanupDiagnostics: string[] = [];
+
   try {
-    const summary = (input.validateWithPinnedV1 ?? parseWithPinnedV1)(raw);
-    consumerPassed = isDeepStrictEqual(summary, expectedSummary);
-  } catch {
-    consumerPassed = false;
+    const backupConfig = await input.sandbox.execShell(
+      input.sandboxName,
+      trustedSandboxShellScript(
+        `set -eu; cp ${OPENCLAW_CONFIG_PATH} ${OPENCLAW_CONFIG_BACKUP_PATH}`,
+      ),
+      {
+        artifactName: "openclaw-tooling-backup-openclaw-json",
+        env: input.env,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    if (backupConfig.exitCode !== 0) {
+      throw new Error(
+        `backing up OpenClaw config failed: ${sanitizeDiagnostic(resultText(backupConfig), allSecrets)}`,
+      );
+    }
+    configBackedUp = true;
+
+    const stageTooling = await input.sandbox.execShell(
+      input.sandboxName,
+      trustedSandboxShellScript(`set -eu; ${stageRemoteStdioMcpAndCodeModeScript(remoteDocUrl)}`),
+      {
+        artifactName: "openclaw-tooling-stage-remote-stdio-and-codemode",
+        env: input.env,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    if (stageTooling.exitCode !== 0) {
+      throw new Error(
+        `staging OpenClaw remote/stdio MCP + codeMode failed: ${sanitizeDiagnostic(resultText(stageTooling), allSecrets)}`,
+      );
+    }
+
+    const addMcp = await input.host.command(
+      "node",
+      [
+        CLI_ENTRYPOINT,
+        input.sandboxName,
+        "mcp",
+        "add",
+        OPENCLAW_TOOLING_MCP_SERVER,
+        "--url",
+        mcpUrl,
+        "--env",
+        OPENCLAW_TOOLING_MCP_ENV,
+      ],
+      {
+        artifactName: "openclaw-tooling-mcp-add",
+        cwd: REPO_ROOT,
+        env: { ...input.env, [OPENCLAW_TOOLING_MCP_ENV]: OPENCLAW_TOOLING_MCP_SECRET },
+        redactionValues: allSecrets,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    if (addMcp.exitCode !== 0) {
+      throw new Error(`mcp add failed: ${sanitizeDiagnostic(resultText(addMcp), allSecrets)}`);
+    }
+    mcpAdded = true;
+
+    // Negative case: Classic `mcp add` installs `protocol: mcp` + `allowed_ips` + `binaries`, which export refuses.
+    const refusedPath = path.join(exportDir, "openclaw-tooling-refused-bridge.yaml");
+    const refused = await input.host.command(
+      "node",
+      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", refusedPath],
+      {
+        artifactName: "openclaw-tooling-config-export-restricted-bridge-refusal",
+        cwd: REPO_ROOT,
+        env: input.env,
+        redactionValues: allSecrets,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    const refusedDiag = resultText(refused);
+    const refusedSafety = inspectConfigExportArtifactSafety(refusedDiag, allSecrets, refusedDiag);
+
+    // Positive managed-MCP case: replace `mcp_bridge_bookings` with a representable subtree REST rule while
+    // retaining the real attached `nemoclaw-mcp-v1` provider and `openshell:resolve:env:` placeholder.
+    const basePolicy = await policyReader.readSandboxPolicy({
+      target: gatewayTarget,
+      sandboxName: input.sandboxName,
+      scope: "base",
+    });
+    if (!basePolicy.ok) {
+      throw new Error(`reading base OpenShell policy failed: ${basePolicy.error.message}`);
+    }
+    originalBridgePolicyYaml = basePolicy.value.document;
+    const representablePolicy = renderRepresentableBridgePolicy(
+      originalBridgePolicyYaml,
+      input.sandboxName,
+      mcpUrl,
+    );
+    bridgePolicyRewritten = true;
+    const policyWrite = await policyWriter.setSandboxPolicy({
+      target: gatewayTarget,
+      sandboxName: input.sandboxName,
+      document: representablePolicy,
+    });
+    if (policyWrite.outcome.kind !== "applied") {
+      const writeDetail =
+        policyWrite.outcome.kind === "rejected"
+          ? policyWrite.outcome.message
+          : policyWrite.outcome.detail;
+      throw new Error(`setting representable MCP bridge policy failed: ${writeDetail}`);
+    }
+
+    const exported = await input.host.command(
+      "node",
+      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", outputPath],
+      {
+        artifactName: "openclaw-tooling-config-export",
+        cwd: REPO_ROOT,
+        env: input.env,
+        redactionValues: allSecrets,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    if (exported.exitCode !== 0 || !fs.existsSync(outputPath)) {
+      throw new Error(
+        `config export failed: ${sanitizeDiagnostic(resultText(exported), allSecrets)}`,
+      );
+    }
+    raw = fs.readFileSync(outputPath, "utf8");
+    const document = parseConfigExport(raw);
+    const safety = inspectConfigExportArtifactSafety(raw, allSecrets, document);
+    const sandbox = document.spec.sandboxes[input.sandboxName];
+    const expectedSkillDir = path.posix.dirname(input.expectedSkillPath);
+
+    const validateConsumer = input.validateWithPinnedV1 ?? parseWithPinnedV1;
+    const actualSummary = validateConsumer(raw);
+    const expectedSummary = expectedConsumerSummary(
+      input.sandboxName,
+      await expectedExportImageRef(raw, "nvidia.fabric.openclaw", input.releasePins),
+      expectedSkillDir,
+      mcpUrl,
+    );
+    const consumerPassed = isDeepStrictEqual(actualSummary, expectedSummary);
+
+    const explicitPolicies = (
+      sandbox?.network.policy.explicit as {
+        network_policies?: Record<string, { endpoints?: Array<Record<string, unknown>> }>;
+      }
+    )?.network_policies;
+    const bridgeKey = deriveMcpBridgePolicyKey(OPENCLAW_TOOLING_MCP_SERVER);
+    const requiredReportSubstrings = [
+      "# nemoclaw-export-report: 1",
+      `# changed network_policies.${bridgeKey}`,
+      "# review skills.directories",
+      `# review mcp.servers.${OPENCLAW_TOOLING_MCP_SERVER}`,
+      `# review mcp.servers.${OPENCLAW_TOOLING_REMOTE_SERVER}`,
+      `# review mcp.servers.${OPENCLAW_TOOLING_STDIO_SERVER}`,
+    ];
+
+    partialEvidence = {
+      outcome: "published",
+      agentMatches: sandbox?.harness.kind === "nvidia.fabric.openclaw",
+      consumerChecked: true,
+      consumerPassed,
+      credentialValuesOmitted:
+        safety.knownSecretsAbsent &&
+        safety.internalTransportsAbsent &&
+        refusedSafety.knownSecretsAbsent &&
+        refusedSafety.internalTransportsAbsent,
+      harnessToolSettingsMatch: isDeepStrictEqual(sandbox?.harness.settings?.tools, {
+        toolSearch: true,
+        codeMode: true,
+      }),
+      managedMcpIntegrationMatches:
+        isDeepStrictEqual(document.spec.integrations, {
+          [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
+            kind: "api",
+            endpoints: [mcpUrl],
+            credential: { env: OPENCLAW_TOOLING_MCP_ENV },
+            sandboxEnv: OPENCLAW_TOOLING_MCP_ENV,
+          },
+        }) &&
+        isDeepStrictEqual(sandbox?.agent.integrationRefs, [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]),
+      mcpProviderRulesOmitted: Object.keys(explicitPolicies ?? {}).every(
+        (key) => !key.startsWith("_provider_") && key !== bridgeKey,
+      ),
+      mcpServersMatch: isDeepStrictEqual(sandbox?.agent.mcp?.servers, {
+        [OPENCLAW_TOOLING_MCP_SERVER]: {
+          transport: "streamable-http",
+          url: mcpUrl,
+          exposure: "harness_native",
+          custom_headers: {
+            Authorization: `Bearer \${${OPENCLAW_TOOLING_MCP_ENV}}`,
+          },
+        },
+        [OPENCLAW_TOOLING_STDIO_SERVER]: {
+          transport: "stdio",
+          url: "node",
+          args: [OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT],
+          exposure: "harness_native",
+        },
+        [OPENCLAW_TOOLING_REMOTE_SERVER]: {
+          transport: "streamable-http",
+          url: remoteDocUrl,
+          exposure: "harness_native",
+        },
+      }),
+      reportLinesMatch: requiredReportSubstrings.every((substring) => raw.includes(substring)),
+      restrictedBridgePreventedPublication: refused.exitCode !== 0 && !fs.existsSync(refusedPath),
+      restrictedBridgeReported:
+        refusedDiag.includes("unsupported") &&
+        refusedDiag.includes("spec.sandboxes[].agent.mcp.servers"),
+      skillsMatch: isDeepStrictEqual(sandbox?.agent.skills, {
+        directories: [{ skill: expectedSkillDir }],
+        duplicates: "reject",
+      }),
+    };
+  } catch (error) {
+    primaryError = error;
+  } finally {
+    if (bridgePolicyRewritten && originalBridgePolicyYaml !== null) {
+      try {
+        const restoredPolicy = await policyWriter.setSandboxPolicy({
+          target: gatewayTarget,
+          sandboxName: input.sandboxName,
+          document: originalBridgePolicyYaml,
+        });
+        if (restoredPolicy.outcome.kind !== "applied") {
+          const restoreDetail =
+            restoredPolicy.outcome.kind === "rejected"
+              ? restoredPolicy.outcome.message
+              : restoredPolicy.outcome.detail;
+          cleanupDiagnostics.push(
+            `restore MCP bridge policy failed: ${sanitizeDiagnostic(restoreDetail, allSecrets)}`,
+          );
+        }
+      } catch (error) {
+        cleanupDiagnostics.push(
+          `restore MCP bridge policy failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
+        );
+      }
+    }
+    if (mcpAdded) {
+      try {
+        const removed = await input.host.command(
+          "node",
+          [CLI_ENTRYPOINT, input.sandboxName, "mcp", "remove", OPENCLAW_TOOLING_MCP_SERVER],
+          {
+            artifactName: "openclaw-tooling-mcp-remove",
+            cwd: REPO_ROOT,
+            env: input.env,
+            redactionValues: allSecrets,
+            timeoutMs: COMMAND_TIMEOUT_MS,
+          },
+        );
+        if (removed.exitCode !== 0) {
+          cleanupDiagnostics.push(
+            `mcp remove exited ${String(removed.exitCode)}: ${sanitizeDiagnostic(resultText(removed), allSecrets)}`,
+          );
+        }
+      } catch (error) {
+        cleanupDiagnostics.push(
+          `mcp remove failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
+        );
+      }
+    }
+    if (configBackedUp) {
+      try {
+        const restored = await input.sandbox.execShell(
+          input.sandboxName,
+          trustedSandboxShellScript(
+            `set -eu; mv -f ${OPENCLAW_CONFIG_BACKUP_PATH} ${OPENCLAW_CONFIG_PATH}`,
+          ),
+          {
+            artifactName: "openclaw-tooling-restore-openclaw-json",
+            env: input.env,
+            timeoutMs: COMMAND_TIMEOUT_MS,
+          },
+        );
+        if (restored.exitCode !== 0) {
+          cleanupDiagnostics.push(
+            `restore openclaw.json exited ${String(restored.exitCode)}: ${sanitizeDiagnostic(resultText(restored), allSecrets)}`,
+          );
+        }
+      } catch (error) {
+        cleanupDiagnostics.push(
+          `restore openclaw.json failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
+        );
+      }
+    }
   }
 
-  const openclawSettings =
-    sandbox?.harness.kind === "nvidia.fabric.openclaw" ? sandbox.harness.settings : undefined;
+  if (primaryError !== null) {
+    if (cleanupDiagnostics.length > 0) {
+      const primaryMessage =
+        primaryError instanceof Error ? primaryError.message : String(primaryError);
+      throw new Error(
+        `${sanitizeDiagnostic(primaryMessage, allSecrets)}; cleanup also failed: ${cleanupDiagnostics.join("; ")}`,
+      );
+    }
+    throw primaryError;
+  }
+
   const evidence: OpenClawToolingConfigExportPublishedEvidence = {
-    outcome: "published",
-    agentMatches: sandbox?.harness.kind === "nvidia.fabric.openclaw",
-    consumerChecked: true,
-    consumerPassed,
-    credentialValuesOmitted: safety.knownSecretsAbsent && safety.internalTransportsAbsent,
-    harnessToolSettingsMatch: typeof openclawSettings?.tools?.toolSearch === "boolean",
-    reportLinesMatch: ["# nemoclaw-export-report: 1", "# review skills.directories"].every((line) =>
-      raw.includes(line),
-    ),
-    skillsMatch:
-      isDeepStrictEqual(sandbox?.agent.skills?.directories, [{ skill: expectedSkillDir }]) &&
-      sandbox?.agent.skills?.duplicates === "reject",
+    ...partialEvidence!,
+    cleanupSucceeded: cleanupDiagnostics.length === 0,
+    ...(cleanupDiagnostics.length > 0 ? { cleanupDiagnostics } : {}),
   };
   const passed = passesOpenClawToolingConfigExportLiveEvidence(evidence);
   await input.artifacts.writeJson("openclaw-tooling-config-export-live-evidence.json", evidence);
-  if (passed) {
-    await input.artifacts.writeText("openclaw-tooling-config-export.yaml", raw);
-  }
+  if (passed) await input.artifacts.writeText("openclaw-tooling-config-export.yaml", raw);
   return { passed };
 }

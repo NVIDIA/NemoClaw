@@ -3,10 +3,20 @@
 
 import type {
   ObservedExportAgentTooling,
+  ObservedMcpServer,
+  ObservedRemoteMcpServer,
   ObservedSkillEntry,
+  ObservedStdioMcpServer,
 } from "../../domain/config/export-tooling-evidence";
+import {
+  MCP_EXPORT_CLASSIFIER_SPEC,
+  isAllowedMcpCredentialHeaderName,
+  isProvenSafeMcpLiteralHeader,
+  isProvenSafeMcpStdioArg,
+  isProvenSafeMcpStdioCommand,
+  isProvenSafeMcpStdioEnv,
+} from "../../domain/mcp-credential-target";
 
-/** Bound untrusted stdout collected from inside a sandbox. */
 export const AGENT_TOOLING_OUTPUT_MAX_BYTES = 262_144;
 
 const OPENCLAW_BASELINE_PLUGINS = new Set([
@@ -59,6 +69,7 @@ export function emptyObservedAgentTooling(): ObservedExportAgentTooling {
       unresolvedDirectories: [],
       disabledSkills: [],
     },
+    mcpServers: [],
     toolSettings: {
       blockedTools: [],
       omittedToolSettings: [],
@@ -67,58 +78,131 @@ export function emptyObservedAgentTooling(): ObservedExportAgentTooling {
   };
 }
 
+const SERIALIZED_MCP_CLASSIFIER_SPEC = JSON.stringify(MCP_EXPORT_CLASSIFIER_SPEC);
+
 const NODE_IO_HELPERS = [
-  "const fs = require('node:fs');",
-  "const path = require('node:path');",
-  "const MAX_READ = 65536;",
-  "function readNoFollow(filePath) {",
-  "  let fd;",
-  "  try { fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)); }",
-  "  catch { return null; }",
-  "  try {",
-  "    const st = fs.fstatSync(fd);",
-  "    if (!st.isFile() || st.size > MAX_READ) return null;",
-  "    const buf = Buffer.alloc(st.size);",
-  "    const n = fs.readSync(fd, buf, 0, st.size, 0);",
-  "    return buf.subarray(0, n).toString('utf8');",
-  "  } catch { return null; } finally { try { fs.closeSync(fd); } catch {} }",
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  "let JSON5 = null;",
+  'try { JSON5 = require("/usr/local/lib/node_modules/openclaw/node_modules/json5"); } catch {}',
+  "const MAX_BYTES = 524288;",
+  `const MCP_SPEC = ${SERIALIZED_MCP_CLASSIFIER_SPEC};`,
+  "const CRED_KEY_RE = new RegExp(MCP_SPEC.patterns.credentialKeySuffixI + '$', 'i');",
+  "const PUB_KEY_RE = new RegExp(MCP_SPEC.patterns.publicKeySuffixI + '$', 'i');",
+  "const SECRET_VAL_RE = new RegExp(MCP_SPEC.patterns.secretValuePrefix);",
+  "const TPL_SYNTAX_RE = new RegExp(MCP_SPEC.patterns.templateSyntaxSearchI, 'i');",
+  "const OS_ENV_RE = new RegExp('^(?:' + MCP_SPEC.patterns.openshellHeaderPlaceholderFullI + ')$', 'i');",
+  "const TPL_ENV_RE = new RegExp('^(?:' + MCP_SPEC.patterns.envTemplateHeaderPlaceholderFullI + ')$', 'i');",
+  "const SAFE_HDR_VAL_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeLiteralHeaderValueFull + ')$');",
+  "const OPAQUE_HDR_VAL_RE = new RegExp('^(?:' + MCP_SPEC.patterns.opaqueHeaderTokenFull + ')$');",
+  "const SAFE_ENV_VAL_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioEnvValueFull + ')$');",
+  "const OPAQUE_SHORT_VAL_RE = new RegExp('^(?:' + MCP_SPEC.patterns.opaqueShortTokenFull + ')$');",
+  "const SAFE_QRY_VAL_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeQueryValueFull + ')$');",
+  "const SAFE_ARG_PATH_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioArgPathFull + ')$');",
+  "const SAFE_ARG_FLAG_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioArgFlagFull + ')$');",
+  "const SAFE_CMD_NAME_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioCommandNameFull + ')$');",
+  "const SAFE_ARG_LIT_RE = new RegExp('^(?:' + MCP_SPEC.patterns.safeStdioArgLiteralFullI + ')$', 'i');",
+  "const SAFE_HDR_NAMES = new Set(MCP_SPEC.safeLiteralHeaderNames);",
+  "const SAFE_CRED_HDR_NAMES = new Set(MCP_SPEC.credentialHeaderNames);",
+  "const SAFE_ENV_NAMES = new Set(MCP_SPEC.safeStdioEnvNames);",
+  "const SAFE_QRY_KEYS = new Set(MCP_SPEC.safeQueryKeys);",
+  "function isSecretKey(k) { return typeof k === 'string' && !/[\\r\\n]/.test(k) && !PUB_KEY_RE.test(k) && CRED_KEY_RE.test(k); }",
+  "function isSecretVal(v) { return typeof v === 'string' && (SECRET_VAL_RE.test(v) || v.toLowerCase().includes(MCP_SPEC.patterns.openshellResolveTokenLower)); }",
+  "function isSafeQueryPair(k, v) { return typeof k === 'string' && SAFE_QRY_KEYS.has(k.toLowerCase()) && typeof v === 'string' && !isSecretVal(v) && !TPL_SYNTAX_RE.test(v) && SAFE_QRY_VAL_RE.test(v) && !OPAQUE_SHORT_VAL_RE.test(v); }",
+  "function isSafeCredHdr(k, bearer) { if (typeof k !== 'string') return false; const l = k.toLowerCase(); return SAFE_CRED_HDR_NAMES.has(l) && (!bearer || l === MCP_SPEC.bearerCredentialHeaderName); }",
+  "function isSafeHeaderPair(k, v) { return typeof k === 'string' && SAFE_HDR_NAMES.has(k.toLowerCase()) && typeof v === 'string' && !isSecretVal(v) && !TPL_SYNTAX_RE.test(v) && SAFE_HDR_VAL_RE.test(v) && !OPAQUE_HDR_VAL_RE.test(v); }",
+  "function isSafeEnvPair(k, v) { return typeof k === 'string' && SAFE_ENV_NAMES.has(k) && typeof v === 'string' && !isSecretVal(v) && !TPL_SYNTAX_RE.test(v) && SAFE_ENV_VAL_RE.test(v) && !OPAQUE_SHORT_VAL_RE.test(v); }",
+  "function readNoFollow(p) {",
+  "  let fd; try { fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return null; }",
+  "  try { const st = fs.fstatSync(fd); if (!st.isFile() || st.size > MAX_BYTES) return null; const buf = Buffer.alloc(st.size); fs.readSync(fd, buf, 0, st.size, 0); return buf.toString('utf8'); } finally { fs.closeSync(fd); }",
   "}",
-  "function stripJsonComments(raw) {",
-  "  let out = ''; let inStr = false; let esc = false;",
-  "  for (let i = 0; i < raw.length; i++) {",
-  "    const ch = raw[i]; const next = raw[i + 1];",
-  "    if (inStr) { out += ch; if (esc) esc = false; else if (ch === '\\\\') esc = true; else if (ch === '\"') inStr = false; continue; }",
-  "    if (ch === '\"') { inStr = true; out += ch; continue; }",
-  "    if (ch === '/' && next === '/') { while (i < raw.length && raw[i] !== '\\n') i++; out += '\\n'; continue; }",
-  "    if (ch === '/' && next === '*') { i += 2; while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) i++; i++; continue; }",
-  "    out += ch;",
-  "  }",
-  "  return out.replace(/,\\s*([}\\]])/g, '$1');",
-  "}",
-  "function parseJsonFile(filePath, json5 = false) {",
-  "  const raw = readNoFollow(filePath); if (raw === null) return null;",
-  "  try { return JSON.parse(json5 ? stripJsonComments(raw) : raw); } catch { return null; }",
-  "}",
-  "function listSkillFiles(dirPath) {",
-  "  const files = [];",
-  "  function walk(cur, rel) {",
-  "    let entries; try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }",
-  "    for (const ent of entries) {",
-  "      if (ent.name.startsWith('.') || ent.isSymbolicLink()) continue;",
-  "      const full = path.posix.join(cur, ent.name);",
-  "      const relPath = rel ? `${rel}/${ent.name}` : ent.name;",
-  "      if (ent.isDirectory()) walk(full, relPath);",
-  "      else if (ent.isFile()) files.push(relPath);",
-  "    }",
-  "  }",
-  "  walk(dirPath, '');",
-  "  return files.sort();",
+  "function parseJsonFile(p, allowJson5) {",
+  "  const raw = readNoFollow(p); if (!raw || !raw.trim()) return null;",
+  "  try { return allowJson5 && JSON5 ? JSON5.parse(raw) : JSON.parse(raw); } catch { return JSON.parse(raw); }",
   "}",
   "function frontmatterName(md, fallback) {",
-  "  const m = md.match(/^---\\r?\\n([\\s\\S]*?)\\r?\\n---/);",
-  "  if (!m) return fallback;",
-  "  const nm = m[1].match(/^name\\s*:\\s*['\"]?([^'\"\\r\\n]+?)['\"]?\\s*$/m);",
-  "  return nm && nm[1] ? nm[1].trim() : fallback;",
+  "  const lines = md.split(/\\r?\\n/); if (lines[0]?.trim() !== '---') return fallback;",
+  "  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---'); if (end < 0) return fallback;",
+  "  for (const line of lines.slice(1, end)) { const m = /^name\\s*:\\s*['\"]?([A-Za-z0-9._-]+)['\"]?\\s*$/.exec(line.trim()); if (m) return m[1]; }",
+  "  return fallback;",
+  "}",
+  "function listSkillFiles(dir) {",
+  "  const out = [];",
+  "  function walk(cur, rel) {",
+  "    let entries; try { entries = fs.readdirSync(cur).sort(); } catch { return; }",
+  "    for (const name of entries) {",
+  "      if (name.startsWith('.') || out.length >= 256) continue;",
+  "      const full = path.posix.join(cur, name); const nextRel = rel ? `${rel}/${name}` : name;",
+  "      let st; try { st = fs.lstatSync(full); } catch { continue; }",
+  "      if (st.isSymbolicLink()) continue;",
+  "      if (st.isDirectory()) walk(full, nextRel);",
+  "      else if (st.isFile()) out.push(nextRel);",
+  "    }",
+  "  }",
+  "  walk(dir, ''); return out;",
+  "}",
+];
+
+const NODE_MCP_HELPERS = [
+  "function sanitizeUrl(raw) {",
+  "  try {",
+  "    const u = new URL(raw);",
+  "    const beforeQuery = raw.split(/[?#]/)[0] || raw;",
+  "    const embedded = Boolean(u.username || u.password || u.hash || [...u.searchParams.entries()].some(([k, v]) => !isSafeQueryPair(k, v)));",
+  "    const base = `${u.protocol}//${u.host}${u.pathname === '/' && !beforeQuery.endsWith('/') ? '' : u.pathname}`;",
+  "    return { url: embedded ? base : `${base}${u.search}`, embedded };",
+  "  } catch { return { url: '<invalid-url>', embedded: false }; }",
+  "}",
+  "function parseHeaderCred(headers) {",
+  "  const safe = {}; let cred = null; let literalCount = 0; let unverifiedTemplate = false;",
+  "  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return { safe, cred, literalCount, unverifiedTemplate };",
+  "  for (const [k, v] of Object.entries(headers)) {",
+  "    if (typeof v !== 'string') continue;",
+  "    const mOs = OS_ENV_RE.exec(v.trim());",
+  "    const mEnv = TPL_ENV_RE.exec(v.trim());",
+  "    const hasTpl = TPL_SYNTAX_RE.test(v);",
+  "    if (mOs && isSafeCredHdr(k, Boolean(mOs[1])) && !cred && !unverifiedTemplate) { cred = { env: mOs[2], origin: 'openshell-placeholder', authStyle: mOs[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    else if (mEnv && isSafeCredHdr(k, Boolean(mEnv[1])) && !cred && !unverifiedTemplate) { cred = { env: mEnv[2], origin: 'env-template', authStyle: mEnv[1] ? 'bearer' : 'header', headerName: k }; }",
+  "    else if (hasTpl) { unverifiedTemplate = true; }",
+  "    else if (isSafeHeaderPair(k, v)) { safe[k] = v; }",
+  "    else { literalCount += 1; }",
+  "  }",
+  "  return { safe, cred, literalCount, unverifiedTemplate };",
+  "}",
+  "function isSafeStdioPathArg(v) { if (typeof v !== 'string' || v.length > 256 || !SAFE_ARG_PATH_RE.test(v)) return false; const segs = v.slice(1).split('/'); return !segs.some((s) => s === '.' || s === '..') && !isSecretKey(segs[segs.length - 1] || ''); }",
+  "function isSafeStdioArg(a) { if (typeof a !== 'string' || !a || a.length > 256 || isSecretVal(a) || TPL_SYNTAX_RE.test(a)) return false; if (isSafeStdioPathArg(a)) return true; if (SAFE_ARG_FLAG_RE.test(a)) return !isSecretKey(a.replace(/^-+/, '')); const eq = a.indexOf('='); if (eq > 0) { const f = a.slice(0, eq); const v = a.slice(eq + 1); return SAFE_ARG_FLAG_RE.test(f) && !isSecretKey(f.replace(/^-+/, '')) && (isSafeStdioPathArg(v) || SAFE_ARG_LIT_RE.test(v)); } return SAFE_ARG_LIT_RE.test(a); }",
+  "function isSafeStdioCmd(c) { if (typeof c !== 'string' || !c || c.length > 256 || isSecretVal(c) || TPL_SYNTAX_RE.test(c)) return false; return isSafeStdioPathArg(c) || (SAFE_CMD_NAME_RE.test(c) && !isSecretKey(c)); }",
+  "function inspectStdio(name, sourceField, sourceKind, enabled, cmd, rawArgs, rawEnv) {",
+  "  const args = Array.isArray(rawArgs) ? rawArgs.filter((a) => typeof a === 'string') : [];",
+  "  const unsafeCmd = Boolean(cmd) && !isSafeStdioCmd(cmd);",
+  "  const safeCmd = unsafeCmd ? '<unsafe-command>' : cmd;",
+  "  const embeddedSecretArg = unsafeCmd || args.some((a) => !isSafeStdioArg(a));",
+  "  const safeArgs = embeddedSecretArg ? [] : args;",
+  "  const safeEnv = {}; let secretEnvCount = 0;",
+  "  if (rawEnv && typeof rawEnv === 'object' && !Array.isArray(rawEnv)) {",
+  "    for (const [k, v] of Object.entries(rawEnv)) {",
+  "      if (typeof v !== 'string') continue;",
+  "      if (isSafeEnvPair(k, v)) safeEnv[k] = v;",
+  "      else secretEnvCount += 1;",
+  "    }",
+  "  }",
+  "  const candidates = [safeCmd, ...safeArgs].filter((s) => typeof s === 'string' && s.startsWith('/'));",
+  "  const requiredFiles = [...new Set(candidates)].sort();",
+  "  const missingFiles = requiredFiles.filter((f) => { try { return !fs.existsSync(f); } catch { return true; } });",
+  "  return { kind: 'stdio', name, sourceField, sourceKind, enabled, command: safeCmd, args: safeArgs, embeddedSecretArg, safeEnv, secretEnvCount, requiredFiles, missingFiles };",
+  "}",
+  "function inspectServer(name, val, sourceField, sourceKind) {",
+  "  if (!val || typeof val !== 'object' || Array.isArray(val)) return { kind: 'remote', name, sourceField, sourceKind, enabled: true, transport: '', url: '<invalid-url>', embeddedCredentials: false, safeCustomHeaders: {}, literalSecretHeaderCount: 0, oauthConfigured: false };",
+  "  const enabled = val.enabled !== false;",
+  "  const rawUrl = typeof val.url === 'string' ? val.url : (typeof val.baseUrl === 'string' ? val.baseUrl : null);",
+  "  const cmd = typeof val.command === 'string' ? val.command : null;",
+  "  const transport = typeof val.transport === 'string' ? val.transport : (typeof val.type === 'string' ? val.type : '');",
+  "  if (cmd !== null || transport === 'stdio' || transport === 'command' || transport === 'process') {",
+  "    return inspectStdio(name, sourceField, sourceKind, enabled, (cmd || rawUrl || '').trim(), val.args, val.env);",
+  "  }",
+  "  const { url, embedded } = rawUrl ? sanitizeUrl(rawUrl) : { url: '<invalid-url>', embedded: false };",
+  "  const { safe, cred, literalCount, unverifiedTemplate } = parseHeaderCred(val.headers);",
+  "  return { kind: 'remote', name, sourceField, sourceKind, enabled, transport, url, embeddedCredentials: embedded, ...(cred ? { credentialEnv: cred.env, credentialOrigin: cred.origin, authStyle: cred.authStyle, headerName: cred.headerName } : {}), safeCustomHeaders: safe, ...(unverifiedTemplate ? { unverifiedTemplateHeader: true } : {}), literalSecretHeaderCount: literalCount, oauthConfigured: Boolean(val.auth === 'oauth' || val.oauth || val.authentication) };",
   "}",
 ];
 
@@ -129,7 +213,8 @@ const NODE_OPENCLAW_COLLECTOR = [
   "let cfgExists = false;",
   "try { fs.lstatSync(cfgPath); cfgExists = true; } catch (err) { if (!err || err.code !== 'ENOENT') process.exit(2); }",
   "if (cfgExists) {",
-  "  const parsedCfg = parseJsonFile(cfgPath, true);",
+  "  let parsedCfg = null;",
+  "  try { parsedCfg = parseJsonFile(cfgPath, true); } catch { process.exit(2); }",
   "  if (!parsedCfg || typeof parsedCfg !== 'object' || Array.isArray(parsedCfg)) process.exit(2);",
   "  cfg = parsedCfg;",
   "}",
@@ -141,22 +226,24 @@ const NODE_OPENCLAW_COLLECTOR = [
   "if (cfg.skills && Object.hasOwn(cfg.skills, 'allowBundled')) {",
   "  const ab = cfg.skills.allowBundled;",
   "  if (ab === false) bundled = { enabled: false };",
-  "  else if (Array.isArray(ab) && ab.every((s) => typeof s === 'string')) bundled = { include: ab };",
-  "  else if (ab !== true && ab !== undefined) unsupportedBundledReason = 'OpenClaw skills.allowBundled shape is not representable in v1';",
+  "  else if (Array.isArray(ab) && ab.every((s) => typeof s === 'string')) bundled = { include: [...ab].sort() };",
+  "  else if (ab !== true) unsupportedBundledReason = 'skills.allowBundled has an unsupported form';",
   "}",
-  "const configuredFolders = []; const unresolvedDirectories = [];",
+  "const defaultRoots = [path.posix.join(cfgDir, 'workspace/skills'), path.posix.join(cfgDir, 'workspace/.agents/skills'), path.posix.join(cfgDir, 'skills')];",
   "const extraDirs = Array.isArray(cfg.skills?.load?.extraDirs) ? cfg.skills.load.extraDirs.filter((d) => typeof d === 'string') : [];",
+  "const configuredFolders = []; const unresolvedDirectories = [];",
   "for (const d of extraDirs) {",
   "  if (!d.startsWith('/') || d.includes('${') || d.startsWith('~')) { unresolvedDirectories.push({ field: 'skills.load.extraDirs', path: d, reason: 'Fabric requires an absolute sandbox path without ~ or variable expansion' }); continue; }",
+  "  let st; try { st = fs.lstatSync(d); } catch { st = null; }",
+  "  if (!st || !st.isDirectory() || st.isSymbolicLink()) { unresolvedDirectories.push({ field: 'skills.load.extraDirs', path: d, reason: 'directory is missing or a symbolic link in the source sandbox' }); continue; }",
   "  configuredFolders.push(d);",
   "}",
-  "const roots = [path.posix.join(cfgDir, 'workspace', 'skills'), path.posix.join(cfgDir, 'skills'), ...configuredFolders];",
   "const enabledSkills = []; const seenPaths = new Set();",
-  "for (const rootDir of roots) {",
-  "  let ents; try { ents = fs.readdirSync(rootDir); } catch { continue; }",
-  "  for (const entryName of ents.sort()) {",
+  "for (const root of [...defaultRoots, ...configuredFolders]) {",
+  "  let entries; try { entries = fs.readdirSync(root).sort(); } catch { continue; }",
+  "  for (const entryName of entries) {",
   "    if (entryName.startsWith('.')) continue;",
-  "    const skillDir = path.posix.join(rootDir, entryName);",
+  "    const skillDir = path.posix.join(root, entryName);",
   "    if (seenPaths.has(skillDir)) continue;",
   "    let st; try { st = fs.lstatSync(skillDir); } catch { continue; }",
   "    if (!st.isDirectory() || st.isSymbolicLink()) continue;",
@@ -165,6 +252,23 @@ const NODE_OPENCLAW_COLLECTOR = [
   "    if (disabledSkillNames.has(skillName)) continue;",
   "    seenPaths.add(skillDir);",
   "    enabledSkills.push({ name: skillName, path: skillDir, files: listSkillFiles(skillDir) });",
+  "  }",
+  "}",
+  "const mcpServers = []; const seenMcpNames = new Set(); let legacyMcpConflict;",
+  "if (cfg.mcp?.servers && typeof cfg.mcp.servers === 'object' && !Array.isArray(cfg.mcp.servers)) {",
+  "  for (const [k, v] of Object.entries(cfg.mcp.servers).sort(([a], [b]) => a.localeCompare(b))) {",
+  "    seenMcpNames.add(k);",
+  "    const s = inspectServer(k, v, `mcp.servers.${k}`, 'native'); if (s) mcpServers.push(s);",
+  "  }",
+  "}",
+  "for (const [lp, prefix] of [[path.posix.join(cfgDir, 'workspace/config/mcporter.json'), 'mcporter.mcpServers'], [path.posix.join(cfgDir, '.mcp.json'), '.mcp.mcpServers']]) {",
+  "  const lcfg = parseJsonFile(lp, false);",
+  "  if (lcfg?.mcpServers && typeof lcfg.mcpServers === 'object' && !Array.isArray(lcfg.mcpServers)) {",
+  "    for (const [k, v] of Object.entries(lcfg.mcpServers).sort(([a], [b]) => a.localeCompare(b))) {",
+  "      if (seenMcpNames.has(k)) { legacyMcpConflict ??= k; continue; }",
+  "      seenMcpNames.add(k);",
+  "      const s = inspectServer(k, v, `${prefix}.${k}`, 'legacy'); if (s) mcpServers.push(s);",
+  "    }",
   "  }",
   "}",
   "const toolsObj = cfg.tools && typeof cfg.tools === 'object' && !Array.isArray(cfg.tools) ? cfg.tools : {};",
@@ -184,33 +288,55 @@ const NODE_OPENCLAW_COLLECTOR = [
   "}",
   "const pluginLoadPaths = Array.isArray(pluginsObj.load?.paths) ? pluginsObj.load.paths.filter((p) => typeof p === 'string') : [];",
   "const pluginInstalls = pluginsObj.installs && typeof pluginsObj.installs === 'object' ? Object.keys(pluginsObj.installs).sort() : [];",
-  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, rawTools: { enabledTools, blockedTools, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls } }));",
+  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, mcpServers, ...(legacyMcpConflict ? { legacyMcpConflict } : {}), rawTools: { enabledTools, blockedTools, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls } }));",
 ];
 
 function buildOpenClawInspectNodeScript(sandboxRoot = "/sandbox"): string {
   return [
     `const ROOT = ${JSON.stringify(sandboxRoot)};`,
     ...NODE_IO_HELPERS,
+    ...NODE_MCP_HELPERS,
     ...NODE_OPENCLAW_COLLECTOR,
   ].join("\n");
 }
 
 const PYTHON_IO_HELPERS = [
-  "import json, os, re, stat, sys",
-  "from pathlib import Path",
-  "MAX_READ = 65536",
-  "O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)",
+  "MAX_BYTES = 524288",
+  `MCP_SPEC = json.loads(${JSON.stringify(SERIALIZED_MCP_CLASSIFIER_SPEC)})`,
+  "_P = MCP_SPEC['patterns']",
+  "CRED_KEY_RE = re.compile(_P['credentialKeySuffixI'] + r'\\Z', re.I | re.A)",
+  "PUB_KEY_RE = re.compile(_P['publicKeySuffixI'] + r'\\Z', re.I | re.A)",
+  "SECRET_VAL_RE = re.compile(_P['secretValuePrefix'], re.A)",
+  "TPL_SYNTAX_RE = re.compile(_P['templateSyntaxSearchI'], re.I | re.A)",
+  "OS_ENV_RE = re.compile(_P['openshellHeaderPlaceholderFullI'], re.I | re.A)",
+  "TPL_ENV_RE = re.compile(_P['envTemplateHeaderPlaceholderFullI'], re.I | re.A)",
+  "SAFE_HDR_VAL_RE = re.compile(_P['safeLiteralHeaderValueFull'], re.A)",
+  "OPAQUE_HDR_VAL_RE = re.compile(_P['opaqueHeaderTokenFull'], re.A)",
+  "SAFE_ENV_VAL_RE = re.compile(_P['safeStdioEnvValueFull'], re.A)",
+  "OPAQUE_SHORT_VAL_RE = re.compile(_P['opaqueShortTokenFull'], re.A)",
+  "SAFE_QRY_VAL_RE = re.compile(_P['safeQueryValueFull'], re.A)",
+  "SAFE_ARG_PATH_RE = re.compile(_P['safeStdioArgPathFull'], re.A)",
+  "SAFE_ARG_FLAG_RE = re.compile(_P['safeStdioArgFlagFull'], re.A)",
+  "SAFE_CMD_NAME_RE = re.compile(_P['safeStdioCommandNameFull'], re.A)",
+  "SAFE_ARG_LIT_RE = re.compile(_P['safeStdioArgLiteralFullI'], re.I | re.A)",
+  "SAFE_HDR_NAMES = set(MCP_SPEC['safeLiteralHeaderNames'])",
+  "SAFE_CRED_HDR_NAMES = set(MCP_SPEC['credentialHeaderNames'])",
+  "SAFE_ENV_NAMES = set(MCP_SPEC['safeStdioEnvNames'])",
+  "SAFE_QRY_KEYS = set(MCP_SPEC['safeQueryKeys'])",
+  "def is_secret_key(k): return isinstance(k, str) and '\\r' not in k and '\\n' not in k and not PUB_KEY_RE.search(k) and bool(CRED_KEY_RE.search(k))",
+  "def is_secret_val(v): return isinstance(v, str) and (bool(SECRET_VAL_RE.search(v)) or _P['openshellResolveTokenLower'] in v.lower())",
+  "def is_safe_query_pair(k, v): return isinstance(k, str) and k.lower() in SAFE_QRY_KEYS and isinstance(v, str) and not is_secret_val(v) and not bool(TPL_SYNTAX_RE.search(v)) and bool(SAFE_QRY_VAL_RE.fullmatch(v)) and not bool(OPAQUE_SHORT_VAL_RE.fullmatch(v))",
+  "def is_safe_cred_hdr(k, bearer): return isinstance(k, str) and k.lower() in SAFE_CRED_HDR_NAMES and (not bearer or k.lower() == MCP_SPEC['bearerCredentialHeaderName'])",
+  "def is_safe_hdr_pair(k, v): return isinstance(k, str) and k.lower() in SAFE_HDR_NAMES and isinstance(v, str) and not is_secret_val(v) and not bool(TPL_SYNTAX_RE.search(v)) and bool(SAFE_HDR_VAL_RE.fullmatch(v)) and not bool(OPAQUE_HDR_VAL_RE.fullmatch(v))",
+  "def is_safe_env_pair(k, v): return isinstance(k, str) and k in SAFE_ENV_NAMES and isinstance(v, str) and not is_secret_val(v) and not bool(TPL_SYNTAX_RE.search(v)) and bool(SAFE_ENV_VAL_RE.fullmatch(v)) and not bool(OPAQUE_SHORT_VAL_RE.fullmatch(v))",
   "def read_no_follow(p):",
-  "    try: fd = os.open(str(p), os.O_RDONLY | O_NOFOLLOW)",
+  "    try: fd = os.open(str(p), os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOFOLLOW)",
   "    except OSError: return None",
   "    try:",
   "        st = os.fstat(fd)",
-  "        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_READ: return None",
-  "        return os.read(fd, st.st_size).decode('utf-8', 'replace')",
-  "    except OSError: return None",
-  "    finally:",
-  "        try: os.close(fd)",
-  "        except OSError: pass",
+  "        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES: return None",
+  "        return os.read(fd, st.st_size).decode('utf-8', errors='replace')",
+  "    finally: os.close(fd)",
   "def frontmatter_name(md, fallback):",
   "    lines = md.splitlines()",
   "    if not lines or lines[0].strip() != '---': return fallback",
@@ -226,20 +352,95 @@ const PYTHON_IO_HELPERS = [
   "        try: names = sorted(os.listdir(cur))",
   "        except OSError: return",
   "        for n in names:",
-  "            if n.startswith('.'): continue",
-  "            full = os.path.join(cur, n)",
+  "            if n.startswith('.') or len(out) >= 256: continue",
+  "            full = cur / n; nr = f'{rel}/{n}' if rel else n",
   "            try: st = os.lstat(full)",
   "            except OSError: continue",
   "            if stat.S_ISLNK(st.st_mode): continue",
-  "            rp = f'{rel}/{n}' if rel else n",
-  "            if stat.S_ISDIR(st.st_mode): walk(full, rp)",
-  "            elif stat.S_ISREG(st.st_mode): out.append(rp)",
-  "    walk(str(d), '')",
-  "    return sorted(out)",
+  "            if stat.S_ISDIR(st.st_mode): walk(full, nr)",
+  "            elif stat.S_ISREG(st.st_mode): out.append(nr)",
+  "    walk(d, ''); return out",
+];
+
+const PYTHON_MCP_HELPERS = [
+  "def sanitize_url(raw):",
+  "    try:",
+  "        u = urllib.parse.urlsplit(raw)",
+  "        if not u.scheme or not u.hostname: return ('<invalid-url>', False)",
+  "        before_q = re.split(r'[?#]', raw, maxsplit=1)[0]",
+  "        q_pairs = urllib.parse.parse_qsl(u.query, keep_blank_values=True)",
+  "        embedded = bool(u.username or u.password or u.fragment or any(not is_safe_query_pair(k, v) for k, v in q_pairs))",
+  "        host = f'{u.hostname}:{u.port}' if u.port else u.hostname",
+  "        p = '' if (u.path in ('', '/') and not before_q.endswith('/')) else u.path",
+  "        base = f'{u.scheme}://{host}{p}'",
+  "        return (base if embedded or not u.query else f'{base}?{u.query}', embedded)",
+  "    except Exception: return ('<invalid-url>', False)",
+  "def parse_headers(headers):",
+  "    safe = {}; cred = None; lit = 0; unv = False",
+  "    if not isinstance(headers, dict): return (safe, cred, lit, unv)",
+  "    for k, v in headers.items():",
+  "        if not isinstance(k, str) or not isinstance(v, str): continue",
+  "        mos = OS_ENV_RE.fullmatch(v.strip()); mtpl = TPL_ENV_RE.fullmatch(v.strip())",
+  "        has_tpl = bool(TPL_SYNTAX_RE.search(v))",
+  "        if mos and is_safe_cred_hdr(k, bool(mos.group(1))) and cred is None and not unv: cred = {'env': mos.group(2), 'origin': 'openshell-placeholder', 'authStyle': 'bearer' if mos.group(1) else 'header', 'headerName': k}",
+  "        elif mtpl and is_safe_cred_hdr(k, bool(mtpl.group(1))) and cred is None and not unv: cred = {'env': mtpl.group(2), 'origin': 'env-template', 'authStyle': 'bearer' if mtpl.group(1) else 'header', 'headerName': k}",
+  "        elif has_tpl: unv = True",
+  "        elif is_safe_hdr_pair(k, v): safe[k] = v",
+  "        else: lit += 1",
+  "    return (safe, cred, lit, unv)",
+  "def is_safe_stdio_path_arg(v):",
+  "    if not isinstance(v, str) or len(v) > 256 or not SAFE_ARG_PATH_RE.fullmatch(v): return False",
+  "    segs = v[1:].split('/')",
+  "    return all(s not in ('.', '..') for s in segs) and not is_secret_key(segs[-1])",
+  "def is_safe_stdio_arg(a):",
+  "    if not isinstance(a, str) or not a or len(a) > 256 or is_secret_val(a) or bool(TPL_SYNTAX_RE.search(a)): return False",
+  "    if is_safe_stdio_path_arg(a): return True",
+  "    if SAFE_ARG_FLAG_RE.fullmatch(a): return not is_secret_key(a.lstrip('-'))",
+  "    if '=' in a:",
+  "        f, v = a.split('=', 1)",
+  "        return bool(SAFE_ARG_FLAG_RE.fullmatch(f)) and not is_secret_key(f.lstrip('-')) and (is_safe_stdio_path_arg(v) or bool(SAFE_ARG_LIT_RE.fullmatch(v)))",
+  "    return bool(SAFE_ARG_LIT_RE.fullmatch(a))",
+  "def is_safe_stdio_cmd(c):",
+  "    if not isinstance(c, str) or not c or len(c) > 256 or is_secret_val(c) or bool(TPL_SYNTAX_RE.search(c)): return False",
+  "    return is_safe_stdio_path_arg(c) or (bool(SAFE_CMD_NAME_RE.fullmatch(c)) and not is_secret_key(c))",
+  "def inspect_stdio(name, sf, sk, enabled, cmd, raw_args, raw_env):",
+  "    args = [a for a in raw_args if isinstance(a, str)] if isinstance(raw_args, list) else []",
+  "    unsafe_cmd = bool(cmd) and not is_safe_stdio_cmd(cmd)",
+  "    safe_cmd = '<unsafe-command>' if unsafe_cmd else cmd",
+  "    emb = unsafe_cmd or any(not is_safe_stdio_arg(a) for a in args)",
+  "    safe_args = [] if emb else args",
+  "    safe_env = {}; sec_cnt = 0",
+  "    if isinstance(raw_env, dict):",
+  "        for k, v in raw_env.items():",
+  "            if not isinstance(k, str) or not isinstance(v, str): continue",
+  "            if is_safe_env_pair(k, v): safe_env[k] = v",
+  "            else: sec_cnt += 1",
+  "    req = sorted({s for s in [safe_cmd, *safe_args] if isinstance(s, str) and s.startswith('/')})",
+  "    miss = [f for f in req if not os.path.exists(f)]",
+  "    return {'kind': 'stdio', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'command': safe_cmd, 'args': safe_args, 'embeddedSecretArg': emb, 'safeEnv': safe_env, 'secretEnvCount': sec_cnt, 'requiredFiles': req, 'missingFiles': miss}",
+  "def inspect_server(name, val, sf, sk):",
+  "    if not isinstance(val, dict): return {'kind': 'remote', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': True, 'transport': '', 'url': '<invalid-url>', 'embeddedCredentials': False, 'safeCustomHeaders': {}, 'literalSecretHeaderCount': 0, 'oauthConfigured': False}",
+  "    enabled = val.get('enabled') is not False",
+  "    raw_url = val.get('url') if isinstance(val.get('url'), str) else None",
+  "    cmd = val.get('command') if isinstance(val.get('command'), str) else None",
+  "    tr = val.get('transport') if isinstance(val.get('transport'), str) else (val.get('type') if isinstance(val.get('type'), str) else '')",
+  "    if cmd is not None or tr in ('stdio', 'command', 'process'):",
+  "        return inspect_stdio(name, sf, sk, enabled, (cmd or raw_url or '').strip(), val.get('args'), val.get('env'))",
+  "    url, emb = sanitize_url(raw_url) if raw_url else ('<invalid-url>', False)",
+  "    safe, cred, lit, unv = parse_headers(val.get('headers'))",
+  "    out = {'kind': 'remote', 'name': name, 'sourceField': sf, 'sourceKind': sk, 'enabled': enabled, 'transport': tr, 'url': url, 'embeddedCredentials': emb, 'safeCustomHeaders': safe, 'literalSecretHeaderCount': lit, 'oauthConfigured': bool(val.get('auth') == 'oauth' or val.get('oauth') or val.get('authentication'))}",
+  "    if unv: out['unverifiedTemplateHeader'] = True",
+  "    if cred: out.update({'credentialEnv': cred['env'], 'credentialOrigin': cred['origin'], 'authStyle': cred['authStyle'], 'headerName': cred['headerName']})",
+  "    return out",
 ];
 
 function buildPythonHelpers(sandboxRoot: string): string[] {
-  return [...PYTHON_IO_HELPERS, `ROOT = Path(${JSON.stringify(sandboxRoot)})`];
+  return [
+    "import json, os, pathlib, re, stat, sys, urllib.parse",
+    `ROOT = pathlib.Path(${JSON.stringify(sandboxRoot)})`,
+    ...PYTHON_IO_HELPERS,
+    ...PYTHON_MCP_HELPERS,
+  ];
 }
 
 const PYTHON_HERMES_SKILLS_SECTION = [
@@ -305,15 +506,18 @@ const PYTHON_HERMES_SKILLS_SECTION = [
   "configured_folders = []; unresolved = []",
   "for d in ext_dirs:",
   "    if not d.startswith('/') or '${' in d or d.startswith('~'): unresolved.append({'field': 'skills.external_dirs', 'path': d, 'reason': 'Fabric requires an absolute sandbox path without ~ or variable expansion'}); continue",
+  "    try: st = os.lstat(d)",
+  "    except OSError: st = None",
+  "    if not st or not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode): unresolved.append({'field': 'skills.external_dirs', 'path': d, 'reason': 'directory is missing or a symbolic link in the source sandbox'}); continue",
   "    configured_folders.append(d)",
   "enabled_skills = []; seen = set()",
-  "for rdir, is_home in [(hdir / 'skills', True)] + [(Path(d), False) for d in configured_folders]:",
-  "    try: names = sorted(os.listdir(rdir))",
+  "for r_idx, root in enumerate([hdir / 'skills', *[pathlib.Path(d) for d in configured_folders]]):",
+  "    try: names = sorted(os.listdir(root))",
   "    except OSError: continue",
   "    for n in names:",
   "        if n.startswith('.'): continue",
-  "        if is_home and n in bundled_paths: continue",
-  "        sd = rdir / n; sds = str(sd)",
+  "        if r_idx == 0 and n in bundled_paths: continue",
+  "        sd = root / n; sds = str(sd)",
   "        if sds in seen: continue",
   "        try: st = os.lstat(sd)",
   "        except OSError: continue",
@@ -325,7 +529,13 @@ const PYTHON_HERMES_SKILLS_SECTION = [
   "        seen.add(sds); enabled_skills.append({'name': sname, 'path': sds, 'files': list_skill_files(sd)})",
 ];
 
-const PYTHON_HERMES_TOOLS_AND_PLUGINS_SECTION = [
+const PYTHON_HERMES_MCP_AND_PLUGINS_SECTION = [
+  "mcp_servers = []",
+  "raw_mcp = cfg.get('mcp_servers') if isinstance(cfg.get('mcp_servers'), dict) else {}",
+  "for k in sorted(raw_mcp.keys()):",
+  "    if isinstance(k, str):",
+  "        s = inspect_server(k, raw_mcp[k], f'mcp_servers.{k}', 'native')",
+  "        if s: mcp_servers.append(s)",
   "agent_cfg = cfg.get('agent') if isinstance(cfg.get('agent'), dict) else {}",
   "blocked = [t for t in (agent_cfg.get('disabled_toolsets') or []) if isinstance(t, str)] if isinstance(agent_cfg.get('disabled_toolsets'), list) else []",
   "tools_cfg = cfg.get('tools') if isinstance(cfg.get('tools'), dict) else {}",
@@ -343,7 +553,7 @@ const PYTHON_HERMES_TOOLS_AND_PLUGINS_SECTION = [
   "controls = {}",
   "for ck in ('auto_apply', 'auto_update_check_hours', 'clone_timeout_seconds', 'hook_callback_timeout', 'isolation', 'load_timeout_seconds'):",
   "    if ck in plugins_cfg and isinstance(plugins_cfg[ck], (bool, int, float, str)): controls[ck] = plugins_cfg[ck]",
-  "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': configured_folders, 'unresolvedDirectories': unresolved, 'disabledSkills': disabled_skills}, 'rawTools': {'blockedTools': blocked, 'extraToolKeys': extra_tool_keys}, 'rawPlugins': {'enabledPlugins': enabled_plugins, 'pluginEntries': plugin_entries, 'pluginDirs': plugin_dirs, 'controls': controls}}",
+  "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': configured_folders, 'unresolvedDirectories': unresolved, 'disabledSkills': disabled_skills}, 'mcpServers': mcp_servers, 'rawTools': {'blockedTools': blocked, 'extraToolKeys': extra_tool_keys}, 'rawPlugins': {'enabledPlugins': enabled_plugins, 'pluginEntries': plugin_entries, 'pluginDirs': plugin_dirs, 'controls': controls}}",
   "if bundled: out['skills']['bundled'] = bundled",
   "if unsupported_bundled: out['skills']['unsupportedBundledReason'] = unsupported_bundled",
   "sys.stdout.write(json.dumps(out))",
@@ -353,28 +563,45 @@ function buildHermesInspectPythonScript(sandboxRoot = "/sandbox"): string {
   return [
     ...buildPythonHelpers(sandboxRoot),
     ...PYTHON_HERMES_SKILLS_SECTION,
-    ...PYTHON_HERMES_TOOLS_AND_PLUGINS_SECTION,
+    ...PYTHON_HERMES_MCP_AND_PLUGINS_SECTION,
   ].join("\n");
 }
 
 function buildDeepAgentsInspectPythonScript(sandboxRoot = "/sandbox"): string {
   return [
     ...buildPythonHelpers(sandboxRoot),
-    "enabled_skills = []; seen = set()",
-    "for rdir in [ROOT / '.deepagents' / 'agent' / 'skills', ROOT / '.agents' / 'skills']:",
-    "    try: names = sorted(os.listdir(rdir))",
+    "ddir = ROOT / '.deepagents'",
+    "enabled_skills = []",
+    "sroot = ddir / 'agent' / 'skills'",
+    "try: names = sorted(os.listdir(sroot))",
+    "except OSError: names = []",
+    "for n in names:",
+    "    if n.startswith('.'): continue",
+    "    sd = sroot / n",
+    "    try: st = os.lstat(sd)",
     "    except OSError: continue",
-    "    for n in names:",
-    "        if n.startswith('.'): continue",
-    "        sd = rdir / n; sds = str(sd)",
-    "        if sds in seen: continue",
-    "        try: st = os.lstat(sd)",
-    "        except OSError: continue",
-    "        if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode): continue",
-    "        md = read_no_follow(sd / 'SKILL.md')",
-    "        if md is None: continue",
-    "        seen.add(sds); enabled_skills.append({'name': frontmatter_name(md, n), 'path': sds, 'files': list_skill_files(sd)})",
-    "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': [], 'unresolvedDirectories': [], 'disabledSkills': []}, 'rawTools': {'blockedTools': [], 'extraToolKeys': []}, 'rawPlugins': {}}",
+    "    if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode): continue",
+    "    md = read_no_follow(sd / 'SKILL.md')",
+    "    if md is None: continue",
+    "    enabled_skills.append({'name': frontmatter_name(md, n), 'path': str(sd), 'files': list_skill_files(sd)})",
+    "mcp_servers = []; seen_names = set(); conflict = None",
+    "for sk, fn, pfx in [('native', '.mcp.json', 'mcpServers'), ('legacy', '.nemoclaw-mcp.json', 'legacy.mcpServers')]:",
+    "    raw = read_no_follow(ddir / fn)",
+    "    if not raw: continue",
+    "    try: data = json.loads(raw)",
+    "    except Exception: continue",
+    "    srvs = data.get('mcpServers') if isinstance(data, dict) else None",
+    "    if not isinstance(srvs, dict): continue",
+    "    for k in sorted(srvs.keys()):",
+    "        if not isinstance(k, str): continue",
+    "        if k in seen_names:",
+    "            if conflict is None: conflict = k",
+    "            continue",
+    "        seen_names.add(k)",
+    "        s = inspect_server(k, srvs[k], f'{pfx}.{k}', sk)",
+    "        if s: mcp_servers.append(s)",
+    "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': [], 'unresolvedDirectories': [], 'disabledSkills': []}, 'mcpServers': mcp_servers, 'rawTools': {'blockedTools': [], 'extraToolKeys': []}, 'rawPlugins': {}}",
+    "if conflict: out['legacyMcpConflict'] = conflict",
     "sys.stdout.write(json.dumps(out))",
   ].join("\n");
 }
@@ -383,40 +610,185 @@ export function buildAgentToolingInspectCommand(
   agent: "openclaw" | "hermes" | "langchain-deepagents-code",
   sandboxRoot = "/sandbox",
 ): readonly string[] {
-  if (agent === "openclaw") {
-    return ["node", "-e", buildOpenClawInspectNodeScript(sandboxRoot)];
+  switch (agent) {
+    case "openclaw":
+      return ["node", "-e", buildOpenClawInspectNodeScript(sandboxRoot)];
+    case "hermes":
+      return [
+        "/bin/sh",
+        "-c",
+        `if [ -x /opt/hermes/.venv/bin/python ]; then exec /opt/hermes/.venv/bin/python -I -c "$1"; fi; exec python3 -I -c "$1"`,
+        "sh",
+        buildHermesInspectPythonScript(sandboxRoot),
+      ];
+    case "langchain-deepagents-code":
+      return [
+        "/bin/sh",
+        "-c",
+        `if [ -x /opt/venv/bin/python3 ]; then exec /opt/venv/bin/python3 -I -c "$1"; fi; exec python3 -I -c "$1"`,
+        "sh",
+        buildDeepAgentsInspectPythonScript(sandboxRoot),
+      ];
   }
-  if (agent === "hermes") {
-    return [
-      "sh",
-      "-c",
-      'if [ -x /opt/hermes/.venv/bin/python ]; then exec /opt/hermes/.venv/bin/python -I -c "$1"; fi; exec python3 -I -c "$1"',
-      "sh",
-      buildHermesInspectPythonScript(sandboxRoot),
-    ];
-  }
-  return [
-    "sh",
-    "-c",
-    'if [ -x /opt/venv/bin/python3 ]; then exec /opt/venv/bin/python3 -I -c "$1"; fi; exec python3 -I -c "$1"',
-    "sh",
-    buildDeepAgentsInspectPythonScript(sandboxRoot),
-  ];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === "string")
+    ? value.filter((item): item is string => typeof item === "string")
     : [];
+}
+
+function sanitizeAllowedStdioEnv(raw: unknown): {
+  readonly safe: Readonly<Record<string, string>>;
+  readonly droppedCount: number;
+} {
+  if (!isRecord(raw)) return { safe: {}, droppedCount: 0 };
+  const safe: Record<string, string> = {};
+  let droppedCount = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") continue;
+    if (isProvenSafeMcpStdioEnv(key, value)) safe[key] = value;
+    else droppedCount += 1;
+  }
+  return { safe, droppedCount };
+}
+
+function sanitizeAllowedRemoteHeaders(raw: unknown): {
+  readonly safe: Readonly<Record<string, string>>;
+  readonly droppedCount: number;
+} {
+  if (!isRecord(raw)) return { safe: {}, droppedCount: 0 };
+  const safe: Record<string, string> = {};
+  let droppedCount = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") continue;
+    if (isProvenSafeMcpLiteralHeader(key, value)) safe[key] = value;
+    else droppedCount += 1;
+  }
+  return { safe, droppedCount };
 }
 
 function parseObservedSkill(raw: unknown): ObservedSkillEntry | null {
   if (!isRecord(raw) || typeof raw.name !== "string" || typeof raw.path !== "string") return null;
   return { name: raw.name, path: raw.path, files: stringList(raw.files) };
+}
+
+function parseCredentialOrigin(
+  value: unknown,
+): "openshell-placeholder" | "env-template" | undefined {
+  return value === "openshell-placeholder" || value === "env-template" ? value : undefined;
+}
+
+function parseRemoteCredentialFields(raw: Record<string, unknown>): {
+  readonly fields: Partial<
+    Pick<ObservedRemoteMcpServer, "credentialEnv" | "credentialOrigin" | "authStyle" | "headerName">
+  >;
+  readonly rejectedHeader: boolean;
+} {
+  if (typeof raw.credentialEnv !== "string") return { fields: {}, rejectedHeader: false };
+  const authStyle = raw.authStyle === "header" ? "header" : "bearer";
+  const headerName = typeof raw.headerName === "string" ? raw.headerName : "Authorization";
+  if (!isAllowedMcpCredentialHeaderName(headerName, authStyle)) {
+    return { fields: {}, rejectedHeader: true };
+  }
+  const origin = parseCredentialOrigin(raw.credentialOrigin);
+  return {
+    fields: {
+      credentialEnv: raw.credentialEnv,
+      ...(origin ? { credentialOrigin: origin } : {}),
+      authStyle,
+      ...(typeof raw.headerName === "string" ? { headerName: raw.headerName } : {}),
+    },
+    rejectedHeader: false,
+  };
+}
+
+function parseRemoteServer(raw: Record<string, unknown>): ObservedRemoteMcpServer | null {
+  if (
+    typeof raw.name !== "string" ||
+    typeof raw.sourceField !== "string" ||
+    typeof raw.url !== "string"
+  ) {
+    return null;
+  }
+  const literalCount =
+    typeof raw.literalSecretHeaderCount === "number" ? raw.literalSecretHeaderCount : 0;
+  const headerCheck = sanitizeAllowedRemoteHeaders(raw.safeCustomHeaders);
+  const credCheck = parseRemoteCredentialFields(raw);
+  const unverified = raw.unverifiedTemplateHeader === true || credCheck.rejectedHeader;
+  return {
+    kind: "remote",
+    name: raw.name,
+    sourceField: raw.sourceField,
+    sourceKind: raw.sourceKind === "legacy" ? "legacy" : "native",
+    enabled: raw.enabled !== false,
+    transport: typeof raw.transport === "string" ? raw.transport : "",
+    url: raw.url,
+    ...(raw.embeddedCredentials === true ? { embeddedCredentials: true } : {}),
+    ...credCheck.fields,
+    safeCustomHeaders: headerCheck.safe,
+    ...(unverified ? { unverifiedTemplateHeader: true } : {}),
+    literalSecretHeaderCount: literalCount + headerCheck.droppedCount,
+    oauthConfigured: raw.oauthConfigured === true,
+  };
+}
+
+function sanitizeStdioCommandAndArgs(
+  command: string,
+  rawArgs: readonly string[],
+  reportedEmbedded: boolean,
+): { command: string; args: string[]; embeddedSecretArg: boolean } {
+  const trimmedCmd = command.trim();
+  const unsafeCmd = trimmedCmd.length > 0 && !isProvenSafeMcpStdioCommand(trimmedCmd);
+  const embeddedSecretArg =
+    reportedEmbedded || unsafeCmd || rawArgs.some((arg) => !isProvenSafeMcpStdioArg(arg));
+  return {
+    command: unsafeCmd ? "<unsafe-command>" : command,
+    args: embeddedSecretArg ? [] : [...rawArgs],
+    embeddedSecretArg,
+  };
+}
+
+function parseStdioServer(raw: Record<string, unknown>): ObservedStdioMcpServer | null {
+  if (
+    typeof raw.name !== "string" ||
+    typeof raw.sourceField !== "string" ||
+    typeof raw.command !== "string"
+  ) {
+    return null;
+  }
+  const envCheck = sanitizeAllowedStdioEnv(raw.safeEnv);
+  const rawSecretEnvCount = typeof raw.secretEnvCount === "number" ? raw.secretEnvCount : 0;
+  const sanitized = sanitizeStdioCommandAndArgs(
+    raw.command,
+    stringList(raw.args),
+    raw.embeddedSecretArg === true,
+  );
+  return {
+    kind: "stdio",
+    name: raw.name,
+    sourceField: raw.sourceField,
+    sourceKind: raw.sourceKind === "legacy" ? "legacy" : "native",
+    enabled: raw.enabled !== false,
+    command: sanitized.command,
+    args: sanitized.args,
+    ...(sanitized.embeddedSecretArg ? { embeddedSecretArg: true } : {}),
+    safeEnv: envCheck.safe,
+    secretEnvCount: rawSecretEnvCount + envCheck.droppedCount,
+    requiredFiles: stringList(raw.requiredFiles),
+    missingFiles: stringList(raw.missingFiles),
+  };
+}
+
+function parseMcpServer(raw: unknown): ObservedMcpServer | null {
+  if (!isRecord(raw)) return null;
+  if (raw.kind === "remote") return parseRemoteServer(raw);
+  if (raw.kind === "stdio") return parseStdioServer(raw);
+  return null;
 }
 
 type OmittedPluginItem = { id: string; sourceField: string; path?: string; reason: string };
@@ -524,50 +896,48 @@ function parseUnresolvedDirs(
   raw: unknown,
 ): ReadonlyArray<{ field: string; path: string; reason: string }> {
   if (!Array.isArray(raw)) return [];
-  const out: Array<{ field: string; path: string; reason: string }> = [];
-  for (const item of raw) {
-    if (
-      isRecord(item) &&
-      typeof item.field === "string" &&
-      typeof item.path === "string" &&
-      typeof item.reason === "string"
-    ) {
-      out.push({ field: item.field, path: item.path, reason: item.reason });
-    }
-  }
-  return out;
+  return raw.flatMap((d) =>
+    isRecord(d) &&
+    typeof d.field === "string" &&
+    typeof d.path === "string" &&
+    typeof d.reason === "string"
+      ? [{ field: d.field, path: d.path, reason: d.reason }]
+      : [],
+  );
 }
 
 function parseDisabledSkillItems(raw: unknown): ReadonlyArray<{ field: string; name: string }> {
   if (!Array.isArray(raw)) return [];
-  const out: Array<{ field: string; name: string }> = [];
-  for (const item of raw) {
-    if (isRecord(item) && typeof item.field === "string" && typeof item.name === "string") {
-      out.push({ field: item.field, name: item.name });
-    }
-  }
-  return out;
+  return raw.flatMap((d) =>
+    isRecord(d) && typeof d.field === "string" && typeof d.name === "string"
+      ? [{ field: d.field, name: d.name }]
+      : [],
+  );
 }
 
 function parseBundledSelection(
   raw: unknown,
 ): ObservedExportAgentTooling["skills"]["bundled"] | undefined {
   if (!isRecord(raw)) return undefined;
-  const out: { enabled?: boolean; include?: string[]; exclude?: string[] } = {};
-  if (typeof raw.enabled === "boolean") out.enabled = raw.enabled;
-  if (Array.isArray(raw.include)) out.include = stringList(raw.include);
-  if (Array.isArray(raw.exclude)) out.exclude = stringList(raw.exclude);
-  return Object.keys(out).length > 0 ? out : undefined;
+  const include = Array.isArray(raw.include) ? stringList(raw.include) : undefined;
+  const exclude = Array.isArray(raw.exclude) ? stringList(raw.exclude) : undefined;
+  const bundled = {
+    ...(typeof raw.enabled === "boolean" ? { enabled: raw.enabled } : {}),
+    ...(include ? { include } : {}),
+    ...(exclude ? { exclude } : {}),
+  };
+  return Object.keys(bundled).length > 0 ? bundled : undefined;
 }
 
 function parseSkillsSection(
   rawSkills: Record<string, unknown>,
 ): ObservedExportAgentTooling["skills"] {
-  const enabledSkills: ObservedSkillEntry[] = [];
-  for (const item of Array.isArray(rawSkills.enabledSkills) ? rawSkills.enabledSkills : []) {
-    const parsed = parseObservedSkill(item);
-    if (parsed) enabledSkills.push(parsed);
-  }
+  const enabledSkills = Array.isArray(rawSkills.enabledSkills)
+    ? rawSkills.enabledSkills.flatMap((s) => {
+        const parsed = parseObservedSkill(s);
+        return parsed ? [parsed] : [];
+      })
+    : [];
   const bundled = parseBundledSelection(rawSkills.bundled);
   return {
     enabledSkills,
@@ -619,20 +989,29 @@ function parseToolSettingsSection(
 
 export function parseAgentToolingInspectOutput(
   agent: "openclaw" | "hermes" | "langchain-deepagents-code",
-  rawStdout: string,
+  stdout: string,
 ): ObservedExportAgentTooling {
-  if (Buffer.byteLength(rawStdout, "utf8") > AGENT_TOOLING_OUTPUT_MAX_BYTES) {
-    throw new Error("Live agent tooling inspection output exceeded the size budget.");
+  if (Buffer.byteLength(stdout, "utf8") > AGENT_TOOLING_OUTPUT_MAX_BYTES) {
+    throw new Error("Agent tooling inspection output exceeded the size limit.");
   }
-  const parsed: unknown = JSON.parse(rawStdout);
-  if (!isRecord(parsed)) {
-    throw new Error("Live agent tooling inspection returned a non-object payload.");
+  const parsed: unknown = JSON.parse(stdout);
+  if (!isRecord(parsed) || !isRecord(parsed.skills)) {
+    throw new Error("Agent tooling inspection output is malformed.");
   }
-  const rawSkills = isRecord(parsed.skills) ? parsed.skills : {};
+  const mcpServers = Array.isArray(parsed.mcpServers)
+    ? parsed.mcpServers.flatMap((s) => {
+        const server = parseMcpServer(s);
+        return server ? [server] : [];
+      })
+    : [];
   const rawTools = isRecord(parsed.rawTools) ? parsed.rawTools : {};
   const rawPlugins = isRecord(parsed.rawPlugins) ? parsed.rawPlugins : {};
   return {
-    skills: parseSkillsSection(rawSkills),
+    skills: parseSkillsSection(parsed.skills),
+    mcpServers,
+    ...(typeof parsed.legacyMcpConflict === "string"
+      ? { legacyMcpConflict: parsed.legacyMcpConflict }
+      : {}),
     toolSettings: parseToolSettingsSection(agent, rawTools, rawPlugins),
   };
 }

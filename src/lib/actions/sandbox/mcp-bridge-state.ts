@@ -10,6 +10,7 @@ import {
 import type { SandboxEntry } from "../../state/registry";
 import {
   findAmbiguousMcpCredentialTarget,
+  findDerivedMcpResourceCollision,
   type McpCredentialTarget,
 } from "../../domain/mcp-credential-target";
 import type { McpSourceEntry } from "./mcp-bridge-contracts";
@@ -83,18 +84,16 @@ export function assertNoDerivedResourceCollision(
   providerName: string | undefined,
   policyName: string,
 ): void {
-  for (const entry of Object.values(bridges)) {
-    if (entry.server === server) continue;
-    const providerCollision =
-      providerName !== undefined &&
-      entry.providerName !== undefined &&
-      entry.providerName === providerName;
-    if (providerCollision || entry.policyName === policyName) {
-      throw new McpBridgeError(
-        `MCP server '${server}' conflicts with existing server '${entry.server}' after OpenShell resource-name normalization. Choose a name that differs beyond case, hyphens, and underscores.`,
-        2,
-      );
-    }
+  const existing = Object.values(bridges).filter((entry) => entry.server !== server);
+  const collision = findDerivedMcpResourceCollision([
+    ...existing,
+    { server, policyName, providerName },
+  ]);
+  if (collision) {
+    throw new McpBridgeError(
+      `MCP server '${server}' conflicts with existing server '${collision.conflict.server}' after OpenShell resource-name normalization. Choose a name that differs beyond case, hyphens, and underscores.`,
+      2,
+    );
   }
 }
 

@@ -55,10 +55,20 @@ function consumerEnvironment(values: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...environment, ...(protoc ? { PROTOC: protoc } : {}), ...values };
 }
 
+export interface V1CompiledApiEndpoint {
+  readonly host: string;
+  readonly port: number;
+  readonly path: string;
+  readonly protocol: string;
+  readonly rules: ReadonlyArray<{ readonly method: string; readonly path: string }>;
+}
+
 export interface V1ParseEvidence {
   revision: typeof V1ALPHA1_CHECKED_REVISION;
   /** The document as the pinned v1 SDK parsed it, after v1 defaulting. */
   document: Record<string, any>;
+  /** Each `kind: api` integration compiled by `nemoclaw_openshell::api::definition`. */
+  apiProfiles?: Readonly<Record<string, { readonly endpoints: readonly V1CompiledApiEndpoint[] }>>;
 }
 
 /** Extract the pinned v1 revision with the consumer example into `consumer`, which must not exist. */
@@ -100,6 +110,15 @@ function prepareSharedWorkspace(root: string) {
   return { root, consumer, shared: true };
 }
 
+function readOptionalApiProfiles(filePath: string): V1ParseEvidence["apiProfiles"] | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8")) as V1ParseEvidence["apiProfiles"];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 function prepareWorkspace() {
   const cache = process.env.NEMOCLAW_V1_CONSUMER_CACHE_DIR;
   if (cache) return prepareSharedWorkspace(cache);
@@ -124,6 +143,7 @@ export function createV1ParseConsumer() {
       const invocation = fs.mkdtempSync(path.join(root, "parse-"));
       const input = path.join(invocation, "export.yaml");
       const output = path.join(invocation, "document.json");
+      const apiProfilesOutput = path.join(invocation, "api-profiles.json");
       try {
         fs.writeFileSync(input, raw, { mode: 0o600 });
         try {
@@ -146,6 +166,7 @@ export function createV1ParseConsumer() {
                 CARGO_PROFILE_DEV_DEBUG: "0",
                 NEMOCLAW_V1_CONFIG_INPUT: input,
                 NEMOCLAW_V1_DOCUMENT_OUTPUT: output,
+                NEMOCLAW_V1_API_PROFILES_OUTPUT: apiProfilesOutput,
               }),
               maxBuffer: 10 * 1024 * 1024,
               stdio: "pipe",
@@ -159,9 +180,11 @@ export function createV1ParseConsumer() {
               `stderr tail:\n${failure.stderr?.toString().slice(-1_000) ?? ""}`,
           );
         }
+        const apiProfiles = readOptionalApiProfiles(apiProfilesOutput);
         return {
           revision: V1ALPHA1_CHECKED_REVISION,
           document: JSON.parse(fs.readFileSync(output, "utf8")),
+          ...(apiProfiles ? { apiProfiles } : {}),
         };
       } finally {
         fs.rmSync(invocation, { force: true, recursive: true });
@@ -217,6 +240,7 @@ export interface V1ParseSummary {
       imageRef: string;
       integrationRefs: string[];
       skillDirectories?: Array<{ folder?: string; skill?: string }>;
+      mcpServers?: string[];
     }
   >;
   /** Each integration's API endpoints, which name the search provider, and its key reference. */
@@ -233,6 +257,8 @@ export function summarizeV1Parse(evidence: V1ParseEvidence): V1ParseSummary {
         const directories = sandbox.agent?.skills?.directories as
           | Array<{ folder?: string; skill?: string }>
           | undefined;
+        const servers = sandbox.agent?.mcp?.servers as Record<string, unknown> | undefined;
+        const mcpServerNames = servers ? Object.keys(servers).sort() : [];
         return [
           name,
           {
@@ -240,6 +266,7 @@ export function summarizeV1Parse(evidence: V1ParseEvidence): V1ParseSummary {
             imageRef: sandbox.image?.ref,
             integrationRefs: sandbox.agent.integration_refs ?? sandbox.agent.integrationRefs ?? [],
             ...(directories && directories.length > 0 ? { skillDirectories: directories } : {}),
+            ...(mcpServerNames.length > 0 ? { mcpServers: mcpServerNames } : {}),
           },
         ];
       }),

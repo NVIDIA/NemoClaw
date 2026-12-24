@@ -11,6 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { HERMES_INTERFACE_DEFAULTS } from "../../../../src/lib/config/model.ts";
+import { deriveMcpBridgePolicyKey } from "../../../../src/lib/domain/mcp-credential-target.ts";
 import { hasExportExcludedMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
 import {
   exportedExplicitPolicy,
@@ -43,8 +44,16 @@ import {
   parseConfigExport,
 } from "./config-export-validation.ts";
 
+export interface HermesExpectedMcpIntegration {
+  readonly endpoints: readonly string[];
+  readonly credentialReference: string;
+  readonly sandboxEnv?: string;
+}
+
 export interface HermesPublishedToolingExpectations {
   readonly skillDirectories?: ReadonlyArray<{ folder?: string; skill?: string }>;
+  readonly mcpServers?: readonly string[];
+  readonly mcpIntegrations?: Readonly<Record<string, HermesExpectedMcpIntegration>>;
   readonly reportSubstrings?: readonly string[];
 }
 
@@ -183,18 +192,30 @@ function expectedHermesConsumerEvidence(
   input: HermesConfigExportLiveInput,
   imageRef = V1_IMAGE_REF_PLACEHOLDER,
 ): V1ParseSummary {
-  const skillDirectories = input.publishedTooling?.skillDirectories?.map((entry) => ({ ...entry }));
+  const tooling = input.publishedTooling;
+  const mcpIntegrations = tooling?.mcpIntegrations ?? {};
+  const skillDirectories = tooling?.skillDirectories?.map((entry) => ({ ...entry }));
+  const mcpServers = tooling?.mcpServers ? [...tooling.mcpServers].sort() : undefined;
   return {
     revision: V1ALPHA1_CHECKED_REVISION,
     sandboxes: {
       [input.sandboxName]: {
         harnessKind: "nvidia.fabric.hermes",
         imageRef,
-        integrationRefs: [],
+        integrationRefs: Object.keys(mcpIntegrations),
         ...(skillDirectories && skillDirectories.length > 0 ? { skillDirectories } : {}),
+        ...(mcpServers && mcpServers.length > 0 ? { mcpServers } : {}),
       },
     },
-    integrations: {},
+    integrations: Object.fromEntries(
+      Object.entries(mcpIntegrations).map(([name, integration]) => [
+        name,
+        {
+          endpoints: [...integration.endpoints],
+          credentialReference: integration.credentialReference,
+        },
+      ]),
+    ),
   };
 }
 
@@ -488,9 +509,12 @@ export async function verifyHermesConfigExportLive(
     sandboxName: input.sandboxName,
     scope: "base",
   });
-  // Compare in the export's own projection (TLS spellings, omitted sections), not a second copy.
+  // Compare in the export's own projection (TLS spellings, omitted sections, migrated MCP bridges), not a second copy.
+  const migratedMcpPolicies = new Set(
+    (input.publishedTooling?.mcpServers ?? []).map((server) => deriveMcpBridgePolicyKey(server)),
+  );
   const expectedPolicy = policy.ok
-    ? exportedExplicitPolicy(YAML.parse(policy.value.document))
+    ? exportedExplicitPolicy(YAML.parse(policy.value.document), migratedMcpPolicies)
     : null;
   const consumer = await validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
 
@@ -547,8 +571,14 @@ export async function verifyHermesConfigExportLive(
   const expectedReportSubstrings = input.publishedTooling?.reportSubstrings ?? [];
   const observedSkills = sandbox.agent.skills?.directories ?? [];
   const expectedSkills = input.publishedTooling?.skillDirectories ?? [];
+  const observedMcpServers = Object.keys(sandbox.agent.mcp?.servers ?? {}).sort();
+  const expectedMcpServers = [...(input.publishedTooling?.mcpServers ?? [])].sort();
+  const observedIntegrationRefs = sandbox.agent.integrationRefs ?? [];
+  const expectedIntegrationRefs = Object.keys(input.publishedTooling?.mcpIntegrations ?? {});
   const toolingMatches =
     isDeepStrictEqual(observedSkills, expectedSkills) &&
+    isDeepStrictEqual(observedMcpServers, expectedMcpServers) &&
+    isDeepStrictEqual(observedIntegrationRefs, expectedIntegrationRefs) &&
     expectedReportSubstrings.every(
       (line) => nemoclawRaw.includes(line) && nemohermesRaw.includes(line),
     );

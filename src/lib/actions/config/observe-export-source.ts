@@ -58,8 +58,8 @@ function canonicalizeEffectivePolicy(document: string): CanonicalExportPolicy {
     throw new Error("Effective policy must be credential-free.");
   }
   // OpenShell builds each `_provider_*` entry from an attached provider profile, such as Brave's
-  // `access: read-write`, which the shipped schema rejects. The export omits those entries, so only
-  // the rest of the policy must satisfy the schema.
+  // `access: read-write` or endpointless MCP provider rules, which the shipped schema rejects. The
+  // export omits those entries, so only the rest of the policy must satisfy the schema.
   parseAndValidateSandboxPolicy(stripProviderComposedPolicies(document));
   const parsed = parseOpenShellPolicy(document).policy;
   const canonical = YAML.stringify(sortCanonicalMappings(parsed), {
@@ -98,8 +98,8 @@ const LIVE_READ_SOURCE_LABELS = {
   "inference-route": "live gateway inference route",
   "provider-metadata": "live inference provider metadata",
   "web-search-provider": "live web-search provider metadata",
-  "mcp-providers": "live tool provider metadata",
-  "agent-tooling": "live agent skills and tool configuration",
+  "mcp-providers": "live MCP and tool provider metadata",
+  "agent-tooling": "live agent skills, MCP, and tool configuration",
   "managed-serving": "managed serving runtime",
   "ollama-serving": "live Ollama daemon and proxy mapping",
   "effective-policy": "effective OpenShell policy",

@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
-import crypto from "node:crypto";
 
 import { resolveOpenshell } from "../../adapters/openshell/resolve";
+import {
+  deriveMcpBridgeProviderName,
+  isValidMcpServerName,
+} from "../../domain/mcp-credential-target";
 import { diagnosticPreview, isValidName, NAME_ALLOWED_FORMAT } from "../../sandbox-name-contract";
 import {
   inspectMcpDeniedToolSelectors,
@@ -36,7 +39,6 @@ export {
   preflightMcpServerUrlResolvedTarget,
 } from "./mcp-bridge-url-validation";
 
-const VALID_SERVER_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const VALID_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const OPENSHELL_REVISIONED_CREDENTIAL_NAME_RE = /^v[0-9]+_[A-Za-z0-9_]+$/;
 const OPENSHELL_STABLE_CREDENTIAL_NAME_RE = /^s[a-f0-9]{64}_[A-Za-z0-9_]+$/;
@@ -170,7 +172,6 @@ const OPENSHELL_REWRITTEN_CHILD_ENV_KEYS = new Set(
 // service credential alias instead of a process-control name.
 const SANDBOX_RUNTIME_CONTROL_ENV_KEYS = new Set(childVisibleCredentialManifest.runtimeControlKeys);
 const SANDBOX_RUNTIME_CONTROL_ENV_PREFIXES = childVisibleCredentialManifest.runtimeControlPrefixes;
-const MCP_PROVIDER_HASH_BYTES = 8;
 export function validateSandboxName(name: string): void {
   if (!isValidName(name)) {
     throw new McpBridgeError(
@@ -181,7 +182,7 @@ export function validateSandboxName(name: string): void {
 }
 
 export function validateMcpServerName(name: string): void {
-  if (!VALID_SERVER_RE.test(name)) {
+  if (!isValidMcpServerName(name)) {
     throw new McpBridgeError(
       `Invalid MCP server name ${diagnosticPreview(name)}. Names must start with a letter and contain only letters, digits, hyphens, and underscores.`,
       2,
@@ -536,20 +537,5 @@ export function buildMcpBridgeProviderName(
   if (instanceId !== undefined && !/^[a-f0-9]{16}$/.test(instanceId)) {
     throw new McpBridgeError("Invalid MCP provider instance ID.");
   }
-  const serverSlug = server
-    .toLowerCase()
-    .replace(/_/g, "-")
-    .replace(/[^a-z0-9-]/g, "-");
-  const rawBase = `${sandboxName}-mcp-${server}${instanceId ? `-${instanceId}` : ""}`;
-  const base = `${sandboxName}-mcp-${serverSlug}${instanceId ? `-${instanceId}` : ""}`
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  if (base.length <= 63 && base === rawBase) return base;
-  const hash = crypto
-    .createHash("sha256")
-    .update(`${sandboxName}:${server}:${instanceId ?? "stable"}`)
-    .digest("hex")
-    .slice(0, MCP_PROVIDER_HASH_BYTES * 2);
-  const suffix = `-${hash}`;
-  return `${base.slice(0, 63 - suffix.length).replace(/-+$/g, "")}${suffix}`;
+  return deriveMcpBridgeProviderName(sandboxName, server, instanceId);
 }
