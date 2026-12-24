@@ -89,6 +89,7 @@ export interface E2eCatalogueTarget {
   runnerKey: string;
   owningPaths: readonly string[];
   releaseRequired: boolean;
+  explicitOnly?: boolean;
   timeoutMinutes: number;
   installMode: E2eInstallMode;
   installNonInteractive: boolean;
@@ -522,6 +523,45 @@ export function catalogueExclusionReason(id: string): string | undefined {
     : undefined;
 }
 
+const GPU_E2E_TARGET = dockerOnlyTarget("gpu-e2e", {
+  displayName: "Inference: validates GPU Ollama plus Ollama and vLLM configuration export",
+  agentRuntime: "openclaw",
+  environmentOrInferenceEndpoint: "NVIDIA GPU runner; local Ollama and managed vLLM",
+  profile: "standard",
+  runner: "linux-amd64-gpu-rtxpro6000-latest-1",
+  timeoutMinutes: 150,
+  installMode: "authenticated",
+  restoreCli: true,
+  exposeCliBin: true,
+  owningPaths: [
+    "test/e2e/live/config-export/config-export-validation.ts",
+    "test/e2e/live/config-export/config-export-inference-local.ts",
+    "test/e2e/live/gpu-e2e-helpers.ts",
+    "test/e2e/live/gpu-e2e-ollama.ts",
+    "test/e2e/fixtures/native-local-chat.ts",
+    "test/e2e/live/hermes-cli-adapter-live.ts",
+    "src/lib/inference/ollama/proxy.ts",
+    "src/lib/inference/ollama/proxy-observation.ts",
+    "scripts/ollama-auth-proxy.mts",
+    "src/lib/adapters/config/live-export-source.ts",
+    "src/lib/config/model.ts",
+    "src/lib/config/schema.ts",
+    "src/lib/config/v1alpha1-export.ts",
+    "src/lib/domain/config/export-document.ts",
+    "src/lib/domain/config/verify-export-source.ts",
+    "src/lib/inference/local-model-profile/cleanup.ts",
+    "src/lib/inference/serving/vllm-export-runtime.ts",
+  ],
+  environment: {
+    ...nonInteractive,
+    NEMOCLAW_MODEL: "qwen3.5:9b",
+    NEMOCLAW_PROVIDER: "ollama",
+    NEMOCLAW_OLLAMA_PULL_TIMEOUT: "2400",
+    NEMOCLAW_SANDBOX_NAME: "e2e-gpu-ollama",
+    OPENSHELL_GATEWAY: "nemoclaw",
+  },
+});
+
 export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
   managedRuntimeTarget("agent-turn-latency", {
     displayName: "Performance: bounds hosted inference turns for OpenClaw and Hermes",
@@ -903,44 +943,17 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       NEMOCLAW_OLLAMA_PROXY_PORT: "11435",
     },
   }),
-  dockerOnlyTarget("gpu-e2e", {
-    displayName: "Inference: validates GPU Ollama plus Ollama and vLLM configuration export",
-    agentRuntime: "openclaw",
-    environmentOrInferenceEndpoint: "NVIDIA GPU runner; local Ollama and managed vLLM",
-    profile: "standard",
-    runner: "linux-amd64-gpu-rtxpro6000-latest-1",
-    timeoutMinutes: 150,
-    installMode: "authenticated",
-    restoreCli: true,
-    exposeCliBin: true,
-    owningPaths: [
-      "test/e2e/live/config-export/config-export-validation.ts",
-      "test/e2e/live/config-export/config-export-inference-local.ts",
-      "test/e2e/live/gpu-e2e-helpers.ts",
-      "test/e2e/live/gpu-e2e-ollama.ts",
-      "test/e2e/fixtures/native-local-chat.ts",
-      "test/e2e/live/hermes-cli-adapter-live.ts",
-      "src/lib/inference/ollama/proxy.ts",
-      "src/lib/inference/ollama/proxy-observation.ts",
-      "scripts/ollama-auth-proxy.mts",
-      "src/lib/adapters/config/live-export-source.ts",
-      "src/lib/config/model.ts",
-      "src/lib/config/schema.ts",
-      "src/lib/config/v1alpha1-export.ts",
-      "src/lib/domain/config/export-document.ts",
-      "src/lib/domain/config/verify-export-source.ts",
-      "src/lib/inference/local-model-profile/cleanup.ts",
-      "src/lib/inference/serving/vllm-export-runtime.ts",
-    ],
-    environment: {
-      ...nonInteractive,
-      NEMOCLAW_MODEL: "qwen3.5:9b",
-      NEMOCLAW_PROVIDER: "ollama",
-      NEMOCLAW_OLLAMA_PULL_TIMEOUT: "2400",
-      NEMOCLAW_SANDBOX_NAME: "e2e-gpu-ollama",
-      OPENSHELL_GATEWAY: "nemoclaw",
-    },
-  }),
+  GPU_E2E_TARGET,
+  {
+    ...GPU_E2E_TARGET,
+    id: "gpu-vllm-export",
+    displayName: "Inference: validates managed vLLM export and final-consumer retirement",
+    environmentOrInferenceEndpoint: "NVIDIA GPU runner; managed vLLM",
+    explicitOnly: true,
+    releaseRequired: false,
+    shard: "vllm",
+    selector: "^config-export-inference-local.+Managed.vLLM.",
+  },
   managedRuntimeTarget("full-e2e", {
     displayName: "OpenClaw: installs, onboards, and completes an agent turn",
     agentRuntime: "openclaw",
@@ -1860,6 +1873,9 @@ export function validateE2eTargetCatalogue(
       );
     }
     displayNames.add(entry.displayName);
+    if (entry.explicitOnly !== undefined && typeof entry.explicitOnly !== "boolean") {
+      throw new Error(`E2E target ${entry.id} has an invalid explicit-only selection flag`);
+    }
     if (!TEST_FILE_PATTERN.test(entry.testFile)) {
       throw new Error(`E2E target ${entry.id} has an invalid test file`);
     }
@@ -1987,7 +2003,9 @@ export function isPrCandidateCatalogueTarget(target: E2eCatalogueTarget): boolea
 }
 
 export function isPrAdvisorSelectableCatalogueTarget(target: E2eCatalogueTarget): boolean {
-  return target.prAdvisorSelectable || isPrCandidateCatalogueTarget(target);
+  return (
+    !target.explicitOnly && (target.prAdvisorSelectable || isPrCandidateCatalogueTarget(target))
+  );
 }
 
 export function catalogueRecommendationSelectorIds(): string[] {
@@ -2012,7 +2030,7 @@ export function catalogueTargetsForChangedFiles(
       entry.owningPaths.some((owner) => pathMatches(file, owner)),
     );
     // Native hosted behavior is qualified only by explicit selection until Slice 2 lands.
-    if (entry.profile === "hosted-inference") return false;
+    if (entry.explicitOnly || entry.profile === "hosted-inference") return false;
     return shared || ownsSource || files.includes(entry.testFile);
   });
 }

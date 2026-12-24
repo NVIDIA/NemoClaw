@@ -993,7 +993,7 @@ first exact-name workspace ID, verifies that ID again, and deletes only that ID.
 It does not restore source copying, source installation, the legacy suite selector,
 or scheduled Brev coverage.
 Each push to `main` selects E2E work from the changed files.
-Manual GPU validation must use `gpu-e2e`.
+Manual GPU validation must use `gpu-e2e`, or `gpu-vllm-export` for the two managed vLLM export cases.
 It must not provision a generic Brev VM.
 
 ## Credential-free tests
@@ -1406,6 +1406,10 @@ The Hermes attached-Ollama scenario onboards Hermes on the host Ollama service a
 succeeds with the Hermes harness and reports the context window onboarding recorded, at least 64000 tokens (#15307).
 Unit tests build that startup profile by hand, so only this scenario observes what real Hermes onboarding records.
 The existing CUDA, authentication, and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
+Select `targets=gpu-vllm-export` to run only the initial and after-retirement managed vLLM export cases.
+This explicit selector retains the GPU runner, 150-minute target deadline, credentials, assertions, and cleanup.
+It writes evidence under `gpu-e2e/vllm`; its result does not qualify the four Ollama cases.
+Default, changed-file, and `gpu-e2e` selections retain the complete target without adding the focused selection.
 The fixture retries read-only daemon readiness checks on connection refusal or curl
 timeout, for at most 20 reads. It records each attempt and stops on any other failure; model
 preparation, onboarding, and export mutations are not retried.

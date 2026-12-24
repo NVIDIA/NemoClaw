@@ -79,7 +79,9 @@ describe("E2E workflow plan", () => {
       credentialFreeTestMatrix(discoverCredentialFreeTests(), ["docker"]),
     );
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
+      E2E_TARGET_CATALOGUE.filter(
+        (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+      ).length,
     );
     expect(
       plan.coverageMatrix.reduce<Record<string, number>>((counts, row) => {
@@ -87,8 +89,9 @@ describe("E2E workflow plan", () => {
         return counts;
       }, {}),
     ).toEqual({
-      catalogue: E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference")
-        .length,
+      catalogue: E2E_TARGET_CATALOGUE.filter(
+        (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+      ).length,
       "typed-registry": 3,
       "shared-e2e": 1,
       "retained-workflow": 14,
@@ -974,7 +977,9 @@ describe("E2E workflow plan", () => {
     );
 
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
+      E2E_TARGET_CATALOGUE.filter(
+        (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+      ).length,
     );
     expect(plan.selectedJobs).toEqual([]);
     expect(plan.matrix).toEqual([]);
