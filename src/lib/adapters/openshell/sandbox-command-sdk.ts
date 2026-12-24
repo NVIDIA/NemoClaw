@@ -39,10 +39,12 @@ type SdkClient = Readonly<{
 }>;
 
 export type SdkOpenShellSandboxCommandExecutorDeps = Readonly<{
+  closeTimeoutMs?: number;
   connect?: (target: OpenShellGatewayTarget, signal?: AbortSignal) => Promise<SdkClient>;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
   loadSdk?: OpenShellSdkConnectionDeps["loadSdk"];
+  onCleanupTimeout?: (message: string) => void;
   stderr?: (data: Buffer) => void;
   stdout?: (data: Buffer) => void;
 }>;
@@ -126,12 +128,29 @@ async function consumeExecStream(
   return exitCode;
 }
 
-async function closeSdkClient(client: SdkClient | undefined): Promise<void> {
+const DEFAULT_CLIENT_CLOSE_TIMEOUT_MS = 1_000;
+
+async function closeSdkClient(
+  client: SdkClient | undefined,
+  timeoutMs: number,
+  onCleanupTimeout?: (message: string) => void,
+): Promise<void> {
   if (!client?.close) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closePromise = Promise.resolve()
+    .then(() => client.close?.())
+    .catch(() => {});
+  const timeoutPromise = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      onCleanupTimeout?.(`OpenShell SDK client close timed out after ${String(timeoutMs)}ms.`);
+      resolve();
+    }, timeoutMs);
+    timer.unref?.();
+  });
   try {
-    await client.close();
-  } catch {
-    // Best-effort cleanup when closing a cancelled or completed SDK client.
+    await Promise.race([closePromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -139,6 +158,8 @@ async function connectWithCancellation(
   connect: (target: OpenShellGatewayTarget, signal?: AbortSignal) => Promise<SdkClient>,
   target: OpenShellGatewayTarget,
   signal: AbortSignal | undefined,
+  closeTimeoutMs: number,
+  onCleanupTimeout?: (message: string) => void,
 ): Promise<SdkClient> {
   if (signal?.aborted) throw abortCommandError();
   const controller = new AbortController();
@@ -151,14 +172,14 @@ async function connectWithCancellation(
   const connectPromise = connect(target, controller.signal);
   void connectPromise.then(
     async (lateClient) => {
-      if (cancelled) await closeSdkClient(lateClient);
+      if (cancelled) await closeSdkClient(lateClient, closeTimeoutMs, onCleanupTimeout);
     },
     () => {},
   );
   try {
     const client = await raceWithSignal(connectPromise, controller.signal);
     if (cancelled || signal?.aborted) {
-      await closeSdkClient(client);
+      await closeSdkClient(client, closeTimeoutMs, onCleanupTimeout);
       throw abortCommandError();
     }
     return client;
@@ -177,6 +198,7 @@ export function createSdkOpenShellSandboxCommandExecutor(
 ): Readonly<{
   runStreaming(request: OpenShellSandboxCommandRequest): Promise<OpenShellSandboxCommandCompletion>;
 }> {
+  const closeTimeoutMs = deps.closeTimeoutMs ?? DEFAULT_CLIENT_CLOSE_TIMEOUT_MS;
   const connect =
     deps.connect ??
     (async (target, signal) =>
@@ -207,7 +229,13 @@ export function createSdkOpenShellSandboxCommandExecutor(
 
       let client: SdkClient | undefined;
       try {
-        client = await connectWithCancellation(connect, request.target, request.signal);
+        client = await connectWithCancellation(
+          connect,
+          request.target,
+          request.signal,
+          closeTimeoutMs,
+          deps.onCleanupTimeout,
+        );
         const stream = client.sandbox.execStream(request.sandboxName, [...request.command], {
           noLoginShell: true,
           ...(request.signal ? { signal: request.signal } : {}),
@@ -219,7 +247,7 @@ export function createSdkOpenShellSandboxCommandExecutor(
       } catch (error) {
         return { outcome: commandFailure(error), release: () => {} };
       } finally {
-        await closeSdkClient(client);
+        await closeSdkClient(client, closeTimeoutMs, deps.onCleanupTimeout);
       }
     },
   };
