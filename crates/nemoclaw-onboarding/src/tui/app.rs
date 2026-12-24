@@ -123,6 +123,7 @@ pub(crate) struct JourneyWizard {
     /// Whether answers naming a file on this machine, such as a local NIM's
     /// NGC key file, are checked against it. Only a real run reads the
     /// machine.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(super) check_host_files: bool,
 }
 
@@ -729,16 +730,25 @@ impl JourneyWizard {
             && question.id().ends_with("/ngcCredential/file")
             && let Some(Value::String(path)) = answer
             && path.starts_with('/')
-            // A remote engine's key file is on that engine's host.
-            && self
+        {
+            let engine = self
                 .state
                 .values()
                 .pointer("/spec/gateway/target/docker/engine")
-                .and_then(Value::as_str)
-                .is_none_or(|engine| nemoclaw_sdk::config::engine_socket(engine).is_some())
-            && let Some(problem) = crate::local_nim::ngc_key_problem(std::path::Path::new(path))
-        {
-            return Err(problem);
+                .and_then(Value::as_str);
+            let socket = engine.map(nemoclaw_sdk::config::engine_socket);
+            // A remote engine's key file is on that engine's host.
+            if socket.is_some_and(|socket| socket.is_none()) {
+                return Ok(());
+            }
+            let rootless = socket
+                .flatten()
+                .is_some_and(crate::local_nim::rootless_engine);
+            if let Some(problem) =
+                crate::local_nim::ngc_key_problem(std::path::Path::new(path), !rootless)
+            {
+                return Err(problem);
+            }
         }
         #[cfg(not(unix))]
         let _ = (question, answer);

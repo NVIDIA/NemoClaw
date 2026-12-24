@@ -87,6 +87,13 @@ Onboarding reads the machine's GPUs with `nvidia-smi` and offers each qualified 
 | Nemotron 3 Nano 30B, FP8 (default) | Linux on AMD64 with at least 32 GiB of memory; one NVIDIA GPU with 40 GiB of memory, compute capability 8.9 or later, and driver 580 or later |
 | Llama 3.1 8B Instruct, BF16 | The same |
 
+Onboarding checks only these.
+When the service starts, it also needs the following, and apply stops before the model download if they're missing:
+
+- 40 GiB of free memory on the GPU and 52 GiB of available host memory.
+- Free disk where Docker keeps its volumes: 56 GiB for Nemotron 3 Nano and 48 GiB for Llama 3.1 8B, which is the model cache plus 16 GiB.
+- The NVIDIA Container Toolkit, so Docker can give the container the GPU.
+
 If the GPUs can't be read, you skip the GPU check with Esc, or no model fits, the provider question doesn't offer Local NVIDIA NIM and says why, and it names each model that doesn't fit.
 On a machine with several GPUs, the saved file selects the GPU that was checked by UUID in the service's `container.gpuDevices`, so the file is specific to that machine.
 
@@ -95,6 +102,9 @@ Choosing Local NVIDIA NIM does the following:
 - Replaces the route's hosted provider with a `local-nim` service and a provider that refers to it.
 - Writes the model's qualified service settings, and the agent settings it was qualified with: only the read and write tools, no bundled skills, tool search, or Code Mode, a 2,048-token output limit, and temperature 0.
 - Asks for the absolute path of a file on the Docker host that holds your NGC API key, readable by UID 1000. NIM reads the key to download the model; the YAML holds only the path. Onboarding refuses a file that doesn't exist, doesn't hold a single key, or that UID 1000 can't read, and says how to fix it; it doesn't check that NGC accepts the key.
+It accepts a file it can't look at itself, such as one under `/root`, since Docker mounts the file as root.
+With rootless Docker, or Docker that remaps user namespaces, UID 1000 in the container is another user on the host, so make the file readable by that user.
+Onboarding skips the owner check for a rootless Docker socket under `/run/user/`, and can't tell when Docker remaps user namespaces.
 - Asks for the NIM image. Releases don't publish NIM images, so [build the image for the model](../build-deploy/build.md#building-a-runtime-image) with NGC access. Onboarding offers only images built for the chosen model.
 
 Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced, except settings you changed while it was chosen.

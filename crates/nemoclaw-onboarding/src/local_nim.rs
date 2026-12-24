@@ -75,8 +75,10 @@ fn unfit(model: &NimModel, capacity: &Capacity) -> Option<String> {
 /// it reads the key: a regular file that UID 1000 in group 0 can read,
 /// holding one printable key. Never says what the file holds. Whether NGC
 /// accepts the key isn't checked here.
+/// `check_owner` is false when the engine maps NIM's UID to another host
+/// user, as rootless Docker does; then the file's owner isn't checked.
 #[cfg(unix)]
-pub(crate) fn ngc_key_problem(path: &std::path::Path) -> Option<String> {
+pub(crate) fn ngc_key_problem(path: &std::path::Path, check_owner: bool) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let shown = path.display();
     let metadata = match std::fs::metadata(path) {
@@ -86,6 +88,9 @@ pub(crate) fn ngc_key_problem(path: &std::path::Path) -> Option<String> {
                 "{shown} doesn't exist. Save your NGC API key in a file on this machine and give its path."
             ));
         }
+        // Docker reads the file as root to mount it, so one the onboarding
+        // user can't look at may still be NIM's to read.
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return None,
         Err(error) => return Some(format!("{shown} can't be checked: {error}.")),
     };
     if !metadata.is_file() {
@@ -111,12 +116,40 @@ pub(crate) fn ngc_key_problem(path: &std::path::Path) -> Option<String> {
             return not_a_key();
         }
     }
-    if !nim_reads(metadata.uid(), metadata.gid(), metadata.mode()) {
-        return Some(format!(
-            "NIM reads the key as UID 1000, which can't read {shown}. Run `sudo chown 1000 {shown}`, then give the path again."
-        ));
+    if check_owner {
+        return unreadable_by_nim(
+            &shown.to_string(),
+            metadata.uid(),
+            metadata.gid(),
+            metadata.mode(),
+        );
     }
     None
+}
+
+/// How to let NIM, UID 1000 in group 0, read the key file `shown` with
+/// this owner, group, and mode, if it can't.
+#[cfg(unix)]
+fn unreadable_by_nim(shown: &str, uid: u32, gid: u32, mode: u32) -> Option<String> {
+    if nim_reads(uid, gid, mode) {
+        return None;
+    }
+    Some(if uid == 1000 {
+        format!(
+            "NIM reads the key as UID 1000, which owns {shown} but can't read it. Run `chmod u+r {shown}`, then give the path again."
+        )
+    } else {
+        format!(
+            "NIM reads the key as UID 1000, which can't read {shown}. Run `sudo chown 1000 {shown}`, then give the path again."
+        )
+    })
+}
+
+/// Whether the Docker engine at `socket` runs rootless, which maps NIM's
+/// UID 1000 to a subordinate host UID.
+#[cfg(unix)]
+pub(crate) fn rootless_engine(socket: &str) -> bool {
+    socket.starts_with("/run/user/")
 }
 
 /// Whether the NIM container's user, UID 1000 in group 0, can read a file
@@ -251,7 +284,7 @@ mod tests {
 
     #[cfg(unix)]
     mod ngc_key_file {
-        use super::super::{ngc_key_problem, nim_reads};
+        use super::super::{ngc_key_problem, nim_reads, rootless_engine, unreadable_by_nim};
         use std::os::unix::fs::PermissionsExt;
 
         fn key_file(contents: &str, mode: u32) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -265,7 +298,7 @@ mod tests {
         #[test]
         fn a_key_file_nim_can_read_passes() {
             let (_dir, path) = key_file("nvapi-0123456789abcdef\n", 0o644);
-            assert_eq!(ngc_key_problem(&path), None);
+            assert_eq!(ngc_key_problem(&path, true), None);
         }
 
         #[test]
@@ -273,7 +306,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("ngc-key");
             assert_eq!(
-                ngc_key_problem(&path),
+                ngc_key_problem(&path, true),
                 Some(format!(
                     "{} doesn't exist. Save your NGC API key in a file on this machine and give its path.",
                     path.display()
@@ -285,7 +318,7 @@ mod tests {
         fn a_directory_is_not_a_key_file() {
             let dir = tempfile::tempdir().unwrap();
             assert_eq!(
-                ngc_key_problem(dir.path()),
+                ngc_key_problem(dir.path(), true),
                 Some(format!("{} isn't a file.", dir.path().display()))
             );
         }
@@ -295,7 +328,7 @@ mod tests {
             for contents in ["", "\n", "two words\n", "key\nsecond line\n"] {
                 let (_dir, path) = key_file(contents, 0o644);
                 assert_eq!(
-                    ngc_key_problem(&path),
+                    ngc_key_problem(&path, true),
                     Some(format!(
                         "{} doesn't hold an NGC API key: it should hold the key alone, on one line.",
                         path.display()
@@ -303,6 +336,42 @@ mod tests {
                     "{contents:?}"
                 );
             }
+        }
+
+        #[test]
+        fn a_key_file_onboarding_cant_look_at_is_left_to_docker() {
+            // Docker reads a bind mount's source as root, so a file under a
+            // directory the onboarding user can't enter may still mount.
+            let (dir, path) = key_file("nvapi-0123456789abcdef\n", 0o644);
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+            let hidden = std::fs::metadata(&path).is_err();
+            let problem = ngc_key_problem(&path, true);
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            if hidden {
+                assert_eq!(problem, None);
+            }
+        }
+
+        #[test]
+        fn a_key_file_nim_owns_but_cant_read_says_to_add_read_permission() {
+            assert_eq!(
+                unreadable_by_nim("/k/ngc-key", 1000, 1000, 0o200),
+                Some(
+                    "NIM reads the key as UID 1000, which owns /k/ngc-key but can't read it. Run `chmod u+r /k/ngc-key`, then give the path again."
+                        .to_owned()
+                )
+            );
+            assert_eq!(unreadable_by_nim("/k/ngc-key", 1000, 1000, 0o600), None);
+        }
+
+        #[test]
+        fn with_rootless_docker_the_files_owner_isnt_checked() {
+            // Rootless Docker maps NIM's UID 1000 to a subordinate UID, so
+            // which host user reads the key isn't known here.
+            let (_dir, path) = key_file("nvapi-0123456789abcdef\n", 0o600);
+            assert_eq!(ngc_key_problem(&path, false), None);
+            assert!(rootless_engine("/run/user/1000/docker.sock"));
+            assert!(!rootless_engine("/var/run/docker.sock"));
         }
 
         #[test]
@@ -327,7 +396,7 @@ mod tests {
             }
             let shown = path.display();
             assert_eq!(
-                ngc_key_problem(&path),
+                ngc_key_problem(&path, true),
                 Some(format!(
                     "NIM reads the key as UID 1000, which can't read {shown}. Run `sudo chown 1000 {shown}`, then give the path again."
                 ))
