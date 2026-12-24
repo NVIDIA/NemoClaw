@@ -1420,5 +1420,44 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     const symlinked = runHermes();
     expect(symlinked.status).toBe(2);
     expect(symlinked.stdout).toBe("");
+
+    fs.unlinkSync(bmanPath);
+    fs.writeFileSync(bmanPath, "not a valid manifest line!\n");
+    const badText = runHermes();
+    expect(badText.status).toBe(2);
+    expect(badText.stdout).toBe("");
+  });
+
+  it("parses Hermes v1/v2 line-based .bundled_manifest entries (name and name:hash)", () => {
+    const root = makeSandboxRoot();
+    const hermesDir = path.join(root, ".hermes");
+    const bundledV2 = path.join(hermesDir, "skills", "apple-notes");
+    const bundledV1 = path.join(hermesDir, "skills", "legacy-bundled");
+    const userDir = path.join(hermesDir, "skills", "custom-skill");
+    fs.mkdirSync(bundledV2, { recursive: true });
+    fs.mkdirSync(bundledV1, { recursive: true });
+    fs.mkdirSync(userDir, { recursive: true });
+    fs.writeFileSync(path.join(bundledV2, "SKILL.md"), "---\nname: apple-notes\n---\n");
+    fs.writeFileSync(path.join(bundledV1, "SKILL.md"), "---\nname: legacy-bundled\n---\n");
+    fs.writeFileSync(path.join(userDir, "SKILL.md"), "---\nname: custom-skill\n---\n");
+    fs.writeFileSync(
+      path.join(hermesDir, "skills", ".bundled_manifest"),
+      "apple-notes:0123456789abcdef\nlegacy-bundled\n",
+    );
+    fs.writeFileSync(
+      path.join(hermesDir, "config.yaml"),
+      "skills:\n  disabled:\n    - apple-notes\n",
+    );
+
+    const command = buildAgentToolingInspectCommand("hermes", root);
+    const stdout = runPythonInspect(command.at(-1)!, true);
+    const parsed = parseAgentToolingInspectOutput("hermes", stdout);
+    expect(parsed.skills).toEqual({
+      enabledSkills: [{ name: "custom-skill", path: userDir, files: ["SKILL.md"] }],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+      bundled: { exclude: ["apple-notes"] },
+    });
   });
 });
