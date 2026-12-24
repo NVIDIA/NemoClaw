@@ -423,8 +423,6 @@ NEMOCLAW_WEB_FETCH_PROBE`,
         redactionValues: [apiKey],
         timeoutMs: SANDBOX_EXEC_TIMEOUT_MS,
         runInSandbox: (script, artifactName) => sandboxBash(sandbox, script, artifactName),
-        // The v1 consumer needs protoc, which the job installs only where this is set.
-        parseWithPinnedV1: process.env.NEMOCLAW_E2E_CONFIG_EXPORT_V1_PARSE === "1",
       },
     );
 

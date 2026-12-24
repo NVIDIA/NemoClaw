@@ -3,9 +3,7 @@
 
 import { managedStartupE2eProfile } from "../../../scripts/checks/generate-managed-startup-profile-fixture.mts";
 import { encodeManagedStartupProfile } from "../../../src/lib/onboard/managed-startup/profile.ts";
-import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import type { ConfigExportDocument } from "../live/config-export/config-export-validation.ts";
 import type { NemoClawInstance } from "../fixtures/phases/onboarding.ts";
 import type { NemoClawInstanceManifest } from "../registry/types.ts";
@@ -20,17 +18,6 @@ export const POLICY = {
       binaries: [{ path: "/usr/bin/openclaw" }],
     },
   },
-};
-export const PINNED_CONSUMER_EVIDENCE: V1ParseSummary = {
-  revision: V1ALPHA1_CHECKED_REVISION,
-  sandboxes: {
-    sandbox: {
-      harnessKind: "nvidia.fabric.openclaw",
-      imageRef: V1_IMAGE_REF_PLACEHOLDER,
-      integrationRefs: [],
-    },
-  },
-  integrations: {},
 };
 
 export function manifest(
@@ -201,33 +188,6 @@ export function sourceProfile(agent: "openclaw" | "hermes", provider?: "brave" |
     },
   });
   return encodeManagedStartupProfile(profile);
-}
-
-export function searchConsumerEvidence(
-  agent: "openclaw" | "hermes",
-  search: {
-    provider: "brave" | "tavily";
-    credentialReference: string;
-    integrationRefs?: readonly string[];
-  },
-): V1ParseSummary {
-  const integration = `${search.provider}-search`;
-  return {
-    ...PINNED_CONSUMER_EVIDENCE,
-    sandboxes: {
-      sandbox: {
-        harnessKind: `nvidia.fabric.${agent}`,
-        imageRef: V1_IMAGE_REF_PLACEHOLDER,
-        integrationRefs: [...(search.integrationRefs ?? [integration])],
-      },
-    },
-    integrations: {
-      [integration]: {
-        endpoints: [SEARCH_ENDPOINTS[search.provider]],
-        credentialReference: search.credentialReference,
-      },
-    },
-  };
 }
 
 export const SECRET = "fixture-secret-value";

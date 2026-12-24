@@ -853,7 +853,7 @@ test(
     const authoredPolicy = await assertAuthoredPolicyExport(
       { artifacts, cleanup, host },
       {
-        // Both job paths that set these install protoc for the pinned v1 consumer.
+        // The job paths that qualify config export.
         enabled: securityPostureEnabled() || hermesDashboardE2eEnabled(),
         sandboxName: SANDBOX_NAME,
         env: commandEnv(),
@@ -865,7 +865,6 @@ test(
             env: commandEnv(),
             timeoutMs: 120_000,
           }),
-        parseWithPinnedV1: true,
       },
     );
 

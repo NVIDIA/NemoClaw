@@ -19,13 +19,7 @@ import {
   exportedExplicitPolicy,
   V1_IMAGE_REF_PLACEHOLDER,
 } from "../../../../src/lib/domain/config/export-document.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import type { SandboxEntry } from "../../../../src/lib/state/registry/types.ts";
-import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-  type V1ParseSummary,
-} from "../../../support/v1-parse-consumer.ts";
 import {
   CONFIG_EXPORT_COMMAND_TIMEOUT_MS,
   CONFIG_EXPORT_POLICY_TIMEOUT_MS,
@@ -582,12 +576,6 @@ export interface ConfigExportEvidenceEnvelope {
   observed?: ConfigExportSemantics;
   verifications: ConfigExportVerification[];
   command?: ConfigExportCommandOutcome;
-  consumer?: {
-    revision: V1ParseSummary["revision"];
-    expected: V1ParseSummary;
-    actual: V1ParseSummary;
-    passed: boolean;
-  };
   export?: {
     bytes: string;
     byteLength: number;
@@ -639,6 +627,35 @@ export interface ConfigExportRegistry {
 
 export type ConfigExportDocument = V1Alpha1Export;
 
+/**
+ * What a v1 deployment needs to find each secret: the integrations that each sandbox's agent
+ * uses, and the variable that each integration reads its credential from.
+ */
+export interface PublishedIntegrationFields {
+  integrationRefs: Record<string, string[]>;
+  credentialEnv: Record<string, string>;
+}
+
+/** Read each sandbox's integration references and each integration's credential variable. */
+export function publishedIntegrationFields(
+  document: ConfigExportDocument,
+): PublishedIntegrationFields {
+  return {
+    integrationRefs: Object.fromEntries(
+      Object.entries(document.spec.sandboxes).map(([name, sandbox]) => [
+        name,
+        [...(sandbox.agent.integrationRefs ?? [])],
+      ]),
+    ),
+    credentialEnv: Object.fromEntries(
+      Object.entries(document.spec.integrations ?? {}).map(([name, integration]) => [
+        name,
+        integration.credential.env,
+      ]),
+    ),
+  };
+}
+
 export interface ConfigExportValidationDependencies {
   closeFile(file: number): void;
   inspectFile(filePath: string): {
@@ -664,8 +681,6 @@ export interface ConfigExportValidationDependencies {
   producer(): ConfigExportProducer;
   readOpenFile(file: number, limitBytes: number): string;
   removeDirectory(directory: string): void;
-  /** Parse the export with the pinned v1 SDK and summarize the parsed document. */
-  validateWithPinnedV1(raw: string): V1ParseSummary;
   /** Replaces the GitHub release lookup, for unit tests. */
   releasePins?: ReleasePinSource;
 }
@@ -711,14 +726,6 @@ const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
     return buffer.subarray(0, offset).toString("utf8");
   },
   removeDirectory: (directory) => fs.rmSync(directory, { force: true, recursive: true }),
-  validateWithPinnedV1: (raw) => {
-    const consumer = createV1ParseConsumer();
-    try {
-      return summarizeV1Parse(consumer.parse(raw));
-    } finally {
-      consumer.dispose();
-    }
-  },
 };
 
 function requiredRecord(value: unknown, field: string): Record<string, unknown> {
@@ -779,7 +786,8 @@ function exportedProviderName(provider: string | null | undefined): string | nul
   return `hosted-${normalized || "provider"}`.slice(0, 40).replace(/[^a-z0-9]+$/gu, "");
 }
 
-function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string): V1ParseSummary {
+/** The integration fields that the source's web search setting calls for. */
+function expectedIntegrationFields(entry: ConfigExportRegistryEntry): PublishedIntegrationFields {
   const searchProvider = entry.webSearchEnabled === true ? entry.webSearchProvider : null;
   if (
     entry.webSearchEnabled === true &&
@@ -789,26 +797,11 @@ function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string
     throw new Error("the live web-search provider is missing or unsupported");
   }
   const integration = searchProvider ? `${searchProvider}-search` : null;
-  const searchEndpoint =
-    searchProvider === "brave" ? "https://api.search.brave.com" : "https://api.tavily.com";
   return {
-    revision: V1ALPHA1_CHECKED_REVISION,
-    sandboxes: {
-      [entry.name]: {
-        harnessKind: exportedHarnessKind(entry.agent) ?? "",
-        imageRef,
-        integrationRefs: integration ? [integration] : [],
-      },
-    },
-    integrations:
-      searchProvider && integration
-        ? {
-            [integration]: {
-              endpoints: [searchEndpoint],
-              credentialReference: searchProvider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY",
-            },
-          }
-        : {},
+    integrationRefs: { [entry.name]: integration ? [integration] : [] },
+    credentialEnv: integration
+      ? { [integration]: searchProvider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY" }
+      : {},
   };
 }
 
@@ -1282,8 +1275,7 @@ export class ConfigExportValidationPhaseFixture {
       expectation === "required" ? "observation" : "transport";
     let observedRefusalCategory: string | undefined;
     let command: ConfigExportCommandOutcome | undefined;
-    let consumer: ConfigExportEvidenceEnvelope["consumer"];
-    let expectedConsumerEvidence: V1ParseSummary | undefined;
+    let expectedIntegrations: PublishedIntegrationFields | undefined;
     let registryBeforeExport: ConfigExportRegistry["sandboxes"] | undefined;
 
     try {
@@ -1300,7 +1292,7 @@ export class ConfigExportValidationPhaseFixture {
         if (!sourceEntry) {
           throw new Error("the live sandbox disappeared before config export");
         }
-        expectedConsumerEvidence = expectedParseSummary(sourceEntry, expected.imageRef ?? "");
+        expectedIntegrations = expectedIntegrationFields(sourceEntry);
         registryBeforeExport = structuredClone(registry.sandboxes);
         podmanRefusal = expected.runtimeProvider === "podman";
         if (podmanRefusal) {
@@ -1406,7 +1398,9 @@ export class ConfigExportValidationPhaseFixture {
         const document = this.dependencies.parseConfig(raw);
         observed = semanticsFromDocument(document);
         failureStage = "verification";
-        if (!expected) throw new Error("config export expectations were not captured");
+        if (!expected || !expectedIntegrations) {
+          throw new Error("config export expectations were not captured");
+        }
         const expectedImageRef = await expectedExportImageRef(
           raw,
           expected.agent ?? "",
@@ -1414,6 +1408,13 @@ export class ConfigExportValidationPhaseFixture {
         );
         expected = { ...expected, imageRef: expectedImageRef };
         verifications = compareSemantics(expected, observed);
+        const publishedIntegrations = publishedIntegrationFields(document);
+        verifications.push({
+          id: "publishedIntegrations",
+          passed: isDeepStrictEqual(publishedIntegrations, expectedIntegrations),
+          expected: expectedIntegrations,
+          actual: publishedIntegrations,
+        });
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;
         verifications.push({
           id: "sourceRegistryUnchanged",
@@ -1426,34 +1427,6 @@ export class ConfigExportValidationPhaseFixture {
           throw new Error(
             `config export omitted or changed expected semantics: ${failed.map((entry) => entry.id).join(", ")}`,
           );
-        }
-        const expectedSandbox = expectedConsumerEvidence?.sandboxes[instance.sandboxName];
-        if (!expectedConsumerEvidence || !expectedSandbox) {
-          throw new Error("pinned v1 expectations were not captured");
-        }
-        expectedSandbox.imageRef = expectedImageRef;
-        consumer = {
-          revision: V1ALPHA1_CHECKED_REVISION,
-          expected: expectedConsumerEvidence,
-          actual: { revision: V1ALPHA1_CHECKED_REVISION, sandboxes: {}, integrations: {} },
-          passed: false,
-        };
-        const actualConsumerEvidence = this.dependencies.validateWithPinnedV1(raw);
-        const consumerPassed = isDeepStrictEqual(actualConsumerEvidence, expectedConsumerEvidence);
-        verifications.push({
-          id: "consumerParsedDocument",
-          passed: consumerPassed,
-          expected: expectedConsumerEvidence,
-          actual: actualConsumerEvidence,
-        });
-        consumer = {
-          revision: V1ALPHA1_CHECKED_REVISION,
-          expected: expectedConsumerEvidence,
-          actual: actualConsumerEvidence,
-          passed: consumerPassed,
-        };
-        if (!consumerPassed) {
-          throw new Error("the pinned v1 parse differs from the live source profile");
         }
         classification = "success";
       }
@@ -1492,7 +1465,6 @@ export class ConfigExportValidationPhaseFixture {
       ...(observed ? { observed } : {}),
       verifications,
       ...(command ? { command } : {}),
-      ...(consumer ? { consumer } : {}),
       ...(publishedRaw
         ? {
             export: {

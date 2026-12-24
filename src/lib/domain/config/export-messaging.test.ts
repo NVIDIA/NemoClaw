@@ -364,6 +364,7 @@ describe("messaging export (#15389)", () => {
           rules: GET_AND_POST,
         },
       });
+      expect(sandbox.agent.integrationRefs).toEqual(["teams"]);
       expect(sandbox.serviceExposures).toEqual({
         teams: { targetPort: 3978, authorizationMode: "BEARER_PASSTHROUGH" },
       });

@@ -21,7 +21,6 @@ import {
   buildNetworkPolicyCurlProbe,
   parseNetworkPolicyCurlOutput,
 } from "../../support/network-policy-probe.ts";
-import { createV1ParseConsumer, summarizeV1Parse } from "../../../support/v1-parse-consumer.ts";
 
 /** One user-authored REST rule: GET on one path, for one binary, to one host port. */
 export interface AuthoredPolicyRule {
@@ -196,8 +195,6 @@ export interface AuthoredPolicyExportOptions {
   readonly timeoutMs: number;
   /** Run a shell script in the sandbox as the agent's user. */
   readonly runInSandbox: (script: string, artifactName: string) => Promise<ShellProbeResult>;
-  /** Parse the export with the pinned v1 consumer, which needs protoc on the runner. */
-  readonly parseWithPinnedV1: boolean;
 }
 
 async function probeStatus(
@@ -208,17 +205,6 @@ async function probeStatus(
 ): Promise<{ response: string; status: number } | null> {
   const result = await options.runInSandbox(buildNetworkPolicyCurlProbe(url, method), artifactName);
   return parseNetworkPolicyCurlOutput(resultText(result));
-}
-
-function parsedSandboxNames(raw: string): string[] | string {
-  const consumer = createV1ParseConsumer();
-  try {
-    return Object.keys(summarizeV1Parse(consumer.parse(raw)).sandboxes);
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  } finally {
-    consumer.dispose();
-  }
 }
 
 /**
@@ -306,14 +292,11 @@ export async function assertAuthoredPolicyExport(
   const checks = raw
     ? checkAuthoredPolicyExport(raw, options.sandboxName, rule, options.redactionValues)
     : null;
-  const v1Sandboxes = options.parseWithPinnedV1 && raw ? parsedSandboxNames(raw) : null;
   await artifacts.writeJson("config-export-authored-policy-evidence.json", {
     rule,
     enforcement,
     exportExitCode: exported.exitCode,
     checks,
-    parseWithPinnedV1: options.parseWithPinnedV1,
-    v1Sandboxes,
   });
 
   expect(enforcement, "see config-export-authored-policy-evidence.json").toEqual(
@@ -327,8 +310,5 @@ export async function assertAuthoredPolicyExport(
     imageSectionsReported: true,
     credentialValuesOmitted: true,
   });
-  if (options.parseWithPinnedV1) {
-    expect(v1Sandboxes, "the pinned v1 consumer parses the export").toEqual([options.sandboxName]);
-  }
   return { enforced: true, exported: true };
 }

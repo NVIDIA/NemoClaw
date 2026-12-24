@@ -8,14 +8,12 @@ import { redactString } from "../fixtures/redaction.ts";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
 import { messagingSnapshot } from "../../../src/lib/domain/config/export-messaging-test-fixture.ts";
 import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
-import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(),
@@ -26,7 +24,6 @@ const mocks = vi.hoisted(() => ({
   execShell: vi.fn(),
   writeJson: vi.fn(),
   writeText: vi.fn(),
-  validateWithPinnedV1: vi.fn(),
 }));
 
 vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
@@ -99,6 +96,13 @@ function exportedHermesYaml(): string {
   return JSON.stringify(exportedHermesDocument());
 }
 
+/** Replace text that the document must hold, so a case cannot pass on an unchanged document. */
+function edited(yaml: string, from: string | RegExp, to: string): string {
+  const result = yaml.replace(from, to);
+  expect(result).not.toBe(yaml);
+  return result;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.load.mockReturnValue({
@@ -115,18 +119,17 @@ beforeEach(() => {
   mocks.readSandboxPolicy.mockReturnValue({ ok: false });
 });
 
-function passingEvidence(
-  imageRef = V1_IMAGE_REF_PLACEHOLDER,
-): Extract<HermesConfigExportLiveEvidence, { outcome: "published" }> {
-  const consumerEvidence = pinnedConsumerEvidence(imageRef);
+function passingEvidence(): Extract<HermesConfigExportLiveEvidence, { outcome: "published" }> {
+  // A source without channels publishes no integration.
+  const integrations = { integrationRefs: { hermes: [] }, credentialEnv: {} };
   return {
     outcome: "published",
     agent: "nvidia.fabric.hermes",
     aliasesEquivalent: true,
     checked: true,
-    consumer: {
-      expected: consumerEvidence,
-      actual: { nemoclaw: consumerEvidence, nemohermes: consumerEvidence },
+    integrations: {
+      expected: integrations,
+      actual: { nemoclaw: integrations, nemohermes: integrations },
       passed: true,
     },
     credentialReferenceMatches: true,
@@ -145,25 +148,10 @@ function passingEvidence(
   };
 }
 
-function pinnedConsumerEvidence(imageRef = V1_IMAGE_REF_PLACEHOLDER): V1ParseSummary {
-  return {
-    revision: V1ALPHA1_CHECKED_REVISION,
-    sandboxes: {
-      hermes: {
-        harnessKind: "nvidia.fabric.hermes",
-        imageRef,
-        integrationRefs: [],
-      },
-    },
-    integrations: {},
-  };
-}
-
 async function runEnabledFixture(
   redactionValues: readonly string[] = [],
   dashboardEnabled = false,
   environment: NodeJS.ProcessEnv = {},
-  consumerEvidence?: V1ParseSummary,
   overrides: {
     sandboxName?: string;
     publishedChannels?: readonly string[];
@@ -181,7 +169,6 @@ async function runEnabledFixture(
       : {}),
     ...environment,
   };
-  mocks.validateWithPinnedV1.mockReturnValue(consumerEvidence ?? pinnedConsumerEvidence());
   try {
     return await verifyHermesConfigExportLive({
       artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText },
@@ -197,7 +184,6 @@ async function runEnabledFixture(
       host: { command: mocks.command },
       redactionValues,
       sandboxName: "hermes",
-      validateWithPinnedV1: mocks.validateWithPinnedV1,
       releasePins: {
         latestStableRelease: async () => V1_RELEASE_PINS.release,
         releasePins: async () => V1_RELEASE_PINS,
@@ -235,6 +221,9 @@ describe("Hermes config export live evidence", () => {
       passingEvidence(),
     );
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
+    // The fixture removes its private copies of the export.
+    const args = mocks.command.mock.calls[0]![1] as string[];
+    expect(fs.existsSync(path.dirname(args[args.indexOf("--output") + 1]!))).toBe(false);
   });
 
   it.each(["openclaw", "hermes"] as const)(
@@ -263,15 +252,37 @@ describe("Hermes config export live evidence", () => {
   );
 
   it.each([
-    { label: "names Discord as published", publishedChannels: ["discord"], passed: true },
-    { label: "expects no published channel", publishedChannels: [], passed: false },
+    {
+      label: "the caller names Discord as published",
+      publishedChannels: ["discord"],
+      rewrite: (yaml: string) => yaml,
+      passed: true,
+    },
+    {
+      label: "the caller expects no published channel",
+      publishedChannels: [],
+      rewrite: (yaml: string) => yaml,
+      passed: false,
+    },
+    {
+      label: "the YAML reads the Discord token from another variable",
+      publishedChannels: ["discord"],
+      rewrite: (yaml: string) => edited(yaml, "env: DISCORD_BOT_TOKEN", "env: OTHER_BOT_TOKEN"),
+      passed: false,
+    },
+    {
+      label: "the YAML's agent lists no integration",
+      publishedChannels: ["discord"],
+      rewrite: (yaml: string) => edited(yaml, /\n +integrationRefs:\n +- discord/u, ""),
+      passed: false,
+    },
   ])(
-    "runs every check on the exporter's real Hermes Discord output when the caller $label (#15389)",
-    async ({ publishedChannels, passed }) => {
+    "runs every check on the exporter's Hermes Discord output when $label (#15389)",
+    async ({ publishedChannels, rewrite, passed }) => {
       // The live target onboards Hermes with a server ID and a user ID, as this fixture does.
       const source = messagingSnapshot("hermes", [{ id: "discord" }]);
       const exported = await exportSnapshots([source]);
-      const raw = exported.writeStdout.mock.calls[0]![0];
+      const raw = rewrite(exported.writeStdout.mock.calls[0]![0]);
       mocks.load.mockReturnValue({ sandboxes: { alpha: source.registry } });
       mocks.readSandboxPolicy.mockReturnValue({
         ok: true,
@@ -285,14 +296,9 @@ describe("Hermes config export live evidence", () => {
         .mockImplementationOnce(writeExport)
         .mockImplementationOnce(writeExport)
         .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-      // The parsed document stands in for the pinned v1 SDK, which other tests run for real.
-      const parsed = summarizeV1Parse({
-        revision: V1ALPHA1_CHECKED_REVISION,
-        document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-      });
 
       await expect(
-        runEnabledFixture([], false, {}, parsed, { sandboxName: "alpha", publishedChannels }),
+        runEnabledFixture([], false, {}, { sandboxName: "alpha", publishedChannels }),
       ).resolves.toEqual({ checked: true, passed });
       expect(mocks.writeJson).toHaveBeenCalledWith(
         "hermes-config-export-live-evidence.json",
@@ -302,7 +308,13 @@ describe("Hermes config export live evidence", () => {
           messagingChannelsReported: true,
           policyMatches: true,
           sandboxNameMatches: true,
-          consumer: expect.objectContaining({ passed }),
+          integrations: expect.objectContaining({
+            expected: {
+              integrationRefs: { alpha: ["discord"] },
+              credentialEnv: { discord: "DISCORD_BOT_TOKEN" },
+            },
+            passed,
+          }),
         }),
       );
     },
@@ -322,15 +334,10 @@ describe("Hermes config export live evidence", () => {
       .mockImplementationOnce(writeExport)
       .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
 
-    await expect(
-      runEnabledFixture([], false, {}, pinnedConsumerEvidence(pin.reference)),
-    ).resolves.toEqual({
-      checked: true,
-      passed: true,
-    });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
     expect(mocks.writeJson).toHaveBeenCalledWith(
       "hermes-config-export-live-evidence.json",
-      passingEvidence(pin.reference),
+      passingEvidence(),
     );
   });
 
@@ -392,24 +399,6 @@ describe("Hermes config export live evidence", () => {
     expect(passesHermesConfigExportLiveEvidence({ ...passingEvidence(), agent: "openclaw" })).toBe(
       false,
     );
-  });
-
-  it("rejects consumer evidence that retains a failure", () => {
-    const evidence = passingEvidence();
-    expect(
-      passesHermesConfigExportLiveEvidence({
-        ...evidence,
-        consumer: {
-          ...evidence.consumer,
-          failure: {
-            alias: "nemoclaw",
-            operation: "parse-export-with-pinned-v1",
-            revision: pinnedConsumerEvidence().revision,
-            diagnostic: "consumer failed",
-          },
-        },
-      }),
-    ).toBe(false);
   });
 
   it("accepts the unsupported credential-bearing HTTP refusal from both aliases", () => {
@@ -1136,96 +1125,6 @@ describe("Hermes config export live evidence", () => {
     );
   });
 
-  it.each(
-    (
-      [
-        { alias: "nemoclaw", preceding: [] },
-        { alias: "nemohermes", preceding: [pinnedConsumerEvidence()] },
-      ] as const
-    ).flatMap((entry) => [
-      { ...entry, includeEncoded: false },
-      { ...entry, includeEncoded: true },
-    ]),
-  )(
-    "retains a bounded redacted consumer exception for $alias (encoded: $includeEncoded) and removes private exports",
-    async ({ alias, preceding, includeEncoded }) => {
-      const secret = "private-consumer-value+/=";
-      const encodedSecrets = [
-        Buffer.from(secret).toString("base64"),
-        Buffer.from(secret).toString("base64").replace(/=+$/u, ""),
-        Buffer.from(secret).toString("base64url"),
-        encodeURIComponent(secret),
-        [...secret]
-          .map((character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`)
-          .join(""),
-      ];
-      const writeExport = async (_command: string, args: string[]) => {
-        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, exportedHermesYaml());
-        return { exitCode: 0, stderr: "", stdout: "" };
-      };
-      mocks.command
-        .mockImplementationOnce(writeExport)
-        .mockImplementationOnce(writeExport)
-        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-      preceding.forEach((summary) => mocks.validateWithPinnedV1.mockReturnValueOnce(summary));
-      mocks.validateWithPinnedV1.mockImplementationOnce(() => {
-        throw new Error(
-          `consumer failed: ${secret} ${includeEncoded ? encodedSecrets.join(" ") : ""} ${"details ".repeat(700)}`,
-        );
-      });
-
-      await expect(runEnabledFixture([secret])).resolves.toEqual({ checked: true, passed: false });
-      const evidence = mocks.writeJson.mock.calls.find(
-        ([name]) => name === "hermes-config-export-live-evidence.json",
-      )![1];
-      expect(evidence.consumer.passed).toBe(false);
-      expect(evidence.consumer.failure).toEqual({
-        alias,
-        operation: "parse-export-with-pinned-v1",
-        revision: pinnedConsumerEvidence().revision,
-        diagnostic: expect.stringContaining("[REDACTED]"),
-      });
-      expect(evidence.consumer.failure.diagnostic.length).toBeLessThanOrEqual(2000);
-      expect(evidence.consumer.failure.diagnostic).toContain(
-        includeEncoded ? "Consumer diagnostic contained credential material." : "details",
-      );
-      expect(JSON.stringify(evidence)).not.toContain(secret);
-      encodedSecrets.forEach((encoded) => expect(JSON.stringify(evidence)).not.toContain(encoded));
-      expect(evidence.consumer.actual).toEqual(
-        alias === "nemohermes" ? { nemoclaw: pinnedConsumerEvidence() } : {},
-      );
-      expect(mocks.validateWithPinnedV1).toHaveBeenCalledTimes(alias === "nemohermes" ? 2 : 1);
-      expect(mocks.writeText).not.toHaveBeenCalled();
-      const args = mocks.command.mock.calls[0]![1] as string[];
-      expect(fs.existsSync(path.dirname(args[args.indexOf("--output") + 1]!))).toBe(false);
-    },
-  );
-
-  it("withholds YAML when the pinned v1 parse differs from source intent", async () => {
-    const raw = exportedHermesYaml();
-    const writeExport = async (_command: string, args: string[]) => {
-      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
-      return { exitCode: 0, stderr: "", stdout: "" };
-    };
-    mocks.command
-      .mockImplementationOnce(writeExport)
-      .mockImplementationOnce(writeExport)
-      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-    const mismatched = pinnedConsumerEvidence();
-    mismatched.sandboxes.hermes!.harnessKind = "hermes";
-
-    await expect(runEnabledFixture([], false, {}, mismatched)).resolves.toEqual({
-      checked: true,
-      passed: false,
-    });
-    expect(mocks.validateWithPinnedV1).toHaveBeenCalledTimes(2);
-    expect(mocks.writeJson).toHaveBeenCalledWith(
-      "hermes-config-export-live-evidence.json",
-      expect.objectContaining({ consumer: expect.objectContaining({ passed: false }) }),
-    );
-    expect(mocks.writeText).not.toHaveBeenCalled();
-  });
-
   it("withholds YAML when the exported Docker port differs from the registry gateway port (#14696)", async () => {
     const exported = exportedHermesDocument();
     exported.spec.gateway.target.docker.port = 18_081;
@@ -1243,7 +1142,7 @@ describe("Hermes config export live evidence", () => {
       "hermes-config-export-live-evidence.json",
       expect.objectContaining({
         gatewayPortMatches: false,
-        consumer: expect.objectContaining({ passed: true }),
+        integrations: expect.objectContaining({ passed: true }),
       }),
     );
     expect(mocks.writeText).not.toHaveBeenCalled();
