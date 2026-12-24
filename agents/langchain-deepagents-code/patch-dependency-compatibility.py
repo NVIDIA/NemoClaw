@@ -59,7 +59,10 @@ def patch_installed_dependency_metadata():
         if item.is_symlink() or not item.is_file():
             raise RuntimeError("Dependency metadata is not a regular installed file")
     original = metadata_path.read_bytes()
-    digest = lambda content: hashlib.sha256(content).hexdigest()
+
+    def digest(content: bytes) -> str:
+        return hashlib.sha256(content).hexdigest()
+
     if digest(original) != METADATA_SHA256:
         # Reverse the exact substitution to verify idempotence against upstream.
         restored = original

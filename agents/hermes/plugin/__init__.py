@@ -1326,7 +1326,7 @@ def _handle_status(tool_input=None, context=None, **_kwargs):
     lines = [
         "NemoClaw Sandbox Status (Hermes)",
         "\u2500" * 40,
-        f"  Agent:    Hermes Agent",
+        "  Agent:    Hermes Agent",
         f"  Gateway:  {info['gateway']}",
         f"  Model:    {info['model']}",
         f"  Provider: {info['provider']}",
