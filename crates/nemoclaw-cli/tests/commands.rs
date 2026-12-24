@@ -926,3 +926,67 @@ exit 0
         }
     }
 }
+
+/// A state directory NemoClaw can't use names itself and why, so the user
+/// can tell a mistyped path from a permission problem.
+#[cfg(unix)]
+mod unusable_state_directory {
+    use std::{fs, path::Path, process::Output};
+
+    fn destroy(root: &Path, state: &Path) -> Output {
+        let bundle = root.join("bundle");
+        crate::bundle::write_bundle(&bundle, None);
+        crate::nemoclaw()
+            .arg("destroy")
+            .arg("--state-dir")
+            .arg(state)
+            .arg("--bundle")
+            .arg(bundle)
+            .arg("--progress")
+            .arg("off")
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_file_in_the_state_directorys_place_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state.yaml");
+        fs::write(&state, "not a directory\n").unwrap();
+
+        let output = destroy(root.path(), &state);
+
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("cannot create deployment state directory"),
+            "{error}"
+        );
+        assert!(error.contains("not a directory"), "{error}");
+        assert_eq!(fs::read_to_string(&state).unwrap(), "not a directory\n");
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_opened_is_named_with_the_reason() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let lock = state.join("deployment.lock");
+        fs::create_dir_all(&lock).unwrap();
+
+        let output = destroy(root.path(), &state);
+
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("cannot open deployment lock"), "{error}");
+        assert!(error.contains(&lock.display().to_string()), "{error}");
+        let reason = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&reason), "{reason} missing from: {error}");
+    }
+}

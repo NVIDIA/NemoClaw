@@ -11,6 +11,10 @@ pub enum Error {
     State(&'static str),
     #[error("{0}")]
     Bundle(&'static str),
+    /// The deployment state directory or its lock can't be used; `cause` says
+    /// why, such as the operating system's error.
+    #[error("{action}: {cause}")]
+    StateUnusable { action: &'static str, cause: String },
     /// Saved deployment state whose intent record has another format.
     #[error(
         "deployment state was written by a different NemoClaw release (intent record version {recorded}; this release reads {supported}); keep using the CLI bundle that created the deployment, or destroy it with that bundle and create a new deployment; state retained"
