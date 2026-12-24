@@ -335,4 +335,38 @@ describe("OpenShell SDK sandbox command executor", () => {
     expect(close).toHaveBeenCalledTimes(1);
     completion.release();
   });
+
+  it("bounds hanging client.close() after cancellation and returns the cancelled outcome", async () => {
+    const close = vi.fn(() => new Promise<void>(() => {}));
+    const onCleanupTimeout = vi.fn();
+    const executor = createSdkOpenShellSandboxCommandExecutor({
+      closeTimeoutMs: 25,
+      onCleanupTimeout,
+      connect: async () => ({
+        sandbox: {
+          execStream: () => ({
+            [Symbol.asyncIterator]: () => ({
+              next: () => new Promise<never>(() => {}),
+              return: async () => ({ done: true as const, value: undefined }),
+            }),
+          }),
+        },
+        close,
+      }),
+    });
+
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 15);
+    const completion = await executor.runStreaming({ ...request(), signal: controller.signal });
+
+    expect(completion.outcome).toMatchObject({
+      kind: "failed",
+      error: { kind: "cancelled" },
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(onCleanupTimeout).toHaveBeenCalledWith(
+      "OpenShell SDK client close timed out after 25ms.",
+    );
+    completion.release();
+  });
 });

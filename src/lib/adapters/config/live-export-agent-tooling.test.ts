@@ -1387,4 +1387,38 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     expect(symlinked.status).toBe(2);
     expect(symlinked.stdout).toBe("");
   });
+
+  it("fails Hermes inspection when .bundled_manifest is malformed, non-object, or symlinked", () => {
+    const root = makeSandboxRoot();
+    const hermesSkillsDir = path.join(root, ".hermes", "skills");
+    fs.mkdirSync(hermesSkillsDir, { recursive: true });
+    const script = buildAgentToolingInspectCommand("hermes", root).at(-1)!;
+    const uvAvailable =
+      spawnSync("uv", ["--version"], { encoding: "utf8", timeout: 5_000 }).status === 0;
+    const runHermes = () =>
+      uvAvailable
+        ? spawnSync("uv", ["run", "--with", "pyyaml", "python3", "-I", "-c", script], {
+            encoding: "utf8",
+          })
+        : spawnSync("python3", ["-I", "-c", script], { encoding: "utf8" });
+
+    const bmanPath = path.join(hermesSkillsDir, ".bundled_manifest");
+    fs.writeFileSync(bmanPath, "{ bad json");
+    const malformed = runHermes();
+    expect(malformed.status).toBe(2);
+    expect(malformed.stdout).toBe("");
+
+    fs.writeFileSync(bmanPath, "[]");
+    const nonObject = runHermes();
+    expect(nonObject.status).toBe(2);
+    expect(nonObject.stdout).toBe("");
+
+    const linkTarget = path.join(root, "outside-manifest.json");
+    fs.writeFileSync(linkTarget, "{}");
+    fs.unlinkSync(bmanPath);
+    fs.symlinkSync(linkTarget, bmanPath);
+    const symlinked = runHermes();
+    expect(symlinked.status).toBe(2);
+    expect(symlinked.stdout).toBe("");
+  });
 });
