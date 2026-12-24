@@ -32,6 +32,8 @@ const HERMES_CONFIG_PATH = "/sandbox/.hermes/config.yaml";
 const HERMES_CONFIG_BACKUP_NAME = "nemoclaw-e2e-hermes-config-before-tooling-export.yaml";
 const HERMES_CONFIG_ABSENT_NAME = "nemoclaw-e2e-hermes-config-was-absent";
 
+const HERMES_SKILL_OWNERSHIP_MARKER = ".nemoclaw-e2e-owned";
+
 export function buildStageHermesToolingScript(
   sandboxRoot = "/sandbox",
   backupDir = "/tmp",
@@ -41,11 +43,16 @@ export function buildStageHermesToolingScript(
   const absPath = `${backupDir}/${HERMES_CONFIG_ABSENT_NAME}`;
   const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
   const py = [
-    "import os, pathlib, shutil, yaml",
+    "import os, pathlib, shutil, sys, yaml",
+    `skill_dir = pathlib.Path(${JSON.stringify(skillPath)})`,
+    "if skill_dir.exists() or skill_dir.is_symlink():",
+    `    sys.stderr.write(${JSON.stringify(
+      `Refusing to overwrite pre-existing fixture skill directory ${skillPath}; remove or move it manually before rerunning.\\n`,
+    )})`,
+    "    sys.exit(2)",
     `cfg_path = pathlib.Path(${JSON.stringify(cfgPath)})`,
     `bak_path = pathlib.Path(${JSON.stringify(bakPath)})`,
     `abs_path = pathlib.Path(${JSON.stringify(absPath)})`,
-    `skill_dir = pathlib.Path(${JSON.stringify(skillPath)})`,
     "bak_path.unlink(missing_ok=True)",
     "abs_path.unlink(missing_ok=True)",
     "if cfg_path.exists():",
@@ -65,7 +72,9 @@ export function buildStageHermesToolingScript(
     "}",
     "cfg['mcp_servers'] = mcp",
     "cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding='utf-8')",
-    "skill_dir.mkdir(parents=True, exist_ok=True)",
+    "skill_dir.parent.mkdir(parents=True, exist_ok=True)",
+    "skill_dir.mkdir(exist_ok=False)",
+    `(skill_dir / ${JSON.stringify(HERMES_SKILL_OWNERSHIP_MARKER)}).write_text('1\\n', encoding='utf-8')`,
     `(skill_dir / 'SKILL.md').write_text(${JSON.stringify(
       `---\nname: ${HERMES_TOOLING_SKILL_NAME}\n---\nSecret canary: ${HERMES_TOOLING_SKILL_SECRET_CANARY}\n`,
     )}, encoding='utf-8')`,
@@ -81,9 +90,13 @@ export function buildRestoreHermesToolingScript(
   const bakPath = `${backupDir}/${HERMES_CONFIG_BACKUP_NAME}`;
   const absPath = `${backupDir}/${HERMES_CONFIG_ABSENT_NAME}`;
   const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
+  const marker = `${skillPath}/${HERMES_SKILL_OWNERSHIP_MARKER}`;
   return [
     "set -eu",
-    `rm -rf ${shellQuote(skillPath)}`,
+    `if [ -e ${shellQuote(skillPath)} ] || [ -L ${shellQuote(skillPath)} ]; then`,
+    `  if [ -L ${shellQuote(skillPath)} ] || [ ! -f ${shellQuote(marker)} ]; then echo ${shellQuote(`Refusing to remove unowned skill directory ${skillPath}`)} >&2; exit 1; fi`,
+    `  rm -rf ${shellQuote(skillPath)}`,
+    "fi",
     `if [ -f ${shellQuote(bakPath)} ]; then`,
     `  cp -p ${shellQuote(bakPath)} ${shellQuote(cfgPath)}`,
     `  rm -f ${shellQuote(bakPath)} ${shellQuote(absPath)}`,

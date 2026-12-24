@@ -121,6 +121,8 @@ function readPublishedText(filePath: string): string | null {
   }
 }
 
+const DEEPAGENTS_SKILL_OWNERSHIP_MARKER = ".nemoclaw-e2e-owned";
+
 export function buildBackupAndStageConflictScript(
   sandboxRoot = "/sandbox",
   backupDir = DCODE_BACKUP_DIR,
@@ -129,20 +131,27 @@ export function buildBackupAndStageConflictScript(
   const legPath = `${sandboxRoot}/.deepagents/.nemoclaw-mcp.json`;
   const skillDir = `${sandboxRoot}/.deepagents/agent/skills/${DEEPAGENTS_TOOLING_SKILL_NAME}`;
   const py = [
-    "import json, pathlib, shutil",
+    "import json, pathlib, shutil, sys",
+    `skill_dir = pathlib.Path(${JSON.stringify(skillDir)})`,
+    "if skill_dir.exists() or skill_dir.is_symlink():",
+    `    sys.stderr.write(${JSON.stringify(
+      `Refusing to overwrite pre-existing fixture skill directory ${skillDir}; remove or move it manually before rerunning.\\n`,
+    )})`,
+    "    sys.exit(2)",
     `bdir = pathlib.Path(${JSON.stringify(backupDir)})`,
     "shutil.rmtree(bdir, ignore_errors=True)",
     "bdir.mkdir(parents=True, exist_ok=True)",
     `mcp_path = pathlib.Path(${JSON.stringify(mcpPath)})`,
     `leg_path = pathlib.Path(${JSON.stringify(legPath)})`,
-    `skill_dir = pathlib.Path(${JSON.stringify(skillDir)})`,
     "for label, src in [('mcp', mcp_path), ('legacy', leg_path)]:",
     "    if src.exists():",
     "        shutil.copy2(src, bdir / f'{label}.bak')",
     "    else:",
     "        (bdir / f'{label}.absent').write_text('1', encoding='utf-8')",
     "mcp_path.parent.mkdir(parents=True, exist_ok=True)",
-    "skill_dir.mkdir(parents=True, exist_ok=True)",
+    "skill_dir.parent.mkdir(parents=True, exist_ok=True)",
+    "skill_dir.mkdir(exist_ok=False)",
+    `(skill_dir / ${JSON.stringify(DEEPAGENTS_SKILL_OWNERSHIP_MARKER)}).write_text('1\\n', encoding='utf-8')`,
     `(skill_dir / 'SKILL.md').write_text(${JSON.stringify(
       `---\nname: ${DEEPAGENTS_TOOLING_SKILL_NAME}\n---\nSecret canary: ${DEEPAGENTS_TOOLING_SECRET_CANARY}\n`,
     )}, encoding='utf-8')`,
@@ -179,7 +188,12 @@ export function buildRestoreDeepAgentsToolingScript(
     "import pathlib, shutil, sys",
     `bdir = pathlib.Path(${JSON.stringify(backupDir)})`,
     `skill_dir = pathlib.Path(${JSON.stringify(skillDir)})`,
-    "shutil.rmtree(skill_dir, ignore_errors=True)",
+    `marker = skill_dir / ${JSON.stringify(DEEPAGENTS_SKILL_OWNERSHIP_MARKER)}`,
+    "if skill_dir.exists() or skill_dir.is_symlink():",
+    "    if skill_dir.is_symlink() or not marker.is_file():",
+    `        sys.stderr.write(${JSON.stringify(`Refusing to remove unowned skill directory ${skillDir}\\n`)})`,
+    "        sys.exit(1)",
+    "    shutil.rmtree(skill_dir)",
     "if not bdir.is_dir():",
     "    sys.stderr.write('missing Deep Agents tooling backup directory\\n')",
     "    sys.exit(1)",

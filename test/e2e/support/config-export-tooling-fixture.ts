@@ -736,3 +736,69 @@ export async function runLiveShellStagingRoundtrip() {
     fs.rmSync(root, { force: true, recursive: true });
   }
 }
+
+export function runPreexistingFixtureSkillOwnershipCheck() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-preexisting-skill-"));
+  const sandboxRoot = path.join(root, "sandbox");
+  const backupRoot = path.join(root, "backup");
+  const binDir = path.join(root, "bin");
+  const dcodeDir = path.join(
+    sandboxRoot,
+    ".deepagents",
+    "agent",
+    "skills",
+    DEEPAGENTS_TOOLING_SKILL_NAME,
+  );
+  const hermesDir = path.join(sandboxRoot, ".hermes", "skills", HERMES_TOOLING_SKILL_NAME);
+  const sentinel = "---\nname: preexisting-user-skill\n---\nKeep intact\n";
+  fs.mkdirSync(dcodeDir, { recursive: true });
+  fs.mkdirSync(hermesDir, { recursive: true });
+  fs.mkdirSync(backupRoot, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(path.join(dcodeDir, "SKILL.md"), sentinel);
+  fs.writeFileSync(path.join(hermesDir, "SKILL.md"), sentinel);
+
+  const hasUv = spawnSync("uv", ["--version"], { stdio: "ignore" }).status === 0;
+  const hasSystemPyYaml =
+    spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0;
+  if (hasUv && !hasSystemPyYaml) {
+    const shim = path.join(binDir, "python3");
+    fs.writeFileSync(shim, `#!/bin/sh\nexec uv run --with pyyaml python3 "$@"\n`, { mode: 0o755 });
+  }
+  const env = { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` };
+
+  try {
+    const dcodeStage = spawnSync(
+      "bash",
+      ["-c", buildBackupAndStageConflictScript(sandboxRoot, path.join(backupRoot, "dcode"))],
+      { env, encoding: "utf8" },
+    );
+    const dcodeRestore = spawnSync(
+      "bash",
+      ["-c", buildRestoreDeepAgentsToolingScript(sandboxRoot, path.join(backupRoot, "dcode"))],
+      { env, encoding: "utf8" },
+    );
+    const hermesStage = spawnSync(
+      "bash",
+      ["-c", buildStageHermesToolingScript(sandboxRoot, backupRoot)],
+      { env, encoding: "utf8" },
+    );
+    const hermesRestore = spawnSync(
+      "bash",
+      ["-c", buildRestoreHermesToolingScript(sandboxRoot, backupRoot)],
+      { env, encoding: "utf8" },
+    );
+    return {
+      dcodeStageExit: dcodeStage.status,
+      dcodeStageMentionsPath: dcodeStage.stderr.includes(dcodeDir),
+      dcodeRestoreExit: dcodeRestore.status,
+      dcodeSkillUnchanged: fs.readFileSync(path.join(dcodeDir, "SKILL.md"), "utf8") === sentinel,
+      hermesStageExit: hermesStage.status,
+      hermesStageMentionsPath: hermesStage.stderr.includes(hermesDir),
+      hermesRestoreExit: hermesRestore.status,
+      hermesSkillUnchanged: fs.readFileSync(path.join(hermesDir, "SKILL.md"), "utf8") === sentinel,
+    };
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+}
