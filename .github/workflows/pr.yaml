@@ -206,7 +206,7 @@ jobs:
           # One v1 extraction and Cargo build shared by every test file in this step.
           NEMOCLAW_V1_CONSUMER_CACHE_DIR: ${{ runner.temp }}/v1-consumer
           RUSTUP_TOOLCHAIN: 1.98.1
-        run: ./node_modules/.bin/vitest run --project cli --project integration src/lib/domain/config/verify-export-defaults.test.ts src/lib/domain/config/verify-export-observability.test.ts src/lib/domain/config/export-v1-current.test.ts src/lib/domain/config/export-skills.test.ts src/lib/domain/config/export-tools.test.ts src/lib/domain/config/verify-export-policy.test.ts src/lib/adapters/config/live-export-source-vllm.test.ts src/lib/adapters/config/live-export-source-ollama.test.ts test/cli/config-export-tooling-e2e.test.ts
+        run: ./node_modules/.bin/vitest run --project cli --project integration src/lib/domain/config/verify-export-defaults.test.ts src/lib/domain/config/verify-export-observability.test.ts src/lib/domain/config/export-v1-current.test.ts src/lib/domain/config/export-skills.test.ts src/lib/domain/config/export-tools.test.ts src/lib/domain/config/verify-export-policy.test.ts src/lib/domain/config/export-policy-representation.test.ts src/lib/adapters/config/live-export-source-vllm.test.ts src/lib/adapters/config/live-export-source-ollama.test.ts test/cli/config-export-tooling-e2e.test.ts
 
   hugging-face-models:
     needs: changes

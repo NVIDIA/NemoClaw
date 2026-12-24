@@ -124,7 +124,15 @@ const NODE_IO_HELPERS = [
 
 const NODE_OPENCLAW_COLLECTOR = [
   "const cfgDir = path.posix.join(ROOT, '.openclaw');",
-  "const cfg = parseJsonFile(path.posix.join(cfgDir, 'openclaw.json'), true) || {};",
+  "const cfgPath = path.posix.join(cfgDir, 'openclaw.json');",
+  "let cfg = {};",
+  "let cfgExists = false;",
+  "try { fs.lstatSync(cfgPath); cfgExists = true; } catch (err) { if (!err || err.code !== 'ENOENT') process.exit(2); }",
+  "if (cfgExists) {",
+  "  const parsedCfg = parseJsonFile(cfgPath, true);",
+  "  if (!parsedCfg || typeof parsedCfg !== 'object' || Array.isArray(parsedCfg)) process.exit(2);",
+  "  cfg = parsedCfg;",
+  "}",
   "const disabledSkillNames = new Set(); const disabledSkills = [];",
   "if (cfg.skills && cfg.skills.entries && typeof cfg.skills.entries === 'object') {",
   "  for (const [k, v] of Object.entries(cfg.skills.entries)) { if (v && typeof v === 'object' && v.enabled === false) { disabledSkillNames.add(k); disabledSkills.push({ field: `skills.entries.${k}`, name: k }); } }",
