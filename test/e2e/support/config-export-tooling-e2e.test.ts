@@ -10,6 +10,7 @@ import {
   runLiveShellStagingRoundtrip,
   runMockedDeepAgentsToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
+  runPreexistingFixtureSkillOwnershipCheck,
 } from "./config-export-tooling-fixture.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -193,6 +194,19 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
       hermesReportMatches: true,
       hermesSecretRedacted: true,
       hermesSkillRemoved: true,
+    });
+  });
+
+  it("refuses to overwrite or delete pre-existing Deep Agents and Hermes skill directories", () => {
+    expect(runPreexistingFixtureSkillOwnershipCheck()).toEqual({
+      dcodeStageExit: 2,
+      dcodeStageMentionsPath: true,
+      dcodeRestoreExit: 1,
+      dcodeSkillUnchanged: true,
+      hermesStageExit: 2,
+      hermesStageMentionsPath: true,
+      hermesRestoreExit: 1,
+      hermesSkillUnchanged: true,
     });
   });
 });

@@ -92,12 +92,21 @@ function sanitizeDiagnostic(raw: string, secrets: readonly string[]): string {
     : "[REDACTED] Deep Agents skills export live diagnostic contained sensitive material.";
 }
 
+const DEEPAGENTS_SKILL_OWNERSHIP_MARKER = ".nemoclaw-e2e-owned";
+
 export function buildStageDeepAgentsSkillScript(sandboxRoot = "/sandbox"): string {
   const skillDir = `${sandboxRoot}/.deepagents/agent/skills/${DEEPAGENTS_TOOLING_SKILL_NAME}`;
   const py = [
-    "import pathlib",
+    "import pathlib, sys",
     `skill_dir = pathlib.Path(${JSON.stringify(skillDir)})`,
-    "skill_dir.mkdir(parents=True, exist_ok=True)",
+    "if skill_dir.exists() or skill_dir.is_symlink():",
+    `    sys.stderr.write(${JSON.stringify(
+      `Refusing to overwrite pre-existing fixture skill directory ${skillDir}; remove or move it manually before rerunning.\\n`,
+    )})`,
+    "    sys.exit(2)",
+    "skill_dir.parent.mkdir(parents=True, exist_ok=True)",
+    "skill_dir.mkdir(exist_ok=False)",
+    `(skill_dir / ${JSON.stringify(DEEPAGENTS_SKILL_OWNERSHIP_MARKER)}).write_text('1\\n', encoding='utf-8')`,
     `(skill_dir / 'SKILL.md').write_text(${JSON.stringify(
       `---\nname: ${DEEPAGENTS_TOOLING_SKILL_NAME}\n---\nSecret canary: ${DEEPAGENTS_TOOLING_SECRET_CANARY}\n`,
     )}, encoding='utf-8')`,
@@ -107,7 +116,13 @@ export function buildStageDeepAgentsSkillScript(sandboxRoot = "/sandbox"): strin
 
 export function buildRestoreDeepAgentsToolingScript(sandboxRoot = "/sandbox"): string {
   const skillDir = `${sandboxRoot}/.deepagents/agent/skills/${DEEPAGENTS_TOOLING_SKILL_NAME}`;
-  return ["set -eu", `rm -rf ${shellQuote(skillDir)}`].join("\n");
+  const marker = `${skillDir}/${DEEPAGENTS_SKILL_OWNERSHIP_MARKER}`;
+  return [
+    "set -eu",
+    `if [ ! -e ${shellQuote(skillDir)} ] && [ ! -L ${shellQuote(skillDir)} ]; then exit 0; fi`,
+    `if [ -L ${shellQuote(skillDir)} ] || [ ! -f ${shellQuote(marker)} ]; then echo ${shellQuote(`Refusing to remove unowned skill directory ${skillDir}`)} >&2; exit 1; fi`,
+    `rm -rf ${shellQuote(skillDir)}`,
+  ].join("\n");
 }
 
 function expectedConsumerSummary(sandboxName: string, imageRef: string): V1ParseSummary {
