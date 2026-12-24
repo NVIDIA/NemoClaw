@@ -75,24 +75,25 @@ export async function assertHermesToolingAndConfigExport(
     return verifyExport(baseInput);
   }
   const allSecrets = [...baseInput.redactionValues, HERMES_TOOLING_SKILL_SECRET_CANARY];
-  const stage = await baseInput.sandbox.execShell(
-    baseInput.sandboxName,
-    trustedSandboxShellScript(buildStageHermesToolingScript()),
-    {
-      artifactName: "hermes-tooling-stage-skills",
-      env: baseInput.env,
-      timeoutMs: 60_000,
-    },
-  );
-  if (stage.exitCode !== 0) {
-    throw new Error(
-      `staging Hermes skill fixture failed: ${redactString(resultText(stage), allSecrets).slice(0, 1_000)}`,
-    );
-  }
-
   let primaryError: unknown = null;
   let checked = false;
+  let shouldRestore = true;
   try {
+    const stage = await baseInput.sandbox.execShell(
+      baseInput.sandboxName,
+      trustedSandboxShellScript(buildStageHermesToolingScript()),
+      {
+        artifactName: "hermes-tooling-stage-skills",
+        env: baseInput.env,
+        timeoutMs: 60_000,
+      },
+    );
+    if (stage.exitCode !== 0) {
+      if (stage.exitCode === 2) shouldRestore = false;
+      throw new Error(
+        `staging Hermes skill fixture failed: ${redactString(resultText(stage), allSecrets).slice(0, 1_000)}`,
+      );
+    }
     checked = await verifyExport({
       ...baseInput,
       publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
@@ -103,26 +104,28 @@ export async function assertHermesToolingAndConfigExport(
   }
 
   let restoreError: Error | null = null;
-  try {
-    const restore = await baseInput.sandbox.execShell(
-      baseInput.sandboxName,
-      trustedSandboxShellScript(buildRestoreHermesToolingScript()),
-      {
-        artifactName: "hermes-tooling-restore-skills",
-        env: baseInput.env,
-        timeoutMs: 60_000,
-      },
-    );
-    if (restore.exitCode !== 0) {
+  if (shouldRestore) {
+    try {
+      const restore = await baseInput.sandbox.execShell(
+        baseInput.sandboxName,
+        trustedSandboxShellScript(buildRestoreHermesToolingScript()),
+        {
+          artifactName: "hermes-tooling-restore-skills",
+          env: baseInput.env,
+          timeoutMs: 60_000,
+        },
+      );
+      if (restore.exitCode !== 0) {
+        restoreError = new Error(
+          `restoring Hermes skill fixture failed (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(resultText(restore), allSecrets).slice(0, 1_000)}`,
+        );
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
       restoreError = new Error(
-        `restoring Hermes skill fixture failed (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(resultText(restore), allSecrets).slice(0, 1_000)}`,
+        `restoring Hermes skill fixture threw (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(msg, allSecrets).slice(0, 1_000)}`,
       );
     }
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    restoreError = new Error(
-      `restoring Hermes skill fixture threw (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(msg, allSecrets).slice(0, 1_000)}`,
-    );
   }
 
   if (primaryError && restoreError) {

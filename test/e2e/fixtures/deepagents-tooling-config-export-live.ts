@@ -158,6 +158,7 @@ export async function verifyDeepAgentsToolingConfigExportLive(
   const cleanupDiagnostics: string[] = [];
 
   try {
+    staged = true;
     const stage = await input.sandbox.execShell(
       input.sandboxName,
       trustedSandboxShellScript(buildStageDeepAgentsSkillScript()),
@@ -168,11 +169,11 @@ export async function verifyDeepAgentsToolingConfigExportLive(
       },
     );
     if (stage.exitCode !== 0) {
+      if (stage.exitCode === 2) staged = false;
       throw new Error(
         `staging Deep Agents skill fixture failed: ${sanitizeDiagnostic(resultText(stage), allSecrets)}`,
       );
     }
-    staged = true;
 
     const outputPath = path.join(exportDir, "deepagents-skills.yaml");
     const exported = await input.host.command(

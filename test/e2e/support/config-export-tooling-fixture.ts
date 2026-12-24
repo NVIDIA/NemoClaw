@@ -36,6 +36,7 @@ import {
   HERMES_LIVE_PUBLISHED_TOOLING,
   HERMES_TOOLING_SKILL_NAME,
   HERMES_TOOLING_SKILL_SECRET_CANARY,
+  assertHermesToolingAndConfigExport,
   buildRestoreHermesToolingScript,
   buildStageHermesToolingScript,
 } from "../fixtures/hermes-tooling-config-export-live.ts";
@@ -410,6 +411,115 @@ export function runPreexistingFixtureSkillOwnershipCheck() {
       hermesSkillUnchanged: fs.readFileSync(path.join(hermesDir, "SKILL.md"), "utf8") === sentinel,
     };
   } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+}
+
+export async function runInterruptedStagingReconciliationCheck() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-interrupted-stage-"));
+  const sandboxRoot = path.join(root, "sandbox");
+  const dcodeDir = path.join(
+    sandboxRoot,
+    ".deepagents",
+    "agent",
+    "skills",
+    DEEPAGENTS_TOOLING_SKILL_NAME,
+  );
+  const hermesDir = path.join(sandboxRoot, ".hermes", "skills", HERMES_TOOLING_SKILL_NAME);
+  fs.mkdirSync(sandboxRoot, { recursive: true });
+  const disposables: Array<() => void> = [];
+
+  try {
+    let dcodeCalls = 0;
+    let dcodeError = "";
+    try {
+      await verifyDeepAgentsToolingConfigExportLive({
+        artifacts: { writeJson: async () => {}, writeText: async () => {} } as never,
+        cleanup: {
+          trackDisposable: (_label: string, fn: () => void) => {
+            disposables.push(fn);
+          },
+        } as never,
+        env: {},
+        host: { command: async () => ({ exitCode: 0, stdout: "", stderr: "" }) } as never,
+        redactionValues: [],
+        sandbox: {
+          execShell: async () => {
+            dcodeCalls += 1;
+            if (dcodeCalls === 1) {
+              execFileSync("bash", ["-c", buildStageDeepAgentsSkillScript(sandboxRoot)], {
+                encoding: "utf8",
+              });
+              throw new Error("dcode stage transport interrupted");
+            }
+            const res = spawnSync(
+              "bash",
+              ["-c", buildRestoreDeepAgentsToolingScript(sandboxRoot)],
+              { encoding: "utf8" },
+            );
+            return {
+              exitCode: res.status ?? 1,
+              signal: null,
+              timedOut: false,
+              stdout: res.stdout,
+              stderr: res.stderr,
+            };
+          },
+        } as never,
+        sandboxName: "alpha",
+      });
+    } catch (error) {
+      dcodeError = error instanceof Error ? error.message : String(error);
+    }
+
+    let hermesCalls = 0;
+    let hermesError = "";
+    try {
+      await assertHermesToolingAndConfigExport({
+        artifacts: { writeJson: async () => {}, writeText: async () => {} } as never,
+        cleanup: { trackDisposable: () => {} } as never,
+        enabled: true,
+        env: {},
+        host: { command: async () => ({ exitCode: 0, stdout: "", stderr: "" }) } as never,
+        redactionValues: [],
+        sandbox: {
+          execShell: async () => {
+            hermesCalls += 1;
+            if (hermesCalls === 1) {
+              execFileSync("bash", ["-c", buildStageHermesToolingScript(sandboxRoot)], {
+                encoding: "utf8",
+              });
+              throw new Error("hermes stage transport interrupted");
+            }
+            const res = spawnSync("bash", ["-c", buildRestoreHermesToolingScript(sandboxRoot)], {
+              encoding: "utf8",
+            });
+            return {
+              exitCode: res.status ?? 1,
+              signal: null,
+              timedOut: false,
+              stdout: res.stdout,
+              stderr: res.stderr,
+            };
+          },
+        } as never,
+        sandboxName: "alpha",
+        verifyExport: async () => true,
+      });
+    } catch (error) {
+      hermesError = error instanceof Error ? error.message : String(error);
+    }
+
+    return {
+      dcodeCalls,
+      dcodeError,
+      dcodeDirAbsent: !fs.existsSync(dcodeDir),
+      hermesCalls,
+      hermesError,
+      hermesDirAbsent: !fs.existsSync(hermesDir),
+    };
+  } finally {
+    for (const dispose of disposables) dispose();
     fs.rmSync(root, { force: true, recursive: true });
   }
 }
