@@ -59,7 +59,7 @@ impl Capabilities {
             }
         }
         let mut runtimes = std::collections::BTreeMap::new();
-        for backend in ["vllm", "ollama", "llama-cpp", "nim"] {
+        for backend in ["vllm", "ollama", "llama-cpp", "nim", "ollama-proxy"] {
             if let Some(reference) = pins["components"][backend]["image"].as_str() {
                 runtimes.insert(backend.to_owned(), reference.to_owned());
             }
@@ -184,17 +184,25 @@ mod release_tests {
             "ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:{}",
             "a".repeat(64)
         );
+        let proxy = format!(
+            "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:{}",
+            "b".repeat(64)
+        );
         let fabric = &nemoclaw_sdk::fabric_catalog::FabricCatalog::bundled_ref().fabric_revision;
         let load = |release: &str, fabric: &str, adapter: &str| {
             let pins = json!({
                 "release": release,
-                "components": {"fabric": {"version": fabric}},
+                "components": {
+                    "fabric": {"version": fabric},
+                    "ollama-proxy": {"image": proxy},
+                },
                 "agentImages": [{"reference": reference, "adapters": [adapter]}]
             });
             Capabilities::available().with_release_pins(pins.to_string().as_bytes(), "v0.1.0-rc.5")
         };
         let capabilities = load("v0.1.0-rc.5", fabric, "nvidia.fabric.hermes").unwrap();
         assert_eq!(capabilities.image_release(&reference), Some("v0.1.0-rc.5"));
+        assert_eq!(capabilities.image_release(&proxy), Some("v0.1.0-rc.5"));
         assert!(load("v0.1.0", fabric, "nvidia.fabric.hermes").is_err());
         assert!(load("v0.1.0-rc.5", &"f".repeat(40), "nvidia.fabric.hermes").is_err());
         let unknown = load("v0.1.0-rc.5", fabric, "unknown.adapter").unwrap();

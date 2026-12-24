@@ -9,6 +9,7 @@ struct SelectionView<'a> {
     decisions: &'a DecisionRecord,
     position: &'a JourneyPosition,
     local_hardware: Option<&'a HardwareObservation>,
+    local_ollama: Option<&'a LocalOllamaObservation>,
 }
 
 impl SelectionView<'_> {
@@ -94,12 +95,40 @@ impl SelectionView<'_> {
             .is_none_or(|engine| engine.starts_with("unix:///") || engine.starts_with("npipe://"))
     }
 
-    fn qualifying_managed_models(&self, kind: ManagedServiceKind) -> Vec<QualifiedManagedModel> {
+    fn qualifying_managed_models(&self, kind: ManagedServiceKind) -> Vec<ManagedModelChoice> {
         if !self.is_managed_docker_gateway() {
             return Vec::new();
         }
+        if kind == ManagedServiceKind::OllamaProxy {
+            let Some(ollama) = self.local_ollama else {
+                return Vec::new();
+            };
+            return ollama
+                .models
+                .iter()
+                .filter(|model| {
+                    !model.name.is_empty()
+                        && model.digest.len() == 64
+                        && model.digest.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .map(|model| ManagedModelChoice {
+                    id: model.name.clone(),
+                    max_tokens: None,
+                    service_value: ollama.service_value(model),
+                })
+                .collect();
+        }
         self.local_hardware
-            .map(|hardware| qualifying_models(hardware, kind))
+            .map(|hardware| {
+                qualifying_models(hardware, kind)
+                    .into_iter()
+                    .map(|model| ManagedModelChoice {
+                        id: model.entry.id.to_owned(),
+                        max_tokens: model.entry.max_tokens,
+                        service_value: model.service_value(),
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -175,6 +204,7 @@ impl JourneyState {
             decisions: &self.decisions,
             position: &self.position,
             local_hardware: self.local_hardware.as_ref(),
+            local_ollama: self.local_ollama.as_ref(),
         }
     }
     pub(super) fn route_model_path(&self) -> Option<String> {
@@ -195,7 +225,7 @@ impl JourneyState {
     pub(super) fn qualifying_managed_models(
         &self,
         kind: ManagedServiceKind,
-    ) -> Vec<QualifiedManagedModel> {
+    ) -> Vec<ManagedModelChoice> {
         self.selection().qualifying_managed_models(kind)
     }
 
@@ -211,6 +241,7 @@ impl super::resolver::QuestionResolver<'_> {
             decisions: self.decisions,
             position: self.position,
             local_hardware: self.local_hardware,
+            local_ollama: self.local_ollama,
         }
     }
     pub(super) fn route_model_path(&self) -> Option<String> {
@@ -237,7 +268,7 @@ impl super::resolver::QuestionResolver<'_> {
     pub(super) fn qualifying_managed_models(
         &self,
         kind: ManagedServiceKind,
-    ) -> Vec<QualifiedManagedModel> {
+    ) -> Vec<ManagedModelChoice> {
         self.selection().qualifying_managed_models(kind)
     }
 

@@ -137,8 +137,8 @@ impl QuestionResolver<'_> {
         {
             let qualifying = self.qualifying_managed_models(kind);
             let choices: Vec<Value> = qualifying
-                .iter()
-                .map(|model| Value::String(model.entry.id.into()))
+                .into_iter()
+                .map(|model| Value::String(model.id))
                 .collect();
             if !choices.is_empty() {
                 let current = self

@@ -19,8 +19,8 @@ use nemoclaw_sdk::json_schema::schema_accepts;
 use serde_json::{Map, Value};
 
 use crate::{
-    Capabilities, CompatibilityStatus, Diagnostics, DiscoveryAssessment, ManagedServiceKind,
-    PartialAssessment, PartialDocument, PartialIssueKind, ProviderPreset,
+    Capabilities, CompatibilityStatus, Diagnostics, DiscoveryAssessment, LocalOllamaObservation,
+    ManagedServiceKind, PartialAssessment, PartialDocument, PartialIssueKind, ProviderPreset,
     diagnostics::diagnostic,
     identity::new_deployment_uid,
     journey_definition::{
@@ -28,7 +28,7 @@ use crate::{
         NETWORK_TIER, adapter_field, adapter_schema, harness_question, is_harness_question,
         native_field, sandbox_path,
     },
-    managed_models::{QualifiedManagedModel, qualifying_models},
+    managed_models::{ManagedModelChoice, qualifying_models},
     sdk_schema::{
         finite_choices, sdk_discriminator, sdk_exclusive_required_fields, sdk_field_possible,
         sdk_field_schema, sdk_field_schema_for, sdk_selected_branch, sdk_variant_choice,
@@ -334,6 +334,8 @@ pub struct JourneyState {
     answered_engines: Option<Vec<DiscoveryRequest>>,
     /// Observed host hardware for qualifying managed local vLLM/Ollama choices.
     local_hardware: Option<HardwareObservation>,
+    /// Discovered local loopback Ollama daemon models for `ollamaProxy` reuse.
+    local_ollama: Option<LocalOllamaObservation>,
 }
 
 impl JourneyState {
@@ -354,6 +356,7 @@ impl JourneyState {
             position: JourneyPosition::new(selected_route),
             answered_engines: None,
             local_hardware: None,
+            local_ollama: None,
         })
     }
 
@@ -383,6 +386,12 @@ impl JourneyState {
     /// qualified managed vLLM and Ollama setups for it.
     pub fn use_local_hardware(&mut self, observation: HardwareObservation) {
         self.local_hardware = Some(observation);
+    }
+
+    /// Record models reported by a local loopback Ollama daemon's `/api/tags`
+    /// API so guided onboarding can offer reusing it through `ollamaProxy`.
+    pub fn use_local_ollama(&mut self, observation: LocalOllamaObservation) {
+        self.local_ollama = Some(observation);
     }
 
     /// Give the managed gateway `port` whenever its local target names none,
@@ -502,11 +511,13 @@ impl JourneyState {
             position,
             answered_engines,
             local_hardware,
+            local_ollama,
         } = self;
         *decisions == other.decisions
             && *position == other.position
             && *answered_engines == other.answered_engines
             && *local_hardware == other.local_hardware
+            && *local_ollama == other.local_ollama
             && *authored == other.authored
             && *definition == other.definition
     }
@@ -529,6 +540,7 @@ pub(crate) fn runtime_backend(kind: &str) -> Option<&'static str> {
     match kind {
         "vllm" => Some("vllm"),
         "ollama" => Some("ollama"),
+        "ollamaProxy" => Some("ollama-proxy"),
         "llamaCpp" => Some("llama-cpp"),
         "nim" => Some("nim"),
         _ => None,

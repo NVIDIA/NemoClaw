@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use nemoclaw_authoring::{
-    Capabilities, JourneyDefinition, JourneyScope, JourneyState, PartialDocument,
+    Capabilities, JourneyDefinition, JourneyScope, JourneyState, LocalOllamaModel,
+    LocalOllamaObservation, PartialDocument,
 };
 use nemoclaw_sdk::{
     config::{ComputeDriver, ServiceDefinition},
@@ -466,5 +467,135 @@ fn switching_reconfirming_and_target_changes_preserve_or_clean_up_cleanly() {
             .unwrap()
             .question("inference:preset")
             .is_some()
+    );
+}
+
+#[test]
+fn an_author_can_reuse_local_ollama_via_proxy_after_tags_discovery() {
+    let caps = Capabilities::available();
+    let mut state = guided(None);
+    state.use_local_ollama(LocalOllamaObservation {
+        upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
+        proxy_endpoint: "http://127.0.0.1:11435/v1".into(),
+        models: vec![
+            LocalOllamaModel {
+                name: "qwen3:0.6b".into(),
+                digest: "a".repeat(64),
+            },
+            LocalOllamaModel {
+                name: "llama3.2:3b".into(),
+                digest: "b".repeat(64),
+            },
+        ],
+    });
+    state
+        .answer(&caps, "/spec/gateway/target", Some(json!("docker")))
+        .unwrap();
+    let choices = state
+        .resolve(&caps)
+        .unwrap()
+        .question("inference:preset")
+        .unwrap()
+        .choices()
+        .to_vec();
+    assert!(
+        choices.contains(&json!("reuse-local-ollama")),
+        "expected reuse-local-ollama in {choices:?}"
+    );
+    assert!(!choices.contains(&json!("managed-vllm")));
+
+    state
+        .answer(&caps, "inference:preset", Some(json!("reuse-local-ollama")))
+        .unwrap();
+    let model_q = state
+        .resolve(&caps)
+        .unwrap()
+        .question("inference:managed_model")
+        .expect("reuse-local-ollama asks which installed model to proxy")
+        .clone();
+    assert_eq!(
+        model_q.choices(),
+        &[json!("qwen3:0.6b"), json!("llama3.2:3b")]
+    );
+    state
+        .answer(&caps, "inference:managed_model", Some(json!("llama3.2:3b")))
+        .unwrap();
+
+    let image_id = "/spec/services/ollama-proxy/image";
+    let request = state
+        .runtime_images_request(image_id)
+        .expect("runtime image request for ollamaProxy");
+    assert_eq!(request.backend, "ollama-proxy");
+
+    let proxy_image = format!(
+        "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:{}",
+        "f".repeat(64)
+    );
+    let obs = DiscoveryObservations::new().with(
+        DiscoveryQuery::RuntimeImages(request),
+        DiscoveryObservation::RuntimeImages(RuntimeImagesObservation {
+            status: ObservationStatus::Available,
+            reason: None,
+            references: vec![proxy_image.clone()],
+        }),
+    );
+    assert_eq!(
+        state
+            .resolve_with_observations(&caps, &obs)
+            .unwrap()
+            .question(image_id)
+            .unwrap()
+            .choices(),
+        &[json!(proxy_image)]
+    );
+    state
+        .answer(&caps, image_id, Some(json!(proxy_image)))
+        .unwrap();
+
+    let res = state.resolve(&caps).unwrap();
+    let doc = res
+        .materialized_document()
+        .expect("completed ollamaProxy journey materializes a valid SDK Document");
+    assert!(matches!(
+        doc.spec.services.get("ollama-proxy"),
+        Some(ServiceDefinition::OllamaProxy(_))
+    ));
+    assert_eq!(
+        state
+            .values()
+            .pointer("/spec/services/ollama-proxy/upstream/model/digest"),
+        Some(&json!("b".repeat(64)))
+    );
+    assert_eq!(
+        state
+            .values()
+            .pointer("/spec/services/ollama-proxy/endpoint"),
+        Some(&json!("http://127.0.0.1:11435/v1"))
+    );
+
+    // Switching back to hosted cleans up ollama-proxy.
+    state
+        .answer(&caps, "inference:preset", Some(json!("nvidia-endpoints")))
+        .unwrap();
+    assert!(state.values().pointer("/spec/services").is_none());
+
+    // Empty /api/tags inventory or non-Docker target does not offer reuse-local-ollama.
+    let mut empty = guided(None);
+    empty.use_local_ollama(LocalOllamaObservation {
+        upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
+        proxy_endpoint: "http://127.0.0.1:11435/v1".into(),
+        models: Vec::new(),
+    });
+    empty
+        .answer(&caps, "/spec/gateway/target", Some(json!("docker")))
+        .unwrap();
+    assert!(
+        !empty
+            .resolve(&caps)
+            .unwrap()
+            .question("inference:preset")
+            .unwrap()
+            .choices()
+            .contains(&json!("reuse-local-ollama"))
     );
 }

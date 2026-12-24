@@ -4189,6 +4189,7 @@ fn dgx_host(
     crate::express::Host {
         firmware,
         capacity: Ok(capacity),
+        ollama: None,
     }
 }
 
@@ -6189,6 +6190,7 @@ fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
     let host = Host {
         firmware: FirmwareIdentity::Other,
         capacity: Ok(capacity),
+        ollama: None,
     };
     // Non-DGX host gets no Express offer, but its GPU still feeds guided onboarding.
     assert!(!super::terminal::check_express(&mut wizard, ExpressMode::Offer, host).unwrap());
@@ -6252,4 +6254,70 @@ fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
     let yaml = wizard.saved_yaml().unwrap();
     assert!(yaml.contains("kind: vllm"), "{yaml}");
     assert!(yaml.contains("profile: rtx-pro-6000-blackwell"), "{yaml}");
+}
+
+#[test]
+fn guided_onboarding_offers_and_saves_reused_local_ollama_proxy() {
+    use crate::express::{ExpressMode, Host};
+    use nemoclaw_authoring::{LocalOllamaModel, LocalOllamaObservation};
+    use nemoclaw_runtime::hardware::firmware::FirmwareIdentity;
+
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    let host = Host {
+        firmware: FirmwareIdentity::Other,
+        capacity: Err("no gpu".into()),
+        ollama: Some(LocalOllamaObservation {
+            upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
+            proxy_endpoint: "http://127.0.0.1:11435/v1".into(),
+            models: vec![LocalOllamaModel {
+                name: "llama3.2:3b".into(),
+                digest: "c".repeat(64),
+            }],
+        }),
+    };
+    assert!(!super::terminal::check_express(&mut wizard, ExpressMode::Offer, host).unwrap());
+    wizard.begin(false);
+    for answer in ["nvidia.fabric.openclaw", "local-ollama", "docker"] {
+        wizard.submit(Some(serde_json::json!(answer))).unwrap();
+    }
+    let preset = wizard.question().unwrap().unwrap();
+    assert_eq!(
+        super::labels::choice(&preset, &serde_json::json!("reuse-local-ollama")),
+        "Reuse local Ollama (existing daemon)"
+    );
+    wizard
+        .submit(Some(serde_json::json!("reuse-local-ollama")))
+        .unwrap();
+    wizard
+        .submit(Some(serde_json::json!("llama3.2:3b")))
+        .unwrap();
+    let proxy_image = format!(
+        "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:{}",
+        "d".repeat(64)
+    );
+    for _ in 0..10 {
+        if wizard.reviewing() {
+            break;
+        }
+        let q = wizard.question().unwrap().unwrap();
+        if q.id().ends_with("/image/ref") {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+        } else if q.id() == "/spec/services/ollama-proxy/image" {
+            assert_eq!(
+                wizard.image_subject_label(Some(q.id())).as_deref(),
+                Some("Ollama proxy")
+            );
+            wizard.submit(Some(serde_json::json!(proxy_image))).unwrap();
+        } else {
+            wizard.advance();
+        }
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    let yaml = wizard.saved_yaml().unwrap();
+    assert!(yaml.contains("kind: ollamaProxy"), "{yaml}");
+    assert!(yaml.contains("http://127.0.0.1:11435/v1"), "{yaml}");
 }

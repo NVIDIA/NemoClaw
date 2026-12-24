@@ -215,7 +215,7 @@ impl JourneyState {
         let sibling_routes = self.routes_for_provider(&name);
         self.clear_managed_routes(&sibling_routes, &routes_base);
         let service_name = self.unique_service_name(kind.service_name());
-        self.write_managed_service(&service_name, initial.service_value(), false)?;
+        self.write_managed_service(&service_name, initial.service_value, false)?;
 
         let provider = self
             .authored
@@ -233,12 +233,8 @@ impl JourneyState {
         }
 
         for route in sibling_routes {
-            let wrote_max_tokens = self.write_managed_overrides(
-                &routes_base,
-                route,
-                initial.entry.id,
-                initial.entry.max_tokens,
-            )?;
+            let wrote_max_tokens =
+                self.write_managed_overrides(&routes_base, route, &initial.id, initial.max_tokens)?;
             self.decisions.selected_presets.remove(&route);
             self.decisions.accepted_presets.remove(&route);
             self.decisions.managed_routes.insert(
@@ -268,7 +264,7 @@ impl JourneyState {
         let chosen = self
             .qualifying_managed_models(kind)
             .into_iter()
-            .find(|candidate| candidate.entry.id == model_id)
+            .find(|candidate| candidate.id == model_id)
             .ok_or_else(|| {
                 diagnostic(
                     "journey",
@@ -281,16 +277,12 @@ impl JourneyState {
             .get(&route_index)
             .map(|managed| managed.service.clone())
             .unwrap_or_else(|| self.unique_service_name(kind.service_name()));
-        self.write_managed_service(&service_name, chosen.service_value(), true)?;
+        self.write_managed_service(&service_name, chosen.service_value, true)?;
         let routes_base = routes_path(&self.authored.values)
             .ok_or_else(|| diagnostic("journey", "Inference routes are unavailable."))?;
         for route in self.routes_for_provider(&name) {
-            let wrote_max_tokens = self.write_managed_overrides(
-                &routes_base,
-                route,
-                chosen.entry.id,
-                chosen.entry.max_tokens,
-            )?;
+            let wrote_max_tokens =
+                self.write_managed_overrides(&routes_base, route, &chosen.id, chosen.max_tokens)?;
             if let Some(managed) = self.decisions.managed_routes.get_mut(&route) {
                 managed.wrote_max_tokens = wrote_max_tokens;
             }
