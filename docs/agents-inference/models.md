@@ -58,7 +58,7 @@ Delete retained data separately only when you no longer need it.
 ## Native NIM Candidate
 
 The `kind: nim` implementation under [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556) remains a candidate.
-Two configurations are maintained, each with a 32K context and a 40 GiB GPU budget on one AMD64 GPU with compute capability 8.9 or later and driver 580 or later:
+Two configurations are maintained, each with a 32K context and a 40 GiB GPU budget on one GPU, in an AMD64 host, with compute capability 8.9 or later and driver 580 or later:
 
 | Model | NIM | Profile | Tool calls |
 |---|---|---|---|

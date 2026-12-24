@@ -71,7 +71,7 @@ The agent and runtime images are built for `linux/arm64` and `linux/amd64`.
 | Managed vLLM | OpenClaw on the GPU runner, and NVIDIA Nemotron on NVIDIA DGX Station by manual dispatch |
 | Managed Ollama | Hermes on the GPU runner |
 | Managed llama.cpp | OpenClaw on the GPU runner, in the [`docker-openclaw-llama-cpp`](../../crates/nemoclaw-e2e/cases/docker-openclaw-llama-cpp.yaml) case |
-| Native NIM, a candidate | None; [qualified by hand](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) on DGX Spark and L40S |
+| Native NIM, a candidate | None; Llama 3.1 8B [qualified by hand](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) on DGX Spark and L40S, and Nemotron 3 Nano by hand in the manual `docker-openclaw-nim-nano` case on L40S ([#15504](https://github.com/NVIDIA/NemoClaw/pull/15504)) |
 | External Ollama through a managed proxy | None; contract and integration tests run it against fixtures |
 
 ### Harnesses
