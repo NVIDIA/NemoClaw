@@ -67,10 +67,10 @@ Two configurations are maintained, each with a 32K context and a 40 GiB GPU budg
 
 Both select a read/write file assistant, disable bundled skills and native tool search and Code Mode, and request deterministic sampling with a 2,048-token output limit.
 [Onboarding](../get-started/onboard.md#running-a-local-nvidia-nim) writes either configuration for OpenClaw when the machine's GPU runs it.
-The [qualification record in #14556](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) contains the Llama 3.1 8B results and investigation, and [#15378](https://github.com/NVIDIA/NemoClaw/issues/15378) contains Nemotron 3 Nano's.
+The [qualification record in #14556](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) contains the Llama 3.1 8B results and investigation, and [the pull request that added Nemotron 3 Nano](https://github.com/NVIDIA/NemoClaw/pull/15504) contains Nemotron 3 Nano's.
 General task reliability, the full tool inventory, the default 8K context, other model and profile combinations, and cross-host restoration remain unqualified.
 Native tool-call acceptance and successful transport don't establish reliable agent tool use.
-The pinned FP8 and NVFP4 checkpoint formats are experimental and don't inherit BF16's recovery or tool qualification.
+Other FP8 and NVFP4 profiles are experimental and don't inherit these qualifications.
 The pinned OpenClaw might also request its default OpenAI utility model, which a single-model local endpoint doesn't serve.
 OpenClaw documents `utilityModel` for those auxiliary requests, but the pinned NVIDIA NeMo Fabric adapter's settings schema rejects it ([NVIDIA/NeMo-Fabric#679](https://github.com/NVIDIA/NeMo-Fabric/issues/679)).
 Don't patch the native image or substitute a model alias to hide that mismatch.
@@ -95,7 +95,7 @@ For agents that send tools with `tool_choice: auto`, select a native parser comp
 A nonempty value forwards NIM's supported `--enable-auto-tool-choice --tool-call-parser <name>` options.
 Omission leaves native defaults.
 The Llama 3.1 8B case selects `llama3_json`; the Nemotron 3 Nano configuration leaves it unset, so the image's own parsers apply.
-Without those options, the pinned native server rejects auto-tool requests with HTTP 400.
+Without those options, the pinned Llama 3.1 8B server rejects auto-tool requests with HTTP 400; the Nemotron 3 Nano image enables its own parsers.
 Parser acceptance doesn't establish reliable tool use or instruction following.
 
 `model.chatTemplateKwargs` supplies native vLLM default chat-template arguments through `--default-chat-template-kwargs`.
