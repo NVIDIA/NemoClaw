@@ -15,6 +15,7 @@ import type {
 } from "../../domain/config/export-evidence";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
+import { exportMessaging } from "../../domain/config/export-messaging-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
 import { MINIMUM_V1_RELEASE, meetsMinimumV1Release } from "../../domain/config/v1-release";
@@ -206,13 +207,19 @@ export async function runConfigExport(
   if (image?.kind === "release-image") return { ok: false, failure: image };
   const documentUid = dependencies.createDocumentUid();
   const images = releaseImages(image);
-  const config = buildExportConfig(observation.source, {
-    documentName: request.documentName,
-    documentUid,
-    ...images.refs,
-  });
+  // The YAML and the report read this one mapping of the channels.
+  const messaging = exportMessaging(observation.source);
+  const config = buildExportConfig(
+    observation.source,
+    {
+      documentName: request.documentName,
+      documentUid,
+      ...images.refs,
+    },
+    messaging,
+  );
   const rendered = renderCanonicalNemoClawConfig(config);
-  const omissions = exportOmissions(observation.source, documentUid, images.pins);
+  const omissions = exportOmissions(observation.source, documentUid, messaging, images.pins);
   // Only documentDigest covers the report comments. specDigest covers the configuration.
   const yaml =
     renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image?.release) +

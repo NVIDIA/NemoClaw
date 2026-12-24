@@ -9,11 +9,21 @@ import {
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
 import {
-  buildExportConfig,
+  buildExportConfig as buildDocument,
+  exportedExplicitPolicy,
   SEARCH_API_DEFINITIONS,
   V1_IMAGE_REF_PLACEHOLDER,
 } from "./export-document";
 import type { VerifiedExportSource } from "./export-evidence";
+import { exportMessaging } from "./export-messaging-document";
+
+/** Build the document with the source's own channel mapping, as the export action does. */
+function buildExportConfig(
+  source: VerifiedExportSource,
+  identity: Parameters<typeof buildDocument>[1],
+) {
+  return buildDocument(source, identity, exportMessaging(source));
+}
 
 interface ShippedSearchProfile {
   credentials: { env_vars: string[]; auth_style: string; header_name: string }[];
@@ -158,6 +168,23 @@ describe("export config builder", () => {
       network_policies: policy.network_policies,
     });
     expect(original).toEqual(before);
+  });
+
+  // OpenShell rejects two endpoints of one entry for one host and port with different settings.
+  it("leaves out a channel's endpoint when the entry keeps one for the same host, port, and path", () => {
+    const kept = {
+      host: "login.botframework.com",
+      port: 443,
+      request_body_credential_rewrite: true,
+    };
+    const added = { host: "login.microsoftonline.com", port: 443, path: "/tenant/**" };
+    const exported = exportedExplicitPolicy(
+      { network_policies: { teams: { endpoints: [kept] } } },
+      new Set(),
+      new Map([["teams", [added, { host: "login.botframework.com", port: 443 }]]]),
+    );
+
+    expect(exported.network_policies).toEqual({ teams: { endpoints: [kept, added] } });
   });
 
   it.each(["openclaw", "hermes"] as const)(
@@ -336,7 +363,7 @@ describe("export config builder", () => {
           mounts: [
             {
               type: "volume",
-              source: `openclaw-search-plugins-${firstUid}`,
+              source: `openclaw-plugins-${firstUid}`,
               target: "/sandbox/plugins",
               read_only: true,
             },
@@ -347,7 +374,7 @@ describe("export config builder", () => {
       expect(
         buildExportConfig(searchSource, { documentName: alphaDocumentName, documentUid: secondUid })
           .spec.sandboxes.alpha!.driverConfig,
-      ).toMatchObject({ docker: { mounts: [{ source: `openclaw-search-plugins-${secondUid}` }] } });
+      ).toMatchObject({ docker: { mounts: [{ source: `openclaw-plugins-${secondUid}` }] } });
       expect(sandbox.harness.settings).toEqual({
         plugins: {
           external: {

@@ -3,13 +3,14 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import type { MessagingExport } from "./export-messaging-document";
 import {
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
-  OPENCLAW_SEARCH_PLUGIN_MOUNT,
-  openClawSearchPluginVolume,
+  OPENCLAW_PLUGIN_MOUNT,
+  openClawPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 import { mapExportInterfaces } from "./export-interfaces";
@@ -204,7 +205,7 @@ function openClawSearchReview(
     {
       field: "webSearch",
       kind: "review",
-      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawSearchPluginVolume(documentUid)} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
+      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put @openclaw/${provider}-plugin at the image's OpenClaw version in the volume's ${provider} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.`,
     },
     {
       field: "webSearch.provider",
@@ -214,13 +215,31 @@ function openClawSearchReview(
   ];
 }
 
-function endpointTls(source: VerifiedExportSource): Set<unknown> {
+/** How the operator prepares an OpenClaw channel plugin that v1's image lacks. */
+function channelPluginReview(
+  plugin: MessagingExport["plugins"][number],
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission {
+  const field = `messaging.channels.${plugin.channel}.plugin`;
+  return {
+    field,
+    kind: "review",
+    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put ${plugin.package} at the image's OpenClaw version in the volume's ${plugin.id} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.${plugin.preparation ? ` ${plugin.preparation}` : ""}`,
+  };
+}
+
+/** Entries the export leaves out: provider-composed ones and those of messaging channels. */
+function isLeftOutPolicy(name: string, channelPolicies: ReadonlySet<string>): boolean {
+  return isOpenShellProviderRule(name) || channelPolicies.has(name);
+}
+
+function endpointTls(source: VerifiedExportSource, channelPolicies: ReadonlySet<string>) {
   const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
     .network_policies;
   const found = new Set<unknown>();
   for (const [name, network] of Object.entries(networks ?? {})) {
-    // Provider-composed entries are not exported, so their TLS spelling is not changed.
-    if (isOpenShellProviderRule(name)) continue;
+    // Entries the export leaves out keep their TLS spelling, so no change is reported for them.
+    if (isLeftOutPolicy(name, channelPolicies)) continue;
     for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
       found.add((endpoint as { tls?: unknown }).tls);
     }
@@ -252,9 +271,13 @@ function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
   );
 }
 
-function binaryReview(source: VerifiedExportSource): ExportOmission[] {
-  // The exported entries: provider-composed and approval-only entries are not written.
-  const networks = exportedExplicitPolicy(source.policy).network_policies as
+function binaryReview(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
+  // The exported entries. Provider-composed entries and the channel entries that the export
+  // drops whole are not written.
+  const networks = exportedExplicitPolicy(source.policy, channelPolicies).network_policies as
     | Record<string, { binaries?: unknown }>
     | undefined;
   const paths = new Set<string>();
@@ -277,8 +300,11 @@ function binaryReview(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
-function policyChanges(source: VerifiedExportSource): ExportOmission[] {
-  const tls = endpointTls(source);
+function policyChanges(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
+  const tls = endpointTls(source, channelPolicies);
   const field = "network_policies[].endpoints[].tls";
   return [
     ...(tls.has("passthrough")
@@ -309,11 +335,13 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
- * values the export rewrote to their v1 spelling.
+ * values the export rewrote to their v1 spelling. `messaging` is the source's channel mapping,
+ * which the caller computes once for the document and the report.
  */
 export function exportOmissions(
   source: VerifiedExportSource,
   documentUid: NemoClawConfigDocumentUid,
+  messaging: MessagingExport,
   pins: ExportImagePins = NO_IMAGE_PINS,
 ): readonly ExportOmission[] {
   return [
@@ -321,9 +349,11 @@ export function exportOmissions(
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),
+    ...messaging.notes,
+    ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
-    ...binaryReview(source),
-    ...policyChanges(source),
+    ...binaryReview(source, messaging.droppedPolicies),
+    ...policyChanges(source, messaging.droppedPolicies),
   ];
 }

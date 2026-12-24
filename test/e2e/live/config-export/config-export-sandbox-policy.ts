@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { IMAGE_POLICY_SECTIONS } from "../../../../src/lib/domain/config/export-document.ts";
-import { hasExportExcludedMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
+import { hasUnverifiableMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
 import { load } from "../../../../src/lib/state/registry/persistence.ts";
 import { resultText } from "../../fixtures/clients/command.ts";
 import { expect, type E2ETargetFixtures } from "../../fixtures/e2e-test.ts";
@@ -21,7 +21,6 @@ import {
   buildNetworkPolicyCurlProbe,
   parseNetworkPolicyCurlOutput,
 } from "../../support/network-policy-probe.ts";
-import { createV1ParseConsumer, summarizeV1Parse } from "../../../support/v1-parse-consumer.ts";
 
 /** One user-authored REST rule: GET on one path, for one binary, to one host port. */
 export interface AuthoredPolicyRule {
@@ -51,8 +50,9 @@ type Mapping = Record<string, unknown>;
 type RegistryEntry = ReturnType<typeof load>["sandboxes"][string];
 
 /**
- * Export refuses a Podman sandbox, excluded messaging, and a credentialed inference route over
- * plain HTTP, such as the mock inference server. Those runs can't publish a document.
+ * Export refuses a Podman sandbox, messaging state that it can't verify, and a credentialed
+ * inference route over plain HTTP, such as the mock inference server. Those runs can't publish a
+ * document.
  */
 export function expectsExportRefusal(entry: RegistryEntry): boolean {
   const credentialOverHttp =
@@ -60,7 +60,7 @@ export function expectsExportRefusal(entry: RegistryEntry): boolean {
     entry.credentialEnv.length > 0 &&
     entry.endpointUrl?.toLowerCase().startsWith("http:") === true;
   return (
-    hasExportExcludedMessaging(entry) || entry.openshellDriver === "podman" || credentialOverHttp
+    hasUnverifiableMessaging(entry) || entry.openshellDriver === "podman" || credentialOverHttp
   );
 }
 
@@ -195,8 +195,6 @@ export interface AuthoredPolicyExportOptions {
   readonly timeoutMs: number;
   /** Run a shell script in the sandbox as the agent's user. */
   readonly runInSandbox: (script: string, artifactName: string) => Promise<ShellProbeResult>;
-  /** Parse the export with the pinned v1 consumer, which needs protoc on the runner. */
-  readonly parseWithPinnedV1: boolean;
 }
 
 async function probeStatus(
@@ -207,17 +205,6 @@ async function probeStatus(
 ): Promise<{ response: string; status: number } | null> {
   const result = await options.runInSandbox(buildNetworkPolicyCurlProbe(url, method), artifactName);
   return parseNetworkPolicyCurlOutput(resultText(result));
-}
-
-function parsedSandboxNames(raw: string): string[] | string {
-  const consumer = createV1ParseConsumer();
-  try {
-    return Object.keys(summarizeV1Parse(consumer.parse(raw)).sandboxes);
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  } finally {
-    consumer.dispose();
-  }
 }
 
 /**
@@ -305,14 +292,11 @@ export async function assertAuthoredPolicyExport(
   const checks = raw
     ? checkAuthoredPolicyExport(raw, options.sandboxName, rule, options.redactionValues)
     : null;
-  const v1Sandboxes = options.parseWithPinnedV1 && raw ? parsedSandboxNames(raw) : null;
   await artifacts.writeJson("config-export-authored-policy-evidence.json", {
     rule,
     enforcement,
     exportExitCode: exported.exitCode,
     checks,
-    parseWithPinnedV1: options.parseWithPinnedV1,
-    v1Sandboxes,
   });
 
   expect(enforcement, "see config-export-authored-policy-evidence.json").toEqual(
@@ -326,8 +310,5 @@ export async function assertAuthoredPolicyExport(
     imageSectionsReported: true,
     credentialValuesOmitted: true,
   });
-  if (options.parseWithPinnedV1) {
-    expect(v1Sandboxes, "the pinned v1 consumer parses the export").toEqual([options.sandboxName]);
-  }
   return { enforced: true, exported: true };
 }

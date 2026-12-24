@@ -1064,9 +1064,7 @@ The check requires that rule to allow its request and deny a `POST` to the same 
 It then runs the candidate `config export` command through the real SDK connection.
 The YAML must carry the rule with the same host, port, binary, and allow rule, and must contain no `filesystem_policy`, `process`, or `landlock`.
 The export report must list each of those three sections as omitted, and the output must contain no credential value.
-The Hermes job also parses the document with the pinned v1 consumer.
-`network-policy` parses it when the standard profile installs protoc for that target and sets `NEMOCLAW_E2E_CONFIG_EXPORT_V1_PARSE` in the same workflow revision.
-When export is expected to refuse (on Podman, with excluded messaging, or with a credentialed inference route over plain HTTP, such as the mock inference server), the check still proves V0 enforcement and records that export didn't run.
+When export is expected to refuse (on Podman, with messaging state that it can't verify, or with a credentialed inference route over plain HTTP, such as the mock inference server), the check still proves V0 enforcement and records that export didn't run.
 Unit tests own the refusals for secondary agents (`verify-additional-agents.test.ts`) and identity drift (`verify-export-source.test.ts`).
 
 The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
@@ -1087,23 +1085,21 @@ expected refusal cause, the header, exit status, and absence of output files and
 Both launchers must report the same normalized field/category set. Every finding must identify an
 allowed cause, and the header must match the normalized finding categories.
 The effective-policy refusal is allowed alongside any expected source refusal when its finding is present.
-A pinned-V1 consumer exception still fails validation. Its evidence records the launcher alias,
-pinned revision, operation, and a redacted diagnostic limited to 2,000 characters, while preserving
-any earlier successful launcher result. A diagnostic containing encoded credential material is replaced
-with a fixed non-sensitive message. Support tests cover exceptions from each alias, redaction,
-bounded evidence, private-file cleanup, and parsed-document mismatches.
+For a published export, the fixture reads each integration's `credential.env` and the sandbox's
+`agent.integrationRefs` from both launchers' YAML. Both must match the integrations of the source's
+channels. Support tests cover a match, a caller that expects no channel, a different credential
+variable, and an agent that lists no integration.
 
-The Hermes security, `hermes-discord`, `network-policy`, `hosted-inference-openrouter`, and
-`hermes-inference-switch` catalogue rows install the checksum-verified pinned V1 `protoc` through a
-first-party action pinned to a reviewed main commit, before candidate checkout and Docker Hub
-authentication. The installer runs from the action directory, not the candidate workspace.
-The pinned consumer compiler finds this binary through `PATH`.
-
-The `hermes-discord` target owns the live messaging refusal boundary for #12987. After Discord
-onboarding, it requires the persisted sandbox state to contain the configured Discord channel, then
-uses the shared Hermes export fixture to run both real CLI launchers. Both must refuse the unsupported
-messaging state without publishing a file or exposing credentials. The E2E support tests cover the
-deterministic refusal selection and category comparison.
+The `hermes-discord` target owns the live messaging export boundary for #12987 and #15389. After
+Discord onboarding, it requires the persisted sandbox state to contain the configured Discord
+channel, then uses the shared Hermes export fixture to run both real CLI launchers. The target
+names Discord as the channel it expects the export to publish. Both launchers must publish a
+document that holds the Discord integration, keeps only the policy endpoints that bind no source
+provider, and names the channel in the export report, and neither may expose a credential. Each
+document must list the `discord` integration in `agent.integrationRefs`, with the credential
+variable that the exporter maps for it. The E2E support tests cover the integration, policy, and report checks with the
+exporter's real output. They also cover the refusal selection and category comparison for a
+messaging plan that cannot be verified.
 The target owns the shared export fixture in the catalogue so fixture changes select this live check.
 The target removes redundant CLI-presence, sandbox-list, and standalone provider-get probes: later
 live commands use both CLIs, read the persisted sandbox entry, and require the named provider to be
@@ -1140,7 +1136,7 @@ On Docker, the fixture compares the registry before and after export. State vali
 sandbox remains ready after the read-only command.
 Registry targets on Podman require the unsupported-runtime refusal and no output file.
 They retain source identity observations, state checks, target-specific checks, and cleanup.
-Successful-export schema, secret, and pinned-consumer checks remain on Docker because v1alpha1 export does not support Podman.
+Successful-export schema, secret, and integration field checks remain on Docker because v1alpha1 export does not support Podman.
 The fixture contract and runtime refusal are covered in `support/e2e-phase-config-export-validation.test.ts`.
 
 The OpenClaw shard of the pinned Docker `mcp-bridge` target also owns Error-state recovery for
@@ -3085,7 +3081,7 @@ The shared export validation helpers live under [`live/config-export/`](live/con
 | --- | --- | --- |
 | Hosted inference | `config-export-inference-hosted-hermes` and the typed E2E targets | OpenAI-compatible hosted route YAML and Hermes launcher parity |
 | Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
-| Messaging | `config-export-messaging` | Hermes Discord refusal from both launchers |
+| Messaging | `config-export-messaging` | Hermes Discord export published by both launchers |
 | Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | An authored REST rule enforced in V0 and carried in the exported YAML, with the image policy sections omitted and reported, plus the base policy in the exported YAML |
 | v1 validation | [Typed E2E targets](live/registry-targets.test.ts) | Required v1 parsing on Docker, export refusal on Podman, and evidence for targets that produce no sandbox |
 
@@ -3194,5 +3190,5 @@ Discord schema defaults and nonsecret generated environment lines are covered
 by `test/generation/generate-hermes-config.test.ts`. Registry persistence is
 covered by `test/state/registry.test.ts` and onboarding messaging tests. The
 live target retains runtime credential isolation, policy denial, native
-Discord transport, config-export refusal, and cleanup. The native switch
+Discord transport, the published config export, and cleanup. The native switch
 target owns post-rebuild inference and retained Discord settings.

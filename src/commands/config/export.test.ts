@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../lib/domain/config/export-omissions", () => ({
   exportOmissions: mocks.exportOmissions,
 }));
+vi.mock("../../lib/domain/config/export-messaging-document", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/domain/config/export-messaging-document")>()),
+  exportMessaging: () => ({ integrations: {} }),
+}));
 
 vi.mock("../../lib/config/canonical", () => ({
   renderCanonicalNemoClawConfig: mocks.renderCanonicalNemoClawConfig,
@@ -118,6 +122,7 @@ describe("config export command", () => {
       expect(mocks.buildExportConfig).toHaveBeenCalledWith(
         { sandboxName: "alpha" },
         expect.objectContaining({ documentName: "team-alpha", documentUid: expect.any(String) }),
+        expect.anything(),
       );
       expect(write).toHaveBeenCalledWith(
         expect.stringMatching(/^# nemoclaw-export-report: 1\n[\s\S]*kind: NemoClawConfig\n$/),

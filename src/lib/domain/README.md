@@ -22,8 +22,7 @@ src/lib/domain/<area>/<topic>.ts
 
 Configuration export represents retained startup intent from a validated managed-image receipt.
 Preserve image authority and full residual profile comparison when admitting a supported setting.
-Export translates Landlock `strict` to the pinned v1 consumer's `hard_requirement` value.
-Keep fail-closed enforcement and preserve `best_effort` unchanged.
+Export leaves out the source image's `filesystem_policy`, `process`, and `landlock` sections and reports each one.
 
 Web-search export preserves Brave for OpenClaw and admits Tavily for OpenClaw and Hermes.
 The verifier checks the registered provider, its actual profile binding, credential names, and sandbox attachments.
@@ -32,6 +31,10 @@ Each search integration keeps its source profile's endpoint, key placement, and 
 Only the primary agent receives the named integration grant. Disabled search creates no grant, and
 Deep Agents keeps its explicitly disabled export baseline. Missing or mismatched provider evidence
 must prevent publication. Export does not read provider credential values.
+
+Messaging export verifies the persisted plan against the built plan and the attached providers.
+It writes Telegram, Discord, Slack, and Microsoft Teams for OpenClaw and Hermes.
+It reports every other channel with the reason it is left out.
 
 V1alpha1 configuration export omits corporate CA material and its digest. An otherwise supported
 managed sandbox with an imported CA remains exportable after its retained bundle and startup-profile
@@ -79,7 +82,7 @@ listener is currently running.
 `config/verify-agent-interfaces.ts` owns retained dashboard and API checks for OpenClaw and Hermes,
 and `config/export-interfaces.ts` maps verified OpenClaw (`interfaces.dashboard.port`) and Hermes
 (`interfaces.terminal.port: 9119`, keeping SDK execution enabled) terminal UI settings while
-`config/export-document.ts` merges them with OpenClaw search `plugins` settings. Hermes's Classic
+`config/export-document.ts` merges them with plugin and messaging settings. Hermes's Classic
 `dashboard.tui` flag describes browser Chat tab behavior rather than the native terminal. Enabled
 Hermes dashboards still require matching registry settings and an allocated API port during source
 verification before export writes `interfaces.terminal.port: 9119`.

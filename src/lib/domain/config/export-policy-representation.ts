@@ -6,7 +6,12 @@ import {
   isAdvisorProposedEndpoint,
   isOpenShellProviderRule,
 } from "./export-document";
-import type { CanonicalExportPolicy, ExportFinding } from "./export-evidence";
+import type {
+  CanonicalExportPolicy,
+  ExportFinding,
+  ObservedExportRegistry,
+} from "./export-evidence";
+import { exportMessagingForEntry } from "./export-messaging-document";
 
 /**
  * The endpoint fields v1's explicit policy accepts (`PolicyEndpoint` in
@@ -73,10 +78,20 @@ function approvedGrantFindings(policy: CanonicalExportPolicy): ExportFinding[] {
 
 /**
  * Find policy content that the exported v1 policy can't carry. Each one stops the export,
- * because v1 rejects the field or leaving it out could change what the policy allows.
+ * because v1 rejects the field or leaving it out could change what the policy allows. The fields
+ * are read from the policy as the export writes it for this registry row: an exported channel's
+ * integration replaces the channel's policy endpoints, which bind a source provider.
  */
-export function policyRepresentationFindings(policy: CanonicalExportPolicy): ExportFinding[] {
-  const networks = exportedExplicitPolicy(policy).network_policies;
+export function policyRepresentationFindings(
+  policy: CanonicalExportPolicy,
+  registry?: ObservedExportRegistry,
+): ExportFinding[] {
+  const channels = registry ? exportMessagingForEntry(registry, policy) : undefined;
+  const networks = exportedExplicitPolicy(
+    policy,
+    channels?.droppedPolicies,
+    channels?.unboundPolicies,
+  ).network_policies;
   const fields = isMapping(networks)
     ? Object.entries(networks).flatMap(([name, entry]) =>
         endpointsOf(entry).flatMap((endpoint) =>

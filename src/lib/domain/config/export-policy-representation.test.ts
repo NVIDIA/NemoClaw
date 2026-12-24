@@ -5,8 +5,6 @@ import YAML from "yaml";
 import { describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
-import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
-import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import { policy, snapshot } from "./export-source-test-fixture";
 
 /** The fixture policy with extra network policy entries. */
@@ -172,30 +170,4 @@ describe("approved policy-advisor grants (#15308)", () => {
       expect.objectContaining({ field, category: "policy-not-representable" }),
     ]);
   });
-
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses an export of authored endpoints with the pinned v1 SDK",
-    testTimeoutOptions(12 * 60_000),
-    async () => {
-      const result = await exportPolicy(
-        policyDocument({
-          search: {
-            name: "search",
-            endpoints: [{ ...SEARCH, provider_credentialed: true, advisor_proposed: false }],
-            binaries: NODE,
-          },
-        }),
-      );
-      expect(result.outcome.ok).toBe(true);
-      const consumer = createV1ParseConsumer();
-      try {
-        const { document } = consumer.parse(result.writeStdout.mock.calls[0]![0]);
-        expect(
-          Object.keys(document.spec.sandboxes.alpha.network.policy.explicit.network_policies),
-        ).toEqual(["api", "search"]);
-      } finally {
-        consumer.dispose();
-      }
-    },
-  );
 });

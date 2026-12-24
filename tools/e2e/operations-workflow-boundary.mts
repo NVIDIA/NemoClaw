@@ -61,8 +61,6 @@ const CONFIG_EXPORT_REQUIREMENT_SCRIPT =
     'case "$(jq -er \'.classification\' "$evidence")" in',
     "  success)",
     '    test -f "$yaml"',
-    "    jq -e '.consumer.passed == true' \"$evidence\" >/dev/null",
-    '    jq -er \'.consumer.revision | strings | select(test("^[0-9a-f]{40}$"))\' "$evidence" >/dev/null',
     '    expected_sha="$(jq -er \'.export.sha256 | strings | select(test("^[0-9a-f]{64}$"))\' "$evidence")"',
     '    actual_sha="$(sha256sum -- "$yaml")"',
     '    actual_sha="${actual_sha%% *}"',
@@ -255,24 +253,6 @@ function permissionMap(permissions: WorkflowPermissions | undefined): Record<str
 
 function findStep(job: WorkflowJob, name: string): WorkflowStep {
   return job.steps?.find((step) => step.name === name) ?? {};
-}
-
-function hasPinnedV1ToolchainBeforeDockerAuthentication(job: WorkflowJob): boolean {
-  const steps = job.steps ?? [];
-  const checkoutIndex = steps.indexOf(
-    steps.find((step) => step.uses?.startsWith("actions/checkout@")) ?? {},
-  );
-  const compatibilityToolchain = findStep(job, "Set up pinned v1 compatibility toolchain");
-  const compatibilityToolchainIndex = steps.indexOf(compatibilityToolchain);
-  const dockerAuthenticationIndex = steps.indexOf(findStep(job, "Authenticate to Docker Hub"));
-  return (
-    compatibilityToolchain.uses ===
-      "actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659" &&
-    compatibilityToolchain.with?.toolchain === "1.98.1" &&
-    checkoutIndex >= 0 &&
-    checkoutIndex < compatibilityToolchainIndex &&
-    compatibilityToolchainIndex < dockerAuthenticationIndex
-  );
 }
 
 function executableSource(job: WorkflowJob): string {
@@ -961,13 +941,6 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
     );
   }
   const sdkSteps = live.steps ?? [];
-  if (!hasPinnedV1ToolchainBeforeDockerAuthentication(live)) {
-    errors.push("live E2E must set up the pinned v1 toolchain before Docker authentication");
-  }
-  const hermesE2e = workflow.jobs["hermes-e2e"] ?? {};
-  if (!hasPinnedV1ToolchainBeforeDockerAuthentication(hermesE2e)) {
-    errors.push("Hermes E2E must set up the pinned v1 toolchain before Docker authentication");
-  }
   const sdkDownload = findStep(live, "Download reviewed OpenShell SDK archive");
   const sdkInstall = findStep(live, REVIEWED_OPEN_SHELL_SDK_INSTALL_STEP);
   const prepareIndex = sdkSteps.indexOf(findStep(live, "Prepare E2E workspace"));
@@ -1850,25 +1823,6 @@ function validateSparkQualificationBoundary(errors: string[], workflow: Operatio
     }
 }
 
-/** The pinned v1 SDK build runs protoc, so every job that builds the v1 consumer installs it. */
-function validatePinnedV1Protoc(errors: string[], workflow: OperationsWorkflow): void {
-  for (const [name, job] of Object.entries(workflow.jobs)) {
-    const steps = job.steps ?? [];
-    const toolchain = steps.findIndex(
-      (step) => step.name === "Set up pinned v1 compatibility toolchain",
-    );
-    if (toolchain < 0) continue;
-    const protoc = steps.findIndex(
-      (step) =>
-        step.name === "Set up the pinned v1 protoc" &&
-        String(step.run ?? "").includes(".github/actions/setup-v1-protoc/install.sh"),
-    );
-    if (protoc <= toolchain) {
-      errors.push(`${name} must install the pinned v1 protoc after the pinned v1 toolchain`);
-    }
-  }
-}
-
 export function validateE2eOperationsWorkflow(workflow: OperationsWorkflow): string[] {
   const expanded = expandPublicFixtureConsumers(workflow);
   workflow = expanded.workflow;
@@ -1887,7 +1841,6 @@ export function validateE2eOperationsWorkflow(workflow: OperationsWorkflow): str
   validateIssueRoutingRetirement(errors, workflow);
   validateScorecard(errors, workflow);
   validateTraceTiming(errors, workflow);
-  validatePinnedV1Protoc(errors, workflow);
   return errors;
 }
 

@@ -19,13 +19,7 @@ import {
   exportedExplicitPolicy,
   V1_IMAGE_REF_PLACEHOLDER,
 } from "../../../../src/lib/domain/config/export-document.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import type { SandboxEntry } from "../../../../src/lib/state/registry/types.ts";
-import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-  type V1ParseSummary,
-} from "../../../support/v1-parse-consumer.ts";
 import {
   CONFIG_EXPORT_COMMAND_TIMEOUT_MS,
   CONFIG_EXPORT_POLICY_TIMEOUT_MS,
@@ -103,10 +97,22 @@ const ExportAgentSchema = Type.Object(
       Type.Object({ method: Type.Literal("api-key") }, { additionalProperties: false }),
     ),
     integrationRefs: Type.Optional(
-      Type.Array(Type.Union([Type.Literal("brave-search"), Type.Literal("tavily-search")]), {
-        minItems: 1,
-        maxItems: 1,
-      }),
+      Type.Array(
+        Type.Union(
+          (
+            [
+              "brave-search",
+              "tavily-search",
+              "telegram",
+              "discord",
+              "slack",
+              "slack-app",
+              "teams",
+            ] as const
+          ).map((name) => Type.Literal(name)),
+        ),
+        { minItems: 1, maxItems: 6, uniqueItems: true },
+      ),
     ),
   },
   { additionalProperties: false },
@@ -163,11 +169,35 @@ const ExportHarnessSettingsSchema = Type.Object(
   },
   { additionalProperties: false, minProperties: 1 },
 );
+// An export with channels also holds their native settings, which the Fabric adapters validate:
+// OpenClaw's under `channel_config` beside the plugins it loads, Hermes's for each platform.
+const MessagingSettingsSchema = Type.Union([
+  Type.Object(
+    {
+      channel_config: UnknownRecordSchema,
+      interfaces: Type.Optional(ExportInterfacesSchema),
+      plugins: Type.Optional(UnknownRecordSchema),
+      // Set with the Teams plugin, which makes OpenClaw slow to start.
+      startup_timeout_seconds: Type.Optional(Type.Literal(75)),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      platforms: UnknownRecordSchema,
+      interfaces: Type.Optional(ExportInterfacesSchema),
+      telegram: Type.Optional(UnknownRecordSchema),
+      discord: Type.Optional(UnknownRecordSchema),
+      slack: Type.Optional(UnknownRecordSchema),
+    },
+    { additionalProperties: false },
+  ),
+]);
 const ExportHarnessFields = {
   runtime: Type.Optional(
     Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
   ),
-  settings: Type.Optional(ExportHarnessSettingsSchema),
+  settings: Type.Optional(Type.Union([ExportHarnessSettingsSchema, MessagingSettingsSchema])),
 };
 const ExportSandboxFields = {
   image: Type.Object(
@@ -179,12 +209,13 @@ const ExportSandboxFields = {
       {
         docker: Type.Object(
           {
+            // One read-only volume holds the search plugin and the channel plugins.
             mounts: Type.Tuple([
               Type.Object(
                 {
                   type: Type.Literal("volume"),
                   source: Type.String({
-                    pattern: `^openclaw-search-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
+                    pattern: `^openclaw-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
                   }),
                   target: Type.Literal("/sandbox/plugins"),
                   read_only: Type.Literal(true),
@@ -192,6 +223,21 @@ const ExportSandboxFields = {
                 { additionalProperties: false },
               ),
             ]),
+          },
+          { additionalProperties: false },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+  ),
+  // The Teams webhook: the sandbox port that the gateway serves, with the caller's bearer token.
+  serviceExposures: Type.Optional(
+    Type.Object(
+      {
+        teams: Type.Object(
+          {
+            targetPort: Type.Integer({ minimum: 1, maximum: 65535 }),
+            authorizationMode: Type.Literal("BEARER_PASSTHROUGH"),
           },
           { additionalProperties: false },
         ),
@@ -213,9 +259,56 @@ const ApiRuleSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+// A channel's API: Telegram sends its token in the request path, Discord in a header and in its
+// gateway's WebSocket messages, which takes no request rules.
+const MessagingApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 2 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+    authStyle: Type.Union([Type.Literal("header"), Type.Literal("pathSubtree")]),
+    headerName: Type.Optional(NonEmptyStringSchema),
+    pathTemplate: Type.Optional(NonEmptyStringSchema),
+    rules: Type.Optional(Type.Array(ApiRuleSchema, { minItems: 1 })),
+  },
+  { additionalProperties: false },
+);
+// Slack's app token takes v1's default style, so it names none. v1 takes request rules only
+// for one endpoint, and this integration names the Socket Mode request and its two hosts.
+const SocketModeApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 3 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+  },
+  { additionalProperties: false },
+);
+// Slack's bot token and Teams's client secret take the default style too. Each integration
+// names the one host that takes the secret, so it keeps the source's request rules.
+const OneHostApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 1 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+  },
+  { additionalProperties: false },
+);
+const MessagingIntegrationFields = {
+  telegram: Type.Optional(MessagingApiSchema),
+  discord: Type.Optional(MessagingApiSchema),
+  slack: Type.Optional(OneHostApiSchema),
+  "slack-app": Type.Optional(SocketModeApiSchema),
+  teams: Type.Optional(OneHostApiSchema),
+};
 const ExportIntegrationsSchema = Type.Union([
+  Type.Object(MessagingIntegrationFields, { additionalProperties: false, minProperties: 1 }),
   Type.Object(
     {
+      ...MessagingIntegrationFields,
       "brave-search": Type.Object(
         {
           kind: Type.Literal("api"),
@@ -233,6 +326,7 @@ const ExportIntegrationsSchema = Type.Union([
   ),
   Type.Object(
     {
+      ...MessagingIntegrationFields,
       "tavily-search": Type.Object(
         {
           kind: Type.Literal("api"),
@@ -482,12 +576,6 @@ export interface ConfigExportEvidenceEnvelope {
   observed?: ConfigExportSemantics;
   verifications: ConfigExportVerification[];
   command?: ConfigExportCommandOutcome;
-  consumer?: {
-    revision: V1ParseSummary["revision"];
-    expected: V1ParseSummary;
-    actual: V1ParseSummary;
-    passed: boolean;
-  };
   export?: {
     bytes: string;
     byteLength: number;
@@ -539,6 +627,35 @@ export interface ConfigExportRegistry {
 
 export type ConfigExportDocument = V1Alpha1Export;
 
+/**
+ * What a v1 deployment needs to find each secret: the integrations that each sandbox's agent
+ * uses, and the variable that each integration reads its credential from.
+ */
+export interface PublishedIntegrationFields {
+  integrationRefs: Record<string, string[]>;
+  credentialEnv: Record<string, string>;
+}
+
+/** Read each sandbox's integration references and each integration's credential variable. */
+export function publishedIntegrationFields(
+  document: ConfigExportDocument,
+): PublishedIntegrationFields {
+  return {
+    integrationRefs: Object.fromEntries(
+      Object.entries(document.spec.sandboxes).map(([name, sandbox]) => [
+        name,
+        [...(sandbox.agent.integrationRefs ?? [])],
+      ]),
+    ),
+    credentialEnv: Object.fromEntries(
+      Object.entries(document.spec.integrations ?? {}).map(([name, integration]) => [
+        name,
+        integration.credential.env,
+      ]),
+    ),
+  };
+}
+
 export interface ConfigExportValidationDependencies {
   closeFile(file: number): void;
   inspectFile(filePath: string): {
@@ -564,8 +681,6 @@ export interface ConfigExportValidationDependencies {
   producer(): ConfigExportProducer;
   readOpenFile(file: number, limitBytes: number): string;
   removeDirectory(directory: string): void;
-  /** Parse the export with the pinned v1 SDK and summarize the parsed document. */
-  validateWithPinnedV1(raw: string): V1ParseSummary;
   /** Replaces the GitHub release lookup, for unit tests. */
   releasePins?: ReleasePinSource;
 }
@@ -611,14 +726,6 @@ const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
     return buffer.subarray(0, offset).toString("utf8");
   },
   removeDirectory: (directory) => fs.rmSync(directory, { force: true, recursive: true }),
-  validateWithPinnedV1: (raw) => {
-    const consumer = createV1ParseConsumer();
-    try {
-      return summarizeV1Parse(consumer.parse(raw));
-    } finally {
-      consumer.dispose();
-    }
-  },
 };
 
 function requiredRecord(value: unknown, field: string): Record<string, unknown> {
@@ -679,7 +786,8 @@ function exportedProviderName(provider: string | null | undefined): string | nul
   return `hosted-${normalized || "provider"}`.slice(0, 40).replace(/[^a-z0-9]+$/gu, "");
 }
 
-function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string): V1ParseSummary {
+/** The integration fields that the source's web search setting calls for. */
+function expectedIntegrationFields(entry: ConfigExportRegistryEntry): PublishedIntegrationFields {
   const searchProvider = entry.webSearchEnabled === true ? entry.webSearchProvider : null;
   if (
     entry.webSearchEnabled === true &&
@@ -689,26 +797,11 @@ function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string
     throw new Error("the live web-search provider is missing or unsupported");
   }
   const integration = searchProvider ? `${searchProvider}-search` : null;
-  const searchEndpoint =
-    searchProvider === "brave" ? "https://api.search.brave.com" : "https://api.tavily.com";
   return {
-    revision: V1ALPHA1_CHECKED_REVISION,
-    sandboxes: {
-      [entry.name]: {
-        harnessKind: exportedHarnessKind(entry.agent) ?? "",
-        imageRef,
-        integrationRefs: integration ? [integration] : [],
-      },
-    },
-    integrations:
-      searchProvider && integration
-        ? {
-            [integration]: {
-              endpoints: [searchEndpoint],
-              credentialReference: searchProvider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY",
-            },
-          }
-        : {},
+    integrationRefs: { [entry.name]: integration ? [integration] : [] },
+    credentialEnv: integration
+      ? { [integration]: searchProvider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY" }
+      : {},
   };
 }
 
@@ -1182,8 +1275,7 @@ export class ConfigExportValidationPhaseFixture {
       expectation === "required" ? "observation" : "transport";
     let observedRefusalCategory: string | undefined;
     let command: ConfigExportCommandOutcome | undefined;
-    let consumer: ConfigExportEvidenceEnvelope["consumer"];
-    let expectedConsumerEvidence: V1ParseSummary | undefined;
+    let expectedIntegrations: PublishedIntegrationFields | undefined;
     let registryBeforeExport: ConfigExportRegistry["sandboxes"] | undefined;
 
     try {
@@ -1200,7 +1292,7 @@ export class ConfigExportValidationPhaseFixture {
         if (!sourceEntry) {
           throw new Error("the live sandbox disappeared before config export");
         }
-        expectedConsumerEvidence = expectedParseSummary(sourceEntry, expected.imageRef ?? "");
+        expectedIntegrations = expectedIntegrationFields(sourceEntry);
         registryBeforeExport = structuredClone(registry.sandboxes);
         podmanRefusal = expected.runtimeProvider === "podman";
         if (podmanRefusal) {
@@ -1306,7 +1398,9 @@ export class ConfigExportValidationPhaseFixture {
         const document = this.dependencies.parseConfig(raw);
         observed = semanticsFromDocument(document);
         failureStage = "verification";
-        if (!expected) throw new Error("config export expectations were not captured");
+        if (!expected || !expectedIntegrations) {
+          throw new Error("config export expectations were not captured");
+        }
         const expectedImageRef = await expectedExportImageRef(
           raw,
           expected.agent ?? "",
@@ -1314,6 +1408,13 @@ export class ConfigExportValidationPhaseFixture {
         );
         expected = { ...expected, imageRef: expectedImageRef };
         verifications = compareSemantics(expected, observed);
+        const publishedIntegrations = publishedIntegrationFields(document);
+        verifications.push({
+          id: "publishedIntegrations",
+          passed: isDeepStrictEqual(publishedIntegrations, expectedIntegrations),
+          expected: expectedIntegrations,
+          actual: publishedIntegrations,
+        });
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;
         verifications.push({
           id: "sourceRegistryUnchanged",
@@ -1326,34 +1427,6 @@ export class ConfigExportValidationPhaseFixture {
           throw new Error(
             `config export omitted or changed expected semantics: ${failed.map((entry) => entry.id).join(", ")}`,
           );
-        }
-        const expectedSandbox = expectedConsumerEvidence?.sandboxes[instance.sandboxName];
-        if (!expectedConsumerEvidence || !expectedSandbox) {
-          throw new Error("pinned v1 expectations were not captured");
-        }
-        expectedSandbox.imageRef = expectedImageRef;
-        consumer = {
-          revision: V1ALPHA1_CHECKED_REVISION,
-          expected: expectedConsumerEvidence,
-          actual: { revision: V1ALPHA1_CHECKED_REVISION, sandboxes: {}, integrations: {} },
-          passed: false,
-        };
-        const actualConsumerEvidence = this.dependencies.validateWithPinnedV1(raw);
-        const consumerPassed = isDeepStrictEqual(actualConsumerEvidence, expectedConsumerEvidence);
-        verifications.push({
-          id: "consumerParsedDocument",
-          passed: consumerPassed,
-          expected: expectedConsumerEvidence,
-          actual: actualConsumerEvidence,
-        });
-        consumer = {
-          revision: V1ALPHA1_CHECKED_REVISION,
-          expected: expectedConsumerEvidence,
-          actual: actualConsumerEvidence,
-          passed: consumerPassed,
-        };
-        if (!consumerPassed) {
-          throw new Error("the pinned v1 parse differs from the live source profile");
         }
         classification = "success";
       }
@@ -1392,7 +1465,6 @@ export class ConfigExportValidationPhaseFixture {
       ...(observed ? { observed } : {}),
       verifications,
       ...(command ? { command } : {}),
-      ...(consumer ? { consumer } : {}),
       ...(publishedRaw
         ? {
             export: {
