@@ -1331,4 +1331,23 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       }),
     ]);
   });
+
+  it("fails inspection instead of silently exporting partial skills when openclaw.json is malformed or unreadable", () => {
+    const root = makeSandboxRoot();
+    const openclawDir = path.join(root, ".openclaw");
+    const skillDir = path.join(openclawDir, "workspace", "skills", "triage");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: triage\n---\n");
+    fs.writeFileSync(path.join(openclawDir, "openclaw.json"), "{ invalid json");
+
+    const command = buildAgentToolingInspectCommand("openclaw", root);
+    const malformed = spawnSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    expect(malformed.status).toBe(2);
+    expect(malformed.stdout).toBe("");
+
+    fs.writeFileSync(path.join(openclawDir, "openclaw.json"), "[]");
+    const nonObject = spawnSync(command[0]!, command.slice(1), { encoding: "utf8" });
+    expect(nonObject.status).toBe(2);
+    expect(nonObject.stdout).toBe("");
+  });
 });

@@ -317,7 +317,9 @@ With `--json` and file output, the version 1 result includes `sourceSandbox`, `o
 
 The exporter looks up the image digest for the sandbox's Fabric adapter in the latest published Agent Configs release.
 Prereleases are skipped.
-To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.1`.
+To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.2`.
+Config export requires Agent Configs v0.1.2 or later for both explicit and automatic release selection.
+A v0.1.2 prerelease is older than v0.1.2. An older target release prevents YAML output.
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
 For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
@@ -385,6 +387,10 @@ Version 1 exports Docker-managed OpenClaw sandboxes and canonical managed Hermes
 Supported sandboxes use hosted external inference or the native NVIDIA hosted provider with its default endpoint, an immutable managed image, a NemoClaw-owned gateway, and an explicit representable policy.
 The exported explicit policy keeps every network rule from the source's base policy.
 It leaves out the `_provider_` entries that OpenShell composes from attached providers, because OpenShell rejects that reserved prefix and composes the entries again for the destination's providers.
+The command stops without writing output when an endpoint uses an OpenShell field that v1 doesn't accept, such as `graphql_max_body_bytes` or `credential_signing`, and names that field in the finding.
+It also stops when an operator approved an OpenShell policy-advisor grant, and names each grant's entry, host, and port.
+OpenShell lets an approved grant reach only public addresses, while an authored rule for the same host can also reach private ones, and v1 can't keep that limit.
+Writing the grant as an authored rule would allow more than the source, and leaving it out would drop access that the source has.
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
 v1 applies OpenShell defaults to sections that an explicit policy omits.
 The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
@@ -401,7 +407,6 @@ When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-se
 Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.
 Only the primary agent references the integration.
 Its `rules` keep the requests that the source's provider profile allowed: Brave's read-write methods on every path, or Tavily's `POST /search` and `POST /extract`.
-Published Agent Configs releases can't read these `rules` yet, so the command stops without writing output when you export a sandbox with web search.
 An OpenClaw export also loads the provider's search plugin from a volume named `openclaw-search-plugins-` followed by the document's `metadata.uid`, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
 Each export names its own volume, because OpenShell admits a volume for one workspace and v1 names each deployment's workspace from its UID.
 The v1 OpenClaw image doesn't include the plugin, so the export report asks you to prepare that volume before apply and notes that v1 can't pin OpenClaw's search provider.
