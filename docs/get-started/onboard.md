@@ -104,6 +104,8 @@ If you choose Local NVIDIA NIM again, onboarding keeps the NGC key file you gave
 While Local NVIDIA NIM is chosen, onboarding refuses a gateway it can't run beside; choose another provider first.
 Ctrl+D doesn't fill in the rest while Local NVIDIA NIM is chosen, because NIM has no model catalog to confirm the suggestions against; answer the remaining questions instead.
 A template that already defines a NIM keeps its model and service settings as written; changing its model to a qualified one rewrites only the service's model settings and asks for an image built for it.
+Onboarding doesn't ask for that route's provider, because replacing a template's NIM means editing the template.
+One local NIM serves one route; choosing it on one route leaves the others as they were.
 The first apply downloads the model into the service's cache before the agent starts.
 
 NemoClaw v0 also listed the following NIM models, which v1 doesn't offer:

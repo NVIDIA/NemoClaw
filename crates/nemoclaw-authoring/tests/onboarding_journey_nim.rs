@@ -352,9 +352,6 @@ fn a_template_nim_keeps_the_model_it_was_written_with() {
     for host in [LocalNimHost::Unread, host(&[])] {
         let mut state = guided_from(&template);
         state.offer_local_nim(host);
-        state
-            .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
-            .unwrap();
         let resolution = state.resolve(&capabilities).unwrap();
         let question = resolution.question(MODEL).expect("the model is asked");
         assert!(question.choices().is_empty(), "{:?}", question.choices());
@@ -528,9 +525,6 @@ fn changing_a_template_nims_model_keeps_its_other_settings() {
     *template.pointer_mut(MODEL).unwrap() = json!(other);
     let mut state = guided_from(&template);
     state.offer_local_nim(host(&[]));
-    state
-        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
-        .unwrap();
 
     let refused = state.answer(&capabilities, MODEL, Some(json!("example/unqualified")));
     assert!(refused.is_err(), "the NIM can't serve an unqualified model");
@@ -614,4 +608,109 @@ fn each_qualified_nim_model_has_an_end_to_end_case_with_its_settings() {
             Some(&json!(model))
         );
     }
+}
+
+#[test]
+fn a_template_nim_isnt_offered_hosted_providers_it_cant_switch_to() {
+    let capabilities = Capabilities::available();
+    let template = choose_nim(&[]).values().clone();
+    for host in [LocalNimHost::Unread, host(&[])] {
+        let mut state = guided_from(&template);
+        state.offer_local_nim(host);
+        let resolution = state.resolve(&capabilities).unwrap();
+        assert!(
+            resolution.question("inference:preset").is_none(),
+            "a template's NIM is replaced by editing the template"
+        );
+        assert!(resolution.question(MODEL).is_some());
+    }
+}
+
+/// The example with a second route, `secondary`, on the same hosted provider.
+fn two_routes() -> Value {
+    let mut values = example();
+    let routes = values
+        .pointer_mut("/spec/sandboxes/assistant/agent/inference/routes")
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    let mut second = routes[0].clone();
+    second["name"] = json!("secondary");
+    routes.push(second);
+    values
+}
+
+#[test]
+fn local_nim_chosen_on_one_route_leaves_other_routes_as_they_were() {
+    let capabilities = Capabilities::available();
+    let second_model = "/spec/sandboxes/assistant/agent/inference/routes/1/overrides/model";
+    let mut state = guided_from(&two_routes());
+    state.offer_local_nim(host(&[]));
+    state
+        .answer(&capabilities, "route:selection", Some(json!("primary")))
+        .unwrap();
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    // Finish the first route, so the route question is asked again.
+    let image = "/spec/services/local-nim/image";
+    let key = "/spec/services/local-nim/ngcCredential/file";
+    let default = "/spec/sandboxes/assistant/agent/inference/default";
+    for _ in 0..12 {
+        let resolution = state.resolve(&capabilities).unwrap();
+        if resolution.question("route:selection").is_some() {
+            break;
+        }
+        let question = &resolution.questions()[0];
+        let answer = match question.id() {
+            id if id == image => json!(NANO_IMAGE),
+            id if id == key => json!("/etc/nemoclaw/ngc-key"),
+            id if id == default => json!("primary"),
+            _ => question.suggestion().cloned().expect("a suggested answer"),
+        };
+        let id = question.id().to_owned();
+        state.answer(&capabilities, &id, Some(answer)).unwrap();
+    }
+    state
+        .answer(&capabilities, "route:selection", Some(json!("secondary")))
+        .unwrap();
+
+    assert!(
+        !preset_choices(&state).contains(&json!(LOCAL_NIM)),
+        "one local NIM serves one route"
+    );
+    let hosted_preset = state
+        .resolve(&capabilities)
+        .unwrap()
+        .question("inference:preset")
+        .unwrap()
+        .suggestion()
+        .cloned();
+    state
+        .answer(&capabilities, "inference:preset", hosted_preset)
+        .unwrap();
+    let resolution = state.resolve(&capabilities).unwrap();
+    let question = resolution
+        .question(second_model)
+        .expect("its model is asked");
+    let nim_models: Vec<Value> = NIM_MODELS.iter().map(|model| json!(model.name)).collect();
+    assert_ne!(
+        question.choices(),
+        nim_models.as_slice(),
+        "the hosted route's models aren't limited to NIM's"
+    );
+    let hosted = state.values().pointer(second_model).cloned();
+    state
+        .answer(
+            &capabilities,
+            second_model,
+            Some(json!("example/hosted-model")),
+        )
+        .unwrap();
+    assert_ne!(state.values().pointer(second_model).cloned(), hosted);
+    assert_eq!(
+        state.values()["spec"]["services"]["local-nim"]["model"]["name"],
+        NANO,
+        "answering the hosted route leaves the NIM as it was"
+    );
 }

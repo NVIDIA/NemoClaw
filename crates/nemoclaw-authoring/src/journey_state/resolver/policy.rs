@@ -21,7 +21,13 @@ impl<'a> QuestionPolicy<'a> {
     pub(super) fn new(resolver: &'a QuestionResolver<'a>) -> Self {
         let provider = resolver.provider_path();
         let preset_pending = resolver.definition.ask.contains(INFERENCE_PRESET)
-            && (provider.is_some() || resolver.route_nim().is_some())
+            // A template's NIM is replaced by editing the template; only one
+            // the provider choice wrote is asked again.
+            && (provider.is_some()
+                || resolver.route_nim().is_some_and(|(route, _, _)| {
+                    resolver.decisions.before_local_nim.is_some()
+                        && resolver.decisions.local_nim_route == Some(route)
+                }))
             && !resolver
                 .position
                 .selected_route

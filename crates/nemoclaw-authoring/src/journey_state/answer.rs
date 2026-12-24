@@ -265,7 +265,7 @@ impl JourneyState {
                         candidate.put_template_nim_model(model)?;
                     }
                 }
-                if candidate.chose_local_nim()
+                if candidate.decisions.before_local_nim.is_some()
                     && let Some(reason) =
                         super::local_nim::gateway_blocks_nim(&candidate.authored.values)
                 {

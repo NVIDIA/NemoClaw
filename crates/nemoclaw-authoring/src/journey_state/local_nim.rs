@@ -65,6 +65,7 @@ impl JourneyState {
     /// wrote, rather than one the template came with.
     pub(super) fn chose_local_nim(&self) -> bool {
         self.decisions.before_local_nim.is_some()
+            && self.route_nim().map(|(route, _, _)| route) == self.decisions.local_nim_route
     }
 
     pub(super) fn offered_nim_models(&self) -> Vec<&'static NimModel> {
@@ -77,6 +78,12 @@ impl JourneyState {
         let (route_index, hosted) = self.route_provider().ok_or_else(|| {
             diagnostic("journey", "Local NIM replaces the route's hosted provider.")
         })?;
+        if self.decisions.before_local_nim.is_some() {
+            return Err(diagnostic(
+                "journey",
+                "Local NIM already serves another route; one local NIM serves one route.",
+            ));
+        }
         if self
             .authored
             .values
@@ -178,6 +185,7 @@ impl JourneyState {
             Some(serde_json::json!({"toolSearch": false, "codeMode": false})),
         )?;
         self.decisions.selected_presets.remove(&route_index);
+        self.decisions.local_nim_route = Some(route_index);
         self.decisions.before_local_nim = Some(
             replaced
                 .into_iter()
@@ -200,7 +208,7 @@ impl JourneyState {
     /// Leave the chosen local NIM before the sandbox switches to `harness`,
     /// unless it's the harness the NIM models were qualified with.
     pub(super) fn keep_local_nim_for(&mut self, harness: Option<&str>) -> Result<(), Diagnostics> {
-        if self.chose_local_nim() && harness != Some(QUALIFIED_HARNESS) {
+        if self.decisions.before_local_nim.is_some() && harness != Some(QUALIFIED_HARNESS) {
             self.leave_local_nim()?;
         }
         Ok(())
@@ -214,6 +222,7 @@ impl JourneyState {
                 "This local NIM service came with the template; edit the template to replace it.",
             ));
         };
+        self.decisions.local_nim_route = None;
         for decided in std::mem::take(&mut self.decisions.local_nim_decided) {
             self.decisions.accepted.remove(&decided);
         }

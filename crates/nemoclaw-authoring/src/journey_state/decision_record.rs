@@ -24,6 +24,8 @@ pub(super) struct DecisionRecord {
     pub(super) defaulted: BTreeSet<String>,
     /// What choosing local NIM replaced, which another provider choice restores.
     pub(super) before_local_nim: Option<Vec<ReplacedByNim>>,
+    /// The route the local NIM choice serves.
+    pub(super) local_nim_route: Option<usize>,
     /// The chosen NIM's model, NGC credential and image when another provider
     /// replaced it, which choosing local NIM again reuses.
     pub(super) left_local_nim: Option<LeftLocalNim>,

@@ -99,6 +99,9 @@ impl QuestionResolver<'_> {
             self.local_nim,
         );
         let route_nim = self.route_nim();
+        // The route the provider choice put a local NIM on, if it's this one.
+        let chose_nim_here = self.decisions.before_local_nim.is_some()
+            && route_nim.as_ref().map(|(route, _, _)| *route) == self.decisions.local_nim_route;
         if policy.preset_pending() {
             let suggestion = if route_nim.is_some() {
                 Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
@@ -110,7 +113,9 @@ impl QuestionResolver<'_> {
                 .into_iter()
                 .map(|preset| Value::String(preset.id().into()))
                 .collect();
-            if !nim_models.is_empty() || route_nim.is_some() {
+            if chose_nim_here
+                || (!nim_models.is_empty() && self.decisions.before_local_nim.is_none())
+            {
                 choices.push(Value::String(crate::local_nim::LOCAL_NIM.into()));
             }
             questions.push(JourneyQuestion {
@@ -201,8 +206,7 @@ impl QuestionResolver<'_> {
 
         // A local NIM the provider choice wrote serves only the qualified
         // models this machine runs; a template's NIM keeps its own.
-        if route_nim.is_some()
-            && self.decisions.before_local_nim.is_some()
+        if chose_nim_here
             && let Some(path) = self.route_model_path()
             && let Some(question) = questions.iter_mut().find(|question| question.id == path)
         {
