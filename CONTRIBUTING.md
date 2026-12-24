@@ -3,6 +3,11 @@
 
 # Contributing to NemoClaw
 
+## Preparing a Pull Request
+
+Choose the [local checks for your change](internal-docs/contributing/testing.md#choosing-local-validation) before pushing.
+Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) to describe the problem, your change, and any verification outside CI.
+
 ## Signing Your Work
 
 Sign off every commit with `git commit -s`. Git adds a `Signed-off-by` line to the commit message using your configured name and email address.
