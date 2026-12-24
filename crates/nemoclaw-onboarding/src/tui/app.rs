@@ -120,6 +120,14 @@ pub(crate) struct JourneyWizard {
     /// every pass, until the next answer: then only an escaped engine read
     /// stays skipped, since the answers don't change what an engine says.
     pub(super) skipped_reads: Vec<DiscoveryQuery>,
+    /// Whether answers naming a file on this machine, such as a local NIM's
+    /// NGC key file, are checked against it. Only a real run reads the
+    /// machine.
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "only Unix checks who owns a host file")
+    )]
+    pub(super) check_host_files: bool,
 }
 
 /// What the first Esc says once answers would be lost.
@@ -162,6 +170,7 @@ impl JourneyWizard {
             welcome_notice: None,
             quit_pending: false,
             skipped_reads: Vec::new(),
+            check_host_files: false,
         }
     }
 
@@ -185,6 +194,16 @@ impl JourneyWizard {
             state: Box::new(state),
             guided: Box::new(self.state.clone()),
         });
+    }
+
+    /// Offer the qualified NIM models `host` runs as a provider choice.
+    pub(super) fn offer_local_nim(&mut self, host: nemoclaw_authoring::LocalNimHost) {
+        self.state.offer_local_nim(host.clone());
+        if let Some(ExpressChoice::Offered { state, guided, .. }) = &mut self.express {
+            state.offer_local_nim(host.clone());
+            guided.offer_local_nim(host);
+        }
+        self.changed();
     }
 
     /// Say why this DGX Spark or DGX Station doesn't qualify for Express.
@@ -653,11 +672,14 @@ impl JourneyWizard {
             }
             return Ok(question.choices().get(self.choice_index(question)).cloned());
         }
-        let raw = if self.input.is_empty() {
-            self.placeholder(question).unwrap_or_default()
-        } else {
-            self.input.clone()
-        };
+        // Enter on the suggestion answers with it as it is, keeping its type.
+        if self.input.is_empty()
+            && self.placeholder(question).is_some()
+            && let Some(suggested) = question.suggestion()
+        {
+            return Ok(Some(suggested.clone()));
+        }
+        let raw = self.input.clone();
         if raw.trim().is_empty() {
             return if !question.omittable() {
                 Err("A value is required.".into())
@@ -687,10 +709,53 @@ impl JourneyWizard {
         {
             Ok(Some(Value::String(raw)))
         } else {
-            serde_json::from_str(&raw)
-                .map(Some)
-                .map_err(|error| format!("Enter a JSON value: {error}"))
+            // A field that also takes text, such as `bearer` or an object,
+            // takes text that isn't JSON as itself; the schema check decides.
+            serde_json::from_str(&raw).map(Some).or_else(|error| {
+                if accepts_text(question.schema()) {
+                    Ok(Some(Value::String(raw)))
+                } else {
+                    Err(format!("Enter a JSON value: {error}"))
+                }
+            })
         }
+    }
+
+    /// Refuse a local NIM's NGC key file that NIM couldn't read on this
+    /// machine, before apply would find out.
+    fn check_host_file(
+        &self,
+        question: &JourneyQuestion,
+        answer: Option<&Value>,
+    ) -> Result<(), String> {
+        #[cfg(unix)]
+        if self.check_host_files
+            && question.id().ends_with("/ngcCredential/file")
+            && let Some(Value::String(path)) = answer
+            && path.starts_with('/')
+        {
+            let engine = self
+                .state
+                .values()
+                .pointer("/spec/gateway/target/docker/engine")
+                .and_then(Value::as_str);
+            let socket = engine.map(nemoclaw_sdk::config::engine_socket);
+            // A remote engine's key file is on that engine's host.
+            if socket.is_some_and(|socket| socket.is_none()) {
+                return Ok(());
+            }
+            let rootless = socket
+                .flatten()
+                .is_some_and(crate::local_nim::rootless_engine);
+            if let Some(problem) =
+                crate::local_nim::ngc_key_problem(std::path::Path::new(path), !rootless)
+            {
+                return Err(problem);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (question, answer);
+        Ok(())
     }
 
     pub(super) fn advance(&mut self) {
@@ -721,9 +786,10 @@ impl JourneyWizard {
             self.clear_input();
             return;
         }
-        let result = self
-            .answer_from_input(&question)
-            .and_then(|value| self.submit(value).map_err(|error| answer_error(&error)));
+        let result = self.answer_from_input(&question).and_then(|value| {
+            self.check_host_file(&question, value.as_ref())?;
+            self.submit(value).map_err(|error| answer_error(&error))
+        });
         if let Err(error) = result {
             self.error = Some(error);
         }
@@ -1243,4 +1309,22 @@ fn answer_error(error: &Diagnostics) -> String {
         .map(|item| item.message())
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// Whether `schema` takes a string in one of its alternatives, following a
+/// local `$ref` to its definition.
+fn accepts_text(schema: &Value) -> bool {
+    let is_text = |alternative: &Value| {
+        let alternative = alternative["$ref"]
+            .as_str()
+            .and_then(|reference| reference.strip_prefix('#'))
+            .and_then(|pointer| schema.pointer(pointer))
+            .unwrap_or(alternative);
+        alternative["type"] == "string"
+    };
+    ["oneOf", "anyOf"].iter().any(|key| {
+        schema[*key]
+            .as_array()
+            .is_some_and(|alternatives| alternatives.iter().any(is_text))
+    })
 }

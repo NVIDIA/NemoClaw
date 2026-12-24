@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Compilation fixture; these placeholder image digests are not deployable images.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: nim-nano-local
+  uid: 6e51f989-13da-4e72-977c-85815fb1521d
+spec:
+  gateway:
+    management: managed
+    target:
+      docker:
+        port: 17695
+        engine: unix:///var/run/docker.sock
+        networkCIDR: 172.30.121.0/24
+  services:
+    local-nim:
+      kind: nim
+      backend: vllm
+      backendNetworkCIDR: 172.30.122.0/24
+      ngcCredential:
+        file: /etc/nemoclaw/secrets/ngc-key-v1
+      image: nc-nim@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      hardware:
+        architecture: amd64
+        minComputeCapability: 89
+        minDriverMajor: 580
+        minGpuMemoryBytes: 42949672960
+      authentication: bearer
+      model:
+        name: nvidia/nemotron-3-nano
+        profile: 8c91cce84b9b032ff4af489cb1a20395e223af35623010df9155390ab2284b7a
+        minGpuMemoryBytes: 34000000000
+        cacheBytes: 42949672960
+      serving:
+        contextTokens: 32768
+      memory:
+        gpuMemoryGiB: 40
+  inferenceProviders:
+    local-nim:
+      provider: openai
+      serviceRef: local-nim
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          tools:
+            toolSearch: false
+            codeMode: false
+      agent:
+        name: assistant
+        # This candidate qualifies a file assistant, not the full native tool inventory.
+        tools:
+          enabled: [read, write]
+        skills:
+          bundled:
+            enabled: false
+        inference:
+          routes:
+            - name: primary
+              providerRef: local-nim
+              overrides:
+                model: nvidia/nemotron-3-nano
+                maxTokens: 2048
+                temperature: 0

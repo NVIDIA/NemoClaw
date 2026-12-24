@@ -16,7 +16,7 @@ impl JourneyState {
         }
     }
 
-    fn routes_for_provider(&self, provider: &str) -> Vec<usize> {
+    pub(super) fn routes_for_provider(&self, provider: &str) -> Vec<usize> {
         routes_path(&self.authored.values)
             .and_then(|path| self.authored.values.pointer(&path))
             .and_then(Value::as_array)

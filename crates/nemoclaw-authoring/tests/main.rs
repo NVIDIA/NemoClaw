@@ -32,6 +32,8 @@ mod journey_resolution;
 mod journey_tree_preview;
 #[path = "network_tiers.rs"]
 mod network_tiers;
+#[path = "onboarding_journey_nim.rs"]
+mod onboarding_journey_nim;
 #[path = "onboarding_journey_presets.rs"]
 mod onboarding_journey_presets;
 #[path = "partial_documents.rs"]

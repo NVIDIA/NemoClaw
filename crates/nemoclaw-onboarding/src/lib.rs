@@ -6,6 +6,7 @@ mod express;
 #[cfg(test)]
 #[path = "../../test-support/http.rs"]
 mod http;
+mod local_nim;
 mod release_images;
 mod tui;
 pub use express::ExpressMode;

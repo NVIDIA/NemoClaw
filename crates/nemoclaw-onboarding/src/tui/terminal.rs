@@ -287,6 +287,7 @@ pub(crate) async fn run(
     let mut wizard = JourneyWizard::new(capabilities, state)
         .with_local_engine_candidates(nemoclaw_discovery::local_engine_candidates())
         .with_output(output.to_owned());
+    wizard.check_host_files = true;
     if let Some(warning) = notes.release_warning {
         wizard = wizard.with_release_warning(warning);
     }
@@ -608,13 +609,10 @@ async fn wait_for_discovery<T>(
     }
 }
 
-/// Whether this machine is still to be read for Express: on the welcome
-/// screen, once its engines have answered.
-pub(super) fn express_pending(wizard: &JourneyWizard, mode: ExpressMode) -> bool {
-    mode != ExpressMode::Off
-        && !wizard.express_checked
-        && !wizard.started
-        && local_engine_probe(wizard).is_empty()
+/// Whether this machine's GPUs are still to be read, for Express and local
+/// NVIDIA NIM: on the welcome screen, once its engines have answered.
+pub(super) fn host_pending(wizard: &JourneyWizard) -> bool {
+    !wizard.express_checked && !wizard.started && local_engine_probe(wizard).is_empty()
 }
 
 /// Offer Express from what `host` shows, on the first local Docker engine
@@ -906,7 +904,7 @@ pub(super) async fn prepare_before_input(
     {
         return Err(Error::Cancelled.into());
     }
-    if express_pending(wizard, express) {
+    if host_pending(wizard) {
         draw(wizard)?;
         let discovery_cancel = cancel.child_token();
         let Some(host) = wait_for_discovery(
@@ -921,11 +919,17 @@ pub(super) async fn prepare_before_input(
             if express == ExpressMode::Require {
                 return Err(Error::Cancelled.into());
             }
-            // Esc cancels the read: the welcome screen offers no Express.
+            // Esc cancels the read: the welcome screen offers no Express, and
+            // the provider question says why it offers no local NIM.
             wizard.express_checked = true;
+            wizard.offer_local_nim(nemoclaw_authoring::LocalNimHost::Unreadable(
+                "the GPU check was skipped".into(),
+            ));
             return Ok(true);
         };
-        if check_express(wizard, express, host)? {
+        wizard.express_checked = true;
+        wizard.offer_local_nim(crate::local_nim::assess(&host));
+        if express != ExpressMode::Off && check_express(wizard, express, host)? {
             // Keys typed while the welcome screen offered only "Press Enter
             // to begin" must not accept the Express offer or submit Express's
             // first question unseen, but Esc and Ctrl+C still cancel.

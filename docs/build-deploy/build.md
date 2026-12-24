@@ -28,7 +28,7 @@ The following table lists what this guide builds and which deployments need each
 |---|---|---|---|
 | [Native bundle](#building-a-native-bundle) | The client's platform, or another target with its toolchain | `dist/PLATFORM`, with the CLI in `dist/PLATFORM/bin` | Every deployment, through the CLI or the [Rust SDK](../reference/sdk.md) |
 | [Agent image](#building-agent-images) | Linux ARM64 or AMD64 engine, matching the sandbox host; includes Docker Desktop ARM64 for the macOS Hermes path | A local image such as `nc-fabric:openclaw`, selected by digest in `sandboxes.<name>.image.ref` | Every sandbox |
-| [Runtime image](#building-a-runtime-image) | Native Linux ARM64 or AMD64, matching the model host | A local image such as `nc-prototype-vllm:rust-v1`, selected by digest in `spec.services.<name>.image` | Deployments with a managed vLLM, Ollama, or llama.cpp service |
+| [Runtime image](#building-a-runtime-image) | Native Linux ARM64 or AMD64, matching the model host | A local image such as `nc-prototype-vllm:rust-v1`, selected by digest in `spec.services.<name>.image` | Deployments with a managed vLLM, Ollama, llama.cpp, or NVIDIA NIM service |
 
 Build the artifacts in the following order:
 
@@ -340,7 +340,7 @@ To extend an agent image with your own skills and tools, refer to [derived agent
 
 ## Building a Runtime Image
 
-Build a runtime image when a deployment runs a managed vLLM, Ollama, or llama.cpp service.
+Build a runtime image when a deployment runs a managed vLLM, Ollama, llama.cpp, or NVIDIA NIM service.
 Each image adds NemoClaw's shared supervisor to the service's pinned upstream image.
 
 Before you build a runtime image, check the following:
@@ -350,7 +350,8 @@ Before you build a runtime image, check the following:
   Build on a host whose platform matches the model host.
 - The Docker daemon uses the containerd image store, which keeps each local image's digest; [check the store](#checking-the-docker-image-store).
 - For the Ollama and llama.cpp images, Rust is installed, because `cargo images fetch` places their pinned sources.
-  The vLLM build needs no host Rust toolchain.
+  The vLLM and NIM builds need no host Rust toolchain.
+- For a NIM image, Docker is logged in to `nvcr.io` with an NGC API key that is entitled to the model, because the base image is an NGC image that releases don't publish.
 
 The following table lists the build command and local image for each service:
 
@@ -360,14 +361,24 @@ The following table lists the build command and local image for each service:
 | Ollama | `docker buildx bake ollama` | `nc-prototype-ollama:rust-v1` | [Managed Ollama](../agents-inference/inference.md#running-managed-ollama) |
 | llama.cpp | `docker buildx bake llama-cpp` | `nc-prototype-llama-cpp:rust-v1` | [Managed llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) |
 | All three | `docker buildx bake runtimes` | All of the preceding | Not applicable |
+| NVIDIA NIM with Nemotron 3 Nano 30B | `docker buildx bake nim-nemotron-3-nano` | `nc-prototype-nim-nemotron-3-nano:rust-v1` | [Native NIM](../agents-inference/models.md#native-nim-candidate) |
+| NVIDIA NIM with Llama 3.1 8B Instruct | `docker buildx bake nim-llama-3-1-8b` | `nc-prototype-nim-llama-3-1-8b:rust-v1` | [Native NIM](../agents-inference/models.md#native-nim-candidate) |
+
+Each NIM image serves one model and names it in its `org.nemoclaw.nim.model` label.
+A plan refuses a NIM image whose label is missing or doesn't match the service's `model.name`, and onboarding offers only images built for the chosen model.
+Rebuild NIM images built before these targets existed, which carry no label.
+For another model, add an entry to `NIM_MODELS` in `docker-bake.hcl` with the model's NGC image as `base` and its name as `model`, then build its `nim-<name>` target.
+`docker buildx bake runtimes` doesn't build the NIM images.
 
 To build a runtime image and select it, perform the following steps:
 
-1. Place the source files and licenses that the images copy, as `versions.json` pins them:
+1. For the Ollama and llama.cpp images, place the source files and licenses that the images copy, as `versions.json` pins them:
 
    ```sh
    cargo images fetch
    ```
+
+   The vLLM and NIM images don't need this step.
 
 2. Build the image with the service's command from the table.
    For example, for vLLM:

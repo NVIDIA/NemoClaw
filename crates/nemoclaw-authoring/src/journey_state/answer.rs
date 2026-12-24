@@ -131,6 +131,7 @@ impl JourneyState {
                 }
             }
             QuestionTarget::Harness => {
+                candidate.keep_local_nim_for(value.as_ref().and_then(Value::as_str))?;
                 candidate.authored.put_harness(
                     &candidate.position,
                     value.expect("required"),
@@ -171,14 +172,40 @@ impl JourneyState {
                 candidate.position.select_route(index);
             }
             QuestionTarget::InferencePreset { .. } => {
-                let preset = ProviderPreset::from_id(
-                    value
-                        .as_ref()
-                        .and_then(Value::as_str)
-                        .expect("advertised preset"),
-                )
-                .expect("advertised preset");
-                candidate.put_inference_preset(preset)?;
+                let choice = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .expect("advertised preset");
+                let local = candidate.route_nim().is_some();
+                if choice == crate::local_nim::LOCAL_NIM {
+                    if !local {
+                        // The model chosen before, if this machine still runs it.
+                        let offered = candidate.offered_nim_models();
+                        let left = candidate
+                            .decisions
+                            .left_local_nim
+                            .as_ref()
+                            .map(|left| left.model.as_str());
+                        let model = *offered
+                            .iter()
+                            .find(|model| Some(model.name) == left)
+                            .or_else(|| offered.first())
+                            .ok_or_else(|| {
+                                diagnostic(
+                                    "journey",
+                                    "No qualified NIM model runs on this machine.",
+                                )
+                            })?;
+                        candidate.put_local_nim(model)?;
+                    }
+                } else {
+                    if local {
+                        candidate.leave_local_nim()?;
+                    }
+                    candidate.put_inference_preset(
+                        ProviderPreset::from_id(choice).expect("advertised preset"),
+                    )?;
+                }
             }
             QuestionTarget::AdapterSetting { adapter, pointer } => {
                 if harness_kind(&candidate.authored.values) != Some(adapter.as_str()) {
@@ -237,6 +264,41 @@ impl JourneyState {
                 if *role == SdkFieldRole::GatewayEngine {
                     candidate.authored.generated_gateway_engine = false;
                 }
+                // A NIM serves only the model its service names: another
+                // qualified model rewrites the service, and its image is asked
+                // again. A template's NIM keeps the model it was written with.
+                let nim_model_answer = candidate.route_nim().is_some()
+                    && candidate.route_model_path().as_deref() == Some(path.as_str());
+                if nim_model_answer
+                    && let Some(name) = value.as_ref().and_then(Value::as_str)
+                    && previous.as_ref().and_then(Value::as_str) != Some(name)
+                {
+                    let model = crate::local_nim::NimModel::named(name).ok_or_else(|| {
+                        let names = crate::local_nim::NIM_MODELS
+                            .iter()
+                            .map(|model| model.name)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        diagnostic(
+                            "journey",
+                            &format!("A local NIM serves only its qualified models: {names}."),
+                        )
+                    })?;
+                    if candidate.chose_local_nim() {
+                        candidate.put_nim_model(model)?;
+                    } else {
+                        candidate.put_template_nim_model(model)?;
+                    }
+                }
+                if candidate.decisions.before_local_nim.is_some()
+                    && let Some(reason) =
+                        super::local_nim::gateway_blocks_nim(&candidate.authored.values)
+                {
+                    return Err(diagnostic(
+                        "journey",
+                        &format!("{reason} Choose another provider first."),
+                    ));
+                }
                 if matches!(
                     role,
                     SdkFieldRole::GatewayTarget | SdkFieldRole::GatewayManagement
@@ -246,10 +308,12 @@ impl JourneyState {
                     )?;
                     candidate.authored.sync_gateway_port()?;
                 }
-                if self
-                    .definition
-                    .ask_scopes
-                    .contains(&JourneyScope::DeploymentFields)
+                // Another NIM model needs its own image, which is asked again.
+                if !nim_model_answer
+                    && self
+                        .definition
+                        .ask_scopes
+                        .contains(&JourneyScope::DeploymentFields)
                     && !self
                         .definition
                         .for_harness(harness_kind(&self.authored.values))
@@ -357,6 +421,9 @@ impl JourneyState {
                     .cloned();
                 previous.authored.put_setting(pointer, None)?;
                 value
+            }
+            QuestionTarget::InferencePreset { .. } if self.route_nim().is_some() => {
+                Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
             }
             QuestionTarget::InferencePreset { .. } => self
                 .current_preset()

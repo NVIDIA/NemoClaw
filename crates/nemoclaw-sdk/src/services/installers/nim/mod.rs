@@ -67,7 +67,12 @@ fn specification(
     service: &Service,
     generations: &Generations,
 ) -> Result<Spec, Error> {
-    let labels = super::runtime_image_labels("nim", service.authentication.is_some());
+    let mut labels = super::runtime_image_labels("nim", service.authentication.is_some());
+    // A NIM image serves only the model it was built from.
+    labels.insert(
+        super::NIM_MODEL_LABEL.into(),
+        service.runtime.model.name.clone(),
+    );
     inference::specification(
         document,
         name,
@@ -134,5 +139,33 @@ impl Service {
             )?
             .endpoint,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{Document, ServiceDefinition};
+
+    #[test]
+    fn a_nim_service_requires_an_image_built_for_its_model() {
+        let document = Document::parse(
+            include_str!("../../../../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml").as_bytes(),
+        )
+        .unwrap();
+        let ServiceDefinition::Nim(service) = &document.spec.services["local-nim"] else {
+            panic!("the NIM case declares a NIM service");
+        };
+        let generations = crate::state::Record::new(document.clone())
+            .unwrap()
+            .generations;
+        let spec = super::specification(&document, "local-nim", service, &generations).unwrap();
+        assert_eq!(
+            spec.process
+                .unwrap()
+                .image_labels
+                .get(super::super::NIM_MODEL_LABEL)
+                .cloned(),
+            Some("meta/llama-3.1-8b-instruct".to_owned())
+        );
     }
 }
