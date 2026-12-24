@@ -104,6 +104,27 @@ impl Document {
         ConfigError::collect(sandboxes.chain(services)).map(|error| self.locate(error, None))
     }
 
+    /// Report managed vLLM image references that still use the example digest.
+    pub(crate) fn placeholder_vllm_images(&self) -> Option<ConfigError> {
+        let errors = self
+            .spec
+            .services
+            .iter()
+            .filter(|(_, definition)| {
+                matches!(definition, ServiceDefinition::Vllm(service) if is_placeholder_image(&service.image))
+            })
+            .map(|(name, _)| {
+                ConfigError::at(
+                    format!("/spec/services/{name}/image"),
+                    format!(
+                        "has an all-zero placeholder digest that names no image. Replace it with the immutable vLLM image reference from the release notes or from your build. Refer to {}",
+                        crate::documentation_url("docs/build-deploy/build.md#building-a-runtime-image")
+                    ),
+                )
+            });
+        ConfigError::collect(errors).map(|error| self.locate(error, None))
+    }
+
     /// Names where each of `error`'s diagnostics is, with its line and column
     /// when the document was parsed from `source`.
     pub(super) fn locate(&self, error: ConfigError, source: Option<&str>) -> ConfigError {
