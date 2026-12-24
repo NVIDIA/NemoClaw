@@ -367,17 +367,18 @@ The following table lists the build command and local image for each service:
 Each NIM image serves one model and names it in its `org.nemoclaw.nim.model` label.
 A plan refuses a NIM image whose label is missing or doesn't match the service's `model.name`, and onboarding offers only images built for the chosen model.
 Rebuild NIM images built before these targets existed, which carry no label.
-For another model, build `image/nim/Dockerfile` with the model's NGC image as `NIM_BASE` and its name as `NIM_MODEL`.
+For another model, add an entry to `NIM_MODELS` in `docker-bake.hcl` with the model's NGC image as `base` and its name as `model`, then build its `nim-<name>` target.
 `docker buildx bake runtimes` doesn't build the NIM images.
 
 To build a runtime image and select it, perform the following steps:
 
-1. For the Ollama and llama.cpp images, place the source files and licenses that the images copy, as `versions.json` pins them.
-   The vLLM and NIM images don't need this step:
+1. For the Ollama and llama.cpp images, place the source files and licenses that the images copy, as `versions.json` pins them:
 
    ```sh
    cargo images fetch
    ```
+
+   The vLLM and NIM images don't need this step.
 
 2. Build the image with the service's command from the table.
    For example, for vLLM:

@@ -3,10 +3,12 @@
 
 # OpenClaw on Nemotron 3 Nano, the default local NIM model, served on an
 # NVIDIA GPU: apply, a correct arithmetic reply, a reply that writes a file
-# with the write tool and reads it back with the read tool, an unchanged plan, and
-# destroy that keeps the gateway's storage and the model's volume. Requires an entitled operator-owned
-# NGC file at the configured Docker-host path. Run explicitly from the manual
-# test directory until the GPU runner has the credential and image prerequisites.
+# with the write tool and reads it back with the read tool, an unchanged plan,
+# and destroy that keeps the gateway's storage and the model's volume. Requires
+# an entitled operator-owned NGC file at the configured Docker-host path, and
+# the case document's nc-nim placeholder digest replaced with an image the
+# nim-nemotron-3-nano target built. Run explicitly from the manual test
+# directory until the GPU runner has the credential and image prerequisites.
 
 run "apply" {
   module {

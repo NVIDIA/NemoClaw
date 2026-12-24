@@ -145,7 +145,7 @@ async fn observe(
                 Some(target) => format!(
                     "; the image must be built for this service's model: rebuild it with docker buildx bake {target}"
                 ),
-                None => "; the image must be built for this service's model: build image/nim/Dockerfile with that model's NIM_BASE and NIM_MODEL".to_owned(),
+                None => "; the image must be built for this service's model: add the model to NIM_MODELS in docker-bake.hcl and build its nim-<name> target".to_owned(),
             }
         } else {
             String::new()

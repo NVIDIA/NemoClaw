@@ -65,21 +65,3 @@ fn inference_removal_retains_cache_and_requires_authenticated_storage() {
         }
     }
 }
-
-#[test]
-fn each_nim_bake_target_builds_its_model() {
-    let bake = include_str!("../../../../../docker-bake.hcl");
-    for model in ["nvidia/nemotron-3-nano", "meta/llama-3.1-8b-instruct"] {
-        let target = super::nim_bake_target(model).expect("a qualified model's target");
-        let key = target.strip_prefix("nim-").unwrap();
-        let entry = bake
-            .split_once(&format!("    {key} = {{"))
-            .map(|(_, rest)| rest.split_once('}').unwrap().0)
-            .unwrap_or_else(|| panic!("docker-bake.hcl has no {key} NIM model"));
-        assert!(
-            entry.contains(&format!("model = \"{model}\"")),
-            "{key}: {entry}"
-        );
-    }
-    assert_eq!(super::nim_bake_target("example/other"), None);
-}

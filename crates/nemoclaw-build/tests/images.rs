@@ -146,22 +146,6 @@ fn ci_lists_the_runtime_images_each_live_case_runs() {
     );
 }
 
-#[test]
-fn each_nim_target_is_a_bake_target_for_its_model() {
-    let bake = include_str!("../../../docker-bake.hcl");
-    for (model, target) in nemoclaw_build::images::NIM_TARGETS {
-        let key = target.strip_prefix("nim-").unwrap();
-        let entry = bake
-            .split_once(&format!("    {key} = {{"))
-            .map(|(_, rest)| rest.split_once('}').unwrap().0)
-            .unwrap_or_else(|| panic!("docker-bake.hcl has no {key} NIM model"));
-        assert!(
-            entry.contains(&format!("model = \"{model}\"")),
-            "{key}: {entry}"
-        );
-    }
-}
-
 /// Pins one source for the agent images and one for the Ollama image in
 /// ROOT's versions.json, with each already downloaded, as an earlier build
 /// would leave it; fixtures must never download, so the URLs lead nowhere.

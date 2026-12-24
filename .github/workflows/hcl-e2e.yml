@@ -285,9 +285,7 @@ jobs:
           read -ra names <<< "$RUNTIMES"
           {
             for name in "${names[@]}"; do
-              # Each NIM model's target builds from image/nim/.
-              directory=$name; [[ $name == nim-* ]] && directory=nim
-              { sed -n '1{/^# syntax=/p;}; /^ARG /p; /^FROM /p' "image/$directory/Dockerfile"; echo 'RUN true'; } |
+              { sed -n '1{/^# syntax=/p;}; /^ARG /p; /^FROM /p' "image/$name/Dockerfile"; echo 'RUN true'; } |
                 docker buildx build --quiet --output type=cacheonly - &&
                 echo "Pulled the $name base after ${SECONDS}s."
             done
@@ -367,10 +365,6 @@ jobs:
           for name in "${agent_names[@]}"; do docker image inspect "nc-fabric:$name" > /dev/null; done
           for runtime in "${runtimes[@]}"; do docker image inspect "nc-prototype-$runtime:rust-v1" > /dev/null; done
           id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
-          # A case runs at most one NIM model, whose target names its image.
-          nim=
-          for runtime in "${runtimes[@]}"; do [[ $runtime == nim-* ]] && nim=$runtime; done
-          [[ -z $nim ]] || sed -i "s#nc-nim@sha256:0\{64\}#nc-prototype-$nim@$(id "nc-prototype-$nim:rust-v1")#" "$document"
           # Pin this run's images and give it a fresh deployment identity; plan rejects an unbound image.
           sed -i -e "s#nc-fabric@sha256:0\{64\}#nc-fabric@$(id "nc-fabric:$PRIMARY_AGENT")#" \
             -e "s#nc-fabric-hermes@sha256:0\{64\}#nc-fabric@$(id nc-fabric:hermes)#" \

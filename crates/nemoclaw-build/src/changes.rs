@@ -457,7 +457,7 @@ pub fn cases(root: &Path, base: Option<&str>, requested: &[String]) -> Result<Ca
 fn runtime_directories<'a>(targets: impl IntoIterator<Item = &'a &'static str>) -> Vec<String> {
     let mut directories: Vec<String> = targets
         .into_iter()
-        .map(|target| format!("image/{target}"))
+        .map(|target| format!("image/{}", crate::images::runtime_directory(target)))
         .collect();
     if !directories.is_empty() {
         directories.push(crate::images::RUNTIME_SUPERVISOR.to_owned());

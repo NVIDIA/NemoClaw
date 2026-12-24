@@ -189,3 +189,34 @@ fn reviewed_scans_can_require_local_builds_when_the_candidate_skips_them() {
         );
     }
 }
+
+#[test]
+fn each_nim_target_builds_an_image_for_its_model() {
+    let targets: Vec<&str> = nemoclaw_build::images::NIM_TARGETS
+        .iter()
+        .map(|(_, target)| *target)
+        .collect();
+    let Some(output) = bake(None, &targets) else {
+        return;
+    };
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan: Value = serde_json::from_slice(&output.stdout).unwrap();
+    for (model, target) in nemoclaw_build::images::NIM_TARGETS {
+        let planned = &plan["target"][target];
+        assert_eq!(planned["args"]["NIM_MODEL"], model, "{target}");
+        assert_eq!(
+            planned["tags"],
+            serde_json::json!([format!("nc-prototype-{target}:rust-v1")]),
+            "{target}"
+        );
+        assert_eq!(
+            nemoclaw_sdk::services::installers::nim_bake_target(model),
+            Some(target),
+            "plans name the target that builds {model}"
+        );
+    }
+}

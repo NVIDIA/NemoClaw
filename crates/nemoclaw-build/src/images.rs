@@ -28,9 +28,10 @@ const QUALIFY_TIMEOUT: Duration = Duration::from_secs(120);
 /// The model runtime images, by their directory `image/<name>/`. A managed
 /// service whose `kind` names one runs the image the Bake target of that name
 /// builds, with the supervisor in [`RUNTIME_SUPERVISOR`]; a NIM service runs
-/// its model's target in [`NIM_TARGETS`]. CI builds a live HCL case's runtime
-/// images from this list, and `changes cases` uses it to select the cases
-/// whose runtime images a change affects.
+/// its model's target in [`NIM_TARGETS`], built from `image/nim/`. CI builds a
+/// live HCL case's runtime images from this list, and `changes cases` uses
+/// [`runtime_directory`] to select the cases whose runtime images a change
+/// affects.
 pub const RUNTIMES: [&str; 4] = ["ollama", "vllm", "llama-cpp", "nim"];
 /// The directory of the supervisor that every runtime image includes.
 pub const RUNTIME_SUPERVISOR: &str = "image/supervisor";
@@ -41,6 +42,16 @@ pub const NIM_TARGETS: [(&str, &str); 2] = [
     ("nvidia/nemotron-3-nano", "nim-nemotron-3-nano"),
     ("meta/llama-3.1-8b-instruct", "nim-llama-3-1-8b"),
 ];
+
+/// The directory under `image/` whose Dockerfile builds the runtime image
+/// `target`: each NIM model's target builds from `image/nim/`.
+pub fn runtime_directory(target: &str) -> &str {
+    if NIM_TARGETS.iter().any(|(_, nim)| *nim == target) {
+        "nim"
+    } else {
+        target
+    }
+}
 
 /// The runtime images, as Bake targets, that a NemoClaw document's managed
 /// services run. A NIM service runs its model's target.
