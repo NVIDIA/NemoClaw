@@ -12,7 +12,44 @@ fn model() -> Model {
         name: "fixture:latest".into(),
         digest: "a".repeat(64),
         size: 42,
+        remote_model: None,
+        remote_host: None,
     }
+}
+
+#[tokio::test]
+async fn list_returns_all_models_with_lowercase_digests_and_rejects_duplicates() {
+    let body = serde_json::json!({
+        "models": [
+            {"name": "qwen3:0.6b", "digest": "A".repeat(64), "size": 100},
+            {
+                "name": "gpt-oss:120b-cloud",
+                "digest": "B".repeat(64),
+                "size": 200,
+                "remote_model": "gpt-oss:120b",
+                "remote_host": "https://ollama.com:443"
+            }
+        ]
+    })
+    .to_string();
+    let (client, _, _fixture) = server(vec![(200, body)]).await;
+    let listed = client.list().await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].digest, "a".repeat(64));
+    assert_eq!(
+        listed[1].remote_host.as_deref(),
+        Some("https://ollama.com:443")
+    );
+
+    let dup = serde_json::json!({
+        "models": [
+            {"name": "qwen3:0.6b", "digest": "a".repeat(64), "size": 100},
+            {"name": "qwen3:0.6b", "digest": "b".repeat(64), "size": 200}
+        ]
+    })
+    .to_string();
+    let (client, _, _fixture) = server(vec![(200, dup)]).await;
+    assert!(client.list().await.is_err());
 }
 /// Answers requests with `responses` in order and records each method and path.
 async fn server(responses: Vec<(u16, String)>) -> (Models, Arc<Mutex<Vec<String>>>, Fixture) {

@@ -257,7 +257,7 @@
     },
     "inference:managed_model": {
       "title": "Which local model should your agent use?",
-      "description": "Choose a qualified model for this machine's GPU and memory.",
+      "description": "Choose a local model to serve for your agent.",
       "step": "Model"
     },
     "network:tier": {

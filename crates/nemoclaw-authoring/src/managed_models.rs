@@ -18,20 +18,82 @@ const GIB: u64 = 1 << 30;
 const MIN_DRIVER_MAJOR: u32 = 580;
 const MIN_DEDICATED_GPU_MEMORY_BYTES: u64 = 4 * GIB;
 
+/// An installed model reported by a local Ollama daemon's `/api/tags` API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalOllamaModel {
+    pub name: String,
+    pub digest: String,
+}
+
+/// Discovered local loopback Ollama daemon and its installed models.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalOllamaObservation {
+    pub upstream_endpoint: String,
+    /// First free port for the managed authenticating proxy on the gateway bridge.
+    pub proxy_port: u16,
+    pub models: Vec<LocalOllamaModel>,
+}
+
+impl LocalOllamaObservation {
+    /// Sparse `spec.services.<name>` object for `kind: ollamaProxy` without `image`.
+    pub(crate) fn service_value(&self, proxy_endpoint: &str, model: &LocalOllamaModel) -> Value {
+        json!({
+            "kind": "ollamaProxy",
+            "endpoint": proxy_endpoint,
+            "upstream": {
+                "endpoint": self.upstream_endpoint,
+                "model": {
+                    "name": model.name,
+                    "digest": model.digest.to_ascii_lowercase(),
+                }
+            }
+        })
+    }
+}
+
+/// Whether `name` satisfies the SDK's `ExternalOllamaModel.name` pattern
+/// (`^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$`).
+pub(crate) fn valid_ollama_model_name(name: &str) -> bool {
+    let Some((repo, tag)) = name.split_once(':') else {
+        return false;
+    };
+    let valid_part = |part: &str| {
+        let mut bytes = part.bytes();
+        bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && bytes.all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+            })
+    };
+    !tag.contains(':') && valid_part(repo) && valid_part(tag)
+}
+
+/// One resolved local-inference model choice (from the hardware catalog or
+/// local Ollama `/api/tags`).
+#[derive(Clone, Debug)]
+pub(crate) struct ManagedModelChoice {
+    pub(crate) id: String,
+    pub(crate) max_tokens: Option<u32>,
+    pub(crate) service_value: Value,
+}
+
 /// Local managed inference backend offered by guided onboarding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ManagedServiceKind {
     Vllm,
     Ollama,
+    OllamaProxy,
 }
 
 impl ManagedServiceKind {
-    pub const ALL: [Self; 2] = [Self::Vllm, Self::Ollama];
+    pub const ALL: [Self; 3] = [Self::Vllm, Self::Ollama, Self::OllamaProxy];
 
     pub const fn preset_id(self) -> &'static str {
         match self {
             Self::Vllm => "managed-vllm",
             Self::Ollama => "managed-ollama",
+            Self::OllamaProxy => "reuse-local-ollama",
         }
     }
 
@@ -43,6 +105,7 @@ impl ManagedServiceKind {
         match self {
             Self::Vllm => "Managed vLLM (local GPU)",
             Self::Ollama => "Managed Ollama (local GPU)",
+            Self::OllamaProxy => "Reuse local Ollama (existing daemon)",
         }
     }
 
@@ -50,6 +113,7 @@ impl ManagedServiceKind {
         match self {
             Self::Vllm => "vllm",
             Self::Ollama => "ollama",
+            Self::OllamaProxy => "ollama-proxy",
         }
     }
 
@@ -57,6 +121,7 @@ impl ManagedServiceKind {
         match self {
             Self::Vllm => "vllm",
             Self::Ollama => "ollama",
+            Self::OllamaProxy => "ollama-proxy",
         }
     }
 }

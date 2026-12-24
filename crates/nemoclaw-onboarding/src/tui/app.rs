@@ -245,6 +245,16 @@ impl JourneyWizard {
         self.changed();
     }
 
+    /// Keep models reported by a local loopback Ollama daemon so guided
+    /// onboarding can offer reusing it through `ollamaProxy`.
+    pub(super) fn use_local_ollama(
+        &mut self,
+        observation: nemoclaw_authoring::LocalOllamaObservation,
+    ) {
+        self.state.use_local_ollama(observation);
+        self.changed();
+    }
+
     /// Keep one observation of the target.
     #[cfg(test)]
     pub(super) fn record(
@@ -1158,6 +1168,7 @@ impl JourneyWizard {
             return Some(match kind {
                 Some("vllm") => "vLLM".into(),
                 Some("ollama") => "Ollama".into(),
+                Some("ollamaProxy") => "Ollama proxy".into(),
                 Some("llamaCpp") => "llama.cpp".into(),
                 Some("nim") => "NIM".into(),
                 Some(other) => other.into(),

@@ -623,6 +623,9 @@ pub(super) fn check_express(
     if let Some(observation) = host.hardware_observation() {
         wizard.use_local_hardware(observation);
     }
+    if let Some(ollama) = host.ollama.clone() {
+        wizard.use_local_ollama(ollama);
+    }
     let engine = local_docker_engine(wizard);
     match express::assess(&host, engine.as_deref().map_err(Clone::clone)) {
         Some(Offer::Available(offer)) => {
