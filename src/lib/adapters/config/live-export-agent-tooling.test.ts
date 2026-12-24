@@ -288,4 +288,41 @@ describe("live-export-agent-tooling skills sandbox inspection (#15306)", () => {
     expect(nonObject.status).toBe(2);
     expect(nonObject.stdout).toBe("");
   });
+
+  it("fails inspection instead of silently exporting partial skills when Hermes config.yaml is malformed, non-mapping, or unreadable", () => {
+    const root = makeSandboxRoot();
+    const hermesDir = path.join(root, ".hermes");
+    const skillDir = path.join(hermesDir, "skills", "ops-triage");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: ops-triage\n---\n");
+
+    const script = buildAgentToolingInspectCommand("hermes", root).at(-1)!;
+    const uvAvailable =
+      spawnSync("uv", ["--version"], { encoding: "utf8", timeout: 5_000 }).status === 0;
+    const runHermes = () =>
+      uvAvailable
+        ? spawnSync("uv", ["run", "--with", "pyyaml", "python3", "-I", "-c", script], {
+            encoding: "utf8",
+          })
+        : spawnSync("python3", ["-I", "-c", script], { encoding: "utf8" });
+
+    const cfgPath = path.join(hermesDir, "config.yaml");
+    fs.writeFileSync(cfgPath, "skills: [unclosed");
+    const malformed = runHermes();
+    expect(malformed.status).toBe(2);
+    expect(malformed.stdout).toBe("");
+
+    fs.writeFileSync(cfgPath, "- item1\n- item2\n");
+    const nonMapping = runHermes();
+    expect(nonMapping.status).toBe(2);
+    expect(nonMapping.stdout).toBe("");
+
+    const linkTarget = path.join(root, "real-config.yaml");
+    fs.writeFileSync(linkTarget, "skills:\n  disabled: []\n");
+    fs.unlinkSync(cfgPath);
+    fs.symlinkSync(linkTarget, cfgPath);
+    const symlinked = runHermes();
+    expect(symlinked.status).toBe(2);
+    expect(symlinked.stdout).toBe("");
+  });
 });
