@@ -1014,15 +1014,121 @@ fn get_provider(
         ..Default::default()
     })
 }
-// Wire limits from the pinned OpenShell server (d1155aa), independently checked
-// here so an accepting protocol fixture cannot conceal invalid provider metadata.
+// Wire limits from the pinned OpenShell server (2b9b535669d) and Kubernetes
+// aggregate object annotation limits, independently checked here so an
+// accepting protocol fixture cannot conceal invalid sandbox or provider
+// metadata.
+const MAX_ANNOTATION_ENTRIES: usize = 128;
+const MAX_ANNOTATION_KEY_BYTES: usize = 256;
+const MAX_ANNOTATION_VALUE_BYTES: usize = 8192;
+const MAX_AGGREGATE_ANNOTATION_BYTES: usize = 262_144;
+const RESERVED_ANNOTATION_PREFIX: &str = "internal.openshell.ai/";
+
+fn validate_annotation_key(key: &str) -> Result<(), Status> {
+    if key.is_empty() || key.len() > MAX_ANNOTATION_KEY_BYTES {
+        return Err(Status::invalid_argument(format!(
+            "annotations key length invalid ({} > {MAX_ANNOTATION_KEY_BYTES})",
+            key.len()
+        )));
+    }
+    if key.starts_with(RESERVED_ANNOTATION_PREFIX) {
+        return Err(Status::invalid_argument(format!(
+            "annotations key '{key}' uses the reserved '{RESERVED_ANNOTATION_PREFIX}' prefix"
+        )));
+    }
+    let (prefix, name) = match key.split_once('/') {
+        Some((p, n)) => (Some(p), n),
+        None => (None, key),
+    };
+    if name.is_empty()
+        || name.len() > 63
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        || !name.chars().next().is_some_and(char::is_alphanumeric)
+        || !name.chars().last().is_some_and(char::is_alphanumeric)
+    {
+        return Err(Status::invalid_argument(format!(
+            "annotations key name segment is invalid: '{key}'"
+        )));
+    }
+    if let Some(prefix) = prefix
+        && (prefix.is_empty()
+            || prefix.len() > 253
+            || !prefix
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.'))
+            || prefix.starts_with(['-', '.'])
+            || prefix.ends_with(['-', '.'])
+            || prefix.contains(".."))
+    {
+        return Err(Status::invalid_argument(format!(
+            "annotations key prefix is invalid: '{key}'"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_caller_annotations(annotations: &HashMap<String, String>) -> Result<(), Status> {
+    if annotations.len() > MAX_ANNOTATION_ENTRIES {
+        return Err(Status::invalid_argument(format!(
+            "annotations exceeds maximum entries ({} > {MAX_ANNOTATION_ENTRIES})",
+            annotations.len()
+        )));
+    }
+    for (key, value) in annotations {
+        validate_annotation_key(key)?;
+        if value.len() > MAX_ANNOTATION_VALUE_BYTES {
+            return Err(Status::invalid_argument(format!(
+                "annotations value exceeds maximum length ({} > {MAX_ANNOTATION_VALUE_BYTES})",
+                value.len()
+            )));
+        }
+    }
+    let total: usize = annotations.iter().map(|(k, v)| k.len() + v.len()).sum();
+    if total > MAX_AGGREGATE_ANNOTATION_BYTES {
+        return Err(Status::invalid_argument(format!(
+            "annotations aggregate size exceeds maximum length ({total} > {MAX_AGGREGATE_ANNOTATION_BYTES})"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_stored_annotations(annotations: &HashMap<String, String>) -> Result<(), Status> {
+    if annotations.len() > MAX_ANNOTATION_ENTRIES {
+        return Err(Status::invalid_argument(format!(
+            "annotations exceeds maximum entries ({} > {MAX_ANNOTATION_ENTRIES})",
+            annotations.len()
+        )));
+    }
+    if let Some(value) = annotations
+        .values()
+        .find(|value| value.len() > MAX_ANNOTATION_VALUE_BYTES)
+    {
+        return Err(Status::invalid_argument(format!(
+            "annotations value exceeds maximum length ({} > {MAX_ANNOTATION_VALUE_BYTES})",
+            value.len()
+        )));
+    }
+    let total: usize = annotations.iter().map(|(k, v)| k.len() + v.len()).sum();
+    if total > MAX_AGGREGATE_ANNOTATION_BYTES {
+        return Err(Status::invalid_argument(format!(
+            "annotations aggregate size exceeds maximum length ({total} > {MAX_AGGREGATE_ANNOTATION_BYTES})"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_provider_metadata(meta: &p::ObjectMeta) -> Result<(), Status> {
     if meta
         .labels
         .values()
         .any(|v| v.len() > 63 || !v.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)))
-        || meta.annotations.len() > 128
-        || meta.annotations.values().any(|v| v.len() > 8192)
+        || meta.annotations.len() > MAX_ANNOTATION_ENTRIES
+        || meta
+            .annotations
+            .values()
+            .any(|v| v.len() > MAX_ANNOTATION_VALUE_BYTES)
     {
         return Err(Status::invalid_argument(
             "provider metadata exceeds native gateway limits",
@@ -1230,6 +1336,7 @@ fn create_sandbox(
     state: &mut State,
     q: p::CreateSandboxRequest,
 ) -> Result<p::SandboxResponse, Status> {
+    validate_caller_annotations(&q.annotations)?;
     let key = format!("{}/{}", workspace(&q.workspace_scope)?, q.name);
     if state.sandboxes.contains_key(&key) {
         return Err(Status::already_exists("collision"));
@@ -1391,6 +1498,7 @@ fn update_config(
     state: &mut State,
     q: p::UpdateConfigRequest,
 ) -> Result<p::UpdateConfigResponse, Status> {
+    validate_caller_annotations(&q.annotations)?;
     let key = format!("{}/{}", workspace(&q.workspace_scope)?, q.sandbox);
     if q.global || !q.merge_operations.is_empty() {
         return Err(Status::unimplemented("only a sandbox-scoped update"));
@@ -1458,7 +1566,10 @@ fn update_policy(
         }
     }
     let metadata = sandbox.metadata.as_mut().unwrap();
-    metadata.annotations.extend(annotations);
+    let mut merged_annotations = metadata.annotations.clone();
+    merged_annotations.extend(annotations);
+    validate_stored_annotations(&merged_annotations)?;
+    metadata.annotations = merged_annotations;
     let annotations = metadata.annotations.clone();
     let revisions = state
         .policy_revisions

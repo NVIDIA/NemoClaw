@@ -32,6 +32,8 @@ nemoclaw-sdk = { path = "../nemoclaw-sdk", optional = true }
 nemoclaw-tofu = { path = "../nemoclaw-tofu" }
 argon2.workspace = true
 async-trait.workspace = true
+base64 = "0.22.1"
+flate2.workspace = true
 getrandom.workspace = true
 openshell-core.workspace = true
 prost-types.workspace = true
@@ -39,6 +41,7 @@ openshell-sdk.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tf-provider.workspace = true
 tokio.workspace = true
 tonic.workspace = true
