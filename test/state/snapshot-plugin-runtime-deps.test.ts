@@ -357,6 +357,8 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
       writeFakeSsh(binDir);
       writePortableUidStat(binDir);
       writeNativeFile(sourceRoot, hermesPath, "hermes-user-state");
+      writeNativeFile(sourceRoot, ".hermes/config.yaml", "model:\n  default: test-model\n");
+      writeNativeFile(sourceRoot, ".hermes/.env", "SAFE_SETTING=archived\n");
       writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
 
       const backup = sandboxState.backupSandboxState("alpha", {
@@ -381,7 +383,21 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
       process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE = targetRoot;
       process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT = "1";
 
-      const restored = await sandboxState.restoreSandboxState("alpha", backup.manifest!.backupPath);
+      const restored = await sandboxState.restoreSandboxState(
+        "alpha",
+        backup.manifest!.backupPath,
+        {
+          // This fixture exercises state preservation; real guard publication has separate coverage.
+          prepareHermesIntegrity: async () => ({
+            begin: async () => undefined,
+            wrapRestoreCommand: (command: string) => ["bash", "-c", command],
+            release: async () => undefined,
+            assertReleased: async () => undefined,
+            assertCurrent: async () => undefined,
+            publish: async () => undefined,
+          }),
+        },
+      );
 
       expect(restored.success, restored.error).toBe(true);
       expect(fs.readFileSync(path.join(targetRoot, hermesPath), "utf8")).toBe("hermes-user-state");

@@ -129,13 +129,19 @@ import tomllib
 path = Path("/sandbox/.deepagents/config.toml")
 assert hashlib.sha256(path.read_bytes()).hexdigest() == sys.argv[1], "saved config changed"
 config = tomllib.loads(path.read_text(encoding="utf-8"))
-# This supported target uses NVIDIA hosted inference via compatible-endpoint.
-# Model and endpoint come from the saved native preferences, not metadata files.
+expected_provider, expected_identity_provider, expected_endpoint = sys.argv[2:]
+assert expected_provider in ("openai", "openrouter")
+assert config["models"]["default"].startswith(f"{expected_provider}:")
+provider = config["models"]["providers"][expected_provider]
+assert provider["api_key_env"] == "COMPATIBLE_API_KEY"
+assert provider["base_url"] == expected_endpoint
+# Native preferences must agree with the fixture-selected adapter and endpoint.
+# The sandbox user must still be unable to mutate root-owned metadata.
 expected = {
     "Route": "inference",
-    "Provider": "compatible-endpoint",
+    "Provider": expected_identity_provider,
     "Model": config["models"]["default"],
-    "Endpoint": config["models"]["providers"]["openai"]["base_url"],
+    "Endpoint": expected_endpoint,
 }
 assert os.getuid() != 0, "identity probe must run as the sandbox user"
 for name in ("dcode-provider-route", "dcode-upstream-provider"):
@@ -163,8 +169,17 @@ PY
 
 assert_saved_identity() {
   local config_digest="$1"
+  local hosted_endpoint dcode_provider identity_provider
+  hosted_endpoint="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"
+  hosted_endpoint="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$hosted_endpoint")"
+  dcode_provider="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$hosted_endpoint" --dcode-provider)"
+  identity_provider=compatible-endpoint
+  if [ "$dcode_provider" = openrouter ]; then
+    identity_provider=openrouter
+  fi
   openshell sandbox exec --name "$SANDBOX_NAME" -- \
     /usr/bin/env HOME=/sandbox /opt/venv/bin/python3 -I -c "$(saved_identity_source)" "$config_digest" \
+    "$dcode_provider" "$identity_provider" "$hosted_endpoint" \
     || fail "saved preferences or installed DCode identity failed verification"
 }
 

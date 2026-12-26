@@ -2,111 +2,125 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
-import { beforeEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import YAML from "yaml";
 
-vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
-const filename = "e2e-public-fixture-consumer.yaml";
-const content = fs.readFileSync(`.github/workflows/${filename}`, "utf8");
-const sha = "a".repeat(40);
-const reference = `NVIDIA/NemoClaw/.github/workflows/${filename}@${sha}`;
+import {
+  expandPublicFixtureConsumers,
+  readPublicFixtureConsumerWorkflow,
+} from "../../../tools/e2e/public-fixture-consumer-workflow.mts";
 
-beforeEach(() => {
-  vi.resetModules();
-  vi.mocked(execFileSync).mockReset();
-});
+const reference = "./.github/workflows/e2e-public-fixture-consumer.yaml";
+const load = (filename: string) =>
+  YAML.parse(fs.readFileSync(`.github/workflows/${filename}`, "utf8"));
 
-it("validates a workflow from local immutable Git content without a download", async () => {
-  vi.mocked(execFileSync).mockReturnValue(content);
-  const { readPinnedFixtureWorkflow } =
-    await import("../../../tools/e2e/public-fixture-consumer-workflow.mts");
-  expect(() => readPinnedFixtureWorkflow(reference, filename)).not.toThrow();
-  expect(execFileSync).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(execFileSync).mock.calls[0]?.slice(0, 2)).toEqual([
-    "git",
-    ["show", `${sha}:.github/workflows/${filename}`],
-  ]);
-});
-
-it("validates a pin absent from fresh Git history after a squash merge", async () => {
-  vi.mocked(execFileSync)
-    .mockImplementationOnce(() => {
-      throw new Error("missing Git object");
-    })
-    .mockReturnValueOnce(content);
-  const { readPinnedFixtureWorkflow } =
-    await import("../../../tools/e2e/public-fixture-consumer-workflow.mts");
-  expect(() => readPinnedFixtureWorkflow(reference, filename)).not.toThrow();
-  expect(execFileSync).toHaveBeenLastCalledWith(
-    "curl",
-    [
-      "--disable",
-      "--fail",
-      "--silent",
-      "--show-error",
-      "--proto",
-      "=https",
-      "--max-time",
-      "15",
-      "--max-filesize",
-      "4194304",
-      `https://raw.githubusercontent.com/NVIDIA/NemoClaw/${sha}/.github/workflows/${filename}`,
-    ],
-    {
-      encoding: "utf8",
-      timeout: 17_000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: { PATH: process.env.PATH },
-      stdio: ["ignore", "pipe", "ignore"],
-    },
-  );
-  readPinnedFixtureWorkflow(reference, filename);
-  expect(execFileSync).toHaveBeenCalledTimes(2);
-});
-
-it("rejects substituted downloaded content when the pinned Git object is absent", async () => {
-  vi.mocked(execFileSync)
-    .mockImplementationOnce(() => {
-      throw new Error("missing Git object");
-    })
-    .mockReturnValueOnce("name: substituted\n");
-  const { readPinnedFixtureWorkflow } =
-    await import("../../../tools/e2e/public-fixture-consumer-workflow.mts");
-  expect(() => readPinnedFixtureWorkflow(reference, filename)).toThrow(
-    "differs from its immutable pin",
-  );
-});
-
-it("fails verification when neither Git nor the immutable public source is available", async () => {
-  vi.mocked(execFileSync).mockImplementation(() => {
-    throw new Error("SYNTHETIC_SECRET");
-  });
-  const { readPinnedFixtureWorkflow } =
-    await import("../../../tools/e2e/public-fixture-consumer-workflow.mts");
-  expect(() => readPinnedFixtureWorkflow(reference, filename)).toThrow(
-    `pinned public fixture workflow is unavailable: ${filename}`,
-  );
-  expect(execFileSync).toHaveBeenCalledTimes(2);
-});
-
-it("rejects mismatched local content without substituting a download", async () => {
-  vi.mocked(execFileSync).mockReturnValueOnce("name: substituted\n");
-  const { readPinnedFixtureWorkflow } =
-    await import("../../../tools/e2e/public-fixture-consumer-workflow.mts");
-  expect(() => readPinnedFixtureWorkflow(reference, filename)).toThrow(
-    "differs from its immutable pin",
-  );
-  expect(execFileSync).toHaveBeenCalledTimes(1);
-});
-
-it.each(["../e2e.yaml", "e2e.yaml?redirect=1", "e2e-public-fixtures.yaml/extra"])(
-  "rejects unrecognized workflow filename %s before any command",
-  async (untrusted) => {
-    const { readPinnedFixtureWorkflow } =
-      await import("../../../tools/e2e/public-fixture-consumer-workflow.mts");
-    expect(() => readPinnedFixtureWorkflow(reference, untrusted)).toThrow(
-      "invalid public fixture workflow filename",
+it.each(["mcp-bridge", "openshell-credential-generation-window"])(
+  "projects the local trusted-controller consumer while preserving selected job %s",
+  (name) => {
+    expect(readPublicFixtureConsumerWorkflow(reference)).toEqual(
+      load("e2e-public-fixture-consumer.yaml"),
     );
-    expect(execFileSync).not.toHaveBeenCalled();
+    const original = load("e2e.yaml");
+    const result = expandPublicFixtureConsumers(original);
+    expect(result.errors).toEqual([]);
+    expect(result.workflow.jobs[name].steps.length).toBeGreaterThan(0);
+    expect(result.workflow.jobs[name].needs).toEqual(original.jobs[name].needs);
+    expect(result.workflow.jobs[name].if).toBe(original.jobs[name].if);
+    expect(result.workflow.jobs[name].strategy).toEqual(original.jobs[name].strategy);
+    expect(original.jobs[name].uses).toBe(reference);
   },
 );
+
+it.each([
+  "NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@" + "a".repeat(40),
+  "./.github/workflows/other.yaml",
+  "../.github/workflows/e2e-public-fixture-consumer.yaml",
+  "./.github/workflows/e2e-public-fixture-consumer.yaml@main",
+])("rejects a consumer outside the controller revision: %s", (untrusted) => {
+  expect(() => readPublicFixtureConsumerWorkflow(untrusted)).toThrow(
+    "public fixture consumer must use the local trusted-controller workflow",
+  );
+  const workflow = load("e2e.yaml");
+  workflow.jobs["mcp-bridge"].uses = untrusted;
+  expect(expandPublicFixtureConsumers(workflow).errors).toContain(
+    "mcp-bridge must use the local trusted-controller public fixture consumer workflow",
+  );
+});
+
+it.each([
+  "public-fixture-plan",
+  "provision-public-fixtures",
+  "prepare-public-fixtures",
+  "cleanup-public-fixtures",
+])("rejects reactivation of retired job %s", (name) => {
+  const workflow = load("e2e.yaml");
+  workflow.jobs[name] = { "runs-on": "ubuntu-latest", steps: [] };
+  expect(expandPublicFixtureConsumers(workflow).errors).toContain(
+    "retired managed public fixture authority must remain absent",
+  );
+});
+
+it.each(["PUBLIC_FIXTURE_SESSION_KEY", "PUBLIC_FIXTURE_KEY_MCP_OPENCLAW", "BREV_API_KEY"])(
+  "rejects extra consumer credential %s",
+  (name) => {
+    const workflow = load("e2e.yaml");
+    workflow.jobs["mcp-bridge"].secrets[name] = `\${{ secrets.${name} }}`;
+    expect(expandPublicFixtureConsumers(workflow).errors).toContain(
+      "mcp-bridge must pass only its reviewed Docker Hub credentials",
+    );
+  },
+);
+
+it("rejects a missing candidate provenance binding", () => {
+  const consumer = load("e2e-public-fixture-consumer.yaml");
+  delete consumer.env.NEMOCLAW_E2E_EXPECTED_SHA;
+  expect(expandPublicFixtureConsumers(load("e2e.yaml"), consumer).errors).toContain(
+    "fixture consumer workflow must preserve its reviewed global execution context",
+  );
+});
+
+it.each(["workflow_sha", "package_openshell_sdk_artifact_name", "checkout_sha"])(
+  "rejects changed consumer input authority %s",
+  (name) => {
+    const workflow = load("e2e.yaml");
+    workflow.jobs["openshell-credential-generation-window"].with[name] = "untrusted";
+    expect(expandPublicFixtureConsumers(workflow).errors).toContain(
+      "openshell-credential-generation-window must preserve its reviewed reusable consumer inputs",
+    );
+  },
+);
+
+it("rejects restored relay input declarations", () => {
+  const consumer = load("e2e-public-fixture-consumer.yaml");
+  consumer.on.workflow_call.inputs.public_fixture_plan_lanes = { type: "string", required: true };
+  expect(expandPublicFixtureConsumers(load("e2e.yaml"), consumer).errors).toContain(
+    "fixture consumers must expose only their reviewed execution input interface",
+  );
+});
+
+it.each([
+  { "timeout-minutes": 120 },
+  { if: "${{ always() }}" },
+  { env: { BAD: "${{ needs.other.outputs.value }}" } },
+])("rejects changed selection, deadline or dependency context: %j", (change) => {
+  const consumer = load("e2e-public-fixture-consumer.yaml");
+  Object.assign(consumer.jobs.mcp, change);
+  expect(expandPublicFixtureConsumers(load("e2e.yaml"), consumer).errors).toContain(
+    "fixture consumers must preserve job selection, budgets, and isolated dependency context",
+  );
+});
+
+it.each([
+  ".github/workflows/e2e-public-fixtures.yaml",
+  ".github/workflows/e2e-public-fixture-canary.yaml",
+  ".github/workflows/public-fixture-key-canary.yaml",
+  ".github/actions/brev-public-fixtures/action.yaml",
+  ".github/actions/unseal-public-fixture/action.yaml",
+  "tools/e2e/brev-public-fixture.mts",
+  "tools/e2e/brev-public-fixture-handoff.mts",
+  "tools/e2e/brev-public-fixture-ownership.mts",
+  "tools/e2e/public-fixture-key-canary.py",
+  "test/e2e/fixtures/brev-public-tunnel.ts",
+])("keeps the retired relay authority absent: %s", (filename) => {
+  expect(fs.existsSync(filename)).toBe(false);
+});

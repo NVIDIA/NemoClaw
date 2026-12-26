@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
+import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 
 const RELEASES = "https://github.com/NVIDIA/NemoClaw/releases";
 const LATEST_RELEASE_LOCATION =
@@ -77,17 +77,19 @@ export const githubReleasePinSource: ReleasePinSource = {
 };
 
 /**
- * The agent image the export must name. An export with no release line is the placeholder.
- * Otherwise the line must name the latest stable release, and the image is that release's
- * published pin for the adapter.
+ * Check a default-version export against independently observed latest stable release pins.
+ * A missing or ambiguous release header cannot qualify a released agent image.
  */
 export async function expectedExportImageRef(
   raw: string,
   adapter: string,
   source: ReleasePinSource = githubReleasePinSource,
 ): Promise<string> {
-  const releaseLine = raw.split("\n").find((line) => line.startsWith("# release "));
-  if (releaseLine === undefined) return V1_IMAGE_REF_PLACEHOLDER;
+  const releaseLines = raw.split("\n").filter((line) => line.startsWith("# release "));
+  if (releaseLines.length !== 1) {
+    throw new Error("The config export must report exactly one Agent Configs release.");
+  }
+  const releaseLine = releaseLines[0]!;
   const release = RELEASE_HEADER.exec(releaseLine)?.[1];
   if (release === undefined) {
     throw new Error("The config export reported a release line that is not a stable release tag.");
@@ -100,6 +102,23 @@ export async function expectedExportImageRef(
   }
   const pins = await source.releasePins(release);
   const pin = pins.agentImages.find(({ adapters }) => adapters.includes(adapter));
+  if (pin === undefined) throw new Error("No published pin matches the expected Fabric adapter.");
+  return pin.reference;
+}
+
+export const QUALIFIED_CONFIG_EXPORT_RELEASE = V1_RELEASE_PINS.release;
+
+export const expectedWebSearchReleaseRefusal = `Config export failed for Agent Configs release "${QUALIFIED_CONFIG_EXPORT_RELEASE}". source.webSearch: this release can't read the kind: api rules that the exported web search integration uses.`;
+
+export function expectedQualifiedExportImageRef(raw: string, adapter: string): string {
+  const releaseLines = raw.split("\n").filter((line) => line.startsWith("# release "));
+  if (
+    releaseLines.length !== 1 ||
+    releaseLines[0] !== `# release tag="${QUALIFIED_CONFIG_EXPORT_RELEASE}"`
+  ) {
+    throw new Error("The config export reported an unqualified Agent Configs release.");
+  }
+  const pin = V1_RELEASE_PINS.agentImages.find(({ adapters }) => adapters.includes(adapter));
   if (pin === undefined) throw new Error("No published pin matches the expected Fabric adapter.");
   return pin.reference;
 }

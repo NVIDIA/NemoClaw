@@ -24,6 +24,7 @@ REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 PREFIX="03-deepagents-code-nemotron-ultra-profile"
 HOSTED_ENDPOINT="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"
 HOSTED_ENDPOINT="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT")"
+DCODE_PROVIDER="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT" --dcode-provider)"
 
 fail() {
   printf '%s: FAIL: %s\n' "$PREFIX" "$1" >&2
@@ -126,10 +127,13 @@ assert bootstrap_hash == EXPECTED_BOOTSTRAP_SHA256, bootstrap_hash
 
 config = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 default_model = config["models"]["default"]
-configured_model_id = default_model.removeprefix("openai:")
+expected_provider = sys.argv[2]
+assert expected_provider in ("openai", "openrouter")
+assert default_model.startswith(f"{expected_provider}:")
+configured_model_id = default_model.removeprefix(f"{expected_provider}:")
 assert configured_model_id in MANAGED_MODEL_IDS, default_model
 
-provider = config["models"]["providers"]["openai"]
+provider = config["models"]["providers"][expected_provider]
 assert provider["models"] == [configured_model_id]
 assert provider["api_key_env"] == "COMPATIBLE_API_KEY"
 assert provider["base_url"] == sys.argv[1]
@@ -142,12 +146,15 @@ expected_kwargs = {"use_responses_api": False}
 if REQUIRES_NONEMPTY_CONTENT:
     expected_params[configured_model_id] = {"extra_body": EXPECTED_EXTRA_BODY}
     expected_kwargs["extra_body"] = EXPECTED_EXTRA_BODY
-assert provider["params"] == expected_params
+if expected_provider == "openai":
+    assert provider["params"] == expected_params
+else:
+    assert "params" not in provider
 
 model_kwargs = ModelConfig.load(CONFIG_PATH).get_kwargs(
-    "openai", model_name=configured_model_id
+    expected_provider, model_name=configured_model_id
 )
-assert model_kwargs == expected_kwargs
+assert model_kwargs == (expected_kwargs if expected_provider == "openai" else {})
 
 # Managed resolver contract (#7441). The assertions above cover the sandbox
 # configuration and upstream's config reader; the managed launcher builds its
@@ -284,7 +291,7 @@ def make_model(model_id):
         model=model_id,
         api_key="nemoclaw-managed-placeholder",
         base_url=provider["base_url"],
-        **model_kwargs,
+        **expected_kwargs,
     )
     assert model.extra_body == (
         EXPECTED_EXTRA_BODY if REQUIRES_NONEMPTY_CONTENT else None
@@ -325,6 +332,34 @@ canonical_profile = _HARNESS_PROFILES[
 assert middleware_names(canonical_profile) == EXPECTED_NATIVE_MIDDLEWARE
 assert all(profile is not canonical_profile for profile in managed_profiles)
 assert managed_profiles[0] is managed_profiles[1]
+# The native OpenRouter registration retains the pinned nudge unchanged. Only
+# the OpenAI alias needs internal-message-name compatibility. Inspect both Ultra
+# aliases explicitly without constructing a client or issuing inference.
+native_profiles = []
+canonical_middleware = middleware_items(canonical_profile)
+for model_id in MANAGED_MODEL_IDS:
+    native_profile = _HARNESS_PROFILES[f"openrouter:{model_id}"]
+    native_profiles.append(native_profile)
+    assert native_profile is not canonical_profile
+    assert native_profile.system_prompt_suffix == canonical_profile.system_prompt_suffix
+    assert native_profile.tool_description_overrides == canonical_profile.tool_description_overrides
+    assert middleware_names(native_profile) == EXPECTED_MIDDLEWARE
+    native_middleware = middleware_items(native_profile)
+    assert all(
+        type(managed) is type(canonical)
+        for managed, canonical in zip(native_middleware[:-1], canonical_middleware, strict=True)
+    )
+    assert all(
+        not getattr(item, "_nemoclaw_internal_name_compatibility", False)
+        for item in native_middleware
+    )
+    assert type(native_middleware[-1]).__module__ == "nemoclaw_deepagents_profile"
+assert native_profiles[0] is native_profiles[1]
+assert all(profile is not managed_profiles[0] for profile in native_profiles)
+configured_profile = _HARNESS_PROFILES[default_model]
+assert configured_profile is (
+    native_profiles[0] if expected_provider == "openrouter" else managed_profiles[0]
+)
 guard = next(
     item
     for item in middleware_items(managed_profiles[0])
@@ -471,10 +506,10 @@ sandbox_exec "test -x /opt/venv/bin/python3" >/dev/null || fail "/opt/venv/bin/p
 profile_source="$(profile_contract_source)"
 profile_output="$(
   openshell sandbox exec --name "$SANDBOX_NAME" -- \
-    /opt/venv/bin/python3 -I -c "$profile_source" "$HOSTED_ENDPOINT" 2>&1
+    /opt/venv/bin/python3 -I -c "$profile_source" "$HOSTED_ENDPOINT" "$DCODE_PROVIDER" 2>&1
 )" || fail "Nemotron Ultra harness profile contract failed: $profile_output"
 printf '%s\n' "$profile_output" | grep -Fq "NEMOCLAW_NEMOTRON_ULTRA_PROFILE_OK:" || fail "profile verification marker is missing"
-pass "configured ChatOpenAI resolves the complete Nemotron Ultra profile without inference"
+pass "configured adapter resolves the complete Nemotron Ultra profile without inference"
 printf '%s\n' "$profile_output" | grep -Fq "NEMOCLAW_MANAGED_RESOLVER_CONTRACT_OK:" || fail "managed resolver contract marker is missing"
 pass "installed managed resolver matches the tested Ultra, non-Ultra, provider, and network contracts without inference"
 

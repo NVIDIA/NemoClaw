@@ -216,7 +216,10 @@ export function nativePluginResultMatches(
         if (
           call.name === "tool_call" &&
           (args?.id === expected.tool || args?.id === qualifiedTool) &&
-          fieldsMatch(args.args, expected.args)
+          (fieldsMatch(args.args, expected.args) ||
+            (args.args === undefined &&
+              Object.keys(args).length === 1 &&
+              Object.keys(expected.args).length === 0))
         )
           calls.set(call.id, "wrapper");
       }
@@ -245,6 +248,31 @@ export function nativePluginInvocationPrompt(expected: NativePluginExpectation):
 
 export const NATIVE_PLUGIN_RESULT_MARKER = "__NEMOCLAW_NATIVE_PLUGIN_RESULT__=";
 
+/** Decode the pinned runtime's plain or compressed transcript without accepting partial payloads. */
+export function parseNativePluginTranscriptRow(
+  row: { event_json: unknown; event_zstd?: unknown; event_utf8_bytes?: unknown },
+  decompress: (input: Uint8Array, options: { maxOutputLength: number }) => Uint8Array,
+): unknown {
+  if (typeof row.event_json === "string") return JSON.parse(row.event_json);
+  if (
+    row.event_json !== null ||
+    !(row.event_zstd instanceof Uint8Array) ||
+    row.event_zstd.byteLength < 1 ||
+    row.event_zstd.byteLength > 4 * 1024 * 1024 ||
+    typeof row.event_utf8_bytes !== "number" ||
+    !Number.isSafeInteger(row.event_utf8_bytes) ||
+    row.event_utf8_bytes < 1 ||
+    row.event_utf8_bytes > 4 * 1024 * 1024
+  ) {
+    throw new Error("Invalid compressed native plugin transcript bounds");
+  }
+  const bytes = decompress(row.event_zstd, { maxOutputLength: row.event_utf8_bytes });
+  if (bytes.byteLength !== row.event_utf8_bytes) {
+    throw new Error("Native plugin transcript size differs from its recorded UTF-8 size");
+  }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+}
+
 /** Run one admitted turn and reduce only its native tool evidence inside the sandbox. */
 export function buildNativePluginInvocationScript(
   expected: NativePluginExpectation,
@@ -256,10 +284,12 @@ export function buildNativePluginInvocationScript(
   const prompt = nativePluginInvocationPrompt(expected);
   const reduce = [
     `const matches = ${nativePluginResultMatches.toString()}`,
+    `const parseRow = ${parseNativePluginTranscriptRow.toString()}`,
+    'const { zstdDecompressSync } = require("node:zlib")',
     `const sessionId = ${JSON.stringify(session)}`,
     'const databasePath = "/sandbox/.openclaw/agents/main/agent/openclaw-agent.sqlite"',
     "let session",
-    'const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(databasePath, { readOnly: true, allowExtension: false, timeout: 2000 }); try { db.exec("PRAGMA query_only = ON"); session = db.prepare("SELECT event_json FROM transcript_events WHERE session_id = ? ORDER BY seq").all(sessionId).map(row => JSON.parse(row.event_json)); } finally { db.close(); }',
+    'const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(databasePath, { readOnly: true, allowExtension: false, timeout: 2000 }); try { db.exec("PRAGMA query_only = ON"); session = db.prepare("SELECT event_json, event_zstd, event_utf8_bytes FROM transcript_events WHERE session_id = ? ORDER BY seq").all(sessionId).map(row => parseRow(row, zstdDecompressSync)); } finally { db.close(); }',
     `const matched = matches(session, ${JSON.stringify(expected)})`,
     `process.stdout.write(${JSON.stringify(NATIVE_PLUGIN_RESULT_MARKER)} + JSON.stringify({ matched }) + "\\n")`,
   ].join("; ");

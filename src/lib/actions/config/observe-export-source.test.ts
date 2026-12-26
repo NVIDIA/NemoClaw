@@ -215,6 +215,25 @@ describe("stable config export source observation (#10938)", () => {
     });
   });
 
+  it.each(["strict", "hard_requirement", "best_effort"])(
+    "preserves the supported Landlock compatibility spelling %s",
+    (compatibility) => {
+      const source = `${policy}landlock:\n  compatibility: ${compatibility}\n`;
+      expect(qualifiedPolicy(qualifyEffectivePolicy(observedPolicy(source)))).toMatchObject({
+        landlock: { compatibility },
+      });
+    },
+  );
+
+  it("rejects an unknown Landlock compatibility spelling", () => {
+    const source = `${policy}landlock:\n  compatibility: hard-requirement\n`;
+    expect(qualifyEffectivePolicy(observedPolicy(source))).toEqual({
+      kind: "not-representable",
+      revision: "3",
+      sandboxId: "sandbox-id",
+    });
+  });
+
   it("keeps a provider-composed entry whose read-write access the policy schema rejects (#15388)", () => {
     const canonical = qualifiedPolicy(
       qualifyEffectivePolicy(

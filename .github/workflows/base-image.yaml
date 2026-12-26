@@ -104,6 +104,7 @@ on:
       - "scripts/security/zlib-write-error.c"
       - "scripts/patch-bundled-npm-brace-expansion.mts"
       - "scripts/lib/patch-bundled-npm-ip-address.mts"
+      - "scripts/lib/patch-bundled-npm-promzard.mts"
       - "scripts/patch-bundled-npm-tar.mts"
       - "scripts/lib/patch-npm-archive-ingress.mts"
       - "scripts/lib/managed-tar8.mts"

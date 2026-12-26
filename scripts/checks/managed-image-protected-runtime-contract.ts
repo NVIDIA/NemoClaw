@@ -29,6 +29,7 @@ const MANAGED_IMAGE_HARNESS_OPENSHELL_VERSIONS = [
   "0.1.11",
   "0.1.12",
   "0.1.13",
+  "0.1.14",
 ] as const;
 export type ManagedImageHarnessOpenShellVersion =
   (typeof MANAGED_IMAGE_HARNESS_OPENSHELL_VERSIONS)[number];

@@ -993,7 +993,7 @@ first exact-name workspace ID, verifies that ID again, and deletes only that ID.
 It does not restore source copying, source installation, the legacy suite selector,
 or scheduled Brev coverage.
 Each push to `main` selects E2E work from the changed files.
-Manual GPU validation must use `gpu-e2e`.
+Manual GPU validation must use `gpu-e2e`, or `gpu-vllm-export` for the two managed vLLM export cases.
 It must not provision a generic Brev VM.
 
 ## Credential-free tests
@@ -1072,10 +1072,15 @@ Unit tests own the refusals for secondary agents (`verify-additional-agents.test
 The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 in the `security-posture-hermes` target.
 After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
 and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
-the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, and omission
+the Hermes agent type, exact `v0.1.0` release header and pinned image digest, hosted route, effective policy, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
+
+The shared successful export phase leaves the release version unset and checks the header and image
+against independently fetched latest stable release pins. The Hermes launcher comparison and the
+web-search schema refusal explicitly select `v0.1.0`, whose behavior those checks qualify. A missing
+or duplicate release header fails validation; a release lookup failure remains an infrastructure failure.
 
 The shared Hermes export fixture checks refusal exit status 2, matching expected category sets,
 a matching field for each active refusal cause, absence of output files, and omission of credential
@@ -1236,59 +1241,25 @@ This exercises fresh creation with the endpoint already present in OpenClaw's bu
 The mock Anthropic switch variant starts with an authenticated OpenAI-compatible fixture.
 The Anthropic variant starts on a native OpenAI-compatible route, then switches to a native Anthropic endpoint.
 Both Anthropic-variant endpoints require publicly trusted HTTPS.
-Docker MCP and Anthropic-switch CI publish their fixtures through one owned CPU Brev relay per job.
-Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
-The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
-Separate fresh GitHub-hosted jobs prepare and remove the relays. Only those jobs receive the Brev API key.
-Setup verifies that the saved API-key organization matches `BREV_ORG_ID` before reading or changing workspaces.
-An empty Brev organization is valid. SSH endpoint discovery waits for the workspace to finish provisioning.
-Candidate jobs receive the preparation artifact ID; they never execute credentialed Brev steps.
-Preparation publishes non-secret ownership metadata and AES-256-GCM-encrypted forwarding keys with one-day retention.
-Configure five distinct 256-bit hexadecimal Actions secrets: `PUBLIC_FIXTURE_KEY_MCP_OPENCLAW`,
-`PUBLIC_FIXTURE_KEY_MCP_HERMES`, `PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS`, `PUBLIC_FIXTURE_KEY_CREDENTIAL`, and `PUBLIC_FIXTURE_KEY_ANTHROPIC`.
-Only trusted preparation and cleanup jobs receive these reusable ownership secrets.
-Cleanup resolves each lane independently, so an unavailable sibling key cannot suppress authenticated recovery.
-Recovery requests deletion of every visible owned VM before polling their absence, and fails if any remain.
-Preparation derives a separate wrapping key for each run, attempt, and lane.
-Runnerless workflow calls pass only the selected session key to a candidate consumer as a secret.
-The pinned unseal action authenticates run, attempt, lane, and VM identity before writing the private forwarding key.
-Candidate code receives its own forwarding identity and session key, which cannot unwrap another lane or run.
-A separate preparation-status job exposes only artifact ID and attempt to aggregate jobs, which serialize dependency results.
-Cleanup downloads the immutable artifact by ID, independently of candidate runner files or PATH.
-A failed download or incomplete lane record selects authenticated recovery for that lane without blocking its siblings.
-Successful recovery can satisfy cleanup; failed reconciliation or missing absence receipts still fail the job.
-Cleanup reconciles authenticated VM names for every earlier attempt of the same run and lane, including after a successful state restore.
-It retains available VM-ID bindings and preserves other runs, lanes, unsigned names, and future attempts.
-Discovery continues through the existing visibility window, and a final inventory read must confirm absence before the deadline.
-Keep the lane keys unchanged until every owned VM is verified absent.
-The PR key-handoff canary uses synthetic identities and generated test keys, with no repository fixture or Brev secrets.
-It exercises artifact upload/download and the pinned unseal action on disposable GitHub-hosted runners.
-Its consumer scans runner context memory for the selected key and rejects either the synthetic ownership key or sibling key.
-The probe pauses only its disposable runner processes during the snapshot; a separate watchdog resumes them if the probe exits.
-It checks overlapping ASCII and UTF-16 key windows across read boundaries. An incomplete snapshot gets one fresh scan
-within the same time and byte budgets, including a new positive control; unreadable memory remains inconclusive.
-Linux guard pages can retain writable mapping permissions while holding no data. The probe excludes a page only when
-the kernel's pagemap guard bit identifies a nonresident guard marker. Linux also sets the swap bit for this marker;
-ordinary swapped pages lack the guard bit and remain subject to verification. Other unreadable pages still fail verification.
-A successful canary establishes that handoff boundary; it does not qualify real public endpoints or product assertions.
-Workflow contract checks compare the validated file with its immutable source. If squash merging removes the pinned commit
-from local Git history, they read the canonical public HTTPS source without credentials. Missing or different content fails validation.
-The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
-The relay verifies HTTPS origins against the fixture CA and hostname, and direct origin agents keep loopback traffic off ambient proxies.
-Trusted setup installs a per-VM SSH host key, pins its public key, and erases the local server key before candidate execution.
-Public certificate validation, endpoint boundaries, three attempts, 45-second readiness deadlines, and product assertions remain required.
-Always-run trusted cleanup deletes each verified workspace by ID and uploads `public-fixture-cleanup-<attempt>` absence receipts.
-Relevant E2E and release qualification require successful preparation and cleanup.
-A failed-job cleanup rerun retains the original preparation attempt and artifact ID.
-Consumer-only reruns reject stale preparation before setup. Rerun all jobs, or rerun from `provision-public-fixtures`, to create fresh relays.
-Preparation refuses another attempt while this run still owns a prior attempt's VM. Reconcile that cleanup first.
-A preparation failure, missing absence receipt, or cleanup failure blocks qualification.
-If the runner is lost, rerun the cleanup job with the retained preparation outputs.
-If preparation could not upload its state, the cleanup job recovers authenticated run-named VMs without the artifact.
-Unrelated catalogue rows and Podman rows remain runnable when managed preparation fails; affected Docker rows fail before candidate checkout.
-Comparison revisions without the managed tunnel helper retain verified cloudflared and do not provision unused relays.
-Standalone runs without managed configuration retain the reviewed cloudflared prerequisite.
-Temporary registration instrumentation from #15276 has been removed after observing HTTP 429 setup rejections.
+The three MCP agent lanes, credential-generation window, and Anthropic switch publish fixtures through
+reviewed cloudflared quick tunnels. Their public URLs use system-trusted HTTPS. For local HTTPS
+origins, cloudflared verifies the fixture CA and certificate hostname; it never disables TLS verification.
+Native POST, SSE, credential, policy-denial, and lifecycle assertions are unchanged.
+The local reusable consumer workflow installs the reviewed cloudflared binary for MCP and the credential-generation window.
+The Anthropic switch uses the standard-profile workflow; its OpenClaw native-custom test resolves the verified binary through the fixture helper.
+Both workflows preserve candidate checkout, SDK and image provenance, and Docker Hub credential guards.
+They do not provision Brev relays or pass forwarding identities or managed-fixture session keys.
+
+Public certificate validation, endpoint boundaries, bounded attempts, 45-second readiness deadlines,
+and product assertions remain required. Explicit registration or readiness HTTP 429 stops setup without
+another registration; other failures retain the three-attempt bound.
+Readiness and fixture-directed curl requests identify themselves as `NemoClaw-E2E-PublicFixture/1.0`.
+Readiness retains a bounded Cloudflare challenge category without logging raw response headers or curl errors.
+The expected origin status and three consecutive successes remain required; an edge challenge never establishes readiness.
+For public HTTPS fixtures, MCP destination, executable, and address-pin denial probes require a CONNECT-level
+proxy 403 with no origin HTTP response. A final HTTP 403 alone can come from the public edge and does not
+establish an OpenShell policy denial. The separate raw OpenShell `allowed_ips` HTTP probe requires curl
+success, an exact HTTP 403, and zero upstream requests.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.
 The local HTTP hop stays on the runner; host and sandbox probes use the same public endpoint without private-host trust overrides.
 Its mock rejects a missing or incorrect credential, and the existing sandbox request and OpenClaw model run must both succeed.
@@ -1437,6 +1408,10 @@ The Hermes attached-Ollama scenario onboards Hermes on the host Ollama service a
 succeeds with the Hermes harness and reports the context window onboarding recorded, at least 64000 tokens (#15307).
 Unit tests build that startup profile by hand, so only this scenario observes what real Hermes onboarding records.
 The existing CUDA, authentication, and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
+Select `targets=gpu-vllm-export` to run only the initial and after-retirement managed vLLM export cases.
+This explicit selector retains the GPU runner, 150-minute target deadline, credentials, assertions, and cleanup.
+It writes evidence under `gpu-e2e/vllm`; its result does not qualify the four Ollama cases.
+Default, changed-file, and `gpu-e2e` selections retain the complete target without adding the focused selection.
 The fixture retries read-only daemon readiness checks on connection refusal or curl
 timeout, for at most 20 reads. It records each attempt and stops on any other failure; model
 preparation, onboarding, and export mutations are not retried.

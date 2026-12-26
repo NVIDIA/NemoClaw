@@ -25,10 +25,10 @@ Update it and `agents/openclaw/mcporter-runtime/package*.json` together whenever
 - Security override: `@hono/node-server@2.0.11` (`sha512-bjD221KPLoJTWUwso1J6fGKiTXEUFedG/s0visavY4zakFPkeGURMRNly+FhBHs7T8Dz4qHaZIMX9ZoJHSJtKA==`) replaces the SDK's vulnerable `1.19.14` resolution for `GHSA-frvp-7c67-39w9` and the previously reviewed `2.0.5` resolution affected by `GHSA-9mqv-5hh9-4cgg`. `2.0.5` is the first patched release for `GHSA-frvp-7c67-39w9`. The reviewed v2 range retains the `getRequestListener` API used by `@modelcontextprotocol/sdk`; its Node.js 20 floor is below NemoClaw's Node.js 22.19 floor, and the `/vercel` adapter is not consumed. Mcporter's production path imports the SDK's client transport, not the server adapter, and the image build still exercises the installed CLI after the locked install. Remove the override when the SDK's declared range resolves to a reviewed release outside both affected ranges.
 - Security override: `fast-uri@3.1.9` (`sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ==`) fixes CVE-2026-110306 and retains the previous 3.x fixes. The replacement stays within Ajv's `^3.0.1` range and preserves its API and BSD-3-Clause license. The CLI, OpenClaw, mcporter, MCP discovery bundle, migration runtimes, and weather fixture use this release. OpenClaw's managed plugin overrides use the corresponding fixed 4.x release, `4.2.3`. Remove the overrides when upstream resolves outside the affected ranges.
 - Security override: `hono@4.12.34` (`sha512-GqXJqY/xJkJmuloTrnV1ZEXG3fqte+VjkUqoRNZXcrUidiUOP4fMSIHHY4tsqZBK++kVyWmt/AAfSUuy57/eSA==`) replaces the SDK's vulnerable `4.12.27` resolution.
-- Security override: `es-toolkit@1.53.1` replaces `mcporter`'s `1.49.0` resolution for [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877) (CVE-2026-144776), which affects `>=1.26.0 <1.53.1`. The replacement stays within `mcporter`'s `^1.43.0` range. The reviewed audit reports no high or critical findings for this graph.
   `GHSA-8j4g-w8fx-2239`, `GHSA-54fx-42gc-7vw4`, `GHSA-f23p-vx2j-j53r`, and `GHSA-79qm-7rj5-m7r9` are fixed in `4.12.34`.
   The replacement remains within the SDK's declared `^4.11.4` range and preserves Hono's Node.js `>=16.9.0` contract.
   Before removing or advancing the override, review the replacement and update the exact-version source-of-truth boundary, lock digests, and regression tests together.
+- Security override: `es-toolkit@1.53.1` replaces `mcporter`'s `1.49.0` resolution for [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877) (CVE-2026-144776), which affects `>=1.26.0 <1.53.1`. The replacement stays within `mcporter`'s `^1.43.0` range. The reviewed audit reports no high or critical findings for this graph.
 - Security override: `ip-address@10.3.1` (`sha512-1e9d3kb97NHJTIJDZW9rKqW2h6+dFa50Dy0fpPSMQp2ADje5gvKsXmdiK6dwY5t76TaTt5+P5N1Y/LoToIxP6g==`) replaces `express-rate-limit`'s vulnerable `10.2.0` resolution. `GHSA-mwp4-54f8-5fhr` affects releases through `10.3.0`; the replacement remains within the declared `^10.2.0` range, adds the leading-zero IPv4 rejection and host-only subnet classification required for trust-boundary checks, and preserves Node `>= 12`. Remove the override when the declared graph resolves to a reviewed release outside the affected range.
 
 Both image paths install the committed graph with `npm ci --ignore-scripts --omit=dev` because the published package declares no install-time lifecycle script and NemoClaw needs only its already-built CLI.
@@ -90,13 +90,13 @@ Archived workers carry the same validator in their patched modules because they 
 The existing worker patch transaction restores the complete original native manifest before publishing a new content-addressed archive.
 Unknown caller shapes, incomplete patches and changed helper bytes fail the build.
 
-| Advisory family | Advisory IDs | Guard |
-|---|---|---|
-| Link resolution | GHSA-3wwj-8j6r-q339, GHSA-4pf9-5fpx-xmr6, GHSA-6wwr-g865-f46r, GHSA-gvrf-jx37-rjv5, GHSA-mhqm-9wj8-w7r4, GHSA-hqgx-p3r3-2cfg, GHSA-jmj2-9c5q-vw73 | Effective backup link-graph validation; native npm link exclusion; link rejection for headers, workers and artifact extraction. |
-| Metadata and reservations | GHSA-ffhw-4r4q-5cwv, GHSA-98v3-7xjr-fg83, GHSA-7c32-79xj-j3jp, GHSA-xm6h-2993-3ch9 | Reject global identity overrides and non-link link metadata; constrain links, depth, lengths and cumulative reservation work. |
-| Record framing | GHSA-mpg7-vg3p-wc3m, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27, GHSA-p96f-8xj2-g85p | Check raw headers and length-delimited PAX records; reject pending-size metadata reapplication and ambiguous names. |
-| Names and sizes | GHSA-wpwg-r92p-fjjh, GHSA-ph3c-p786-j4rp | Reject NUL differentials, non-finite sizes and timestamps, and out-of-bounds values. |
-| Runtime compression capability | GHSA-72fp-85cc-g945 | Reject unsupported compression before node-tar's compression detection. |
+| Advisory family                | Advisory IDs                                                                                                                                      | Guard                                                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Link resolution                | GHSA-3wwj-8j6r-q339, GHSA-4pf9-5fpx-xmr6, GHSA-6wwr-g865-f46r, GHSA-gvrf-jx37-rjv5, GHSA-mhqm-9wj8-w7r4, GHSA-hqgx-p3r3-2cfg, GHSA-jmj2-9c5q-vw73 | Effective backup link-graph validation; native npm link exclusion; link rejection for headers, workers and artifact extraction. |
+| Metadata and reservations      | GHSA-ffhw-4r4q-5cwv, GHSA-98v3-7xjr-fg83, GHSA-7c32-79xj-j3jp, GHSA-xm6h-2993-3ch9                                                                | Reject global identity overrides and non-link link metadata; constrain links, depth, lengths and cumulative reservation work.   |
+| Record framing                 | GHSA-mpg7-vg3p-wc3m, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27, GHSA-p96f-8xj2-g85p                                                                | Check raw headers and length-delimited PAX records; reject pending-size metadata reapplication and ambiguous names.             |
+| Names and sizes                | GHSA-wpwg-r92p-fjjh, GHSA-ph3c-p786-j4rp                                                                                                          | Reject NUL differentials, non-finite sizes and timestamps, and out-of-bounds values.                                            |
+| Runtime compression capability | GHSA-72fp-85cc-g945                                                                                                                               | Reject unsupported compression before node-tar's compression detection.                                                         |
 
 `openclaw-backup-archive.test.ts` and `managed-archive-ingress.test.ts` own deterministic guard cases.
 The real distribution harness exercises native npm, worker and backup consumers, including compiled worker copies, cleanup, byte substitution and valid retries.
@@ -165,12 +165,12 @@ It checks each plugin's name, version, dependency declarations, and affected dep
 Each replacement must match both its registry archive integrity and its reviewed extracted-tree digest.
 A completed replacement must match the same final tree before a retry can reuse it.
 
-| Plugin | Reviewed replacement |
-|---|---|
-| Discord | ws 8.23.0, Zod 4.6.6, and Undici 8.12.3. The embedded Discord SDK retains its `zod/v3` API and receives the digest-checked bounded-collection repair. |
-| Google Chat | Zod 4.6.6. This recipe does not replace its HTTP client. |
-| Slack | Zod 4.6.6, Undici 8.12.3, and body-parser 2.4.0. The parser retains local content-type 2.1.0 and qs 6.16.1 so incompatible ancestor copies cannot satisfy its imports. |
-| WhatsApp | ws 8.23.0 inside Baileys 7.0.0-rc14. The recipe verifies Baileys and its declared `^8.13.0` range before replacing its private WebSocket package. |
+| Plugin      | Reviewed replacement                                                                                                                                                   |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discord     | ws 8.23.0, Zod 4.6.6, and Undici 8.12.3. The embedded Discord SDK retains its `zod/v3` API and receives the digest-checked bounded-collection repair.                  |
+| Google Chat | Zod 4.6.6. This recipe does not replace its HTTP client.                                                                                                               |
+| Slack       | Zod 4.6.6, Undici 8.12.3, and body-parser 2.4.0. The parser retains local content-type 2.1.0 and qs 6.16.1 so incompatible ancestor copies cannot satisfy its imports. |
+| WhatsApp    | ws 8.23.0 inside Baileys 7.0.0-rc14. The recipe verifies Baileys and its declared `^8.13.0` range before replacing its private WebSocket package.                      |
 
 The production OpenClaw, migration, managed messaging, and Pi locks also pin ordinary ws resolutions to 8.23.0 for [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
 The bundled recipe accepts only the reviewed ws 8.22.0 source tree or the complete 8.23.0 replacement tree. It verifies the replacement archive integrity and extracted tree before atomic activation. The default pending-pong limit remains enabled.
@@ -379,14 +379,20 @@ package installation, then the existing private-package repairs are applied.
 
 The November 2 review checked the supplied CVEs against the latest upstream main checkout and published CVE records.
 Axios `1.20.0` fixes CVE-2026-101898, CVE-2026-101899, CVE-2026-101900, CVE-2026-101904, CVE-2026-101905, CVE-2026-101907, and CVE-2026-101909.
-The CLI development graph and managed messaging cache pin this version and `follow-redirects@1.16.1`, which fixes CVE-2026-111755.
+The CLI development graph and managed messaging cache now pin Axios `1.21.0` and
+`follow-redirects@1.16.2`. These retain the earlier fixes and address
+GHSA-6746-99mh-37fc (fetch signal cleanup after prototype pollution) and
+GHSA-mrwp-f3q8-3g9p (cross-realm sensitive-header arrays on redirects).
+The root development lock and managed messaging lock record the same versions;
+the offline cache pins the replacement archives by checksum.
 
 OpenClaw copies its workspace overrides into official plugin projects.
 `patch-openclaw-dependency-overrides.mts` verifies the original and replacement workspace digests before changing Axios, follow-redirects, fast-uri, Undici, and domutils pins.
 Both managed image layers apply this patch after the verified OpenClaw install; migration audits apply it to retained runtimes.
 The current runtime, both migration runtimes, managed messaging, and aggregate archive audit pin domutils 4.1.0 for GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr.
-The workspace patch authenticates original, previously repaired, and current bytes so later plugin installs preserve that pin.
+The workspace patch authenticates original, previously repaired, and current bytes so later plugin installs preserve these pins.
 Remove the domutils override only when reviewed upstream runtime and plugin graphs exclude the affected versions and clean installs pass the parser compatibility checks.
+The patch rejects unrecognized workspace contents and leaves an already repaired workspace unchanged.
 
 WhatsApp 2026.9.2 and 2026.9.5 bundle `music-metadata@11.15.0`; npm overrides leave those bundled bytes intact.
 The archive audit and verified official plugin installation replace that package with `11.16.0` for CVE-2026-107391.

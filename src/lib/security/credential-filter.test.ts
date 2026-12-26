@@ -23,6 +23,13 @@ import {
 } from "./credential-filter.js";
 import { HERMES_PROXY_REWRITE_SENTINEL } from "../hermes-managed-route.js";
 
+const OPENSSH_PRIVATE_KEY_BEGIN = ["-----BEGIN", "OPENSSH PRIVATE KEY-----"].join(" ");
+const OPENSSH_PRIVATE_KEY_END = ["-----END", "OPENSSH PRIVATE KEY-----"].join(" ");
+const CRYPTOGRAPHY_OPENSSH_DELIMITERS = `_SK_START = b"${OPENSSH_PRIVATE_KEY_BEGIN}"\n_SK_END = b"${OPENSSH_PRIVATE_KEY_END}"`;
+const EC_PRIVATE_KEY_BEGIN = ["-----BEGIN", "EC PRIVATE KEY-----"].join(" ");
+const EC_PRIVATE_KEY_END = ["-----END", "EC PRIVATE KEY-----"].join(" ");
+const GOOGLE_AUTH_GDCH_EXAMPLE = `${EC_PRIVATE_KEY_BEGIN}\\n<key bytes>\\n${EC_PRIVATE_KEY_END}`;
+
 function expectCredentialFieldClassification(fields: readonly string[], expected: boolean): void {
   for (const field of fields) {
     expect(isCredentialField(field), field).toBe(expected);
@@ -268,6 +275,120 @@ describe("textContainsHighConfidenceCredential", () => {
     ).toBe(false);
     expect(textContainsHighConfidenceCredential(`${begin}\nprivate-key-material\n${end}`)).toBe(
       true,
+    );
+  });
+
+  it("preserves cryptography's public OpenSSH delimiter declarations", () => {
+    expect(textContainsHighConfidenceCredential(CRYPTOGRAPHY_OPENSSH_DELIMITERS)).toBe(false);
+    expect(credentialFindingRule(CRYPTOGRAPHY_OPENSSH_DELIMITERS)).toBeNull();
+    // A streaming overlap may begin after the first declaration's assignment.
+    expect(
+      credentialFindingRule(CRYPTOGRAPHY_OPENSSH_DELIMITERS.slice('_SK_START = b"'.length)),
+    ).toBeNull();
+  });
+
+  it.each([
+    [
+      "a private-key block next to public delimiters",
+      `${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${OPENSSH_PRIVATE_KEY_BEGIN}\nprivate-key-material\n${OPENSSH_PRIVATE_KEY_END}`,
+    ],
+    [
+      "a token next to repeated public delimiters",
+      `${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\nghp_${"0123456789abcdef"}`,
+    ],
+    [
+      "material inserted between the delimiters",
+      CRYPTOGRAPHY_OPENSSH_DELIMITERS.replace("\n_SK_END", "\nprivate-key-material\n_SK_END"),
+    ],
+    [
+      "an altered declaration between the delimiters",
+      CRYPTOGRAPHY_OPENSSH_DELIMITERS.replace("_SK_END", "_OTHER_END"),
+    ],
+  ])("still detects %s", (_label, value) => {
+    expect(credentialFindingRule(value, { privateKeyHeader: false })).toBe(
+      "credential-fingerprint",
+    );
+  });
+
+  it("keeps assignment and header-only checks active next to public delimiters", () => {
+    expect(
+      credentialFindingRule(`${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\npassword=opaqueSecretValue`),
+    ).toBe("credential-assignment");
+    const headerOnly = `${CRYPTOGRAPHY_OPENSSH_DELIMITERS}\n${OPENSSH_PRIVATE_KEY_BEGIN}`;
+    expect(credentialFindingRule(headerOnly)).toBe("credential-fingerprint");
+    expect(credentialFindingRule(headerOnly, { privateKeyHeader: false })).toBeNull();
+  });
+
+  it.each(["RSA PRIVATE KEY", "PRIVATE KEY"])(
+    "preserves only google-auth's material-free %s delimiter pair",
+    (label) => {
+      const begin = ["-----BEGIN", `${label}-----`].join(" ");
+      const end = ["-----END", `${label}-----`].join(" ");
+      const pair = `${begin}", "${end}`;
+      const source = `_PKCS_MARKER = ("${pair}")`;
+      expect(textContainsHighConfidenceCredential(source)).toBe(false);
+      expect(credentialFindingRule(source)).toBeNull();
+      // An overlap can omit the assignment and opening quote.
+      expect(credentialFindingRule(pair)).toBeNull();
+
+      expect(credentialFindingRule(`${source}\npassword=opaqueSecretValue`)).toBe(
+        "credential-assignment",
+      );
+      expect(credentialFindingRule(`${source}\n${begin}`)).toBe("credential-fingerprint");
+    },
+  );
+
+  it.each(
+    ["RSA PRIVATE KEY", "PRIVATE KEY"].flatMap((label) => {
+      const begin = ["-----BEGIN", `${label}-----`].join(" ");
+      const end = ["-----END", `${label}-----`].join(" ");
+      const source = `_PKCS_MARKER = ("${begin}", "${end}")`;
+      return [
+        { label, name: "key material", value: `${begin}\nprivate-key-material\n${end}` },
+        { label, name: "inserted material", value: `${begin}", "private-key-material", "${end}` },
+        { label, name: "adjacent key", value: `${source}\n${begin}\nprivate-key-material\n${end}` },
+        { label, name: "adjacent token", value: `${source}\nghp_${"0123456789abcdef"}` },
+      ];
+    }),
+  )("rejects $name with google-auth $label delimiters", ({ value }) => {
+    expect(credentialFindingRule(value, { privateKeyHeader: false })).toBe(
+      "credential-fingerprint",
+    );
+  });
+
+  it("preserves only google-auth's synthetic GDCH private-key example", () => {
+    const example = GOOGLE_AUTH_GDCH_EXAMPLE;
+    expect(textContainsHighConfidenceCredential(example)).toBe(false);
+    expect(credentialFindingRule(example)).toBeNull();
+    expect(credentialFindingRule(`${example}\npassword=opaqueSecretValue`)).toBe(
+      "credential-assignment",
+    );
+    expect(credentialFindingRule(`${example}\n${EC_PRIVATE_KEY_BEGIN}`)).toBe(
+      "credential-fingerprint",
+    );
+  });
+
+  it.each([
+    [
+      "substituted material",
+      GOOGLE_AUTH_GDCH_EXAMPLE.replace("<key bytes>", "private-key-material"),
+    ],
+    [
+      "inserted material",
+      GOOGLE_AUTH_GDCH_EXAMPLE.replace("<key bytes>", "<key bytes>private-key-material"),
+    ],
+    [
+      "preceding key",
+      `${EC_PRIVATE_KEY_BEGIN}\nprivate-key-material\n${EC_PRIVATE_KEY_END}\n${GOOGLE_AUTH_GDCH_EXAMPLE}`,
+    ],
+    [
+      "following key",
+      `${GOOGLE_AUTH_GDCH_EXAMPLE}\n${EC_PRIVATE_KEY_BEGIN}\nprivate-key-material\n${EC_PRIVATE_KEY_END}`,
+    ],
+    ["adjacent token", `${GOOGLE_AUTH_GDCH_EXAMPLE}\nghp_${"0123456789abcdef"}`],
+  ])("rejects %s with google-auth's GDCH example", (_label, value) => {
+    expect(credentialFindingRule(value, { privateKeyHeader: false })).toBe(
+      "credential-fingerprint",
     );
   });
 

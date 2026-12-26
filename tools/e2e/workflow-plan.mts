@@ -691,7 +691,8 @@ export function buildE2eWorkflowPlan(
   if (jobs.length > 0 || targets.length > 0) {
     const selectedIds = new Set([...jobs, ...targets]);
     const selectedCatalogueTargets = E2E_TARGET_CATALOGUE.filter(
-      (target) => selectedIds.has(target.id) || selectedIds.has(target.targetId),
+      (target) =>
+        selectedIds.has(target.id) || (!target.explicitOnly && selectedIds.has(target.targetId)),
     );
     const unsupportedCatalogueTarget = selectedCatalogueTargets.find(
       (target) => e2eRuntimeProviders(target.gatewayRuntimes, gatewayRuntimes).length === 0,
@@ -820,7 +821,9 @@ export function buildE2eWorkflowPlan(
       ...riskJobIds,
     ]);
     const selectedCatalogueTargets = E2E_TARGET_CATALOGUE.filter(
-      (target) => selectedCatalogueIds.has(target.id) || selectedCatalogueIds.has(target.targetId),
+      (target) =>
+        !target.explicitOnly &&
+        (selectedCatalogueIds.has(target.id) || selectedCatalogueIds.has(target.targetId)),
     );
     const unresolvedRiskJobIds = riskJobIds.filter((id) => {
       const workflowJob = inventory.targetToJob.get(id) ?? id;
@@ -874,7 +877,9 @@ export function buildE2eWorkflowPlan(
       matrix: buildLiveTargetMatrix([], gatewayRuntimes),
       testMatrix,
       catalogueMatrices: catalogueMatrices(
-        E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference"),
+        E2E_TARGET_CATALOGUE.filter(
+          (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+        ),
         gatewayRuntimes,
       ),
       selectedJobs,

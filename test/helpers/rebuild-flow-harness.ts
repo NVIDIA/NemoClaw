@@ -112,6 +112,9 @@ export const rebuildRoutePreflight = requireDist("./rebuild-preflight-guards.js"
 export const rebuildPreflightPhase = requireDist(
   "./rebuild-preflight-phase.js",
 ) as typeof import("../../src/lib/actions/sandbox/rebuild-preflight-phase");
+export const rebuildPostRestorePhase = requireDist(
+  "./rebuild-post-restore-phase.js",
+) as typeof import("../../src/lib/actions/sandbox/rebuild-post-restore-phase");
 export const rebuildUsageNotice = requireDist("./rebuild-usage-notice.js");
 export const registry = requireDist("../../state/registry.js");
 export const crossPortRegistry = requireDist("../../state/registry/cross-port.js");

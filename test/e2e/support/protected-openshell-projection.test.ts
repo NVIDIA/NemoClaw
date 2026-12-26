@@ -283,7 +283,7 @@ describe("protected OpenShell SDK projection", () => {
   });
 });
 
-function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.13") {
+function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.13" | "0.1.14") {
   const graph = structuredClone(sdk0110Evidence.packages);
   const publicSdk = graph["node_modules/@ai-openshell/sdk"];
   const releases = {
@@ -310,11 +310,12 @@ function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.
         "sha512-aKltyIJrc3liULsIPA3yk5BmjebgV3gYFGRnBDcTokaxkBja22coUFiGKk5YqHSk8mAKG/+0hqmoD6Tz/mSOsg==",
     },
   };
-  graph["node_modules/@ai-openshell/sdk"] = releases[releaseVersion];
+  graph["node_modules/@ai-openshell/sdk"] =
+    releases[releaseVersion === "0.1.14" ? "0.1.13" : releaseVersion];
   return graph;
 }
 
-function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.13") {
+function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.13" | "0.1.14") {
   const f = sdkFixture();
   const manifest = JSON.parse(f.trusted.packageSource);
   manifest.bundleDependencies = [sdkName, "unrelated"];
@@ -350,7 +351,7 @@ function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12" | "0.1.13
   };
 }
 
-describe.each(["0.1.10", "0.1.11", "0.1.12", "0.1.13"] as const)(
+describe.each(["0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14"] as const)(
   "protected OpenShell %s SDK graph",
   (releaseVersion) => {
     it("projects the reviewed bridge, public SDK, and peers while retaining trusted host configuration", () => {
@@ -375,7 +376,7 @@ describe.each(["0.1.10", "0.1.11", "0.1.12", "0.1.13"] as const)(
       ).toEqual(sdkGraphEvidence(releaseVersion));
       expect(manifest.optionalDependencies).toEqual({
         "@nvidia/openshell-sdk": "0.1.10",
-        "@ai-openshell/sdk": releaseVersion,
+        "@ai-openshell/sdk": releaseVersion === "0.1.14" ? "0.1.13" : releaseVersion,
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.0",
         "@connectrpc/connect-node": "2.3.0",

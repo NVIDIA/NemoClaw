@@ -688,6 +688,7 @@ export function provenanceSidecarPath(reportPath: string): string {
 
 type AuditCacheInput = Readonly<{
   argv: readonly string[];
+  exceptionPolicySha256?: string;
   npmArchiveSha256: string;
   npmIntegrity: string;
   npmVersion: string;
@@ -722,12 +723,17 @@ export function buildAuditCacheInput(
   directory: string,
   npmIdentity: ReviewedNpmIdentity,
   registry: string,
+  exceptionPolicySha256?: string,
 ): AuditCacheInput {
   const registryOrigin = canonicalRegistryOrigin(registry);
   if (!registryOrigin) throw new Error("npm audit cache requires a valid HTTP(S) registry");
   const reviewedNpmIdentity = parseReviewedNpmIdentity(npmIdentity);
+  if (exceptionPolicySha256 !== undefined && !/^[a-f0-9]{64}$/u.test(exceptionPolicySha256)) {
+    throw new Error("npm audit cache requires a valid exception policy digest");
+  }
   return {
     argv: NPM_AUDIT_ARGV,
+    ...(exceptionPolicySha256 === undefined ? {} : { exceptionPolicySha256 }),
     ...reviewedNpmIdentity,
     packageJsonSha256: sha256(fs.readFileSync(path.join(directory, "package.json"))),
     packageLockSha256: sha256(fs.readFileSync(path.join(directory, "package-lock.json"))),
@@ -754,6 +760,7 @@ function parseAuditCacheRecord(source: string): AuditCacheRecord {
     input,
     new Set([
       "argv",
+      "exceptionPolicySha256",
       "npmArchiveSha256",
       "npmIntegrity",
       "npmVersion",
@@ -779,6 +786,12 @@ function parseAuditCacheRecord(source: string): AuditCacheRecord {
   ] as const)
     nonEmptyString(input[key], `npm audit cache input.${key}`);
   parseReviewedNpmIdentity(input);
+  if (
+    input.exceptionPolicySha256 !== undefined &&
+    !/^[a-f0-9]{64}$/u.test(String(input.exceptionPolicySha256))
+  ) {
+    throw new Error("npm audit cache exception policy digest is invalid");
+  }
   if (
     typeof result.stdout !== "string" ||
     Buffer.byteLength(result.stdout) > NPM_AUDIT_CACHE_MAX_BYTES ||
@@ -1041,6 +1054,51 @@ function directBlockingFindings(
   );
 }
 
+function verifyPromzardSourceRemediation(directory: string, report: Record<string, unknown>): void {
+  const nodes = vulnerabilityEntries(report).promzard.nodes as string[];
+  for (const node of nodes) {
+    let current = fs.realpathSync(directory);
+    for (const component of node.split("/")) {
+      if (!component || component === "." || component === "..") {
+        throw new Error("promzard remediation requires a canonical dependency path");
+      }
+      current = path.join(current, component);
+      if (!fs.lstatSync(current).isDirectory()) {
+        throw new Error("promzard remediation requires real dependency directories");
+      }
+    }
+    const read = (relative: string): Buffer => {
+      const filename = path.join(current, relative);
+      if (!fs.lstatSync(path.dirname(filename)).isDirectory()) {
+        throw new Error("promzard remediation requires a real source directory");
+      }
+      const descriptor = fs.openSync(
+        filename,
+        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+      );
+      try {
+        const stat = fs.fstatSync(descriptor);
+        if (!stat.isFile() || stat.size > 64 * 1024) {
+          throw new Error("promzard remediation requires bounded regular files");
+        }
+        return fs.readFileSync(descriptor);
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    };
+    const manifest = JSON.parse(read("package.json").toString("utf8"));
+    const digest = createHash("sha256").update(read("lib/index.js")).digest("hex");
+    if (
+      manifest.name !== "promzard" ||
+      manifest.version !== "4.0.0" ||
+      manifest.main !== "lib/index.js" ||
+      digest !== "7f04d238f6aae0dd0c7b70a932b681ca16a9530f3b2eb2dcf73edf4816a41f48"
+    ) {
+      throw new Error("promzard audit exception requires the reviewed context-validation patch");
+    }
+  }
+}
+
 export function evaluateAuditPolicy(
   options: Readonly<{
     directory: string;
@@ -1064,7 +1122,20 @@ export function evaluateAuditPolicy(
         entry.installedVersion === finding.installedVersion &&
         entry.severity === finding.severity,
     );
-    if (matched) used.add(matched);
+    if (matched) {
+      if (finding.advisory === "GHSA-fc4x-77cm-c82f") {
+        if (
+          matched.decision !== "not-affected" ||
+          matched.package !== "promzard" ||
+          matched.installedVersion !== "4.0.0" ||
+          matched.severity !== "high"
+        ) {
+          throw new Error("promzard audit exception requires the reviewed not-affected decision");
+        }
+        verifyPromzardSourceRemediation(options.directory, options.report);
+      }
+      used.add(matched);
+    }
     return matched === undefined;
   });
   const unused = relevantExceptions.filter((entry) => !used.has(entry));
@@ -1113,7 +1184,12 @@ export function runReviewedNpmAudit(
       throw new Error("npm audit cache requires the reviewed npm identity");
     }
     try {
-      cacheInput = buildAuditCacheInput(options.directory, options.reviewedNpmIdentity, registry);
+      cacheInput = buildAuditCacheInput(
+        options.directory,
+        options.reviewedNpmIdentity,
+        registry,
+        exceptionRegistry.sha256,
+      );
     } catch (error) {
       if (
         !(error instanceof Error) ||

@@ -117,7 +117,7 @@ export function projectProtectedOpenShellSdk(
 ): { sdkVersion: string; sdkIntegrity: string; files: Record<string, string> } {
   const selected = sdkManifest(candidate.packageSource);
   // The official 0.1.13 public SDK retains the deprecated 0.1.10 re-export wrapper.
-  const expectedSdkVersion = ["0.1.11", "0.1.12", "0.1.13"].includes(releaseVersion)
+  const expectedSdkVersion = ["0.1.11", "0.1.12", "0.1.13", "0.1.14"].includes(releaseVersion)
     ? "0.1.10"
     : releaseVersion;
   if (selected.version !== expectedSdkVersion)

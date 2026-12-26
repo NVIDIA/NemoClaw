@@ -24,7 +24,6 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
-  "test/e2e/support/brev-public-fixture-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
   "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
@@ -47,21 +46,18 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
-    pattern:
-      /(?:^|\/)(?:\.github\/workflows\/(?:public-fixture-key-canary|e2e-public-fixture-canary)\.yaml|tools\/e2e\/public-fixture-key-canary\.py)$/,
+    pattern: /(?:^|\/)test\/fixtures\/promzard-4\.0\.0\.txt$/,
     testsToRun: runTests(
-      "test/e2e/support/brev-public-fixture-workflow.test.ts",
-      "test/e2e/support/brev-public-fixture-handoff.test.ts",
-      "test/e2e/support/public-fixture-key-canary.test.ts",
+      "test/install/patch-bundled-npm-promzard.test.ts",
+      "test/automation/releases/reviewed-npm-promzard-policy.test.ts",
     ),
   },
   {
-    pattern:
-      /(?:^|\/)(?:\.github\/actions\/(?:brev-public-fixtures|unseal-public-fixture)\/action\.yaml|\.github\/workflows\/e2e-public-fixtures\.yaml|tools\/e2e\/brev-public-fixture(?:-handoff|-ownership)?\.mts)$/,
+    pattern: /(?:^|\/)ci\/npm-audit-exceptions(?:-tar8)?\.json$/,
     testsToRun: runTests(
-      "test/e2e/support/brev-public-fixture-controller.test.ts",
-      "test/e2e/support/brev-public-fixture-handoff.test.ts",
-      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+      "test/automation/releases/reviewed-npm-audit.test.ts",
+      "test/automation/releases/reviewed-npm-promzard-policy.test.ts",
+      "test/automation/releases/reviewed-replacement-audit-policy.test.ts",
     ),
   },
   {
@@ -185,9 +181,30 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-managed-deepagents-code\.py|dcode-wrapper\.sh|dcode-launcher\.sh|start\.sh)$/,
     testsToRun: runTests(
       "test/agents/deepagents/langchain-deepagents-code-managed-entrypoints.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-dotenv-reload.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-headless-runtime.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-nemotron-profile-plugin.test.ts",
       "test/agents/deepagents/dcode-non-interactive-json.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)(?:agents\/langchain-deepagents-code\/dcode-session-supervisor\.py|test\/agents\/deepagents\/dcode-session-supervisor\.fixture\.py)$/,
+    testsToRun: runTests(
+      "test/agents/deepagents/dcode-session-supervisor.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)test\/process-recovery\/sandbox-exec-deadline\.fixture\.py$/,
+    testsToRun: runTests("test/process-recovery/sandbox-exec-deadline.test.ts"),
+  },
+  {
+    pattern:
+      /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-shell-cancellation\.py|Dockerfile)$/,
+    testsToRun: runTests(
+      "test/agents/deepagents/dcode-shell-cancellation.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
     ),
   },
@@ -354,6 +371,13 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/agents/hermes/hermes-image-build-probes.test.ts"),
   },
   {
+    pattern: /(?:^|\/)agents\/hermes\/patch-onboarding-state\.py$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-onboarding-state.test.ts",
+      "test/agents/hermes/hermes-image-build-probes.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.py$/,
     testsToRun: runTests(
       "src/lib/onboard/experimental/hermes-portable-build-context.test.ts",
@@ -367,6 +391,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)agents\/hermes\/patch-agent-home\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-agent-home-patch.test.ts"),
+  },
+  {
+    pattern:
+      /(?:^|\/)agents\/hermes\/(?:patch-dashboard-action-polling\.py|(?:build-)?dashboard-restart-observer\.(?:ts|bundle))$/,
+    testsToRun: runTests("test/agents/hermes/hermes-dashboard-action-polling.test.ts"),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/patch-cron-restore-drain\.py$/,
@@ -445,11 +474,25 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/onboarding/effective-policy-contracts.test.ts"),
   },
   {
+    pattern:
+      /(?:^|\/)(?:agents\/hermes\/(?:snapshot-maintenance\.py|start\.sh)|test\/agents\/hermes\/hermes-snapshot-maintenance\.fixture\.py)$/,
+    testsToRun: runTests("test/agents/hermes/hermes-snapshot-maintenance.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/runtime-config-guard\.py$/,
     testsToRun: runTests(
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",
       "test/agents/hermes/hermes-restart-config-seal-write-lock.test.ts",
       "test/agents/hermes/hermes-nvidia-restore-validation.test.ts",
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)test\/agents\/hermes\/hermes-snapshot-integrity\.fixture\.py$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
     ),
   },
   {
@@ -600,7 +643,6 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     pattern: /(?:^|\/)\.github\/workflows\/e2e-standard-profile\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/standard-profile-workflow-boundary.test.ts",
-      "test/e2e/support/brev-public-fixture-workflow.test.ts",
       "test/e2e/support/openshell-sdk-install.test.ts",
     ),
   },

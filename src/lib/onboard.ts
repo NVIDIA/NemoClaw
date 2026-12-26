@@ -326,6 +326,7 @@ const onboardSession: typeof import("./state/onboard-session") = require("./stat
 const { markCancellationRecovery: recordRecovery } = onboardSession;
 const portableRetirementAuthority: typeof import("./onboard/portable-retirement-authority") = require("./onboard/portable-retirement-authority");
 const {
+  finalizeCaughtOnboardFailure,
   registerIncompleteOnboardExitHandlerForSession,
 }: typeof import("./onboard/onboard-exit-handler") = require("./onboard/onboard-exit-handler");
 const {
@@ -1971,7 +1972,7 @@ async function handleRemoteProviderSelection(
       (typeof state.model === "string" && state.model) ||
       _envModelRemote ||
       (recoveredFromSandbox && recoveredModel) ||
-      remoteConfig.defaultModel;
+      args.defaultModel;
     const selectedCredentialEnv = requireValue(
       state.credentialEnv,
       `Missing credential env for ${remoteConfig.label}`,
@@ -3225,8 +3226,7 @@ async function runOnboard(opts: OnboardOptions = {}): Promise<void> {
     });
   } catch (error) {
     telemetryCompletion.reject(error);
-    preserveDeferredExitSession =
-      onboardSessionBootstrap.shouldPreserveIncompleteOnboardSession(error);
+    preserveDeferredExitSession = finalizeCaughtOnboardFailure(onboardSession, error);
     throw error;
   } finally {
     resetPolicyTierSelection();

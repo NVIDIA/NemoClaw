@@ -13,11 +13,9 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MCP_BRIDGE_ALLOWED_METHODS } from "../../src/lib/actions/sandbox/mcp-bridge-policy";
 import { startTestProgress } from "../e2e/fixtures/progress.ts";
 import {
-  buildCloudflaredQuickTunnelArgs,
   createQuickTunnelDiagnostics,
   FAKE_MCP_STATUS_RESULT_TOKEN,
   HERMES_DEFERRED_TOOL_SEARCH_MISS,
-  parseTryCloudflareOrigin,
   type StartedHttpServer,
   startCompatibleMock,
   startFakeMcpHttpsServer,
@@ -92,47 +90,6 @@ afterEach(async () => {
 });
 
 describe("authenticated MCP live fixtures", () => {
-  it("builds a bounded public HTTPS quick-tunnel origin without embedding credentials", () => {
-    expect(buildCloudflaredQuickTunnelArgs(43123)).toEqual([
-      "tunnel",
-      "--no-autoupdate",
-      "--protocol",
-      "http2",
-      "--url",
-      "https://127.0.0.1:43123",
-      "--no-tls-verify",
-      "--loglevel",
-      "info",
-    ]);
-    expect(() => buildCloudflaredQuickTunnelArgs(0)).toThrow(/invalid local MCP HTTPS port/);
-    expect(() => buildCloudflaredQuickTunnelArgs(65_536)).toThrow(/invalid local MCP HTTPS port/);
-  });
-
-  it("accepts only an exact public trycloudflare origin from tunnel output", () => {
-    expect(
-      parseTryCloudflareOrigin(
-        '{"message":"https://mcp-fixture-123.trycloudflare.com registered"}',
-      ),
-    ).toBe("https://mcp-fixture-123.trycloudflare.com");
-    expect(parseTryCloudflareOrigin("http://mcp-fixture.trycloudflare.com")).toBeNull();
-    expect(
-      parseTryCloudflareOrigin("https://mcp-fixture.trycloudflare.com.attacker.invalid"),
-    ).toBeNull();
-  });
-
-  it("publishes a loopback HTTP fixture behind public HTTPS (#13904)", () => {
-    expect(buildCloudflaredQuickTunnelArgs(43123, "http")).toEqual([
-      "tunnel",
-      "--no-autoupdate",
-      "--protocol",
-      "http2",
-      "--url",
-      "http://127.0.0.1:43123",
-      "--loglevel",
-      "info",
-    ]);
-  });
-
   it("requires three consecutive public readiness probes and resets after a failure", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-fixture-"));
     const cloudflared = path.join(directory, "cloudflared");
@@ -152,7 +109,12 @@ describe("authenticated MCP live fixtures", () => {
         `  touch '${directory}/started'`,
         "  printf '%s' 'failed to parse quick Tunnel ID' >&2; exit 1",
         "fi",
-        "printf '%s\\n' 'https://fixture-cleanup-123.trycloudflare.com' >&2",
+        "printf '%s' 'https://incomplete.trycloudflare.com' >&2",
+        "sleep 0.1",
+        "printf '%s\\n' '.attacker.invalid' >&2",
+        "printf '%s' 'https://fixture-cleanup-123.z1.' >&2",
+        "sleep 0.1",
+        "printf '%s\\n' 'trycloudflare.com' >&2",
         "trap 'exit 0' TERM INT",
         "while :; do sleep 1; done",
         "",
@@ -173,13 +135,14 @@ describe("authenticated MCP live fixtures", () => {
         '  has("--silent") &&',
         '  has("--show-error") &&',
         '  has("--head") &&',
+        '  hasPair("--user-agent", "NemoClaw-E2E-PublicFixture/1.0") &&',
         '  has("--tlsv1.2") &&',
         '  hasPair("--proto", "=https") &&',
         '  hasPair("--connect-timeout", "5") &&',
         '  hasPair("--max-time", "5") &&',
         '  hasPair("--output", "/dev/null") &&',
-        '  hasPair("--write-out", "%{http_code}") &&',
-        '  args.at(-1) === "https://fixture-cleanup-123.trycloudflare.com/mcp";',
+        '  hasPair("--write-out", "%{http_code}%{stderr}\\nNEMOCLAW_CF_MITIGATED=%header{cf-mitigated}\\n") &&',
+        '  args.at(-1) === "https://fixture-cleanup-123.z1.trycloudflare.com/mcp";',
         "if (!validProbe) process.exit(11);",
         `const countFile = ${JSON.stringify(curlCount)};`,
         'const count = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) : 0;',
@@ -212,8 +175,8 @@ describe("authenticated MCP live fixtures", () => {
       });
 
       expect(tunnel).toMatchObject({
-        origin: "https://fixture-cleanup-123.trycloudflare.com",
-        url: "https://fixture-cleanup-123.trycloudflare.com/mcp",
+        origin: "https://fixture-cleanup-123.z1.trycloudflare.com",
+        url: "https://fixture-cleanup-123.z1.trycloudflare.com/mcp",
       });
       // 502, 405, 502 resets the streak; only the following three 405s admit
       // the tunnel. The count is the observable consecutive-readiness contract.
@@ -236,7 +199,7 @@ describe("authenticated MCP live fixtures", () => {
       progress.stop();
       expect(progress.summary().phases[0]?.outputEvents).toBeGreaterThan(0);
       expect(JSON.stringify(progress.summary())).not.toContain(
-        "fixture-cleanup-123.trycloudflare.com",
+        "fixture-cleanup-123.z1.trycloudflare.com",
       );
     } finally {
       await cleanupProcess?.();

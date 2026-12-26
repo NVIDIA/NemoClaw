@@ -489,3 +489,74 @@ describe("durable final-handoff publication", () => {
     }
   });
 });
+
+it.each([
+  { openshellDriver: "docker" },
+  { agent: "openclaw" },
+  {
+    hostMounts: [
+      {
+        source: "/host/project",
+        target: "/sandbox/project",
+        readOnly: true as const,
+        sourceIdentity: { device: "1", inode: "2" },
+      },
+    ],
+  },
+])("carries cleanup ownership and rejects resumed selection drift: %j", async (drift) => {
+  const {
+    pendingSandboxCreateIdentityForBoundary,
+    sandboxCreateBoundaryFromPendingIdentity,
+    resolvePendingCreateCleanupAuthority,
+  } = await import("./identity-boundary");
+  const cleanupAuthority = {
+    openshellDriver: "podman",
+    agent: "langchain-deepagents-code",
+    hostMounts: [],
+  };
+  const boundary = {
+    sandboxName: "alpha",
+    gatewayName: "nemoclaw",
+    gatewayPort: 8080,
+    lifecycleGeneration: "generation",
+    lifecycleLiveIdentityFingerprint: "a".repeat(64),
+    route: "none" as const,
+  };
+  const original: PendingSandboxCreateIdentity = {
+    ...pendingSandboxCreateIdentityForBoundary(boundary, null, cleanupAuthority),
+    restoreSnapshot: { backupPath: "/tmp/original-snapshot", manifestSha256: "b".repeat(64) },
+  };
+  let stored = original;
+  const persistence = createFinalHandoffCheckpointPersistence({
+    getCheckpoint: () => stored,
+    setCheckpoint: (next) => {
+      stored = next;
+    },
+    persist: vi.fn(),
+  });
+  persistence.persistFinalHandoffCommitStarted(null);
+  persistence.persistResumedFinalHandoffAcknowledgement();
+  const carried = pendingSandboxCreateIdentityForBoundary(
+    sandboxCreateBoundaryFromPendingIdentity(stored),
+    stored,
+    { ...cleanupAuthority, openshellDriver: "docker" },
+  );
+  expect(carried).toMatchObject({
+    cleanupAuthority,
+    restoreSnapshot: original.restoreSnapshot,
+    exactFinalHandoffCommitStarted: true,
+    exactFinalHandoffAcknowledged: true,
+  });
+  expect(resolvePendingCreateCleanupAuthority(carried, cleanupAuthority)).toEqual(cleanupAuthority);
+  const effect = vi.fn();
+  expect(() => {
+    resolvePendingCreateCleanupAuthority(carried, { ...cleanupAuthority, ...drift });
+    effect();
+  }).toThrow(/cleanup selection changed/u);
+  expect(effect).not.toHaveBeenCalled();
+  const legacy = pendingSandboxCreateIdentityForBoundary(boundary);
+  resolvePendingCreateCleanupAuthority(legacy, cleanupAuthority);
+  expect(
+    pendingSandboxCreateIdentityForBoundary(boundary, legacy, cleanupAuthority).cleanupAuthority,
+  ).toBeUndefined();
+});

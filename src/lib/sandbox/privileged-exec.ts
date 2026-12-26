@@ -74,7 +74,7 @@ function privilegedSandboxControl(sandboxName: string): {
   return { sandbox, control: provider.lifecycle.privilegedSandboxControl };
 }
 
-function registeredSandboxNames(sandboxName: string): readonly string[] {
+export function registeredSandboxNames(sandboxName: string): readonly string[] {
   const names = new Set<string>([sandboxName]);
   const listed = registry.listSandboxes?.();
   if (Array.isArray(listed?.sandboxes)) {

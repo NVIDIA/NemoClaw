@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import path from "node:path";
-import type { PendingSandboxCreateIdentity } from "./types";
+import { isDeepStrictEqual } from "node:util";
+import { hasUnsafeHostMountTerminalText } from "./host-mount";
+import { normalizeRuntimeProviderIdentity } from "../../onboard/runtime-provider/contract";
+import type { PendingSandboxCreateIdentity, SandboxEntry, SandboxHostMount } from "./types";
 
 const SHA256_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
 const KEYS = new Set([
@@ -20,6 +23,8 @@ const KEYS = new Set([
   "sandboxName",
   "schemaVersion",
   "state",
+  "restoreSnapshot",
+  "cleanupAuthority",
 ]);
 const LEGACY_POLICY_KEYS = new Set([
   "observedPolicyAuthority",
@@ -100,6 +105,12 @@ export function normalizePendingSandboxCreateIdentity(
       ? { managedBootstrapIdentity: value.managedBootstrapIdentity }
       : {}),
     route: value.route,
+    ...(value.cleanupAuthority === undefined
+      ? {}
+      : { cleanupAuthority: normalizePendingCreateCleanupAuthority(value.cleanupAuthority) }),
+    ...(value.restoreSnapshot === undefined
+      ? {}
+      : { restoreSnapshot: normalizeRestoreSnapshot(value.restoreSnapshot) }),
     ...(value.exactFinalHandoffCommitStarted === true
       ? { exactFinalHandoffCommitStarted: true as const }
       : {}),
@@ -110,4 +121,112 @@ export function normalizePendingSandboxCreateIdentity(
       ? { exactFinalHandoffAcknowledged: true as const }
       : {}),
   };
+}
+
+/** Decode captured mount identities without re-statting paths during recovery or destroy. */
+export function normalizePendingCreateCleanupAuthority(
+  value: unknown,
+): NonNullable<PendingSandboxCreateIdentity["cleanupAuthority"]> {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 3 ||
+    typeof value.openshellDriver !== "string" ||
+    !/^[a-z][a-z0-9-]{0,62}$/u.test(value.openshellDriver) ||
+    typeof value.agent !== "string" ||
+    !/^[a-z][a-z0-9-]{0,127}$/u.test(value.agent) ||
+    !Array.isArray(value.hostMounts)
+  ) {
+    throw new Error("Pending sandbox create cleanup authority is invalid.");
+  }
+  const sources = new Set<string>();
+  const targets = new Set<string>();
+  const hostMounts: SandboxHostMount[] = value.hostMounts.map((mount: unknown) => {
+    if (
+      !isRecord(mount) ||
+      Object.keys(mount).length !== 4 ||
+      typeof mount.source !== "string" ||
+      hasUnsafeHostMountTerminalText(mount.source) ||
+      !path.isAbsolute(mount.source) ||
+      path.resolve(mount.source) !== mount.source ||
+      typeof mount.target !== "string" ||
+      hasUnsafeHostMountTerminalText(mount.target) ||
+      !mount.target.startsWith("/sandbox/") ||
+      path.posix.normalize(mount.target) !== mount.target ||
+      mount.readOnly !== true ||
+      !isRecord(mount.sourceIdentity) ||
+      Object.keys(mount.sourceIdentity).length !== 2 ||
+      typeof mount.sourceIdentity.device !== "string" ||
+      !/^(0|[1-9][0-9]*)$/u.test(mount.sourceIdentity.device) ||
+      typeof mount.sourceIdentity.inode !== "string" ||
+      !/^(0|[1-9][0-9]*)$/u.test(mount.sourceIdentity.inode) ||
+      sources.has(mount.source) ||
+      targets.has(mount.target)
+    ) {
+      throw new Error("Pending sandbox create host mount authority is invalid.");
+    }
+    sources.add(mount.source);
+    targets.add(mount.target);
+    return {
+      source: mount.source,
+      target: mount.target,
+      readOnly: true,
+      sourceIdentity: { device: mount.sourceIdentity.device, inode: mount.sourceIdentity.inode },
+    };
+  });
+  return { openshellDriver: value.openshellDriver, agent: value.agent, hostMounts };
+}
+
+/** The only overlay allowed between route admission and final registration. */
+export function withVerifiedCreateCheckpoint(
+  entry: SandboxEntry,
+  checkpoint: PendingSandboxCreateIdentity,
+): SandboxEntry {
+  if (
+    checkpoint.cleanupAuthority &&
+    entry.openshellDriver != null &&
+    normalizeRuntimeProviderIdentity(entry.openshellDriver) !==
+      checkpoint.cleanupAuthority.openshellDriver
+  ) {
+    throw new Error(
+      "Cannot replace the reserved runtime provider with verified create cleanup authority",
+    );
+  }
+  return {
+    ...entry,
+    gatewayPort: checkpoint.gatewayPort,
+    lifecycleGeneration: checkpoint.lifecycleGeneration,
+    lifecycleLiveIdentityFingerprint: checkpoint.sandboxIdentityFingerprint,
+    ...(checkpoint.cleanupAuthority ? structuredClone(checkpoint.cleanupAuthority) : {}),
+    pendingCreateIdentity: checkpoint,
+  };
+}
+
+/** Legacy checkpoints lack this claim; never synthesize it from ambient defaults. */
+export function pendingCreateCleanupAuthorityMatches(
+  checkpoint: PendingSandboxCreateIdentity,
+  selection: Pick<SandboxEntry, "openshellDriver" | "agent" | "hostMounts">,
+): boolean {
+  return (
+    checkpoint.cleanupAuthority === undefined ||
+    isDeepStrictEqual(checkpoint.cleanupAuthority, {
+      openshellDriver: selection.openshellDriver,
+      agent: selection.agent,
+      hostMounts: selection.hostMounts ?? [],
+    })
+  );
+}
+
+function normalizeRestoreSnapshot(value: unknown) {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 2 ||
+    typeof value.backupPath !== "string" ||
+    !path.isAbsolute(value.backupPath) ||
+    path.resolve(value.backupPath) !== value.backupPath ||
+    typeof value.manifestSha256 !== "string" ||
+    !SHA256_DIGEST_PATTERN.test(value.manifestSha256)
+  ) {
+    throw new Error("Pending sandbox restore snapshot authority is invalid.");
+  }
+  return { backupPath: value.backupPath, manifestSha256: value.manifestSha256 };
 }

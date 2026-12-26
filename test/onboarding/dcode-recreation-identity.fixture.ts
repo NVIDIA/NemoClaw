@@ -13,11 +13,12 @@ export function installDcodeRecreationIdentityFixture(
   sourceDeleted: () => boolean,
   sandboxState: typeof SandboxState,
   fixtureRoot: string,
+  backupPath: string,
 ): { preflight: boolean } {
   const observed = { preflight: false };
   fs.mkdirSync(path.join(fixtureRoot, ".deepagents"), { recursive: true });
   sandboxState.inspectNativeSandboxState = (_backup, inspect, member) => {
-    if (_backup !== "/tmp/fake-backup-path" || member !== ".deepagents") {
+    if (_backup !== backupPath || member !== ".deepagents") {
       throw new Error("Unexpected native-state inspection in recreation fixture");
     }
     observed.preflight = true;

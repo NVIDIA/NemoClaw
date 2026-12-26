@@ -461,9 +461,11 @@ def _preview_dotenv_environ(*, start_path=None) -> dict[str, str]:
     return dict(os.environ)
 
 
-def _load_dotenv(*, start_path=None, refresh_loaded=False) -> bool:
+def _load_dotenv(
+    *, start_path=None, refresh_loaded=False, capture_user_langsmith=False
+) -> bool:
     """Disable all dotenv loading so it cannot supply the trusted fetch proxy."""
-    del start_path, refresh_loaded
+    del start_path, refresh_loaded, capture_user_langsmith
     _dotenv_loaded_values.clear()
     return False
 

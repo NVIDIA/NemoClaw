@@ -123,7 +123,7 @@ describe("sandbox provisioning: copied OpenClaw helper permissions (#2861)", () 
       const runtimePermissionCommand = dockerRunCommandBetween(
         dockerfile,
         "# Copy startup script and shared sandbox initialisation library",
-        "# Lock down npm for the next RUN",
+        "\nUSER sandbox\n",
       );
       const rewritePaths = (command: string): string =>
         command

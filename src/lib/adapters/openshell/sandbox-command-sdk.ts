@@ -8,6 +8,7 @@ import {
   type OpenShellSdkConnectionDeps,
 } from "./sdk";
 import { isValidName } from "../../sandbox-name-contract";
+import { wrapSandboxCommandWithDeadline } from "./sandbox-command-deadline";
 import type {
   OpenShellSandboxCommandCompletion,
   OpenShellSandboxCommandError,
@@ -101,7 +102,7 @@ export function createSdkOpenShellSandboxCommandExecutor(
         let exitCode: number | undefined;
         for await (const event of client.sandbox.execStream(
           request.sandboxName,
-          [...request.command],
+          wrapSandboxCommandWithDeadline(request.command, request.timeoutSeconds),
           {
             noLoginShell: true,
             ...(request.timeoutSeconds !== undefined

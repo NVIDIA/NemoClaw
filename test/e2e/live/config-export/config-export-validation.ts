@@ -40,6 +40,8 @@ import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
 import {
   expectedExportImageRef,
+  expectedWebSearchReleaseRefusal,
+  QUALIFIED_CONFIG_EXPORT_RELEASE,
   type ReleasePinSource,
 } from "../../fixtures/config-export-image-evidence.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
@@ -476,7 +478,7 @@ export interface ConfigExportEvidenceEnvelope {
   classification: ConfigExportClassification;
   passed: boolean;
   producer: ConfigExportProducer;
-  expectedRefusalCategory?: ConfigExportRefusalCategory;
+  expectedRefusalCategory?: ConfigExportRefusalCategory | "release-integration";
   observedRefusalCategory?: string;
   expected?: ConfigExportSemantics;
   observed?: ConfigExportSemantics;
@@ -1001,6 +1003,23 @@ export function isPodmanConfigExportRefusal(
   }
 }
 
+/** The pinned released parser predates API rules; a newer source consumer is not a release. */
+function isWebSearchReleaseConfigExportRefusal(
+  result: Pick<ShellProbeResult, "exitCode" | "signal" | "timedOut" | "stdout" | "stderr">,
+): boolean {
+  try {
+    const output = JSON.parse(resultText(result)) as { error?: { message?: unknown } };
+    return (
+      result.exitCode === 1 &&
+      result.signal === null &&
+      !result.timedOut &&
+      output?.error?.message === expectedWebSearchReleaseRefusal
+    );
+  } catch {
+    return false;
+  }
+}
+
 function refusalCategory(output: string): string | undefined {
   return /Config export failed \(([a-z-]+)\)/u.exec(output)?.[1];
 }
@@ -1135,11 +1154,12 @@ export class ConfigExportValidationPhaseFixture {
     const startedAt = this.dependencies.now();
     const producer = this.dependencies.producer();
     let expectation = target.configExport.expectation;
-    let expectedRefusalCategory =
+    let expectedRefusalCategory: ConfigExportEvidenceEnvelope["expectedRefusalCategory"] =
       target.configExport.expectation === "expected-refusal"
         ? target.configExport.failureCategory
         : undefined;
     let podmanRefusal = false;
+    let webSearchReleaseRefusal = false;
     if (expectation === "no-usable-sandbox") {
       if (!instance.expectedFailure) {
         throw new Error(
@@ -1206,11 +1226,29 @@ export class ConfigExportValidationPhaseFixture {
         if (podmanRefusal) {
           expectation = "expected-refusal";
           expectedRefusalCategory = "unsupported";
+        } else if (sourceEntry.webSearchEnabled === true) {
+          if (!expected.enabledFeatures.includes("webSearch")) {
+            throw new Error("the live web-search state does not match the target manifest");
+          }
+          // v0.1.0 has qualified image pins but cannot read the exported API rules.
+          // Keep positive export/parser coverage on supported no-search sources; search
+          // sources must prove the precise release refusal without publishing a file.
+          webSearchReleaseRefusal = true;
+          expectation = "expected-refusal";
+          expectedRefusalCategory = "release-integration";
         }
       }
       failureStage = "transport";
       const result = await this.host.nemoclaw(
-        ["config", "export", instance.sandboxName, "--output", outputPath, "--json"],
+        [
+          "config",
+          "export",
+          instance.sandboxName,
+          "--output",
+          outputPath,
+          ...(webSearchReleaseRefusal ? ["--version", QUALIFIED_CONFIG_EXPORT_RELEASE] : []),
+          "--json",
+        ],
         {
           artifactName: "config-export-automatic",
           env: buildAvailabilityProbeEnv(),
@@ -1235,7 +1273,10 @@ export class ConfigExportValidationPhaseFixture {
         throw new Error("config export command did not complete");
       }
       if (expectation === "expected-refusal") {
-        observedRefusalCategory = refusalCategory(resultText(result)) ?? "unclassified";
+        observedRefusalCategory =
+          webSearchReleaseRefusal && isWebSearchReleaseConfigExportRefusal(result)
+            ? "release-integration"
+            : (refusalCategory(resultText(result)) ?? "unclassified");
         if (result.exitCode === 0 || outputExists) {
           throw new Error("config export unexpectedly succeeded or published a file");
         }
@@ -1247,7 +1288,6 @@ export class ConfigExportValidationPhaseFixture {
         if (podmanRefusal && !isPodmanConfigExportRefusal(result, outputExists)) {
           throw new Error("config export did not report the expected Podman refusal");
         }
-        classification = "expected-refusal";
         diagnostic = boundedDiagnostic(this.secrets, resultText(result));
       } else {
         if (result.exitCode !== 0 || !outputExists) {
@@ -1285,35 +1325,43 @@ export class ConfigExportValidationPhaseFixture {
         } finally {
           this.dependencies.closeFile(outputFile);
         }
-        failureStage = "security";
-        const secretValues = this.secrets.redactionValues();
+      }
+      if (expectation !== "expected-refusal" || webSearchReleaseRefusal) {
+        // Both outcomes expose bytes and must preserve the observed source. Refusal
+        // inspects diagnostics; successful export inspects its private file contents.
+        const inspectedText = webSearchReleaseRefusal ? resultText(result) : raw!;
         failureStage = "verification";
-        const decoded = YAML.parse(raw) as unknown;
+        const decoded = webSearchReleaseRefusal
+          ? (JSON.parse(inspectedText) as unknown)
+          : (YAML.parse(inspectedText) as unknown);
         failureStage = "security";
         ({ knownSecretsAbsent, internalTransportsAbsent } = inspectConfigExportArtifactSafety(
-          raw,
-          secretValues,
+          inspectedText,
+          this.secrets.redactionValues(),
           decoded,
         ));
         if (!knownSecretsAbsent) throw new Error("config export exposed a known fixture secret");
         if (!internalTransportsAbsent) {
           throw new Error("config export exposed an internal credential transport");
         }
-        if (this.artifacts.redact(raw) !== raw) {
+        if (this.artifacts.redact(inspectedText) !== inspectedText) {
           throw new Error("config export contains secret-shaped material");
         }
         failureStage = "verification";
-        const document = this.dependencies.parseConfig(raw);
-        observed = semanticsFromDocument(document);
-        failureStage = "verification";
-        if (!expected) throw new Error("config export expectations were not captured");
-        const expectedImageRef = await expectedExportImageRef(
-          raw,
-          expected.agent ?? "",
-          this.dependencies.releasePins,
-        );
-        expected = { ...expected, imageRef: expectedImageRef };
-        verifications = compareSemantics(expected, observed);
+        let expectedImageRef = expected?.imageRef ?? "";
+        if (!webSearchReleaseRefusal) {
+          const document = this.dependencies.parseConfig(inspectedText);
+          observed = semanticsFromDocument(document);
+          // Only required sources reach this path. Their expectations were captured
+          // before the command; an observation failure exits through the catch.
+          expectedImageRef = await expectedExportImageRef(
+            inspectedText,
+            expected!.agent ?? "",
+            this.dependencies.releasePins,
+          );
+          expected = { ...expected!, imageRef: expectedImageRef };
+          verifications = compareSemantics(expected, observed);
+        }
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;
         verifications.push({
           id: "sourceRegistryUnchanged",
@@ -1327,36 +1375,41 @@ export class ConfigExportValidationPhaseFixture {
             `config export omitted or changed expected semantics: ${failed.map((entry) => entry.id).join(", ")}`,
           );
         }
-        const expectedSandbox = expectedConsumerEvidence?.sandboxes[instance.sandboxName];
-        if (!expectedConsumerEvidence || !expectedSandbox) {
-          throw new Error("pinned v1 expectations were not captured");
+        if (!webSearchReleaseRefusal) {
+          const expectedSandbox = expectedConsumerEvidence?.sandboxes[instance.sandboxName];
+          if (!expectedConsumerEvidence || !expectedSandbox) {
+            throw new Error("pinned v1 expectations were not captured");
+          }
+          expectedSandbox.imageRef = expectedImageRef;
+          consumer = {
+            revision: V1ALPHA1_CHECKED_REVISION,
+            expected: expectedConsumerEvidence,
+            actual: { revision: V1ALPHA1_CHECKED_REVISION, sandboxes: {}, integrations: {} },
+            passed: false,
+          };
+          const actualConsumerEvidence = this.dependencies.validateWithPinnedV1(inspectedText);
+          const consumerPassed = isDeepStrictEqual(
+            actualConsumerEvidence,
+            expectedConsumerEvidence,
+          );
+          verifications.push({
+            id: "consumerParsedDocument",
+            passed: consumerPassed,
+            expected: expectedConsumerEvidence,
+            actual: actualConsumerEvidence,
+          });
+          consumer = {
+            revision: V1ALPHA1_CHECKED_REVISION,
+            expected: expectedConsumerEvidence,
+            actual: actualConsumerEvidence,
+            passed: consumerPassed,
+          };
+          if (!consumerPassed) {
+            throw new Error("the pinned v1 parse differs from the live source profile");
+          }
         }
-        expectedSandbox.imageRef = expectedImageRef;
-        consumer = {
-          revision: V1ALPHA1_CHECKED_REVISION,
-          expected: expectedConsumerEvidence,
-          actual: { revision: V1ALPHA1_CHECKED_REVISION, sandboxes: {}, integrations: {} },
-          passed: false,
-        };
-        const actualConsumerEvidence = this.dependencies.validateWithPinnedV1(raw);
-        const consumerPassed = isDeepStrictEqual(actualConsumerEvidence, expectedConsumerEvidence);
-        verifications.push({
-          id: "consumerParsedDocument",
-          passed: consumerPassed,
-          expected: expectedConsumerEvidence,
-          actual: actualConsumerEvidence,
-        });
-        consumer = {
-          revision: V1ALPHA1_CHECKED_REVISION,
-          expected: expectedConsumerEvidence,
-          actual: actualConsumerEvidence,
-          passed: consumerPassed,
-        };
-        if (!consumerPassed) {
-          throw new Error("the pinned v1 parse differs from the live source profile");
-        }
-        classification = "success";
       }
+      classification = expectation === "expected-refusal" ? "expected-refusal" : "success";
     } catch (error) {
       diagnostic = boundedDiagnostic(this.secrets, error);
       classification = "failure";

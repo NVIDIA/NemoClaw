@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn, spawnSync, type SpawnSyncReturns, type StdioOptions } from "node:child_process";
+import { wrapSandboxCommandWithDeadline } from "./sandbox-command-deadline";
 
 import {
   superviseProcessSession,
@@ -125,7 +126,13 @@ export function buildCliOpenShellSandboxExecArgs(
   if ("timeoutSeconds" in request && typeof request.timeoutSeconds === "number") {
     argv.push("--timeout", String(request.timeoutSeconds));
   }
-  argv.push("--", ...request.command);
+  argv.push(
+    "--",
+    ...wrapSandboxCommandWithDeadline(
+      request.command,
+      "timeoutSeconds" in request ? request.timeoutSeconds : undefined,
+    ),
+  );
   return argv;
 }
 

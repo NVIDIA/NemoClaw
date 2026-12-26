@@ -53,7 +53,7 @@ export class SandboxCommandTransportError extends Error {
 export async function executeSandboxExecCommandTransport(
   deps: CommandTransportDependencies,
   sandboxName: string,
-  command: string,
+  command: string | readonly string[],
   timeout: number,
   options: SandboxExecCommandOptions,
 ): Promise<SandboxCommandResult> {
@@ -63,7 +63,16 @@ export async function executeSandboxExecCommandTransport(
     target: options.gatewayName
       ? namedOpenShellGateway(options.gatewayName)
       : selectedOpenShellGateway(),
-    command: ["sh", "-c", deps.buildSandboxExecMarkedCommand(command)],
+    command:
+      typeof command === "string"
+        ? ["sh", "-c", deps.buildSandboxExecMarkedCommand(command)]
+        : [
+            "sh",
+            "-c",
+            deps.buildSandboxExecMarkedCommand('exec "$@"'),
+            "nemoclaw-command",
+            ...command,
+          ],
     environment: options.runtimeEnv ?? deps.buildSubprocessEnv(),
     timeoutMilliseconds:
       !options.honorCallerTimeout && timeoutOverride !== undefined ? timeoutOverride : timeout,
@@ -114,9 +123,9 @@ function commandTransportDependencies(
   };
 }
 
-export async function executeSandboxExecCommand(
+async function executeSandboxCommand(
   sandboxName: string,
-  command: string,
+  command: string | readonly string[],
   timeout = DEFAULT_SANDBOX_EXEC_TIMEOUT_MS,
   options: SandboxExecCommandExecutionOptions = {},
 ): Promise<SandboxCommandResult> {
@@ -137,4 +146,23 @@ export async function executeSandboxExecCommand(
       ...(runtimeEnv ? { runtimeEnv } : {}),
     },
   );
+}
+
+export function executeSandboxExecCommand(
+  sandboxName: string,
+  command: string,
+  timeout = DEFAULT_SANDBOX_EXEC_TIMEOUT_MS,
+  options: SandboxExecCommandExecutionOptions = {},
+): Promise<SandboxCommandResult> {
+  return executeSandboxCommand(sandboxName, command, timeout, options);
+}
+
+/** Execute ordinary argv without treating any argument as shell source. */
+export function executeSandboxArgvCommand(
+  sandboxName: string,
+  command: readonly string[],
+  timeout = DEFAULT_SANDBOX_EXEC_TIMEOUT_MS,
+  options: SandboxExecCommandExecutionOptions = {},
+): Promise<SandboxCommandResult> {
+  return executeSandboxCommand(sandboxName, command, timeout, options);
 }

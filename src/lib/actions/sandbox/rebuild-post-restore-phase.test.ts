@@ -873,6 +873,7 @@ describe("rebuild post-restore phase", () => {
       restoreSucceeded: true,
       gatewayDetail: "nemoclaw alpha gateway restart",
       recoveryDetail: "If gateway health is still unverified",
+      recoveryCommand: "nemoclaw alpha recover",
     },
     {
       cronGate: true,
@@ -880,13 +881,16 @@ describe("rebuild post-restore phase", () => {
       restoreSucceeded: true,
       gatewayDetail: "Hermes gateway health was not verified after state restore.",
       recoveryDetail: "Hermes cron dispatch remains drained",
+      recoveryCommand: "nemoclaw alpha recover",
     },
     {
       cronGate: false,
       preparedBackupRecovery: true,
       restoreSucceeded: false,
-      gatewayDetail: "Correct the reported restore problem",
-      recoveryDetail: "nemoclaw alpha recover",
+      gatewayDetail: "State recovery remains incomplete",
+      recoveryDetail:
+        "Use the original replacement settings and preserve the backup, onboarding session, and replacement sandbox.",
+      recoveryCommand: "nemoclaw alpha rebuild",
     },
   ])(
     "reports unavailable verification with cron gate=$cronGate, prepared recovery=$preparedBackupRecovery, and restore=$restoreSucceeded (#12004)",
@@ -896,6 +900,7 @@ describe("rebuild post-restore phase", () => {
       restoreSucceeded,
       gatewayDetail,
       recoveryDetail,
+      recoveryCommand,
     }) => {
       agentName = "hermes";
       vi.mocked(sandboxVersion.checkAgentVersion).mockResolvedValue({
@@ -942,12 +947,13 @@ describe("rebuild post-restore phase", () => {
       );
       expect(errors).not.toContain("did not match");
       expect(errors).toContain("Backup is preserved at: /tmp/alpha-backup");
-      expect(errors).toContain("nemoclaw alpha recover");
+      expect(errors).toContain(recoveryCommand);
+      expect(errors.includes("nemoclaw alpha recover")).toBe(restoreSucceeded);
       expect(logs).toContain("nemoclaw alpha mcp restart");
       expect(errors).toContain(gatewayDetail);
       expect(errors).toContain(recoveryDetail);
       expect(errors.includes("gateway restart")).toBe(!cronGate && !preparedBackupRecovery);
-      expect(errors.indexOf(gatewayDetail)).toBeLessThan(errors.indexOf("alpha recover"));
+      expect(errors.indexOf(gatewayDetail)).toBeLessThan(errors.indexOf(recoveryCommand));
       expect(registry.updateSandbox).toHaveBeenLastCalledWith("alpha", { agentVersion: null });
       expect(
         rebuildHermesPostRestore.completeHermesCronRestoreAfterGatewayReplacement,

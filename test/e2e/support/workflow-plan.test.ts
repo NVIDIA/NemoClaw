@@ -79,7 +79,9 @@ describe("E2E workflow plan", () => {
       credentialFreeTestMatrix(discoverCredentialFreeTests(), ["docker"]),
     );
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
+      E2E_TARGET_CATALOGUE.filter(
+        (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+      ).length,
     );
     expect(
       plan.coverageMatrix.reduce<Record<string, number>>((counts, row) => {
@@ -87,8 +89,9 @@ describe("E2E workflow plan", () => {
         return counts;
       }, {}),
     ).toEqual({
-      catalogue: E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference")
-        .length,
+      catalogue: E2E_TARGET_CATALOGUE.filter(
+        (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+      ).length,
       "typed-registry": 3,
       "shared-e2e": 1,
       "retained-workflow": 14,
@@ -136,6 +139,10 @@ describe("E2E workflow plan", () => {
     ).toEqual([
       ["deferred-onboarding-hermes", "docker"],
       ["deferred-onboarding-hermes", "podman"],
+    ]);
+    expect(
+      plan.catalogueMatrices["nvidia-inference"].map((row) => [row.id, row.runtime_provider]),
+    ).toEqual([
       ["deferred-onboarding-langchain-deepagents-code", "docker"],
       ["deferred-onboarding-langchain-deepagents-code", "podman"],
     ]);
@@ -970,7 +977,9 @@ describe("E2E workflow plan", () => {
     );
 
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
+      E2E_TARGET_CATALOGUE.filter(
+        (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+      ).length,
     );
     expect(plan.selectedJobs).toEqual([]);
     expect(plan.matrix).toEqual([]);
@@ -1389,7 +1398,7 @@ describe("E2E workflow plan", () => {
     );
     expect(complete.stdout).toContain("### Repeated outcomes with distinct evidence");
     expect(complete.stdout).toContain(
-      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime |",
+      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime and environment or inference endpoint |",
     );
     expect(complete.stdout).toContain("### Intentional exclusions");
     expect(complete.stdout).toContain("llama-cpp-dgx-spark-qualification");

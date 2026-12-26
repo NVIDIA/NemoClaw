@@ -125,9 +125,8 @@ describe("required OpenShell SDK installation", () => {
     };
     const packed = spawnSync(
       "npm",
-      ["pack", "--ignore-scripts", "--silent", "--json", "--pack-destination", root],
-      // The JSON lists every packaged file and is already about 1 MiB.
-      { cwd: repositoryRoot, env, encoding: "utf8", timeout: 30_000, maxBuffer: 10 * 1024 * 1024 },
+      ["pack", "--ignore-scripts", "--silent", "--pack-destination", root],
+      { cwd: repositoryRoot, env, encoding: "utf8", timeout: 30_000 },
     );
     expect(packed.status, packed.stderr).toBe(0);
     const archives = readdirSync(root).filter((entry) => entry.endsWith(".tgz"));

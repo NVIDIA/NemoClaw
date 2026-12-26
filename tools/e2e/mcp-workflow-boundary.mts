@@ -1,15 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  expandPublicFixtureConsumers,
-  readPinnedFixtureWorkflow,
-} from "./public-fixture-consumer-workflow.mts";
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
-import {
-  validateBrevPublicFixtureJob,
-  validateBrevPublicFixtureWorkflow,
-} from "./brev-public-fixture-workflow-boundary.mts";
 
 import YAML from "yaml";
 import {
@@ -224,13 +217,7 @@ function validateJobIdentity(
     JSON.stringify(
       jobName === "mcp-bridge-dev"
         ? ["base-image-publication", "generate-matrix", DEV_ARTIFACT_JOB, REVIEWED_SDK_ARTIFACT_JOB]
-        : [
-            "base-image-publication",
-            "generate-matrix",
-            REVIEWED_SDK_ARTIFACT_JOB,
-            "public-fixture-plan",
-            "prepare-public-fixtures",
-          ],
+        : ["base-image-publication", "generate-matrix", REVIEWED_SDK_ARTIFACT_JOB],
     ),
     `${jobName} must depend on its reviewed artifact producers`,
   );
@@ -458,6 +445,9 @@ function validateJobExecution(
   }
 
   const cloudflaredEnv = asRecord(cloudflared.env);
+  if (cloudflared.if !== undefined) {
+    errors.push(`${jobName} must install cloudflared unconditionally`);
+  }
   requireEqual(
     errors,
     cloudflaredEnv.CLOUDFLARED_VERSION,
@@ -950,13 +940,7 @@ function validateCredentialWindowJob(
   requireEqual(
     errors,
     JSON.stringify(jobNeeds(job)),
-    JSON.stringify([
-      "base-image-publication",
-      "generate-matrix",
-      REVIEWED_SDK_ARTIFACT_JOB,
-      "public-fixture-plan",
-      "prepare-public-fixtures",
-    ]),
+    JSON.stringify(["base-image-publication", "generate-matrix", REVIEWED_SDK_ARTIFACT_JOB]),
     `${CREDENTIAL_WINDOW_JOB} must depend on publication, matrix generation, and SDK packaging`,
   );
   requireEqual(
@@ -1014,6 +998,10 @@ function validateCredentialWindowJob(
   const run = namedStep(job, CREDENTIAL_WINDOW_RUN_STEP);
   const scan = namedStep(job, "Scan credential-window artifacts for fixture credentials");
   const upload = namedStep(job, "Upload credential-window artifacts");
+
+  if (cloudflared.if !== undefined) {
+    errors.push(`${CREDENTIAL_WINDOW_JOB} must install cloudflared unconditionally`);
+  }
 
   if (
     !/^NVIDIA\/NemoClaw\/\.github\/actions\/prepare-e2e@[0-9a-f]{40}$/u.test(asString(prepare.uses))
@@ -1220,20 +1208,5 @@ export function validateMcpOpenShellWorkflowBoundary(
     }
   }
 
-  errors.push(...validateBrevPublicFixtureJob(jobs["mcp-bridge"], "mcp"));
-  errors.push(...validateBrevPublicFixtureJob(jobs[CREDENTIAL_WINDOW_JOB], "credential"));
-  try {
-    errors.push(
-      ...validateBrevPublicFixtureWorkflow(
-        workflow,
-        readPinnedFixtureWorkflow(
-          asRecord(jobs["prepare-public-fixtures"]).uses,
-          "e2e-public-fixtures.yaml",
-        ),
-      ),
-    );
-  } catch (error) {
-    errors.push((error as Error).message);
-  }
   return errors;
 }

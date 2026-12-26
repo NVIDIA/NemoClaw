@@ -57,7 +57,9 @@ import { cloneSandboxWorkloadReceipt } from "./registry/workload";
 import {
   normalizePendingSandboxCreateIdentity,
   normalizeSandboxPolicyAttribution,
+  pendingCreateCleanupAuthorityMatches,
   retainedDefaultSandbox,
+  withVerifiedCreateCheckpoint,
 } from "./registry-normalization";
 import * as reversibleRemoval from "./registry-reversible-removal";
 
@@ -159,13 +161,9 @@ function pendingVerifiedCreateEntry(
   reservation: QualifiedPendingSandboxCreateReservation,
   checkpoint: PendingSandboxCreateIdentity,
 ): SandboxEntry {
-  return normalizeSandboxPolicyAttribution({
-    ...reservation.entry,
-    gatewayPort: checkpoint.gatewayPort,
-    lifecycleGeneration: checkpoint.lifecycleGeneration,
-    lifecycleLiveIdentityFingerprint: checkpoint.sandboxIdentityFingerprint,
-    pendingCreateIdentity: checkpoint,
-  });
+  return normalizeSandboxPolicyAttribution(
+    withVerifiedCreateCheckpoint(reservation.entry, checkpoint),
+  );
 }
 
 function assertPendingCreateIdentityMatchesRegistration(
@@ -204,6 +202,13 @@ function assertPendingCreateIdentityMatchesRegistration(
     );
   }
   const commonChecks = [
+    [
+      "cleanup authority",
+      pendingCreateCleanupAuthorityMatches(checkpoint, {
+        ...requestedEntry,
+        agent: requestedEntry.agent ?? "openclaw",
+      }),
+    ],
     ["pending route reservation", recordedEntry?.pendingRouteReservation === true],
     [
       "reservation session",
@@ -276,6 +281,11 @@ export function recordPendingSandboxCreateIdentity(
     !isCurrentPendingSandboxCreateReservation(reservation, reservation.entry)
   ) {
     throw new Error("Cannot record an incomplete verified sandbox create checkpoint");
+  }
+  if (expected && !isDeepStrictEqual(checkpoint.cleanupAuthority, expected.cleanupAuthority)) {
+    throw new Error(
+      "Cannot change verified create cleanup authority during checkpoint replacement",
+    );
   }
   return withLock(() => {
     const data = load();
