@@ -273,3 +273,32 @@ fn a_governed_gateway_rejects_attached_mcp_rules_that_apf_would_override() {
         .to_string();
     assert!(error.contains("APF") && error.contains("mcp"), "{error}");
 }
+
+#[test]
+fn noca_example_preserves_observation_only_policy() {
+    let doc = Document::parse(&include_bytes!("../../../examples/features/noca.yaml")[..])
+        .expect("NOCA example must parse");
+
+    let exported = Document::parse(doc.yaml().unwrap().as_bytes()).unwrap();
+
+    assert_eq!(doc, exported);
+
+    let rows = targets(&exported, &generations()).unwrap();
+    let api = rows.iter().find(|r| r.kind == "api").unwrap();
+
+    assert_eq!(api.values["credential_env"], "NOCA_OBSERVER_TOKEN");
+
+    assert_eq!(
+        serde_json::from_str::<Value>(&api.values["rest_json"]).unwrap(),
+        json!({
+            "rules": [
+                {"allow": {
+                    "method": "GET",
+                    "path": "/accessibility/windows"
+                }}
+            ]
+        })
+    );
+
+    assert!(!api.values.contains_key("mcp_json"));
+}
