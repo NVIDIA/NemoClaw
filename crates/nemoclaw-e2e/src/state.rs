@@ -129,6 +129,42 @@ pub fn successful_invocation(response: &[u8]) -> bool {
     })
 }
 
+/// Fabric's code for a failed run, as a published report can hold it. An
+/// adapter can copy the code from its harness, so only lowercase words joined
+/// by underscores, which Fabric's own codes are, count as recognized.
+fn public_error_code(response: &Value) -> Option<&str> {
+    let code = response.pointer("/error/code")?.as_str()?;
+    let recognized = (1..=64).contains(&code.len())
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+    Some(if recognized { code } else { "unrecognized" })
+}
+
+/// The published report of one invocation: the agent and runtime that were
+/// asked and that answered, whether the run succeeded, Fabric's status and
+/// error code for it, and whether it replied. Fabric's message can repeat what
+/// the harness printed, so the report leaves it out.
+pub fn invocation_report(
+    response: Option<&Value>,
+    agent: &str,
+    runtime: &str,
+    reply: &str,
+) -> Value {
+    let field = |name: &str| response.and_then(|r| r.pointer(name)?.as_str());
+    serde_json::json!({
+        "agent": {"expected": agent, "observed": field("/agent_name")},
+        "runtime": {"expected": runtime, "observed": field("/runtime_id")},
+        "succeeded": response.is_some_and(|r| successful_invocation(r.to_string().as_bytes())),
+        "status": field("/status").map(|status| match status {
+            "succeeded" | "failed" | "cancelled" => status,
+            _ => "unrecognized",
+        }),
+        "error_code": response.and_then(public_error_code),
+        "reply": !reply.trim().is_empty(),
+    })
+}
+
 #[test]
 fn sandbox_binding_preserves_the_workspace_from_its_typed_reference() {
     let directory = tempfile::tempdir().unwrap();
@@ -282,6 +318,60 @@ fn successful_fabric_results_allow_adapter_owned_output_shapes() {
         let result = serde_json::json!({"status":"succeeded","output":output,"error":null});
         assert!(successful_invocation(&serde_json::to_vec(&result).unwrap()));
     }
+}
+
+#[test]
+fn a_failed_invocation_reports_its_status_and_error_code_without_the_message() {
+    // OpenClaw's adapter keeps the reply of a turn it could not confirm.
+    let response = serde_json::json!({
+        "agent_name": "openclaw",
+        "runtime_id": "runtime",
+        "status": "failed",
+        "output": {"response": "READY"},
+        "error": {
+            "code": "session_recovery_required",
+            "message": "PRIVATE_SENTINEL",
+            "retryable": false
+        }
+    });
+    let report = invocation_report(Some(&response), "openclaw", "runtime", "READY");
+    assert_eq!(report["succeeded"], false);
+    assert_eq!(report["reply"], true);
+    assert_eq!(report["status"], "failed");
+    assert_eq!(report["error_code"], "session_recovery_required");
+    assert!(!report.to_string().contains("PRIVATE_SENTINEL"));
+}
+
+#[test]
+fn an_error_code_that_could_hold_private_text_is_not_reported() {
+    for code in [
+        "Bearer nvapi-private",
+        "nvapi-private",
+        "9f86d081884c7d659a2feaa0c55ad015",
+        "PRIVATE",
+        "",
+        &"a".repeat(65),
+    ] {
+        let response = serde_json::json!({
+            "status": "failed",
+            "error": {"code": code, "message": "failed"}
+        });
+        let report = invocation_report(Some(&response), "hermes", "runtime", "");
+        assert_eq!(report["error_code"], "unrecognized", "code {code:?}");
+    }
+}
+
+#[test]
+fn an_invocation_without_an_error_reports_no_error_code() {
+    let response = serde_json::json!({"status": "succeeded", "output": "READY", "error": null});
+    let report = invocation_report(Some(&response), "openclaw", "runtime", "READY");
+    assert_eq!(report["status"], "succeeded");
+    assert_eq!(report["error_code"], Value::Null);
+    // The bridge returned no result to read a status from.
+    let report = invocation_report(None, "openclaw", "runtime", "");
+    assert_eq!(report["succeeded"], false);
+    assert_eq!(report["status"], Value::Null);
+    assert_eq!(report["error_code"], Value::Null);
 }
 
 #[test]
