@@ -1,11 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { expect, it, vi } from "vitest";
+import YAML from "yaml";
 
 import * as liveInvocation from "../../../tools/e2e/live-vitest-invocation.mts";
+import { validateStandardProfileWorkflowBoundary } from "../../../tools/e2e/standard-profile-workflow-boundary.mts";
 import { catalogueTarget, runCatalogueTarget } from "../../../tools/e2e/target-catalogue.mts";
 import { buildE2eWorkflowPlan, selectedWorkflowJobs } from "../../../tools/e2e/workflow-plan.mts";
+import { readWorkflow } from "../../helpers/e2e-workflow-contract";
 
 it.each(["jobs", "targets"] as const)(
   "selects only managed vLLM export through explicit %s",
@@ -85,5 +92,29 @@ it("passes the fixed vLLM selector to the live runner and returns its failure st
   } finally {
     invoke.mockRestore();
     process.env = originalEnvironment;
+  }
+});
+
+it.each([
+  "Prepare GPU launch-readiness runtime directory",
+  "Restore GPU launch-readiness runtime directory",
+])("rejects a standard profile whose %s step excludes managed vLLM export", (name) => {
+  const profile = YAML.parse(
+    fs.readFileSync(
+      new URL("../../../.github/workflows/e2e-standard-profile.yaml", import.meta.url),
+      "utf8",
+    ),
+  ) as { jobs: { run: { steps: Array<{ name?: string; if?: string }> } } };
+  const step = profile.jobs.run.steps.find((candidate) => candidate.name === name)!;
+  step.if = step.if!.replace(',"gpu-vllm-export"', "");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gpu-vllm-profile-"));
+  try {
+    const profilePath = path.join(directory, "profile.yaml");
+    fs.writeFileSync(profilePath, YAML.stringify(profile));
+    expect(validateStandardProfileWorkflowBoundary(readWorkflow(), profilePath)).toContain(
+      "GPU E2E must prepare and restore only its OS-managed user runtime directory",
+    );
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
   }
 });

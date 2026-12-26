@@ -533,7 +533,7 @@ jobs:
 
       - name: Prepare GPU launch-readiness runtime directory
         id: gpu_runtime_directory
-        if: ${{ inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' }}
+        if: ${{ contains(fromJSON('["gpu-e2e","gpu-vllm-export"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' }}
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}
         run: |
           set -euo pipefail
@@ -680,7 +680,7 @@ jobs:
           enabled: "true"
 
       - name: Restore GPU launch-readiness runtime directory
-        if: ${{ always() && inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}
+        if: ${{ always() && contains(fromJSON('["gpu-e2e","gpu-vllm-export"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}
         run: |
           set -euo pipefail

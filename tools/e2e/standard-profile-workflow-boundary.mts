@@ -738,11 +738,11 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
   if (
     gpuRuntime?.id !== "gpu_runtime_directory" ||
     gpuRuntime.if !==
-      "${{ inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' }}" ||
+      "${{ contains(fromJSON('[\"gpu-e2e\",\"gpu-vllm-export\"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' }}" ||
     gpuRuntime.shell !== "/bin/bash --noprofile --norc -e -o pipefail {0}" ||
     String(gpuRuntime.run).trim() !== gpuRuntimeScript ||
     restoreGpuRuntime?.if !==
-      "${{ always() && inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}" ||
+      "${{ always() && contains(fromJSON('[\"gpu-e2e\",\"gpu-vllm-export\"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}" ||
     restoreGpuRuntime.shell !== "/bin/bash --noprofile --norc -e -o pipefail {0}" ||
     String(restoreGpuRuntime.run).trim() !== restoreGpuRuntimeScript
   ) {
