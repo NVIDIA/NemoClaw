@@ -572,6 +572,8 @@ There is no lost-state adoption, migration, pruning, or purge command.
 After an interrupted apply, keep the original YAML and entire state directory, including `runtime/`, and reapply.
 Interrupt once and let the resource operations in progress finish: an interrupt stops OpenTofu from starting new ones, and the state then records what it created.
 A second interrupt stops OpenTofu at once and can leave a resource that the state doesn't record.
+Closing the terminal, or losing its SSH session, interrupts an apply once.
+To keep a long apply running after that, start it with `nohup` or in a terminal multiplexer such as `tmux`.
 For records with per-resource recovery evidence, plan, apply, and destroy compare pending creations with saved OpenTofu bindings.
 A saved ID with matching name, workspace, owner, and generation removes that resource from the pending-creation guard.
 Live provider observations and plan checks still verify its identity before mutation.

@@ -127,23 +127,21 @@ fn preflight_failures_report_no_runtime_mutations_in_text_and_json() {
     }
 }
 
+/// Runs `command`, an apply that prompts for a credential, sends it `signals`
+/// while it waits for input, and returns its output. Every signal but the last
+/// must leave it waiting.
 #[cfg(unix)]
-#[test]
-fn interrupted_json_credential_prompt_returns_130_and_a_parseable_result() {
+fn signalled_at_credential_prompt(
+    mut command: std::process::Command,
+    signals: &[nix::sys::signal::Signal],
+) -> std::process::Output {
     use std::{
         io::{BufReader, Read},
         process::Stdio,
         sync::mpsc,
         time::Duration,
     };
-    let directory = tempfile::tempdir().unwrap();
-    let config = write_credential_document(directory.path());
-    let state = directory.path().join("state");
-    let mut child = crate::nemoclaw()
-        .args(["apply", "-o", "json", "--progress", "off"])
-        .arg(config)
-        .arg("--state-dir")
-        .arg(&state)
+    let mut child = command
         .env_remove("STORY_CREDENTIAL_KEY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -172,14 +170,19 @@ fn interrupted_json_credential_prompt_returns_130_and_a_parseable_result() {
             .unwrap()
             .ends_with(b"Credential for STORY_CREDENTIAL_KEY: ")
     );
-    nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(child.id() as i32),
-        nix::sys::signal::Signal::SIGINT,
-    )
-    .unwrap();
     // Keep input open until cancellation is observed; wait_with_output otherwise
-    // closes child.stdin and races SIGINT with an unrelated end-of-input failure.
+    // closes child.stdin and races the signal with an unrelated end-of-input failure.
     let _input = child.stdin.take().unwrap();
+    for (index, signal) in signals.iter().enumerate() {
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(child.id() as i32), *signal).unwrap();
+        if index + 1 < signals.len() {
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{signal} ended the command"
+            );
+        }
+    }
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while child.try_wait().unwrap().is_none() {
         if std::time::Instant::now() >= deadline {
@@ -194,11 +197,50 @@ fn interrupted_json_credential_prompt_returns_130_and_a_parseable_result() {
     }
     let output = child.wait_with_output().unwrap();
     reader.join().unwrap();
+    output
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupted_json_credential_prompt_returns_130_and_a_parseable_result() {
+    use nix::sys::signal::Signal;
+    for signal in [Signal::SIGINT, Signal::SIGHUP] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let mut command = crate::nemoclaw();
+        command
+            .args(["apply", "-o", "json", "--progress", "off"])
+            .arg(write_credential_document(directory.path()))
+            .arg("--state-dir")
+            .arg(&state);
+        let output = signalled_at_credential_prompt(command, &[signal]);
+        assert_eq!(output.status.code(), Some(130), "{signal}");
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["outcome"], "interrupted");
+        assert_eq!(result["remainingState"], "No runtime resources changed.");
+        assert!(!state.exists());
+    }
+}
+
+/// `nohup` starts a command that ignores SIGHUP so that it outlives its
+/// terminal. A hangup must not interrupt it; a termination signal still does.
+#[cfg(unix)]
+#[test]
+fn a_command_started_ignoring_hangups_keeps_running_after_one() {
+    use nix::sys::signal::Signal;
+    let directory = tempfile::tempdir().unwrap();
+    let cli = crate::nemoclaw();
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", "trap '' HUP; exec \"$0\" \"$@\""])
+        .arg(cli.get_program())
+        .args(["apply", "-o", "json", "--progress", "off"])
+        .arg(write_credential_document(directory.path()))
+        .arg("--state-dir")
+        .arg(directory.path().join("state"))
+        .env("NEMOCLAW_DISABLE_TELEMETRY", "1");
+    let output = signalled_at_credential_prompt(command, &[Signal::SIGHUP, Signal::SIGTERM]);
     assert_eq!(output.status.code(), Some(130));
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["outcome"], "interrupted");
-    assert_eq!(result["remainingState"], "No runtime resources changed.");
-    assert!(!state.exists());
 }
 
 #[test]
