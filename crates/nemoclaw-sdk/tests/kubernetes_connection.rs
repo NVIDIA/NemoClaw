@@ -117,6 +117,34 @@ async fn an_unknown_context_is_named_without_falling_back() {
     assert_eq!(error, "the kubeconfig has no context named missing");
 }
 
+/// A kubeconfig that can't be loaded doesn't read as rejected credentials,
+/// and the error holds neither its path nor its contents.
+#[tokio::test]
+async fn an_unusable_kubeconfig_file_is_reported_without_its_path_or_contents() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing");
+    let invalid = directory.path().join("invalid");
+    std::fs::write(&invalid, "users: secret-sentinel\n").unwrap();
+    for (kubeconfig, expected) in [
+        (missing, "cannot read the file that kubeconfig names"),
+        (
+            invalid,
+            "the file that kubeconfig names is not a valid kubeconfig",
+        ),
+    ] {
+        let target = ClusterTarget {
+            kubeconfig,
+            context: "selected".into(),
+        };
+        let error = connect(&target)
+            .await
+            .err()
+            .expect("a kubeconfig that can't be loaded fails")
+            .to_string();
+        assert_eq!(error, expected);
+    }
+}
+
 #[tokio::test]
 async fn dropping_the_forwarder_closes_an_established_stream() {
     use nemoclaw_sdk::kubernetes::connection::forward;

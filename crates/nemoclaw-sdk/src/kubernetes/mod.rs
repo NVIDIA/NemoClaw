@@ -290,8 +290,14 @@ pub(crate) fn kubeconfig_path(value: &str) -> Result<PathBuf, ObservationError> 
 /// and the platform variables plus the gateway target's `environment` inside
 /// OpenTofu's providers.
 pub async fn connect(target: &ClusterTarget) -> Result<kube::Client, ObservationError> {
-    let kubeconfig =
-        Kubeconfig::read_from(&target.kubeconfig).map_err(|_| ObservationError::Authentication)?;
+    let kubeconfig = Kubeconfig::read_from(&target.kubeconfig).map_err(|error| {
+        // Nothing has contacted the cluster yet. kube's own errors can hold
+        // the path and the file's contents, so only fixed text leaves here.
+        ObservationError::Backend(match error {
+            KubeconfigError::ReadConfig(..) => "cannot read the file that kubeconfig names",
+            _ => "the file that kubeconfig names is not a valid kubeconfig",
+        })
+    })?;
     let options = KubeConfigOptions {
         context: Some(target.context.clone()),
         ..KubeConfigOptions::default()
