@@ -13,10 +13,6 @@ pub struct Model {
     pub name: String,
     pub digest: String,
     pub size: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote_model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote_host: Option<String>,
 }
 pub struct Models {
     endpoint: String,
@@ -84,8 +80,7 @@ impl Models {
         tokio::time::timeout(Duration::from_secs(30), ready).await
             .map_err(|_| Error::Conflict("Ollama inventory did not become available; model installation was not attempted"))?
     }
-    /// List every installed model reported by Ollama's `GET /api/tags` API.
-    pub async fn list(&self) -> Result<Vec<Model>, Error> {
+    pub async fn read(&self, name: &str) -> Result<Option<Model>, Error> {
         let work = async {
             let mut response = self.inventory().await?;
             let mut bytes = Vec::new();
@@ -102,8 +97,8 @@ impl Models {
             let result: Inventory =
                 serde_json::from_slice(&bytes).map_err(|_| ObservationError::Incomplete)?;
             let mut seen = BTreeSet::new();
-            let mut models = Vec::with_capacity(result.models.len());
-            for mut model in result.models {
+            let mut found = None;
+            for model in result.models {
                 if model.name.is_empty()
                     || model.digest.len() != 64
                     || !model.digest.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -112,21 +107,15 @@ impl Models {
                 {
                     return Err(ObservationError::Incomplete.into());
                 }
-                model.digest = model.digest.to_ascii_lowercase();
-                models.push(model);
+                if model.name == name {
+                    found = Some(model);
+                }
             }
-            Ok(models)
+            Ok(found)
         };
         tokio::time::timeout(Duration::from_secs(20), work)
             .await
             .map_err(|_| ObservationError::Transport)?
-    }
-    pub async fn read(&self, name: &str) -> Result<Option<Model>, Error> {
-        Ok(self
-            .list()
-            .await?
-            .into_iter()
-            .find(|model| model.name == name))
     }
 }
 

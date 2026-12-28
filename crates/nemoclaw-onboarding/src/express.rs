@@ -176,20 +176,60 @@ async fn probe_local_ollama(
     upstream_endpoint: &str,
     port_taken: impl Fn(u16) -> bool,
 ) -> Option<LocalOllamaObservation> {
-    let client = nemoclaw_runtime::ollama::Models::new(upstream_endpoint).ok()?;
-    let models: Vec<LocalOllamaModel> =
-        tokio::time::timeout(std::time::Duration::from_secs(2), client.list())
-            .await
-            .ok()?
-            .ok()?
-            .into_iter()
-            // Skip Ollama cloud models routed to remote hosts.
-            .filter(|model| model.remote_host.is_none() && model.remote_model.is_none())
-            .map(|model| LocalOllamaModel {
-                name: model.name,
-                digest: model.digest,
-            })
-            .collect();
+    #[derive(serde::Deserialize)]
+    struct TagEntry {
+        name: String,
+        digest: String,
+        size: u64,
+        #[serde(default)]
+        remote_model: Option<String>,
+        #[serde(default)]
+        remote_host: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct TagInventory {
+        models: Vec<TagEntry>,
+    }
+    let base = upstream_endpoint.strip_suffix("/v1")?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(2))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let mut response = client
+        .get(format!("{base}/api/tags"))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len().saturating_add(chunk.len()) > 1 << 20 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let inventory: TagInventory = serde_json::from_slice(&bytes).ok()?;
+    let mut seen = std::collections::BTreeSet::new();
+    let models: Vec<LocalOllamaModel> = inventory
+        .models
+        .into_iter()
+        .filter(|model| {
+            model.remote_host.is_none()
+                && model.remote_model.is_none()
+                && !model.name.is_empty()
+                && model.size > 0
+                && model.digest.len() == 64
+                && model.digest.bytes().all(|b| b.is_ascii_hexdigit())
+                && seen.insert(model.name.clone())
+        })
+        .map(|model| LocalOllamaModel {
+            name: model.name,
+            digest: model.digest.to_ascii_lowercase(),
+        })
+        .collect();
     if models.is_empty() {
         return None;
     }
