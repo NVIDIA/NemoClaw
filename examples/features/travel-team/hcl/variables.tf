@@ -65,7 +65,7 @@ variable "frontier" {
   }
 }
 variable "search" {
-  description = "Web search for the researchers: brave or tavily, and the variable holding its API key. Hermes, which the researchers run, ships a Brave plugin but no Tavily plugin."
+  description = "Web search for the researchers: brave or tavily, and the variable holding its API key."
   type        = object({ provider = string, credential_env = string })
   default     = { provider = "brave", credential_env = "BRAVE_API_KEY" }
   validation {
