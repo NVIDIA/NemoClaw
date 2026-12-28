@@ -5,7 +5,7 @@
 
 Direct E2E coverage runs through Vitest.
 
-The Deep Agents Code baseline target owns native conversation preservation across rebuild.
+The Deep Agents Code baseline verifies the Nemotron 3 Ultra harness profile and preserves native conversations across rebuild.
 Its existing invalid-credential lifecycle creates a real `dcode` thread containing parenthesized SQL bind markers.
 The installed thread inspector reads that conversation before and after sandbox replacement.
 After `dcode` resumes, the inspector verifies the new user turn in the original thread.
