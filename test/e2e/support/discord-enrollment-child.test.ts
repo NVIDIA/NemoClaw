@@ -164,7 +164,6 @@ describe("Discord enrollment in live-test children", () => {
           artifacts: { stdout: "", stderr: "", result: "" },
         })),
       },
-      progress: { phase() {} },
       publicApiKey: "synthetic-public-key",
       redactionValues: [],
     });
