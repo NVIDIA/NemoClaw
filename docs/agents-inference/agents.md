@@ -573,6 +573,41 @@ For API keys, use a [credential reference](#key-authenticated-apis) and configur
 Keep secret values out of YAML.
 See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
 
+### Checking an Agent's MCP Tools
+
+After apply, use the agent's own CLI to connect to a configured MCP server and list its tools.
+The commands contact the server but don't call a tool.
+The sandbox's network grant must allow the `initialize`, `notifications/initialized`, and `tools/list` methods, as in the [MCP example](../../examples/features/mcp.yaml).
+
+Run the command for your harness on the client host.
+Replace `SANDBOX` with the sandbox's name in the YAML, `AGENT` with its `agent.name`, and `docs` with the server's key under `mcp.servers`.
+If apply used `--state-dir`, pass the same directory to `nemoclaw osh`.
+
+For OpenClaw:
+
+```sh
+nemoclaw osh -- sandbox exec -n SANDBOX --no-tty -- \
+  env OPENCLAW_CONFIG_PATH=/sandbox/artifacts/.fabric/state/nvidia.fabric.openclaw/AGENT/fabric/openclaw.json \
+  openclaw mcp probe docs --json
+```
+
+Expect the tool names under `tools`, each prefixed with the server's key, such as `docs__search_docs`.
+Without `--json`, the command prints only the number of tools.
+
+For Hermes:
+
+```sh
+nemoclaw osh -- sandbox exec -n SANDBOX --no-tty -- \
+  env HERMES_HOME=/sandbox/artifacts/.fabric/state/nvidia.fabric.hermes/AGENT \
+  /opt/fabric/bin/hermes mcp test docs
+```
+
+Expect `Tools discovered`, followed by each tool's name and description.
+
+The variables select the configuration that Fabric wrote for the agent.
+Without `OPENCLAW_CONFIG_PATH`, OpenClaw reads its default configuration and can report that no MCP servers are configured.
+A listed tool isn't necessarily callable: the network grant must also allow `tools/call` for it.
+
 ## Configuring Plugins
 
 Set `harness.settings.plugins.bundled.entries` for shipped plugins and `external.paths` plus `external.entries` for prepared plugin folders.
