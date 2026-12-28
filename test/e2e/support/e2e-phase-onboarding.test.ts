@@ -188,11 +188,38 @@ describe("onboarding phase fixture", () => {
       },
     ]);
     expect(runner.calls[0]?.options?.env?.[DCODE_BASE_IMAGE_ENV]).toBeUndefined();
+    expect(runner.calls[0]?.options?.env?.NEMOCLAW_INFERENCE_INPUTS).toBeUndefined();
     expect(instance).not.toHaveProperty("hostMount");
     expect(cleanup.calls.map(({ name }) => name)).toEqual([
       "destroy NemoClaw sandbox e2e-cloud-oc",
     ]);
   });
+
+  it.each([
+    ["cloud-openclaw", 0, "onboarded"],
+    [
+      "cloud-openclaw-policy-custom-missing-presets",
+      1,
+      "NEMOCLAW_POLICY_PRESETS is required when NEMOCLAW_POLICY_MODE=custom.",
+    ],
+  ] as const)(
+    "passes text-only export inputs to %s onboarding",
+    async (onboarding, exitCode, output) => {
+      const runner = new FakeRunner();
+      runner.enqueue(shellResult(exitCode, output));
+      const onboard = new OnboardingPhaseFixture(
+        new HostCliClient(runner),
+        new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" }),
+      );
+
+      await onboard.from(ready({ onboarding }), {
+        sandboxName: "e2e-export",
+        textOnlyInference: true,
+      });
+
+      expect(runner.calls[0]?.options?.env?.NEMOCLAW_INFERENCE_INPUTS).toBe("text");
+    },
+  );
 
   it("adds a read-only host mount on Docker when the caller asks for one", async () => {
     const runner = new FakeRunner();
