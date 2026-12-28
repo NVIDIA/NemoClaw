@@ -10,8 +10,8 @@ run-name: >-
 on:
   # A version tag's run builds bundles that report the tag as their version,
   # which Release / Stage attaches to the tag's release. copy-pr-bot's
-  # pull-request/NUMBER pushes run the pull request's affected GPU and DGX
-  # Station and Spark cases, and run-brev-v1-e2e/ pushes run Live / Brev.
+  # pull-request/NUMBER pushes run the pull request's affected GPU, DGX
+  # Station, DGX Spark, and RTX Spark cases, and run-brev-v1-e2e/ pushes run Live / Brev.
   push:
     branches: [v1, "pull-request/[0-9]+", run-brev-v1-e2e/**]
     tags: ["v0.1.*"]
@@ -29,9 +29,9 @@ on:
         type: boolean
         default: false
       hcl-target:
-        description: With hcl, the hardware target; Station and Spark require a prepared Colossus runner.
+        description: With hcl, the hardware target; Station, Spark, and RTX Spark require a prepared Colossus runner.
         type: choice
-        options: [rtx-pro-6000, dgx-station, dgx-spark]
+        options: [rtx-pro-6000, dgx-station, dgx-spark, rtx-spark]
         default: rtx-pro-6000
       hcl-hosted:
         description: With hcl, also run the cases that use NVIDIA hosted inference.
@@ -102,7 +102,7 @@ jobs:
       live-suites: ${{ needs.plan.outputs.suite == 'ci' }}
       live-images-commit: ${{ needs.plan.outputs.live_images }}
       hcl-cases: ${{ needs.plan.outputs.hcl_cases }}
-      # The DGX Station and Spark cases, through Live / HCL.
+      # The ARM64 hardware cases, through Live / HCL.
       hcl-gpu: ${{ needs.plan.outputs.suite != 'ci' }}
       hcl-hosted: false
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
@@ -118,6 +118,7 @@ jobs:
       platform: linux_amd64
       bundle: ${{ needs.plan.outputs.bundle == 'true' }}
       lifecycle: ${{ needs.plan.outputs.lifecycle == 'true' }}
+      installer: ${{ needs.plan.outputs.installer == 'true' }}
       unit: ${{ needs.plan.outputs.suite == 'ci' }}
       e2e: ${{ needs.plan.outputs.live == 'true' }}
       live-suites: ${{ needs.plan.outputs.suite == 'ci' }}
@@ -130,9 +131,15 @@ jobs:
       hcl-hosted: ${{ needs.plan.outputs.suite == 'hcl' && inputs.hcl-hosted == true }}
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
     secrets: inherit
+  # GitHub-hosted macOS runners share a small enterprise concurrency pool. Skip
+  # darwin_arm64 when the validation plan selects no bundle, lifecycle, or
+  # installer work (for example, docs-only PRs); Linux and Windows still run the
+  # workspace unit, formatting, lint, and schema checks.
   darwin_arm64:
     needs: plan
-    if: needs.plan.outputs.suite == 'ci'
+    if: >-
+      needs.plan.outputs.suite == 'ci' &&
+      (needs.plan.outputs.bundle == 'true' || needs.plan.outputs.lifecycle == 'true' || needs.plan.outputs.installer == 'true')
     uses: ./.github/workflows/bundle-platform.yml
     with:
       runner: macos-15
@@ -220,9 +227,9 @@ jobs:
               else "" end;
             if .commit == $sha and (.cases | type) == "object" and
               (.runners.gpu | type) == "array" and (.runners["dgx-station"] | type) == "array" and
-              (.runners["dgx-spark"] | type) == "array"
+              (.runners["dgx-spark"] | type) == "array" and (.runners["rtx-spark"] | type) == "array"
             then . else error("Invalid recommendation plan") end |
-            . as $plan | (.runners.gpu + .runners["dgx-station"] + .runners["dgx-spark"] | unique | sort) as $ids |
+            . as $plan | (.runners.gpu + .runners["dgx-station"] + .runners["dgx-spark"] + .runners["rtx-spark"] | unique | sort) as $ids |
             if all($ids[]; if type == "string" then test("^[a-z0-9-]+$") else false end) and
               all($ids[]; $plan.cases[.].run == true and ($plan.cases[.].reason | type) == "string")
             then ["<!-- nemoclaw-v1-e2e-recommendations -->", "## Selected hardware E2Es", "", "Commit: `\($sha)`", "",
@@ -332,5 +339,13 @@ jobs:
     steps:
       - name: Require all checks for this platform
         env:
+          PLATFORM: ${{ matrix.platform }}
+          PLAN_RESULT: ${{ needs.plan.result }}
           RESULT: ${{ needs[matrix.platform].result }}
-        run: test "$RESULT" = success
+          DARWIN_SELECTED: ${{ needs.plan.outputs.bundle == 'true' || needs.plan.outputs.lifecycle == 'true' || needs.plan.outputs.installer == 'true' }}
+        run: |
+          if [ "$PLATFORM" = darwin_arm64 ] && [ "$PLAN_RESULT" = success ] && [ "$DARWIN_SELECTED" = false ] && [ "$RESULT" = skipped ]; then
+            echo "Skipped darwin_arm64: no bundle, lifecycle, or installer inputs changed; Linux and Windows ran unit checks." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$RESULT" = success

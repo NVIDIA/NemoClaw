@@ -101,7 +101,7 @@ pub fn handle(engine: &mut Engine, method: &str, target: &str, body: &[u8]) -> (
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|mount| json!({"Type":mount["Type"],"Name":mount["Source"],"Destination":mount["Target"],"RW":true}))
+                .map(|mount| json!({"Type":mount["Type"],"Name":mount["Source"],"Source":mount["Source"],"Destination":mount["Target"],"RW":true}))
                 .collect();
             let id = if engine.podman {
                 format!("{:064x}", engine.containers.len())

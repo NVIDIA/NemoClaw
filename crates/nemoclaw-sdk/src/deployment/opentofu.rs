@@ -8,7 +8,7 @@ use crate::{
     CancellationToken, Error, Secrets,
     bundle::Bundle,
     config::{ComputeDriver, Document},
-    state::{Store, atomic_write, save_json},
+    state::{Store, WriteRole, json_bytes},
 };
 use serde_json::Value;
 use std::{
@@ -77,19 +77,21 @@ impl Deployment {
                 ));
             }
         }
-        save_json(&store.directory.join("main.tf.json"), graph)?;
+        WriteRole::OpenTofuConfig
+            .write(&store.directory.join("main.tf.json"), &json_bytes(graph)?)?;
         let mirror = bundle
             .directory
             .join("providers")
             .to_string_lossy()
             .replace('\\', "/");
         let quoted = serde_json::to_string(&mirror).expect("string path");
-        atomic_write(
-            &store.directory.join("providers.tfrc"),
-            format!("provider_installation {{\n filesystem_mirror {{ path = {quoted} }}\n}}\n")
-                .as_bytes(),
-        )
-        .map_err(Into::into)
+        WriteRole::ProviderConfig
+            .write(
+                &store.directory.join("providers.tfrc"),
+                format!("provider_installation {{\n filesystem_mirror {{ path = {quoted} }}\n}}\n")
+                    .as_bytes(),
+            )
+            .map_err(Into::into)
     }
     pub(super) async fn tofu(
         &self,
@@ -267,6 +269,15 @@ impl Deployment {
         } else {
             command_environment(document, self.secrets.as_ref(), directory)?
         };
+        if !gateway_only && let Some(ca) = document.spec.gateway.additional_ca_bundle() {
+            // The first plan can defer the runtime data source until storage
+            // exists. Validate before creating it and resolve relative paths
+            // before OpenTofu runs in the deployment's state directory.
+            let path = std::path::absolute(&environment[&ca.env])
+                .map_err(|_| Error::Conflict("cannot resolve target.docker.additionalCaBundle"))?;
+            crate::managed::read_destination_ca(&path)?;
+            environment.insert(ca.env.clone(), path.to_string_lossy().into_owned());
+        }
         // Providers keep backends' own messages about failed operations here,
         // in the deployment's private state, and diagnostics name the file.
         let diagnostics = std::path::absolute(&self.state_directory)

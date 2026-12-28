@@ -94,12 +94,17 @@ fn each_sandbox_attaches_only_its_providers_and_grants() {
     let providers = |name: &str| -> Vec<String> {
         serde_json::from_str(&sandbox(name).values["provider_names_json"]).unwrap()
     };
-    // The researchers' web search is an API credential like the booking API.
+    // The researchers' web search is an API credential like the booking API,
+    // limited to Brave's web search request.
     let is_search = |r: &&nemoclaw_sdk::compile::Target| {
-        r.kind == "api" && r.values["name"].starts_with("brave-search-")
+        r.kind == "api" && r.values["name"].starts_with("search-")
     };
     let search = rows.iter().find(is_search).expect("one web search");
     assert_eq!(search.values["sandbox_env"], "BRAVE_SEARCH_API_KEY");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&search.values["rest_json"]).unwrap(),
+        serde_json::json!({"rules": [{"allow": {"method": "GET", "path": "/res/v1/web/search"}}]})
+    );
     let api = rows
         .iter()
         .find(|r| r.kind == "api" && !is_search(r))

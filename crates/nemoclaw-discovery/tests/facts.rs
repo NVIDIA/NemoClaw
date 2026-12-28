@@ -3,13 +3,13 @@
 #![cfg(unix)]
 use crate::transport;
 use nemoclaw_discovery::{
-    Direct, docker_desktop, observe_agent_images, observe_engine, observe_engine_facts,
-    observe_fabric, observe_gateway_prerequisites, observe_hardware,
+    Direct, DiscoveryRequest, ObservationStatus, docker_desktop, observe_agent_images,
+    observe_engine, observe_engine_facts, observe_fabric, observe_gateway_prerequisites,
+    observe_hardware,
 };
-use nemoclaw_sdk::{
-    config::ComputeDriver, discovery::DiscoveryRequest, discovery::ObservationStatus,
-};
+use nemoclaw_openshell::ComputeDriver;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 #[tokio::test]
 async fn discovery_reads_only_engine_info_and_preserves_target_hardware() {
@@ -187,7 +187,7 @@ async fn transport_failure_is_unknown_and_absent_image_is_unavailable() {
 
 #[tokio::test]
 async fn image_capabilities_come_from_selected_image_and_missing_metadata_stays_unknown() {
-    use nemoclaw_sdk::fabric_catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
+    use nemoclaw_fabric::catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
     let mut expected = FabricCatalog::bundled();
     expected.adapters.truncate(1);
     let expected_json = serde_json::to_string(&expected).unwrap();
@@ -215,7 +215,7 @@ async fn image_capabilities_come_from_selected_image_and_missing_metadata_stays_
 /// installs its runtime and that the engine records by digest, newest first.
 #[tokio::test]
 async fn agent_images_install_the_adapter_and_have_a_digest_newest_first() {
-    use nemoclaw_sdk::fabric_catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
+    use nemoclaw_fabric::catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
     let installed = |adapter: &str| {
         let mut catalog = FabricCatalog::bundled().for_adapter(adapter);
         let mut runtime: serde_json::Value =
@@ -269,7 +269,7 @@ async fn agent_images_install_the_adapter_and_have_a_digest_newest_first() {
 
 #[tokio::test]
 async fn matching_images_without_repository_digests_are_not_reported_as_missing_harnesses() {
-    use nemoclaw_sdk::fabric_catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
+    use nemoclaw_fabric::catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
     let mut catalog = FabricCatalog::bundled().for_adapter("nvidia.fabric.hermes");
     let mut runtime: serde_json::Value =
         serde_json::from_str(include_str!("../../../image/fabric/runtime.json")).unwrap();
@@ -349,4 +349,120 @@ async fn no_advertised_gpu_and_failed_target_are_unknown_not_zero_capacity() {
     assert_eq!(missing.status, ObservationStatus::Unknown);
     assert!(missing.architecture.is_none());
     assert!(missing.memory_bytes.is_none());
+}
+
+/// A managed service's runtime images are those whose backend label names its
+/// backend and that the engine records by digest, newest first.
+#[tokio::test]
+async fn runtime_images_serve_the_backend_and_have_a_digest_newest_first() {
+    use nemoclaw_discovery::observe_runtime_images;
+    let image = |created: i64, digest: &str, backend: &str| {
+        json!({"Id": "sha256:id", "ParentId": "", "RepoTags": ["nc-prototype-vllm:rust-v1"],
+               "RepoDigests": [digest], "Created": created, "Size": 1, "SharedSize": -1,
+               "Containers": -1, "Labels": {"org.nemoclaw.backend": backend}})
+    };
+    let older = format!("old@sha256:{}", "1".repeat(64));
+    let newer = format!("new@sha256:{}", "2".repeat(64));
+    let images = json!([
+        image(1, &older, "vllm"),
+        image(2, &newer, "vllm"),
+        image(3, &format!("ollama@sha256:{}", "3".repeat(64)), "ollama"),
+        // Docker's classic image store records a local build without a digest.
+        image(4, "<none>@<none>", "vllm"),
+    ]);
+    let fixture = transport::Fixture::start(move |request| {
+        assert!(request.path.starts_with("/images/json"), "{}", request.path);
+        Some((200, serde_json::to_vec(&images).unwrap()))
+    })
+    .await;
+    let observed = observe_runtime_images(
+        &Direct,
+        &fixture.endpoint,
+        "vllm",
+        &BTreeMap::from([("org.nemoclaw.backend".into(), "vllm".into())]),
+    )
+    .await;
+    assert_eq!(
+        observed.status,
+        ObservationStatus::Available,
+        "{:?}",
+        observed.reason
+    );
+    assert_eq!(observed.references, [newer, older]);
+}
+
+/// Matching images that the engine records without a digest can't be pinned,
+/// and the observation says how to get one.
+#[tokio::test]
+async fn runtime_images_without_a_digest_explain_how_to_record_one() {
+    let images = json!([{
+        "Id": "sha256:local", "ParentId": "", "RepoTags": ["nc-prototype-vllm:rust-v1"],
+        "RepoDigests": [], "Created": 1, "Size": 1, "SharedSize": -1, "Containers": -1,
+        "Labels": {"org.nemoclaw.backend": "vllm"}
+    }]);
+    let fixture =
+        transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&images).unwrap()))).await;
+    let observed = nemoclaw_discovery::observe_runtime_images(
+        &Direct,
+        &fixture.endpoint,
+        "vllm",
+        &BTreeMap::new(),
+    )
+    .await;
+    assert_eq!(observed.status, ObservationStatus::Available);
+    assert!(observed.references.is_empty());
+    let reason = observed.reason.unwrap_or_default();
+    assert!(reason.contains("repository digest"), "{reason}");
+    assert!(reason.contains("containerd"), "{reason}");
+}
+
+/// A service that requires more labels than the backend's is offered only the
+/// images that carry them all, and the observation names the missing labels
+/// when none does.
+#[tokio::test]
+async fn runtime_images_without_the_service_labels_are_not_offered() {
+    let image = |digest: &str, labels: serde_json::Value| {
+        json!({"Id": "sha256:id", "ParentId": "", "RepoTags": ["nc-prototype-vllm:rust-v1"],
+               "RepoDigests": [digest], "Created": 1, "Size": 1, "SharedSize": -1,
+               "Containers": -1, "Labels": labels})
+    };
+    let required = BTreeMap::from([
+        ("org.nemoclaw.backend".to_owned(), "vllm".to_owned()),
+        (
+            "org.nemoclaw.inference.authentication".to_owned(),
+            "bearer-v1".to_owned(),
+        ),
+        (
+            "org.nemoclaw.inference.routes".to_owned(),
+            "openai-v2".to_owned(),
+        ),
+    ]);
+    let bare = format!("bare@sha256:{}", "1".repeat(64));
+    let labelled = format!("labelled@sha256:{}", "2".repeat(64));
+    let both = json!([
+        image(&bare, json!({"org.nemoclaw.backend": "vllm"})),
+        image(&labelled, json!(required)),
+    ]);
+    let fixture =
+        transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&both).unwrap()))).await;
+    let observed =
+        nemoclaw_discovery::observe_runtime_images(&Direct, &fixture.endpoint, "vllm", &required)
+            .await;
+    assert_eq!(observed.references, [labelled]);
+    assert!(observed.reason.is_none(), "{:?}", observed.reason);
+
+    let only_bare = json!([image(&bare, json!({"org.nemoclaw.backend": "vllm"}))]);
+    let fixture =
+        transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&only_bare).unwrap())))
+            .await;
+    let observed =
+        nemoclaw_discovery::observe_runtime_images(&Direct, &fixture.endpoint, "vllm", &required)
+            .await;
+    assert_eq!(observed.status, ObservationStatus::Available);
+    assert!(observed.references.is_empty());
+    let reason = observed.reason.unwrap_or_default();
+    assert!(
+        reason.contains("org.nemoclaw.inference.authentication=bearer-v1"),
+        "{reason}"
+    );
 }

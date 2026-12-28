@@ -125,10 +125,41 @@ fn each_assembly_problem_is_named() {
     assert!(!check_assembly("not facts").is_empty());
 }
 
+fn interactive_facts(harness: &str) -> String {
+    facts().replace(r#""harness":"agent""#, &format!(r#""harness":"{harness}""#))
+        + "=== interactive tools\n/usr/bin/git\n/usr/bin/curl\n/usr/bin/gh\n/usr/bin/rg\n"
+}
+
+#[test]
+fn interactive_images_resolve_the_tools_at_the_paths_network_presets_allow() {
+    for harness in ["openclaw", "hermes", "pi", "opencode"] {
+        let observed = match harness {
+            "hermes" => hermes_facts(),
+            "pi" => interactive_facts("pi") + "/usr/bin/fdfind\n",
+            _ => interactive_facts(harness),
+        };
+        assert_eq!(check_assembly(&observed), Vec::<String>::new());
+        for tool in ["git", "curl", "gh", "rg"] {
+            let path = format!("/usr/bin/{tool}");
+            let changed = observed.replace(&path, &format!("/usr/local/bin/{tool}"));
+            let problems = check_assembly(&changed);
+            assert!(
+                problems.iter().any(|p| p.contains(&path)),
+                "{harness}: {problems:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pi_needs_file_search_without_a_download() {
+    let problems = check_assembly(&interactive_facts("pi"));
+    assert!(problems.iter().any(|p| p.contains("fdfind")));
+}
+
 /// Facts for a Hermes image that carries what Hermes's own interfaces need.
 fn hermes_facts() -> String {
-    facts().replace(r#""harness":"agent""#, r#""harness":"hermes""#)
-        + "=== hermes interfaces\naiohttp\ndashboard\ntui\n"
+    interactive_facts("hermes") + "=== hermes interfaces\naiohttp\ndashboard\ntui\n"
 }
 
 #[test]

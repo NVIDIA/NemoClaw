@@ -13,8 +13,8 @@ pub use ssh::SshHost;
 /// index 0 and an L4 at index 1.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) const TWO_GPUS: [&str; 2] = [
-    "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81559, 81000, 580.65",
-    "1, GPU-11111111-1111-1111-1111-111111111111, NVIDIA L4, 8.9, 23034, 22000, 580.65",
+    "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81559, 81000, 580.65, N/A",
+    "1, GPU-11111111-1111-1111-1111-111111111111, NVIDIA L4, 8.9, 23034, 22000, 580.65, N/A",
 ];
 
 /// The body of a fake `nvidia-smi` that reports `rows` for `nvidia::GPU_QUERY`

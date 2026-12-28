@@ -63,6 +63,65 @@ fn files(directory: &Path, prefix: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+fn remove_on_windows(mut remove: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    // Windows can deny deletion while another handle is closing. Require
+    // removal before the signed apply, even if the first attempt races it.
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    for delay in [10, 20, 40, 80, 160, 320] {
+        match remove() {
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    remove()
+}
+
+#[test]
+fn a_temporary_windows_sharing_violation_still_leaves_the_unsigned_bundle_absent() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("unsigned");
+    fs::create_dir(&directory).unwrap();
+    #[cfg(windows)]
+    let mut handle = {
+        use std::os::windows::fs::OpenOptionsExt;
+        Some(
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .share_mode(0)
+                .open(directory.join("provider.exe"))
+                .unwrap(),
+        )
+    };
+    #[cfg(not(windows))]
+    let mut locked = true;
+    let result = remove_on_windows(|| {
+        #[cfg(not(windows))]
+        if std::mem::take(&mut locked) {
+            return Err(std::io::Error::from_raw_os_error(32));
+        }
+        let result = fs::remove_dir_all(&directory);
+        #[cfg(windows)]
+        if handle.take().is_some() {
+            assert_eq!(result.as_ref().unwrap_err().raw_os_error(), Some(32));
+        }
+        result
+    });
+    result.unwrap();
+    assert!(!directory.try_exists().unwrap());
+}
+
+#[test]
+fn unsigned_bundle_removal_propagates_other_windows_errors_immediately() {
+    let mut errors = [5, 32].into_iter();
+    let error =
+        remove_on_windows(|| Err(std::io::Error::from_raw_os_error(errors.next().unwrap())))
+            .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(5));
+}
+
 /// Applies with the unsigned bundle, then with the signed one, keeping or
 /// deleting the unsigned bundle in between, and checks that OpenTofu runs the
 /// signed providers.
@@ -89,6 +148,9 @@ async fn upgrade(keep_unsigned: bool) {
         .await
         .unwrap();
     if !keep_unsigned {
+        #[cfg(windows)]
+        remove_on_windows(|| fs::remove_dir_all(&unsigned)).unwrap();
+        #[cfg(not(windows))]
         fs::remove_dir_all(&unsigned).unwrap();
     }
 

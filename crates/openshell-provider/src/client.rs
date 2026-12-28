@@ -56,8 +56,8 @@ pub struct GatewaySettings<'a> {
     pub tls_ca_env: &'a Value<String>,
     pub tls_certificate_env: &'a Value<String>,
     pub tls_key_env: &'a Value<String>,
-    /// A managed Kubernetes gateway's specification. Providers connect to
-    /// such a gateway themselves, through a port-forward.
+    /// A managed Kubernetes gateway's specification. Providers use its
+    /// Service in the cluster or a port forward with a kubeconfig.
     pub kubernetes: &'a Value<String>,
 }
 
@@ -156,19 +156,19 @@ pub fn row_connection(row: &Row) -> Result<GatewayConnection, &'static str> {
     .ok_or("The gateway ref has no endpoint")
 }
 
-/// A port-forward to a managed Kubernetes gateway, and what reaching it needs.
+/// A connection to a managed Kubernetes gateway.
 pub struct KubernetesConnection {
-    /// The forward's loopback endpoint.
+    /// The Service endpoint or the forward's loopback endpoint.
     pub endpoint: String,
     /// The bearer token.
     pub token: Option<String>,
     /// Paths of the CA, client certificate, and client key files.
     pub tls: Option<[String; 3]>,
-    /// Keeps the forward open; dropping it closes the forward.
+    /// Keeps the connection and any port forward alive.
     pub forward: Box<dyn std::any::Any + Send + Sync>,
 }
 
-/// Opens port-forwards to managed Kubernetes gateways.
+/// Opens connections to managed Kubernetes gateways.
 #[async_trait]
 pub trait KubernetesConnector: Send + Sync {
     async fn open(&self, spec: &str) -> Result<KubernetesConnection, ObservationError>;
@@ -227,7 +227,7 @@ impl KubernetesConnector for NoKubernetes {
     }
 }
 
-/// Secrets a forward supplies, resolved from memory rather than the
+/// Secrets a Kubernetes connection supplies, resolved from memory rather than the
 /// environment. Names are local to one client, and only its connection
 /// resolves them: objects resolve their references from the environment.
 struct ForwardSecrets(BTreeMap<&'static str, String>);
@@ -241,7 +241,7 @@ impl nemoclaw_backend::Secrets for ForwardSecrets {
     }
 }
 
-/// The direct connection through a forward, and the secrets it resolves.
+/// The gateway endpoint and the secrets that authenticate the connection.
 fn forwarded(opened: &KubernetesConnection) -> (nemoclaw_openshell::Connection, ForwardSecrets) {
     let mut connection = nemoclaw_openshell::Connection {
         endpoint: opened.endpoint.clone(),
@@ -272,9 +272,9 @@ pub struct GatewayClient {
     clients: RwLock<BTreeMap<String, OpenShell>>,
     services: Arc<dyn Services>,
     kubernetes: Arc<dyn KubernetesConnector>,
-    /// Open forwards, kept for this provider process's lifetime.
+    /// Keep any port forwards open for this provider process's lifetime.
     forwards: Mutex<Vec<Box<dyn std::any::Any + Send + Sync>>>,
-    /// Serializes opening forwards, so each gateway gets one.
+    /// Serialize opening connections, so each gateway gets one.
     opening: tokio::sync::Mutex<()>,
 }
 
@@ -300,7 +300,7 @@ impl GatewayClient {
         }
     }
 
-    /// Open managed Kubernetes gateway forwards with `connector`.
+    /// Connect to managed Kubernetes gateways with `connector`.
     pub fn with_kubernetes(mut self, connector: Arc<dyn KubernetesConnector>) -> Self {
         self.kubernetes = connector;
         self
@@ -311,9 +311,8 @@ impl GatewayClient {
         Some(matches!(config.destroy, Value::Value(true)))
     }
 
-    /// The client for `connection`, connecting lazily on first use. A
-    /// managed Kubernetes gateway is reached through one port-forward per
-    /// gateway, opened on first use and kept for this process's lifetime.
+    /// The client for `connection`, opened on first use and reused for
+    /// this process's lifetime, including any Kubernetes port forward.
     pub async fn connect(&self, connection: &GatewayConnection) -> Result<OpenShell, String> {
         match connection {
             GatewayConnection::Direct(connection) => self.connect_direct(connection),
@@ -345,9 +344,8 @@ impl GatewayClient {
             .await
             .map_err(|error| error.to_string())?;
         let (connection, credentials) = forwarded(&opened);
-        // The forward's secrets authenticate only the connection. Objects
-        // name their credentials in the environment, as on a direct
-        // connection, so no reference resolves to the forward's values.
+        // The connection's credentials authenticate only the gateway.
+        // Objects resolve their own references through EnvironmentSecrets.
         let client = OpenShell::connect_with_credentials(
             &connection,
             &credentials,

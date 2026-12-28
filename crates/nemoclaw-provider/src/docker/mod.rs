@@ -4,7 +4,6 @@
 mod tests;
 
 use crate::Error;
-pub(crate) use nemoclaw_discovery::remote;
 
 /// The shared read client, with the host observer and container operations
 /// that resources need.

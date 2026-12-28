@@ -31,6 +31,8 @@ mod docker_fixture;
 mod export_observations;
 #[path = "rust/fabric_deployment.rs"]
 mod fabric_deployment;
+#[path = "rust/handover.rs"]
+mod handover;
 // Scenarios with a managed gateway name the Docker alias of the Unix fixture
 // engine socket, so they run only on Unix; the runner skips them elsewhere.
 #[path = "tofu_test/mod.rs"]

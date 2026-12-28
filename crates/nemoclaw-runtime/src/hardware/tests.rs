@@ -44,3 +44,28 @@ fn available_memory_may_be_below_free_memory_after_kernel_reserves() {
             .is_err()
     );
 }
+
+#[test]
+fn wsl2_kernel_identity_rejects_unknown_or_unreadable_release_values() {
+    for release in [
+        "6.6.87.2-microsoft-standard-WSL2",
+        "6.6.87.2-microsoft-standard-WSL2\n",
+    ] {
+        assert!(super::is_wsl2_kernel(release), "{release:?}");
+    }
+    for release in [
+        "",
+        "6.6.87.2",
+        "6.6.87.2-microsoft-standard",
+        "garbage-microsoft-standard-WSL2",
+        "6.6\0-microsoft-standard-WSL2",
+        "6.6-microsoft-standard-WSL2\n\n",
+        "6.6-microsoft-standard-WSL2 extra",
+    ] {
+        assert!(!super::is_wsl2_kernel(release), "{release:?}");
+    }
+    assert!(!super::is_wsl2_kernel(&format!(
+        "{}-microsoft-standard-WSL2",
+        "6".repeat(256)
+    )));
+}

@@ -5,7 +5,6 @@ use crate::{
     CancellationToken, Error,
     execution::{self, authentication, supervisor},
 };
-use process_wrap::tokio::{KillOnDrop, ProcessGroup};
 use std::{fs, path::Path, time::Duration};
 
 /// Supplied by the operator/platform as a read-only regular file. The runtime
@@ -94,26 +93,19 @@ async fn run_owned(
     fs::create_dir_all(root.join("cache"))
         .and_then(|()| fs::create_dir_all(root.join("native")))
         .map_err(|_| Error::State("cannot prepare NIM writable directories"))?;
-    let (mut command, output) = super::process::launch(
+    let (command, output) = super::process::launch(
         spec,
         root,
         Path::new(NGC_CREDENTIAL_FILE),
         total,
         key.clone(),
     )?;
-    command.wrap(KillOnDrop).wrap(ProcessGroup::leader());
-    let mut child = command
-        .spawn()
-        .map_err(|_| Error::State("native NIM process could not start"))?;
-    drop(command);
-    if let Err(error) = execution::report(
-        "loading",
+    let mut child = execution::spawn_loading(
+        command,
+        "native NIM process could not start",
         "waiting for native NIM preparation and readiness",
-        child.id().unwrap_or(0),
-    ) {
-        supervisor::terminate(child.as_mut()).await;
-        return Err(error);
-    }
+    )
+    .await?;
     let (endpoint, model) = (
         format!("http://127.0.0.1:{}", spec.serving.port),
         spec.model.name.clone(),

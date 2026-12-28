@@ -38,6 +38,20 @@ pub fn check_capacity(
     check_memory(service, c, starting)
 }
 
+/// Windows RTX Spark reserves a GPU-only carveout outside CPU-visible WSL RAM.
+/// Admit serving against its NVML counters; CUDA's larger total is only the
+/// denominator for vLLM's utilization flag, not extra admitted capacity.
+pub fn uses_gpu_carveout(service: &Service, capacity: &Capacity) -> bool {
+    capacity.wsl2
+        && matches!(
+            service.hardware,
+            Some(super::ServiceHardware::Profile {
+                profile: super::HardwareProfile::RtxSpark,
+                ..
+            })
+        )
+}
+
 /// Verify the declared host/GPU contract and memory headroom independently of storage.
 /// A dedicated GPU budget applies to each selected GPU, checked against its
 /// observed VRAM; the host reserve applies once, and the host watchdog remains active.
@@ -49,7 +63,8 @@ pub fn check_memory(service: &Service, c: &Capacity, starting: bool) -> Result<(
         .as_ref()
         .map_or(20, |r| r.resources.startup_headroom_gi_b)
         * GIB;
-    if service.memory_architecture()? == MemoryArchitecture::Dedicated {
+    let carveout = uses_gpu_carveout(service, c);
+    if carveout || service.memory_architecture()? == MemoryArchitecture::Dedicated {
         for gpu in c.selected_gpus()? {
             let memory = gpu
                 .memory
@@ -72,7 +87,13 @@ pub fn check_memory(service: &Service, c: &Capacity, starting: bool) -> Result<(
         if starting {
             at_least(
                 "host available memory (bytes)",
-                reserve + headroom,
+                // The existing unified-memory startup headroom remains in
+                // guest RAM; GPU-exclusive allocations use the carveout.
+                if carveout {
+                    headroom
+                } else {
+                    reserve + headroom
+                },
                 c.available,
             )?;
         }
@@ -108,13 +129,26 @@ pub fn gpu_budget(service: &Service, total: u64) -> Result<u64, Error> {
 }
 
 /// Total memory used to translate a fixed serving budget into vLLM's
-/// utilization fraction: the host's on unified memory, or the largest selected
-/// GPU's. vLLM requires that fraction of each GPU's own total to be free when
+/// utilization fraction: CUDA's total on RTX/WSL, the host's on native
+/// unified memory, or the largest selected GPU's. vLLM requires that fraction of each GPU's own total to be free when
 /// it starts, so the largest total keeps the request within the budget on
 /// every GPU. Without a recipe, vLLM sizes the KV cache from
 /// --kv-cache-memory-bytes, so GPUs of different sizes get the same budget.
 pub fn serving_memory(service: &Service, capacity: &Capacity) -> Result<u64, Error> {
-    if service.memory_architecture()? == MemoryArchitecture::Dedicated {
+    if uses_gpu_carveout(service, capacity) {
+        let total = capacity
+            .cuda_total
+            .filter(|total| *total > 0 && *total <= 4096 * GIB)
+            .ok_or(Error::State("CUDA total memory is unobservable"))?;
+        for gpu in capacity.selected_gpus()? {
+            let carveout = gpu
+                .memory
+                .as_ref()
+                .ok_or(Error::State("dedicated GPU memory is unobservable"))?;
+            at_least("CUDA total memory (bytes)", carveout.total, total)?;
+        }
+        Ok(total)
+    } else if service.memory_architecture()? == MemoryArchitecture::Dedicated {
         let mut largest = 0;
         for gpu in capacity.selected_gpus()? {
             let gpu = gpu

@@ -14,18 +14,34 @@ pub(super) struct QuestionPolicy<'a> {
     model: Option<String>,
     preset: Option<ProviderPreset>,
     preset_pending: bool,
+    managed_model_pending: bool,
+    authored_service: Option<String>,
     endpoint_pending: Option<String>,
 }
 
 impl<'a> QuestionPolicy<'a> {
-    pub(super) fn new(resolver: &QuestionResolver<'a>) -> Self {
+    pub(super) fn new(resolver: &'a QuestionResolver<'a>) -> Self {
         let provider = resolver.provider_path();
+        let preset_provider = resolver.preset_provider_path();
         let preset_pending = resolver.definition.ask.contains(INFERENCE_PRESET)
-            && provider.is_some()
+            && preset_provider.is_some()
             && !resolver
                 .position
                 .selected_route
                 .is_some_and(|route| resolver.decisions.accepted_presets.contains(&route));
+        let managed_model_pending = !preset_pending
+            && resolver.position.selected_route.is_some_and(|route| {
+                resolver
+                    .decisions
+                    .managed_routes
+                    .get(&route)
+                    .is_some_and(|managed| !managed.model_accepted)
+            });
+        let authored_service = resolver
+            .position
+            .selected_route
+            .and_then(|route| resolver.decisions.managed_routes.get(&route))
+            .map(|managed| managed.service.clone());
         let endpoint_pending = resolver
             .position
             .selected_route
@@ -35,18 +51,24 @@ impl<'a> QuestionPolicy<'a> {
             .map(|path| format!("{path}/endpoint"))
             .filter(|path| !resolver.decisions.accepted.contains(path));
         Self {
-            definition: resolver.definition,
+            definition: &resolver.definition,
             decisions: resolver.decisions,
             provider,
             model: resolver.route_model_path(),
             preset: resolver.current_preset(),
             preset_pending,
+            managed_model_pending,
+            authored_service,
             endpoint_pending,
         }
     }
 
     pub(super) fn preset_pending(&self) -> bool {
         self.preset_pending
+    }
+
+    pub(super) fn managed_model_pending(&self) -> bool {
+        self.managed_model_pending
     }
 
     pub(super) fn endpoint_pending(&self) -> Option<&str> {
@@ -97,6 +119,21 @@ impl<'a> QuestionPolicy<'a> {
             if self.is_current_model(target) {
                 return false;
             }
+            if let QuestionTarget::SdkField { path, .. } = target
+                && self.authored_service.as_ref().is_some_and(|service| {
+                    path.starts_with(&format!("/spec/services/{}/", escape_pointer(service)))
+                })
+            {
+                return false;
+            }
+        }
+        if self.managed_model_pending
+            && let QuestionTarget::SdkField { path, .. } = target
+            && self.authored_service.as_ref().is_some_and(|service| {
+                path.starts_with(&format!("/spec/services/{}/", escape_pointer(service)))
+            })
+        {
+            return false;
         }
         self.endpoint_pending.is_none() || !self.is_current_model(target)
     }
@@ -160,13 +197,19 @@ impl<'a> QuestionPolicy<'a> {
             .cloned();
         }
         work.questions.sort_by_key(|question| {
+            let order_id = if question.id() == MANAGED_MODEL {
+                INFERENCE_PRESET
+            } else {
+                question.id()
+            };
             (
                 matches!(question.target, QuestionTarget::RouteSelection { .. }),
                 self.definition
                     .ask_order
                     .iter()
-                    .position(|id| id == question.id())
+                    .position(|id| id == order_id)
                     .unwrap_or(usize::MAX),
+                usize::from(question.id() == MANAGED_MODEL),
             )
         });
         // Preserve authored order for independent questions. The current API
@@ -182,6 +225,20 @@ impl<'a> QuestionPolicy<'a> {
         {
             let question = work.questions.remove(api);
             work.questions.insert(model, question);
+        }
+        // A route's other overrides, such as its token limits, describe its
+        // model, so they follow the model question.
+        if let Some(model) = self.model.as_deref()
+            && let Some(overrides) = model.strip_suffix("/model")
+            && work.questions.iter().any(|question| question.id() == model)
+        {
+            let prefix = format!("{overrides}/");
+            work.setting_dependencies.extend(
+                work.questions
+                    .iter()
+                    .filter(|question| question.id() != model && question.id().starts_with(&prefix))
+                    .map(|question| (model.to_owned(), question.id().to_owned())),
+            );
         }
         // Keep exact guidance order among independent questions, but a setting
         // must follow its condition's inputs even when guidance names it first.

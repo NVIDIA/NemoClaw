@@ -115,6 +115,7 @@ fn capacity(root: &Path, control: &Value) -> ExitCode {
     for (name, content) in [
         ("os", "Linux\n".to_owned()),
         ("machine", "aarch64\n".into()),
+        ("kernel", "6.6.0\n".into()),
         ("context", "unix:///var/run/docker.sock\n".into()),
         ("docker_host", "\n".into()),
         ("info", format!("{info}\n")),
@@ -126,7 +127,7 @@ fn capacity(root: &Path, control: &Value) -> ExitCode {
         ("model", String::new()),
         (
             "gpu",
-            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.0\n"
+            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.0, N/A\n"
                 .into(),
         ),
         ("processes", String::new()),

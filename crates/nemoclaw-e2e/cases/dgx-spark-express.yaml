@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Case registration for Express onboarding on the DGX Spark runner
+# (colossus-gb10). Declares the platform profile, vLLM runtime, and OpenClaw
+# harness so Live / HCL schedules it on dgx-spark and prepares its images.
+# At run time, hcl_live::case replaces the bound copy with the file authored
+# by `nemoclaw onboard --express` before attaching the host model cache and
+# running dgx-spark-express.tftest.hcl.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: dgx-spark-express
+  uid: 9d8f4a21-6c3e-4b7a-8e12-5a3c7f90b411
+spec:
+  gateway:
+    management: managed
+    target:
+      docker:
+        engine: unix:///var/run/docker.sock
+  services:
+    super:
+      kind: vllm
+      hardware:
+        profile: dgx-spark
+      image: nc-prototype-vllm@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      authentication: bearer
+      model:
+        repository: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4
+        revision: ff433f5493e25d631c9f12b5d55c674229923d02
+      container:
+        ipc: host
+        sharedMemoryGiB: 32
+      serving:
+        modelName: nemotron-3-super
+        toolParser: qwen3_coder
+        reasoningParser: nemotron_v3
+        mambaBackend: flashinfer
+        enforceEager: true
+        contextTokens: 65536
+        maxSequences: 1
+        batchTokens: 1024
+        speculativeTokens: 0
+        startupTimeoutSeconds: 3600
+      memory:
+        gpuMemoryGiB: 88
+        hostReserveGiB: 28
+        kvCacheGiB: 8
+        minAvailableGiB: 8
+        minFreeGiB: 3
+        freeGateGiB: 12
+        consecutiveSamples: 5
+  inferenceProviders:
+    super:
+      provider: openai
+      serviceRef: super
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      harness:
+        kind: nvidia.fabric.openclaw
+        runtime:
+          timeout_seconds: 300
+      agent:
+        name: assistant
+        inference:
+          routes:
+            - name: primary
+              providerRef: super
+              overrides:
+                model: nemotron-3-super
+                maxTokens: 8192

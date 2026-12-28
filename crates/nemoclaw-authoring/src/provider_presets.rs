@@ -82,6 +82,13 @@ impl ProviderPreset {
         provider_profile(self)
     }
 
+    /// The provider kind and fixed endpoint of a vendor preset. Compatible
+    /// presets carry only a placeholder endpoint, so they have none.
+    pub fn vendor_endpoint(self) -> Option<(InferenceProviderKind, &'static str)> {
+        let profile = self.profile();
+        (!profile.custom_endpoint).then_some((profile.kind, profile.endpoint))
+    }
+
     /// Page where a user gets an API key for this preset, if the provider has one.
     pub fn key_url(self) -> Option<&'static str> {
         self.profile().key_url
@@ -124,11 +131,9 @@ impl ProviderPreset {
         // defaults first. Onboarding offers these alone, narrowed to the ones
         // the endpoint lists; catalog updates belong to source review.
         match self {
-            Self::NvidiaEndpoints => &[
-                NVIDIA_MODEL,
-                "nvidia/nemotron-3-ultra-550b-a55b",
-                "nvidia/nemotron-3-super-120b-a12b",
-            ],
+            // nemotron-3-super-120b-a12b reached end of life on NVIDIA
+            // Endpoints on 2026-10-03 and answers HTTP 410.
+            Self::NvidiaEndpoints => &[NVIDIA_MODEL, "nvidia/nemotron-3-ultra-550b-a55b"],
             Self::OpenRouter => &[
                 OPENROUTER_MODEL,
                 "nvidia/nemotron-3-ultra-550b-a55b",

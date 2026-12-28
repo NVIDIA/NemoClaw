@@ -5,10 +5,11 @@
 <summary>Authoring session — opening</summary>
 
 <!-- Fill in from .agents/skills/nemoclaw-contributor-create-pr/SKILL.md#session-report; keep rows you can't establish as unavailable. -->
-<!-- agent-session-report:v1 -->
+<!-- agent-session-report:v1.3 -->
 | Field | Status | Value | Evidence or limit |
 | --- | --- | --- | --- |
 | Harness | unavailable | - | Authoring harness evidence unavailable. |
+| Session key | unavailable | - | Authoring session id unavailable. |
 | Skills | unavailable | - | Authoring instruction evidence unavailable. |
 | Instruction files | unavailable | - | Authoring instruction-file evidence unavailable. |
 | Tool calls | unavailable | - | Authoring tool invocation evidence unavailable. |

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! The optional, host-installed cache boundary for prioritized Nemotron cases.
+//! The optional, host-installed cache boundary for prioritized hardware models.
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -32,15 +32,21 @@ fn local_vllm(document: &Value) -> Option<(&str, &Value)> {
     Some((name, service))
 }
 
-/// Cache prioritized Nemotron weights using the shared Spark/Station service.
-pub fn supports(document: &Value) -> bool {
-    local_vllm(document).is_some_and(|(name, service)| {
-        name == "super"
-            && service
-                .pointer("/model/repository")
-                .and_then(Value::as_str)
-                .is_some_and(|repository| repository.starts_with("nvidia/NVIDIA-Nemotron-"))
+fn prioritized(document: &Value) -> Option<(&str, &Value)> {
+    local_vllm(document).filter(|(name, service)| {
+        let repository = service.pointer("/model/repository").and_then(Value::as_str);
+        (*name == "super"
+            && repository.is_some_and(|value| value.starts_with("nvidia/NVIDIA-Nemotron-")))
+            || (*name == "qwen"
+                && service.pointer("/hardware/profile").and_then(Value::as_str)
+                    == Some("rtx-spark")
+                && repository == Some("nvidia/Qwen3.6-35B-A3B-NVFP4"))
     })
+}
+
+/// Reuse the shared cache for prioritized local hardware models.
+pub fn supports(document: &Value) -> bool {
+    prioritized(document).is_some()
 }
 
 /// Recovery must still inspect retained claims after model priorities change.
@@ -165,21 +171,17 @@ impl<B: Backend> Session<B> {
     /// The caller supplies an eligible, already-bound document before apply.
     pub fn start(backend: B, document: &Value, reports: &Path) -> Result<Self, String> {
         let uid = field(document, "/metadata/uid")?;
-        if !supports(document) {
-            return Err(
-                "The host cache requires one prioritized Nemotron vLLM service on local Docker"
-                    .into(),
-            );
-        }
+        let (service_name, service) = prioritized(document)
+            .ok_or("The host cache requires one prioritized vLLM service on local Docker")?;
         let model_arguments = vec![
             "--uid".into(),
             uid.clone(),
             "--service".into(),
-            "super".into(),
+            service_name.into(),
             "--repository".into(),
-            field(document, "/spec/services/super/model/repository")?,
+            field(service, "/model/repository")?,
             "--revision".into(),
-            field(document, "/spec/services/super/model/revision")?,
+            field(service, "/model/revision")?,
         ];
         let report = json!({"version":1,"uid":uid,"state":"unavailable","recovery_required":false});
         create_report(reports, &report)?;
@@ -318,13 +320,17 @@ pub fn cleanup(backend: impl Backend, uid: &str, reports: &Path) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     #[derive(Clone)]
     struct Host {
         available: bool,
         state: &'static str,
         mounted: Rc<Cell<bool>>,
+        services: Rc<RefCell<Vec<String>>>,
         published: Rc<Cell<bool>>,
         release_fails: bool,
         publication_fails: bool,
@@ -338,6 +344,7 @@ mod tests {
                 available: true,
                 state,
                 mounted: Rc::new(Cell::new(false)),
+                services: Rc::new(RefCell::new(Vec::new())),
                 published: Rc::new(Cell::new(false)),
                 release_fails: false,
                 publication_fails: false,
@@ -351,7 +358,14 @@ mod tests {
         fn available(&self) -> Result<bool, String> {
             Ok(self.available)
         }
-        fn call(&self, operation: &str, _arguments: &[String]) -> Result<Value, String> {
+        fn call(&self, operation: &str, arguments: &[String]) -> Result<Value, String> {
+            if matches!(operation, "attach" | "publish") {
+                let service = arguments
+                    .windows(2)
+                    .find(|pair| pair[0] == "--service")
+                    .ok_or("cache request lacks its service")?;
+                self.services.borrow_mut().push(service[1].clone());
+            }
             match operation {
                 "info" => Ok(json!({"version":1})),
                 "recover" => {
@@ -402,6 +416,60 @@ mod tests {
         session.finish(true).unwrap();
         assert!(!host.mounted.get());
         assert_eq!(report(reports.path())["cleanup"], "released");
+    }
+
+    fn rtx_qwen_document() -> Value {
+        let mut config = document();
+        let mut service = config["spec"]["services"]
+            .as_object_mut()
+            .unwrap()
+            .remove("super")
+            .unwrap();
+        service["hardware"] = json!({"profile":"rtx-spark"});
+        service["model"]["repository"] = json!("nvidia/Qwen3.6-35B-A3B-NVFP4");
+        config["spec"]["services"]["qwen"] = service;
+        config
+    }
+
+    #[test]
+    fn rtx_qwen_uses_its_own_service_for_cold_publication_and_cached_release() {
+        for state in ["miss", "hit"] {
+            let host = Host::new(state);
+            let reports = tempfile::tempdir().unwrap();
+            let mut session = Session::start(host.clone(), &rtx_qwen_document(), reports.path())
+                .expect("the qualified RTX Qwen model uses the shared cache");
+            assert_eq!(report(reports.path())["state"], state);
+            session.finish(true).unwrap();
+            assert!(host.services.borrow().iter().all(|name| name == "qwen"));
+            assert!(!host.mounted.get());
+            if state == "miss" {
+                assert!(host.published.get());
+                assert_eq!(report(reports.path())["publication"], "published");
+            } else {
+                assert_eq!(report(reports.path())["cleanup"], "released");
+            }
+        }
+    }
+
+    #[test]
+    fn rtx_qwen_priority_does_not_admit_other_models_profiles_or_service_names() {
+        for (pointer, value) in [
+            ("/spec/services/qwen/model/repository", "Qwen/Qwen3-4B"),
+            ("/spec/services/qwen/hardware/profile", "rtx-pro-6000"),
+        ] {
+            let mut config = rtx_qwen_document();
+            *config.pointer_mut(pointer).unwrap() = json!(value);
+            assert!(!supports(&config), "{pointer}={value}");
+            assert!(supports_cleanup(&config));
+        }
+        let mut config = rtx_qwen_document();
+        let service = config["spec"]["services"]
+            .as_object_mut()
+            .unwrap()
+            .remove("qwen")
+            .unwrap();
+        config["spec"]["services"]["other"] = service;
+        assert!(!supports(&config));
     }
 
     #[test]

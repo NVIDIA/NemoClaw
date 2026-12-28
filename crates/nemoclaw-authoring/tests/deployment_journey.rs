@@ -239,6 +239,11 @@ fn single_sandbox_examples_offer_existing_sdk_values_without_changing_them() {
                 continue;
             }
             let path = entry.path();
+            // The reference external gateway holds Helm values and Kubernetes manifests,
+            // not NemoClaw documents; the chart contract test renders them.
+            if path.ends_with("platforms/kubernetes/external-gateway") {
+                continue;
+            }
             if path.is_dir() {
                 files(&path, result);
             } else if path
@@ -302,4 +307,87 @@ fn single_sandbox_examples_offer_existing_sdk_values_without_changing_them() {
         covered += 1;
     }
     assert!(covered > 0, "no single-sandbox example was checked");
+}
+
+#[test]
+fn network_presets_keep_deployment_questions_for_resources_named_network() {
+    let capabilities = Capabilities::available();
+    let mut values = example("onboarding/openclaw.yaml").supplied().clone();
+    let sandboxes = values["spec"]["sandboxes"].as_object_mut().unwrap();
+    let sandbox = sandboxes.remove("assistant").unwrap();
+    sandboxes.insert("network".into(), sandbox);
+    let service = example("platforms/podman/vllm/remote/dgx-spark/remote-vllm.yaml");
+    values["spec"]["services"]["network"] = service.supplied()["spec"]["services"]["qwen"].clone();
+    let state = JourneyDefinition::new(
+        "network",
+        PartialDocument::from_yaml(values.to_string().as_bytes()).unwrap(),
+    )
+    .ask([JourneyScope::DeploymentFields])
+    .ask(["network:presets"])
+    .start(&capabilities)
+    .unwrap();
+    let resolution = state.resolve(&capabilities).unwrap();
+    for path in [
+        "/spec/sandboxes/network/image/ref",
+        "/spec/services/network/placement/engine",
+    ] {
+        assert!(resolution.question(path).is_some(), "{path}");
+    }
+}
+
+#[test]
+fn network_presets_allow_removing_unknown_network_fields() {
+    let capabilities = Capabilities::available();
+    let mut values = example("onboarding/openclaw.yaml").supplied().clone();
+    values["spec"]["sandboxes"]["assistant"]["network"] = json!({"grantz": []});
+    let mut state = JourneyDefinition::new(
+        "network",
+        PartialDocument::from_yaml(values.to_string().as_bytes()).unwrap(),
+    )
+    .ask([JourneyScope::DeploymentFields])
+    .ask(["network:presets"])
+    .start(&capabilities)
+    .unwrap();
+    let path = "/spec/sandboxes/assistant/network/grantz";
+    assert_eq!(
+        state
+            .resolve(&capabilities)
+            .unwrap()
+            .question(path)
+            .unwrap()
+            .reason(),
+        JourneyQuestionReason::InvalidSupplied
+    );
+    state.answer(&capabilities, path, None).unwrap();
+    assert!(state.values().pointer(path).is_none());
+}
+
+#[test]
+fn service_image_rejects_tags_and_placeholder_digests_with_helpful_messages() {
+    let capabilities = Capabilities::available();
+    let mut state = journey("platforms/podman/vllm/remote/dgx-spark/remote-vllm.yaml");
+    let path = "/spec/services/qwen/image";
+    let before = state.values().clone();
+
+    let tag_err = state
+        .answer(&capabilities, path, Some(json!("vllm/vllm-openai:latest")))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        tag_err.contains("Use an immutable repository digest"),
+        "expected friendly digest guidance, got: {tag_err}"
+    );
+    assert_eq!(state.values(), &before);
+
+    let placeholder = format!("ghcr.io/nvidia/nemoclaw/vllm@sha256:{}", "0".repeat(64));
+    let placeholder_err = state
+        .answer(&capabilities, path, Some(json!(placeholder)))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        placeholder_err.contains("all-zero placeholder digest")
+            && placeholder_err.contains("service image"),
+        "expected service placeholder rejection, got: {placeholder_err}"
+    );
+    assert_eq!(state.values(), &before);
 }

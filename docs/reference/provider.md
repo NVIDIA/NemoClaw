@@ -35,7 +35,7 @@ OpenTofu selects their replacement without an SDK requirement that the desired p
 The compiled graph orders the gateway after protected storage.
 The SDK requires its independent storage binding, and the provider rechecks storage and process identity before replacement.
 Docker gateway storage independently binds signing and encryption keys.
-Its verified mountpoint supplies the process mount through OpenTofu.
+Its verified volume mounts at `/data` inside the gateway container through OpenTofu.
 Planning a new OpenShell object reaches no gateway, so the gateway and the objects it serves are planned together.
 Refreshing an existing object needs its gateway running.
 
@@ -90,7 +90,7 @@ The bundle pins these providers:
 None of them exposes ephemeral resources or provider functions.
 
 The NemoClaw providers' addresses are under `nvidia.github.io/nemoclaw`.
-The registry behind that address isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)): the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
+The registry behind that address isn't published: the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
 
 ### OpenShell Resources and Data Sources
 
@@ -111,8 +111,9 @@ For mutual TLS, it also takes the `tls_certificate_env` and `tls_key_env` variab
 Its `ref` carries those names, never their values.
 For a managed Kubernetes or OpenShift gateway, it takes `kubernetes`, the gateway's specification as JSON, instead of `endpoint` and the credential and TLS variables.
 The specification's `settings` hold the gateway's `target`, as in [the Kubernetes HCL example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.tf).
-Each provider that reaches such a gateway opens its own port forward on a free loopback port and keeps it open while OpenTofu runs.
-The forward uses the kubeconfig the specification names, or the service account of the pod it runs in when the specification names none, and the development credentials in the SDK's state directory.
+With `kubeconfig`, each provider opens a port forward on a free loopback port and keeps it open while OpenTofu runs.
+Without `kubeconfig`, the provider uses the pod's service account for Kubernetes API calls and connects to `https://<release>.<namespace>.svc:8080` without `pods/portforward`.
+The [pod](../build-deploy/kubernetes.md#running-nemoclaw-in-a-pod) needs DNS and network access to the gateway Service on port 8080.
 A literal object of the same shape, with `type = "openshell_gateway"`, also works where no data source is read, such as an SDK teardown graph.
 Objects keep their gateway connection in state, so refresh and removal reach the same gateway without provider configuration.
 Credential and TLS references update in place.
@@ -146,7 +147,7 @@ Other inputs are typed too:
   OpenShell merges that policy with the authored `policy` block and managed grants, and records the launch with the sandbox. It does not depend on the agent runtime that produced the launch.
   `fabric_harnesses` returns `launch_json` for its configured agent, and Fabric reads its agent name and runtime binding back from the launch metadata.
 - `openshell_sandbox`'s optional `driver_config` is OpenShell's per-driver sandbox configuration (`SandboxTemplate.driver_config`) as JSON text, usually from `jsonencode()`, keyed by driver, such as volume mounts.
-  It is passed through unchanged, so OpenShell's defaults apply. Refer to OpenShell's [driver configuration and mounts](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/sandboxes/runtimes.mdx).
+  It is passed through unchanged, so OpenShell's defaults apply. Refer to OpenShell's [driver configuration and mounts](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/sandboxes/runtimes.mdx).
   The gateway accepts it only when its driver allows driver configuration, which OpenShell disables by default, NemoClaw-installed gateways included.
   It is part of the sandbox's immutable specification: changing it, or a different configuration observed on the gateway, replaces the sandbox, as for the image. Refer to [change paths](../build-deploy/usage.md#choosing-the-change-path).
 - `openshell_sandbox`'s optional `service` blocks are OpenShell's sandbox service exposures: `name`, `target_port`, and optional `authorization_mode` (`STRIP` or `BEARER_PASSTHROUGH`).
@@ -156,8 +157,8 @@ Other inputs are typed too:
   Creating a sandbox waits, within the 120-second startup deadline, for it to load its policy, so a policy changed after the first apply is drift. A sandbox that has not loaded one by then, one that exited, and one whose configuration OpenShell rejected are recorded without a hash, and the next apply that finds the policy loaded records it.
   A plan that changes the network rules leaves the hash unknown. The update sends the declared rules with the loaded policy's filesystem paths, OpenShell's own included, and waits the same way for the sandbox to load them. If the sandbox fails to load the new policy, the update restores the previous one and fails.
   A hash that changed together with the policy input the sandbox records, as after an update whose reply was lost, is recorded rather than reported as drift.
-- The computed `exited` and `stopped` record why OpenShell reports that the sandbox is not running: its phase, reason code, and main-process exit code, or `unknown`.
-  A sandbox that recorded a `policy_hash` and was stopped without a main-process exit code, as after its Kubernetes Pod was deleted or evicted or its container was killed for exceeding its memory limit, records it in `stopped`, and the plan updates the sandbox: the update stops and starts it, which keeps its ID. Any other records it in `exited`, and the plan replaces the sandbox.
+- The computed `exited` and `stopped` attributes record why OpenShell reports that the sandbox is not running: its phase, reason code, and main-process exit code, or `unknown`.
+  A sandbox that recorded a `policy_hash` and was stopped without a main-process exit code, as after its Kubernetes Pod was deleted or evicted or after `openshell sandbox stop`, records it in `stopped`, and the plan updates the sandbox: the update stops and starts it, which keeps its ID. Any other records it in `exited`, and the plan replaces the sandbox.
   A sandbox that does not load its policy again after the restart is recorded without a hash, so the next plan replaces it.
 - The computed `service_urls` maps each service name to the URL the gateway reports for it, such as `openshell_sandbox.researcher.service_urls["research"]`. A service the gateway reports without a URL has no entry. A plan that changes the `service` blocks leaves it unknown until apply.
 - `openshell_sandbox` requires `owner`, the owner of its workspace, such as `openshell_workspace.example.owner`; plan rejects a sandbox without it.
@@ -310,7 +311,7 @@ A literal IP grants only that address.
 A DNS name receives no private-network grant.
 `binaries` must list the absolute paths of the callers allowed to use the credential.
 
-The provider resolves the host variable during apply and sends its value to OpenShell's credential store.
+During apply, the provider resolves the [credential reference](#credential-digests) and sends the value to OpenShell's credential store.
 OpenTofu state and the exported `ref` contain the variable name and a [digest](#credential-digests) of the value, never the value itself.
 OpenShell projects a credential placeholder into `NEMOCLAW_API_BOOKING_KEY` for `name = "booking"`.
 The agent does not receive the stored credential value.
@@ -322,7 +323,7 @@ The registration is named `booking` and its profile `nemoclaw-api-booking`.
 Changing `credential_env` updates the stored credential in place on the next apply, retaining the registration and attached sandbox.
 A new value behind the same host variable updates the registration in place, as [credential digests](#credential-digests) describes.
 Credential propagation to an already-running client has not been qualified.
-Plan reads the host variable only to check it against the digest, and only when its environment holds the variable.
+Plan reads the credential only to check it against the digest.
 A missing profile is recreated in place.
 A missing registration replaces the reconstructible pair without replacing its sandbox.
 Foreign ownership or an incomplete observation stops planning.
@@ -339,8 +340,10 @@ OpenShell can't report a registered value, so the provider records the digest wh
 The schema marks it sensitive, so plans hide it.
 It is empty for a registration without a credential or with a `credential_source`.
 
-When a plan's environment holds the variable `credential_env` names and its value doesn't match the digest, the plan updates the registration in place and leaves `credential_digest` unknown, and apply registers the value and records its digest.
-A plan whose environment doesn't hold the variable keeps the digest and plans no change.
+For `credential_env = "NAME"`, the provider uses a nonempty `NAME` first, then the file that `NAME_FILE` names, following the [CLI's resolution rules](cli.md#credential-resolution).
+If the resolved value doesn't match the digest, plan proposes an in-place update and leaves `credential_digest` unknown.
+Apply records the digest of the value it sent, so if the file changes during registration, the next plan detects the new value.
+If plan can't read the credential, it keeps the recorded digest and proposes no change for that value.
 A changed `credential_env` also leaves the digest unknown.
 
 The provider never replaces a sandbox for a new credential.
@@ -372,7 +375,10 @@ It provides these gateway installation types:
 
 `openshell_podman_gateway` also requires the gateway `endpoint`, an HTTP origin with an unprivileged loopback port.
 `openshell_gateway_storage` requires `endpoint` for Podman and rejects it for Docker, whose gateway data does not depend on the listen port.
-It returns the volume's `data_path`.
+It returns the default container path `data_path` and the volume's absolute `mountpoint` on the engine host.
+The Podman gateway's computed `storage_migration` is empty when sandbox storage is exposed at the engine host path.
+For a gateway with the older container-only storage path, planning reports a reason and replaces the gateway container.
+Apply the original configuration with its retained state directory to recover; replacement keeps the storage volume, bridge, signing identity, and credential encryption key.
 The storage volume, bridge network, and initialization labels derive from `name`, `owner`, and the other settings, so changing any of them requires new storage.
 Planning new storage, or a new Podman gateway, fails when another network on the engine overlaps `network_cidr`.
 The deployment's own network, found by name and owner, does not count.
@@ -913,6 +919,15 @@ resource "docker_container" "gateway" {
 }
 ```
 
+For [additional destination CAs](../build-deploy/usage.md#trusting-private-https-destinations-on-docker), set `additional_ca_bundle_env` to the name of a client environment variable holding the path of the PEM file.
+Keep the default data mount and pass `openshell_gateway_storage.gateway.mountpoint` as the data source's `mountpoint`.
+Mount the same volume's `state` subdirectory at that path.
+This gives OpenShell a short socket path and keeps its credential store and sandbox state in place when you add or remove the bundle.
+Bind `<mountpoint>/openshell/network-supervisor` from the host to the same absolute path inside the gateway.
+OpenShell stages the certificates there and asks Docker to mount them into each network supervisor.
+Upload the resulting `additional_ca_bundle` to `/nemoclaw-destination-ca.pem` with permissions `0444` alongside the gateway's `config_file` at `data_path/gateway.toml`.
+OpenTofu stores these public certificates in state.
+
 The gateway reads its configuration and database under `data_path` and listens on all container addresses at the endpoint's port.
 Generated graphs also run the container as `0:0` and give it:
 
@@ -1110,7 +1125,7 @@ The Docker and Helm providers have fixed release versions and checksum-pinned na
 
 ## Direct OpenTofu Usage
 
-The providers are not published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+The providers are not published.
 Refer to [compatibility](compatibility.md) for the supported examples, import, adoption, state backends, and what each release guarantees.
 [Using the Providers From Your Own OpenTofu Project](../build-deploy/opentofu-project.md) covers installation, state, pipelines, credentials, and what the CLI and SDK add.
 

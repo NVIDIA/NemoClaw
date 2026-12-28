@@ -5,7 +5,7 @@
 //! and labels, without pulling it or starting anything.
 use crate::{Error, ObservationError, docker::Connections, provider::ConfiguredBackend};
 use async_trait::async_trait;
-use nemoclaw_sdk::discovery::{ObservationStatus, RuntimeImageObservation};
+use nemoclaw_discovery::{ObservationStatus, RuntimeImageObservation};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tf_provider::{

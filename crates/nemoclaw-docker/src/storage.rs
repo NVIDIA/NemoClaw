@@ -200,7 +200,7 @@ mod operations {
                 ..Default::default()
             })
             .await
-            .map_err(|error| crate::remote(&error))?;
+            .map_err(|error| engine.remote(&error))?;
         observe_storage(storage, engine, id).await?.ok_or(Error::Conflict(
                 "cannot observe persistent storage after creation; keep the state directory and run apply again with the same configuration",
             ))

@@ -184,12 +184,12 @@ fn a_missing_service_image_reports_the_digest_pin_rule_at_its_service() {
 
 fn local_yaml() -> String {
     std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/agents/local.yaml"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config/local.yaml"),
     )
     .unwrap()
 }
 
-/// `examples/agents/local.yaml` after `edit`, which must change it.
+/// The local test fixture after `edit`, which must change it.
 fn edited(edit: impl FnOnce(String) -> String) -> String {
     let original = local_yaml();
     let text = edit(original.clone());
@@ -209,7 +209,7 @@ fn rejection(text: &str) -> String {
     Document::parse(text.as_bytes()).unwrap_err().to_string()
 }
 
-const WEB_SEARCH: &str = "  integrations:\n    search:\n      kind: webSearch\n      provider: brave\n      credential:\n        env: BRAVE_API_KEY\n  sandboxes:\n";
+const SEARCH_API: &str = "  integrations:\n    search:\n      kind: api\n      endpoints: [https://api.search.brave.com]\n      credential:\n        env: BRAVE_API_KEY\n  sandboxes:\n";
 
 #[test]
 fn schema_rules_without_their_own_message_still_explain_the_failure() {
@@ -231,7 +231,7 @@ fn schema_rules_without_their_own_message_still_explain_the_failure() {
         ),
         (
             edited(|yaml| {
-                yaml.replace("  sandboxes:\n", WEB_SEARCH).replace(
+                yaml.replace("  sandboxes:\n", SEARCH_API).replace(
                     "        name: main\n",
                     "        name: main\n        integrationRefs: [search, search]\n",
                 )
@@ -254,8 +254,8 @@ fn schema_rules_without_their_own_message_still_explain_the_failure() {
         (
             edited(|yaml| {
                 yaml.replace(
-                    "        ref: nc-fabric@sha256:",
-                    "        metadata:\n          env: IMAGE_METADATA\n        ref: nc-fabric@sha256:",
+                    "        ref: nc-multi-models@sha256:",
+                    "        metadata:\n          env: IMAGE_METADATA\n        ref: nc-multi-models@sha256:",
                 )
             }),
             "spec.sandboxes.assistant.image",
@@ -289,27 +289,27 @@ fn a_tag_that_names_no_variant_lists_the_allowed_values() {
     let text = edited(|yaml| {
         yaml.replace(
             "  sandboxes:\n",
-            &WEB_SEARCH.replace("kind: webSearch", "kind: websearch"),
+            &SEARCH_API.replace("kind: api", "kind: webSearch"),
         )
     });
     assert_eq!(
         rejection(&text),
         format!(
-            "spec.integrations.search.kind ({}): must be one of: api, webSearch",
-            position_of(&text, "websearch")
+            "spec.integrations.search.kind ({}): must be one of: api",
+            position_of(&text, "webSearch")
         )
     );
     let text = edited(|yaml| {
         yaml.replace(
             "  sandboxes:\n",
-            &WEB_SEARCH.replace("      kind: webSearch\n", ""),
+            &SEARCH_API.replace("      kind: api\n", ""),
         )
     });
     assert_eq!(
         rejection(&text),
         format!(
-            "spec.integrations.search ({}): required field: \"kind\"; must be one of: api, webSearch",
-            position_of(&text, "provider: brave")
+            "spec.integrations.search ({}): required field: \"kind\"; must be one of: api",
+            position_of(&text, "endpoints: [https://api.search.brave.com]")
         )
     );
 }

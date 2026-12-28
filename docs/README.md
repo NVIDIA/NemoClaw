@@ -28,9 +28,9 @@ On Windows, the first-reply tutorials run in WSL2, not in the native Windows CLI
 |---|---|
 | Check client, runtime, and model-host requirements | [Checking Prerequisites](get-started/prerequisites.md) |
 | Install, upgrade, or uninstall the CLI using a platform installer or archive | [Installing the CLI](get-started/install.md) |
-| Deploy OpenClaw from the release with local Docker and NVIDIA Endpoints, or with existing services | [Deploying Your First OpenClaw Agent](get-started/first-deployment.md) |
+| Deploy OpenClaw or Hermes from the release with onboarding and local Docker, or with existing services | [Deploying Your First Agent](get-started/first-deployment.md) |
 | Build from source and deploy Hermes with a managed Docker gateway on an Apple silicon Mac or in WSL2 | [Onboarding From Source on macOS or WSL2](get-started/from-source.md) |
-| Write YAML for a separate deployment | [Authoring Deployment YAML With Onboarding](get-started/onboard.md) |
+| Write YAML for a separate deployment | [Authoring and Launching a Deployment With Onboarding](get-started/onboard.md) |
 | Evaluate NemoClaw v0 settings without changing the original deployment | [Evaluating NemoClaw Agent Configs Alongside NemoClaw v0](get-started/migration.md) |
 
 ## Building and Deploying
@@ -45,6 +45,7 @@ Choose the guide for the artifact or deployment operation you need to perform.
 | Run the providers from your own OpenTofu project and pipelines | [Your Own OpenTofu Project](build-deploy/opentofu-project.md) |
 | Deploy on Kubernetes with a managed or an external gateway | [Kubernetes Deployment](build-deploy/kubernetes.md) |
 | Deploy on OpenShift | [OpenShift Deployment](build-deploy/openshift.md) |
+| Run several teams' agents on one Kubernetes or OpenShift cluster | [Tenancy](build-deploy/tenancy.md) |
 | Share or inline definitions | [Definitions and References](build-deploy/configuration-references.md) |
 | Retain data and clean up safely | [Deployment State](build-deploy/state.md) |
 | Run an application-owned container on managed Docker | [Container Service](build-deploy/container-services.md) |
@@ -56,6 +57,7 @@ Configure the agent and its inference connection, then verify a reply through a 
 | Reader goal | Guide |
 |---|---|
 | Select and invoke an agent | [Agent Runtimes](agents-inference/agents.md) |
+| Connect an agent to Slack, Discord, Telegram, or Microsoft Teams | [Messaging Channels](agents-inference/messaging.md) |
 | Reach a native interface | [Agent Interfaces](agents-inference/interfaces.md) |
 | Configure model connections and verify a request | [Inference](agents-inference/inference.md) |
 | Select a managed model | [Models](agents-inference/models.md) |

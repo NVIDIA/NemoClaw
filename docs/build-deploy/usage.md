@@ -169,7 +169,7 @@ The typed `ollama` and `vllm` kinds use the same assembly base but retain their 
 ### Configuring a Managed Gateway
 
 `spec.gateway.config` passes OpenShell gateway settings to a managed gateway in the format of the OpenShell Helm chart's `gatewayConfig` value.
-Each key names a table of OpenShell's [gateway configuration](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/configuration.mdx) and holds that table's fields.
+Each key names a table of OpenShell's [gateway configuration](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx) and holds that table's fields.
 Nested maps become inline tables, and a list of maps becomes an array of tables.
 
 ```yaml
@@ -186,7 +186,7 @@ gateway:
 
 Docker and Podman gateways write these tables into their configuration file beside the keys NemoClaw sets.
 Kubernetes and OpenShift gateways pass them to the chart's `gatewayConfig`, where they can override NemoClaw's `workspace_mode` and `workspace_default_storage_size` defaults, and the chart keeps the settings it derives from Kubernetes resources.
-See OpenShell's [chart configuration guide](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/migrate-gateway-config.mdx).
+See OpenShell's [chart configuration guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/migrate-gateway-config.mdx).
 Plan rejects a setting that replaces a key NemoClaw manages, such as the gateway's authentication, signing paths, or the driver's images.
 OpenShell validates the rest when the gateway starts: an unknown or misplaced field in the selected driver's table stops the gateway, and tables for other drivers are ignored.
 A change replaces a Docker or Podman gateway's container, which receives the new file and keeps the gateway's data, and upgrades a Kubernetes gateway's chart release.
@@ -198,6 +198,41 @@ Don't put secrets in it.
 Plans and state show it.
 An external gateway takes no `config`.
 Its operator configures it.
+
+### Trusting Private HTTPS Destinations on Docker
+
+If an internal certificate authority (CA) signs a service's HTTPS certificate, point a managed Docker gateway at a PEM file of public CA certificates.
+For example, to reach a private desktop service, set `DESKTOP_CA_FILE` to the path of that file on the machine running NemoClaw.
+Add the reference to your gateway.
+
+```yaml
+spec:
+  gateway:
+    management: managed
+    target:
+      docker:
+        additionalCaBundle:
+          env: DESKTOP_CA_FILE
+```
+
+Use a regular file with no private keys or other material.
+The configuration and its export carry only the variable name.
+OpenTofu plans and state contain the certificates.
+NemoClaw copies the file into the gateway with read-only permissions and sets OpenShell's `openshell.supervisor.network.additional_ca_bundle` for you.
+OpenShell needs the same path to its staged certificates inside the gateway and on the Docker host.
+Use a Docker engine that supports mounting a volume subdirectory.
+The volume mountpoint can take up to 67 bytes, leaving room for OpenShell's driver socket on Linux.
+
+Every sandbox on this gateway trusts these CAs for every destination its policy permits.
+Grant access to the service separately and use a hostname that matches its certificate.
+The bundle leaves host trust, gateway client TLS, and upstream proxy trust unchanged.
+
+To rotate certificates, replace the file contents and run plan and apply again.
+To remove this trust, delete `additionalCaBundle` and apply.
+Either change replaces the gateway container and keeps its storage.
+OpenShell recreates the network supervisors for running sandboxes with the current trust settings.
+Wait for the sandboxes to become ready, then run plan and apply again to restart any stopped Fabric agents before making another change.
+Review the [restart behavior](#configuring-a-managed-gateway) before applying.
 
 ### Letting APF Author Sandbox Policy
 
@@ -547,7 +582,7 @@ A failed start might have left a runtime running, so the next apply creates the 
 When Fabric rejected the configuration, correct the settings before reapplying.
 An invocation failure can also leave a runtime unusable.
 Unless Fabric's check reports it stopped, an unchanged apply leaves it alone.
-To recover from that, or from a sandbox that stopped or exited, see [workload replacement](#replacing-workloads-after-an-unusable-runtime).
+To recover from that, or from a sandbox that stopped or exited, refer to [workload replacement](#replacing-workloads-after-an-unusable-runtime).
 A sandbox in `Error` can still block apply, but its saved identity permits [teardown](#destroying) without a successful reapply.
 Changing a rejected sandbox policy or image doesn't authorize replacement.
 Follow the [change constraints](#choosing-the-change-path).
@@ -618,16 +653,16 @@ See [Diagnosing and Recovering a Stopped Runtime](../agents-inference/models.md#
 
 ### Replacing Workloads After an Unusable Runtime
 
-When OpenShell reports that a sandbox that ran was stopped without a main-process exit code, `nemoclaw plan` restarts that sandbox in place and says why, such as `sandbox stopped: SANDBOX_PHASE_ERROR, reason PodSucceeded, exit code unknown`.
-This happens on Kubernetes after its Pod is deleted or evicted, as during a node drain, or after its container is killed for exceeding its [memory limit](../agents-inference/agents.md#cpu-and-memory-limits).
+When OpenShell reports that a sandbox that ran was stopped without a main-process exit code, `nemoclaw plan` restarts that sandbox in place and says why, such as `sandbox stopped: SANDBOX_PHASE_ERROR, reason PodTerminating, exit code unknown` or `PodSucceeded`.
+This happens on Kubernetes after its Pod is deleted or evicted, as during a node drain, or when its container is killed without a reported exit code.
 It also happens after its gateway restarts without starting it again, or after `openshell sandbox stop`.
 Apply stops and starts the sandbox, which keeps its ID, and then starts its agent's runtime again, which begins a new conversation.
-On Kubernetes, the sandbox starts in a new Pod, so files outside mounted volumes don't survive.
-If the sandbox doesn't run again, the next plan replaces it.
+On Kubernetes, the sandbox starts in a new Pod, so files outside mounted volumes do not survive.
+If the sandbox does not run again, the next plan replaces it.
 
 When OpenShell reports that a sandbox exited, as when its main process exited, `nemoclaw plan` replaces that sandbox and says why, such as `sandbox exited: SANDBOX_PHASE_ERROR, reason ContainerExited, exit code 1`.
 Read why it exited with `openshell logs SANDBOX --source sandbox` before applying.
-See [native logs](../observability/troubleshooting.md#reading-native-service-logs).
+Refer to [native logs](../observability/troubleshooting.md#reading-native-service-logs).
 **The replacement deletes that sandbox's files and conversation history.**
 
 Use the rest of this path when an agent runtime is unusable after an invocation failure while its sandbox still runs, as after a gateway restart, and you choose to replace it.

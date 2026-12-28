@@ -63,9 +63,10 @@ fn inputs(query: &DiscoveryQuery) -> Result<(&'static str, &'static str, Value),
         DiscoveryQuery::Gateway(_)
         | DiscoveryQuery::Credential(_)
         | DiscoveryQuery::Inference(_)
-        | DiscoveryQuery::AgentImages(_) => {
+        | DiscoveryQuery::AgentImages(_)
+        | DiscoveryQuery::RuntimeImages(_) => {
             unreachable!(
-                "a plan reads the gateway, credentials, and model catalogs outside its discovery reads, and lists no agent images"
+                "a plan reads the gateway, credentials, and model catalogs outside its discovery reads, and lists no agent or runtime images"
             )
         }
     })
@@ -186,8 +187,10 @@ pub(crate) fn populate(graph: &mut Value, document: &Document) -> Result<(), Con
                     metadata_env.is_none() && !engine.is_empty() && !driver.is_kubernetes();
                 // The plan pulls this image before the reads that need its
                 // label, so an engine that doesn't hold it yet passes here.
+                // An engine that can't be reached fails its own read, which
+                // names the engine and the fix; image advice would mislead.
                 let condition = if pulled {
-                    "${self.runtime_json != \"\" || self.status == \"unavailable\"}"
+                    "${self.runtime_json != \"\" || self.status == \"unavailable\" || startswith(coalesce(jsondecode(self.observation_json).reason, \"\"), \"Cannot connect to engine\")}"
                 } else {
                     "${self.runtime_json != \"\"}"
                 };
@@ -222,9 +225,11 @@ pub(crate) fn populate(graph: &mut Value, document: &Document) -> Result<(), Con
                     graph["data"]["fabric_harness"][sandbox.name] = harness;
                 }
             }
-            DiscoveryQuery::Credential(_) | DiscoveryQuery::AgentImages(_) => {
+            DiscoveryQuery::Credential(_)
+            | DiscoveryQuery::AgentImages(_)
+            | DiscoveryQuery::RuntimeImages(_) => {
                 unreachable!(
-                    "a plan reads credentials separately from its provider reads, and lists no agent images"
+                    "a plan reads credentials separately from its provider reads, and lists no agent or runtime images"
                 )
             }
         }

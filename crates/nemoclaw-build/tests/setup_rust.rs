@@ -176,3 +176,36 @@ fn an_installer_that_differs_from_the_pin_is_not_run() {
     assert_eq!(runner.log("rustup-init"), None);
     assert!(!runner.path("github-path").exists());
 }
+
+#[test]
+fn hosted_runners_clear_pkg_config_path_for_the_shared_dependency_cache() {
+    let step = action()
+        .into_iter()
+        .find(|step| step["name"] == "Clear PKG_CONFIG_PATH for the shared dependency cache")
+        .expect("a step that clears PKG_CONFIG_PATH");
+    assert_eq!(step["shell"], "bash");
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("step.sh");
+    fs::write(&script, step["run"].as_str().unwrap()).unwrap();
+
+    for (environment, expected) in [
+        ("github-hosted", Some("PKG_CONFIG_PATH=\n")),
+        ("self-hosted", None),
+    ] {
+        let env_file = root.path().join(format!("env-{environment}"));
+        let output = Command::new(tool("bash"))
+            .args(["--noprofile", "--norc", "-eo", "pipefail"])
+            .arg(&script)
+            .env_clear()
+            .env("RUNNER_ENVIRONMENT", environment)
+            .env("GITHUB_ENV", &env_file)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read_to_string(&env_file).ok().as_deref(), expected);
+    }
+}

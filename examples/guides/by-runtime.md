@@ -22,6 +22,10 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## Hosted or operator-supplied endpoints
 
+- [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
+- [mcp.yaml](../features/mcp.yaml)
+- [noca.yaml](../features/noca.yaml)
+- [plugins.yaml](../features/plugins.yaml)
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
 - [openclaw.yaml](../onboarding/openclaw.yaml)

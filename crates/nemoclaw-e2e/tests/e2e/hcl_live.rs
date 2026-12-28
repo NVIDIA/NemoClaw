@@ -6,7 +6,8 @@
 //! run `probe` from this binary once per target through `tests/e2e/hcl/verifier`.
 //! OpenTofu installs providers that a case's own modules use, such as Helm for
 //! a kind case's fixtures, from the bundle. A kind case's `tests/e2e/hcl/kind`
-//! module runs `issuer` once for its existing OIDC issuer, and
+//! module runs `issuer` once for its existing OIDC issuer, and `gateway_ca`
+//! once for the CA of an external gateway it installed, and
 //! `tests/e2e/hcl/admission` runs `admission` to refuse, then allow,
 //! StatefulSets in a kind case's namespace. For `docker-dummy`, `case` also
 //! serves the external middleware and HTTP effect recorder that the case's
@@ -47,14 +48,18 @@ async fn supervised_case() {
     let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
     let reports = run.join("reports");
     fs::create_dir_all(&reports).unwrap();
-    let receipt = |started, stopped| {
+    let receipt = |started, stopped, terminated| {
         let mut file = tempfile::NamedTempFile::new_in(&reports).unwrap();
-        serde_json::to_writer(&mut file, &json!({"started":started,"stopped":stopped})).unwrap();
+        serde_json::to_writer(
+            &mut file,
+            &json!({"started":started,"stopped":stopped,"terminated":terminated}),
+        )
+        .unwrap();
         file.persist(reports.join("processes.json")).unwrap();
     };
     // Fail closed if the supervisor itself is killed before it can confirm
     // shutdown; never turn missing or partial evidence into permission to clean.
-    receipt(true, false);
+    receipt(true, false, false);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -83,10 +88,10 @@ async fn supervised_case() {
     )
     .await
     .expect("cannot supervise live case; preserve this run");
-    receipt(outcome.started, outcome.stopped);
+    receipt(outcome.started, outcome.stopped, outcome.terminated);
     assert!(
         outcome.stopped,
-        "command shutdown unconfirmed; preserve this run"
+        "graceful command shutdown unconfirmed; state-based destroy disabled"
     );
     assert!(
         !outcome.interrupted,
@@ -147,6 +152,20 @@ async fn case() {
                 "another deployment is still running"
             );
         }
+    }
+    #[cfg(unix)]
+    let config = if let Some(profile) = expected_express_profile(&case) {
+        let destination = if persistent {
+            PathBuf::from(&config)
+        } else {
+            work.join("express.yaml")
+        };
+        author_express(&bundle, &work, profile, &destination);
+        destination.to_string_lossy().into_owned()
+    } else {
+        config
+    };
+    if persistent {
         let mut document: Value =
             serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
         let ids = docker(&["network", "ls", "--quiet"]);
@@ -194,6 +213,22 @@ async fn case() {
         }
         None
     };
+    // A case the host model cache supports also starts from the engine caches
+    // that earlier successful cases kept on this engine.
+    let local_docker = || {
+        let mut docker = Command::new("docker");
+        docker.args(["--host", "unix:///var/run/docker.sock"]);
+        docker
+    };
+    let engine_cache = model_cache.as_ref().and_then(|_| {
+        let workspace = Document::parse(fs::File::open(&config).unwrap())
+            .unwrap()
+            .workspace();
+        nemoclaw_build::ci::engine_cache::EngineCache::of(&document, &workspace)
+    });
+    let restored = engine_cache
+        .as_ref()
+        .is_some_and(|cache| cache.restore(local_docker));
     // The dummy case's middleware and effect recorder listen on the ports its
     // document names until the case ends, including after a failed run block.
     let _middleware = if case == "docker-dummy" {
@@ -217,7 +252,7 @@ async fn case() {
         None
     };
     let context = json!({
-        "config": fs::canonicalize(config).unwrap(),
+        "config": fs::canonicalize(&config).unwrap(),
         "state_dir": run.join("deployment"),
         "cli": bundle.root().join("bin").join(nemoclaw_sdk::bundle::executable("nemoclaw")),
         "probe_executable": std::env::current_exe().unwrap(),
@@ -306,6 +341,29 @@ async fn case() {
             finished.expect("host model cache cleanup failed; preserve this run for recovery");
         }
     }
+    if let Some(cache) = &engine_cache {
+        let published = succeeded && cache.publish(local_docker);
+        fs::write(
+            reports.join("engine-cache.json"),
+            json!({"restored": restored, "published": published}).to_string(),
+        )
+        .unwrap();
+    }
+    // The job's cleanup removes a failed case's service containers, so keep
+    // the end of their logs in the run's private state first.
+    if persistent
+        && !succeeded
+        && let Ok(file) = fs::File::open(&config)
+        && let Ok(parsed) = Document::parse(file)
+    {
+        nemoclaw_build::ci::service_logs::retain(
+            local_docker,
+            &document,
+            &parsed.workspace(),
+            &run.join("deployment"),
+        )
+        .await;
+    }
     assert!(tested.unwrap().success(), "tofu test failed");
     // tofu test exits successfully even when it cannot destroy the state its
     // run blocks created; it then writes that state here
@@ -316,6 +374,337 @@ async fn case() {
         "tofu test could not clean up its run blocks' state; see errored_test.tfstate in {}",
         root.display()
     );
+}
+
+/// The hardware profile expected from `nemoclaw onboard --express` for an
+/// Express live case, or `None` for cases that deploy their checked-in file.
+#[cfg(unix)]
+fn expected_express_profile(case: &str) -> Option<&'static str> {
+    match case {
+        "dgx-spark-express" => Some("dgx-spark"),
+        "dgx-station-express" => Some("dgx-station"),
+        _ => None,
+    }
+}
+
+/// The 64-hex SHA-256 digest of a digest-pinned image reference.
+#[cfg(unix)]
+fn image_digest(reference: &str) -> Option<&str> {
+    let (_, hex) = reference.rsplit_once("@sha256:")?;
+    (hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// The `sha256:<12 hex>` abbreviation `nemoclaw onboard` leads agent image
+/// choices with, and that also appears in full runtime image references.
+#[cfg(unix)]
+fn short_digest(reference: &str) -> Option<String> {
+    Some(format!("sha256:{}", image_digest(reference)?.get(..12)?))
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpressAction {
+    Down,
+    Enter,
+    Save,
+    NotFound,
+}
+
+/// Decides the next key to send to `nemoclaw onboard --express` from the
+/// rendered 40-by-120 terminal screen.
+#[cfg(unix)]
+struct ExpressDriver {
+    expected_agent: Option<String>,
+    expected_runtime: Option<String>,
+    answered_agent: bool,
+    answered_runtime: bool,
+    agent_steps: usize,
+    runtime_steps: usize,
+}
+
+#[cfg(unix)]
+fn active_choice_line(screen: &str) -> Option<&str> {
+    screen.lines().find(|line| {
+        line.contains('●') && !line.contains("Sandbox image") && !line.contains("Service image")
+    })
+}
+
+#[cfg(unix)]
+impl ExpressDriver {
+    fn new(expected_agent: Option<String>, expected_runtime: Option<String>) -> Self {
+        Self {
+            expected_agent,
+            expected_runtime,
+            answered_agent: false,
+            answered_runtime: false,
+            agent_steps: 0,
+            runtime_steps: 0,
+        }
+    }
+
+    fn next_action(&mut self, screen: &str) -> Option<ExpressAction> {
+        // Match the fixed footer ("Enter  save") rather than the scrollable
+        // body so long review reasons cannot clip it off a 40-row terminal.
+        if screen.contains("Ready to set up") && screen.contains("Enter  save") {
+            return Some(ExpressAction::Save);
+        }
+        let active = active_choice_line(screen)?;
+        let choose = |expected: Option<&str>, steps: &mut usize, answered: &mut bool| {
+            let Some(digest) = expected.and_then(short_digest) else {
+                *answered = true;
+                return ExpressAction::Enter;
+            };
+            let selected_matches = active.contains(&digest)
+                || screen
+                    .lines()
+                    .any(|line| line.contains("Selected image:") && line.contains(&digest));
+            if selected_matches {
+                *answered = true;
+                ExpressAction::Enter
+            } else if active.contains("Type another image") || *steps >= 128 {
+                ExpressAction::NotFound
+            } else {
+                *steps += 1;
+                ExpressAction::Down
+            }
+        };
+        if !self.answered_runtime && screen.contains("Service image") {
+            Some(choose(
+                self.expected_runtime.as_deref(),
+                &mut self.runtime_steps,
+                &mut self.answered_runtime,
+            ))
+        } else if !self.answered_agent && screen.contains("Sandbox image") {
+            Some(choose(
+                self.expected_agent.as_deref(),
+                &mut self.agent_steps,
+                &mut self.answered_agent,
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+/// Author the deployment with `nemoclaw onboard --express` in a 40-by-120
+/// pseudo-terminal, selecting the candidate images bound in `destination`
+/// when multiple images exist on a persistent runner, confirm the review,
+/// validate the saved file, and copy it to `destination` so the host model
+/// cache and HCL scenario deploy what Express wrote.
+#[cfg(unix)]
+fn author_express(bundle: &Bundle, work: &Path, profile: &str, destination: &Path) {
+    use nix::pty::{Winsize, openpty};
+    use std::{io::Read as _, sync::Mutex, time::Instant};
+
+    // When Live / HCL bound candidate images into `destination`, require
+    // Express to select those exact digests so a persistent runner never
+    // tests a stale image from another run.
+    let expected_image = |pointer: &str| -> Option<String> {
+        let text = fs::read_to_string(destination).ok()?;
+        let value: Value = serde_saphyr::from_str(&text).ok()?;
+        let image = value.pointer(pointer)?.as_str()?;
+        (!image.is_empty() && !nemoclaw_sdk::config::is_placeholder_image(image))
+            .then(|| image.to_owned())
+    };
+    let expected_agent = expected_image("/spec/sandboxes/assistant/image/ref");
+    let expected_runtime = expected_image("/spec/services/super/image");
+
+    let output_path = work.join("express.yaml");
+    let _ = fs::remove_file(&output_path);
+    let size = Winsize {
+        ws_row: 40,
+        ws_col: 120,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let pty = openpty(Some(&size), None).unwrap();
+    let cli = bundle
+        .root()
+        .join("bin")
+        .join(nemoclaw_sdk::bundle::executable("nemoclaw"));
+    let mut command = Command::new(&cli);
+    command
+        .args(["onboard", "--express", "--write-only", "--output"])
+        .arg(&output_path)
+        .env("TERM", "xterm-256color")
+        .env("REDUCED_MOTION", "1")
+        .stdin(pty.slave.try_clone().unwrap())
+        .stdout(pty.slave.try_clone().unwrap())
+        .stderr(pty.slave.try_clone().unwrap());
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    drop(pty.slave);
+
+    // Emulate the 40-by-120 screen so ratatui's cursor-positioned differential
+    // updates assemble into complete rows instead of partial cell diffs.
+    let screen = Arc::new(Mutex::new((
+        vt100::Parser::new(size.ws_row, size.ws_col, 0),
+        String::new(),
+        Instant::now(),
+        0u64,
+    )));
+    let reader = {
+        let screen = Arc::clone(&screen);
+        let mut master = fs::File::from(pty.master.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let mut buffer = [0; 8192];
+            while let Ok(read @ 1..) = master.read(&mut buffer) {
+                let mut guard = screen.lock().unwrap();
+                guard.0.process(&buffer[..read]);
+                let contents = guard.0.screen().contents();
+                // Compare the body below the animated header so the header's
+                // hairline shimmer does not reset the frame-settle timer.
+                let body_changed = contents.lines().skip(4).ne(guard.1.lines().skip(4));
+                if !contents.trim().is_empty() && body_changed {
+                    guard.1 = contents;
+                    guard.2 = Instant::now();
+                    guard.3 += 1;
+                }
+            }
+        })
+    };
+    let mut master = fs::File::from(pty.master);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut driver = ExpressDriver::new(expected_agent.clone(), expected_runtime.clone());
+    let (mut last_step_at, mut last_step_seq, mut last_review_enter) =
+        (None::<Instant>, None::<u64>, None::<Instant>);
+    let mut trace = vec![format!(
+        "expected_agent={expected_agent:?} expected_runtime={expected_runtime:?}"
+    )];
+    let mut not_found = false;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        let (shown, quiet, seq) = {
+            let guard = screen.lock().unwrap();
+            (guard.0.screen().contents(), guard.2.elapsed(), guard.3)
+        };
+        // Wait for each frame to settle so discovery finishes before a key
+        // is sent.
+        if quiet < Duration::from_millis(300) {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        // Never send another navigation key until the TUI emits at least one
+        // frame after the previous key (or 5s elapse), so a slow redraw cannot
+        // queue duplicate Down keys and skip past the candidate image.
+        let ready_for_step = match (last_step_seq, last_step_at) {
+            (Some(prev_seq), Some(at)) => seq > prev_seq || at.elapsed() > Duration::from_secs(5),
+            _ => true,
+        };
+        let ready_for_save =
+            last_review_enter.is_none_or(|at| at.elapsed() > Duration::from_secs(3));
+        if shown.contains("Ready to set up") && shown.contains("Enter  save") {
+            if ready_for_save {
+                trace.push("action=Save".to_owned());
+                last_review_enter = Some(Instant::now());
+                let _ = master.write_all(b"\r");
+            } else {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        } else if ready_for_step {
+            let active_preview = active_choice_line(&shown)
+                .map(str::trim)
+                .unwrap_or("<none>");
+            match driver.next_action(&shown) {
+                Some(ExpressAction::Down) => {
+                    trace.push(format!("action=Down active={active_preview}"));
+                    last_step_at = Some(Instant::now());
+                    last_step_seq = Some(seq);
+                    let _ = master.write_all(b"\x1b[B");
+                }
+                Some(ExpressAction::Enter) => {
+                    trace.push(format!("action=Enter active={active_preview}"));
+                    last_step_at = Some(Instant::now());
+                    last_step_seq = Some(seq);
+                    let _ = master.write_all(b"\r");
+                }
+                Some(ExpressAction::Save) => {}
+                Some(ExpressAction::NotFound) => {
+                    trace.push(format!("action=NotFound active={active_preview}"));
+                    not_found = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    drop(master);
+    let _ = reader.join();
+    let transcript = {
+        let guard = screen.lock().unwrap();
+        let current = guard.0.screen().contents();
+        if current.trim().is_empty() {
+            guard.1.clone()
+        } else {
+            current
+        }
+    };
+    let report = format!("{}\n---\n{transcript}", trace.join("\n"));
+    fs::write(work.join("onboard-express.txt"), &report).unwrap();
+    assert!(
+        !not_found,
+        "candidate image digest was not offered by nemoclaw onboard --express:\n{report}"
+    );
+    assert!(
+        status.is_some_and(|status| status.success()),
+        "nemoclaw onboard --express failed ({status:?}):\n{report}"
+    );
+    let yaml = fs::read_to_string(&output_path).expect("nemoclaw onboard --express wrote no file");
+    Document::parse(yaml.as_bytes()).expect("Express wrote an invalid document");
+    let value: Value = serde_saphyr::from_str(&yaml).unwrap();
+    assert_eq!(
+        value
+            .pointer("/spec/services/super/hardware/profile")
+            .and_then(Value::as_str),
+        Some(profile),
+        "Express selected the wrong hardware profile:\n{yaml}"
+    );
+    assert_eq!(
+        value
+            .pointer("/spec/gateway/target/docker/engine")
+            .and_then(Value::as_str),
+        Some("unix:///var/run/docker.sock"),
+        "Express did not target the local Docker socket:\n{yaml}"
+    );
+    assert!(
+        nemoclaw_build::ci::model_cache::supports(&value),
+        "Express document is not eligible for the host model cache:\n{yaml}"
+    );
+    for (pointer, expected) in [
+        ("/spec/sandboxes/assistant/image/ref", expected_agent),
+        ("/spec/services/super/image", expected_runtime),
+    ] {
+        let image = value
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            !image.is_empty() && !nemoclaw_sdk::config::is_placeholder_image(image),
+            "Express left {pointer} unbound: {image}"
+        );
+        if let Some(expected) = expected {
+            assert_eq!(
+                image_digest(image),
+                image_digest(&expected),
+                "Express did not select this run's candidate image digest for {pointer}: \
+                 got {image}, expected {expected}"
+            );
+        }
+    }
+    if destination != output_path {
+        fs::copy(&output_path, destination).unwrap();
+    }
 }
 
 /// For a case that a row of `examples/scenarios.md` names, writes the QA
@@ -390,7 +779,7 @@ fn retained_cleanup() {
     assert_eq!(var("NEMOCLAW_HCL_PERSISTENT").as_deref(), Ok("true"));
     let document =
         Document::parse(fs::File::open(var("NEMOCLAW_HCL_DOCUMENT").unwrap()).unwrap()).unwrap();
-    // A cancelled run's containers still run, and its gateway can have left sandboxes.
+    // An interrupted run can leave running containers and gateway sandboxes.
     let force = var("NEMOCLAW_HCL_FORCE").as_deref() == Ok("true");
     let (uid, workspace) = (&document.metadata.uid, document.workspace());
     let owner = format!("label=nemoclaw.nvidia.com/uid={uid}");
@@ -1115,6 +1504,51 @@ fn issuer() {
         .unwrap();
 }
 
+/// Hand a kind case the CA of the external gateway that its kind module
+/// installed, as an operator hands it to clients: read `ca.crt` from the
+/// Secret that the chart's PKI job wrote, in the kubeconfig's current context,
+/// write it to a private file, and write that file's path to the private
+/// credentials file that the cli and verifier modules export as the case's
+/// `tls.ca` variable.
+#[tokio::test]
+#[ignore = "run by tests/e2e/hcl/kind for a case with an external gateway"]
+async fn gateway_ca() {
+    use k8s_openapi::api::core::v1::Secret;
+    let input = |name: &str| var(format!("NEMOCLAW_HCL_{name}")).unwrap();
+    let kubeconfig = PathBuf::from(input("KUBECONFIG"));
+    let context = kube::config::Kubeconfig::read_from(&kubeconfig)
+        .unwrap()
+        .current_context
+        .expect("the case's kubeconfig selects its cluster");
+    let target = nemoclaw_sdk::kubernetes::ClusterTarget {
+        kubeconfig,
+        context,
+    };
+    let client = nemoclaw_sdk::kubernetes::connect(&target).await.unwrap();
+    let secret = kube::Api::<Secret>::namespaced(client, &input("NAMESPACE"))
+        .get(&input("SECRET"))
+        .await
+        .unwrap();
+    let ca = secret
+        .data
+        .and_then(|mut data| data.remove("ca.crt"))
+        .expect("the chart's PKI job wrote the gateway's CA");
+    let private = |path: &Path, bytes: &[u8]| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut file = fs::OpenOptions::new();
+        file.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+        file.open(path).unwrap().write_all(bytes).unwrap();
+    };
+    let path = PathBuf::from(input("CA"));
+    private(&path, &ca.0);
+    private(
+        Path::new(&input("CREDENTIAL")),
+        path.to_str().unwrap().as_bytes(),
+    );
+}
+
 /// The message of the admission policy that `admission` creates: one word, so
 /// that OpenTofu's line wrapping can't split it in the CLI's error.
 const REFUSAL: &str = "nemoclaw-live-test-refuses-statefulsets";
@@ -1480,4 +1914,107 @@ fn page_globals_read_the_string_a_script_assigns() {
     );
     assert_eq!(page_global(page, "__HERMES_AUTH_REQUIRED__"), None);
     assert_eq!(page_global(page, "__HERMES_BASE_PATH__"), None);
+}
+
+/// Ratatui renders differential cursor-positioned cell updates without
+/// newlines: unchanged characters from earlier frames are not resent, and
+/// moving selection only flips `●`/`○` in place. Emulating the 40-by-120
+/// screen lets `ExpressDriver` step to the candidate image and save on review.
+#[cfg(unix)]
+#[test]
+fn express_driver_reads_differential_ratatui_frames_through_vt100() {
+    let stale = "f925239ed27767ba68613d4ff1966f11df79748b121ec9f0e67c8a6ed42fdd5f";
+    let candidate_agent = "e3f565edb694425583ab822fb798ef224ecd7dad2817c44c0f17d79f02a412aa";
+    let candidate_runtime = "bbce8af2639beccc3efb9bba74a38fc681615ef045235a88ae53e44fcae854e9";
+    let mut driver = ExpressDriver::new(
+        Some(format!("nc-fabric@sha256:{candidate_agent}")),
+        Some(format!("nc-prototype-vllm@sha256:{candidate_runtime}")),
+    );
+    let mut parser = vt100::Parser::new(40, 120, 0);
+
+    // Frame 1: Sandbox image with stale image first and candidate second,
+    // positioned via CSI H with no newlines (as ratatui emits).
+    parser.process(
+        format!(
+            "\x1b[?1049h\x1b[4;5HSandbox image  ⟦ 1 ⟧\
+             \x1b[8;5H  ●  sha256:{} · ghcr.io/nvidia/nemoclaw/v1-ci:openclaw-old\
+             \x1b[9;5H  ○  sha256:{} · nc-fabric:openclaw, nc-live-images:openclaw\
+             \x1b[39;5H↑/↓  choose     Enter  continue     ←  back     Esc  exit",
+            &stale[..12],
+            &candidate_agent[..12],
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Down)
+    );
+
+    // Frame 2: Down only flips the bullets in place without resending digests.
+    parser.process(b"\x1b[8;7H\xe2\x97\x8b\x1b[9;7H\xe2\x97\x8f");
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Enter)
+    );
+
+    // Frame 3: Service image before runtime discovery settles (no choices yet),
+    // updating only changed characters (e.g. '1' -> '2' inside ⟦ 2 ⟧).
+    parser.process(
+        "\x1b[4;5HService\x1b[4;22H2\x1b[8;1H\x1b[2K\x1b[9;1H\x1b[2K\
+         \x1b[39;5HType to answer     Enter  continue     ←  back     Esc  exit"
+            .as_bytes(),
+    );
+    assert_eq!(driver.next_action(&parser.screen().contents()), None);
+
+    // Frame 4: Service image once multiple runtime images arrive, with a stale
+    // runtime first and the candidate runtime second.
+    parser.process(
+        format!(
+            "\x1b[8;5H  ●  nc-prototype-vllm@sha256:{stale}\
+             \x1b[9;5H  ○  nc-prototype-vllm@sha256:{candidate_runtime}"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Down)
+    );
+    parser.process("\x1b[8;7H○\x1b[9;7H●".as_bytes());
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Enter)
+    );
+
+    // Frame 5: Review screen reusing unchanged 'e' in "Review" and 'e'/'a' in
+    // "Enter  save" (the exact diff pattern that broke stream stripping).
+    parser.process(
+        "\x1b[4;5HR\x1b[4;7Hady to set up openclaw\x1b[K\
+         \x1b[39;5HEnt\x1b[39;9Hr  s\x1b[39;14Hve     ↑/↓  scroll\x1b[K"
+            .as_bytes(),
+    );
+    assert_eq!(
+        driver.next_action(&parser.screen().contents()),
+        Some(ExpressAction::Save)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn express_driver_reports_not_found_instead_of_entering_custom_image_input() {
+    let candidate = "e3f565edb694425583ab822fb798ef224ecd7dad2817c44c0f17d79f02a412aa";
+    let mut driver = ExpressDriver::new(Some(format!("nc-fabric@sha256:{candidate}")), None);
+    let screen = "Sandbox image  ⟦ 1 ⟧\n  ○  sha256:f925239ed277\n  ●  Type another image\n";
+    assert_eq!(driver.next_action(screen), Some(ExpressAction::NotFound));
+}
+
+#[cfg(unix)]
+#[test]
+fn image_digest_compares_candidate_digests_across_repository_aliases() {
+    let digest = "e3f565edb694425583ab822fb798ef224ecd7dad2817c44c0f17d79f02a412aa";
+    assert_eq!(
+        image_digest(&format!("nc-live-images@sha256:{digest}")),
+        image_digest(&format!("nc-fabric@sha256:{digest}"))
+    );
+    assert_eq!(image_digest("nc-fabric:openclaw"), None);
+    assert_eq!(image_digest("nc-fabric@sha256:short"), None);
 }

@@ -1,13 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 use crate::transport::Fixture;
-use nemoclaw_discovery::observe_endpoint;
-use nemoclaw_sdk::{
-    ObservationError, Secrets,
-    config::InferenceApi,
-    discovery::ObservationStatus,
-    inference_discovery::{AuthenticationStatus, EndpointRequest},
+use nemoclaw_backend::{ObservationError, Secrets};
+use nemoclaw_discovery::{
+    AuthenticationStatus, EndpointRequest, ObservationStatus, observe_endpoint,
 };
+use nemoclaw_openshell::profile::InferenceApi;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 struct Missing;

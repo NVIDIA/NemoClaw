@@ -12,7 +12,9 @@ use std::{
 };
 
 pub mod diagnostics;
+pub mod engine_cache;
 pub mod model_cache;
+pub mod service_logs;
 #[cfg(unix)]
 pub mod supervised;
 

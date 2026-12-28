@@ -6,7 +6,7 @@
 Build the CLI and Hermes image from a checkout on Apple silicon macOS or in WSL2.
 Deploy Hermes with local Docker and NVIDIA Endpoints, then verify that the agent replies `READY`.
 The tutorial creates containers and can incur inference charges.
-For the release bundle and OpenClaw image, use the [release tutorial](first-deployment.md) instead.
+For the release bundle and release images, use the [release tutorial](first-deployment.md) instead.
 
 <a name="preparing-the-shell-and-docker-desktop"></a>
 

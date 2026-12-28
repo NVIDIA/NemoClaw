@@ -99,6 +99,7 @@ fn admission_checks_one_gpu_host_headroom_and_remaining_disk() {
         ..Capacity::default()
     };
     c.set_gpus(vec![Gpu {
+        pci_device_id: None,
         index: 0,
         uuid: "GPU-test".into(),
         name: "NVIDIA L40S".into(),

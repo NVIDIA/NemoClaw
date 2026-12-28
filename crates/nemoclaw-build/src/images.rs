@@ -271,11 +271,7 @@ pub async fn unpushed_registry_metadata(
     metadata_from_registry(reference, Some(root), credentials).await
 }
 
-async fn metadata_from_registry(
-    reference: &str,
-    unpushed: Option<&[u8]>,
-    credentials: Option<(String, String)>,
-) -> Result<Vec<u8>> {
+fn registry(reference: &str, credentials: Option<(String, String)>) -> Result<(Registry, &str)> {
     let (name, root) = reference
         .rsplit_once('@')
         .ok_or("a registry reference must pin a digest")?;
@@ -301,6 +297,42 @@ async fn metadata_from_registry(
         credentials,
         token: tokio::sync::Mutex::new(None),
     };
+    Ok((registry, root))
+}
+
+/// Fetch the Helm archive for the gateway contract tests. The pin identifies
+/// the manifest, which in turn pins the chart bytes that Helm renders.
+pub async fn gateway_chart(reference: &str) -> Result<Vec<u8>> {
+    let reference = reference
+        .strip_prefix("oci://")
+        .ok_or("expected an OCI chart reference")?;
+    let (registry, root) = registry(reference, None)?;
+    let manifest = registry.fetch_with_retries("manifests", root, 2).await?;
+    let manifest: Value =
+        serde_json::from_slice(&manifest).map_err(|_| "invalid gateway chart manifest")?;
+    let mut charts = manifest["layers"]
+        .as_array()
+        .ok_or("missing chart layers")?
+        .iter()
+        .filter(|layer| {
+            layer["mediaType"] == "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+        });
+    let layer = charts.next().ok_or("missing Helm chart layer")?;
+    if charts.next().is_some() {
+        return Err("multiple Helm chart layers".into());
+    }
+    let digest = layer["digest"]
+        .as_str()
+        .ok_or("missing Helm chart digest")?;
+    registry.fetch_with_retries("blobs", digest, 2).await
+}
+
+async fn metadata_from_registry(
+    reference: &str,
+    unpushed: Option<&[u8]>,
+    credentials: Option<(String, String)>,
+) -> Result<Vec<u8>> {
+    let (registry, root) = registry(reference, credentials)?;
     let mut files = BTreeMap::new();
     let mut add = |digest: &str, bytes: Vec<u8>| {
         files.insert(
@@ -371,36 +403,59 @@ struct Registry {
 impl Registry {
     /// One manifest or blob by digest, at most 1 MiB, checked against the digest.
     async fn fetch(&self, kind: &str, digest: &str) -> Result<Vec<u8>> {
+        self.fetch_with_retries(kind, digest, 0).await
+    }
+
+    async fn fetch_with_retries(
+        &self,
+        kind: &str,
+        digest: &str,
+        mut retries: u8,
+    ) -> Result<Vec<u8>> {
         use sha2::{Digest, Sha256};
         let hex = digest
             .strip_prefix("sha256:")
             .filter(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .ok_or("image digest is not SHA-256")?;
         let url = format!("{}/{kind}/{digest}", self.base);
-        let mut response = self.request(&url).await?;
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            let challenge = response
-                .headers()
-                .get(reqwest::header::WWW_AUTHENTICATE)
-                .and_then(|value| value.to_str().ok())
-                .ok_or("the registry refused the request without a token challenge")?
-                .to_owned();
-            *self.token.lock().await = Some(self.authenticate(&challenge).await?);
-            response = self.request(&url).await?;
-        }
-        let response = response.error_for_status().map_err(|error| {
-            format!(
-                "cannot fetch {kind} {digest}: {}",
-                error
-                    .status()
-                    .map(|status| status.to_string())
-                    .unwrap_or_default()
-            )
-        })?;
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|_| format!("cannot read {kind} {digest}"))?;
+        let mut challenged = false;
+        let bytes = loop {
+            // Retry interrupted transfers only. A registry refusal or a
+            // digest mismatch is final, even for the gateway chart.
+            let transfer = match self.request(&url).await {
+                Ok(response)
+                    if !challenged && response.status() == reqwest::StatusCode::UNAUTHORIZED =>
+                {
+                    let challenge = response
+                        .headers()
+                        .get(reqwest::header::WWW_AUTHENTICATE)
+                        .and_then(|value| value.to_str().ok())
+                        .ok_or("the registry refused the request without a token challenge")?;
+                    *self.token.lock().await = Some(self.authenticate(challenge).await?);
+                    challenged = true;
+                    continue;
+                }
+                Ok(response) => {
+                    let status = response.status();
+                    response
+                        .error_for_status()
+                        .map_err(|_| format!("cannot fetch {kind} {digest}: {status}"))?
+                        .bytes()
+                        .await
+                        .map_err(|_| format!("cannot read {kind} {digest}"))
+                }
+                Err(error) => Err(error),
+            };
+            match transfer {
+                Ok(bytes) => break bytes,
+                Err(error) if retries == 0 => return Err(error),
+                Err(error) => {
+                    eprintln!("{error}, retrying");
+                    retries -= 1;
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+        };
         if bytes.len() > 1 << 20 {
             return Err(format!("{kind} {digest} exceeds 1 MiB"));
         }
@@ -718,6 +773,8 @@ temporary=$(/opt/fabric/bin/python -c 'import json; print(json.load(open("/opt/n
 [ -n "$temporary" ] && stat -c '%u %a %F %n' "$temporary" 2>/dev/null
 echo '=== installers'; ls -d /opt/fabric/bin/pip* /opt/fabric/lib/python*/site-packages/pip 2>/dev/null || true
 echo '=== toolchains'; for tool in rustc cargo uv gcc; do command -v "$tool" || true; done
+echo '=== interactive tools'
+for tool in git curl gh rg fdfind; do command -v "$tool" || true; done
 echo '=== control'
 if [ -x /opt/fabric/bin/fabric-agent-ctl ]; then echo executable; else echo missing; fi
 echo '=== hermes interfaces'
@@ -762,6 +819,25 @@ pub fn check_assembly(facts: &str) -> Vec<String> {
             "the image carries a package installer: {}",
             section("installers").join(", ")
         ));
+    }
+    if let Some(harness @ ("openclaw" | "hermes" | "pi" | "opencode")) =
+        provenance["harness"].as_str()
+    {
+        // Network presets grant access by executable path, not by command name.
+        let tools = section("interactive tools");
+        for path in [
+            "/usr/bin/git",
+            "/usr/bin/curl",
+            "/usr/bin/gh",
+            "/usr/bin/rg",
+        ] {
+            if !tools.contains(&path) {
+                problems.push(format!("the {harness} image does not resolve {path}"));
+            }
+        }
+        if harness == "pi" && !tools.contains(&"/usr/bin/fdfind") {
+            problems.push("the Pi image lacks /usr/bin/fdfind for offline file search".into());
+        }
     }
     // Hermes serves its API server with aiohttp, its dashboard from the built web
     // assets HERMES_WEB_DIST names, and its browser chat by running the built TUI

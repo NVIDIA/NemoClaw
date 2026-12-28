@@ -9,11 +9,11 @@ A technical audit is evidence for a release decision; it does not authorize publ
 
 ## Images Releases Don't Publish
 
-Releases don't publish the `claude` image.
-Its claude-agent-sdk wheels bundle the Claude Code CLI, which is Anthropic's proprietary software, "© Anthropic PBC. All rights reserved"; redistributing it needs Anthropic's permission, which NVIDIA doesn't have.
-Staging takes its agent images from the Bake file's `release-agents` group, which leaves `claude` out, so a release doesn't push, list, assess, attest, or publish it.
-CI still builds and checks the image, and users build it locally, as [Building Agent Images](../../docs/build-deploy/build.md#building-agent-images) describes.
-The other images proceed through the review below.
+Releases stage and publish only the public release set: `deepagents`, `hermes`, and `openclaw` from the Bake file's `release-agents` group, `vllm`, `ollama`, and `llama-cpp` from `runtimes`, and `ollama-proxy`.
+A release doesn't push, list, assess, attest, or publish the other harnesses.
+In particular, `claude` cannot be redistributed because its claude-agent-sdk wheels bundle the Claude Code CLI, which is Anthropic's proprietary software, "© Anthropic PBC. All rights reserved"; redistributing it needs Anthropic's permission, which NVIDIA doesn't have.
+CI still builds and checks the other agent images, and users build them locally, as [Building Agent Images](../../docs/build-deploy/build.md#building-agent-images) describes.
+The published release images proceed through the review below.
 
 ## When an Image Needs OSRB
 
@@ -40,7 +40,9 @@ Retaining a source archive or notice does not establish complete coverage.
 
 ## Reviewing a Release
 
-1. Download every platform's SPDX asset and `sboms.json` from the release draft, as [SBOM assets](releases.md#sbom-assets) describes.
+Before [publishing](releases.md#publishing), review the candidate whose images the final release will reuse. Repeat the review for any changed digest.
+
+1. Download every platform's SPDX asset and `sboms.json` from the private candidate draft, as [SBOM assets](releases.md#sbom-assets) describes.
 2. Classify each package by its declared license expression: take the most permissive choice of an `OR`, and the most restrictive term of an `AND`.
 3. Resolve entries the SBOM marks `NOASSERTION` from their registry's metadata, such as [deps.dev](https://deps.dev) for Cargo, Go, npm, and PyPI packages, or from the upstream repository's license.
 4. Inspect the image for components the SBOM can't see, such as executables bundled inside a package or libraries copied without package metadata.

@@ -133,7 +133,7 @@ impl Drop for Session {
 fn real_backend_preserves_shell_unicode_and_milestones_across_resizes() {
     if std::env::var("NEMOCLAW_TEST_INLINE_SCREEN").as_deref() == Ok("resize") {
         eprint!("Previous shell output\r\n$ nemoclaw apply\r\n");
-        let mut display = Inline::new("Apply · 配置.yaml\nState: state").unwrap();
+        let mut display = Inline::new(Some("Apply · 配置.yaml\nState: state")).unwrap();
         let lines = vec!["sandbox/配置: create started · elapsed <1s".into()];
         let now = Instant::now();
         display.prepare(&lines, now).unwrap();
@@ -198,7 +198,7 @@ fn real_backend_preserves_shell_unicode_and_milestones_across_resizes() {
 fn real_backend_keeps_completed_milestones_in_scrollback() {
     if std::env::var("NEMOCLAW_TEST_INLINE_SCREEN").as_deref() == Ok("scroll") {
         eprint!("Previous shell output\r\n");
-        let mut display = Inline::new("Apply · demo.yaml").unwrap();
+        let mut display = Inline::new(Some("Apply · demo.yaml")).unwrap();
         for number in 0..20 {
             display
                 .insert(&Milestone {

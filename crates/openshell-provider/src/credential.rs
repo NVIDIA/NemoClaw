@@ -46,9 +46,10 @@ pub(crate) fn verifies(digest: &str, value: &str) -> bool {
 }
 
 /// The value of the variable `name`, as the provider resolves a registration's
-/// credential: from its own environment, and only when set and not empty.
+/// credential: from its own environment, or the file `{name}_FILE` names.
 fn current(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+    use nemoclaw_backend::Secrets as _;
+    nemoclaw_backend::EnvironmentSecrets.resolve(name).ok()
 }
 
 /// Whether a registration takes its credential from the variable it names,
@@ -177,5 +178,85 @@ mod tests {
             ),
             Some(Value::Value(String::new()))
         );
+    }
+
+    /// Runs `file_backed_credentials_plan_updates_on_rotation` in a child process
+    /// with a controlled environment so no test mutates process-wide variables.
+    #[test]
+    fn file_backed_credentials_plan_updates_on_rotation() {
+        const MODE: &str = "NEMOCLAW_CREDENTIAL_PLAN_TEST_MODE";
+        const TEST: &str = "credential::tests::file_backed_credentials_plan_updates_on_rotation";
+
+        if let Ok(mode) = std::env::var(MODE) {
+            let recorded = digest(VALUE).unwrap();
+            let state = prior(&recorded, "");
+            match mode.as_str() {
+                "file-lifecycle" => {
+                    let path = std::env::var("NVIDIA_API_KEY_FILE").unwrap();
+                    assert_eq!(
+                        plan(CREDENTIAL_DIGEST, &state),
+                        Some(Value::Value(recorded.clone())),
+                        "unchanged file-backed credential should keep the recorded digest"
+                    );
+                    std::fs::write(&path, "nvapi-rotated\n").unwrap();
+                    assert_eq!(
+                        plan(CREDENTIAL_DIGEST, &state),
+                        Some(Value::Unknown),
+                        "rotated file-backed credential should plan an update"
+                    );
+                    std::fs::remove_file(&path).unwrap();
+                    assert_eq!(
+                        plan(CREDENTIAL_DIGEST, &state),
+                        Some(Value::Value(recorded)),
+                        "unreadable file-backed credential should keep the recorded digest"
+                    );
+                }
+                "empty-env-falls-back-to-file" => {
+                    assert_eq!(
+                        plan(CREDENTIAL_DIGEST, &state),
+                        Some(Value::Unknown),
+                        "empty NAME should fall back to rotated NAME_FILE"
+                    );
+                }
+                "env-precedence" => {
+                    assert_eq!(
+                        plan(CREDENTIAL_DIGEST, &state),
+                        Some(Value::Value(recorded)),
+                        "nonempty NAME should take precedence over NAME_FILE"
+                    );
+                }
+                other => panic!("unexpected test mode: {other}"),
+            }
+            return;
+        }
+
+        let run_child = |mode: &str, key: Option<&str>, file: &std::path::Path| {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", TEST, "--nocapture"])
+                .env(MODE, mode)
+                .env("NVIDIA_API_KEY_FILE", file);
+            match key {
+                Some(value) => command.env("NVIDIA_API_KEY", value),
+                None => command.env_remove("NVIDIA_API_KEY"),
+            };
+            let output = command.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{mode}:\n{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("api-key");
+        std::fs::write(&file, format!("{VALUE}\r\n")).unwrap();
+        run_child("file-lifecycle", None, &file);
+
+        let rotated = directory.path().join("rotated-api-key");
+        std::fs::write(&rotated, "nvapi-rotated\n").unwrap();
+        run_child("empty-env-falls-back-to-file", Some(""), &rotated);
+        run_child("env-precedence", Some(VALUE), &rotated);
     }
 }

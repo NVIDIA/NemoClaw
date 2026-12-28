@@ -54,30 +54,50 @@ Give each row one status:
 A missing record never means zero.
 Read harness/version metadata, model and reasoning changes, timestamps, compaction events, tool invocations, and instruction injections/read results. Do not infer historical settings from current defaults.
 Count attempted tool invocations, including failures, at a stated layer. Report wrapper calls and observable nested invocations separately; never add them together. Unobserved nested calls remain a limitation.
-State the session window and elapsed time, including idle time. Distinguish the whole session from a task-only interval; other work in that session does not make its totals unavailable.
+Name the harness and models as described under [Harness and models](#harness-and-models). Report the [Session key](#session-key) instead of the session id. Report Tokens and Session window for the whole session and for the task, as described under [Tokens](#tokens) and [Session window](#session-window); other work in that session does not make its totals unavailable.
 For forks or branches, identify inherited history and the active authoring scope. Exclude inherited calls from new activity counts; disclose gaps when the boundary cannot be established.
 Count a skill or instruction file only when its full contents appear in the record, injected or completely read; instruction files are guidance outside skills, such as `AGENTS.md`, not source files read for the change.
 Include guidance templates in the instruction inventory when fully read. A listed skill, file path, or truncated read does not establish a complete read.
 Don't publish raw records, session file paths, IDs, or secrets; comments are public.
 
+Use the start marker `<!-- agent-session-report:v1.3 -->` from the template. Write a pipe inside a cell as `\|`; a bare `|` ends the cell.
 For example:
 
 | Field | Status | Value | Evidence or limit |
 | --- | --- | --- | --- |
 | Harness | recorded | Codex CLI 0.163.0 | Session metadata |
+| Session key | recorded | 1afc20ca1707 | SHA-256 prefix of the Codex session id |
 | Skills | recorded | test-driven-development (injected); terminal-ux (complete read) | Skill injections and reads to cutoff |
 | Instruction files | partial | AGENTS.md (complete read); WRITING.md (complete read) | Startup injections not recorded |
 | Tool calls | partial | exec: 31; apply_patch: 4 | Includes failed calls; the exec wrapper hides nested calls |
-| Tokens | recorded | input: 120000; cached input: 80000; output: 4000 | Last Codex cumulative usage event at the stated cutoff |
-| Session window | recorded | 2026-10-27T19:56Z to 2026-10-27T20:04Z; 8 min | First event to cutoff, including idle time |
+| Tokens | recorded | session: input: 4812300; cached input: 4690112; output: 61204 \| task: input: 402118; cached input: 391500; output: 5870 | Codex cumulative usage at task start and at the stated cutoff |
+| Session window | recorded | session: 2026-12-10T14:02:11Z to 2026-12-10T18:04:00Z, 4h 1m \| task: 2026-12-10T17:52:30Z to 2026-12-10T18:04:00Z, 0h 11m | First event, task's first event, and cutoff, including idle time |
 | Compactions | recorded | 0 | Complete record to cutoff |
 | Models | recorded | gpt-6-astra | Turn context; no changes |
 | Reasoning levels | recorded | medium; high | Effort changes, in order |
 
+### Harness and models
+
+Write the Harness value as `<name> <version>`, with the name spelled exactly as one of: `Codex CLI`, `Codex Desktop`, `Claude Code`, `Pi`, `Cursor`, `OpenCode`, `Devin`, `Other`.
+The version starts with a digit and holds only letters, digits, `.`, `+` and `-`. If the harness updated during the session, list each version in order, separated by `; `, as in `Claude Code 2.1.300; 2.1.305`. If the record does not show the version, write the name alone and mark the row `partial`.
+Codex run from the VS Code extension, or shown as Codex TUI, is `Codex CLI <version>`; note VS Code in the evidence cell.
+For a harness not on the list, write `Other` and give the tool's own name in the evidence cell.
+
+Write each model as the provider's own model id, separated by `; ` in the order first used, with no spaces in an id.
+Leave out any prefix a gateway or cloud adds, and put the route in the evidence cell:
+
+| Field | Status | Value | Evidence or limit |
+| --- | --- | --- | --- |
+| Models | recorded | claude-opus-5-5 | Session record; routed through an internal gateway to Azure as nvidia-internal/azure/anthropic/claude-opus-5-5 |
+
 ### Tokens
 
 Read token counts from the authoring record through the report's cutoff, never from memory or a context-window estimate.
-Use `input: N; cached input: N; output: N` in the Value cell.
+Use `session: input: N; cached input: N; output: N \| task: input: N; cached input: N; output: N` in the Value cell, with digits only in each count.
+The task starts at the first event of the work for this PR and ends at the cutoff.
+Each task count is the counter at the cutoff minus the counter just before the task start, so it is never more than the session count.
+For Codex, subtract the cumulative snapshot before the task start from the one at the cutoff; for Claude Code and Pi, sum the per-message usage from the task start to the cutoff.
+If the task start cannot be identified, write `task: unknown`, mark the row `partial`, and say why in the evidence cell.
 Input includes uncached input, cache reads, and cache writes; cached input is the cache-read subset of input.
 The evidence cell names the counters, cutoff, and any excluded activity.
 
@@ -108,6 +128,31 @@ Include separate subagent usage only when its records were inspected and it is n
 Use `partial` for known lower bounds, identifying missing usage, an unfinished response, or a gap between the last counter and the cutoff.
 Use `unavailable` with value `-` when the record or usable counters are absent, and explain what was checked.
 Missing counters never mean zero; use zero for an absent cache field only when the recorded schema establishes that it means no cache usage.
+
+### Session key
+
+The key is the first 12 hex characters of the SHA-256 hash of the session id, exactly as the harness records it, with no trailing newline:
+
+```bash
+printf '%s' "$SESSION_ID" | shasum -a 256 | cut -c1-12
+```
+
+Use `printf`, not `echo`, which adds a newline and gives a different key. Every PR from one session then shows the same key.
+Find the session id in the authoring record (see the record locations under [Session window](#session-window)):
+
+- **Codex CLI/Desktop:** the `session_id` in the record's first `session_meta` line, or its `id` when `session_id` is absent. Subagent and other child threads write their own rollout with their own `id`; `session_id` names the root session they belong to.
+- **Claude Code:** the file name, `<session-id>.jsonl`. A forked record's first lines can carry the parent's `sessionId`.
+- **Pi:** the `id` in the record's first `session` line; the file name ends with `_<session-id>.jsonl`.
+
+The key is the only session identifier in the report. Never write the raw id, a longer piece of the hash, or a path or file name of a session record; the evidence names the harness only.
+If the harness does not show its session id to the agent, mark the row `unavailable` and say so. Never mark it `partial`.
+
+### Session window
+
+Use `session: <start> to <end>, <elapsed> \| task: <start> to <end>, <elapsed>` in the Value cell.
+The session starts at its first recorded event; the task starts at the first event of the work for this PR; both end at the cutoff.
+Write timestamps in UTC as `YYYY-MM-DDTHH:MM:SSZ`, and elapsed time as `<h>h <m>m`, rounded down to the minute and including idle time.
+If the task start cannot be identified, write `task: unknown`, mark the row `partial`, and say why in the evidence cell.
 
 Locate the record using the harness’s available session metadata or export, then its local storage when accessible:
 

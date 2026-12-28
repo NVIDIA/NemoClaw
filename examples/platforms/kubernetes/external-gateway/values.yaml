@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Values for the OpenShell chart at NemoClaw's pinned version: a production
+# gateway for NemoClaw's external-gateway documents, such as
+# ../external-gateway.yaml. Two replicas share PostgreSQL, cert-manager issues
+# and renews the certificates, clients authenticate with OIDC tokens, and a
+# Gateway API listener publishes the gateway. Install it as release `openshell`
+# in namespace `openshell`, which the anti-affinity rule, the
+# PodDisruptionBudget, and the PodMonitor select, after the prerequisites in
+# README.md. Replace each REPLACE value.
+
+# Two replicas on different nodes, sharing state in PostgreSQL.
+replicaCount: 2
+workload:
+  kind: deployment
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: openshell
+            app.kubernetes.io/instance: openshell
+        topologyKey: kubernetes.io/hostname
+# The requests that OpenShell's High Availability guide suggests for an
+# initial deployment, and the limits of NemoClaw's managed gateway, which held
+# 256 sandboxes on one replica. Size both for your sandboxes and for failover,
+# when one replica takes over the other's sessions.
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 2Gi
+
+server:
+  # The Secret whose `uri` key holds the PostgreSQL connection URI.
+  externalDbSecret: openshell-postgres
+  tls:
+    # The listener re-encrypts to the gateway but can't present a client
+    # certificate, so clients authenticate with OIDC tokens instead.
+    enableMtls: false
+
+gatewayConfig:
+  openshell.gateway.oidc:
+    # REPLACE: your issuer, the audience of the tokens it issues for the
+    # gateway, the claim that holds a token's roles, and the roles that grant
+    # OpenShell's admin and user access. NemoClaw's token needs admin_role.
+    issuer: https://idp.example.com/realms/openshell
+    audience: openshell-cli
+    roles_claim: realm_access.roles
+    admin_role: openshell-admin
+    user_role: openshell-user
+  openshell.drivers.kubernetes:
+    # For sandboxes with driverConfig, such as OpenClaw's prepared workspace
+    # subdirectories on a persistent volume claim.
+    allow_driver_config: true
+
+# cert-manager renews every certificate before it expires: the gateway's own,
+# from the chart's CA, and the listener's, from your issuer.
+certManager:
+  enabled: true
+  serverIssuerRef:
+    # REPLACE: an Issuer or ClusterIssuer that signs the gateway's host name.
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  serverDnsNames:
+    # REPLACE: the gateway's host name, which NemoClaw's endpoint names.
+    - gateway.example.com
+
+# The chart's Gateway listener ends client TLS on 443 and re-encrypts to the
+# gateway's ClusterIP Service, which keeps the plaintext metrics port inside
+# the cluster.
+grpcRoute:
+  enabled: true
+  hostnames:
+    # REPLACE: the same host name.
+    - gateway.example.com
+  gateway:
+    create: true
+    # REPLACE: your Gateway API implementation's GatewayClass; `eg` is Envoy Gateway's.
+    className: eg
+    name: openshell-ingress
+    listener:
+      protocol: HTTPS
+      port: 443
+      tls:
+        certificateRefs:
+          # cert-manager's certificate from serverIssuerRef for the host name.
+          - name: openshell-server-external-tls
+  backendTLSPolicy:
+    enabled: true

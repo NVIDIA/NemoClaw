@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Adapted from NVIDIA/NemoClaw at 81c5269ee4974f632c582521931a79f84b74e771:
+# nemoclaw-blueprint/policies/presets/github.yaml.
+# Kept endpoint restrictions; replaced Classic executable paths with v1 image paths.
+name: github
+description: GitHub.com and GitHub API access (git, curl, gh)
+grant:
+  endpoints:
+  - host: github.com
+    port: 443
+    access: full
+  - host: api.github.com
+    port: 443
+    access: full
+  binaries:
+  - path: "/usr/bin/git"
+  - path: "/usr/bin/curl"
+  - path: "/usr/bin/gh"

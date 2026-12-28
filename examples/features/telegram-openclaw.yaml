@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One OpenClaw agent that answers in Telegram. OpenClaw's image carries its
+# Telegram channel, which polls Telegram's Bot API, so the sandbox needs no
+# plugin volume and no inbound route. OpenShell holds the bot token and puts it
+# in the path of the agent's requests, and the sandbox receives only its
+# placeholder. Replace the UID, image, endpoint, model, and Telegram IDs, and
+# set TELEGRAM_BOT_TOKEN on the host that runs apply.
+# docs/agents-inference/messaging.md covers the bot, the IDs to replace, and
+# how to verify a reply.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: telegram-openclaw
+  uid: 81b782d3-c593-4574-bb11-a65d795b189a
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          channel_config:
+            bindings:
+              - agentId: default
+                match: {channel: telegram}
+            channels:
+              telegram:
+                botToken: {source: env, provider: default, id: TELEGRAM_BOT_TOKEN}
+                dmPolicy: allowlist
+                allowFrom: ["123456789"]
+                groupPolicy: allowlist
+                groups:
+                  "-1001234567890":
+                    requireMention: true
+      agent:
+        name: assistant
+        integrations:
+          telegram:
+            kind: api
+            endpoints: [https://api.telegram.org]
+            credential:
+              env: TELEGRAM_BOT_TOKEN
+            sandboxEnv: TELEGRAM_BOT_TOKEN
+            # Telegram takes the token in the path, as /bot<token>/<method>.
+            # The client builds the path with the placeholder, and OpenShell
+            # replaces it in paths beneath the template.
+            authStyle: pathSubtree
+            pathTemplate: /bot{credential}
+            rules:
+              - allow: {method: GET, path: /bot*/**}
+              - allow: {method: POST, path: /bot*/**}
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b

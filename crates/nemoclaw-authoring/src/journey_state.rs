@@ -11,20 +11,24 @@ use nemoclaw_sdk::config::{
 };
 use nemoclaw_sdk::discovery::{
     AgentImagesRequest, DiscoveryObservations, DiscoveryRequest, ObservationStatus,
+    RuntimeImagesRequest,
 };
+use nemoclaw_sdk::hardware_discovery::HardwareObservation;
 use nemoclaw_sdk::inference_discovery::AuthenticationStatus;
 use nemoclaw_sdk::json_schema::schema_accepts;
 use serde_json::{Map, Value};
 
 use crate::{
-    Capabilities, CompatibilityStatus, Diagnostics, DiscoveryAssessment, PartialAssessment,
-    PartialDocument, PartialIssueKind, ProviderPreset,
+    Capabilities, CompatibilityStatus, Diagnostics, DiscoveryAssessment, ManagedServiceKind,
+    PartialAssessment, PartialDocument, PartialIssueKind, ProviderPreset,
     diagnostics::diagnostic,
     identity::new_deployment_uid,
     journey_definition::{
-        INFERENCE_PRESET, JourneyDefinition, JourneyScope, NAME, adapter_field, adapter_schema,
-        harness_question, is_harness_question, native_field, sandbox_path,
+        INFERENCE_PRESET, JourneyDefinition, JourneyScope, MANAGED_MODEL, NAME, NETWORK_PRESETS,
+        NETWORK_TIER, adapter_field, adapter_schema, harness_question, is_harness_question,
+        native_field, sandbox_path,
     },
+    managed_models::{QualifiedManagedModel, qualifying_models},
     sdk_schema::{
         finite_choices, sdk_discriminator, sdk_exclusive_required_fields, sdk_field_possible,
         sdk_field_schema, sdk_field_schema_for, sdk_selected_branch, sdk_variant_choice,
@@ -49,7 +53,20 @@ pub enum JourneyQuestionReason {
 pub enum JourneyQuestionKind {
     Field,
     InferenceModel,
+    Image,
     StructuralForm,
+    MultipleSelection,
+}
+
+/// Where the journey found the sandbox image it chose without asking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentImageSource {
+    /// The one image this CLI's release publishes for the chosen harness. It
+    /// comes with the harness, so changing it means choosing another harness.
+    Release,
+    /// The one usable image the engine offered for the harness. It is a
+    /// default the user didn't confirm, so going back asks for it.
+    Local,
 }
 
 /// The operation represented by a question. IDs remain stable UI keys; this
@@ -57,14 +74,37 @@ pub enum JourneyQuestionKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum QuestionTarget {
     DeploymentName,
+    NetworkPresets,
+    NetworkTier,
     Harness,
-    SdkField { path: String, role: SdkFieldRole },
-    StructuralForm { path: String },
-    RouteSelection { routes: Vec<(String, usize)> },
-    InferencePreset { route: usize },
-    AdapterSetting { adapter: String, pointer: String },
-    WorkflowSetting { pointer: String },
-    ModelSetting { route: usize, pointer: String },
+    SdkField {
+        path: String,
+        role: SdkFieldRole,
+    },
+    StructuralForm {
+        path: String,
+    },
+    RouteSelection {
+        routes: Vec<(String, usize)>,
+    },
+    InferencePreset {
+        route: usize,
+    },
+    ManagedModel {
+        route: usize,
+        kind: ManagedServiceKind,
+    },
+    AdapterSetting {
+        adapter: String,
+        pointer: String,
+    },
+    WorkflowSetting {
+        pointer: String,
+    },
+    ModelSetting {
+        route: usize,
+        pointer: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,12 +202,21 @@ impl JourneyQuestion {
     pub fn choices(&self) -> &[Value] {
         &self.choices
     }
+    /// Whether a checklist item is admitted by the current question's schema.
+    pub fn choice_enabled(&self, value: &Value) -> bool {
+        self.kind != JourneyQuestionKind::MultipleSelection
+            || schema_accepts(&self.schema["items"], value) == Some(true)
+    }
     pub fn kind(&self) -> JourneyQuestionKind {
         self.kind
     }
-    /// Suggested model choices do not restrict an otherwise schema-valid answer.
+    /// Suggested model or image choices do not restrict an otherwise
+    /// schema-valid answer.
     pub fn allows_custom_answer(&self) -> bool {
-        self.kind == JourneyQuestionKind::InferenceModel
+        matches!(
+            self.kind,
+            JourneyQuestionKind::InferenceModel | JourneyQuestionKind::Image
+        )
     }
     pub fn suggestion(&self) -> Option<&Value> {
         self.suggestion.as_ref()
@@ -283,6 +332,8 @@ pub struct JourneyState {
     /// This machine's engines that answered, in the order they were asked;
     /// `None` until the machine has been asked.
     answered_engines: Option<Vec<DiscoveryRequest>>,
+    /// Observed host hardware for qualifying managed local vLLM/Ollama choices.
+    local_hardware: Option<HardwareObservation>,
 }
 
 impl JourneyState {
@@ -302,6 +353,7 @@ impl JourneyState {
             decisions: DecisionRecord::default(),
             position: JourneyPosition::new(selected_route),
             answered_engines: None,
+            local_hardware: None,
         })
     }
 
@@ -327,6 +379,20 @@ impl JourneyState {
         );
     }
 
+    /// Record this host's observed hardware so guided onboarding can offer
+    /// qualified managed vLLM and Ollama setups for it.
+    pub fn use_local_hardware(&mut self, observation: HardwareObservation) {
+        self.local_hardware = Some(observation);
+    }
+
+    /// Give the managed gateway `port` whenever its local target names none,
+    /// because this machine already uses the default port. A runtime chosen
+    /// later takes the same port.
+    pub fn use_gateway_port(&mut self, port: u16) -> Result<(), Diagnostics> {
+        self.authored.gateway_port = Some(port);
+        self.authored.sync_gateway_port()
+    }
+
     /// For the question with ID `question`, when it asks for a sandbox's
     /// image, the read of the images on the gateway's engine that install the
     /// sandbox's harness, once both are authored.
@@ -342,6 +408,43 @@ impl JourneyState {
         (!engine.is_empty() && !adapter_id.is_empty()).then(|| AgentImagesRequest {
             engine: engine.to_owned(),
             adapter_id: adapter_id.to_owned(),
+        })
+    }
+
+    /// For the question with ID `question`, when it asks for the image of a
+    /// managed service that runs on a managed Docker gateway's engine, the
+    /// read of that engine's runtime images for the service's backend.
+    pub fn runtime_images_request(&self, question: &str) -> Option<RuntimeImagesRequest> {
+        let name = question
+            .strip_prefix("/spec/services/")?
+            .strip_suffix("/image")?;
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
+        let values = &self.authored.values;
+        let service = values.pointer(&format!("/spec/services/{name}"))?;
+        // A placed service runs on its own host, which onboarding doesn't read.
+        if service.get("placement").is_some()
+            || values
+                .pointer("/spec/gateway/management")
+                .and_then(Value::as_str)
+                != Some("managed")
+        {
+            return None;
+        }
+        let backend = runtime_backend(service.get("kind")?.as_str()?)?;
+        let (target, engine) = gateway_engine(values)?;
+        let engine = values.pointer(&engine)?.as_str()?;
+        let authenticated = service
+            .get("authentication")
+            .is_some_and(|authentication| !authentication.is_null());
+        (target == "docker" && !engine.is_empty()).then(|| RuntimeImagesRequest {
+            engine: engine.to_owned(),
+            backend: backend.to_owned(),
+            labels: nemoclaw_sdk::services::installers::runtime_image_labels(
+                backend,
+                authenticated,
+            ),
         })
     }
 
@@ -398,10 +501,12 @@ impl JourneyState {
             decisions,
             position,
             answered_engines,
+            local_hardware,
         } = self;
         *decisions == other.decisions
             && *position == other.position
             && *answered_engines == other.answered_engines
+            && *local_hardware == other.local_hardware
             && *authored == other.authored
             && *definition == other.definition
     }
@@ -418,11 +523,24 @@ impl JourneyState {
     }
 }
 
+/// The backend label that the runtime image of a managed service `kind` sets,
+/// which also names the image among a release's pins.
+pub(crate) fn runtime_backend(kind: &str) -> Option<&'static str> {
+    match kind {
+        "vllm" => Some("vllm"),
+        "ollama" => Some("ollama"),
+        "llamaCpp" => Some("llama-cpp"),
+        "nim" => Some("nim"),
+        _ => None,
+    }
+}
+
 mod answer;
 mod authored_values;
 mod decision_record;
 mod journey_position;
 mod mutation;
+mod network;
 mod observations;
 mod paths;
 mod resolver;

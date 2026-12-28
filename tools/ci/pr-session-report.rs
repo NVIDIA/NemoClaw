@@ -4,10 +4,16 @@
 use std::{env, fs, process::ExitCode};
 
 const START: &str = "<!-- agent-session-report:v1 -->";
+const START_V1_1: &str = "<!-- agent-session-report:v1.1 -->";
+const START_V1_2: &str = "<!-- agent-session-report:v1.2 -->";
+const START_V1_3: &str = "<!-- agent-session-report:v1.3 -->";
 const END: &str = "<!-- /agent-session-report -->";
 const OPENING: &str = "<summary>Authoring session — opening</summary>";
 
 /// Check report structure and token-count syntax without auditing source evidence.
+/// A v1.1 report splits Tokens and Session window into `session: ... \| task: ...`.
+/// A v1.2 report adds a Session key row and holds no UUID-shaped text.
+/// A v1.3 report takes the Harness name from a fixed list and model ids without spaces.
 fn validate(body: &str) -> Result<(), &'static str> {
     let body = body.replace("\r\n", "\n");
     let body = body.trim();
@@ -18,10 +24,21 @@ fn validate(body: &str) -> Result<(), &'static str> {
     {
         return Err("wrap the comment in <details> without an open attribute");
     }
-    if body.matches(START).count() != 1 || body.matches(END).count() != 1 {
-        return Err("include exactly one v1 report; see .github/SESSION_REPORT_TEMPLATE.md");
+    let (version, start) = [START, START_V1_1, START_V1_2, START_V1_3]
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| body.matches(s).count() == 1)
+        .unwrap_or((1, START_V1_1));
+    let (v1_1, v1_2, v1_3) = (version >= 1, version >= 2, version >= 3);
+    if body.matches(start).count() != 1
+        || body.matches(END).count() != 1
+        || (v1_1 && body.matches("<!-- agent-session-report:").count() != 1)
+    {
+        return Err(
+            "include exactly one v1, v1.1, v1.2 or v1.3 report; see .github/SESSION_REPORT_TEMPLATE.md",
+        );
     }
-    let before_report = body.split_once(START).unwrap().0;
+    let before_report = body.split_once(start).unwrap().0;
     if body.matches("<summary>").count() != 1
         || body.matches("</summary>").count() != 1
         || !before_report
@@ -31,8 +48,13 @@ fn validate(body: &str) -> Result<(), &'static str> {
     {
         return Err("include one nonempty summary before the report table");
     }
+    if v1_2 && has_uuid(body) {
+        return Err(
+            "remove the UUID-shaped text: from v1.2 the Session key is the only session identifier the public report may hold",
+        );
+    }
     let report = body
-        .split_once(START)
+        .split_once(start)
         .unwrap()
         .1
         .split_once(END)
@@ -49,6 +71,7 @@ fn validate(body: &str) -> Result<(), &'static str> {
     }
     let fields = [
         "Harness",
+        "Session key",
         "Skills",
         "Instruction files",
         "Tool calls",
@@ -60,12 +83,24 @@ fn validate(body: &str) -> Result<(), &'static str> {
     ];
     let mut seen = std::collections::BTreeSet::new();
     for line in lines {
-        let cells: Vec<_> = line.split('|').map(str::trim).collect();
+        let (mut cells, mut from) = (Vec::new(), 0);
+        for (at, _) in line.match_indices('|') {
+            // From v1.1, `\|` is a pipe inside a cell.
+            if !(v1_1 && line[..at].ends_with('\\')) {
+                cells.push(line[from..at].trim());
+                from = at + 1;
+            }
+        }
+        cells.push(line[from..].trim());
         if cells.len() != 6 || !cells[0].is_empty() || !cells[5].is_empty() {
-            return Err("each report row must have four cells; use semicolons inside cells");
+            return Err(if v1_1 {
+                "each report row must have four cells; write a pipe inside a cell as \\|"
+            } else {
+                "each report row must have four cells; use semicolons inside cells"
+            });
         }
         let (field, status, value, evidence) = (cells[1], cells[2], cells[3], cells[4]);
-        if !fields.contains(&field) || !seen.insert(field) {
+        if !fields.contains(&field) || (field == "Session key" && !v1_2) || !seen.insert(field) {
             return Err("report fields must be known and unique");
         }
         if !matches!(status, "recorded" | "partial" | "unavailable") {
@@ -77,7 +112,33 @@ fn validate(body: &str) -> Result<(), &'static str> {
         if (status == "unavailable") != (value == "-") {
             return Err("use '-' only for unavailable values");
         }
-        if field == "Tokens" && status != "unavailable" {
+        if field == "Session key"
+            && (status == "partial"
+                || status == "recorded"
+                    && !(value.len() == 12
+                        && value
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))))
+        {
+            return Err(
+                "Session key must be 12 lowercase hex characters, or unavailable; never partial",
+            );
+        }
+        if v1_3 && field == "Harness" && status != "unavailable" && !harness(value, status) {
+            return Err(
+                "Harness must be <name> <version> with a name from Codex CLI, Codex Desktop, Claude Code, Pi, Cursor, OpenCode, Devin or Other; the name alone needs partial",
+            );
+        }
+        if v1_3
+            && field == "Models"
+            && status != "unavailable"
+            && !value
+                .split("; ")
+                .all(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+        {
+            return Err("Models must be provider model ids separated by '; ', with no spaces");
+        }
+        if field == "Tokens" && status != "unavailable" && !v1_1 {
             let mut counts = value.split(';');
             let valid = ["input:", "cached input:", "output:"].iter().all(|label| {
                 counts
@@ -94,11 +155,86 @@ fn validate(body: &str) -> Result<(), &'static str> {
                 );
             }
         }
+        if v1_1 && matches!(field, "Tokens" | "Session window") && status != "unavailable" {
+            let (session, task) = value
+                .split_once(" \\| ")
+                .and_then(|(s, t)| Some((s.strip_prefix("session: ")?, t.strip_prefix("task: ")?)))
+                .filter(|(_, t)| !t.contains(" \\| ") && (*t != "unknown" || status == "partial"))
+                .ok_or("Tokens and Session window must be session: ... \\| task: ...; task: unknown needs partial")?;
+            let task = (task != "unknown").then_some(task);
+            if field == "Tokens" {
+                let session = counts(session).ok_or("Tokens session counts are malformed")?;
+                if let Some(task) = task {
+                    let task = counts(task).ok_or("Tokens task counts are malformed")?;
+                    if task
+                        .iter()
+                        .zip(session)
+                        .any(|(task, session)| *task > session)
+                    {
+                        return Err("Tokens task counts must not exceed session counts");
+                    }
+                }
+            } else if !std::iter::once(session).chain(task).all(|part| {
+                part.split_once(" to ")
+                    .and_then(|(start, rest)| Some((start, rest.rsplit_once(", ")?)))
+                    .is_some_and(|(a, (b, c))| [a, b, c].iter().all(|t| !t.trim().is_empty()))
+            }) {
+                return Err("each Session window part must be <start> to <end>, <elapsed>");
+            }
+        }
     }
-    if seen.len() != fields.len() {
+    if seen.len() != fields.len() - usize::from(!v1_2) {
         return Err("include all report fields, even when unavailable");
     }
     Ok(())
+}
+
+/// Accept a listed harness name and its versions in order; the name alone only when partial.
+fn harness(value: &str, status: &str) -> bool {
+    let names = [
+        "Codex CLI",
+        "Codex Desktop",
+        "Claude Code",
+        "Pi",
+        "Cursor",
+        "OpenCode",
+        "Devin",
+        "Other",
+    ];
+    names.iter().any(|name| match value.strip_prefix(name) {
+        Some("") => status == "partial",
+        Some(rest) => rest.strip_prefix(' ').is_some_and(|versions| {
+            versions.split("; ").all(|version| {
+                version.starts_with(|c: char| c.is_ascii_digit())
+                    && version
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+            })
+        }),
+        None => false,
+    })
+}
+
+/// Find 8-4-4-4-12 hex text, the shape of a raw session id.
+fn has_uuid(text: &str) -> bool {
+    text.as_bytes().windows(36).any(|w| {
+        w.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+    })
+}
+
+/// Parse a v1.1 `input: N; cached input: N; output: N` value.
+fn counts(value: &str) -> Option<[u128; 3]> {
+    let mut parts = value.split(';');
+    let [a, b, c] = ["input:", "cached input:", "output:"].map(|label| {
+        let n = parts.next()?.trim().strip_prefix(label)?.trim();
+        n.bytes()
+            .all(|d| d.is_ascii_digit())
+            .then(|| n.parse().ok())?
+    });
+    parts.next().is_none().then_some([a?, b?, c?])
 }
 
 fn check(args: &[String]) -> Result<(), &'static str> {
@@ -190,6 +326,83 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
         for ((expected, files), actual) in cases.iter().zip(results) {
             assert_eq!(actual, *expected, "{files}");
+        }
+    }
+
+    #[test]
+    fn session_key_row_starts_at_v1_2_and_is_the_only_session_id() {
+        let key =
+            "| Session key | recorded | 1afc20ca1707 | SHA-256 prefix of the Codex session id |";
+        let uuid_path = "~/.codex/0b7e5c2a-4f1d-4c8e-9a36-2D51F0E8B7C4.jsonl";
+        let v1_2 = report()
+            .replace(START, START_V1_2)
+            .replace("| Skills |", &format!("{key}\n| Skills |"))
+            .replace(
+                "recorded | input: 120; cached input: 80; output: 25",
+                "unavailable | -",
+            )
+            .replace(
+                "recorded | 2026-10-27T12:00Z to 2026-10-27T12:10Z; 10 min",
+                "unavailable | -",
+            );
+        let v1_1 = v1_2.replace(START_V1_2, START_V1_1);
+        assert!(validate(&v1_2).is_ok());
+        assert!(validate(&v1_1.replace(key, "")).is_ok());
+        assert!(validate(&v1_1).is_err());
+        for (from, to) in [
+            (key, ""),
+            ("1afc20ca1707", "1AFC20CA1707"),
+            ("1afc20ca1707", "1afc20ca170"),
+            ("recorded | 1afc20ca1707", "partial | 1afc20ca1707"),
+            ("Codex session id", uuid_path),
+        ] {
+            assert!(validate(&v1_2.replace(from, to)).is_err(), "{to}");
+        }
+        // Earlier versions are not tightened.
+        assert!(validate(&report().replace("Earlier context", uuid_path)).is_ok());
+    }
+
+    #[test]
+    fn harness_names_and_model_ids_are_checked_from_v1_3() {
+        let v1_3 = include_str!("../../.github/SESSION_REPORT_TEMPLATE.md");
+        let harness = "| Harness | unavailable | - | Authoring harness evidence unavailable. |";
+        let models = "| Models | unavailable | - | Authoring model history unavailable. |";
+        for (row, ok) in [
+            ("| Harness | recorded | Codex CLI 0.163.0 |", true),
+            ("| Harness | recorded | Claude Code 2.4.1-beta+3 |", true),
+            ("| Harness | partial | Cursor |", true),
+            (
+                "| Harness | recorded | Claude Code 2.1.300; 2.1.305 |",
+                true,
+            ),
+            (
+                "| Harness | recorded | Claude Code 2.1.300, 2.1.305 |",
+                false,
+            ),
+            (
+                "| Models | recorded | claude-opus-5-5; nvidia/llama-3.3-nemotron-super-49b-v1 |",
+                true,
+            ),
+            ("| Harness | recorded | Claude 2.4.1 |", false),
+            ("| Harness | recorded | pi 0.9.2 |", false),
+            ("| Harness | recorded | Pi; 0.9.2 |", false),
+            ("| Harness | recorded | Codex 0.163.0 |", false),
+            ("| Harness | recorded | Claude Code |", false),
+            ("| Harness | partial | Cursor latest |", false),
+            ("| Models | recorded | Claude Opus 5.5 |", false),
+        ] {
+            let target = if row.starts_with("| Harness") {
+                harness
+            } else {
+                models
+            };
+            let body = v1_3.replace(target, &format!("{row} Session record |"));
+            assert_eq!(validate(&body).is_ok(), ok, "{row}");
+            // Earlier versions are not tightened.
+            assert!(
+                validate(&body.replace(START_V1_3, START_V1_2)).is_ok(),
+                "{row}"
+            );
         }
     }
 

@@ -5,7 +5,8 @@
 
 use nemoclaw_sdk::config::{Document, NamedSandbox};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     Capabilities, Diagnostics, PartialDocument,
@@ -14,7 +15,11 @@ use crate::{
 };
 
 pub(crate) const NAME: &str = "/metadata/name";
+pub(crate) const NETWORK_PRESETS: &str = "network:presets";
+/// Classic network tier that seeds the preset checklist.
+pub(crate) const NETWORK_TIER: &str = "network:tier";
 pub(crate) const INFERENCE_PRESET: &str = "inference:preset";
+pub(crate) const MANAGED_MODEL: &str = "inference:managed_model";
 
 /// The pointer to the only sandbox, `/spec/sandboxes/<name>`. Sandboxes are
 /// keyed by name, and a journey keeps its one sandbox's name, whatever it is.
@@ -108,6 +113,14 @@ pub struct JourneyDefinition {
     /// The harnesses the harness question offers, in order. None offers every
     /// harness the catalog advertises.
     pub(crate) offered_harnesses: Option<Vec<String>>,
+    /// The gateway targets the target question offers, in order. None offers
+    /// every target the SDK schema defines.
+    pub(crate) offered_targets: Option<Vec<String>>,
+    /// The values, by document path, a harness starts with when the person
+    /// chooses it.
+    pub(crate) harness_values: BTreeMap<String, Vec<(String, Value)>>,
+    /// Fields asked, in order, only while the harness is the chosen one.
+    pub(crate) harness_asks: BTreeMap<String, Vec<String>>,
     pub(crate) target_prerequisites: BTreeSet<TargetPrerequisite>,
 }
 
@@ -122,6 +135,9 @@ impl JourneyDefinition {
             omit: BTreeSet::new(),
             omit_scopes: BTreeSet::new(),
             offered_harnesses: None,
+            offered_targets: None,
+            harness_values: BTreeMap::new(),
+            harness_asks: BTreeMap::new(),
             target_prerequisites: BTreeSet::new(),
         }
     }
@@ -175,6 +191,67 @@ impl JourneyDefinition {
             }
         }
         self
+    }
+
+    /// Offer only these gateway targets, in this order, instead of every target
+    /// the SDK schema defines. A template that names another target keeps it as
+    /// the suggestion, and the menu adds it for that run.
+    pub fn offer_targets(mut self, targets: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        let offered = self.offered_targets.get_or_insert_with(Vec::new);
+        for target in targets {
+            let target = target.into();
+            if !offered.contains(&target) {
+                offered.push(target);
+            }
+        }
+        self
+    }
+
+    /// Write these values, by document path, when the person chooses
+    /// `harness`, where the document has none, and remove them, unless
+    /// changed, when they choose another. A template that already names the
+    /// harness keeps its own values.
+    pub fn harness_values(
+        mut self,
+        harness: impl Into<String>,
+        values: impl IntoIterator<Item = (impl Into<String>, Value)>,
+    ) -> Self {
+        self.harness_values
+            .entry(harness.into())
+            .or_default()
+            .extend(values.into_iter().map(|(path, value)| (path.into(), value)));
+        self
+    }
+
+    /// Ask these fields, as `ask` does, only while `harness` is the chosen
+    /// harness.
+    pub fn ask_for_harness(
+        mut self,
+        harness: impl Into<String>,
+        fields: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        let asks = self.harness_asks.entry(harness.into()).or_default();
+        for field in fields {
+            let field = field.into();
+            if !asks.contains(&field) {
+                asks.push(field);
+            }
+        }
+        self
+    }
+
+    /// This definition with the fields asked for `harness` added to `ask`.
+    pub(crate) fn for_harness(&self, harness: Option<&str>) -> Cow<'_, Self> {
+        let Some(fields) = harness.and_then(|harness| self.harness_asks.get(harness)) else {
+            return Cow::Borrowed(self);
+        };
+        let mut definition = self.clone();
+        for field in fields {
+            if definition.ask.insert(field.clone()) {
+                definition.ask_order.push(field.clone());
+            }
+        }
+        Cow::Owned(definition)
     }
 
     pub fn require_target(
@@ -240,6 +317,16 @@ impl JourneyDefinition {
                 "offered harnesses must name at least one harness",
             ));
         }
+        if self
+            .offered_targets
+            .as_ref()
+            .is_some_and(|offered| offered.is_empty())
+        {
+            return Err(diagnostic(
+                "journey",
+                "offered targets must name at least one target",
+            ));
+        }
         // A journey edits its one sandbox; an answer must not create another.
         let sandbox = sandbox_path(self.base.supplied());
         if let Some(field) = self.ask.iter().chain(&self.omit).find(|field| {
@@ -254,7 +341,12 @@ impl JourneyDefinition {
             ));
         }
         for field in &self.ask {
-            if field == NAME || is_harness_question(field) || field == INFERENCE_PRESET {
+            if field == NAME
+                || is_harness_question(field)
+                || field == INFERENCE_PRESET
+                || field == NETWORK_PRESETS
+                || field == NETWORK_TIER
+            {
                 continue;
             }
             if self.sdk_field_known(field) {

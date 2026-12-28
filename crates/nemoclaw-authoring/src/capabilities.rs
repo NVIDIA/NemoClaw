@@ -9,12 +9,16 @@ use nemoclaw_sdk::config::HarnessKind;
 #[derive(Clone, Debug)]
 pub struct Capabilities {
     pub(crate) release_images: std::collections::BTreeMap<String, Vec<String>>,
+    /// The release's runtime image for each managed service backend, such as `vllm`.
+    pub(crate) release_runtime_images: std::collections::BTreeMap<String, String>,
     pub(crate) release_tag: Option<String>,
     harnesses: Vec<HarnessKind>,
     pub(crate) fabric_revision: Option<String>,
     pub(crate) catalog_sha256: Option<String>,
     pub(crate) config_schemas: std::collections::BTreeMap<String, serde_json::Value>,
     pub(crate) model_schemas: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Each adapter's schema for a model's `extensions`, which the SDK leaves open.
+    pub(crate) model_extension_schemas: std::collections::BTreeMap<String, serde_json::Value>,
     pub(crate) targets: Vec<serde_json::Value>,
     pub(crate) schemas: std::collections::BTreeMap<String, Vec<(String, serde_json::Value)>>,
     /// Distinguishes these capabilities from any constructed separately.
@@ -54,7 +58,14 @@ impl Capabilities {
                 }
             }
         }
+        let mut runtimes = std::collections::BTreeMap::new();
+        for backend in ["vllm", "ollama", "llama-cpp", "nim"] {
+            if let Some(reference) = pins["components"][backend]["image"].as_str() {
+                runtimes.insert(backend.to_owned(), reference.to_owned());
+            }
+        }
         self.release_images = images;
+        self.release_runtime_images = runtimes;
         self.release_tag = Some(release.to_owned());
         // Resolutions for the capabilities without these suggestions don't apply.
         self.identity = next_identity();
@@ -87,6 +98,14 @@ impl Capabilities {
             {
                 capabilities.model_schemas.insert(id.into(), schema.clone());
             }
+            if let Some(schema) = adapter.descriptor["extension_schemas"]
+                .get("model")
+                .filter(|schema| !schema.is_null())
+            {
+                capabilities
+                    .model_extension_schemas
+                    .insert(id.into(), schema.clone());
+            }
             if let Some(schema) = adapter.descriptor["config"].get("schema") {
                 capabilities
                     .config_schemas
@@ -113,6 +132,7 @@ impl Capabilities {
         harnesses.dedup();
         Self {
             release_images: Default::default(),
+            release_runtime_images: Default::default(),
             release_tag: None,
             harnesses,
             fabric_revision: None,
@@ -121,6 +141,7 @@ impl Capabilities {
             config_schemas: Default::default(),
             targets: Vec::new(),
             model_schemas: Default::default(),
+            model_extension_schemas: Default::default(),
             identity: next_identity(),
         }
     }
@@ -135,6 +156,10 @@ impl Capabilities {
             .release_images
             .values()
             .any(|images| images.iter().any(|image| image == reference))
+            || self
+                .release_runtime_images
+                .values()
+                .any(|image| image == reference)
         {
             self.release_tag.as_deref()
         } else {

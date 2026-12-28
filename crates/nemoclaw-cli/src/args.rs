@@ -11,6 +11,13 @@ pub(crate) enum OutputFormat {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ExportFormat {
+    #[default]
+    Yaml,
+    Hcl,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum ProgressMode {
     #[default]
     Auto,
@@ -43,6 +50,12 @@ pub(crate) struct Cli {
 }
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Archive the last failed setup for manual review and sharing.
+    Diagnostics {
+        /// New tar file to create.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
     /// Run the bundled OpenShell CLI against this deployment's gateway and workspace.
     #[command(name = "openshell", visible_alias = "osh")]
     OpenShell {
@@ -50,7 +63,7 @@ pub(crate) enum Command {
         #[arg(value_name = "ARGS", num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<std::ffi::OsString>,
     },
-    /// Author deployment YAML using a template's choices as questionnaire defaults.
+    /// Author deployment YAML, then preview and optionally apply it.
     Onboard {
         /// Complete YAML supported by guided authoring; omission uses built-in defaults.
         #[arg(value_name = "FILE")]
@@ -58,6 +71,15 @@ pub(crate) enum Command {
         /// Save to a new file, preserving the input template.
         #[arg(short, long, default_value = "deployment.yaml", value_name = "FILE")]
         output: PathBuf,
+        /// Start Express on a qualifying DGX Spark or DGX Station, or fail with why the machine doesn't qualify.
+        #[arg(long, conflicts_with_all = ["file", "no_express"])]
+        express: bool,
+        /// Don't read this machine for Express or offer it.
+        #[arg(long, conflicts_with = "file")]
+        no_express: bool,
+        /// Save deployment YAML without running plan or apply.
+        #[arg(long)]
+        write_only: bool,
     },
     /// Preview configuration changes without changing runtime resources.
     #[command(after_help = "Examples:\n  nemoclaw plan spark.yaml\n  nemoclaw plan --destroy")]
@@ -90,25 +112,23 @@ pub(crate) enum Command {
         #[arg(long)]
         non_interactive: bool,
     },
-    /// Write a configuration out once as a new OpenTofu project in HCL.
-    #[command(after_help = "Examples:\n  nemoclaw compile spark.yaml --output spark-tofu")]
-    Compile {
-        /// Desired-state YAML path, or - to read standard input.
-        #[arg(value_name = "FILE")]
-        file: PathBuf,
-        /// New or empty directory for the project.
-        #[arg(short, long, value_name = "DIR")]
-        output: PathBuf,
-        /// Publish managed model services for Docker Desktop without querying the engine.
-        #[arg(long)]
-        docker_desktop: bool,
-    },
-    /// Export observed configuration without secret values.
-    #[command(after_help = "Examples:\n  nemoclaw export --output spark.yaml\n  nemoclaw export")]
+    /// Export observed configuration without secret values, or write OpenTofu projects in HCL with --format hcl.
+    #[command(
+        after_help = "Examples:\n  nemoclaw export --output spark.yaml\n  nemoclaw export\n  nemoclaw export --format hcl --output spark-tofu\n  nemoclaw export spark.yaml --format hcl --output spark-tofu"
+    )]
     Export {
-        /// Write YAML to this file instead of standard output.
-        #[arg(short, long, value_name = "FILE")]
+        /// With --format hcl, a desired-state YAML path, or - to read standard input, to write out as a new project.
+        #[arg(value_name = "FILE")]
+        file: Option<PathBuf>,
+        /// yaml, or hcl: with FILE, a new OpenTofu project; without it, hand the deployment over, once, to a new OpenTofu project with its OpenTofu state.
+        #[arg(long, value_enum, default_value = "yaml", value_name = "FORMAT")]
+        format: ExportFormat,
+        /// Write YAML to this file instead of standard output; with --format hcl, the new or empty directory for the project.
+        #[arg(short, long, value_name = "PATH", required_if_eq("format", "hcl"))]
         output: Option<PathBuf>,
+        /// With FILE, publish managed model services for Docker Desktop without querying the engine.
+        #[arg(long, requires = "file")]
+        docker_desktop: bool,
     },
     /// Remove owned workloads while retaining persistent data.
     Destroy {
@@ -119,16 +139,60 @@ pub(crate) enum Command {
 }
 
 impl Command {
+    /// Whether `onboard` offers, requires, or skips Express.
+    pub(crate) fn express_mode(&self) -> nemoclaw_onboarding::ExpressMode {
+        use nemoclaw_onboarding::ExpressMode;
+        match self {
+            Self::Onboard { express: true, .. } => ExpressMode::Require,
+            Self::Onboard {
+                no_express: true, ..
+            } => ExpressMode::Off,
+            _ => ExpressMode::Offer,
+        }
+    }
+
     pub(crate) fn output_format(&self) -> OutputFormat {
         match self {
             Self::Plan { output, .. } | Self::Apply { output, .. } | Self::Destroy { output } => {
                 *output
             }
-            Self::Compile { .. }
+            Self::Diagnostics { .. }
             | Self::Export { .. }
             | Self::Onboard { .. }
             | Self::OpenShell { .. } => OutputFormat::Text,
         }
+    }
+}
+
+impl Cli {
+    /// Refuse what the parser can't: a file is a configuration to write out
+    /// as HCL, so the YAML export, which reads the deployment, refuses one.
+    pub(crate) fn check(&self) -> Result<(), clap::Error> {
+        if let Command::Export {
+            file: Some(_),
+            format: ExportFormat::Yaml,
+            ..
+        } = &self.command
+        {
+            return Err(<Self as clap::CommandFactory>::command().error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "export takes FILE only with --format hcl; without FILE, it exports the deployment in the state directory",
+            ));
+        }
+        // On plan, apply, and destroy, -o is the output format; on onboard
+        // it's the file to write, so a bare format name was likely a format.
+        if let Command::Onboard { output, .. } = &self.command
+            && let Some(name) = output.to_str()
+            && matches!(name, "json" | "text" | "yaml")
+        {
+            return Err(<Self as clap::CommandFactory>::command().error(
+                clap::error::ErrorKind::ValueValidation,
+                format!(
+                    "onboard's -o names the YAML file to write; for a file called {name} use ./{name}"
+                ),
+            ));
+        }
+        Ok(())
     }
 }
 #[cfg(test)]
@@ -186,6 +250,50 @@ mod tests {
     }
 
     #[test]
+    fn onboard_write_only_defaults_false_and_combines_with_express_or_template() {
+        let write_only = |args: &[&str]| {
+            let mut all = vec!["nemoclaw", "onboard"];
+            all.extend(args);
+            let cli = Cli::try_parse_from(all).unwrap();
+            let Command::Onboard { write_only, .. } = cli.command else {
+                unreachable!();
+            };
+            write_only
+        };
+        assert!(!write_only(&[]));
+        assert!(write_only(&["--write-only"]));
+        assert!(write_only(&["--express", "--write-only"]));
+        assert!(write_only(&["example.yaml", "--write-only"]));
+    }
+
+    #[test]
+    fn onboard_requires_or_skips_express_only_without_a_template() {
+        let mode = |args: &[&str]| {
+            let mut all = vec!["nemoclaw", "onboard"];
+            all.extend(args);
+            Cli::try_parse_from(all).map(|cli| match cli.command {
+                Command::Onboard { .. } => cli.command.express_mode(),
+                _ => unreachable!(),
+            })
+        };
+        use nemoclaw_onboarding::ExpressMode;
+        assert_eq!(mode(&[]).unwrap(), ExpressMode::Offer);
+        assert_eq!(mode(&["--express"]).unwrap(), ExpressMode::Require);
+        assert_eq!(mode(&["--no-express"]).unwrap(), ExpressMode::Off);
+        for refused in [
+            &["--express", "--no-express"][..],
+            &["--express", "example.yaml"][..],
+            &["--no-express", "example.yaml"][..],
+        ] {
+            assert_eq!(
+                mode(refused).unwrap_err().kind(),
+                ErrorKind::ArgumentConflict,
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
     fn lifecycle_commands_default_to_text_and_accept_json() {
         for args in [
             vec!["nemoclaw", "apply", "spark.yaml"],
@@ -224,7 +332,7 @@ mod tests {
         let cli = Cli::try_parse_from(["nemoclaw", "export", "-o", "deployment.yaml"]).unwrap();
         assert_eq!(cli.command.output_format(), OutputFormat::Text);
         assert!(
-            matches!(cli.command, Command::Export { output: Some(path) } if path.as_path() == std::path::Path::new("deployment.yaml"))
+            matches!(cli.command, Command::Export { output: Some(path), .. } if path.as_path() == std::path::Path::new("deployment.yaml"))
         );
     }
 
@@ -252,32 +360,129 @@ mod tests {
         assert!(Cli::try_parse_from(["nemoclaw", "plan", "--destroy", "spark.yaml"]).is_err());
     }
 
+    /// Without a file, exporting as HCL hands the saved deployment over to a
+    /// project, so it needs the project's directory; YAML stays the default
+    /// format.
     #[test]
-    fn compile_requires_a_document_and_an_output_directory() {
+    fn exporting_the_deployment_as_hcl_requires_an_output_directory() {
         let cli = Cli::try_parse_from([
             "nemoclaw",
-            "compile",
-            "spark.yaml",
+            "export",
+            "--format",
+            "hcl",
             "--output",
             "spark-tofu",
         ])
         .unwrap();
         assert!(matches!(
             &cli.command,
-            Command::Compile { file, output, docker_desktop: false }
-                if file.as_path() == std::path::Path::new("spark.yaml")
-                    && output.as_path() == std::path::Path::new("spark-tofu")
+            Command::Export { file: None, format: ExportFormat::Hcl, output: Some(output), docker_desktop: false }
+                if output.as_path() == std::path::Path::new("spark-tofu")
         ));
         assert_eq!(cli.command.output_format(), OutputFormat::Text);
-        for incomplete in [
-            &["nemoclaw", "compile", "spark.yaml"][..],
-            &["nemoclaw", "compile", "--output", "spark-tofu"][..],
+        assert!(cli.check().is_ok());
+        assert!(matches!(
+            Cli::try_parse_from(["nemoclaw", "export"]).unwrap().command,
+            Command::Export {
+                file: None,
+                format: ExportFormat::Yaml,
+                output: None,
+                docker_desktop: false
+            }
+        ));
+        assert_eq!(
+            Cli::try_parse_from(["nemoclaw", "export", "--format", "hcl"])
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    /// With a file, exporting as HCL writes the configuration out as a new
+    /// project, and needs the project's directory.
+    #[test]
+    fn exporting_a_file_as_hcl_requires_an_output_directory() {
+        for (args, docker_desktop) in [
+            (&["--format", "hcl", "--output", "spark-tofu"][..], false),
+            (
+                &[
+                    "--format",
+                    "hcl",
+                    "--output",
+                    "spark-tofu",
+                    "--docker-desktop",
+                ][..],
+                true,
+            ),
+        ] {
+            let cli = Cli::try_parse_from(
+                ["nemoclaw", "export", "spark.yaml"]
+                    .iter()
+                    .chain(args)
+                    .copied(),
+            )
+            .unwrap();
+            assert!(matches!(
+                &cli.command,
+                Command::Export { file: Some(file), format: ExportFormat::Hcl, output: Some(output), docker_desktop: flag }
+                    if file.as_path() == std::path::Path::new("spark.yaml")
+                        && output.as_path() == std::path::Path::new("spark-tofu")
+                        && *flag == docker_desktop
+            ));
+            assert!(cli.check().is_ok());
+        }
+        assert_eq!(
+            Cli::try_parse_from(["nemoclaw", "export", "spark.yaml", "--format", "hcl"])
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    /// A file is a document to write out as HCL, so YAML export refuses it,
+    /// and `--docker-desktop` applies only to a file.
+    #[test]
+    fn a_file_needs_the_hcl_format_and_docker_desktop_needs_a_file() {
+        for args in [
+            &["nemoclaw", "export", "spark.yaml"][..],
+            &[
+                "nemoclaw",
+                "export",
+                "spark.yaml",
+                "--format",
+                "yaml",
+                "--output",
+                "spark-out.yaml",
+            ][..],
         ] {
             assert_eq!(
-                Cli::try_parse_from(incomplete).err().unwrap().kind(),
-                ErrorKind::MissingRequiredArgument
+                Cli::try_parse_from(args)
+                    .unwrap()
+                    .check()
+                    .err()
+                    .unwrap()
+                    .kind(),
+                ErrorKind::ArgumentConflict,
+                "{args:?}"
             );
         }
+        assert_eq!(
+            Cli::try_parse_from([
+                "nemoclaw",
+                "export",
+                "--format",
+                "hcl",
+                "--output",
+                "spark-tofu",
+                "--docker-desktop"
+            ])
+            .err()
+            .unwrap()
+            .kind(),
+            ErrorKind::MissingRequiredArgument
+        );
     }
 
     #[test]

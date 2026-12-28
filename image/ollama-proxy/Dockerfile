@@ -12,7 +12,9 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml LICENSE ./
 COPY crates/ crates/
 COPY image/SOURCES.md /source-instructions.md
 COPY image/ollama-proxy/Dockerfile /proxy.Dockerfile
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+# Cargo locks its package cache outside these mounts, so steps that run at the
+# same time get separate caches instead of unpacking the same crates together.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     install -D -m 0644 LICENSE /out/usr/share/doc/nemoclaw-ollama-proxy/LICENSE \
     && cargo package --locked --no-verify --allow-dirty -p nemoclaw-ollama-proxy --target-dir /tmp/package \
     && mkdir /tmp/proxy-source \

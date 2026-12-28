@@ -6,15 +6,15 @@
 Teams that keep OpenTofu configuration in their own repositories and apply it from their own pipelines can use NemoClaw's providers directly, without the CLI or SDK.
 Your repository holds the HCL, and OpenTofu keeps the state in any backend it supports.
 This guide covers installing the providers, keeping state, running from a pipeline, passing credentials, replacing a sandbox with its agent, and tearing the configuration down.
-To start from a YAML configuration with a Docker, Podman, or external gateway, [`nemoclaw compile`](../reference/cli.md#writing-a-configuration-out-as-hcl) writes it out once as such a project.
-For a managed gateway on Docker Desktop, use `nemoclaw compile FILE --output DIR --docker-desktop` so managed model services publish on loopback and sandboxes reach them through `host.openshell.internal`.
+To start from a YAML configuration with a Docker, Podman, or external gateway, [`nemoclaw export FILE --format hcl`](../reference/cli.md#writing-a-configuration-out-as-hcl) writes it out once as such a project.
+For a managed gateway on Docker Desktop, use `nemoclaw export FILE --format hcl --output DIR --docker-desktop` so managed model services publish on loopback and sandboxes reach them through `host.openshell.internal`.
 Compilation does not detect the engine; without this option, those services use the bridge address that Docker Desktop cannot publish.
 
 The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and the [travel-team HCL variants](../../examples/features/travel-team/README.md), six agents with their own sandboxes, models, and grants.
 The travel-team overview compares the single-root project with the version split into gateway, inference, and agents modules, and explains when to choose each layout.
 An integration test applies each example unchanged with the bundle's providers, a mocked Docker provider, and a fixture gateway, image engine, and model server.
 As the [provider reference](../reference/provider.md#resource-and-state-ownership) states, no test qualifies a complete deployment from hand-written HCL on live resources.
-The steps use OpenTofu: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and CI runs the providers under Terraform only as an advisory check, as [compatibility](../reference/compatibility.md#hand-written-hcl) states ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
+The steps use OpenTofu, and [Using Terraform](#using-terraform) lists what differs under Terraform.
 
 ## Choosing a Path
 
@@ -39,7 +39,7 @@ Choose the [CLI](../reference/cli.md) or [SDK](../reference/sdk.md) when one YAM
 ## Installing the Providers From a Bundle
 
 The NemoClaw providers ship in the CLI bundle, not in a provider registry.
-Their addresses, such as `nvidia.github.io/nemoclaw/openshell`, name a registry that isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)), so OpenTofu installs them from the bundle's `providers` directory using a filesystem mirror, and the CLI configuration in step 3 keeps OpenTofu from contacting `nvidia.github.io`.
+Their addresses, such as `nvidia.github.io/nemoclaw/openshell`, name a registry that isn't published, so OpenTofu installs them from the bundle's `providers` directory using a filesystem mirror, and the CLI configuration in step 3 keeps OpenTofu from contacting `nvidia.github.io`.
 Use the providers, agent images, and runtime images of one release, as [compatibility](../reference/compatibility.md#using-one-release-together) describes.
 
 Before you start, you need:
@@ -116,6 +116,15 @@ Without `-upgrade`, `tofu init` refuses a lock file whose versions no longer mat
 After moving to a bundle whose providers keep their version but have other files, remove the NVIDIA providers' entries from `.terraform.lock.hcl` and run `tofu init` again.
 After either move, record the other platforms' checksums again, as [Running From CI/CD](#running-from-cicd) describes.
 
+## Using Terraform
+
+The steps also work with Terraform 1.12 or a later 1.x release; run `terraform` wherever they write `tofu`.
+CI applies the `travel` and `travel-team` examples under Terraform 1.12.2 with every provider installed from the bundle, as [compatibility](../reference/compatibility.md#hand-written-hcl) states.
+Terraform reads the same CLI configuration file from `TF_CLI_CONFIG_FILE` and records checksums in the same `.terraform.lock.hcl`, with these differences:
+
+- In step 3, also add `registry.opentofu.org/kreuzwerker/docker` to both lists, so that Terraform installs the examples' Docker provider from the bundle, as CI does, instead of downloading it from the OpenTofu registry. List it with the NVIDIA providers in `terraform providers lock` too.
+- Terraform has no `-exclude` option, so to keep the OpenShell workspace or another resource during [teardown](#tearing-the-configuration-down), name each resource to delete with `-target` instead.
+
 ## Keeping State in Your Backend
 
 The providers do not depend on the state backend, so the configuration can use any backend OpenTofu supports.
@@ -133,7 +142,7 @@ Neither lock stops another client of the same gateway from changing its objects.
 Keep this state separate from every CLI or SDK deployment.
 Do not point the project at a NemoClaw state directory, and do not edit an SDK-generated graph.
 `tofu import` is not supported, and the providers do not adopt objects they did not create.
-An existing CLI deployment cannot be handed over to your project yet ([#14721](https://github.com/NVIDIA/NemoClaw/issues/14721)).
+To move an existing deployment with a Docker, Podman, or external gateway to its own project, [`nemoclaw export --format hcl`](../reference/cli.md#handing-a-deployment-over-to-hcl) writes the project and copies the deployment's state into it; stop using the old state directory afterwards.
 
 On a shared gateway, each project, and each OpenTofu workspace such as staging or production, needs its own OpenShell workspace name.
 The travel team takes the name from `var.workspace`, and the travel example names its OpenShell workspace `travel`.
@@ -192,9 +201,10 @@ The command keeps the checksums already in `.terraform.lock.hcl`.
 
 ## Passing Credentials
 
-Set each secret in the environment of the process that runs OpenTofu, and name the variable in `credential_env`.
+For an inference or API key, set `credential_env` to the variable name, such as `BOOKINGS_API_KEY`.
+Set that variable in OpenTofu's environment, or set `BOOKINGS_API_KEY_FILE` to the path of a mounted file and leave `BOOKINGS_API_KEY` unset or empty.
 The provider reads the value during apply and sends it to OpenShell's credential store.
-OpenTofu state and the resource's `ref` hold only the variable's name.
+OpenTofu state holds the variable name and a [digest of the registered value](../reference/provider.md#credential-digests), never the value itself.
 The travel team passes its booking service's key this way, in [`modules/agents/integrations.tf`](../../examples/features/travel-team/hcl/modules/agents/integrations.tf):
 
 ```hcl
@@ -209,8 +219,7 @@ resource "openshell_api" "bookings" {
 }
 ```
 
-`var.bookings.credential_env` defaults to `BOOKINGS_API_KEY`, so the job sets that variable before `tofu apply`.
-In a pipeline, map it from your secret store into the job's environment.
+`var.bookings.credential_env` defaults to `BOOKINGS_API_KEY` for either source.
 The gateway connection takes names the same way: `data.openshell_gateway` takes `credential_env` for the gateway's bearer credential, `tls_ca_env` for the variable naming its CA file, and `tls_certificate_env` and `tls_key_env` for mutual TLS.
 For a managed Kubernetes or OpenShift gateway, `openshell_kubernetes_storage`, `openshell_kubernetes_auth`, and `openshell_kubernetes_gateway` take `kubeconfig_env`, the variable whose value is the kubeconfig file's path, and `environment`, the variables the kubeconfig's exec credential plugin needs.
 Without `kubeconfig_env`, the provider uses the service account of the pod that runs OpenTofu, as [Managed Kubernetes Gateway](../reference/provider.md#managed-kubernetes-gateway) describes.
@@ -221,7 +230,7 @@ For a server NemoClaw does not run, such as the travel team's hosted model in [`
 A readiness read's `ref` for a server NemoClaw runs names no variable.
 When that server requires its generated key, as vLLM with `authentication` and every Ollama proxy do, the ref's `credential_source` names where the key lives, as [Runtime Capacity and Readiness](../reference/provider.md#runtime-capacity-and-readiness) describes.
 
-A plan whose environment holds a new value behind the same variable updates `openshell_inference` or `openshell_api` in place and plans its `credential_digest` unknown.
+When the variable or file supplies a new value, plan proposes an in-place update to `openshell_inference` or `openshell_api` and leaves `credential_digest` unknown.
 To replace a sandbox, and its agent, when that happens, list the digest in the sandbox's `lifecycle`:
 
 ```hcl

@@ -247,7 +247,9 @@ pub fn placeholder_generations() -> Generations {
 }
 
 /// A target's values and the identity its binding records: the Helm release is
-/// bound by its name, every other resource by an opaque ID.
+/// bound by its name, every other resource by an opaque ID. OpenShell and
+/// Fabric objects carry their `ref` inputs as nested objects, as OpenTofu's
+/// state and plan JSON do before the SDK flattens them.
 fn bound(target: &Target) -> Value {
     let mut values = serde_json::to_value(&target.values).unwrap();
     values["id"] = if target.address == HELM_RELEASE {
@@ -255,6 +257,35 @@ fn bound(target: &Target) -> Value {
     } else {
         json!(format!("physical-{}", target.address))
     };
+    let resource_type = target.address.split_once('.').map_or("", |(kind, _)| kind);
+    let references = if resource_type == nemoclaw_fabric::agent::RESOURCE_TYPE {
+        nemoclaw_fabric::agent::references()
+    } else if !nemoclaw_openshell::type_name(&target.kind).is_empty() {
+        nemoclaw_openshell::references(&target.kind)
+    } else {
+        Vec::new()
+    };
+    let field = |name: &str| target.values.get(name).cloned().unwrap_or_default();
+    for reference in references {
+        values[reference.attribute] = if reference.list {
+            let (attribute, name) = reference.fields[0];
+            let names: Vec<String> = match field(name).as_str() {
+                "" => Vec::new(),
+                encoded => serde_json::from_str(encoded).unwrap(),
+            };
+            names
+                .into_iter()
+                .map(|item| json!({ attribute: item }))
+                .collect()
+        } else {
+            reference
+                .fields
+                .iter()
+                .map(|(attribute, name)| ((*attribute).to_owned(), json!(field(name))))
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        };
+    }
     values
 }
 

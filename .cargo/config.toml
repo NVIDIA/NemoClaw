@@ -7,6 +7,7 @@
 PROTOC = { value = ".tools/protoc-36.2/bin/protoc", relative = true }
 
 [alias]
+release-check = ["run", "--locked", "--quiet", "-p", "nemoclaw-build", "--", "release-check"]
 coverage = ["llvm-cov", "--workspace", "--locked", "--html", "--exclude-from-report", "nemoclaw-e2e"]
 # Run this platform's CI / Bundle steps; see internal-docs/contributing/testing.md. The runner builds
 # without the SDK, in its own target directory, so it can install protoc first
@@ -14,6 +15,8 @@ coverage = ["llvm-cov", "--workspace", "--locked", "--html", "--exclude-from-rep
 ci = ["run", "--locked", "--target-dir", "target/ci-runner", "-p", "nemoclaw-build", "--no-default-features", "--", "ci"]
 # Build or qualify agent images; see docs/build-deploy/build.md. Needs Docker, not the SDK.
 images = ["run", "--locked", "--quiet", "--target-dir", "target/ci-runner", "-p", "nemoclaw-build", "--no-default-features", "--", "images"]
+# Generate the self-contained Rust architecture, complexity, and hotspot HTML report.
+metrics = ["run", "--release", "--locked", "--target-dir", "target/cargo-metrics", "--manifest-path", "tools/cargo-metrics/Cargo.toml", "--"]
 
 # Profiles live here rather than in the root Cargo.toml: the CI dependency
 # cache hashes this file, so changing a profile selects a fresh cache while

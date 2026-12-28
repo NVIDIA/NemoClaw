@@ -231,7 +231,7 @@ impl Document {
     }
 
     /// The OpenShell providers a sandbox attaches: its selected inference
-    /// providers, its web search, and its `api` integrations, in that order.
+    /// providers and its `api` integrations, in that order.
     pub(crate) fn sandbox_provider_names(
         &self,
         sandbox: NamedSandbox<'_>,
@@ -242,9 +242,6 @@ impl Document {
             .into_iter()
             .map(|provider| provider.key)
             .collect::<Vec<_>>();
-        if let Some(search) = self.web_search(sandbox)? {
-            names.push(search.registration(&image_scope));
-        }
         for api in self.apis(sandbox)? {
             names.push(api.registration(&image_scope));
         }
@@ -261,7 +258,7 @@ impl Document {
             return Err(ConfigError::at(
                 format!("/spec/sandboxes/{}", sandbox.name),
                 format!(
-                    "a sandbox attaches at most {} providers, OpenShell's limit per sandbox, counting its inference providers, web search, and api integrations; it attaches {attached}",
+                    "a sandbox attaches at most {} providers, OpenShell's limit per sandbox, counting its inference providers and api integrations; it attaches {attached}",
                     nemoclaw_openshell::SANDBOX_PROVIDERS,
                 ),
             ));

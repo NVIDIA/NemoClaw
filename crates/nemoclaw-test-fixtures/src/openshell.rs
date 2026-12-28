@@ -183,18 +183,29 @@ impl State {
 pub struct Fixture {
     pub state: Arc<Mutex<State>>,
     pub endpoint: String,
+    stopped: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Fixture {
-    /// Stop serving, as a gateway process that exited: new connections are
-    /// refused.
+    /// Stop serving, as a gateway process that exited: each new connection
+    /// closes unanswered. The fixture keeps its port, because tests run in
+    /// parallel processes, and a fake gateway that another test starts there
+    /// would report each of this gateway's objects absent.
     pub fn stop(&self) {
-        self.task.abort();
+        self.stopped.notify_one();
     }
     pub async fn start() -> Self {
         Self::start_with_tls(None).await
     }
     pub async fn start_with_tls(tls: Option<tonic::transport::ServerTlsConfig>) -> Self {
+        Self::serve(Arc::new(Mutex::new(State::default())), tls).await
+    }
+    /// Serve `state` at a new endpoint, such as a second listener of one
+    /// gateway: a TLS one beside a plaintext one.
+    pub async fn serve(
+        state: Arc<Mutex<State>>,
+        tls: Option<tonic::transport::ServerTlsConfig>,
+    ) -> Self {
         if tls.is_some() {
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
@@ -204,35 +215,54 @@ impl Fixture {
             if tls.is_some() { "https" } else { "http" },
             listener.local_addr().unwrap()
         );
-        let state = Arc::new(Mutex::new(State::default()));
         let service = Service(state.clone());
+        let stopped = Arc::new(tokio::sync::Notify::new());
+        let stop = stopped.clone();
         let task = tokio::spawn(async move {
             let mut server = tonic::transport::Server::builder();
             if let Some(tls) = tls {
                 server = server.tls_config(tls).unwrap();
             }
-            server
+            let serving = server
                 .add_service(InferenceService(service.clone()))
                 .add_service(service)
                 // gRPC replies are small writes; without TCP_NODELAY, each
                 // waits on Nagle's algorithm and the provider's delayed
                 // acknowledgment, about 40 ms per call on Linux.
                 .serve_with_incoming(tokio_stream::StreamExt::map(
-                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    Incoming(&listener),
                     |stream| {
                         let stream = stream?;
                         stream.set_nodelay(true)?;
                         Ok::<_, std::io::Error>(stream)
                     },
-                ))
-                .await
-                .unwrap();
+                ));
+            tokio::select! {
+                biased;
+                () = stop.notified() => {}
+                served = serving => served.unwrap(),
+            }
+            loop {
+                drop(listener.accept().await);
+            }
         });
         Self {
             state,
             endpoint,
+            stopped,
             task,
         }
+    }
+}
+/// Accepts connections from a listener that outlives the server, so that a
+/// stopped fixture keeps its port.
+struct Incoming<'a>(&'a tokio::net::TcpListener);
+impl tokio_stream::Stream for Incoming<'_> {
+    type Item = std::io::Result<tokio::net::TcpStream>;
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0
+            .poll_accept(cx)
+            .map(|accepted| Some(accepted.map(|(stream, _)| stream)))
     }
 }
 impl Fixture {
@@ -346,7 +376,7 @@ impl State {
         // Its platform ends the sandbox's workload without a main-process
         // result, as when its Kubernetes Pod is deleted.
         if let Some(name) = change["interrupt_sandbox"].as_str() {
-            self.end_workload(name, None, "PodSucceeded");
+            self.end_workload(name, None, "PodTerminating");
         }
         // The sandbox's main process exits with status 1.
         if let Some(name) = change["exit_sandbox"].as_str() {
@@ -1676,6 +1706,7 @@ fn store_service(
         target_port,
         domain: true,
         authorization_mode: mode as i32,
+        backend_http_version: 0,
     };
     state.services.insert(key, endpoint.clone());
     Ok(service_response(endpoint))

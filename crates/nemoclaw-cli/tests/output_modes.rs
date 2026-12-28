@@ -38,11 +38,7 @@ fn help_remains_text_when_json_output_is_requested() {
 fn failure_json_and_progress_stay_separate_when_either_stream_is_redirected() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join("input.yaml");
-    fs::write(
-        &config,
-        include_str!("../../../examples/agents/openclaw.yaml"),
-    )
-    .unwrap();
+    fs::write(&config, crate::openclaw_example()).unwrap();
     for operation in ["plan", "apply", "destroy"] {
         for mode in ["auto", "plain", "off"] {
             for redirect_stdout in [false, true] {
@@ -235,7 +231,7 @@ fn a_configuration_failure_lists_each_error_with_its_place() {
     let config = directory.path().join("input.yaml");
     // API-key auth whose provider has no credential, and a second sandbox
     // whose route names a provider that doesn't exist.
-    let text = include_str!("../../../examples/agents/local.yaml").replace(
+    let text = include_str!("../../../examples/agents/fabric-openclaw.yaml").replace(
         "        name: main\n",
         "        name: main\n        auth:\n          method: api-key\n",
     );

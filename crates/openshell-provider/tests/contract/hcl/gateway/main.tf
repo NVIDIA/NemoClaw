@@ -33,7 +33,7 @@ resource "openshell_gateway_storage" "docker" {
   generation     = "0123456789abcdef0123456789abcdef"
   compute_driver = "docker"
   engine         = var.engine
-  image          = "quay.io/ai-openshell/gateway@sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d"
+  image          = "quay.io/ai-openshell/gateway@sha256:c171c95261db6e0d9e245057f21b70896ac9c435d2bc383415914ee72fab3a8c"
   network_cidr   = "172.30.110.0/24"
 }
 

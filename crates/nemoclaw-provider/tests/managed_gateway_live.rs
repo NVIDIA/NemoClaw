@@ -12,8 +12,8 @@ use nemoclaw_sdk::{
     compile::runtime_targets,
     config::{ComputeDriver, DEFAULT_GATEWAY_IMAGE, Document},
     managed::{
-        GENERATION_LABEL, OPENSHELL_TELEMETRY_ENV, OWNER_LABEL, SANDBOX_RUNTIME_IMAGE,
-        SUPERVISOR_IMAGE, Spec, gateway_telemetry_enabled,
+        GATEWAY_DATA_PATH, GENERATION_LABEL, OPENSHELL_TELEMETRY_ENV, OWNER_LABEL,
+        SANDBOX_RUNTIME_IMAGE, SUPERVISOR_IMAGE, Spec, gateway_telemetry_enabled,
     },
 };
 use openshell_sdk::{
@@ -100,24 +100,23 @@ async fn start(api: &Docker, engine: &Engine, spec: &Spec) -> OpenShellClient {
         .await
         .unwrap()
         .unwrap();
-    let volume = engine.volume(&spec.volume()).await.unwrap().unwrap();
     let created = api
         .create_container(
             Some(CreateContainerOptions {
                 name: Some(spec.name.clone()),
                 ..Default::default()
             }),
-            spec.container(&volume.mountpoint).unwrap(),
+            spec.container(GATEWAY_DATA_PATH).unwrap(),
         )
         .await
         .unwrap();
     // As the Docker provider's upload does, give the new container its
     // configuration file before it starts.
-    let config = spec.gateway_config(&volume.mountpoint).unwrap();
+    let config = spec.gateway_config(GATEWAY_DATA_PATH).unwrap();
     engine
         .write_files(
             &created.id,
-            &volume.mountpoint,
+            GATEWAY_DATA_PATH,
             &[("gateway.toml", config.as_bytes(), 0o600)],
         )
         .await

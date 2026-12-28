@@ -61,23 +61,28 @@ pub(super) struct ResolutionWork {
 /// Pure interpretation of one session snapshot against a catalog snapshot.
 /// It cannot accept answers or mutate authored values.
 pub(super) struct QuestionResolver<'a> {
-    pub(super) definition: &'a JourneyDefinition,
+    /// The journey's definition, with the fields asked for the chosen harness.
+    pub(super) definition: std::borrow::Cow<'a, JourneyDefinition>,
     pub(super) authored: &'a AuthoredValues,
     pub(super) decisions: &'a DecisionRecord,
     pub(super) position: &'a JourneyPosition,
     /// This machine's engines that answered; `None` until it was asked.
     pub(super) answered_engines: Option<&'a [DiscoveryRequest]>,
+    pub(super) local_hardware: Option<&'a HardwareObservation>,
     capabilities: &'a Capabilities,
 }
 
 impl<'a> QuestionResolver<'a> {
     pub(super) fn new(state: &'a JourneyState, capabilities: &'a Capabilities) -> Self {
         Self {
-            definition: &state.definition,
+            definition: state
+                .definition
+                .for_harness(harness_kind(&state.authored.values)),
             authored: &state.authored,
             decisions: &state.decisions,
             position: &state.position,
             answered_engines: state.answered_engines.as_deref(),
+            local_hardware: state.local_hardware.as_ref(),
             capabilities,
         }
     }
@@ -112,6 +117,7 @@ impl<'a> QuestionResolver<'a> {
             &mut work,
         )?;
 
+        self.collect_network_presets(&mut work);
         policy.apply(&self.authored.values, &mut work);
         Ok(self.resolution(work, assessment))
     }
@@ -126,7 +132,14 @@ impl<'a> QuestionResolver<'a> {
                 kept
             },
             warnings: work.warnings,
-            information: self.catalog_information(),
+            information: {
+                let mut information = self.catalog_information();
+                if let Some(note) = self.network_presets_note() {
+                    information.push(note);
+                }
+                information.extend(self.loopback_endpoint_note());
+                information
+            },
             unverified: work.unverified,
             assessment,
             target_required: !self.definition.target_prerequisites.is_empty(),

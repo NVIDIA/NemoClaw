@@ -42,6 +42,24 @@ impl FromStr for InferenceProviderKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+/// Wire API used by the agent through OpenShell; no protocol conversion is implied.
+pub enum InferenceApi {
+    OpenaiCompletions,
+    OpenaiResponses,
+    AnthropicMessages,
+}
+impl InferenceApi {
+    /// Generic protocol default when no explicit API is authored.
+    pub fn for_provider(provider: InferenceProviderKind) -> Self {
+        match provider {
+            InferenceProviderKind::Anthropic => Self::AnthropicMessages,
+            InferenceProviderKind::Openai => Self::OpenaiCompletions,
+        }
+    }
+}
+
 /// Build the endpoint and credential projection for a native inference provider.
 /// The caller must supply image-resolved binaries before importing the profile.
 /// The variable sandboxes see an inference registration's key in.

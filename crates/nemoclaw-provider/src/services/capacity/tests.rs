@@ -51,6 +51,7 @@ pub(crate) fn capacity() -> Capacity {
         total: 128 * GIB,
         available: 120 * GIB,
         gpus: vec![Gpu {
+            pci_device_id: None,
             index: 0,
             uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
             name: "NVIDIA GB10".into(),
@@ -130,6 +131,7 @@ fn combined_accounting_includes_mixed_installers_and_dedicated_utilization() {
         ..capacity()
     };
     host.set_gpus(vec![Gpu {
+        pci_device_id: None,
         name: "NVIDIA H100".into(),
         compute_capability: 90,
         memory: Some(GpuMemory {
@@ -159,6 +161,7 @@ fn uuid(index: u32) -> String {
 /// An H100 with `total_gib` GiB, all of it free.
 fn h100(index: u32, total_gib: u64) -> Gpu {
     Gpu {
+        pci_device_id: None,
         index,
         uuid: uuid(index),
         name: "NVIDIA H100 80GB HBM3".into(),
@@ -507,4 +510,37 @@ async fn capacity_observation_counts_combined_budgets_and_largest_reserve_once()
         assert_eq!(observed.require().is_ok(), total == required);
         assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
+}
+
+#[test]
+fn rtx_wsl_combines_gpu_budgets_without_charging_guest_ram() {
+    let mut services = parse(None, &specs()).unwrap();
+    for (service, _) in &mut services {
+        let service = vllm(service);
+        service.hardware = Some(serde_json::from_value(json!({"profile":"rtx-spark"})).unwrap());
+        service.memory.gpu_memory_gib = 32;
+        service.memory.host_reserve_gib = 28;
+    }
+    let mut host = capacity();
+    host.wsl2 = true;
+    host.total = 31 * GIB;
+    host.available = 24 * GIB;
+    host.set_gpus(vec![Gpu {
+        name: "NVIDIA RTX Spark N1X".into(),
+        memory: Some(GpuMemory {
+            total: 64 * GIB,
+            free: 64 * GIB,
+        }),
+        ..host.gpus[0].clone()
+    }]);
+    let observed = account(&services, &host)
+        .expect("GPU carveout budgets are independent of WSL RAM")
+        .total;
+    assert_eq!(
+        (observed.required_bytes, observed.observed_bytes),
+        (64 * GIB, 64 * GIB)
+    );
+    assert!(observed.compatible());
+    vllm(&mut services[1].0).memory.gpu_memory_gib += 1;
+    assert!(!account(&services, &host).unwrap().total.compatible());
 }

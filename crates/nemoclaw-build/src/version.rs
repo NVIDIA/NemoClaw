@@ -151,6 +151,14 @@ enum Tag {
     Candidate(Core, u64),
 }
 
+/// A numbered v1 candidate and the final tag it can release.
+pub fn candidate_version(name: &str) -> Option<(&str, u64)> {
+    match tag(name)? {
+        Tag::Candidate((0, 1, _), n) if n > 0 => Some((name.split_once('-')?.0, n)),
+        _ => None,
+    }
+}
+
 /// A release tag `vX.Y.Z` or a release candidate tag `vX.Y.Z-rc.N`.
 fn tag(name: &str) -> Option<Tag> {
     let version = name.strip_prefix('v')?;

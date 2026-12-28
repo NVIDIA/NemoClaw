@@ -5,6 +5,23 @@ use super::*;
 use std::borrow::Cow;
 
 impl QuestionResolver<'_> {
+    /// The chosen adapter's schema for one of a route's model `extensions`,
+    /// which the SDK leaves open for the adapter to define.
+    fn model_extension_schema(&self, field: &str) -> Option<Value> {
+        let (route, extension) = field.split_once("/overrides/extensions/")?;
+        let route = route.strip_prefix("/spec/sandboxes/")?;
+        let (_, index) = route.split_once("/agent/inference/routes/")?;
+        if index.parse::<usize>().is_err() || extension.contains('/') {
+            return None;
+        }
+        let harness = harness_kind(&self.authored.values)?;
+        self.capabilities
+            .model_extension_schemas
+            .get(harness)?
+            .pointer(&format!("/properties/{}", escape_pointer(extension)))
+            .cloned()
+    }
+
     pub(super) fn collect_sdk_questions(
         &self,
         assessment: &PartialAssessment,
@@ -73,6 +90,9 @@ impl QuestionResolver<'_> {
             else {
                 continue;
             };
+            // The adapter decides which model extensions a model needs, so
+            // the SDK can't require one.
+            let required = required && self.model_extension_schema(field).is_none();
             let supplied = self.authored.values.pointer(field);
             let target = if field == GATEWAY_TARGET {
                 target_schema(&self.authored.values, &schema)
@@ -88,7 +108,8 @@ impl QuestionResolver<'_> {
                         .or(supplied.map(Cow::Borrowed)),
                 ),
                 None => (
-                    policy.sdk_schema(field, schema),
+                    self.model_extension_schema(field)
+                        .unwrap_or_else(|| policy.sdk_schema(field, schema)),
                     supplied.map(Cow::Borrowed),
                 ),
             };
@@ -110,7 +131,28 @@ impl QuestionResolver<'_> {
                         JourneyQuestionReason::ExplicitAsk
                     },
                     required,
-                    choices: finite_choices(&schema),
+                    choices: if field == GATEWAY_TARGET {
+                        let available = finite_choices(&schema);
+                        match &self.definition.offered_targets {
+                            Some(offered) => {
+                                let mut menu: Vec<Value> = offered
+                                    .iter()
+                                    .map(|name| Value::String(name.clone()))
+                                    .filter(|choice| available.contains(choice))
+                                    .collect();
+                                if let Some(current) = value.as_deref()
+                                    && available.contains(current)
+                                    && !menu.contains(current)
+                                {
+                                    menu.push(current.clone());
+                                }
+                                menu
+                            }
+                            None => available,
+                        }
+                    } else {
+                        finite_choices(&schema)
+                    },
                     suggestion: value
                         .map(Cow::into_owned)
                         .or_else(|| schema.get("default").cloned()),

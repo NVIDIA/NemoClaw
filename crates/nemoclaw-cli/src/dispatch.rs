@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    args::{Cli, Command},
+    args::{Cli, Command, ExportFormat},
     credentials,
     deployment::create as deployment,
     io::document,
@@ -16,43 +16,22 @@ use tokio::io::{AsyncBufReadExt, AsyncRead};
 
 pub(crate) enum CommandResult {
     Export(Box<Document>),
-    /// The directory `compile` wrote, and the files it wrote there.
+    /// The directory an HCL export of a file wrote, and the files it wrote
+    /// there.
     Compiled {
+        output: std::path::PathBuf,
+        files: Vec<String>,
+    },
+    /// The project directory an HCL export of the deployment wrote, with the
+    /// deployment's state copied there, and the files it wrote.
+    HandedOver {
         output: std::path::PathBuf,
         files: Vec<String>,
     },
     Authored {
         path: Option<std::path::PathBuf>,
-        missing_credentials: Vec<(String, &'static str)>,
     },
     Operation(Box<OperationResult>),
-}
-
-fn saved_document(
-    path: std::path::PathBuf,
-    document: &Document,
-    mut available: impl FnMut(&str) -> bool,
-) -> CommandResult {
-    let plan = document.plan_credential_names();
-    let missing_credentials = document
-        .credential_names()
-        .into_iter()
-        .filter(|name| !available(name))
-        .map(|name| {
-            (
-                name.to_owned(),
-                if plan.contains(&name) {
-                    "plan"
-                } else {
-                    "apply"
-                },
-            )
-        })
-        .collect();
-    CommandResult::Authored {
-        path: Some(path),
-        missing_credentials,
-    }
 }
 
 /// Runs the command, and puts in `read` the document it read: the input of
@@ -71,35 +50,13 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         command,
         ..
     } = cli;
-    if let Command::Onboard { file, output } = &command {
-        let source = file.as_deref().map_or(
-            nemoclaw_onboarding::Source::Defaults,
-            nemoclaw_onboarding::Source::Template,
-        );
-        let saved = nemoclaw_onboarding::author(
-            source,
-            output,
-            true,
-            cancel,
-            option_env!("NEMOCLAW_BUNDLE_VERSION"),
-        )
-        .await?;
-        return if saved {
-            let document = document(output, tokio::io::empty(), cancel).await?;
-            *read = Some(document.clone());
-            Ok(saved_document(output.clone(), &document, |name| {
-                std::env::var(name).is_ok_and(|value| !value.is_empty())
-            }))
-        } else {
-            Ok(CommandResult::Authored {
-                path: None,
-                missing_credentials: Vec::new(),
-            })
-        };
+    if let Command::Onboard { .. } = &command {
+        unreachable!("onboard is handled by onboard::run before dispatch");
     }
-    if let Command::Compile {
-        file,
-        output,
+    if let Command::Export {
+        file: Some(file),
+        format: ExportFormat::Hcl,
+        output: Some(output),
         docker_desktop,
     } = &command
     {
@@ -148,6 +105,11 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         } => {
             let document = document(&file, &mut stdin, cancel).await?;
             *read = Some(document.clone());
+            // Apply refuses a placeholder image anyway, so refuse it before
+            // asking for a secret the run can't use.
+            if let Some(placeholders) = document.placeholder_images() {
+                return Err(nemoclaw_sdk::Error::Configuration(placeholders).into());
+            }
             let mut lines = tokio::io::BufReader::new(stdin).lines();
             deployment = credentials::attach(
                 deployment,
@@ -166,6 +128,25 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             destroy: false,
             ..
         } => return Err("configuration input is required".into()),
+        Command::Export { file: Some(_), .. } => {
+            unreachable!("an HCL export of a file returns before deployment setup")
+        }
+        Command::Export {
+            format: ExportFormat::Hcl,
+            output: Some(output),
+            ..
+        } => {
+            let project = deployment.hand_over(&output, cancel).await?;
+            return Ok(CommandResult::HandedOver {
+                output,
+                files: project.files.into_keys().collect(),
+            });
+        }
+        Command::Export {
+            format: ExportFormat::Hcl,
+            output: None,
+            ..
+        } => return Err("--format hcl requires --output".into()),
         Command::Export { .. } => {
             return Ok(CommandResult::Export(Box::new(
                 deployment.export(cancel).await?,
@@ -176,7 +157,7 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             deployment.destroy(cancel).await?
         }
         Command::Onboard { .. } => unreachable!("onboarding returns before deployment setup"),
-        Command::Compile { .. } => unreachable!("compile returns before deployment setup"),
+        Command::Diagnostics { .. } => unreachable!("handled before deployment dispatch"),
         Command::OpenShell { .. } => unreachable!("OpenShell runs before deployment dispatch"),
     };
     Ok(CommandResult::Operation(Box::new(result)))
@@ -226,27 +207,6 @@ mod tests {
             };
             assert_eq!(gateway.target.local().unwrap().docker_desktop, enabled);
         }
-    }
-
-    #[test]
-    fn saving_reminds_about_missing_credentials_at_the_stage_that_needs_them() {
-        let document = Document::parse(
-            include_bytes!("../../../examples/onboarding/openclaw.yaml").as_slice(),
-        )
-        .unwrap();
-        let cli = Cli::try_parse_from(["nemoclaw", "onboard"]).unwrap();
-        let result = saved_document("deployment.yaml".into(), &document, |_| false);
-        let text = crate::formatting::render(
-            result,
-            crate::args::OutputFormat::Text,
-            &crate::formatting::RenderContext::new(&cli),
-        )
-        .unwrap();
-        assert!(
-            text.contains("NVIDIA_API_KEY: not set; apply will ask"),
-            "{text}"
-        );
-        assert!(text.contains("not saved in the deployment file"), "{text}");
     }
 
     struct ForbiddenInput;

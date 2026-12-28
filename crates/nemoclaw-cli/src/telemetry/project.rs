@@ -5,9 +5,9 @@
 //! Field Rules of `internal-docs/design/telemetry.md` say. Names, addresses,
 //! and paths in the document never reach the record: harness IDs outside the
 //! bundled Fabric catalog become `other`, a model name that could hold an
-//! address becomes `unknown`, and an endpoint becomes a host word.
+//! address becomes `unknown`, and an endpoint is sent as its main domain.
 
-use super::record::{ComputeDriver, InferenceHost, WebSearch};
+use super::record::{ComputeDriver, as_read};
 use nemoclaw_sdk::config::{self, Document, InferenceProvider, Integration, NamedSandbox};
 use nemoclaw_sdk::fabric_catalog::FabricCatalog;
 use reqwest::Url;
@@ -22,11 +22,11 @@ const MAX_MODEL: usize = 64;
 pub struct Config {
     pub harnesses: BTreeSet<String>,
     pub models: BTreeSet<String>,
-    pub inference_hosts: BTreeSet<InferenceHost>,
+    pub inference_hosts: BTreeSet<String>,
     pub compute_driver: ComputeDriver,
     pub sandbox_count: u64,
     pub agent_count: u64,
-    pub web_search: WebSearch,
+    pub web_search: String,
     pub mcp_configured: bool,
 }
 
@@ -40,7 +40,7 @@ impl Default for Config {
             compute_driver: ComputeDriver::Unknown,
             sandbox_count: 0,
             agent_count: 0,
-            web_search: WebSearch::Unknown,
+            web_search: "unknown".into(),
             mcp_configured: false,
         }
     }
@@ -63,7 +63,6 @@ pub fn config(document: Option<&Document>) -> Config {
         // Each sandbox hosts exactly one agent.
         sandbox_count: count,
         agent_count: count,
-        web_search: WebSearch::None,
         ..Config::default()
     };
     let mut search = BTreeSet::new();
@@ -83,8 +82,8 @@ pub fn config(document: Option<&Document>) -> Config {
                 };
                 if let Some(provider) = provider {
                     config.inference_hosts.insert(match provider.service_ref {
-                        Some(_) => InferenceHost::Local,
-                        None => host_word(&provider.endpoint),
+                        Some(_) => "local".into(),
+                        None => endpoint_host(&provider.endpoint),
                     });
                 }
             }
@@ -93,9 +92,8 @@ pub fn config(document: Option<&Document>) -> Config {
             .integration_bindings(&document.spec.integrations)
             .unwrap_or_default()
         {
-            if let Integration::WebSearch(web_search) = binding.definition {
-                search.insert(web_search.provider.name());
-            }
+            let Integration::Api(api) = binding.definition;
+            search.extend(api.endpoints.iter().filter_map(|url| search_service(url)));
         }
         config.mcp_configured |= sandbox
             .agent
@@ -103,13 +101,20 @@ pub fn config(document: Option<&Document>) -> Config {
             .as_ref()
             .is_some_and(|mcp| !mcp.is_empty());
     }
-    config.web_search = match search.into_iter().collect::<Vec<_>>().as_slice() {
-        [] => WebSearch::None,
-        ["brave"] => WebSearch::Brave,
-        ["tavily"] => WebSearch::Tavily,
-        _ => WebSearch::Other,
-    };
+    // Each service as named, sorted and joined by `,` when sandboxes use several.
+    let search = search.into_iter().collect::<Vec<_>>().join(",");
+    config.web_search = as_read(&search).unwrap_or_else(|| "none".into());
     config
+}
+
+/// The search service whose API an API endpoint calls, known by its host.
+fn search_service(endpoint: &str) -> Option<&'static str> {
+    let host = Url::parse(endpoint).ok()?.host_str()?.to_ascii_lowercase();
+    match host.trim_end_matches('.') {
+        "api.search.brave.com" => Some("brave"),
+        "api.tavily.com" => Some("tavily"),
+        _ => None,
+    }
 }
 
 /// The inference definition `name` visible to the sandbox's routes.
@@ -160,38 +165,41 @@ fn model_name(model: &str) -> String {
     }
 }
 
-/// The word for an endpoint's host, matched here so the address never leaves.
-/// A loopback or private address, or a name only a local network resolves, is
-/// `local`.
-fn host_word(endpoint: &str) -> InferenceHost {
+/// Domains shared by several services, for which the full host name is sent
+/// so they stay apart: NVIDIA's own two services and the big clouds' AI APIs.
+const SHARED_DOMAINS: [&str; 4] = ["nvidia.com", "amazonaws.com", "azure.com", "googleapis.com"];
+
+/// What `inferenceHosts` sends for an endpoint: its main domain (the name one
+/// level below the public suffix), or its full host name under a shared
+/// domain. Never a path, port, or IP address. A loopback or private address,
+/// or a name only a local network resolves, is `local`; any other IP address
+/// is `ip-address`; an endpoint that cannot be read is `other`.
+fn endpoint_host(endpoint: &str) -> String {
     let Some(host) = Url::parse(endpoint)
         .ok()
         .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
     else {
-        return InferenceHost::Other;
+        return "other".into();
     };
     let host = host.trim_end_matches('.');
     if let Ok(address) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
         return if local_address(address) {
-            InferenceHost::Local
+            "local"
         } else {
-            InferenceHost::Other
-        };
+            "ip-address"
+        }
+        .into();
     }
     let within = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
     if !host.contains('.') || ["localhost", "local", "internal"].into_iter().any(within) {
-        InferenceHost::Local
-    } else if within("build.nvidia.com") || within("integrate.api.nvidia.com") {
-        InferenceHost::BuildNvidiaCom
-    } else if within("inference.nvidia.com") {
-        InferenceHost::InferenceNvidiaCom
-    } else if within("openai.com") {
-        InferenceHost::Openai
-    } else if within("anthropic.com") {
-        InferenceHost::Anthropic
-    } else {
-        InferenceHost::Other
+        return "local".into();
     }
+    let sent = if SHARED_DOMAINS.into_iter().any(within) {
+        host
+    } else {
+        psl::domain_str(host).unwrap_or(host)
+    };
+    as_read(sent).unwrap_or_else(|| "other".into())
 }
 
 fn local_address(address: IpAddr) -> bool {
@@ -260,7 +268,8 @@ mod tests {
             }}},
             "inferenceProviders": {"vllm": {"provider": "openai", "serviceRef": "vllm"}},
             "integrations": {"search": {
-                "kind": "webSearch", "provider": "tavily", "credential": {"env": "TAVILY_API_KEY"},
+                "kind": "api", "endpoints": ["https://api.tavily.com"],
+                "credential": {"env": "TAVILY_API_KEY"}, "sandboxEnv": "TAVILY_API_KEY",
             }},
             "sandboxes": {
                 "alice": sandbox("nvidia.fabric.openclaw", json!({"default": "fast", "routes": [
@@ -303,16 +312,13 @@ mod tests {
                 models: ["nvidia/nemotron-3-super-120b-a12b", "unknown"]
                     .map(String::from)
                     .into(),
-                inference_hosts: [
-                    InferenceHost::BuildNvidiaCom,
-                    InferenceHost::Local,
-                    InferenceHost::Openai,
-                ]
-                .into(),
+                inference_hosts: ["integrate.api.nvidia.com", "local", "openai.com"]
+                    .map(String::from)
+                    .into(),
                 compute_driver: ComputeDriver::Kubernetes,
                 sandbox_count: 3,
                 agent_count: 3,
-                web_search: WebSearch::Tavily,
+                web_search: "tavily".into(),
                 mcp_configured: true,
             }
         );
@@ -322,7 +328,6 @@ mod tests {
             "/home",
             "10.0.0.5",
             "api.openai.com",
-            "integrate",
             "mcp.example",
         ] {
             assert!(!sent.contains(private), "{private} in {sent}");
@@ -343,7 +348,7 @@ mod tests {
         );
         assert_eq!(
             sent["inferenceHosts"],
-            json!(["build.nvidia.com", "local", "openai"])
+            json!(["integrate.api.nvidia.com", "local", "openai.com"])
         );
     }
 
@@ -419,42 +424,34 @@ mod tests {
     }
 
     #[test]
-    fn an_endpoint_becomes_a_host_word() {
-        for (endpoint, word) in [
-            ("http://localhost:11434/v1", InferenceHost::Local),
-            ("http://127.0.0.1:8000/v1", InferenceHost::Local),
-            ("http://[::1]:8000/v1", InferenceHost::Local),
-            ("http://192.168.1.20:8000/v1", InferenceHost::Local),
-            (
-                "http://host.openshell.internal:11434/v1",
-                InferenceHost::Local,
-            ),
-            ("http://vllm:8000/v1", InferenceHost::Local),
-            ("http://gpu-box.local:8000/v1", InferenceHost::Local),
+    fn an_endpoint_is_sent_as_its_domain_and_never_as_an_address() {
+        for (endpoint, sent) in [
+            ("https://api.x.ai/v1", "x.ai"),
+            ("https://API.OpenAI.com./v1", "openai.com"),
+            ("https://models.acme.co.uk:8443/v1", "acme.co.uk"),
+            // Shared platform domains keep the full host name.
             (
                 "https://integrate.api.nvidia.com/v1",
-                InferenceHost::BuildNvidiaCom,
+                "integrate.api.nvidia.com",
             ),
-            ("https://build.nvidia.com/v1", InferenceHost::BuildNvidiaCom),
             (
-                "https://inference.nvidia.com/v1",
-                InferenceHost::InferenceNvidiaCom,
+                "https://inference-api.nvidia.com/v1",
+                "inference-api.nvidia.com",
             ),
-            ("https://API.OpenAI.com./v1", InferenceHost::Openai),
-            ("https://api.anthropic.com", InferenceHost::Anthropic),
-            ("https://anthropic.example.com", InferenceHost::Other),
-            ("https://notopenai.com/v1", InferenceHost::Other),
-            ("https://8.8.8.8/v1", InferenceHost::Other),
-            ("not a url", InferenceHost::Other),
-            ("", InferenceHost::Other),
+            ("https://notnvidia.com/v1", "notnvidia.com"),
+            ("http://localhost:11434/v1", "local"),
+            ("http://192.168.1.20:8000/v1", "local"),
+            ("http://vllm:8000/v1", "local"),
+            ("https://8.8.8.8/v1", "ip-address"),
+            ("not a url", "other"),
         ] {
-            assert_eq!(host_word(endpoint), word, "{endpoint}");
+            assert_eq!(endpoint_host(endpoint), sent, "{endpoint}");
         }
     }
 
     #[test]
     fn compute_driver_and_web_search_follow_the_document() {
-        let search = |provider: &str| json!({"kind": "webSearch", "provider": provider, "credential": {"env": "KEY"}});
+        let api = |endpoint: &str| json!({"kind": "api", "endpoints": [endpoint], "credential": {"env": "KEY"}});
         let spec = |gateway: Value, refs: [&[&str]; 2]| {
             let sandboxes: serde_json::Map<_, _> = refs
                 .iter()
@@ -470,7 +467,11 @@ mod tests {
                 .collect();
             document(json!({
                 "gateway": gateway,
-                "integrations": {"b": search("brave"), "t": search("tavily")},
+                "integrations": {
+                    "b": api("https://api.search.brave.com"),
+                    "t": api("https://api.tavily.com"),
+                    "x": api("https://bookings.example.com/mcp"),
+                },
                 "sandboxes": sandboxes,
             }))
         };
@@ -490,14 +491,17 @@ mod tests {
         ] {
             let config = config(Some(&spec(gateway, [&[], &[]])));
             assert_eq!(config.compute_driver, driver);
-            assert_eq!(config.web_search, WebSearch::None);
+            assert_eq!(config.web_search, "none");
             assert!(!config.mcp_configured);
         }
+        // The search service is the one whose API host an attached API names.
         let managed = || json!({"management": "managed"});
         let web_search = |refs| config(Some(&spec(managed(), refs))).web_search;
-        assert_eq!(web_search([&["b"], &["b"]]), WebSearch::Brave);
-        assert_eq!(web_search([&[], &["t"]]), WebSearch::Tavily);
-        // Sandboxes that use different search services send `other`.
-        assert_eq!(web_search([&["b"], &["t"]]), WebSearch::Other);
+        assert_eq!(web_search([&["b"], &["b"]]), "brave");
+        assert_eq!(web_search([&[], &["t"]]), "tavily");
+        assert_eq!(web_search([&["x"], &["x", "t"]]), "tavily");
+        assert_eq!(web_search([&["x"], &[]]), "none");
+        // Sandboxes that use different search services send each, sorted.
+        assert_eq!(web_search([&["b"], &["t"]]), "brave,tavily");
     }
 }

@@ -73,8 +73,9 @@ impl ManagedBackend {
                 engine
                     .gateway_storage_binding(&spec, id, apply)
                     .await?
-                    .map(|(id, path)| {
-                        result.insert("data_path".into(), path);
+                    .map(|(id, mountpoint)| {
+                        result.insert("data_path".into(), super::GATEWAY_DATA_PATH.into());
+                        result.insert("mountpoint".into(), mountpoint);
                         id
                     })
             } else {
@@ -87,6 +88,7 @@ impl ManagedBackend {
                 };
                 observed.map(|observed| {
                     result.insert("running".into(), observed.running.to_string());
+                    result.insert("storage_migration".into(), observed.storage_migration);
                     observed.id
                 })
             }

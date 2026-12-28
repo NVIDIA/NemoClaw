@@ -93,6 +93,7 @@ The SDK provides these lifecycle calls:
 | `plan(&document, &cancel)` | `OperationResult` with changes, deferred prerequisites, unverified checks, and each agent's runtime ID from the last apply in `agents`. | Observes and previews the desired deployment. |
 | `apply(&document, &cancel)` | `OperationResult` after checked planning and readiness, with the URLs the gateway reports for sandbox service exposures in `service_urls` and each agent's runtime ID in `agents`. A failed read of the state leaves both empty and emits `Progress::Warning`. | Can create or change resources, download models, and check readiness without generation. |
 | `export(&cancel)` | Observed `Document`. Call `yaml()` to serialize it. | Checks retained intent and observations. Does not back up agent data. |
+| `hand_over(&output, &cancel)` | The `Project` written to `output`, a new or empty directory. | Writes the deployment's OpenTofu project in HCL and copies its OpenTofu state there, as [`nemoclaw export --format hcl`](cli.md#handing-a-deployment-over-to-hcl) describes. The state directory is left as it is. |
 | `plan_destroy(&cancel)` | `OperationResult` from retained state. | Previews owned workload removal and retained resources. |
 | `destroy(&cancel)` | `OperationResult` from retained state. | Deletes sandbox writable layers and in-memory conversations under the [retention rules](../build-deploy/state.md). |
 
@@ -278,11 +279,11 @@ The public Rust API is exported from [the SDK crate](../../crates/nemoclaw-sdk/s
 The [deployment implementation](../../crates/nemoclaw-sdk/src/deployment/mod.rs) defines the lifecycle methods used in the preceding examples.
 Refer to [the provider guide](provider.md) for the bundled OpenTofu boundary and [CLI reference](cli.md) for terminal access.
 
-The SDK crate is not published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+The SDK crate is not published.
 Generate the API reference from the repository root with `cargo doc --locked -p nemoclaw-sdk --no-deps`.
 Open `target/doc/nemoclaw_sdk/index.html` locally.
 The preceding examples can be compiled as a local application without contacting live resources.
 Running the preview requires the declared services and credentials.
 Refer to [compatibility](compatibility.md) for what each release guarantees.
-A hosted API reference follows the documentation site ([#12644](https://github.com/NVIDIA/NemoClaw/issues/12644)).
+No hosted API reference is published.
 A live rehearsal of an application with a secret store is part of [qualification](https://github.com/NVIDIA/NemoClaw/issues/12641).

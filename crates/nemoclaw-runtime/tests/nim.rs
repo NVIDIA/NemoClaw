@@ -86,6 +86,7 @@ fn native_profile_admission_requires_gpu_host_headroom_and_cache_reserve() {
         ..Capacity::default()
     };
     capacity.set_gpus(vec![Gpu {
+        pci_device_id: None,
         index: 0,
         uuid: "GPU-test".into(),
         name: "NVIDIA L40S".into(),
@@ -105,6 +106,7 @@ fn native_profile_admission_requires_gpu_host_headroom_and_cache_reserve() {
     assert!(service.check_capacity(&capacity, true).is_err());
     capacity.disk_free += 1;
     capacity.set_gpus(vec![Gpu {
+        pci_device_id: None,
         index: 0,
         uuid: "GPU-small".into(),
         name: "small".into(),

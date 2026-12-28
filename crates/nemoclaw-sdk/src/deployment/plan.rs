@@ -616,7 +616,7 @@ mod native_helm_tests {
                 "actions":["update"],
                 "before":{
                     "exited":"",
-                    "stopped":"SANDBOX_PHASE_ERROR, reason PodSucceeded, exit code unknown"
+                    "stopped":"SANDBOX_PHASE_ERROR, reason PodTerminating, exit code unknown"
                 },
                 "after":{}
             }
@@ -625,7 +625,7 @@ mod native_helm_tests {
         let changes = check_plan(&plan, &allowed, &BTreeMap::new()).unwrap();
         assert_eq!(
             changes[0].reason.as_deref(),
-            Some("sandbox stopped: SANDBOX_PHASE_ERROR, reason PodSucceeded, exit code unknown")
+            Some("sandbox stopped: SANDBOX_PHASE_ERROR, reason PodTerminating, exit code unknown")
         );
     }
 
@@ -1020,6 +1020,37 @@ pub(super) mod discovery_tests {
         assert!(
             unknown.contains("provider has not verified the selected image's Fabric capabilities")
         );
+    }
+
+    /// A sandbox whose placeholder digest configuration reports loses its
+    /// image reads' deferrals, which would say that apply pulls it; another
+    /// sandbox's absent image keeps them. (#15321)
+    #[test]
+    fn skipped_image_reads_drop_only_their_own_deferrals() {
+        let absent = || FabricObservation {
+            status: ObservationStatus::Unavailable,
+            ..FabricObservation::unknown("")
+        };
+        let plan: Plan = serde_json::from_value(json!({
+            "planned_values": {"outputs": {"discovery": {"value": {
+                "engine": encoded(available_engine()),
+                "sandbox_assistant": encoded(absent()),
+                "sandbox_assistant_acquired": null,
+                "sandbox_released": encoded(absent()),
+                "sandbox_released_acquired": null
+            }}}}
+        }))
+        .unwrap();
+        let report = plan
+            .discovery_report(&BTreeSet::new(), &BTreeMap::new(), &BTreeSet::new())
+            .unwrap();
+        assert_eq!(report.deferred().len(), 2, "{:?}", report.deferred());
+        let skipped = BTreeSet::from(["sandbox_assistant".to_owned()]);
+        let deferred = report.deferred_except(&skipped);
+        let [released] = deferred.as_slice() else {
+            panic!("expected only the other sandbox's deferral: {deferred:?}");
+        };
+        assert!(released.contains("Apply pulls it"), "{released}");
     }
 
     /// OpenTofu omits an output that is partly unknown, and keeps the reads

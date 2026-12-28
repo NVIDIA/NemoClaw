@@ -24,8 +24,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    36,
-    "53af0fa79a7e8bc79c20e9470ef92c130cb89cc9a065146a86235a703845418d",
+    39,
+    "2514b181320d5db2d8467135d0ccfc692c469bef559375c5336e2d6a2c3fec47",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 
@@ -512,10 +512,12 @@ impl Store {
             && *loaded != bytes
             && !self.backed_up.load(Ordering::Relaxed)
         {
-            atomic_write(&self.directory.join("intent.json.backup"), loaded)?;
+            WriteRole::IntentBackup.write(&self.directory.join("intent.json.backup"), loaded)?;
             self.backed_up.store(true, Ordering::Relaxed);
         }
-        atomic_write(&self.directory.join("intent.json"), &bytes).map_err(Into::into)
+        WriteRole::PrimaryIntent
+            .write(&self.directory.join("intent.json"), &bytes)
+            .map_err(Into::into)
     }
     pub async fn bindings(
         &self,
@@ -662,4 +664,4 @@ fn parse_bindings(bytes: &[u8]) -> Result<BTreeMap<String, StateBinding>, Error>
     }
     Ok(bindings)
 }
-pub(crate) use nemoclaw_runtime::files::{atomic_write, json_bytes, save_json};
+pub(crate) use nemoclaw_runtime::files::{WriteRole, atomic_write, json_bytes, save_json};

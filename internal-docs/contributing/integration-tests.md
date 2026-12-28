@@ -17,7 +17,7 @@ Each provider's contract tests run instead the provider Cargo built with them, s
 Integration tests run the bundle's CLI and providers, so rebuild the bundle after changing either.
 
 To run the native test files with Terraform instead of the bundle's OpenTofu, set `NEMOCLAW_TEST_TERRAFORM` to the absolute path of a `terraform` executable.
-The CLI, SDK, and providers stay the bundle's, and CI's advisory Terraform jobs set it for each partition. Under Terraform the integration runner runs only the `travel` and `travel-team` scenarios, and replaces only the OpenTofu pin in `required_version`.
+The CLI, SDK, and providers stay the bundle's, and CI's Terraform jobs set it for each partition on Linux AMD64. Under Terraform the integration runner runs only the `travel` and `travel-team` scenarios, and replaces only the OpenTofu pin in `required_version`.
 
 To run each whole layer as CI does, four tests at a time, run from the repository root:
 
@@ -116,7 +116,7 @@ Its authored modules each have a Rust test:
 | `credentials` | `tool_credentials` | Web search and API credentials: profiles, registrations, and keys a sandbox sees, rotation, recovery, a custom header, and removal |
 | `sandbox` | `sandbox_settings` | Driver configuration, service exposures and their URLs, a policy's middleware binding through apply and refresh, and sandboxes without providers |
 | `gateway` | `gateway_installation::gateway_settings_plan_without_contacting_a_host` | The Docker gateway launch, engine prerequisites, the Docker gateway's storage, and the managed Kubernetes resources, planned from typed settings; the engine fixture refuses any request but a read |
-| `chart` | `chart::*` | The pinned gateway chart rendered by the bundled Helm provider with the SDK's values, which `chart.rs` writes to `inputs/`: the release owns the gateway StatefulSet and no namespace or object NemoClaw prepares; the gateway keeps the chart's UID, or on the `openshift` target leaves its UID and `fsGroup`, and a shared supervisor's UID, group, and `fsGroup`, for OpenShift to assign; the gateway's data volume claims the target's `dataStorageClass`, or the cluster's default without one, and the gateway container takes the target's `resources` as written, or NemoClaw's defaults without them; pull Secret names in `config` reach only the sandbox driver, not the gateway or helper pods; with `expose`, the release's own Service publishes only the gateway's port at the endpoint's node port, the gateway serves no metrics, and its certificate names the endpoint's host; and the gateway refuses unauthenticated users and trusts only the deployment's own issuer and audience. Rendering pulls the chart by digest and needs no cluster. |
+| `chart` | `chart::*` | The pinned gateway chart rendered by the bundled Helm provider with the SDK's values, which `chart.rs` writes to `inputs/`: the release owns the gateway StatefulSet and no namespace or object NemoClaw prepares; the gateway keeps the chart's UID, or on the `openshift` target leaves its UID and `fsGroup`, and a shared supervisor's UID, group, and `fsGroup`, for OpenShift to assign; the gateway's data volume claims the target's `dataStorageClass`, or the cluster's default without one, and the gateway container takes the target's `resources` as written, or NemoClaw's defaults without them; pull Secret names in `config` reach only the sandbox driver, not the gateway or helper pods; with `expose`, the release's own Service publishes only the gateway's port at the endpoint's node port, the gateway serves no metrics, and its certificate names the endpoint's host; and the gateway refuses unauthenticated users and trusts only the deployment's own issuer and audience. `cargo ci contract` fetches and verifies the chart once per partition. Each test renders a local copy without a cluster. Direct `cargo test` runs pull the chart by digest. |
 
 The generated fixtures in `crates/openshell-provider/tests/contract/fixtures` are the OpenShell resources the SDK compiles for each example with an external gateway, excluding examples whose credentials are read from a managed service's container.
 Fixtures that differ only in values, such as the harness a sandbox launches, have the same shape.
@@ -162,7 +162,7 @@ To run the Rust integration tests:
 ```sh
 cargo build -p nemoclaw-test-fixtures -p nemoclaw-fixture-provider
 NEMOCLAW_TEST_BUNDLE=/absolute/path/to/bundle \
-  cargo test -p nemoclaw-e2e --test integration -- container_service:: deployment:: export_observations:: fabric_deployment:: multi_agent:: --ignored
+  cargo test -p nemoclaw-e2e --test integration -- container_service:: deployment:: export_observations:: fabric_deployment:: handover:: multi_agent:: --ignored
 ```
 
 Append a test name to run one scenario, or `--test-threads=4` to match CI's concurrency.
@@ -174,6 +174,7 @@ The fixtures return protocol responses; they do not establish agent inference, n
 | `discovery` | Discovery reads in the SDK-compiled graph, through the bundle's host and Fabric providers against a fake engine: an image with the sandbox's adapter passes; one without the adapter fails the graph's postcondition; one without runtime metadata fails the plan; and an absent image passes as unavailable, because the plan pulls it before the reads that need its label |
 | `export_observations` | Export through provider refresh without the gateway's readiness checks or runtime probes, and export, preview, and teardown of a credentialed deployment without its secret. The SDK's unit tests own how observations become an exported document, including search scopes and observed drift. |
 | `fabric_deployment` | A runtime declaration missing from saved state, and a rejected first start whose message stays in the deployment's diagnostics, followed by a corrected document that replaces the sandbox |
+| `handover` | A deployment applied through the SDK and handed over with `nemoclaw export --format hcl`: plain OpenTofu in the project plans no change to a managed resource, the old state directory keeps its copy of the state, and the README's teardown deletes the sandbox and workspace; an export while a creation is pending is refused and writes nothing. This document retains nothing; the README's unit tests own that its teardown keeps what `nemoclaw destroy` keeps |
 | `multi_agent` | Three OpenClaw agents: one agent's rejected start is reported alone and its retry replaces only it, and another owner's label on one sandbox stops every operation before it changes anything |
 | `remote_service` | Services on simulated SSH hosts; see [SSH service fixtures](#ssh-service-fixtures) |
 | `container_service` | On Unix, `kind: container` services behind a managed Docker gateway, with the bundle's Docker provider against a fake engine that keeps what it creates: apply waits for HTTP, runtime-status, and Docker HEALTHCHECK readiness and leaves nothing observing the engine; an unchanged apply changes nothing; unhealthy, unknown, timed-out, and interrupted setups fail with the provider's reason, and a retry creates no second container; a changed application replaces only its container and keeps its volume; apply refuses to remove a service; destroy deletes the application containers and volumes, keeps the gateway's storage and another owner's objects, and the deployment applies again; with the gateway's container stopped, plan, apply, and destroy fail naming it and its `docker start` command, while a transport failure from a gateway whose container runs keeps its error |
@@ -212,12 +213,14 @@ The runner prepares each module a test file names, in the same path of a work co
 | `./examples/<path>` | A NemoClaw document, `examples/<path>.yaml` | The same, so an example is tested unchanged |
 | `./examples/<path>` | An authored HCL directory, `examples/<path>`, or one authored file, `examples/<path>.tf` | A copy, with the bundle's version pinned on each NVIDIA provider, which a development bundle's pre-release providers need; a single file becomes the module's `main.tf`, beside a copy of `versions.json` |
 
-A scenario whose documents [`nemoclaw compile`](../../docs/reference/cli.md#writing-a-configuration-out-as-hcl) writes, every one but a managed Kubernetes or OpenShift gateway's, also runs against their HCL projects.
+A scenario whose documents [`nemoclaw export FILE --format hcl`](../../docs/reference/cli.md#writing-a-configuration-out-as-hcl) writes, every one but a managed Kubernetes or OpenShift gateway's, also runs against their HCL projects.
 The runner renders each such document's compiled graph with `nemoclaw_sdk::project`, as the command does, into the same module path of a second work copy, in place of `nemoclaw.tf.json`, and runs the scenario's test file there too, with the same assertions.
 `rendered::written_projects_configure_what_their_graphs_configure` checks that each project configures what its graph configures, with the project's variables and locals in the JSON syntax: OpenTofu reads both through a plan whose target names nothing, so it reads no data source and configures no provider, and their configurations must match.
 
 Before compiling a document, the runner points its gateway, any engine it names, and its inference endpoints at the fixtures; a managed Kubernetes gateway keeps its endpoint, because its plan-only scenarios mock Helm and reach no cluster or gateway.
-An external gateway loses its credential and TLS, because the fixture gateway serves plaintext gRPC.
+The fixture gateway also listens with TLS, presenting a certificate for `127.0.0.1` from a CA of its own, and accepts a client certificate from that CA without requiring one, as OpenShell does when it authenticates bearer tokens; both listeners serve the same state.
+An external gateway that names `tls` gets the TLS listener, and the runner gives the variables its `tls` names the paths of that CA, client certificate, and key; one without `tls` relies on a publicly trusted CA, which no fixture can present, so it gets the plaintext listener.
+When the document names a `credential`, the gateway refuses every call whose `authorization` header lacks that credential's fixture value as a bearer token.
 A sandbox described by image metadata runs the fixture image, which the runner's metadata bundle describes.
 The runner supplies a fixture value for each credential a document names and for each `credential_env = "NAME"` line in the test file.
 
@@ -273,9 +276,9 @@ Each scenario runs the real OpenShell, Fabric, and host providers, plus the vLLM
 
 | Scenario | Checks |
 |---|---|
-| `docker-openclaw-nvidia` | The live hosted document: two OpenClaw agents on NVIDIA hosted inference. Covers gateway storage on the fake engine, the mocked gateway container and sandbox image read by ID, and the shared registration with the fixture credential. Also checks each sandbox's binding and policy, and each agent started through `ExecSandbox` with its compiled configuration. |
+| `docker-openclaw-nvidia` | Two OpenClaw agents on NVIDIA hosted inference. Covers gateway storage on the fake engine, the mocked gateway container and sandbox image read by ID, and the shared registration with the fixture credential. Also checks each sandbox's binding and policy, and each agent started through `ExecSandbox` with its compiled configuration. |
 | `podman-openclaw-nvidia` | An OpenClaw agent on NVIDIA hosted inference behind a managed Podman gateway, whose container the test overrides. Covers gateway storage on the fake engine, which reports itself as Podman, the gateway's Podman driver, the sandbox image read by ID, and the agent started in its sandbox with its compiled configuration. |
-| `docker-openclaw-vllm` | The live local document: an unauthenticated vLLM service with an isolated OpenClaw sandbox. There is only a data volume and no credential storage, and readiness reads the status file and no key. The registration has no credential, and the agent has its model and address. |
+| `docker-openclaw-vllm` | An unauthenticated vLLM service with an isolated OpenClaw sandbox. There is only a data volume and no credential storage, and readiness reads the status file and no key. The registration has no credential, and the agent has its model and address. |
 | `docker-openclaw-vllm-bearer` | A vLLM service with bearer authentication. The credential storage is created on the engine and mounted by the container, and readiness reads the status file and the generated key. The registration holds that key under the sandbox's name for it, and the agent gets its model, address, and key name. |
 | `docker-openclaw-ollama` | A managed Ollama service. The container's Docker inputs come from the Ollama runtime launch, the runtime image is found on the engine, and readiness comes from the container's status file. The registration is at the service address without a credential, the sandbox's policy allows that address, and the agent gets its model and address. |
 | `docker-hosted-ollama-two-agents` | An OpenClaw agent on hosted inference and a Hermes agent on Ollama. There are two registrations, and each sandbox is bound to and may reach only its own provider. Each agent starts once in its own sandbox with its own harness and configuration. |
@@ -296,7 +299,7 @@ Each scenario runs the real OpenShell, Fabric, and host providers, plus the vLLM
 In every scenario except the authored examples and the Ollama proxy, whose readiness lists the model, the inference upstream receives no request.
 The scenarios do not invoke agents or perform inference; the live E2E suites do.
 The vLLM and Ollama runtimes are represented by declared containers and files, not run.
-The OpenShift scenario does not exercise gateway TLS or bearer credentials.
+The external scenarios reach the gateway with the TLS and bearer token their documents name, as the [live kind case](live-tests.md#kubernetes-gateway-without-the-helm-cli) `kind-kubernetes-external` does against the pinned chart.
 
 ### Helm Release Recovery
 
@@ -393,7 +396,7 @@ The SDK's [compatibility tests](../../crates/nemoclaw-sdk/tests/fabric_compatibi
 
 ### Inference API Fixtures
 
-Native adapter protocol and configuration tests belong to [Fabric](https://github.com/NVIDIA/NeMo-Fabric/tree/1b200fa125a43168538a234be079c8510d75ccfb/tests), alongside the implementation.
+Native adapter protocol and configuration tests belong to [Fabric](https://github.com/NVIDIA/NeMo-Fabric/tree/d7416dba6d6e2c85b25a8b5da8144ab4e22396bc/tests), alongside the implementation.
 The [image source checks](testing.md#image-source-checks) cover NemoClaw packaging separately.
 
 

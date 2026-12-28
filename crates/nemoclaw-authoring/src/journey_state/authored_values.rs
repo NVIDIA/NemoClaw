@@ -12,6 +12,9 @@ pub(super) struct AuthoredValues {
     pub(super) values: Value,
     pub(super) inactive_settings: BTreeMap<String, Value>,
     pub(super) generated_gateway_engine: bool,
+    /// The port a managed gateway on a local engine takes when its target
+    /// names none, because this machine already uses the default.
+    pub(super) gateway_port: Option<u16>,
 }
 
 impl AuthoredValues {
@@ -20,6 +23,7 @@ impl AuthoredValues {
             values,
             inactive_settings: BTreeMap::new(),
             generated_gateway_engine: false,
+            gateway_port: None,
         }
     }
 }
@@ -62,6 +66,7 @@ impl AuthoredValues {
         &mut self,
         position: &JourneyPosition,
         value: Value,
+        starting_values: &BTreeMap<String, Vec<(String, Value)>>,
     ) -> Result<(), Diagnostics> {
         let next = value
             .as_str()
@@ -110,8 +115,47 @@ impl AuthoredValues {
                 harness.insert("settings".into(), settings.clone());
             }
         }
-        harness.insert("kind".into(), Value::String(next));
+        harness.insert("kind".into(), Value::String(next.clone()));
+        if previous.as_deref() != Some(&next) {
+            // The previous harness's starting values leave with it unless the
+            // person changed them.
+            for (path, value) in previous
+                .and_then(|previous| starting_values.get(&previous))
+                .into_iter()
+                .flatten()
+            {
+                if self.values.pointer(path) == Some(value) {
+                    self.remove_pruning_empty(path);
+                }
+            }
+        }
+        // The chosen harness's starting values fill what is unset.
+        for (path, value) in starting_values.get(&next).into_iter().flatten() {
+            if self.values.pointer(path).is_none() {
+                self.put_sdk_field(path, Some(value.clone()))?;
+            }
+        }
         Ok(())
+    }
+
+    /// Remove the value at `pointer` and any object it leaves empty.
+    fn remove_pruning_empty(&mut self, pointer: &str) {
+        let mut path = pointer;
+        while let Some((parent, property)) = path.rsplit_once('/') {
+            let property = property.replace("~1", "/").replace("~0", "~");
+            let Some(object) = self
+                .values
+                .pointer_mut(parent)
+                .and_then(Value::as_object_mut)
+            else {
+                return;
+            };
+            object.remove(&property);
+            if !object.is_empty() || parent.is_empty() {
+                return;
+            }
+            path = parent;
+        }
     }
 
     pub(super) fn put_setting(
@@ -314,6 +358,34 @@ impl AuthoredValues {
         }
         self.generated_gateway_engine = engine.is_some();
         self.put_sdk_field(&path, engine)
+    }
+}
+
+impl AuthoredValues {
+    /// Give a managed gateway's target [`Self::gateway_port`] when the
+    /// target takes a port and names none, so a runtime chosen later keeps it.
+    pub(super) fn sync_gateway_port(&mut self) -> Result<(), Diagnostics> {
+        let Some(port) = self.gateway_port else {
+            return Ok(());
+        };
+        if self
+            .values
+            .pointer("/spec/gateway/management")
+            .and_then(Value::as_str)
+            != Some("managed")
+        {
+            return Ok(());
+        }
+        let Some(target) = gateway_target(&self.values) else {
+            return Ok(());
+        };
+        let path = format!("{GATEWAY_TARGET}/{}/port", escape_pointer(target));
+        if sdk_field_schema_for(&self.values, &path).is_none()
+            || self.values.pointer(&path).is_some()
+        {
+            return Ok(());
+        }
+        self.put_sdk_field(&path, Some(Value::from(port)))
     }
 }
 

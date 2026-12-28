@@ -58,8 +58,7 @@ fn missing_references_identify_the_consumer_and_visible_names() {
         "spec.sandboxes.assistant.agent.inference.routes[0].providerRef: unknown provider \"missing\"; visible definitions: local"
     );
     let mut v = input();
-    v["spec"]["integrations"] =
-        json!({"search":{"kind":"webSearch","provider":"brave","credential":{"env":"SEARCH_KEY"}}});
+    v["spec"]["integrations"] = json!({"search":{"kind":"api","endpoints":["https://api.search.brave.com"],"credential":{"env":"SEARCH_KEY"}}});
     v["spec"]["sandboxes"]["assistant"]["agent"]["integrationRefs"] = json!(["serach"]);
     assert_eq!(
         error(v),

@@ -28,7 +28,7 @@ Use `--format json` for structured output, `--format sarif` for merged native Gr
 
 | Result | Exit code | Action |
 |---|---|---|
-| Assessment passed | `0` | No blocking finding in complete, valid inputs; final releases proceed to promotion and publication. |
+| Assessment passed | `0` | No blocking finding in complete, valid inputs. Only the release workflow can proceed to promotion and publication. |
 | Assessment blocked | `2` | Update the affected dependency or base-image pin and reassess the new image digest. |
 | Assessment incomplete | `3` | Repair invalid or missing inputs, refresh the database, or review an unsupported severity, then rerun. |
 
@@ -50,8 +50,9 @@ It writes `assessment.json`, `assessment.sarif`, and `gate.json` into a fresh ab
 `assessment.sarif` merges Grype's native SARIF runs, retaining High and Critical findings (`level == "error"`) to stay within GitHub Code Scanning's 5,000-result limit, scoping `artifactLocation.uri` with each subject's SBOM filename, and setting `automationDetails.id` to `nemoclaw-v1-images/<tag>/`.
 
 - **Pull requests** (`CI / Images`): `.github/scripts/assess-pr-images.sh` verifies every SBOM matches its built image ID and compares blocking findings against the latest published stable release's SBOMs using the same database. Pre-existing baseline findings do not deadlock unrelated PRs; any newly introduced blocking finding, extra copy, new image with blocking findings, or incomplete scan fails the check.
-- **Release candidates** (`release.yml`): `candidate-security` runs report-only and attaches `assessment.json`, `assessment.sarif`, and `gate.json` to the private draft.
-- **Final releases** (`release.yml`): `assess` requires a tested RC with matching platform digests, uploads `assessment.sarif` to GitHub Code Scanning, requires exit code `0`, verifies staged digests with `release-verify-promotion`, and refuses publication if assessment assets are attached to the draft.
+- **Release candidates** (`release.yml`): `candidate-security` runs report-only and attaches `assessment.json`, `assessment.sarif`, and `gate.json` to the private draft. At 07:37 UTC each day, `rescan` checks the newest numbered candidate of each patch without a final tag. Maintainers also [rescan the approved candidate before tagging](releases.md#publishing).
+- **Before signing a final release** (`release.yml`), `rescan` must pass for the highest numbered RC of that version at the final commit. The preflight checks the candidate's registry inventory against the scanned inventory before signing.
+- **Final releases** (`release.yml`) require the exact inventory scanned before signing. After staging, `assess` scans again with current `v1` policy and a fresh database, uploads `assessment.sarif` to GitHub Code Scanning, requires exit code `0`, and verifies staged digests with `release-verify-promotion`. Publication stops if assessment assets are attached to the final draft.
 - **Daily monitoring** (`v1-vulnerability-monitor.yml`): runs daily at 07:13 UTC (or via `workflow_dispatch`) on `v1`, selects the latest published stable `v0.1.N` release via `release-monitor-plan`, verifies public GHCR packages and release asset digests, scans with `release-gate`, and uploads `assessment.sarif` to Code Scanning.
 
 ## Optional Real-Tool Acceptance Test

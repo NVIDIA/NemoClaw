@@ -16,7 +16,7 @@ pub(crate) struct Readiness {
     resident: u64,
 }
 /// llama.cpp's own per-device `--fit` margin, `fit_params_target` in
-/// `common/common.h` of the llama.cpp revision Ollama v0.40.21 pins (b12973).
+/// `common/common.h` of the llama.cpp revision Ollama v0.40.25 pins (b13494).
 /// NemoClaw never sets a smaller one.
 const LLAMA_FIT_TARGET_MIB: u64 = 1024;
 
@@ -32,7 +32,7 @@ pub(crate) fn launch(
     let budget = hardware_capacity::budget(service, capacity)?;
     // `ollama serve --help` documents OLLAMA_GPU_OVERHEAD as a reserve on each
     // GPU, so the GPU with the most free memory sets it. Unified-memory GPUs
-    // report no framebuffer counters and get no reserve. Ollama v0.40.21 reads
+    // report no framebuffer counters and get no reserve. Ollama v0.40.25 reads
     // it only for logs, the default context size, and its MLX runner; GGUF
     // layer fitting uses llama.cpp's margin, LLAMA_ARG_FIT_TARGET, below.
     let overhead = capacity
@@ -136,7 +136,7 @@ mod tests {
         vllm::{DedicatedHardware, HardwareProfile, ServiceHardware},
     };
 
-    const H100: &str = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 71680, 580.65.06";
+    const H100: &str = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 71680, 580.65.06, N/A";
 
     /// A dedicated-memory service with the default 16 GiB budget.
     fn service() -> ManagedOllama {
@@ -195,8 +195,8 @@ mod tests {
 
     #[test]
     fn a_reserve_below_llama_cpps_own_margin_leaves_its_default() {
-        let barely = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 17407, 580.65.06";
-        let unified = "0, GPU-a0a0a0a0-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.95.05";
+        let barely = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 17407, 580.65.06, N/A";
+        let unified = "0, GPU-a0a0a0a0-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.95.05, N/A";
         let mut spark = service();
         spark.hardware = Some(ServiceHardware::Profile {
             profile: HardwareProfile::DgxSpark,
@@ -227,7 +227,7 @@ mod tests {
         nvidia::apply_observations(
             &mut capacity,
             &format!(
-                "{H100}\n1, GPU-c2c2c2c2-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 30720, 580.65.06"
+                "{H100}\n1, GPU-c2c2c2c2-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 30720, 580.65.06, N/A"
             ),
             "",
         )

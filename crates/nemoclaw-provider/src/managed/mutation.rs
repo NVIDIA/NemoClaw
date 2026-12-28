@@ -5,13 +5,10 @@
 mod tests;
 
 use super::{
-    GATEWAY_KIND, RuntimeObservation, Spec,
+    GATEWAY_DATA_PATH, GATEWAY_KIND, RuntimeObservation, Spec,
     observation::{verify_network, verify_volume},
 };
-use crate::{
-    Error, ObservationError,
-    docker::{Engine, remote},
-};
+use crate::{Error, ObservationError, config::ComputeDriver, docker::Engine};
 use bollard::{
     models::{NetworkCreateRequest, NetworkInspect, VolumeCreateRequest},
     query_parameters::{CreateContainerOptions, CreateImageOptions, StopContainerOptions},
@@ -59,11 +56,16 @@ impl Engine {
                         ..Default::default()
                     })
                     .await
-                    .map_err(|error| remote(&error))?;
+                    .map_err(|error| self.remote(&error))?;
                 volume = self.volume(&spec.volume()).await?;
             }
             let volume = volume.ok_or(ObservationError::Incomplete)?;
             verify_volume(spec, &volume, self.info().await?.docker_root_dir.as_deref())?;
+            let data_path = if spec.compute_driver == ComputeDriver::Podman {
+                &volume.mountpoint
+            } else {
+                GATEWAY_DATA_PATH
+            };
             let created = self
                 .api
                 .create_container(
@@ -71,10 +73,10 @@ impl Engine {
                         name: Some(spec.name.clone()),
                         ..Default::default()
                     }),
-                    spec.container(&volume.mountpoint)?,
+                    spec.container(data_path)?,
                 )
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
             if created.id.is_empty() {
                 return Err(ObservationError::Incomplete.into());
             }
@@ -91,21 +93,17 @@ impl Engine {
             // The configuration file belongs to the container, not to storage:
             // write it before each start so it always matches this
             // specification. A changed configuration replaces the container.
-            let volume = self
-                .volume(&spec.volume())
-                .await?
-                .ok_or(ObservationError::Incomplete)?;
-            let config = spec.gateway_config(&volume.mountpoint)?;
+            let config = spec.gateway_config(GATEWAY_DATA_PATH)?;
             self.write_files(
                 &observed.container_id,
-                &volume.mountpoint,
+                GATEWAY_DATA_PATH,
                 &[("gateway.toml", config.as_bytes(), 0o600)],
             )
             .await?;
             self.api
                 .start_container(&observed.container_id, None)
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
         }
         self.observe_gateway(spec, id).await?.ok_or(Error::Conflict(
             "cannot observe the runtime after starting it; keep the state directory and run apply again with the same configuration",
@@ -173,7 +171,7 @@ impl Engine {
         };
         let mut stream = self.api.create_image(Some(options), None, None);
         while let Some(event) = stream.next().await {
-            let event = event.map_err(|error| remote(&error))?;
+            let event = event.map_err(|error| self.remote(&error))?;
             if event.error_detail.is_some() {
                 return Err(Error::Conflict(
                     "pinned image pull failed; inspect retained engine state",
@@ -226,7 +224,7 @@ impl Engine {
             .api
             .list_networks(None)
             .await
-            .map_err(|error| remote(&error))?;
+            .map_err(|error| self.remote(&error))?;
         let desired = spec
             .network_cidr()
             .parse::<ipnet::Ipv4Net>()
@@ -258,7 +256,7 @@ impl Engine {
         self.api
             .create_network(request)
             .await
-            .map_err(|error| remote(&error))?;
+            .map_err(|error| self.remote(&error))?;
         let network = self
             .network(&spec.network())
             .await?
@@ -285,12 +283,21 @@ impl Engine {
                     }),
                 )
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
         }
-        self.api
+        if let Err(error) = self
+            .api
             .remove_container(&observed.container_id, None)
             .await
-            .map_err(|error| remote(&error))
+        {
+            // A lost delete reply must not leave a binding to a container
+            // the engine already removed. Confirm absence without retrying
+            // the mutation; uncertain observations still retain the binding.
+            if self.observe_gateway_removal(spec, id).await?.is_some() {
+                return Err(self.remote(&error));
+            }
+        }
+        Ok(())
     }
     pub async fn remove_gateway(&self, spec: &Spec, id: &str) -> Result<(), Error> {
         if spec.kind != GATEWAY_KIND || spec.process.is_some() {

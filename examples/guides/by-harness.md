@@ -17,8 +17,15 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## hermes
 
+- [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
 - [fabric-hermes.yaml](../agents/fabric-hermes.yaml)
+- [discord-hermes.yaml](../features/discord-hermes.yaml)
 - [hermes-auth.yaml](../features/hermes-auth.yaml)
+- [slack-hermes.yaml](../features/slack-hermes.yaml)
+- [teams-hermes.yaml](../features/teams-hermes.yaml)
+- [telegram-hermes.yaml](../features/telegram-hermes.yaml)
 - [travel-team.yaml](../features/travel-team/travel-team.yaml)
 - [web-search.yaml](../features/web-search.yaml)
 - [managed-hermes.yaml](../platforms/docker/ollama/dgx-spark/managed-hermes.yaml)
@@ -54,16 +61,21 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## openclaw
 
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
 - [fabric-openclaw.yaml](../agents/fabric-openclaw.yaml)
-- [local.yaml](../agents/local.yaml)
 - [openclaw.yaml](../agents/openclaw.yaml)
 - [application-container.yaml](../features/application-container.yaml)
+- [discord-openclaw.yaml](../features/discord-openclaw.yaml)
 - [explicit-policy.yaml](../features/explicit-policy.yaml)
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
 - [inline-inference.yaml](../features/inline-inference.yaml)
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
 - [multiple-sandboxes.yaml](../features/multiple-sandboxes.yaml)
+- [slack-openclaw.yaml](../features/slack-openclaw.yaml)
+- [teams-openclaw.yaml](../features/teams-openclaw.yaml)
+- [telegram-openclaw.yaml](../features/telegram-openclaw.yaml)
+- [web-search-openclaw.yaml](../features/web-search-openclaw.yaml)
 - [openclaw.yaml](../onboarding/openclaw.yaml)
 - [managed-ollama-gpu.yaml](../platforms/docker/ollama/dgx-spark/managed-ollama-gpu.yaml)
 - [managed-ollama.yaml](../platforms/docker/ollama/dgx-spark/managed-ollama.yaml)
@@ -100,6 +112,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 - [fabric-pi.yaml](../agents/fabric-pi.yaml)
 - [multiple-sandboxes.yaml](../features/multiple-sandboxes.yaml)
+- [noca.yaml](../features/noca.yaml)
 - [pi-small.yaml](../platforms/docker/vllm/dgx-spark/pi-small.yaml)
 - [shared-model.yaml](../platforms/docker/vllm/dgx-spark/shared-model.yaml)
 - [two-models.yaml](../platforms/docker/vllm/dgx-spark/two-models.yaml)

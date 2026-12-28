@@ -31,6 +31,25 @@ pub(crate) fn lock(
     Ok(file)
 }
 
+/// Spawn a supervised backend in its own process group, report the `"loading"`
+/// phase, and terminate the child if status reporting fails.
+pub(crate) async fn spawn_loading(
+    mut command: process_wrap::tokio::CommandWrap,
+    spawn_error: &'static str,
+    loading_detail: &str,
+) -> Result<Box<dyn process_wrap::tokio::ChildWrapper>, Error> {
+    command
+        .wrap(process_wrap::tokio::KillOnDrop)
+        .wrap(process_wrap::tokio::ProcessGroup::leader());
+    let mut child = command.spawn().map_err(|_| Error::State(spawn_error))?;
+    drop(command);
+    if let Err(error) = report("loading", loading_detail, child.id().unwrap_or(0)) {
+        supervisor::terminate(child.as_mut()).await;
+        return Err(error);
+    }
+    Ok(child)
+}
+
 /// Monitor the owned backend, then close its tasks and explain its final output.
 pub(crate) async fn serve<F, R>(
     child: &mut dyn process_wrap::tokio::ChildWrapper,

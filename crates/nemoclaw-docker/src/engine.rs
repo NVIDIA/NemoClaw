@@ -45,7 +45,16 @@ impl Engine {
         }
         let configured = |api: Result<bollard::Docker, bollard::errors::Error>| {
             api.map(|api| Self::new(api, endpoint))
-                .map_err(|_| Error::State("cannot configure Docker engine client"))
+                .map_err(|error| match error {
+                    bollard::errors::Error::SocketNotFoundError(_) => {
+                        ObservationError::EngineUnavailable {
+                            endpoint: endpoint.into(),
+                            cause: None,
+                        }
+                        .into()
+                    }
+                    _ => Error::State("cannot configure Docker engine client"),
+                })
         };
         #[cfg(unix)]
         if endpoint.starts_with("unix://") {
@@ -90,7 +99,7 @@ impl Engine {
     }
 
     pub async fn info(&self) -> Result<SystemInfo, Error> {
-        let info = self.api.info().await.map_err(|error| remote(&error))?;
+        let info = self.api.info().await.map_err(|error| self.remote(&error))?;
         if info.id.as_ref().is_none_or(String::is_empty) {
             return Err(ObservationError::Incomplete.into());
         }
@@ -98,7 +107,7 @@ impl Engine {
     }
 
     pub async fn image(&self, name: &str) -> Result<Option<ImageInspect>, Error> {
-        optional(self.api.inspect_image(name).await)
+        self.optional(self.api.inspect_image(name).await)
     }
 
     /// The images this engine holds that carry `label`.
@@ -108,57 +117,56 @@ impl Engine {
         self.api
             .list_images(Some(options))
             .await
-            .map_err(|error| remote(&error))
+            .map_err(|error| self.remote(&error))
     }
 
     /// Read Podman's native API, which reports what its Docker-compatible API
     /// omits, through the engine's Unix socket or, on Windows, its named pipe.
     pub async fn podman_json(&self, path: &str) -> Result<serde_json::Value, Error> {
-        let builder = reqwest::Client::builder().no_proxy();
-        #[cfg(unix)]
-        let builder = builder.unix_socket(
-            self.endpoint()
-                .strip_prefix("unix://")
-                .ok_or(ObservationError::Incomplete)?,
-        );
         #[cfg(windows)]
-        let builder = builder.windows_named_pipe(format!(
-            r"\\.\pipe\{}",
-            self.endpoint()
-                .strip_prefix("npipe:////./pipe/")
-                .ok_or(ObservationError::Incomplete)?
-        ));
-        let client = builder
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .map_err(|_| ObservationError::Incomplete)?;
-        let mut response = client
-            .get(format!("http://localhost/v4.0.0/libpod/{path}"))
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|_| ObservationError::Incomplete)?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| ObservationError::Incomplete)?
         {
-            if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
-                return Err(ObservationError::Incomplete.into());
-            }
-            bytes.extend_from_slice(&chunk);
+            crate::native_pipe::read(self.endpoint(), path).await
         }
-        serde_json::from_slice(&bytes).map_err(|_| ObservationError::Incomplete.into())
+        #[cfg(unix)]
+        {
+            let builder = reqwest::Client::builder().no_proxy();
+            let builder = builder.unix_socket(
+                self.endpoint()
+                    .strip_prefix("unix://")
+                    .ok_or(ObservationError::Incomplete)?,
+            );
+            let client = builder
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|_| ObservationError::Incomplete)?;
+            let mut response = client
+                .get(format!("http://localhost/v4.0.0/libpod/{path}"))
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .map_err(|error| self.unreachable_or_incomplete(&error))?;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|_| ObservationError::Incomplete)?
+            {
+                if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+                    return Err(ObservationError::Incomplete.into());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            serde_json::from_slice(&bytes).map_err(|_| ObservationError::Incomplete.into())
+        }
     }
     pub async fn container(&self, name: &str) -> Result<Option<ContainerInspectResponse>, Error> {
-        optional(self.api.inspect_container(name, None).await)
+        self.optional(self.api.inspect_container(name, None).await)
     }
     pub async fn volume(&self, name: &str) -> Result<Option<Volume>, Error> {
-        optional(self.api.inspect_volume(name).await)
+        self.optional(self.api.inspect_volume(name).await)
     }
     pub async fn network(&self, name: &str) -> Result<Option<NetworkInspect>, Error> {
-        optional(self.api.inspect_network(name, None).await)
+        self.optional(self.api.inspect_network(name, None).await)
     }
     /// Offline archive reads also work for stopped containers. A missing path
     /// is distinct from a failed transport or incomplete archive.
@@ -184,7 +192,7 @@ impl Engine {
                         bytes.extend(chunk);
                     }
                     Err(error) if is_missing(&error) && bytes.is_empty() => return Ok(None),
-                    Err(error) => return Err(remote(&error)),
+                    Err(error) => return Err(self.remote(&error)),
                 }
             }
             read_archive(&bytes, limit).map(Some)
@@ -198,7 +206,7 @@ impl Engine {
         id: &str,
         path: &str,
     ) -> Result<Option<bollard::container::PathStatResponse>, Error> {
-        optional(
+        self.optional(
             self.api
                 .get_container_archive_info(
                     id,
@@ -228,8 +236,77 @@ impl Engine {
                 bollard::body_full(bytes.into()),
             )
             .await
-            .map_err(|error| remote(&error))
+            .map_err(|error| self.remote(&error))
     }
+
+    /// [`remote`], except that a local socket or pipe that refuses this user
+    /// or that nothing answers on names this engine and how to reach it.
+    /// Use it for any request made through [`Engine::api`].
+    pub fn remote(&self, error: &bollard::errors::Error) -> Error {
+        match local_connection_failure(&self.endpoint, error) {
+            Some(cause) => ObservationError::EngineUnavailable {
+                endpoint: self.endpoint.as_str().into(),
+                cause: Some(cause),
+            }
+            .into(),
+            None => remote(error),
+        }
+    }
+
+    /// A failed native read: the engine and its fix when its local socket
+    /// took no request, as [`Engine::remote`] reports, otherwise incomplete.
+    #[cfg(unix)]
+    fn unreachable_or_incomplete(&self, error: &reqwest::Error) -> Error {
+        match local_connection_failure(&self.endpoint, error) {
+            Some(cause) => ObservationError::EngineUnavailable {
+                endpoint: self.endpoint.as_str().into(),
+                cause: Some(cause),
+            }
+            .into(),
+            None => ObservationError::Incomplete.into(),
+        }
+    }
+
+    /// [`optional`], reporting a failed read as [`Engine::remote`] does.
+    fn optional<T>(&self, result: Result<T, bollard::errors::Error>) -> Result<Option<T>, Error> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if is_missing(&error) => Ok(None),
+            Err(error) => Err(self.remote(&error)),
+        }
+    }
+}
+
+#[cfg(windows)]
+const LOCAL_ENGINE_REFUSED: &str = "permission denied on the engine's named pipe; add your user to the docker-users group, then sign out and back in, and retry";
+#[cfg(not(windows))]
+const LOCAL_ENGINE_REFUSED: &str = "permission denied on the engine's socket; for Docker, add your user to the docker group (sudo usermod -aG docker $USER), then start a new login shell and retry";
+const LOCAL_ENGINE_DOWN: &str = "the engine isn't running or isn't reachable; start Docker Desktop or the Docker service (for example, sudo systemctl start docker), or start Podman, then retry";
+
+/// Why a local engine's socket or named pipe took no request: this user may
+/// not open it, or nothing answers on it. `None` for any other failure,
+/// including every failure over SSH, whose cause this can't tell.
+fn local_connection_failure(
+    endpoint: &str,
+    error: &(dyn std::error::Error + 'static),
+) -> Option<&'static str> {
+    if !(endpoint.starts_with("unix://") || endpoint.starts_with("npipe://")) {
+        return None;
+    }
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = cause {
+        if let Some(io) = current.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                std::io::ErrorKind::PermissionDenied => return Some(LOCAL_ENGINE_REFUSED),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound => {
+                    return Some(LOCAL_ENGINE_DOWN);
+                }
+                _ => {}
+            }
+        }
+        cause = current.source();
+    }
+    None
 }
 
 pub fn is_missing(error: &bollard::errors::Error) -> bool {
@@ -250,8 +327,26 @@ pub fn remote(error: &bollard::errors::Error) -> Error {
         bollard::errors::Error::DockerResponseServerError {
             status_code: 403, ..
         } => ObservationError::Permission.into(),
+        // A socket the user may not open, such as Docker's outside the
+        // docker group, refuses the connection before any HTTP status.
+        _ if refused_locally(error) => ObservationError::Permission.into(),
         _ => ObservationError::Transport.into(),
     }
+}
+
+/// Whether `error` was caused by an I/O permission failure.
+fn refused_locally(error: &bollard::errors::Error) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = cause {
+        if current
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            return true;
+        }
+        cause = current.source();
+    }
+    false
 }
 
 /// A missing object is `None`, distinct from a failed read.

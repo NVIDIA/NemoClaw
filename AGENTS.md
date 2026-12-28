@@ -7,6 +7,7 @@ Follow [WRITING.md](WRITING.md) for all prose, including messages and pull reque
 
 ## Scope
 
+- Use the [scope-feature skill](.agents/skills/scope-feature/SKILL.md) to scope a feature, assess Classic parity, or split an epic.
 - Deliver what was asked, at the intended scope; mention worthwhile additions in your report instead of making them.
 - Keep working until the request is done; stop early only when you cannot proceed without the user or before an action that needs confirmation.
 

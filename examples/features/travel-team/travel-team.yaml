@@ -54,12 +54,16 @@ spec:
 
   integrations:
     search:
-      kind: webSearch
-      provider: brave
+      kind: api
+      endpoints: [https://api.search.brave.com]
       credential:
         env: BRAVE_API_KEY
       # Hermes's Brave plugin reads the key under this name.
       sandboxEnv: BRAVE_SEARCH_API_KEY
+      authStyle: header
+      headerName: X-Subscription-Token
+      rules:
+        - allow: {method: GET, path: /res/v1/web/search}
     bookings:
       kind: api
       endpoints: [https://bookings.example.com/mcp]

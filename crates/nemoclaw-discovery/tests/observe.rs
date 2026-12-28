@@ -2,18 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg(unix)]
 use crate::transport;
-use nemoclaw_discovery::{Direct, observe};
-use nemoclaw_sdk::{
-    CancellationToken, EnvironmentSecrets, Error, ObservationError, Secrets,
-    config::{ComputeDriver, InferenceApi},
-    discovery::{
-        CredentialRequest, DiscoveryObservation, DiscoveryQuery, DiscoveryRequest, FabricRequest,
-        HardwareRequest, ObservationStatus,
-    },
-    fabric_capabilities::{FabricRequirements, Support},
-    inference_discovery::EndpointRequest,
+use nemoclaw_backend::{EnvironmentSecrets, Error, ObservationError, Secrets};
+use nemoclaw_discovery::{
+    CredentialRequest, Direct, DiscoveryObservation, DiscoveryQuery, DiscoveryRequest,
+    EndpointRequest, FabricRequest, GatewayRequest, HardwareRequest, ObservationStatus, observe,
 };
+use nemoclaw_fabric::capabilities::{FabricRequirements, Support};
+use nemoclaw_openshell::{ComputeDriver, Connection, profile::InferenceApi};
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 /// An arm64 engine holding an amd64 image.
 async fn arm64_engine_with_an_amd64_image() -> transport::Fixture {
@@ -179,4 +176,69 @@ async fn inference_and_credential_queries_are_each_answered_under_their_own_quer
     assert_eq!(missing.status, ObservationStatus::Unavailable);
     let recorded = serde_json::to_string(&(found, missing)).unwrap();
     assert!(!recorded.contains("sk-secret-value"));
+}
+
+#[tokio::test]
+async fn gateway_queries_observe_from_connection_without_leaking_credentials() {
+    let query = DiscoveryQuery::Gateway(GatewayRequest {
+        connection: Connection {
+            endpoint: "http://127.0.0.1:1".into(),
+            credential_env: Some("API_KEY".into()),
+            tls: None,
+        },
+        compute_drivers: vec![ComputeDriver::Docker],
+    });
+    let observed = observe(
+        std::slice::from_ref(&query),
+        &Direct,
+        &FakeSecrets,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let Some(DiscoveryObservation::Gateway(gateway)) = observed.get(&query) else {
+        panic!("the gateway read is recorded under its query");
+    };
+    assert_eq!(gateway.status, ObservationStatus::Unknown);
+    assert!(
+        !serde_json::to_string(gateway)
+            .unwrap()
+            .contains("sk-secret-value")
+    );
+}
+
+/// A stopped engine's socket fails the gateway checks with the engine and
+/// the fix, as every other read of that engine does.
+#[cfg(unix)]
+#[tokio::test]
+async fn gateway_checks_on_a_stopped_engine_say_to_start_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker.sock");
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    let endpoint = format!("unix://{}", path.display());
+    let engine = nemoclaw_discovery::Engine::connect(&endpoint).unwrap();
+    for error in [
+        nemoclaw_discovery::gateway_engine_info(&engine, ComputeDriver::Podman)
+            .await
+            .unwrap_err(),
+        nemoclaw_discovery::check_gateway_port(
+            &engine,
+            ComputeDriver::Docker,
+            "http://127.0.0.1:17681",
+            "gateway",
+            "owner",
+        )
+        .await
+        .unwrap_err(),
+    ] {
+        let error = error.to_string();
+        assert!(
+            error.starts_with(&format!("Cannot connect to engine {endpoint}: ")),
+            "{error}"
+        );
+        assert!(
+            error.contains("isn't running or isn't reachable"),
+            "{error}"
+        );
+    }
 }

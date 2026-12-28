@@ -466,9 +466,9 @@ impl Operations {
         self.read(spec, prior).await
     }
 
-    /// Open a connection to the running gateway for one command: forward a
-    /// free loopback port to the gateway pod, and supply its client
-    /// certificate and a development token.
+    /// Open a connection to the running gateway for one command: supply its
+    /// client certificate and token, and dial its Service from inside the
+    /// cluster or forward a free loopback port to the gateway pod.
     pub async fn connect(&self, spec: &Spec) -> Result<Connection, Error> {
         let (authentication, material) = self.read_auth(spec, false).await?;
         if authentication.running != Some(true) {
@@ -482,18 +482,6 @@ impl Operations {
             .into());
         }
         let target = self.target(spec)?;
-        // Each provider process connects on its own, so each takes a free
-        // loopback port, also when expose publishes the gateway elsewhere for
-        // other clients. The gateway certificate always names 127.0.0.1, not
-        // the port.
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .map_err(|_| ObservationError::Transport)?;
-        let port = listener
-            .local_addr()
-            .map_err(|_| ObservationError::Transport)?
-            .port();
-        let endpoint = format!("https://127.0.0.1:{port}");
         let directory = self.state.join("client");
         super::receipt::private_directory(&directory)?;
         let secret = self
@@ -542,6 +530,28 @@ impl Operations {
                 ))?,
         };
         environment.insert(super::TOKEN_ENV.to_owned(), token);
+        // Without a kubeconfig NemoClaw runs in the cluster, so it dials the
+        // Service name the gateway certificate lists. Omitting `.cluster.local`
+        // keeps custom cluster domains working.
+        if target.kubeconfig.is_none() {
+            let endpoint = format!(
+                "https://{}.{}.svc:{GATEWAY_PORT}",
+                spec.name, target.namespace
+            );
+            return Ok(Connection::direct(endpoint, environment));
+        }
+        // Each provider process connects on its own, so each takes a free
+        // loopback port, also when expose publishes the gateway elsewhere for
+        // other clients. The gateway certificate always names 127.0.0.1, not
+        // the port.
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .map_err(|_| ObservationError::Transport)?;
+        let port = listener
+            .local_addr()
+            .map_err(|_| ObservationError::Transport)?
+            .port();
+        let endpoint = format!("https://127.0.0.1:{port}");
         let pods: kube::Api<k8s_openapi::api::core::v1::Pod> =
             kube::Api::namespaced(self.client.clone(), &target.namespace);
         // The chart runs one gateway replica, named after the release.

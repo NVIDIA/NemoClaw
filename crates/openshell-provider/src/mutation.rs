@@ -23,6 +23,7 @@ fn policy_unchanged(prior: &Row, row: &Row) -> bool {
     );
     recorded.is_empty() || observed.is_empty() || recorded == observed
 }
+
 /// Whether a sandbox that OpenShell reports in `phase`, with the main
 /// process's `exit_code` or `unknown`, restarts in place rather than being
 /// replaced: it ran, so its binding records a loaded policy, and it was
@@ -44,9 +45,10 @@ fn settled(
     established: Row,
     want: &Row,
     readback: Result<Option<Row>, ObservationError>,
+    credential_digest: Option<String>,
 ) -> Mutation {
     match readback {
-        Ok(Some(row)) => {
+        Ok(Some(mut row)) => {
             // The mutation response establishes the physical binding even when
             // the desired row did not yet have an ID. Never adopt a substituted
             // object during readback or discard the established recovery state.
@@ -77,6 +79,11 @@ fn settled(
                 && value(&row, crate::POLICY_PROVENANCE).is_empty()
             {
                 return Mutation::partial(row, ObservationError::BindingMismatch);
+            }
+            // Leave the prior digest in place on partial registrations so
+            // the next plan retries them.
+            if let Some(digest) = credential_digest {
+                row.insert(credential::CREDENTIAL_DIGEST.into(), digest);
             }
             Mutation::complete(row)
         }
@@ -323,7 +330,7 @@ impl OpenShell {
         // policy again, the binding records none, as for a sandbox that never
         // ran, so the next plan replaces it.
         let mut restarted = false;
-        let established = match live {
+        let (established, credential_digest) = match live {
             Some(row) => {
                 if kind == "sandbox"
                     && let Some(prior) = prior
@@ -332,39 +339,50 @@ impl OpenShell {
                     self.gateway.restart_bound_sandbox(want).await?;
                     restarted = true;
                 }
-                if kind == "provider" {
-                    self.gateway.update_provider(want, &row).await?;
-                }
+                let digest = if kind == "provider" {
+                    self.gateway.update_provider(want, &row).await?
+                } else {
+                    None
+                };
                 if kind == "sandbox" {
                     self.update_services(want, &row, prior).await?;
                 }
-                if kind == "sandbox"
+                let will_reissue = kind == "sandbox"
                     && value(want, crate::POLICY_AUTHORITY) == "apf"
                     && value(want, crate::POLICY_PROVENANCE).is_empty()
-                    && !value(want, "id").is_empty()
-                {
+                    && !value(want, "id").is_empty();
+                let will_change_policy = kind == "sandbox"
+                    && prior.is_some()
+                    && value(want, crate::POLICY_AUTHORITY).is_empty()
+                    && value(&row, "policy_json") != value(want, "policy_json");
+                if restarted && (will_reissue || will_change_policy) {
+                    let readback = self
+                        .read_back_sandbox(&row, &row, true, STARTUP_DEADLINE)
+                        .await;
+                    match &readback {
+                        Ok(Some(started)) if !value(started, crate::POLICY_HASH).is_empty() => {}
+                        _ => return Ok(settled("sandbox", row, want, readback, None)),
+                    }
+                }
+                if will_reissue {
                     return self.reissue(want, &row, prior.unwrap_or(want)).await;
                 }
                 // The plan changes the live sandbox's network rules.
-                if kind == "sandbox"
-                    && prior.is_some()
-                    && value(want, crate::POLICY_AUTHORITY).is_empty()
-                    && value(&row, "policy_json") != value(want, "policy_json")
-                {
+                if will_change_policy {
                     return self.change_policy(want, &row).await;
                 }
-                row
+                (row, digest)
             }
             None => {
-                let id = self.gateway.create(kind, want).await?;
+                let response = self.gateway.create(kind, want).await?;
                 let mut row = want.clone();
-                row.insert("id".into(), id);
+                row.insert("id".into(), response.id);
                 if kind == "sandbox" {
                     // Until readback, the binding records no URLs or policy.
                     row.insert(services::URLS.into(), "{}".into());
                     row.insert(crate::POLICY_HASH.into(), String::new());
                 }
-                row
+                (row, response.credential_digest)
             }
         };
         let readback = if kind == "sandbox" {
@@ -383,24 +401,13 @@ impl OpenShell {
                 value(&established, "credential_env").into(),
             );
         }
-        let settled = settled(kind, established, &expected, readback);
-        if kind != "provider" || value(want, crate::credential::REGISTER) != "true" {
-            return Ok(settled);
-        }
-        // The registration took the value its variable holds; record that
-        // value's digest with it.
-        Ok(match settled.into_parts() {
-            (Some(mut row), None) => match self.gateway.credential_digest(want).await {
-                Ok(digest) => {
-                    row.insert(crate::credential::CREDENTIAL_DIGEST.into(), digest);
-                    Mutation::complete(row)
-                }
-                Err(error) => Mutation::partial(row, error),
-            },
-            (Some(row), Some(error)) => Mutation::partial(row, error),
-            (None, Some(error)) => Mutation::failed(error),
-            (None, None) => Mutation::failed(ObservationError::Incomplete),
-        })
+        Ok(settled(
+            kind,
+            established,
+            &expected,
+            readback,
+            credential_digest,
+        ))
     }
     /// Change a bound sandbox's network rules to `want`'s in place, as
     /// `openshell policy set` does, then wait until the sandbox loads them,
@@ -424,7 +431,7 @@ impl OpenShell {
             reason: crate::POLICY_REFUSED,
         };
         if !matches!(&readback, Err(error) if *error == refused) {
-            return Ok(settled("sandbox", established, want, readback));
+            return Ok(settled("sandbox", established, want, readback, None));
         }
         if self.gateway.set_policy(live, previous).await.is_err() {
             return Ok(Mutation::partial(established, refused));
@@ -658,10 +665,13 @@ mod tests {
         let never_ran = Row::new();
         let error = proto::SandboxPhase::Error.as_str_name();
         let stopped = proto::SandboxPhase::Stopped.as_str_name();
+        let completed = proto::SandboxPhase::Completed.as_str_name();
         for (prior, phase, exit_code, restarts) in [
             (&ran, error, "unknown", true),
             (&ran, stopped, "143", true),
+            (&ran, stopped, "unknown", true),
             (&ran, error, "1", false),
+            (&ran, completed, "0", false),
             (&never_ran, error, "unknown", false),
             (&never_ran, stopped, "143", false),
         ] {

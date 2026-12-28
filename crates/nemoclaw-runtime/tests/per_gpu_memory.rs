@@ -20,7 +20,7 @@ const SECOND: &str = "GPU-11111111-0000-0000-0000-000000000000";
 /// One `nvidia-smi` row: an H100 with 80 GiB at `index`, `free` GiB free.
 fn h100(index: u32, total_gib: u64, free_gib: u64) -> String {
     format!(
-        "{index}, GPU-{index}{index}{index}{index}{index}{index}{index}{index}-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, {}, {}, 580.65",
+        "{index}, GPU-{index}{index}{index}{index}{index}{index}{index}{index}-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, {}, {}, 580.65, N/A",
         total_gib * GIB / MIB,
         free_gib * GIB / MIB
     )
@@ -122,7 +122,8 @@ fn a_gpu_without_a_standard_uuid_is_named_by_its_index() {
 #[test]
 fn each_selected_gpu_must_match_the_hardware_profile() {
     let service = vllm(json!({"gpuMemoryGiB": 40, "kvCacheGiB": 8}), json!({}));
-    let l4 = "1, GPU-11111111-0000-0000-0000-000000000000, NVIDIA L4, 8.9, 23034, 22000, 580.65";
+    let l4 =
+        "1, GPU-11111111-0000-0000-0000-000000000000, NVIDIA L4, 8.9, 23034, 22000, 580.65, N/A";
     let error =
         hardware_capacity::check_memory(&service, &host(&[h100(0, 80, 79), l4.into()]), false)
             .unwrap_err()
@@ -276,7 +277,8 @@ fn an_ollama_budget_applies_to_each_selected_gpu() {
         error.starts_with(&format!("{SECOND}: GPU free memory (bytes)")),
         "{error}"
     );
-    let l4 = "1, GPU-11111111-0000-0000-0000-000000000000, NVIDIA L4, 8.9, 23034, 22000, 580.65";
+    let l4 =
+        "1, GPU-11111111-0000-0000-0000-000000000000, NVIDIA L4, 8.9, 23034, 22000, 580.65, N/A";
     assert!(ollama::check_memory(&service, &host(&[h100(0, 80, 79), l4.into()]), false).is_err());
     // Ollama reserves one amount on every GPU, so a utilization fraction is
     // taken of the smallest selected GPU.

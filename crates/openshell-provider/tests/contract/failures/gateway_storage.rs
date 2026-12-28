@@ -5,7 +5,7 @@
 //! written into them.
 
 use crate::{
-    docker_engine::{DATA_ROOT, Engine, handle},
+    docker_engine::{Engine, handle},
     http_fixture::Fixture,
     tofu::TofuWorkspace,
 };
@@ -18,7 +18,7 @@ use std::{
 
 const NAME: &str = "nc-0123456789abcdef-gateway";
 const OWNER: &str = "302ff5e1-088d-42ce-959f-4ff4c3570c13";
-const IMAGE: &str = "quay.io/ai-openshell/gateway@sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d";
+const IMAGE: &str = "quay.io/ai-openshell/gateway@sha256:c171c95261db6e0d9e245057f21b70896ac9c435d2bc383415914ee72fab3a8c";
 
 async fn docker_engine() -> (Fixture, Arc<Mutex<Engine>>) {
     let engine = Arc::new(Mutex::new(Engine::default()));
@@ -105,7 +105,7 @@ async fn gateway_storage_initializes_once_rejects_drift_and_refuses_deletion() {
         &["apply", "-input=false", "-no-color", "create.plan"],
         true,
     );
-    let data = format!("{DATA_ROOT}/volumes/{NAME}-data/_data");
+    let data = "/data";
     {
         let engine = engine.lock().unwrap();
         assert_eq!(

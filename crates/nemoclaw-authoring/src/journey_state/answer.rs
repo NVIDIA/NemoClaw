@@ -3,6 +3,16 @@
 
 use super::*;
 
+fn is_image_ref_question(id: &str) -> bool {
+    id.strip_prefix("/spec/sandboxes/")
+        .and_then(|rest| rest.strip_suffix("/image/ref"))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+        || id
+            .strip_prefix("/spec/services/")
+            .and_then(|rest| rest.strip_suffix("/image"))
+            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
 impl JourneyState {
     /// Accept or omit an active answer. Previously accepted fields may be
     /// revisited; invalid answers leave the state unchanged.
@@ -42,6 +52,7 @@ impl JourneyState {
             && !question.choices.is_empty()
             && !question.choices.contains(value)
             && !question.allows_custom_answer()
+            && question.kind != JourneyQuestionKind::MultipleSelection
         {
             return Err(diagnostic(
                 "journey",
@@ -51,7 +62,7 @@ impl JourneyState {
         if let Some(value) = &value
             && schema_accepts(&question.schema, value) != Some(true)
         {
-            if id.starts_with("/spec/sandboxes/") && id.ends_with("/image/ref") {
+            if is_image_ref_question(id) {
                 return Err(diagnostic(
                     "journey",
                     "Use an immutable repository digest: NAME@sha256: followed by 64 hexadecimal digits. A tag or image config ID cannot replace a repository digest; inspect RepoDigests on the selected engine.",
@@ -61,6 +72,21 @@ impl JourneyState {
                 "journey",
                 "The answer does not satisfy its field schema.",
             ));
+        }
+        // A template's placeholder digest satisfies the schema but names no
+        // image.
+        if is_image_ref_question(id)
+            && value
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_some_and(nemoclaw_sdk::config::is_placeholder_image)
+        {
+            let message = if id.starts_with("/spec/services/") {
+                "This is the template's all-zero placeholder digest, which names no image. Enter the digest of the service image."
+            } else {
+                "This is the template's all-zero placeholder digest, which names no image. Enter the image's reference from the Images table of the release notes, or the digest of an image you built."
+            };
+            return Err(diagnostic("journey", message));
         }
         if matches!(
             question.target,
@@ -72,10 +98,24 @@ impl JourneyState {
         {
             nemoclaw_sdk::config::validate_endpoint_url(endpoint)
                 .map_err(|error| diagnostic("journey", &error.to_string()))?;
+            if endpoint_host(endpoint).is_some_and(|host| is_placeholder_host(&host)) {
+                return Err(diagnostic(
+                    "journey",
+                    "This endpoint is a placeholder; example.com names no inference server. Enter your inference endpoint's URL.",
+                ));
+            }
         }
         let mut candidate = self.clone();
         let omitted = value.is_none();
         match &question.target {
+            QuestionTarget::NetworkPresets => {
+                candidate
+                    .put_network_presets(value.clone().unwrap_or_else(|| serde_json::json!([])))?;
+            }
+            QuestionTarget::NetworkTier => {
+                candidate
+                    .put_network_tier(value.as_ref().and_then(Value::as_str).expect("required"))?;
+            }
             QuestionTarget::DeploymentName => {
                 candidate.authored.put_name(value.expect("required"))?;
                 if PartialDocument::from_value(candidate.authored.values.clone())
@@ -91,9 +131,12 @@ impl JourneyState {
                 }
             }
             QuestionTarget::Harness => {
-                candidate
-                    .authored
-                    .put_harness(&candidate.position, value.expect("required"))?;
+                candidate.authored.put_harness(
+                    &candidate.position,
+                    value.expect("required"),
+                    &self.definition.harness_values,
+                )?;
+                candidate.drop_network_presets_without_harness_support()?;
             }
             QuestionTarget::StructuralForm { path } => {
                 let selected = value
@@ -128,14 +171,23 @@ impl JourneyState {
                 candidate.position.select_route(index);
             }
             QuestionTarget::InferencePreset { .. } => {
-                let preset = ProviderPreset::from_id(
-                    value
-                        .as_ref()
-                        .and_then(Value::as_str)
-                        .expect("advertised preset"),
-                )
-                .expect("advertised preset");
-                candidate.put_inference_preset(preset)?;
+                let choice = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .expect("advertised preset");
+                if let Some(kind) = ManagedServiceKind::from_preset_id(choice) {
+                    candidate.put_managed_inference(kind)?;
+                } else {
+                    let preset = ProviderPreset::from_id(choice).expect("advertised preset");
+                    candidate.put_inference_preset(preset)?;
+                }
+            }
+            QuestionTarget::ManagedModel { kind, .. } => {
+                let model = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .expect("advertised managed model");
+                candidate.put_managed_model(*kind, model)?;
             }
             QuestionTarget::AdapterSetting { adapter, pointer } => {
                 if harness_kind(&candidate.authored.values) != Some(adapter.as_str()) {
@@ -201,12 +253,27 @@ impl JourneyState {
                     candidate.authored.sync_gateway_engine_for_target(
                         candidate.answered_engines.as_deref().unwrap_or_default(),
                     )?;
+                    candidate.authored.sync_gateway_port()?;
+                }
+                if matches!(
+                    role,
+                    SdkFieldRole::GatewayTarget
+                        | SdkFieldRole::GatewayManagement
+                        | SdkFieldRole::GatewayEngine
+                ) && !candidate.is_managed_docker_gateway()
+                    && !candidate.decisions.managed_routes.is_empty()
+                {
+                    candidate.revert_authored_services_to_hosted(path)?;
                 }
                 if self
                     .definition
                     .ask_scopes
                     .contains(&JourneyScope::DeploymentFields)
-                    && !self.definition.ask.contains(path)
+                    && !self
+                        .definition
+                        .for_harness(harness_kind(&self.authored.values))
+                        .ask
+                        .contains(path)
                     && resolution.question(id).is_some()
                     && PartialDocument::from_value(self.authored.values.clone())
                         .assess()
@@ -255,8 +322,17 @@ impl JourneyState {
         if let QuestionTarget::InferencePreset { route } = target {
             previous.decisions.accepted_presets.remove(&route);
         }
+        if let QuestionTarget::ManagedModel { route, .. } = target
+            && let Some(managed) = previous.decisions.managed_routes.get_mut(&route)
+        {
+            managed.model_accepted = false;
+        }
         previous.decisions.omitted.remove(id);
         let suggestion = match &target {
+            QuestionTarget::NetworkPresets => {
+                Some(serde_json::json!(self.decisions.network_presets))
+            }
+            QuestionTarget::NetworkTier => self.decisions.network_tier.clone().map(Value::String),
             QuestionTarget::DeploymentName => {
                 let value = previous.authored.values.pointer(NAME).cloned();
                 previous
@@ -306,9 +382,12 @@ impl JourneyState {
                 previous.authored.put_setting(pointer, None)?;
                 value
             }
-            QuestionTarget::InferencePreset { .. } => self
-                .current_preset()
-                .map(|preset| Value::String(preset.id().into())),
+            QuestionTarget::InferencePreset { .. } => {
+                self.current_preset_choice().map(Value::String)
+            }
+            QuestionTarget::ManagedModel { .. } => self
+                .route_model_path()
+                .and_then(|path| self.authored.values.pointer(&path).cloned()),
             QuestionTarget::StructuralForm { path } => {
                 let selected = previous
                     .position
@@ -378,5 +457,36 @@ impl JourneyState {
             question.suggestion = suggestion;
         }
         Ok(question)
+    }
+}
+
+/// The host of an endpoint URL that already passed endpoint validation.
+pub(super) fn endpoint_host(endpoint: &str) -> Option<url::Host> {
+    url::Url::parse(endpoint)
+        .ok()?
+        .host()
+        .map(|host| host.to_owned())
+}
+
+/// Whether `host` is `example.com` or under it: the domain of the compatible
+/// presets' placeholder endpoints, reserved so that it names no real server.
+fn is_placeholder_host(host: &url::Host) -> bool {
+    let url::Host::Domain(domain) = host else {
+        return false;
+    };
+    let domain = domain.trim_end_matches('.');
+    domain == "example.com" || domain.ends_with(".example.com")
+}
+
+/// Whether `host` is a loopback address or the unspecified address: inside a
+/// sandbox, each names the sandbox, never this host.
+pub(super) fn is_loopback_host(host: &url::Host) -> bool {
+    match host {
+        url::Host::Domain(domain) => {
+            let domain = domain.trim_end_matches('.');
+            domain == "localhost" || domain.ends_with(".localhost")
+        }
+        url::Host::Ipv4(address) => address.is_loopback() || address.is_unspecified(),
+        url::Host::Ipv6(address) => address.is_loopback() || address.is_unspecified(),
     }
 }

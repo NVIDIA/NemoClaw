@@ -5,14 +5,11 @@
 mod tests;
 
 use super::{
-    GATEWAY_KIND, Spec,
+    GATEWAY_DATA_PATH, GATEWAY_KIND, Spec,
     keys::CREDENTIAL_KEY_PATH,
     observation::{verify_labels, verify_network, verify_volume},
 };
-use crate::{
-    Error, ObservationError,
-    docker::{Engine, remote},
-};
+use crate::{Error, ObservationError, docker::Engine};
 use bollard::{
     models::{ContainerCreateBody, ContainerInspectResponse, VolumeCreateRequest},
     query_parameters::{CreateContainerOptions, WaitContainerOptions},
@@ -118,9 +115,7 @@ impl Engine {
         let info = nemoclaw_discovery::gateway_engine_info(self, spec.compute_driver).await?;
         let mut volume = self.volume(&spec.volume()).await?;
         let network = self.network(&spec.network()).await?;
-        let helper = self
-            .managed_container(spec, &format!("{}-initialize", spec.name))
-            .await?;
+        let helper = self.managed_container(spec, &spec.initializer()).await?;
         if let Some(volume) = &volume {
             verify_volume(spec, volume, info.docker_root_dir.as_deref())
                 .map_err(foreign(format!("volume {}", spec.volume())))?;
@@ -130,12 +125,8 @@ impl Engine {
                 .map_err(foreign(format!("network {}", spec.network())))?;
         }
         if let Some(helper) = &helper {
-            verify_initializer(
-                spec,
-                helper,
-                volume.as_ref().map(|volume| volume.mountpoint.as_str()),
-            )
-            .map_err(foreign(format!("container {}-initialize", spec.name)))?;
+            verify_initializer(spec, helper, volume.is_some().then_some(GATEWAY_DATA_PATH))
+                .map_err(foreign(format!("container {}", spec.initializer())))?;
         }
         let missing = volume.is_none() || network.is_none() || helper.is_none();
         if missing && !id.is_empty() {
@@ -164,7 +155,7 @@ impl Engine {
                         ..Default::default()
                     })
                     .await
-                    .map_err(|error| remote(&error))?;
+                    .map_err(|error| self.remote(&error))?;
                 volume = self.volume(&spec.volume()).await?;
                 verify_volume(
                     spec,
@@ -173,10 +164,7 @@ impl Engine {
                 )?;
             }
         }
-        let data_path = &volume
-            .as_ref()
-            .ok_or(ObservationError::Incomplete)?
-            .mountpoint;
+        let data_path = GATEWAY_DATA_PATH;
         let created = helper
             .as_ref()
             .and_then(|helper| helper.state.as_ref())
@@ -276,7 +264,7 @@ impl Engine {
         self.write_credential_key(helper, data_path, &key).await
     }
     async fn initialize_gateway(&self, spec: &Spec, data_path: &str) -> Result<(), Error> {
-        let name = format!("{}-initialize", spec.name);
+        let name = spec.initializer();
         let mut helper = self.managed_container(spec, &name).await?;
         if helper.is_none() {
             let created = self
@@ -289,7 +277,7 @@ impl Engine {
                     initializer(spec, data_path)?,
                 )
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
             if created.id.is_empty() {
                 return Err(ObservationError::Incomplete.into());
             }
@@ -307,7 +295,7 @@ impl Engine {
             self.api
                 .start_container(helper_id, None)
                 .await
-                .map_err(|error| remote(&error))?;
+                .map_err(|error| self.remote(&error))?;
         }
         let mut wait = self.api.wait_container(
             helper_id,
@@ -319,7 +307,7 @@ impl Engine {
             .next()
             .await
             .ok_or(ObservationError::Incomplete)?
-            .map_err(|error| remote(&error))?;
+            .map_err(|error| self.remote(&error))?;
         if status.status_code != 0 || status.error.is_some() {
             return Err(Error::Conflict(
                 "gateway credential initialization failed; container retained",

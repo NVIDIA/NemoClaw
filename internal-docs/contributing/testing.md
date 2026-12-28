@@ -177,7 +177,7 @@ It requests no inference from a model server and needs no GPU or credentials.
 `cargo ci live-kind` needs native Linux with Docker Buildx and the [containerd image store](../../docs/build-deploy/build.md#building-agent-images).
 It downloads the pinned kind executable by checksum into `.tools`, creates a cluster with a fresh `nc-live-` name, installs the pinned Agent Sandbox release, and loads an agent image built from this checkout by digest.
 It starts a registry that requires a login on the kind network and pushes that image to it for the scenario.
-It then runs the `kind-kubernetes-development` and `kind-kubernetes-oidc` HCL E2E scenarios, one after the other, which need no Helm CLI.
+It then runs the `kind-kubernetes-development`, `kind-kubernetes-oidc`, and `kind-kubernetes-external` HCL E2E scenarios, one after the other, which need no Helm CLI.
 It deletes the cluster and its image tag whether or not the tests pass; set `NEMOCLAW_KEEP_KIND_CLUSTER` to any value to keep the cluster for inspection.
 [Run live tests](live-tests.md#kubernetes-gateway-without-the-helm-cli) describes what each test checks.
 
@@ -269,7 +269,7 @@ Plain `cargo ci` skips the bundle, contract, and integration steps that its plan
 | `contract` | Each partition's nextest run | 300 s | 16 s | 32 s |
 | `integration` | Each partition's nextest run | 300 s | 90 s | 180 s |
 | `live-docker` | Its nextest commands together | 360 s | 180 s | 360 s |
-| `live-kind` | Its nextest commands, one per HCL case, together | 300 s | 180 s | 360 s |
+| `live-kind` | Its nextest commands, one per HCL case, together | 240 s | 160 s | 320 s |
 
 Its `binaries` section budgets each provider's contract binary by its nextest name: the binary's test times summed across a platform's contract partitions, and a limit for any one of its tests:
 
@@ -437,7 +437,7 @@ Documentation previews publish only for PRs targeting `v1`.
 
 The `v1` ruleset requires the four `Test /` checks, the two `Build /` checks, `Policy`, and `Validate`.
 Keep the ruleset's check names aligned when renaming jobs; workflow display names do not identify required checks.
-A `Test / PLATFORM` check succeeds only when every job of that platform that runs succeeds: its unit, contract, and integration tests, and, on Linux, its selected live suites. A job the plan doesn't select is skipped.
+A `Test / PLATFORM` check succeeds only when every job of that platform that runs succeeds: its unit, contract, and integration tests, and, on Linux, its selected live suites. A job the plan doesn't select is skipped; on pull requests where the validation plan selects no bundle, lifecycle, or installer work, `darwin_arm64` is skipped to preserve enterprise macOS runner capacity while Linux and Windows still run the workspace unit checks.
 
 Each bundle or image workflow calls the [shared planner](../../.github/workflows/validation-plan.yml) once on Linux before its platform jobs.
 It builds without the SDK, protoc, or nextest, reads old and new Cargo metadata once, and reports the decisions in the job summary.
@@ -462,7 +462,7 @@ Each platform in [CI / Bundle](../../.github/workflows/rust.yml) runs [one workf
 1. `Unit build and test` runs `cargo ci fmt`, `clippy`, `build`, the first unit test partition, and `schema`; it runs `archive` only when contract, integration, or live jobs need the executables. On Linux, it runs `docker buildx version` before the tests, so the Bake tests' first Docker call doesn't spend their time limit reading the Docker CLI and Buildx from disk. At the same time, the other unit partitions build the test executables on separate runners. Linux AMD64 uses `slice:1/3`, `slice:2/3`, and `slice:3/3`; other platforms use `slice:1/2` and `slice:2/2`. Only the first partition runs doctests.
 2. When the plan selects a bundle, `Build bundle` runs `cargo ci bundle` on a separate runner at the same time. On Windows, where one runner compiles the bundle slower than the unit job runs, three `Build bundle` jobs for the CLI, the NemoClaw providers, and the OpenShell and Fabric providers instead compile their release executables in parallel with `cargo ci bundle --executables`, and `Build bundle tool` builds the build tool beside them. `Build bundle` then assembles them with `nemoclaw-build bundle --prebuilt`, which compiles nothing.
 3. When selected and the build and bundle jobs finish, `Contract tests N of M` and `Integration tests N of M` run their layers in partitions. On Linux, `Contract timing report` and `Integration timing report` then report each whole suite and check the binary budgets; `CI / Bundle` reports the macOS and Windows suites in `PLATFORM / Contract timing report` and `PLATFORM / Integration timing report`, on Ubuntu, after the platform's jobs finish.
-4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and `E2E Kubernetes (kind) tests` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU (rtx-pro-6000)` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
+4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and, for each selected kind case, `E2E Kubernetes (kind) CASE` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU (rtx-pro-6000)` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
 
 When a pull request changes no image input since a `v1` commit that pushed the live images, the plan names that commit instead, and the live jobs pull its images; a fork's pull request, which cannot read the package, builds them.
 
@@ -524,7 +524,7 @@ Use `Fixture::engine` for a fake engine so that the test runs on every platform;
 
 ### Live Suites
 
-`E2E Docker tests` and `E2E Kubernetes (kind) tests` run on the Linux platforms only, from that platform's archive, bundle, and live images, after enabling Docker's containerd image store on the runner.
+`E2E Docker tests` and `E2E Kubernetes (kind) CASE` run on the Linux platforms only, from that platform's archive, bundle, and live images, after enabling Docker's containerd image store on the runner.
 They run whenever the shared validation plan selects them: on every `v1` push and manual run, and on a pull request whose changes reach the live build.
 On a pull request, the plan compares the merge commit with its first parent, the PR base.
 A file inside a crate counts when that crate is in the live build: the packages whose tests run live and the CLI and providers the bundle ships, with their dependencies.
@@ -536,7 +536,7 @@ Each case runs where its document's needs are met, in this order:
 
 | The case document | Runs in |
 |---|---|
-| Has a `kubernetes` gateway runtime | `E2E Kubernetes (kind) tests` |
+| Has a `kubernetes` gateway runtime | `E2E Kubernetes (kind) CASE` |
 | Has an `openshift` gateway runtime | No CI job; [by hand on OpenShift](live-tests.md#openshift-gateway) |
 | Declares a `vllm` or `ollama` service | Live / HCL on the NVIDIA GPU runner |
 | Reads `NVIDIA_INFERENCE_API_KEY` | `E2E HCL CASE`, on NVIDIA hosted inference |
@@ -545,7 +545,7 @@ Each case runs where its document's needs are met, in this order:
 kind can't stand in for OpenShift: a managed `openshift` gateway gets its `fsGroup` only from OpenShift.
 Only the hosted and GPU jobs receive the key, and a GPU case receives it only when it reads it.
 `E2E Docker tests` binds each case to its run with code in `run_ci/live_docker.rs`, and refuses a case without it.
-`E2E Kubernetes (kind) tests` runs only HCL cases, so it is skipped when none is selected; `cargo ci live-docker` and `live-kind` take the selection as `--hcl-cases`, and without it run every case placed on them.
+`E2E Kubernetes (kind) CASE` runs one selected HCL case in each job, so another case adds a runner rather than time, and no job runs when none is selected; `cargo ci live-docker` and `live-kind` take the selection as `--hcl-cases`, and without it run every case placed on them.
 
 Whenever the plan selects a hosted case, Linux AMD64 runs it as `linux_amd64 / E2E / E2E HCL CASE`, from the same test archive, bundle, and live images as the live suites, except on a fork's pull request, which cannot use the inference secret.
 On `v1` pushes and manual runs, it also calls [Live / HCL](../../.github/workflows/hcl-e2e.yml) as `linux_amd64 / E2E / E2E GPU (rtx-pro-6000)` for the GPU cases; NVIDIA's GPU runners refuse `pull_request` jobs. Separately, CI / Bundle's `hardware` suite runs on bot-admitted copied PR branches and runs the affected qualified hardware cases for open, non-draft v1 PRs. Those runs report no `Test /` checks and remain outside merge requirements; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).
@@ -692,7 +692,7 @@ Before saving, the cache action keeps target artifacts by crate name only, so a 
 Within a month, manifest and lockfile changes restore the platform's previous cache and rebuild only the changed dependencies.
 The test job's cache keeps third-party debug build artifacts; the bundle job's `native-bundle-v4` cache keeps those of its debug build tool and the target-specific release profile. On Windows, each `Build bundle` part restores and saves its own cache, `native-bundle-v4-PART`, because a key that every part saved kept only the dependencies of the part that finished first.
 On Linux, those jobs run on Ubuntu 22.04 and write the platform's caches, which the Ubuntu 24.04 `E2E build images` job restores.
-A cache written on a newer Ubuntu would carry its glibc headers' requirements into the bundle, because Cargo does not rebuild C objects when the system headers change; `native-deps-v5` and `native-bundle-v4` started fresh for that reason.
+A cache written on a newer Ubuntu would carry its glibc headers' requirements into the bundle, because Cargo does not rebuild C objects when the system headers change; `native-bundle-v4` and `native-deps-v6` started fresh for that reason (`native-deps-v6` also clears `PKG_CONFIG_PATH` on hosted runners).
 Workspace libraries, test executables, workspace binaries, and installed Cargo binaries are excluded.
 Only `v1` writes Rust dependency caches; PRs restore the base branch cache and skip uploads.
 This avoids spending PR time saving caches scoped to individual pull requests.
@@ -703,7 +703,7 @@ On GitHub-hosted runners, the shared Rust setup and the shared planner therefore
 The native build-and-test job, the other unit partitions, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
 Only the native build-and-test job writes that shared cache; the other unit partitions and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
 A key keeps its first save, and the other unit partitions finish first, without the artifacts that the lint check compiles.
-Both unit jobs set up Python before the shared Rust setup: `actions/setup-python` exports `PKG_CONFIG_PATH`, which `aws-lc-sys` watches, and a Cargo call that sees a different value than the cached build rebuilds `aws-lc-sys` and every crate that depends on it.
+The shared Rust setup clears `PKG_CONFIG_PATH` on GitHub-hosted runners for `native-deps-v6` after `actions/setup-python`, so Python patch updates on hosted runner images and jobs without Python (such as `E2E build images`) all see the same empty value and never trigger `aws-lc-sys` rebuilds.
 The live suites' Docker, Kind, and HCL jobs compile nothing, so they restore no Rust cache.
 Documentation restores the bundle job's cache without saving one.
 The shared key causes a one-time cold build when first enabled; old job-specific entries can expire normally.

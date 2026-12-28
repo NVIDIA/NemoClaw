@@ -104,6 +104,12 @@ pub struct ImageLaunch {
 pub const RUNTIME_ENTRYPOINT: &str = "/usr/local/bin/nemoclaw-runtime";
 /// Where a runtime keeps its data, such as downloaded models.
 pub const RUNTIME_DATA_PATH: &str = "/data";
+/// Where a managed gateway mounts its persistent data volume inside the container.
+///
+/// Keeping this short prevents OpenShell's launched compute-driver Unix socket
+/// (`$XDG_STATE_HOME/openshell/run/<driver>/.../driver.sock`) from exceeding
+/// `SUN_LEN`, regardless of the engine's host volume mountpoint.
+pub const GATEWAY_DATA_PATH: &str = "/data";
 /// The environment variable that carries a runtime's contract.
 pub const RUNTIME_SPEC_ENV: &str = "NEMOCLAW_RUNTIME_SPEC";
 /// Process limits a runtime needs: unlimited locked memory for GPU transfers,
@@ -128,6 +134,7 @@ fn gateway_launch(
     port: u16,
     data_path: &str,
     telemetry: Option<bool>,
+    state_home: Option<&str>,
 ) -> GatewayLaunch {
     // Docker publishes the port from the gateway network; Podman uses host networking.
     let bind_address = if driver == ComputeDriver::Docker {
@@ -148,7 +155,10 @@ fn gateway_launch(
             port.to_string(),
         ],
         env: [
-            format!("XDG_STATE_HOME={data_path}/state"),
+            state_home.map_or_else(
+                || format!("XDG_STATE_HOME={data_path}/state"),
+                |home| format!("XDG_STATE_HOME={home}"),
+            ),
             format!("OPENSHELL_DB_URL=sqlite:{data_path}/gateway.db"),
         ]
         .into_iter()
@@ -175,6 +185,7 @@ pub fn docker_gateway_launch(
     endpoint: &str,
     data_path: &str,
     telemetry: Option<bool>,
+    mountpoint: Option<&str>,
 ) -> Result<GatewayLaunch, Error> {
     check_gateway_attribute("name", name).map_err(|_| {
         Error::Conflict(
@@ -199,12 +210,34 @@ pub fn docker_gateway_launch(
             "data_path must be an absolute path without parent segments or whitespace",
         ));
     }
+    if let Some(home) = mountpoint {
+        if !home.starts_with('/')
+            || !home.ends_with(&format!("/volumes/{name}-data/_data"))
+            || home
+                .split('/')
+                .skip(1)
+                .any(|part| matches!(part, "" | "." | ".."))
+            || home.contains(|c: char| c.is_control() || c.is_whitespace() || c == ':')
+        {
+            return Err(Error::Conflict(
+                "target.docker.additionalCaBundle needs the Docker gateway volume's absolute mountpoint",
+            ));
+        }
+        // OpenShell creates a six-character launch directory. Linux reserves
+        // one of sun_path's 108 bytes for the terminating NUL.
+        if home.len() + "/openshell/run/docker/XXXXXX/driver.sock".len() >= 108 {
+            return Err(Error::Conflict(
+                "the Docker volume path is too long for the OpenShell driver socket with target.docker.additionalCaBundle",
+            ));
+        }
+    }
     Ok(gateway_launch(
         ComputeDriver::Docker,
         name,
         port,
         data_path,
         telemetry,
+        mountpoint,
     ))
 }
 /// Resource attributes of a managed gateway and its storage.
@@ -428,6 +461,7 @@ impl Spec {
             port,
             network_cidr: get("network_cidr")?,
             image_pull_policy: None,
+            additional_ca_bundle: None,
             // Docker Desktop changes only where managed model services
             // publish; the gateway publishes on loopback on every engine, so
             // its specification never depends on it.
@@ -688,6 +722,10 @@ impl Spec {
     pub fn volume(&self) -> String {
         format!("{}-data", self.name)
     }
+    /// The container that initializes gateway storage's volume and keys.
+    pub fn initializer(&self) -> String {
+        format!("{}-initialize", self.name)
+    }
     pub fn network(&self) -> String {
         format!(
             "nc-{}-network",
@@ -701,6 +739,7 @@ impl Spec {
             .unwrap_or(&self.image)
     }
     /// Compile the container launch configuration for the runtime.
+    /// For Podman gateways, `data_path` is the engine's volume mountpoint.
     ///
     /// # Errors
     /// Returns an error for invalid specifications, unsupported runtime layouts,
@@ -711,6 +750,11 @@ impl Spec {
         let mut host = json!({"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"LogConfig":{"Type":"json-file","Config":{"max-size":"32m","max-file":"3"}},"Memory":0,"MemorySwap":0,"ShmSize":0});
         let mut config = json!({"Image":self.image(),"User":"","Labels":self.labels()?});
         if self.kind == GATEWAY_KIND {
+            let gateway_path = if self.compute_driver == ComputeDriver::Podman {
+                GATEWAY_DATA_PATH
+            } else {
+                data_path
+            };
             let port = self
                 .gateway
                 .local()
@@ -721,8 +765,9 @@ impl Spec {
                 self.compute_driver,
                 &self.name,
                 port,
-                data_path,
+                gateway_path,
                 self.telemetry,
+                None,
             );
             config["Env"] = json!(launch.env);
             config["Entrypoint"] = json!(launch.entrypoint);
@@ -752,7 +797,14 @@ impl Spec {
                     self.network():{"IPAMConfig":{"IPv4Address":self.gateway_address()?}}
                 }});
             }
-            host["Mounts"] = json!([{"Type":"volume","Source":self.volume(),"Target":data_path},{"Type":"bind","Source":crate::config::engine_socket(self.gateway.engine()).ok_or(Error::Conflict("managed gateway requires a local engine"))?,"Target":"/var/run/docker.sock"}]);
+            let mut mounts = vec![
+                json!({"Type":"volume","Source":self.volume(),"Target":gateway_path}),
+                json!({"Type":"bind","Source":crate::config::engine_socket(self.gateway.engine()).ok_or(Error::Conflict("managed gateway requires a local engine"))?,"Target":"/var/run/docker.sock"}),
+            ];
+            if data_path != gateway_path {
+                mounts.push(json!({"Type":"volume","Source":self.volume(),"Target":data_path}));
+            }
+            host["Mounts"] = json!(mounts);
         } else {
             let process = self.process.as_ref().ok_or(Error::Conflict(
                 "runtime specification has no managed service process",
@@ -848,7 +900,7 @@ impl Spec {
             &self.endpoint(),
             data_path,
             self.gateway.config.as_ref(),
-            None,
+            GatewayFiles::default(),
         )
     }
 }
@@ -873,6 +925,14 @@ pub struct ApfRegistration {
 pub const APF_INTERCEPTOR: &str = "apf-policy-adapter";
 /// Where a managed gateway's storage holds APF's CA certificate.
 pub const APF_CA_FILE: &str = "apf/ca.pem";
+/// The Docker gateway's read-only copy, outside retained storage.
+pub const DESTINATION_CA_FILE: &str = "/nemoclaw-destination-ca.pem";
+
+#[derive(Default)]
+struct GatewayFiles<'a> {
+    apf: Option<&'a ApfRegistration>,
+    additional_ca_bundle: bool,
+}
 
 /// A Docker gateway's configuration file from its name, the data path its
 /// storage returns, and the authored tables as JSON, empty when none.
@@ -884,6 +944,7 @@ pub fn docker_gateway_config(
     data_path: &str,
     config: &str,
     apf: Option<&ApfRegistration>,
+    additional_ca_bundle: bool,
 ) -> Result<String, Error> {
     let config = if config.is_empty() {
         None
@@ -902,7 +963,10 @@ pub fn docker_gateway_config(
         "",
         data_path,
         config.as_ref(),
-        apf,
+        GatewayFiles {
+            apf,
+            additional_ca_bundle,
+        },
     )
 }
 
@@ -915,7 +979,7 @@ fn gateway_file(
     endpoint: &str,
     data_path: &str,
     config: Option<&super::gateway_config::GatewayConfig>,
-    apf: Option<&ApfRegistration>,
+    files: GatewayFiles<'_>,
 ) -> Result<String, Error> {
     use toml::{Table, Value};
     fn table<const N: usize>(entries: [(&str, Value); N]) -> Value {
@@ -967,7 +1031,7 @@ fn gateway_file(
     ]);
     // APF admits every sandbox and serves every provider profile. Validation
     // keeps the authored tables from registering either.
-    if let (Some(apf), Value::Table(gateway)) = (apf, &mut gateway) {
+    if let (Some(apf), Value::Table(gateway)) = (files.apf, &mut gateway) {
         let mut interceptor = Table::new();
         interceptor.insert("name".into(), text(APF_INTERCEPTOR));
         interceptor.insert("grpc_endpoint".into(), text(&apf.endpoint));
@@ -999,6 +1063,17 @@ fn gateway_file(
             ("drivers", Value::Table(drivers)),
         ]),
     );
+    if files.additional_ca_bundle
+        && let Value::Table(openshell) = &mut root["openshell"]
+    {
+        openshell.insert(
+            "supervisor".into(),
+            table([(
+                "network",
+                table([("additional_ca_bundle", text(DESTINATION_CA_FILE))]),
+            )]),
+        );
+    }
     let root = match config {
         Some(config) => super::gateway_config::render(root, config)
             .map_err(|_| Error::Conflict("invalid managed gateway configuration"))?,

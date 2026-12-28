@@ -17,10 +17,29 @@ impl QuestionResolver<'_> {
         {
             let active_routes = routes_path(inspect_values);
             let known_engine = self.known_engine();
+            let network_prefix = sandbox_path(inspect_values)
+                .filter(|_| self.definition.ask.contains(NETWORK_PRESETS))
+                .map(|sandbox| format!("{sandbox}/network/"));
             for field in crate::deployment::deployment_questions_for_values(
                 inspect_values,
                 active_routes.as_deref(),
             )? {
+                if field.schema != Value::Bool(false)
+                    && network_prefix
+                        .as_ref()
+                        .is_some_and(|prefix| field.path.starts_with(prefix))
+                {
+                    continue;
+                }
+                if field.schema != Value::Bool(false)
+                    && self.decisions.managed_routes.values().any(|managed| {
+                        let prefix =
+                            format!("/spec/services/{}/", escape_pointer(&managed.service));
+                        field.path.starts_with(&prefix) && field.path != format!("{prefix}image")
+                    })
+                {
+                    continue;
+                }
                 if self.decisions.accepted.contains(&field.path)
                     || questions.iter().any(|question| question.id == field.path)
                     || known_engine.as_ref() == Some(&field.path)

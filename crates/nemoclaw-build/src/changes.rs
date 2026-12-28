@@ -85,7 +85,8 @@ pub struct Plan {
     pub live: Decision,
     /// The installer checks, which build the macOS and Windows installers from
     /// the darwin_arm64 and windows_amd64 bundles and install, upgrade, and
-    /// uninstall them on macOS and Windows runners.
+    /// uninstall them on macOS and Windows runners, and install the
+    /// linux_amd64 and darwin_arm64 bundles with the curl installer.
     pub installer: Decision,
 }
 impl Plan {
@@ -106,14 +107,16 @@ impl Plan {
 }
 
 /// Files that build or test the installers apart from the bundles they hold:
-/// each installer's tool and its sources and artwork, the code that finds the bundle
-/// from the installed CLI, and the workflows that run the installer check. A
-/// path ending in `/` names a directory. v1 pushes run the check regardless.
-pub const INSTALLER_INPUTS: [&str; 8] = [
+/// each installer's tool and its sources and artwork, the curl installer and
+/// its tests, the code that finds the bundle from the installed CLI, and the
+/// workflows that run the installer check. A path ending in `/` names a
+/// directory. v1 pushes run the check regardless.
+pub const INSTALLER_INPUTS: [&str; 9] = [
     "tools/release/macos-installer.rs",
     "tools/release/macos-installer/",
     "tools/release/windows-installer.rs",
     "tools/release/windows-installer/",
+    "tools/release/curl-installer/",
     "crates/nemoclaw-cli/src/deployment.rs",
     ".github/workflows/bundle-platform.yml",
     ".github/workflows/rust.yml",

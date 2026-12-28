@@ -41,7 +41,7 @@
           "slug": "install"
         },
         {
-          "title": "Deploying Your First OpenClaw Agent",
+          "title": "Deploying Your First Agent",
           "source": "docs/get-started/first-deployment.md",
           "slug": "get-started"
         },
@@ -51,7 +51,7 @@
           "slug": "from-source"
         },
         {
-          "title": "Authoring Deployment YAML With Onboarding",
+          "title": "Authoring and Launching a Deployment With Onboarding",
           "source": "docs/get-started/onboard.md",
           "slug": "onboard"
         },
@@ -96,6 +96,11 @@
           "slug": "openshift"
         },
         {
+          "title": "Planning Tenancy on Kubernetes and OpenShift",
+          "source": "docs/build-deploy/tenancy.md",
+          "slug": "tenancy"
+        },
+        {
           "title": "Defining Once or Configuring Inline",
           "source": "docs/build-deploy/configuration-references.md",
           "slug": "configuration-references"
@@ -119,6 +124,11 @@
           "title": "Configuring and Accessing Native Agents",
           "source": "docs/agents-inference/agents.md",
           "slug": "agents"
+        },
+        {
+          "title": "Connecting Messaging Channels",
+          "source": "docs/agents-inference/messaging.md",
+          "slug": "messaging"
         },
         {
           "title": "Accessing Agent Interfaces",

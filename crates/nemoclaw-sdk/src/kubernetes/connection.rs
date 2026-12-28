@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A command-scoped connection to a managed Kubernetes gateway.
 //!
-//! The gateway is not exposed outside the cluster. For each command the SDK
-//! listens on the authored loopback port and forwards every connection to
-//! the gateway pod through the Kubernetes API, so no `kubectl` process is
-//! involved. Dropping the connection stops the forward.
+//! In a pod without a kubeconfig, the SDK connects directly to the Service.
+//! With a kubeconfig, it forwards a free loopback port to the gateway pod
+//! through the Kubernetes API. Dropping the connection stops the forward.
 
 use super::{CA_ENV, CERT_ENV, KEY_ENV, TOKEN_ENV};
 use std::{collections::BTreeMap, future::Future, io};
@@ -19,7 +18,7 @@ use tokio_util::task::AbortOnDropHandle;
 pub struct Connection {
     endpoint: String,
     environment: BTreeMap<String, String>,
-    _forward: AbortOnDropHandle<()>,
+    _forward: Option<AbortOnDropHandle<()>>,
 }
 
 impl Connection {
@@ -31,15 +30,24 @@ impl Connection {
         Self {
             endpoint,
             environment,
-            _forward: forward,
+            _forward: Some(forward),
         }
     }
-    /// The loopback HTTPS endpoint the gateway answers on.
+    /// A connection that dials the gateway Service from inside the cluster.
+    pub(super) fn direct(endpoint: String, environment: BTreeMap<String, String>) -> Self {
+        Self {
+            endpoint,
+            environment,
+            _forward: None,
+        }
+    }
+    /// The HTTPS endpoint the gateway answers on: a loopback forward, or its
+    /// Service name inside the cluster.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
     /// Values for the credential references the provider uses: the
-    /// development token and paths to the client CA, certificate and key.
+    /// bearer token and paths to the client CA, certificate and key.
     pub fn environment(&self) -> BTreeMap<String, String> {
         self.environment.clone()
     }

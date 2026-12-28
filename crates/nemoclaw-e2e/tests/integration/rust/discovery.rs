@@ -53,42 +53,7 @@ async fn compiled_discovery_requires_the_image_runtime_metadata() {
     let mut value = serde_json::to_value(document).unwrap();
     value["spec"]["gateway"]["target"]["docker"]["engine"] = json!(fixture.endpoint);
     let document = Document::parse(value.to_string().as_bytes()).unwrap();
-    let generations = [
-        "workspace",
-        "provider",
-        "sandbox",
-        "managed_gateway",
-        "inference_service",
-    ]
-    .map(|kind| (kind.into(), "a".repeat(32)))
-    .into();
-    let compiled = compile(&document, &generations, "0.1.0").unwrap();
-    // Keep the compiler's target inputs and conditions; isolate remote endpoint
-    // and gateway reads, and the openshell provider's gateway prerequisites,
-    // so this test touches only its owned engine fixture.
-    let mut output = compiled["output"].clone();
-    output["discovery"]["value"]
-        .as_object_mut()
-        .unwrap()
-        .retain(|name, _| {
-            !["gateway", "gateway_prerequisites"].contains(&name.as_str())
-                && !name.starts_with("endpoint_")
-        });
-    // Only the discovery reads; the reads after an image pull belong to apply.
-    let mut reads = compiled["data"]["fabric_harnesses"].clone();
-    reads
-        .as_object_mut()
-        .unwrap()
-        .retain(|name, _| !name.ends_with("_acquired"));
-    let graph = json!({
-        "terraform":{"required_providers":{"host":{"source":"nvidia.github.io/nemoclaw/host"},"fabric":{"source":"nvidia.github.io/nemoclaw/fabric"}}},
-        "provider":{"host":{},"fabric":{}},
-        "data":{
-            "host_engine":compiled["data"]["host_engine"],
-            "fabric_harnesses":reads
-        },
-        "output":output
-    });
+    let graph = discovery_graph(&document);
     let bundle = Bundle::from_env();
     let directory = TofuWorkspace::with_providers(
         bundle.tofu(),
@@ -182,4 +147,99 @@ async fn compiled_discovery_requires_the_image_runtime_metadata() {
     // Three engine requests per case.
     assert_eq!(requests.load(Ordering::SeqCst), 12);
     assert!(!root.join("terraform.tfstate").exists());
+}
+
+/// The compiled document's engine and image reads alone, with the gateway and
+/// endpoint reads left out so a test touches only the engine it names.
+fn discovery_graph(document: &Document) -> Value {
+    let generations = [
+        "workspace",
+        "provider",
+        "sandbox",
+        "managed_gateway",
+        "inference_service",
+    ]
+    .map(|kind| (kind.into(), "a".repeat(32)))
+    .into();
+    let compiled = compile(document, &generations, "0.1.0").unwrap();
+    // Keep the compiler's target inputs and conditions; isolate remote endpoint
+    // and gateway reads, and the openshell provider's gateway prerequisites,
+    // so this test touches only its owned engine fixture.
+    let mut output = compiled["output"].clone();
+    output["discovery"]["value"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| {
+            !["gateway", "gateway_prerequisites"].contains(&name.as_str())
+                && !name.starts_with("endpoint_")
+        });
+    // Only the discovery reads; the reads after an image pull belong to apply.
+    let mut reads = compiled["data"]["fabric_harnesses"].clone();
+    reads
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| !name.ends_with("_acquired"));
+    json!({
+        "terraform":{"required_providers":{"host":{"source":"nvidia.github.io/nemoclaw/host"},"fabric":{"source":"nvidia.github.io/nemoclaw/fabric"}}},
+        "provider":{"host":{},"fabric":{}},
+        "data":{
+            "host_engine":compiled["data"]["host_engine"],
+            "fabric_harnesses":reads
+        },
+        "output":output
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; isolated Docker fixture"]
+async fn an_unreachable_engine_is_reported_without_image_advice() {
+    let document = Document::parse(
+        include_bytes!("../../../../../examples/onboarding/openclaw.yaml").as_slice(),
+    )
+    .unwrap();
+    let socket = tempfile::tempdir().unwrap();
+    // Windows engines listen on named pipes; a Unix path there is invalid YAML.
+    let engine = if cfg!(windows) {
+        format!("npipe:////./pipe/nemoclaw-missing-{}", std::process::id())
+    } else {
+        format!("unix://{}", socket.path().join("missing.sock").display())
+    };
+    let mut value = serde_json::to_value(document).unwrap();
+    value["spec"]["gateway"]["target"]["docker"]["engine"] = json!(engine);
+    let document = Document::parse(value.to_string().as_bytes()).unwrap();
+    let bundle = Bundle::from_env();
+    let directory = TofuWorkspace::with_providers(
+        bundle.tofu(),
+        &[
+            ("host", &bundle.provider("host")),
+            ("fabric", &bundle.provider("fabric")),
+        ],
+    );
+    fs::write(
+        directory.path().join("main.tf.json"),
+        discovery_graph(&document).to_string(),
+    )
+    .unwrap();
+    let result = directory
+        .command()
+        .args(["plan", "-input=false", "-no-color"])
+        .output()
+        .unwrap();
+    let diagnostics = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    // The engine's failure is the cause; image advice would send the user
+    // to the wrong fix.
+    assert!(
+        !diagnostics.contains("image runtime metadata is unavailable"),
+        "{diagnostics}"
+    );
+    // The engine's own read reports it; in a full plan the gateway's
+    // resources, which this graph leaves out, fail on it.
+    assert!(
+        diagnostics.contains("Cannot connect to engine"),
+        "{diagnostics}"
+    );
 }

@@ -91,9 +91,14 @@ jobs:
           hcl-cases: ${{ join(fromJSON(inputs.hcl-cases).runners['live-docker'], ',') }}
 
   live-kind:
-    name: E2E Kubernetes (kind) tests
-    # Runs when the plan selected a kind case: the suite runs only those.
+    name: E2E Kubernetes (kind) ${{ matrix.case }}
+    # Runs each kind case the plan selected in its own job, so that another
+    # case adds a runner rather than time to the slowest job.
     if: inputs.live-suites && fromJSON(inputs.hcl-cases).runners['live-kind'][0] != null
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ${{ fromJSON(inputs.hcl-cases).runners['live-kind'] }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     permissions:
@@ -111,7 +116,8 @@ jobs:
           bundle: ${{ inputs.bundle }}
           images: ${{ inputs.images }}
           images-commit: ${{ inputs.live-images-commit }}
-          hcl-cases: ${{ join(fromJSON(inputs.hcl-cases).runners['live-kind'], ',') }}
+          hcl-cases: ${{ matrix.case }}
+          artifact-suffix: -${{ matrix.case }}
 
   # The selected HCL E2E cases that use NVIDIA hosted inference, from this
   # platform's test archive, bundle, and live images, like the live suites.

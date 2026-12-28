@@ -79,6 +79,21 @@ while :; do
   if [ "$status" = completed ]; then
     break
   fi
+  # A platform can fail while another is still queued. Ignore previous
+  # attempts and the advisory Terraform matrix in bundle-platform.yml.
+  if [ "$status" = in_progress ]; then
+    read_github "the jobs of $source" api --paginate \
+      "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
+      --jq '.jobs[] | select(.status == "completed")
+        | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
+        | select(.name | contains(" tests on Terraform ") | not)
+        | "\(.html_url) \(.conclusion)"'
+    if [ -n "$answer" ]; then
+      read -r job result <<< "$answer"
+      echo "::error::CI / Bundle job $job ended with conclusion $result. Wait for $source to finish, rerun failed jobs, then rerun staging once CI passes."
+      exit 1
+    fi
+  fi
   sleep 60
 done
 if [ "$conclusion" != success ]; then

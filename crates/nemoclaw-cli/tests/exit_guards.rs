@@ -198,11 +198,7 @@ esac
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
-        std::fs::write(
-            root.join("input.yaml"),
-            include_str!("../../../examples/agents/openclaw.yaml"),
-        )
-        .unwrap();
+        std::fs::write(root.join("input.yaml"), crate::openclaw_example()).unwrap();
         Self {
             _directory: directory,
             root,
@@ -228,7 +224,7 @@ esac
             .stdin
             .take()
             .unwrap()
-            .write_all(include_bytes!("../../../examples/agents/openclaw.yaml"))
+            .write_all(crate::openclaw_example().as_bytes())
             .unwrap();
         child.wait_with_output().unwrap()
     }

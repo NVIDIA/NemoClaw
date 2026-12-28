@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Adapted from NVIDIA/NemoClaw at 81c5269ee4974f632c582521931a79f84b74e771:
+# nemoclaw-blueprint/policies/presets/pypi.yaml.
+# Kept endpoint restrictions; replaced Classic executable paths with v1 image paths.
+name: pypi
+description: Python Package Index (PyPI) access
+grant:
+  endpoints:
+  - host: pypi.org
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+    - allow:
+        method: GET
+        path: "/**"
+    - allow:
+        method: HEAD
+        path: "/**"
+  - host: files.pythonhosted.org
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+    - allow:
+        method: GET
+        path: "/**"
+    - allow:
+        method: HEAD
+        path: "/**"
+  binaries:
+  - path: "/usr/local/bin/python3*"
+  - path: "/opt/fabric/bin/python*"
+  - path: "/usr/bin/curl"

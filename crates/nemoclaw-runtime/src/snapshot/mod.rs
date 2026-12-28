@@ -67,7 +67,7 @@ impl Manifest {
         {
             return Err(failure("model manifest lacks immutable identity"));
         }
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut size = 0_u64;
         let sha256 = regex::Regex::new(r"^[a-f0-9]{64}$").unwrap();
         for file in &self.files {
@@ -85,7 +85,7 @@ impl Manifest {
                     .any(|part| !matches!(part, Component::Normal(_)))
                 || file.size == 0
                 || !sha256.is_match(&file.sha256)
-                || !seen.insert(&file.name)
+                || !seen.insert(file.name.as_str())
             {
                 return Err(failure("model manifest has invalid or duplicate files"));
             }
@@ -93,10 +93,16 @@ impl Manifest {
                 .checked_add(file.size)
                 .ok_or(failure("model snapshot size overflow"))?;
         }
+        // A file conflicts with a directory when one listed name is a proper
+        // path-prefix of another. The set is sorted, so the first name at or
+        // after `name/` is the only candidate: if it does not start with that
+        // prefix, no later name does.
         for name in &seen {
+            let prefix = format!("{name}/");
             if seen
-                .iter()
-                .any(|other| other.starts_with(&format!("{name}/")))
+                .range(prefix.as_str()..)
+                .next()
+                .is_some_and(|other| other.starts_with(prefix.as_str()))
             {
                 return Err(failure("model file conflicts with a directory"));
             }

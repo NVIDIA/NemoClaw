@@ -45,7 +45,7 @@ jobs:
               !Object.entries(policy).every(
                 ([login, value]) =>
                   (login === "*" ||
-                    /^(?=.{1,39}$)[a-z\d](?:(?:[a-z\d]|-(?!-))*[a-z\d])?$/.test(login)) &&
+                    /^(?=[a-z\d-]{1,39}(?:\[bot\])?$)[a-z\d](?:(?:[a-z\d]|-(?!-))*[a-z\d])?(?:\[bot\])?$/.test(login)) &&
                   typeof value === "string" &&
                   (value === "unlimited" ||
                     (/^(0|[1-9]\d*)$/.test(value) && Number.isSafeInteger(Number(value)))),

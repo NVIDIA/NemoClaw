@@ -15,7 +15,7 @@ Choose a guide based on where you are in your deployment.
 | Goal | Guide |
 |---|---|
 | Verify host, runtime, and model requirements | [Checking Prerequisites](../get-started/prerequisites.md) |
-| Launch OpenClaw and verify a reply | [Deploying Your First OpenClaw Agent](../get-started/first-deployment.md) |
+| Launch OpenClaw or Hermes and verify a reply | [Deploying Your First Agent](../get-started/first-deployment.md) |
 | Evaluate Agent Configs alongside your existing NemoClaw v0 deployment | [Evaluating Agent Configs Alongside NemoClaw v0](../get-started/migration.md) |
 | Investigate a deployment or runtime failure | [Troubleshooting](../observability/troubleshooting.md) |
 
@@ -58,6 +58,6 @@ Refer to [Compatibility Across Releases](../reference/compatibility.md) and [Rel
 
 Use these guides to write a deployment document or explore the components.
 
-- [Authoring Deployment YAML With Onboarding](../get-started/onboard.md)
+- [Authoring and Launching a Deployment With Onboarding](../get-started/onboard.md)
 - [Architecture Overview](architecture-overview.md)
 - [Ecosystem](ecosystem.md)

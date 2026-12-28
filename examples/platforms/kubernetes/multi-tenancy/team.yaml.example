@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Copy to teams/<team>.yaml for each team in tenants.yaml, and make that team the file's owner.
+# The pipeline copies instructions, the assistant's system prompt, into the team's deployment
+# and refuses any other field. The Hermes adapter accepts only mode: replace.
+instructions:
+  system:
+    mode: replace
+    content: |
+      You are this team's assistant. Answer briefly.

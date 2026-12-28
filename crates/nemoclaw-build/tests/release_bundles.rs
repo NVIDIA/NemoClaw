@@ -34,6 +34,7 @@ const FAKE_GH: &str = r#"#!/bin/sh
 set -eu
 filter=
 branch=
+commit=
 endpoint=
 command=$1
 shift
@@ -41,7 +42,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter=$2; shift ;;
     --branch) branch=$2; shift ;;
-    --repo | --workflow | --commit | --json) shift ;;
+    --commit) commit=$2; shift ;;
+    --repo | --workflow | --json) shift ;;
     --*) ;;
     *) endpoint="$endpoint $1" ;;
   esac
@@ -64,13 +66,18 @@ respond() {
 case "$command$endpoint" in
   "run list")
     respond list
-    jq --arg branch "$branch" '[.[] | select($branch == "" or .headBranch == $branch)]' \
+    jq --arg branch "$branch" --arg commit "$commit" \
+      '[.[] | select(($branch == "" or .headBranch == $branch) and ($commit == "" or .headSha == $commit))]' \
       "$FAKE_GITHUB/runs.json" | jq -r "$filter"
     exit 0 ;;
   api\ repos/NVIDIA/NemoClaw/actions/runs/*/artifacts*)
     run=$(printf '%s\n' "$endpoint" | sed -n 's|.*actions/runs/\([0-9]*\)/artifacts.*|\1|p')
     respond "artifacts-$run"
     exec jq -r "$filter" "$FAKE_GITHUB/$run/artifacts.json" ;;
+  api\ repos/NVIDIA/NemoClaw/actions/runs/*/jobs*)
+    respond "jobs-$(echo "$endpoint" | cut -d/ -f6)"
+    echo '{"jobs":[]}' | jq -r "$filter"
+    exit 0 ;;
   api\ repos/NVIDIA/NemoClaw/actions/runs/*)
     run=${endpoint##*/}
     respond "run-$run"
@@ -171,6 +178,7 @@ impl Github {
                 "databaseId": id,
                 "event": event,
                 "headBranch": branch,
+                "headSha": COMMIT,
                 "conclusion": conclusion,
                 "url": format!("https://github.com/NVIDIA/NemoClaw/actions/runs/{id}"),
             }),
@@ -595,6 +603,36 @@ fn staging_fails_when_ci_has_not_run_at_the_tag() {
 }
 
 #[test]
+fn staging_stops_when_a_required_job_fails_while_another_platform_waits() {
+    for conclusion in ["failure", "cancelled", "timed_out"] {
+        let mut github = Github::new();
+        github.run(12, "push", VERSION, "failure", &[]);
+        github.run(13, "push", VERSION, "success", &[]);
+        github.runs[0]["headSha"] = json!("ffffffffffffffffffffffffffffffffffffffff");
+        github.run(14, "push", "v1", "success", &[]);
+        github.run(15, "workflow_dispatch", VERSION, "success", &[]);
+        github.answer("run-12", [pending("in_progress")]);
+        github.answer("jobs-12", [json!({"jobs": [
+            {"status":"queued", "name":"darwin_arm64 / Installer"},
+            {"status":"completed", "name":"windows_amd64 / Integration tests 3 of 3",
+             "conclusion":conclusion, "html_url":"https://github.com/NVIDIA/NemoClaw/actions/runs/12/job/42"}
+        ]}).to_string()]);
+
+        let output = github.stage();
+        assert!(!output.status.success());
+        assert!(
+            github.slept().is_empty(),
+            "staging waited after {conclusion}"
+        );
+        let report = report(&output);
+        assert!(
+            report.contains("runs/12/job/42") && report.contains(conclusion),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn staging_fails_when_the_ci_run_for_the_tags_push_failed() {
     let mut github = Github::new();
     github.run(12, "push", VERSION, "failure", &bundles("failed run", 1));
@@ -627,6 +665,11 @@ fn temporary_github_failures_and_a_pending_ci_run_delay_staging_without_failing_
     let mut github = Github::new();
     github.run(13, "push", VERSION, "success", &bundles("checked", 1));
     github.answer("list", [CONNECTION_RESET.into()]);
+    github.answer("jobs-13", [json!({"jobs": [
+        {"status":"completed", "name":"linux_amd64 / Contract tests on Terraform 1 of 3",
+         "conclusion":"failure", "html_url":"https://github.com/NVIDIA/NemoClaw/actions/runs/13/job/43"},
+        {"status":"completed", "name":"darwin_arm64 / Installer", "conclusion":"skipped"}
+    ]}).to_string()]);
     github.answer(
         "run-13",
         [

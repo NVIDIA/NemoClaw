@@ -27,6 +27,7 @@ fn capacity_rejects_unsafe_startup_without_allocating_host_memory() {
         ..Default::default()
     };
     good.set_gpus(vec![Gpu {
+        pci_device_id: None,
         index: 0,
         uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
         name: "NVIDIA GB10".into(),

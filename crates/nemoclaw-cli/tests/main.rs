@@ -20,6 +20,16 @@ mod output_modes;
 #[path = "telemetry.rs"]
 mod telemetry;
 
+/// The shipped OpenClaw example with a stand-in digest in place of its
+/// all-zero placeholder, which apply refuses before anything else; tests that
+/// apply it reach the failure they examine.
+pub(crate) fn openclaw_example() -> String {
+    include_str!("../../../examples/agents/openclaw.yaml").replace(
+        &format!("@sha256:{}", "0".repeat(64)),
+        &format!("@sha256:{}", "1".repeat(64)),
+    )
+}
+
 /// The built CLI with the telemetry record off. Every test that runs the CLI
 /// starts here; `telemetry.rs` turns the record back on for a local receiver.
 pub(crate) fn nemoclaw() -> std::process::Command {

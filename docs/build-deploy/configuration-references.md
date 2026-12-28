@@ -44,7 +44,7 @@ Paths below are relative to `spec`.
 | Inference provider | `inferenceProviders.<name>` or `sandboxes.<sandbox>.inferenceProviders.<name>` | Route `provider` or `providerRef` | Up to 32 providers attached to each sandbox, counting its web search and `api` integrations; each uses an external endpoint or references a named service |
 | Inference | `inferences.<name>` or `sandboxes.<sandbox>.inferences.<name>` | Agent `inference` or `inferenceRef` | An explicit default selects a Fabric model role; Fabric validates the adapter's supported roles |
 | Harness | `harnesses.<name>` or `sandboxes.<sandbox>.harnesses.<name>` | Sandbox `harness` or `harnessRef` | Exactly one configuration and one agent per sandbox |
-| Integration | `integrations.<name>` or `sandboxes.<sandbox>.integrations.<name>` | Agent `integrations.<name>`, `integrationRefs`, or both | Brave or Tavily `webSearch` credentials and grants; one attached search definition per sandbox |
+| Integration | `integrations.<name>` or `sandboxes.<sandbox>.integrations.<name>` | Agent `integrations.<name>`, `integrationRefs`, or both | An `api` credential for an HTTP API, such as Brave's or Tavily's search API, and the requests its rules admit |
 | Policy | `policies.<name>` | Network `policy.explicit` or `policyRef` | At most one of `tier`, `policy`, and `policyRef` per network; see [reuse policies and grants](../security/sandbox-network.md#reusing-policies-and-grants) |
 | Grant | `grants.<name>` | Network `grants.<name>`, `grantRefs`, or both | Added to the isolated preset only; names are unique across `grants` and `grantRefs` |
 
@@ -194,7 +194,7 @@ No single active configuration exercises every schema branch:
 | Alternative | Example or guide | Why separate |
 |---|---|---|
 | Inline provider or integration | [Inline provider](../../examples/features/inline-inference.yaml), [inline integration](../agents-inference/agents.md#web-search) | A consumer can't both inline and reference the same definition |
-| Managed Ollama or an existing endpoint | [Managed Ollama](../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml), [external endpoint](../../examples/features/inference-tuning.yaml) | Each provider selects one service connection; see the [Ollama deployment limits](../agents-inference/inference.md#combining-local-and-hosted-providers) |
+| Managed Ollama or an existing endpoint | [Managed Ollama](../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml), [external endpoint](../../examples/agents/openclaw.yaml) | Each provider selects one service connection; see the [Ollama deployment limits](../agents-inference/inference.md#combining-local-and-hosted-providers) |
 | Existing Ollama through an authenticated proxy | [Proxy guide](../agents-inference/inference.md#using-external-ollama-through-a-managed-proxy) | Alternative provider mode to managed vLLM |
 | Hermes provider authentication or Relay tracing | [Authentication](../../examples/features/hermes-auth.yaml), [Relay](../agents-inference/agents.md#hermes-relay-tracing) | The full-featured example selects OpenClaw |
 | Pi model extensions | [Pi example](../../examples/agents/fabric-pi.yaml) | Pi needs a context window for a model it doesn't ship |

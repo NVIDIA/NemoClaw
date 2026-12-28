@@ -220,8 +220,8 @@ impl Spec {
     }
 }
 
-/// String attributes of the managed Kubernetes resources. Each command
-/// forwards a free local port to the gateway, so none names an endpoint.
+/// String attributes of the managed Kubernetes resources. The provider
+/// derives the gateway endpoint from the target when it connects.
 pub const ATTRIBUTES: [&str; 8] = [
     "name",
     "owner",

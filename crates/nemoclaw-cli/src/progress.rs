@@ -30,6 +30,16 @@ pub(crate) struct Reporter {
 
 impl Reporter {
     pub(crate) fn new(mode: ProgressMode, verbose: bool, header: String) -> Self {
+        Self::with_header(mode, verbose, Some(header))
+    }
+
+    /// Embedded progress without a startup brand banner or operation header,
+    /// used when `onboard` continues into `plan` and `apply` under its own hero.
+    pub(crate) fn new_embedded(mode: ProgressMode, verbose: bool) -> Self {
+        Self::with_header(mode, verbose, None)
+    }
+
+    fn with_header(mode: ProgressMode, verbose: bool, header: Option<String>) -> Self {
         if matches!(mode, ProgressMode::Off) {
             return Self {
                 sender: None,
@@ -71,16 +81,30 @@ impl Drop for Reporter {
     }
 }
 
-fn run(receiver: mpsc::Receiver<Option<Progress>>, inline: bool, verbose: bool, header: String) {
+fn run(
+    receiver: mpsc::Receiver<Option<Progress>>,
+    inline: bool,
+    verbose: bool,
+    header: Option<String>,
+) {
     let Ok(Some(first)) = receiver.recv() else {
         return;
     };
     let mut output = io::stderr();
-    let mut display = inline.then(|| Inline::new(&header).ok()).flatten();
-    if display.is_none() {
+    let mut display = inline
+        .then(|| Inline::new(header.as_deref()).ok())
+        .flatten();
+    if display.is_none()
+        && let Some(header) = &header
+    {
         let _ = writeln!(output, "{header}");
     }
-    let mut model = Model::default();
+    let indent = if header.is_some() { "" } else { "  " };
+    let mut model = if header.is_none() {
+        Model::concise()
+    } else {
+        Model::default()
+    };
     let started = Instant::now();
     let mut heartbeat = started;
     let mut next = Some(first);
@@ -103,7 +127,7 @@ fn run(receiver: mpsc::Receiver<Option<Progress>>, inline: bool, verbose: bool, 
                 .is_some_and(|inline| inline.insert(&milestone).is_ok());
             if !inserted {
                 display = None;
-                let _ = writeln!(output, "{}", milestone.text);
+                let _ = writeln!(output, "{indent}{}", milestone.text);
             }
         }
         if let Some(inline) = display.as_mut() {

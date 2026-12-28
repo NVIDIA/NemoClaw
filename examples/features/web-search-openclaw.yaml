@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One OpenClaw agent that searches the web with Brave. OpenClaw's Brave plugin
+# comes from a prepared, approved volume, and OpenShell holds the key and admits
+# only Brave's search requests. Replace the UID, image, endpoint, and model, set
+# BRAVE_API_KEY on the host that runs apply, and prepare the volume first:
+# docs/agents-inference/agents.md#searching-with-openclaw. The guide also shows
+# the Tavily variant and how to verify a search.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: web-search-openclaw
+  uid: e9a6f4cb-2630-451f-b08b-85818203f965
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+    config:
+      openshell.drivers.docker:
+        allow_driver_config: true
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    researcher:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      driverConfig:
+        docker:
+          mounts:
+            - type: volume
+              source: openclaw-search-plugins
+              target: /sandbox/plugins
+              read_only: true
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          plugins:
+            external:
+              paths: [/sandbox/plugins/brave]
+              entries:
+                brave: {enabled: true}
+      agent:
+        name: researcher
+        integrations:
+          search:
+            kind: api
+            endpoints: [https://api.search.brave.com]
+            credential:
+              env: BRAVE_API_KEY
+            # OpenClaw's Brave plugin reads the key from this variable.
+            sandboxEnv: BRAVE_API_KEY
+            authStyle: header
+            headerName: X-Subscription-Token
+            rules:
+              - allow: {method: GET, path: /res/v1/web/search}
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b

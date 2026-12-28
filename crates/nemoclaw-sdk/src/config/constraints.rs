@@ -32,7 +32,7 @@ pub(crate) const UUID: &str = r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}
 /// RFC 4122 UUIDs are case-insensitive on input; defaults store them lowercase.
 pub(crate) const UUID_INPUT: &str =
     r"^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$";
-pub(crate) const ENV: &str = r"^[A-Z_][A-Z0-9_]{0,127}$";
+pub(crate) const ENV: &str = nemoclaw_backend::ENV_VAR_PATTERN;
 pub(crate) const MODEL: &str = r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$";
 pub(crate) const APPLICATION_USER: &str = r"^[0-9]{1,9}:[0-9]{1,9}$";
 pub(crate) const APPLICATION_ROOT: &str = r"^(/data|/var/lib/[a-z][a-z0-9-]{0,62})$";
@@ -52,7 +52,7 @@ pub(crate) const GATEWAY_PORTS: nemoclaw_runtime::schema::DefaultedInteger =
         max: 65535,
     };
 /// The engine a managed gateway uses when none is configured: Docker's default socket.
-pub const GATEWAY_ENGINE: &str = "unix:///var/run/docker.sock";
+pub const GATEWAY_ENGINE: &str = nemoclaw_docker::DEFAULT_ENGINE;
 /// The address clients dial for a managed cluster gateway with `expose`: a
 /// lowercase DNS name or IPv4 address and an explicit nonzero port.
 pub(crate) const KUBERNETES_EXPOSED_GATEWAY_ENDPOINT: &str = r"^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*:(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$";

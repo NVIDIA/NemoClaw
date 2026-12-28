@@ -93,16 +93,29 @@ pub(super) async fn read(
         };
     };
     // vLLM requires detail and pid; Ollama only requires phase and updated.
-    let status = if kind == vllm::SERVICE_KIND {
-        serde_json::from_slice::<InferenceStatus>(&bytes).map(|status| Status {
-            phase: status.phase,
-            updated: status.updated,
-            detail: status.detail.into(),
-        })
-    } else {
-        serde_json::from_slice::<Status>(&bytes)
-    }
-    .map_err(|_| Error::State(incomplete))?;
+    let decode = |bytes: &[u8]| {
+        if kind == vllm::SERVICE_KIND {
+            serde_json::from_slice::<InferenceStatus>(bytes).map(|status| Status {
+                phase: status.phase,
+                updated: status.updated,
+                detail: status.detail.into(),
+            })
+        } else {
+            serde_json::from_slice::<Status>(bytes)
+        }
+    };
+    let status = match decode(&bytes) {
+        Ok(status) => status,
+        Err(_) => {
+            // Refetch an incomplete snapshot once. Only a parsed, fresh
+            // document can establish readiness; a second bad read still fails.
+            let bytes = engine
+                .read_file(container_id, "/data/status.json", 128 << 10)
+                .await?
+                .ok_or(Error::State(incomplete))?;
+            decode(&bytes).map_err(|_| Error::State(incomplete))?
+        }
+    };
     if timestamp(&status.updated)? < started {
         return Ok(RuntimeStatus::starting());
     }

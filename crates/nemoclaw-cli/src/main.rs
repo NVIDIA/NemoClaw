@@ -4,9 +4,11 @@
 mod args;
 mod credentials;
 mod deployment;
+mod diagnostics;
 mod dispatch;
 mod formatting;
 mod io;
+mod onboard;
 mod openshell;
 mod progress;
 mod style;
@@ -64,9 +66,25 @@ fn main() -> ExitCode {
 
 async fn run() -> ExitCode {
     let cli = Cli::parse();
+    if let Err(error) = cli.check() {
+        error.exit();
+    }
     if let args::Command::OpenShell { args } = &cli.command {
         return openshell::run(&cli, args);
     }
+    if let args::Command::Diagnostics { output } = &cli.command {
+        return match diagnostics::archive(&cli.state_dir, output) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "Cannot archive setup diagnostics: {error}"
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let setup = diagnostics::Capture::new(&cli);
     let started = std::time::Instant::now();
     let label = telemetry::gate::check();
     let operation = match &cli.command {
@@ -85,8 +103,19 @@ async fn run() -> ExitCode {
         }
     };
     let signals = tokio::spawn(interruption);
+    if matches!(&cli.command, args::Command::Onboard { .. }) {
+        let code = onboard::run(cli, &cancel, &force_stop, label).await;
+        signals.abort();
+        return code;
+    }
+    // An HCL export's output is the project's directory, which it writes
+    // itself; only YAML goes to the output file.
     let output_path = match &cli.command {
-        args::Command::Export { output } => output.clone(),
+        args::Command::Export {
+            format: args::ExportFormat::Yaml,
+            output,
+            ..
+        } => output.clone(),
         _ => None,
     };
     let mut reporter = progress::Reporter::new(cli.progress, cli.verbose, context.header());
@@ -97,7 +126,7 @@ async fn run() -> ExitCode {
         tokio::io::stdin(),
         &cancel,
         &force_stop,
-        stage.watch(context.progress(reporter.callback())),
+        setup.watch(stage.watch(context.progress(reporter.callback()))),
         &mut document,
     )
     .await;
@@ -120,6 +149,9 @@ async fn run() -> ExitCode {
         }
     });
     let duration = started.elapsed();
+    if let Err(error) = &result {
+        setup.save(error.as_ref());
+    }
     let code = match result {
         Ok(result) => {
             match formatting::render(result, output_format, &context).and_then(|output| {

@@ -965,6 +965,44 @@ fn provider_mirror_quotes_a_bundle_path_with_spaces() {
 }
 
 #[test]
+fn destination_ca_is_checked_before_a_gateway_exists() {
+    struct DesktopCa(String);
+    impl Secrets for DesktopCa {
+        fn resolve(&self, name: &str) -> Result<String, crate::ObservationError> {
+            assert_eq!(name, "DESKTOP_CA_FILE");
+            Ok(self.0.clone())
+        }
+    }
+    let temporary = tempfile::tempdir_in(".").unwrap();
+    let path = temporary.path().join("ca.pem");
+    let mut input: Value = serde_saphyr::from_str(include_str!(
+        "../../../../examples/platforms/docker/gateway-only.yaml"
+    ))
+    .unwrap();
+    input["spec"]["gateway"]["target"]["docker"]["additionalCaBundle"] =
+        json!({"env": "DESKTOP_CA_FILE"});
+    let document = Document::parse(input.to_string().as_bytes()).unwrap();
+    let deployment = Deployment::new(temporary.path(), Path::new("unused-bundle"))
+        .with_secrets(Arc::new(DesktopCa(path.to_string_lossy().into_owned())));
+    let run =
+        |gateway_only| deployment.provider_environment(&document, temporary.path(), gateway_only);
+    assert!(run(false).is_err(), "missing file");
+    assert!(
+        !run(true).unwrap().contains_key("DESKTOP_CA_FILE"),
+        "export reads no data sources"
+    );
+    let ca = rcgen::generate_simple_self_signed(vec!["desktop.test".into()]).unwrap();
+    std::fs::write(&path, ca.cert.pem()).unwrap();
+    let env = run(false).unwrap();
+    assert_eq!(
+        Path::new(&env["DESKTOP_CA_FILE"]),
+        std::path::absolute(&path).unwrap()
+    );
+    std::fs::write(&path, ca.signing_key.serialize_pem()).unwrap();
+    assert!(run(false).is_err(), "invalid replacement");
+}
+
+#[test]
 fn gateway_observation_resolves_only_gateway_credentials() {
     struct GatewayValues;
     impl Secrets for GatewayValues {
@@ -1000,7 +1038,8 @@ fn gateway_observation_resolves_only_gateway_credentials() {
     });
     let sandbox = document.spec.sandboxes.get_mut("assistant").unwrap();
     sandbox.integrations = serde_json::from_value(json!({
-        "search": {"kind": "webSearch", "provider": "brave", "credential": {"env": "SEARCH_KEY"}}
+        "search": {"kind": "api", "endpoints": ["https://api.search.brave.com"],
+            "credential": {"env": "SEARCH_KEY"}}
     }))
     .unwrap();
     sandbox.agent.integration_refs = vec!["search".into()];
@@ -1265,7 +1304,7 @@ fn removed_disposable_compute_accepts_confirmed_absence() {
 
 /// A bundle whose hashes are valid, so a request reaches the state guard.
 /// Its files cannot execute, so a regression cannot start a deployment.
-fn guard_bundle() -> tempfile::TempDir {
+pub(super) fn guard_bundle() -> tempfile::TempDir {
     let bundle_directory = tempfile::tempdir().unwrap();
     let mut manifest = crate::bundle::Manifest {
         version: "0.1.0".into(),
@@ -1608,7 +1647,7 @@ fn replacement_cleanup_reports_opentofu_objects_within_deployment_scope() {
             .len(),
         1
     );
-    assert!(export::settled(&bindings).is_err());
+    assert!(export::bindings_match(&[], &bindings).is_err());
     let mut refreshed = old.clone();
     refreshed["deposed"] = json!("refreshed-key");
     refreshed["change"]["before"]["id"] = json!("refreshed-old-object");
@@ -1681,6 +1720,11 @@ pub(super) fn example_documents() -> Vec<(String, Document)> {
     fn walk(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for entry in fs::read_dir(directory).unwrap() {
             let path = entry.unwrap().path();
+            // The reference external gateway holds Helm values and Kubernetes manifests,
+            // not NemoClaw documents; the chart contract test renders them.
+            if path.ends_with("platforms/kubernetes/external-gateway") {
+                continue;
+            }
             if path.is_dir() {
                 walk(&path, found);
             } else if path
@@ -1945,33 +1989,13 @@ fn an_existing_issuers_token_reaches_gateway_only_runs() {
 /// kind added later, never becomes one plan requires.
 #[test]
 fn plan_passes_opentofu_only_the_references_plan_reads() {
-    fn yaml_files(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                yaml_files(&path, files);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "yaml")
-            {
-                files.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    yaml_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples"),
-        &mut files,
-    );
     let mut deferred = 0;
-    for path in files {
-        let document = Document::parse(std::fs::File::open(&path).unwrap()).unwrap();
+    for (name, document) in example_documents() {
         let passed = super::opentofu::plan_environment(&document);
         assert_eq!(
             passed.credential_names(),
             document.plan_credential_names(),
-            "{}",
-            path.display()
+            "{name}"
         );
         deferred += document.credential_names().len() - document.plan_credential_names().len();
     }

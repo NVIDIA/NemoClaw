@@ -277,19 +277,19 @@ run "rtx_spark_hermes" {
 
   assert {
     condition = (
-      docker_container.inference_service_inference_super.name == module.fixtures.services.super.name
-      && jsondecode(data.vllm_runtime.inference_service_inference_super.spec).hardware.profile == "rtx-spark"
-      && jsondecode(data.vllm_runtime.inference_service_inference_super.spec).model.repository == "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"
+      docker_container.inference_service_inference_qwen.name == module.fixtures.services.qwen.name
+      && jsondecode(data.vllm_runtime.inference_service_inference_qwen.spec).hardware.profile == "rtx-spark"
+      && jsondecode(data.vllm_runtime.inference_service_inference_qwen.spec).model.repository == "nvidia/Qwen3.6-35B-A3B-NVFP4"
     )
-    error_message = "The plan does not create the Nemotron Super vLLM service for the rtx-spark profile."
+    error_message = "The plan does not create the Qwen3.6 35B-A3B NVFP4 vLLM service for the rtx-spark profile."
   }
 
   assert {
     condition = (
       openshell_sandbox.assistant.name == "assistant"
       && data.fabric_harness.assistant_acquired.adapter_id == "nvidia.fabric.hermes"
-      && fabric_agent.assistant.models["primary"].model == "nemotron-3-super"
-      && contains([for port in docker_container.inference_service_inference_super.ports : "http://${port.ip}:${port.external}/v1"], fabric_agent.assistant.models["primary"].base_url)
+      && fabric_agent.assistant.models["primary"].model == "nvidia/Qwen3.6-35B-A3B-NVFP4"
+      && contains([for port in docker_container.inference_service_inference_qwen.ports : "http://${port.ip}:${port.external}/v1"], fabric_agent.assistant.models["primary"].base_url)
     )
     error_message = "The plan does not create the hermes sandbox with its agent on the vLLM service."
   }

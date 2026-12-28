@@ -20,15 +20,18 @@ pub(crate) struct GatewayRuntimeState {
     name: Value<String>,
     endpoint: Value<String>,
     data_path: Value<String>,
+    mountpoint: Value<String>,
     config: Value<String>,
     apf_endpoint: Value<String>,
     apf_ca_env: Value<String>,
+    additional_ca_bundle_env: Value<String>,
     openshell_telemetry: Value<String>,
     entrypoint: Value<Vec<Value<String>>>,
     command: Value<Vec<Value<String>>>,
     env: Value<Vec<Value<String>>>,
     config_file: Value<String>,
     apf_ca: Value<String>,
+    additional_ca_bundle: Value<String>,
 }
 
 /// The PEM certificate at the path that `variable` names in the caller's
@@ -84,8 +87,17 @@ impl GatewayRuntimeState {
                 )));
             }
         };
+        let home = if known(&self.additional_ca_bundle_env)?.is_empty() {
+            None
+        } else {
+            Some(known(&self.mountpoint)?)
+        };
         Some(docker_gateway_launch(
-            &name, &endpoint, &data_path, telemetry,
+            &name,
+            &endpoint,
+            &data_path,
+            telemetry,
+            home.as_deref(),
         ))
     }
 
@@ -107,7 +119,24 @@ impl GatewayRuntimeState {
             &data_path,
             &config,
             apf.as_ref(),
+            !known(&self.additional_ca_bundle_env)?.is_empty(),
         ))
+    }
+
+    fn destination_ca(
+        &self,
+        environment: impl Fn(&str) -> Option<String>,
+    ) -> Option<Result<String, nemoclaw_sdk::Error>> {
+        let variable = known(&self.additional_ca_bundle_env)?;
+        Some(if variable.is_empty() {
+            Ok(String::new())
+        } else if let Some(path) = environment(&variable).filter(|path| !path.is_empty()) {
+            nemoclaw_sdk::managed::read_destination_ca(std::path::Path::new(&path))
+        } else {
+            Err(nemoclaw_sdk::Error::Conflict(
+                "the environment variable that target.docker.additionalCaBundle names is not set",
+            ))
+        })
     }
 
     /// APF's CA certificate, empty without one, or `None` while unknown.
@@ -157,12 +186,15 @@ impl DataSource for GatewayRuntimeDataSource {
                     ("name", string(Required, "Gateway name: nc-, 16 lowercase hexadecimal characters, a hyphen, and a lowercase name.")),
                     ("endpoint", string(Required, "Gateway HTTP origin with a loopback address and an unprivileged port.")),
                     ("data_path", string(Required, "Absolute data path returned by the gateway's storage.")),
+                    ("mountpoint", string(Optional, "Docker host mountpoint of the gateway volume, required with additional_ca_bundle_env.")),
                     ("entrypoint", strings("The container's entrypoint.")),
                     ("command", strings("The container's command.")),
                     ("env", strings("The container's environment.")),
                     ("config", string(Optional, "Authored OpenShell gateway tables as JSON, in the chart's gatewayConfig format.")),
                     ("apf_endpoint", string(Optional, "APF's gRPC origin, when NemoClaw registers APF as the gateway's interceptor and provider-profile source.")),
                     ("apf_ca_env", string(Optional, "Caller environment variable naming the CA certificate file that verifies APF.")),
+                    ("additional_ca_bundle_env", string(Optional, "Caller environment variable naming a PEM file of additional CAs for sandbox HTTPS destinations.")),
+                    ("additional_ca_bundle", string(Computed, "Public certificates for the Docker gateway upload, empty when omitted. OpenTofu stores them in state.")),
                     ("openshell_telemetry", string(Optional, "Whether the gateway sends OpenShell telemetry, true or false, as the deployment decided when it was compiled; omitted, the container keeps OpenShell's default.")),
                     ("config_file", string(Computed, "The gateway's OpenShell configuration file.")),
                     ("apf_ca", string(Computed, "APF's CA certificate, copied into the gateway's storage; empty without one.")),
@@ -201,16 +233,21 @@ impl DataSource for GatewayRuntimeDataSource {
         _: ValueEmpty,
     ) -> Option<GatewayRuntimeState> {
         let ca = config.apf_ca(|name| std::env::var(name).ok());
-        match (config.launch(), config.config_file(), ca) {
-            (Some(Ok(launch)), Some(Ok(file)), Some(Ok(ca))) => {
+        let destination_ca = config.destination_ca(|name| std::env::var(name).ok());
+        match (config.launch(), config.config_file(), ca, destination_ca) {
+            (Some(Ok(launch)), Some(Ok(file)), Some(Ok(ca)), Some(Ok(bundle))) => {
                 config.entrypoint = list(launch.entrypoint);
                 config.command = list(launch.command);
                 config.env = list(launch.env);
                 config.config_file = Value::Value(file);
                 config.apf_ca = Value::Value(ca);
+                config.additional_ca_bundle = Value::Value(bundle);
                 Some(config)
             }
-            (Some(Err(error)), _, _) | (_, Some(Err(error)), _) | (_, _, Some(Err(error))) => {
+            (Some(Err(error)), _, _, _)
+            | (_, Some(Err(error)), _, _)
+            | (_, _, Some(Err(error)), _)
+            | (_, _, _, Some(Err(error))) => {
                 diags.root_error("Invalid Docker gateway settings", error.to_string());
                 None
             }
@@ -268,6 +305,51 @@ mod tests {
     #[test]
     fn the_file_waits_for_unknown_inputs() {
         assert!(state(Value::Unknown).config_file().is_none());
+    }
+
+    #[test]
+    fn destination_ca_is_independent_of_apf_and_clears_on_removal() {
+        let mut gateway = state(Value::Null);
+        gateway.additional_ca_bundle_env = Value::Unknown;
+        assert!(gateway.config_file().is_none());
+        gateway.additional_ca_bundle_env = Value::Value("DESKTOP_CA_FILE".into());
+        assert!(gateway.launch().unwrap().is_err(), "no mountpoint");
+        gateway.mountpoint = Value::Value("/var/lib/docker/volumes/foreign/_data".into());
+        assert!(gateway.launch().unwrap().is_err(), "foreign volume");
+        gateway.mountpoint =
+            Value::Value("/var/lib/docker/volumes/nc-0123456789abcdef-gateway-data/_data".into());
+        let launch = gateway.launch().unwrap().unwrap();
+        assert!(
+            launch.env.contains(
+                &"XDG_STATE_HOME=/var/lib/docker/volumes/nc-0123456789abcdef-gateway-data/_data"
+                    .into()
+            ),
+            "the Docker driver socket needs a short path"
+        );
+        let config = gateway.config_file().unwrap().unwrap();
+        assert!(
+            !config.contains("credential_storage"),
+            "keep the existing credential store"
+        );
+        assert!(
+            config.contains("[openshell.supervisor.network]"),
+            "{config}"
+        );
+        assert!(
+            config.contains(nemoclaw_sdk::managed::DESTINATION_CA_FILE),
+            "{config}"
+        );
+        assert!(gateway.destination_ca(|_| None).unwrap().is_err());
+        assert_eq!(gateway.apf_ca(|_| None).unwrap().unwrap(), "");
+        gateway.additional_ca_bundle_env = Value::Null;
+        assert!(
+            !gateway
+                .config_file()
+                .unwrap()
+                .unwrap()
+                .contains("additional_ca_bundle")
+        );
+        assert_eq!(gateway.destination_ca(|_| None).unwrap().unwrap(), "");
     }
 
     #[test]

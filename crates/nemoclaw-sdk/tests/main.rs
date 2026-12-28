@@ -172,6 +172,8 @@ mod observability;
 mod ollama_proxy;
 #[path = "plan_credentials.rs"]
 mod plan_credentials;
+#[path = "plan_placeholder_image.rs"]
+mod plan_placeholder_image;
 #[path = "provider_references.rs"]
 mod provider_references;
 #[path = "reference_combinations.rs"]
@@ -200,6 +202,8 @@ mod service_urls;
 mod spark_examples;
 #[path = "ssh_live.rs"]
 mod ssh_live;
+#[path = "succeeded_state_bindings.rs"]
+mod succeeded_state_bindings;
 #[path = "telemetry.rs"]
 mod telemetry;
 #[path = "web_search.rs"]
