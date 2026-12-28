@@ -78,6 +78,8 @@ export interface OnboardingOptions {
   /** Add a read-only host mount on Docker, for a caller that checks its export (#15309). */
   hostMount?: boolean;
   sandboxName?: string;
+  /** Select text input for an OpenClaw config export fixture. */
+  textOnlyInference?: boolean;
   timeoutMs?: number;
 }
 
@@ -258,7 +260,11 @@ export class OnboardingPhaseFixture {
       : ONBOARD_ARGS;
     const result = await this.host.nemoclaw(args, {
       artifactName: "onboard-cloud-openclaw",
-      env: commandEnv(sandboxName, { NVIDIA_INFERENCE_API_KEY: apiKey, ...policyEnv }),
+      env: commandEnv(sandboxName, {
+        NVIDIA_INFERENCE_API_KEY: apiKey,
+        ...policyEnv,
+        ...(options.textOnlyInference ? { NEMOCLAW_INFERENCE_INPUTS: "text" } : {}),
+      }),
       redactionValues: [apiKey],
       timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     });
@@ -415,6 +421,7 @@ export class OnboardingPhaseFixture {
       NVIDIA_INFERENCE_API_KEY: apiKey,
       NEMOCLAW_POLICY_MODE: "custom",
       NEMOCLAW_POLICY_PRESETS: "",
+      ...(options.textOnlyInference ? { NEMOCLAW_INFERENCE_INPUTS: "text" } : {}),
     });
     const result = await this.host.nemoclaw(ONBOARD_ARGS, {
       artifactName: "onboard-cloud-openclaw-policy-custom-missing-presets",
