@@ -21,6 +21,7 @@ variable "read_only" {
   type    = list(string)
   default = ["/usr"]
 }
+variable "cpu" { default = "1500m" }
 variable "memory" { default = "4Gi" }
 variable "services" {
   type = map(object({
@@ -77,7 +78,7 @@ resource "openshell_sandbox" "agent" {
   image       = "fixture@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   launch_json = local.launch_json
   gpu_count   = 1
-  cpu         = "1500m"
+  cpu         = var.cpu
   memory      = var.memory
   providers   = [openshell_api.search.ref]
   driver_config = jsonencode({

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sandbox settings reach the gateway as written and report their service URLs.
 # Changed, added, and removed service exposures, network rules, and middleware
-# bindings update the sandbox in place; a changed filesystem path, mount, or
-# memory limit replaces it.
+# bindings update the sandbox in place; a changed filesystem path or mount, or a
+# changed or removed CPU or memory limit, replaces it.
 
 run "deploy" {
   assert {
@@ -209,12 +209,48 @@ run "change_memory" {
   }
 }
 
+# Omitting a limit sets none, so removing one replaces the sandbox and keeps the other limit.
+run "remove_cpu" {
+  variables {
+    services = {}
+    target   = "/sandbox/other"
+    cpu      = null
+    memory   = "8Gi"
+  }
+  assert {
+    condition     = length(local.openshell.created_sandboxes) == 7 && length(local.openshell.sandboxes) == 3
+    error_message = "Removing the CPU limit must replace the sandbox."
+  }
+  assert {
+    condition     = jsonencode([for sandbox in local.openshell.created_sandboxes : sandbox.resources if sandbox.name == "researcher"][4]) == jsonencode({ limits = { memory = "8Gi" } })
+    error_message = "The replacement must request only the memory limit: ${jsonencode(local.openshell.created_sandboxes)}"
+  }
+}
+
+run "remove_memory" {
+  variables {
+    services = {}
+    target   = "/sandbox/other"
+    cpu      = null
+    memory   = null
+  }
+  assert {
+    condition     = length(local.openshell.created_sandboxes) == 8 && length(local.openshell.sandboxes) == 3
+    error_message = "Removing the memory limit must replace the sandbox."
+  }
+  assert {
+    condition     = [for sandbox in local.openshell.created_sandboxes : sandbox.resources == null if sandbox.name == "researcher"][5]
+    error_message = "The replacement must have no limits: ${jsonencode(local.openshell.created_sandboxes)}"
+  }
+}
+
 # Teardown mode lets the test's cleanup delete the workspace.
 run "teardown" {
   variables {
     services   = {}
     target     = "/sandbox/other"
-    memory     = "8Gi"
+    cpu        = null
+    memory     = null
     destroying = true
   }
 }

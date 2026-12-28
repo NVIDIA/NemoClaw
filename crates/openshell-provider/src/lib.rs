@@ -751,8 +751,9 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
             POLICY_PROVENANCE,
             EXITED,
         ])
-        // Omission means NemoClaw authors the policy, not the previous value.
-        .reset_when_omitted(&[POLICY_AUTHORITY])
+        // Omission means NemoClaw authors the policy and the sandbox has no
+        // limits, not the previous values.
+        .reset_when_omitted(&[POLICY_AUTHORITY, "cpu", "memory"])
         .validate_inputs(network::validate_sandbox_inputs)
         // The URLs the gateway reports for the exposures; changed exposures
         // report theirs when applied.
