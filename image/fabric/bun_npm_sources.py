@@ -13,6 +13,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
+def _matches_target(constraint, targets):
+    if not constraint:
+        return True
+    values = [constraint] if isinstance(constraint, str) else list(constraint)
+    negated = {item[1:] for item in values if item.startswith("!")}
+    allowed = {item for item in values if not item.startswith("!")}
+    return any(target not in negated and (not allowed or target in allowed) for target in targets)
+
+
 def locked_archives(locks):
     archives = {}
     for lock in locks:
@@ -27,12 +36,9 @@ def locked_archives(locks):
             registry, metadata, integrity = fields
             if registry or not integrity.startswith("sha512-"):
                 raise ValueError(f"unexpected npm registry or integrity for {spec}")
-            if metadata.get("os") and "linux" not in metadata["os"]:
+            if not _matches_target(metadata.get("os"), {"linux"}):
                 continue
-            cpus = metadata.get("cpu", [])
-            if isinstance(cpus, str):
-                cpus = [cpus]
-            if cpus and not {"x64", "arm64"}.intersection(cpus):
+            if not _matches_target(metadata.get("cpu"), {"x64", "arm64"}):
                 continue
             digest = base64.b64decode(integrity.removeprefix("sha512-"), validate=True)
             filename = f"{name.split('/')[-1]}-{version}.tgz"
