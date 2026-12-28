@@ -51,10 +51,9 @@ fn native_telemetry_settings_are_opaque_and_do_not_implicitly_grant_network_acce
 
 #[test]
 fn relay_example_projects_observability_and_explicit_otlp_grant_for_every_harness() {
-    let document = Document::parse(
-        include_bytes!("../../../examples/features/relay.yaml").as_slice(),
-    )
-    .unwrap();
+    let document =
+        Document::parse(include_bytes!("../../../examples/features/relay.yaml").as_slice())
+            .unwrap();
     let generations: Generations = [
         "workspace",
         "provider",
@@ -73,7 +72,10 @@ fn relay_example_projects_observability_and_explicit_otlp_grant_for_every_harnes
         ),
         (
             "pi",
-            Some(("relay_extension_path", "/opt/nemo-relay/plugins/pi-extension")),
+            Some((
+                "relay_extension_path",
+                "/opt/nemo-relay/plugins/pi-extension",
+            )),
         ),
         ("deepagents", None),
     ] {
@@ -112,7 +114,11 @@ fn relay_example_projects_observability_and_explicit_otlp_grant_for_every_harnes
                 "{sandbox_name} must point at the packaged Relay plugin"
             ),
             None => {
-                assert!(config["harness"]["settings"].get("relay_plugin_path").is_none());
+                assert!(
+                    config["harness"]["settings"]
+                        .get("relay_plugin_path")
+                        .is_none()
+                );
                 assert!(
                     config["harness"]["settings"]
                         .get("relay_extension_path")
@@ -165,7 +171,11 @@ fn relay_otlp_exporter_does_not_implicitly_grant_network_access() {
     let mut input: Value =
         serde_saphyr::from_str(include_str!("../../../examples/features/relay.yaml")).unwrap();
     input["spec"].as_object_mut().unwrap().remove("grants");
-    for sandbox in input["spec"]["sandboxes"].as_object_mut().unwrap().values_mut() {
+    for sandbox in input["spec"]["sandboxes"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
         sandbox["network"]
             .as_object_mut()
             .unwrap()
@@ -210,14 +220,18 @@ fn relay_authenticated_collector_round_trips_export_without_credential_leakage()
             "sandboxEnv": "OTLP_TOKEN_PLACEHOLDER"
         }
     });
-    for sandbox in input["spec"]["sandboxes"].as_object_mut().unwrap().values_mut() {
+    for sandbox in input["spec"]["sandboxes"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
         sandbox["network"]
             .as_object_mut()
             .unwrap()
             .remove("grantRefs");
         sandbox["agent"]["integrationRefs"] = json!(["otlp-collector"]);
-        sandbox["harness"]["relay"]["observability"]["opentelemetry"]["endpoints"][0]
-            ["header_env"] = json!({"Authorization": "OTLP_TOKEN_PLACEHOLDER"});
+        sandbox["harness"]["relay"]["observability"]["opentelemetry"]["endpoints"][0]["header_env"] =
+            json!({"Authorization": "OTLP_TOKEN_PLACEHOLDER"});
     }
 
     let document = Document::parse(input.to_string().as_bytes()).unwrap();
