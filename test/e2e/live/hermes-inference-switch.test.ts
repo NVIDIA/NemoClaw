@@ -59,9 +59,9 @@ import {
 } from "./public-nvidia-switch-provider.ts";
 
 const TIMEOUT_MS = testTimeout(45 * 60_000);
-// Onboarding, one cold build of the pinned v1 parser (capped at 15 minutes), and the export.
+// Onboarding and the export. Onboarding took under two minutes in E2E run 52224307550.
 // The job budget in tools/e2e/target-catalogue.mts reserves this for each export test.
-const EXPORT_TEST_TIMEOUT_MS = 20 * 60_000;
+const EXPORT_TEST_TIMEOUT_MS = 10 * 60_000;
 const MOCK_BASELINE_API_KEY = "hermes-inference-switch-baseline-credential";
 const MOCK_BASELINE_MODEL = "hermes-inference-switch-baseline-model";
 const HERMES_DASHBOARD_INTERNAL_PORT =

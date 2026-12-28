@@ -73,9 +73,11 @@ describe("export omissions (#14580)", () => {
         ["webSearch.provider", "review"],
       ]);
       expect(search[0]!.message).toContain(
-        `${label} search plugin, so the export loads it from the openclaw-search-plugins-${sandboxId} volume at /sandbox/plugins/${provider}`,
+        `${label} search plugin, so the export loads it from the openclaw-plugins-${sandboxId} volume at /sandbox/plugins/${provider}`,
       );
-      expect(search[0]!.message).toContain(`@openclaw/${provider}-plugin`);
+      expect(search[0]!.message).toContain(
+        `put @openclaw/${provider}-plugin at the image's OpenClaw version in the volume's ${provider} folder`,
+      );
       expect(search[1]!.message).toContain("tools.web.search.provider");
       expect(search[1]!.message).toContain(`Keep ${label} the agent's only search key`);
     },

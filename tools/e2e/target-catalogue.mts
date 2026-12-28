@@ -994,8 +994,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     agentRuntime: "hermes",
     environmentOrInferenceEndpoint: "Ubuntu; native NVIDIA Endpoints provider",
     profile: "nvidia-api",
-    // The switch test's 75 minutes, 20 minutes for each config export test, and ten for job cleanup.
-    timeoutMinutes: 125,
+    // The switch test's 75 minutes, ten for each config export test, and ten for job cleanup.
+    timeoutMinutes: 105,
     installMode: "authenticated",
     installNonInteractive: true,
     restoreCli: true,
