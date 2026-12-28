@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 import { verifyExportSource } from "./verify-export-source";
+import { verifyAgentTooling } from "./verify-agent-tooling";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
 import {
@@ -401,7 +402,7 @@ export function verify(
       ? { ...identity, kind: "verified", canonical: canonicalPolicy }
       : { ...identity, kind: "not-representable" },
   } as QualifiedExportSnapshot;
-  return verifyExportSource(requestedSandboxName, qualified);
+  return verifyExportSource(requestedSandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 export function changeRetainedProfile(

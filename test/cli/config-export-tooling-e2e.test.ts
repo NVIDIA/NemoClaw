@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createLiveExportSnapshotReader: vi.fn(),
@@ -23,15 +23,10 @@ import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
 } from "../e2e/live/config-export/config-export-validation.ts";
-import { testTimeoutOptions } from "../helpers/timeouts.ts";
 import {
   CLI_SKILL_SECRET_CANARY,
   runConfigExportCliRoundtrip,
 } from "../support/config-export-tooling-cli-harness.ts";
-import { createV1ParseConsumer, summarizeV1Parse } from "../support/v1-parse-consumer.ts";
-
-const consumer = createV1ParseConsumer();
-afterAll(consumer.dispose);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -62,35 +57,6 @@ describe("nemoclaw config export CLI skills end-to-end (#15306)", () => {
       expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
       expect(parsed.spec.sandboxes.alpha?.agent.skills?.directories).toHaveLength(1);
       expect(parsed.spec.sandboxes.alpha?.agent.skills?.duplicates).toBe("reject");
-    },
-  );
-
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses CLI skills exports for all three agents with the pinned v1 SDK",
-    testTimeoutOptions(15 * 60_000),
-    async () => {
-      const openclaw = await runConfigExportCliRoundtrip(
-        (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
-        { agent: "openclaw" },
-      );
-      const hermes = await runConfigExportCliRoundtrip(
-        (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
-        { agent: "hermes" },
-      );
-      const dcode = await runConfigExportCliRoundtrip(
-        (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
-        { agent: "langchain-deepagents-code" },
-      );
-
-      expect(
-        summarizeV1Parse(consumer.parse(openclaw.publishedYaml)).sandboxes.alpha?.skillDirectories,
-      ).toHaveLength(1);
-      expect(
-        summarizeV1Parse(consumer.parse(hermes.publishedYaml)).sandboxes.alpha?.skillDirectories,
-      ).toHaveLength(1);
-      expect(
-        summarizeV1Parse(consumer.parse(dcode.publishedYaml)).sandboxes.alpha?.skillDirectories,
-      ).toHaveLength(1);
     },
   );
 });

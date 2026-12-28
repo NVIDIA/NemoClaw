@@ -23,6 +23,7 @@ import {
   parseOpenShellPolicy,
   stripProviderComposedPolicies,
 } from "../../adapters/openshell/policy-boundary";
+import { verifyAgentTooling } from "../../domain/config/verify-agent-tooling";
 import { verifyExportSource } from "../../domain/config/verify-export-source";
 import {
   isSandboxPolicyCredentialFree,
@@ -144,7 +145,8 @@ async function observeAttempt(
       findings: [finding("source.registry", "not-found", "The source sandbox is not registered.")],
     };
   }
-  return verifyExportSource(sandboxName, qualifySnapshot(observed));
+  const qualified = qualifySnapshot(observed);
+  return verifyExportSource(sandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 /** Compare two complete snapshots and retry the pair once when they differ. */

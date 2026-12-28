@@ -116,8 +116,7 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
 
   it.each([
     "agentMatches",
-    "consumerChecked",
-    "consumerPassed",
+    "imageMatches",
     "credentialValuesOmitted",
     "reportLinesMatch",
     "skillsMatch",

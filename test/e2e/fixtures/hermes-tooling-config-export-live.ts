@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { hasExportExcludedMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
+import { hasUnverifiableMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
 import { load } from "../../../src/lib/state/registry/persistence.ts";
 import type {
   HermesConfigExportLiveInput,
@@ -57,7 +57,7 @@ function shouldStagePublishedHermesTooling(input: HermesConfigExportLiveInput): 
   if (!input.enabled || !input.sandbox) return false;
   const entry = load().sandboxes[input.sandboxName];
   if (!entry) return false;
-  if (hasExportExcludedMessaging(entry) || entry.openshellDriver === "podman") return false;
+  if (hasUnverifiableMessaging(entry) || entry.openshellDriver === "podman") return false;
   const credentialHttp =
     typeof entry.credentialEnv === "string" &&
     entry.credentialEnv.length > 0 &&

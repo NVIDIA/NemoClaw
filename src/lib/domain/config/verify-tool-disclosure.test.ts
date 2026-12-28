@@ -10,6 +10,7 @@ import { buildManagedStartupProfile } from "../../onboard/managed-startup/profil
 import type { SandboxEntry, SandboxWorkloadReceipt } from "../../state/registry/types";
 import type { ObservedExportSnapshot, QualifiedExportSnapshot } from "./export-evidence";
 import { verifyExportSource } from "./verify-export-source";
+import { verifyAgentTooling } from "./verify-agent-tooling";
 import {
   canonicalPolicy,
   imageRef,
@@ -36,7 +37,7 @@ function verify(
       ? { ...identity, kind: "verified", canonical: canonicalPolicy }
       : { ...identity, kind: "not-representable" },
   } as QualifiedExportSnapshot;
-  return verifyExportSource(requestedSandboxName, qualified);
+  return verifyExportSource(requestedSandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 function directToolsSnapshot(overrides: Partial<SandboxEntry> = {}) {

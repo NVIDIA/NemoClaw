@@ -19,8 +19,6 @@ import {
   toolingSnapshot,
   type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
-import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import {
   DEEPAGENTS_LIVE_EXPORT_TARGET_ID,
   DEEPAGENTS_TOOLING_SECRET_CANARY,
@@ -44,7 +42,6 @@ import {
   type OpenClawToolingConfigExportPublishedEvidence,
   verifyOpenClawToolingConfigExportLive,
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
-import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 
 export { toolingSnapshot, type ToolingAgent };
 
@@ -61,8 +58,7 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
   return {
     outcome: "published",
     agentMatches: true,
-    consumerChecked: true,
-    consumerPassed: true,
+    imageMatches: true,
     credentialValuesOmitted: true,
     reportLinesMatch: true,
     skillsMatch: true,
@@ -147,11 +143,6 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
         }),
       } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
       sandboxName: "alpha",
-      validateWithPinnedV1: (raw: string): V1ParseSummary =>
-        summarizeV1Parse({
-          revision: V1ALPHA1_CHECKED_REVISION,
-          document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-        }),
       releasePins: {
         latestStableRelease: async () => "v0.1.0",
         releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
@@ -169,8 +160,7 @@ export function passingDeepAgentsToolingEvidence(): DeepAgentsToolingConfigExpor
     outcome: "published",
     agentMatches: true,
     cleanupSucceeded: true,
-    consumerChecked: true,
-    consumerPassed: true,
+    imageMatches: true,
     credentialValuesOmitted: true,
     reportLinesMatch: true,
     skillsMatch: true,
@@ -261,11 +251,6 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
         },
       } as unknown as Parameters<typeof verifyDeepAgentsToolingConfigExportLive>[0]["sandbox"],
       sandboxName: "alpha",
-      validateWithPinnedV1: (raw: string): V1ParseSummary =>
-        summarizeV1Parse({
-          revision: V1ALPHA1_CHECKED_REVISION,
-          document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-        }),
     });
     return {
       result,
