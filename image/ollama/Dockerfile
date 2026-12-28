@@ -6,7 +6,7 @@
 FROM ollama/ollama@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
-        libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 \
+        libc-bin=2.39-0ubuntu8.14 libc6=2.39-0ubuntu8.14 \
         login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=supervisor /nemoclaw-runtime /usr/local/bin/nemoclaw-runtime
