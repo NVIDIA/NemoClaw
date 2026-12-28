@@ -657,6 +657,9 @@ Read why it exited with `openshell logs SANDBOX --source sandbox` before applyin
 See [native logs](../observability/troubleshooting.md#reading-native-service-logs).
 **The replacement deletes that sandbox's files and conversation history.**
 
+When a sandbox no longer exists, as after `openshell sandbox delete`, plan creates it and its agent again and leaves the deployment's other sandboxes unchanged.
+The new sandbox starts without the deleted one's files and conversation history, except on [mounted volumes](state.md#keeping-agent-files-on-mounted-volumes).
+
 Use the rest of this path when an agent runtime is unusable after an invocation failure while its sandbox still runs, as after a gateway restart, and you choose to replace it.
 The CLI has no targeted sandbox replacement or runtime-reset command.
 Its supported replacement path is whole-deployment destroy followed by reapplying the original configuration.

@@ -474,6 +474,7 @@ Refresh runs `fabric-agent-ctl check` for the recorded runtime and records the r
 A runtime Fabric no longer has, one that fails its check, and one whose sandbox is not ready or does not serve its bridge count as stopped.
 An adapter without health checks, or a probe that cannot finish, counts as running.
 A check whose reply is cut off fails refresh as an incomplete observation.
+An agent whose sandbox no longer exists is gone too, so the plan creates both again.
 A stopped runtime plans an update: apply stops it in Fabric and starts another in the same sandbox, with a new `runtime_id`.
 Stopping it matters when Fabric marked it failed, as after provider errors, because its processes can still run and hold the agent's kept state or ports.
 Stopping one Fabric no longer has succeeds.
