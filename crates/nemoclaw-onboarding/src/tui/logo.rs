@@ -21,13 +21,24 @@ pub(super) struct BrandImage {
 
 impl BrandImage {
     pub(super) fn detect(screen_width: u16) -> Option<Self> {
-        let term = std::env::var("TERM").unwrap_or_default();
+        Self::detect_from(screen_width, io::stderr().is_terminal(), |name| {
+            std::env::var_os(name)
+        })
+    }
+
+    fn detect_from(
+        screen_width: u16,
+        is_terminal: bool,
+        env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Option<Self> {
+        let nonempty = |name| env(name).is_some_and(|value| !value.is_empty());
+        let term = env("TERM").unwrap_or_default();
         let supported = (term == "xterm-kitty" && nonempty("KITTY_WINDOW_ID"))
             || (term == "xterm-ghostty"
-                && std::env::var("TERM_PROGRAM").is_ok_and(|value| value == "ghostty"));
+                && env("TERM_PROGRAM").is_some_and(|value| value == "ghostty"));
         if !supported
-            || !io::stderr().is_terminal()
-            || std::env::var_os("NO_COLOR").is_some()
+            || !is_terminal
+            || nonempty("NO_COLOR")
             || ["TMUX", "STY", "ZELLIJ"].into_iter().any(nonempty)
             || screen_width < MIN_SCREEN_WIDTH
         {
@@ -75,13 +86,55 @@ impl BrandImage {
     }
 }
 
-fn nonempty(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| !value.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::BrandImage;
+    use std::ffi::OsString;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn empty_no_color_behaves_like_unset() {
+        assert!(
+            BrandImage::detect_from(
+                100,
+                true,
+                env(&[("TERM", "xterm-kitty"), ("KITTY_WINDOW_ID", "1")])
+            )
+            .is_some()
+        );
+        assert!(
+            BrandImage::detect_from(
+                100,
+                true,
+                env(&[
+                    ("TERM", "xterm-kitty"),
+                    ("KITTY_WINDOW_ID", "1"),
+                    ("NO_COLOR", ""),
+                ])
+            )
+            .is_some()
+        );
+        assert!(
+            BrandImage::detect_from(
+                100,
+                true,
+                env(&[
+                    ("TERM", "xterm-kitty"),
+                    ("KITTY_WINDOW_ID", "1"),
+                    ("NO_COLOR", "1"),
+                ])
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn protocol_is_quiet_reflowable_and_deletes_only_its_image() {

@@ -119,7 +119,8 @@
       "title": "GPU profile"
     },
     "/spec/services/*/image": {
-      "title": "Service image"
+      "title": "Service image",
+      "step": "Service image"
     },
     "/spec/services/*/memory/consecutiveSamples": {
       "title": "Memory check samples"
