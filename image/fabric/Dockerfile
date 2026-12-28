@@ -163,7 +163,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && for extra in $EXTRA; do set -- "$@" "--extra=$extra"; done \
     && uv export --project /src/fabric --frozen --no-default-groups --no-emit-local --output-file /requirements.txt "$@" \
     && if [ "$HARNESS" = pi ]; then \
-        python3 -c 'import tomllib; pkg = next(p for p in tomllib.load(open("/src/fabric/uv.lock", "rb"))["package"] if p["name"] == "nemo-relay-cli-bin"); print("nemo-relay-cli-bin==" + pkg["version"], " ".join("--hash=" + w["hash"] for w in pkg["wheels"]))' >> /requirements.txt; \
+        python3 -c 'import tomllib; pkg = next(p for p in tomllib.load(open("/src/fabric/uv.lock", "rb"))["package"] if p["name"] == "nemo-relay-cli-bin"); assert pkg["version"] == "0.11.0", pkg["version"]; print("nemo-relay-cli-bin==" + pkg["version"], " ".join("--hash=" + w["hash"] for w in pkg["wheels"]))' >> /requirements.txt; \
     fi \
     && cat /own-requirements.txt >> /requirements.txt \
     && uv pip install --python /opt/fabric/bin/python --require-hashes --find-links /wheels -r /requirements.txt \
@@ -171,6 +171,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY --from=sources \
     /codex-rg-source.tar.gz \
     /python-nemo-relay-source.tar.gz \
+    /nemo-relay-0.11.3-source.tar.gz \
     /python-fastuuid-source.tar.gz \
     /python-litellm-source.tar.gz \
     /python-tiktoken-source.tar.gz \
@@ -181,11 +182,12 @@ RUN --mount=type=cache,target=/root/.cache/nemoclaw-crates \
     case "$HARNESS" in \
         deepagents) set -- --lock /build/tiktoken-Cargo.lock --sdist /sources/python-ormsgpack-source.tar.gz --sdist /sources/python-tiktoken-source.tar.gz ;; \
         mini-swe-agent) set -- --lock /build/tiktoken-Cargo.lock --sdist /sources/python-fastuuid-source.tar.gz --sdist /sources/python-litellm-source.tar.gz --sdist /sources/python-tiktoken-source.tar.gz ;; \
+        openclaw) set -- --sdist /sources/nemo-relay-0.11.3-source.tar.gz ;; \
         codex) python3 -c 'import tarfile; t=tarfile.open("/sources/codex-rg-source.tar.gz"); m=next(m for m in t if m.name.count("/")==1 and m.name.endswith("/Cargo.lock")); open("/sources/codex-rg-Cargo.lock", "wb").write(t.extractfile(m).read())'; \
             set -- --lock /sources/codex-rg-Cargo.lock ;; \
         *) set -- ;; \
     esac; \
-    if [ -x /opt/fabric/bin/nemo-relay ]; then set -- "$@" --sdist /sources/python-nemo-relay-source.tar.gz; fi; \
+    if [ -x /opt/fabric/bin/nemo-relay ] || find /opt/fabric/lib -maxdepth 3 -type d -name 'nemo_relay-*.dist-info' | grep -q .; then set -- "$@" --sdist /sources/python-nemo-relay-source.tar.gz; fi; \
     python3 /build/dependency_sources.py --sboms /opt/fabric/lib --cache /root/.cache/nemoclaw-crates \
         --upstream-notices /upstream-notices --output /sources/native-dependency-sources.tar.gz "$@"
 
@@ -330,6 +332,7 @@ RUN mkdir -p /src/cua \
 FROM base AS openclaw-relay-plugin
 ARG TARGETARCH
 COPY --from=sources \
+    /nemo-relay-0.11.3-source.tar.gz \
     /nemo-relay-openclaw-0.11.3.tgz \
     /nemo-relay-node-0.11.3.tgz \
     /nemo-relay-node-linux-x64-gnu-0.11.3.tgz \
@@ -341,6 +344,9 @@ RUN case "$TARGETARCH" in amd64) npm_arch=x64 ;; arm64) npm_arch=arm64 ;; *) exi
         "/opt/nemo-relay/plugins/openclaw/node_modules/nemo-relay-node-linux-${npm_arch}-gnu" \
     && tar -xzf /sources/nemo-relay-openclaw-0.11.3.tgz \
         -C /opt/nemo-relay/plugins/openclaw --strip-components=1 \
+    && tar -xOzf /sources/nemo-relay-0.11.3-source.tar.gz \
+        NeMo-Relay-2811816612ac7a784182423ced2ff8950f96af32/LICENSE \
+        > /opt/nemo-relay/plugins/openclaw/LICENSE \
     && tar -xzf /sources/nemo-relay-node-0.11.3.tgz \
         -C /opt/nemo-relay/plugins/openclaw/node_modules/nemo-relay-node --strip-components=1 \
     && tar -xzf "/sources/nemo-relay-node-linux-${npm_arch}-gnu-0.11.3.tgz" \
@@ -351,7 +357,8 @@ FROM interactive AS openclaw
 COPY --from=openclaw-upstream --chown=0:0 /app /app
 # OpenClaw's published image omits its license.
 COPY --from=sources --chmod=0644 /openclaw-LICENSE /opt/nemoclaw/source/openclaw-LICENSE
-COPY --from=openclaw-sources --chmod=0644 /sources/ubrn-source.tgz /sources/cua-driver-source.tar.gz /sources/README.md /opt/nemoclaw/source/openclaw/
+COPY --from=openclaw-sources --chmod=u=rwX,go=rX /sources/ubrn-source.tgz /sources/cua-driver-source.tar.gz /sources/README.md /opt/nemoclaw/source/openclaw/
+COPY --from=sources --chmod=u=rwX,go=rX /nemo-relay-0.11.3-source.tar.gz /opt/nemoclaw/source/openclaw/
 COPY --from=openclaw-relay-plugin /opt/nemo-relay /opt/nemo-relay
 RUN ln -s /app/openclaw.mjs /usr/local/bin/openclaw
 # catalog.py publishes this declaration: the files the adapter reads, which

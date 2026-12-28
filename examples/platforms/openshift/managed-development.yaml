@@ -51,6 +51,7 @@ spec:
           - /opt/fabric
           - /opt/nemoclaw
           - /app
+          - /opt/nemo-relay/plugins/openclaw
         read_write:
           - /sandbox
   # Each sandbox runs one independent agent using the shared inference profile.

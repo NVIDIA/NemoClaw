@@ -556,6 +556,10 @@
         "url": "https://codeload.github.com/NVIDIA/NeMo-Relay/tar.gz/7018fefc1b3d4ea4274cb9fbcf913b4e78241123",
         "sha256": "5116bb8a43615272f69c94e36ff705390530ab05bc7f6cc56722fb79e9f626a6"
       },
+      "nemo-relay-0.11.3-source.tar.gz": {
+        "url": "https://codeload.github.com/NVIDIA/NeMo-Relay/tar.gz/2811816612ac7a784182423ced2ff8950f96af32",
+        "sha256": "8150e890f4b2c50820c38a985f71f4a7157f6e0e4214fcd85f3a36901746c3d8"
+      },
       "nemo-relay-openclaw-0.11.3.tgz": {
         "url": "https://registry.npmjs.org/nemo-relay-openclaw/-/nemo-relay-openclaw-0.11.3.tgz",
         "sha256": "81547125f159190b45fb95f65221d5c2a965d11115b9e41f71b443970a10349c"

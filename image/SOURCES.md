@@ -27,7 +27,8 @@ The images separately retain the Rust standard-library notices; the standard-lib
 Every Fabric image retains `/opt/nemoclaw/source/native-dependency-sources.tar.gz`.
 It contains the original Cargo registry archives and OpenSSL releases identified by installed wheels' embedded SBOMs, verified against their SHA-256 pins.
 The Deep Agents and mini-swe-agent archives additionally retain their pinned tiktoken, ormsgpack, fastuuid, or LiteLLM source distributions where installed, and the registry dependencies recorded by those distributions' Cargo locks.
-Images that install the `nemo-relay` CLI also retain its matching 0.11.0 Python source distribution and the registry dependencies in its Cargo lock.
+Images that install the `nemo-relay` CLI or Python package also retain its matching 0.11.0 Python source distribution and the registry dependencies in its Cargo lock.
+The OpenClaw image additionally retains the matching `NVIDIA/NeMo-Relay` 0.11.3 source archive and the registry dependencies in its Cargo lock for the bundled `nemo-relay-node` native binding; see [OpenClaw Native Sources](fabric/OPENCLAW-SOURCES.md).
 Hermes regenerates the archive after installing its additional wheels.
 
 Extract the outer archive with `tar -xzf native-dependency-sources.tar.gz`; extract individual `.crate` files with the same command to read their original sources, notices, and copyright headers.

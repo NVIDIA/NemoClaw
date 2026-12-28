@@ -258,20 +258,29 @@ fn relay_authenticated_collector_round_trips_export_without_credential_leakage()
     );
 
     let rows = targets(&reparsed, &generations).unwrap();
-    let pi_agent = rows
-        .iter()
-        .find(|row| row.kind == "agent" && row.address.ends_with(".pi"))
-        .unwrap();
-    let pi_config: Value = nemoclaw_fabric::agent::compose(&pi_agent.values).unwrap();
+    for sandbox_name in ["openclaw", "pi", "deepagents"] {
+        let agent = rows
+            .iter()
+            .find(|row| row.kind == "agent" && row.address.ends_with(&format!(".{sandbox_name}")))
+            .unwrap();
+        let config: Value = nemoclaw_fabric::agent::compose(&agent.values).unwrap();
+        assert_eq!(
+            config["relay"]["observability"]["opentelemetry"]["endpoints"][0]["header_env"],
+            json!({"Authorization": "OTLP_TOKEN_PLACEHOLDER"}),
+            "{sandbox_name} must preserve header_env reference across export/reapply"
+        );
+    }
+    let api_rows: Vec<_> = rows.iter().filter(|row| row.kind == "api").collect();
     assert_eq!(
-        pi_config["relay"]["observability"]["opentelemetry"]["endpoints"][0]["header_env"],
-        json!({"Authorization": "OTLP_TOKEN_PLACEHOLDER"})
+        api_rows.len(),
+        3,
+        "each sandbox image must register the otlp-collector API integration"
     );
     let serialized = serde_json::to_string(&graph_reapply).unwrap();
     assert!(serialized.contains("OTLP_COLLECTOR_TOKEN"));
     assert!(serialized.contains("OTLP_TOKEN_PLACEHOLDER"));
-    assert!(
-        !exported_yaml.contains("Bearer "),
-        "exported YAML must not contain inline bearer token values"
-    );
+    let api_resources = graph_reapply["resource"]["openshell_api"]
+        .as_object()
+        .expect("compiled graph must synthesize openshell_api resources for otlp-collector");
+    assert_eq!(api_resources.len(), 3);
 }

@@ -209,7 +209,7 @@ The Deep Agents image installs `nemo-relay` 0.11.0 through Fabric's `relay` extr
 For local artifacts and OTLP export across OpenClaw, Pi, and Deep Agents:
 
 - Set `output_directory: /sandbox/artifacts/relay` on `atif` and `atof.sinks[]` so Relay writes inside writable sandbox storage.
-- Declare an explicit OpenShell network `grant` (for example `POST /v1/traces`) or a `kind: api` integration referenced by `opentelemetry.endpoints[].header_env`; NemoClaw grants no implicit egress for exporters.
+- Declare an explicit OpenShell network `grant` (for example `POST /v1/traces`) or a `kind: api` integration attached via `agent.integrationRefs` whose `sandboxEnv` is referenced by `opentelemetry.endpoints[].header_env`; NemoClaw grants no implicit egress for exporters.
 - Relay requires HTTPS for non-loopback OTLP endpoints unless `relay.observability.insecure_http_hosts` lists the collector host.
 
 See the [Relay example](../../examples/features/relay.yaml) and [Inspecting Agent Activity with Relay](../observability/troubleshooting.md#inspecting-agent-activity-with-relay).
