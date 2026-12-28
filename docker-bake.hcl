@@ -76,6 +76,16 @@ group "release-agents" {
   targets = ["deepagents", "hermes", "openclaw"]
 }
 
+# The native bundle from `cargo ci bundle`, or both unpacked Linux release
+# archives when staging the multi-platform index. Keep dist out of other builds.
+target "cli" {
+  context = "image/cli"
+  contexts = { bundles = "dist" }
+  platforms = [AGENT_PLATFORM]
+  tags = ["${IMAGE_PREFIX}:cli"]
+  attest = ["type=provenance,disabled=true"]
+}
+
 target "ollama-proxy" {
   context = "."
   dockerfile = "image/ollama-proxy/Dockerfile"

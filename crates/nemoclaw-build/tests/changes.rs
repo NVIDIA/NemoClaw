@@ -111,6 +111,7 @@ fn fixture_files() -> Vec<(String, String)> {
         ("LICENSE", "license\n".into()),
         ("docker-bake.hcl", "\n".into()),
         ("docs/guide.md", "# Guide\n".into()),
+        ("image/cli/Dockerfile", "FROM scratch\n".into()),
         ("image/fabric/Dockerfile", "FROM scratch\n".into()),
         ("ruff.toml", "\n".into()),
         ("image/vllm/Dockerfile", "FROM scratch\n".into()),
@@ -367,15 +368,25 @@ fn documentation_and_runtime_changes_select_only_affected_image_scans() {
     for (path, build, targets) in [
         ("docs/guide.md", false, vec![]),
         (".github/workflows/rust.yml", false, vec![]),
-        ("image/supervisor/Dockerfile", false, vec!["runtimes"]),
-        ("image/vllm/Dockerfile", false, vec!["vllm"]),
+        ("image/cli/Dockerfile", false, vec!["cli"]),
+        ("crates/nemoclaw-sdk/src/lib.rs", false, vec!["cli"]),
+        (
+            "image/supervisor/Dockerfile",
+            false,
+            vec!["runtimes", "cli"],
+        ),
+        ("image/vllm/Dockerfile", false, vec!["vllm", "cli"]),
         // The fixture proxy links the supervisor crate.
         (
             "crates/nemoclaw-runtime/src/lib.rs",
             true,
-            vec!["ollama-proxy", "runtimes"],
+            vec!["ollama-proxy", "runtimes", "cli"],
         ),
-        ("image/fabric/Dockerfile", true, vec!["release-agents"]),
+        (
+            "image/fabric/Dockerfile",
+            true,
+            vec!["release-agents", "cli"],
+        ),
         (
             "image/SOURCES.md",
             true,
@@ -403,12 +414,16 @@ fn documentation_and_runtime_changes_select_only_affected_image_scans() {
         let pins = serde_json::json!({"imageSources": {source: {"revision": "new"}}});
         write(repo.0.path(), "versions.json", &pins.to_string());
         let plan = repo.plan("HEAD", true);
-        assert_eq!(plan["scan_images"], serde_json::json!([target]), "{source}");
+        assert_eq!(
+            plan["scan_images"],
+            serde_json::json!([target, "cli"]),
+            "{source}"
+        );
     }
     write(repo.0.path(), "versions.json", "{");
     assert_eq!(
         repo.plan("HEAD", true)["scan_images"],
-        serde_json::json!(["release-agents", "ollama-proxy", "runtimes"])
+        serde_json::json!(["release-agents", "ollama-proxy", "runtimes", "cli"])
     );
 }
 
@@ -939,8 +954,8 @@ fn lockfile_content_changes_rebuild_the_retained_source_even_without_dependency_
     no_fallback(&plan);
     assert_eq!(plan["bundle"]["run"], true, "{plan}");
     assert_eq!(plan["lifecycle"]["run"], false, "{plan}");
-    // The packaged proxy and supervisor get Cargo-generated, per-package lockfiles.
-    assert_eq!(plan["scan_images"], serde_json::json!([]));
+    // Only the CLI bundle retains the whole workspace lockfile.
+    assert_eq!(plan["scan_images"], serde_json::json!(["cli"]));
 }
 
 #[test]

@@ -12,7 +12,8 @@ if [[ $TARGETS != '[]' ]]; then
   groups=()
   while IFS= read -r group; do groups+=("$group"); done < <(jq -r '.[]' <<< "$TARGETS")
   docker buildx bake --print "${groups[@]}" > "$RUNNER_TEMP/selected.json"
-  runtime_names=$(docker buildx bake --print runtimes | jq -ce '.group.runtimes.targets')
+  # The CLI uses the separate native build matrix, not the agent build.
+  runtime_names=$(docker buildx bake --print runtimes | jq -ce '.group.runtimes.targets + ["cli"]')
   names=$(jq -ce --argjson groups "$TARGETS" '
     . as $plan | [$groups[] as $g | ($plan.group[$g].targets // [$g])[]] | unique |
     select(length > 0 and all(.[]; . as $name | ($plan.target[$name].tags | length) > 0))

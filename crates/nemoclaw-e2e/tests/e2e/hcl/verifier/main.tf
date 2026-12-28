@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 terraform {
-  required_version = "= 1.13.11"
+  required_version = "= 1.13.12"
 }
 
 variable "context" {

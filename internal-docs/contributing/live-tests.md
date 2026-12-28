@@ -19,7 +19,8 @@ cargo ci bundle
 cargo ci live-kind
 ```
 
-The runner builds OpenClaw, exports its metadata bundle, loads it by digest, and installs the pinned Agent Sandbox prerequisite.
+CI runs each case in its own job. Locally, all selected cases share one cluster.
+For the host CLI cases, the runner builds OpenClaw, exports its metadata bundle, loads it by digest, and installs the pinned Agent Sandbox prerequisite.
 Meanwhile, the node pulls the pinned OpenShell gateway, supervisor, and sandbox images and the development issuer's image, so that no scenario's time includes those pulls.
 It then runs three [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
 The cases use caller-provisioned PVC subpaths for `/sandbox/artifacts`, `/sandbox/workspace`, and `/sandbox/.cache`; they do not qualify OpenShell's default workspace volume.
@@ -39,6 +40,11 @@ Another apply must then reuse that storage, refreshing rather than creating it a
 Marker files written to `/sandbox/artifacts` and `/sandbox/workspace` before destroy must survive in the replacement sandbox.
 The scenario destroys the redeployed workload before fixture cleanup, then the runner deletes the cluster.
 That a gateway trusts only the deployment's own issuer is a [contract check](integration-tests.md#openshell-provider-contract) of the rendered chart.
+
+In addition to the host CLI cases, `kind-kubernetes-in-cluster` runs the CLI in pods. It uses the same cluster setup and loads the `cli` image built from this run's bundle, even when it reuses a previously built agent image.
+The [example Jobs](../../examples/platforms/kubernetes/in-cluster/README.md) run in a separate namespace with the example's service account, RBAC and state claim.
+They mount the fixture's OIDC token and inference key from a Secret and use the gateway Service without a port forward.
+`cargo ci live-kind --hcl-cases kind-kubernetes-in-cluster` runs just this case.
 
 The `kind-kubernetes-oidc` scenario deploys two agents, `assistant` and `researcher`, in a namespace that carries OpenShift's UID range, each sandbox granting one endpoint named for it so that no two have the same policy.
 It deploys with `kubernetes`, because kind can't run a managed `openshift` gateway: that gateway leaves its `fsGroup` for OpenShift to assign, and without one it can't read its signing key.
@@ -127,6 +133,7 @@ Run blocks call these modules:
 | Module | What it does |
 |---|---|
 | `tests/e2e/hcl/cli` | Runs one bundled `nemoclaw` command, `plan`, `apply`, or `destroy`, on the case's document or a copy with changed agent fields, and reports its exit status, error, and JSON result, and the sandbox ID, agent runtime ID, and agent's sandbox ID that the state records for each sandbox afterward. |
+| `tests/e2e/hcl/job` | Runs one CLI command in a new Job through `in_cluster::job` and reads its JSON result from the pod log. |
 | `tests/e2e/hcl/verifier` | Invokes agents through `hcl_live::probe` and reports targets without a reply, without an expected one-word answer, or from an unexpected runtime. |
 | `tests/e2e/hcl/volume` | Before a Docker case's first apply, creates each named volume that its sandboxes mount, with the bundled Docker provider, as a platform provides one: with OpenShell's default approval labels for the deployment's workspace and its root owned by the given sandbox identity. NemoClaw's destroy leaves the volumes, and the test removes them when the case ends. |
 | `tests/e2e/hcl/command` | Runs one fixed command per target in a named sandbox through `hcl_live::command`, with the pinned OpenShell CLI's `openshell sandbox exec`, or on a managed Kubernetes gateway with the gateway's exec through the SDK's port-forward, and reports targets whose command exits nonzero, or whose output lacks the expected text or contains the forbidden text. A target without a sandbox runs the OpenShell CLI itself on a Docker case's gateway, such as `openshell sandbox list --ids`. Reports hold only the exit status and whether the output matched; the output stays in the run's private `work` directory. |
@@ -140,11 +147,12 @@ Run blocks call these modules:
 | `docker-openclaw-hermes-interfaces` | `cargo ci live-docker` | OpenClaw's Control UI and Hermes's API server and dashboard through the reported forward and token, and OpenClaw's and Hermes's terminal UIs through `openshell sandbox exec --tty`, on a stub model that requires the run's key, with replies that name the skills each harness offers from its mounted volumes, Hermes's dashboard opening a skill as its volume holds it, and Hermes's browser chat answering a prompt through `/api/pty`; no token from a token file in the deployment's state or apply's output; OpenClaw, and a second Hermes agent's API server, answering through an `anthropic` provider, which sends the key in `x-api-key`; in OpenClaw's sandbox and the first Hermes sandbox, a writable workspace, writable skill volumes, and no model key in the environment; in OpenClaw's sandbox, a granted endpoint reached. Then one change to the `claw` and `hermes` agents' instructions replaces both their sandboxes: each agent answers from its new runtime, `hermes-messages` keeps its binding, and each new sandbox keeps the caller's volumes and, for Hermes, its kept native home with the terminal UI's prompt ([Agent Interfaces](#agent-interfaces)). |
 | `docker-dummy` | `cargo ci live-docker` | The [dummy agent](#dummy-agent-lifecycle); its configured reply before and after a redeploy that reuses the gateway's storage, a workspace file on a named volume that survives the destroy and redeploy, and sandbox requests that an external middleware allows, denies, fails on (blocked by the fail-closed binding), or, for an excluded destination, never sees. |
 | `kind-kubernetes-development` | `cargo ci live-kind` | One agent with the `kubernetes` target and the development authentication profile [on kind](#kubernetes-gateway-without-the-helm-cli), applied with no `PATH`; it answers with the stub's reply before and after a redeploy that reuses the gateway's storage, and its sandbox's explicit policy lets `python3` reach the stub's `/health` and refuses an undeclared in-cluster address. |
+| `kind-kubernetes-in-cluster` | `cargo ci live-kind` | Plan and apply from Jobs, a second apply with no changes, then destroy retaining only the gateway storage. |
 | `kind-kubernetes-oidc` | `cargo ci live-kind` | Two agents [on kind](#kubernetes-gateway-without-the-helm-cli) in a namespace with OpenShift's UID range, from a private registry's image, behind a gateway that accepts an existing OIDC issuer's tokens and that the chart's NodePort Service publishes at the node's address; apply goes through the port-forward, and each agent answers the stub's reply through the published address. |
 | `kind-kubernetes-external` | `cargo ci live-kind` | One agent [on kind](#kubernetes-gateway-without-the-helm-cli) on an external gateway that the pinned chart installs with its own PKI, an existing OIDC issuer's tokens, and a NodePort Service at the node's address; NemoClaw reaches it only through the endpoint, the chart's CA, and the token, the agent answers the stub's reply, and destroy keeps nothing. |
 | `openshift-oidc` | By hand on OpenShift | The same two agents with the `openshift` target [on OpenShift](#openshift-gateway), whose `restricted-v2` constraint assigns the gateway its UID and `fsGroup`, behind the chart's pass-through Route; each answers with the stub's reply through the Route's host. |
 
-Every scenario checks the same successful path:
+Except for the in-cluster Job case, the scenarios check this successful path:
 
 1. The bundled CLI applies the case.
 2. After the apply process exits, the agent replies from its recorded runtime, with the expected answer when the case names one.

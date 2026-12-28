@@ -20,6 +20,7 @@ Every entry except `developmentIssuer` also has a `version`.
 
 | Component | Version | Pin |
 |---|---|---|
+| `cli`, the [Linux runner](../build-deploy/kubernetes.md#running-nemoclaw-in-a-pod) with the full CLI bundle | The release's tag | `image` |
 | `opentofu` | OpenTofu | `archives` |
 | `dockerProvider`, `helmProvider` | The Docker and Helm providers | `archives` |
 | `gateway`, `supervisor`, `sandboxRuntime` | OpenShell | `image` |

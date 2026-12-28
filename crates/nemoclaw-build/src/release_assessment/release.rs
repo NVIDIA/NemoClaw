@@ -70,6 +70,7 @@ pub fn catalog(
                 name,
                 "dummy"
                     | "ollama-proxy"
+                    | "cli"
                     | "vllm"
                     | "ollama"
                     | "llama-cpp"
@@ -91,7 +92,8 @@ pub fn catalog(
         .iter()
         .cloned()
         .chain(
-            std::iter::once("ollama-proxy")
+            ["ollama-proxy", "cli"]
+                .into_iter()
                 .chain(RELEASE_RUNTIMES)
                 .map(str::to_string),
         )
@@ -283,19 +285,22 @@ mod tests {
                 "hermes",
                 "pi",
                 "ollama-proxy",
+                "cli",
                 "vllm",
                 "ollama",
                 "llama-cpp"
             ]
         );
         assert!(catalog(&bytes, &"c".repeat(40), &source).is_err());
-        let bad = serde_json::to_vec(&json!({
-            "candidate_revision": candidate,
-            "source_revision": source,
-            "agents": ["dummy"]
-        }))
-        .unwrap();
-        assert!(catalog(&bad, &candidate, &source).is_err());
+        for reserved in ["dummy", "cli"] {
+            let bad = serde_json::to_vec(&json!({
+                "candidate_revision": candidate,
+                "source_revision": source,
+                "agents": [reserved]
+            }))
+            .unwrap();
+            assert!(catalog(&bad, &candidate, &source).is_err());
+        }
     }
 
     #[test]
@@ -441,8 +446,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_final_release_publishes_only_images_a_release_candidate_staged() {
-        use std::process::Command;
+    fn only_the_tagged_runner_may_differ_from_the_rescanned_candidate() {
+        use std::{fs, process::Command};
         let workflow: Value =
             serde_saphyr::from_str(include_str!("../../../../.github/workflows/release.yml"))
                 .unwrap();
@@ -454,37 +459,51 @@ mod tests {
             .unwrap()["run"]
             .as_str()
             .unwrap();
-        let inventory = |images: &[(&str, &[&str])]| {
-            let images: Vec<Value> = images
-                .iter()
-                .map(|(name, platforms)| {
-                    json!({
-                        "name": name,
-                        "repository": format!("ghcr.io/nvidia/nemoclaw/v1/{name}"),
-                        "index_digest": "sha256:index",
-                        "manifests": {"manifests": platforms.iter().map(|d| json!({"digest": d})).collect::<Vec<_>>()},
-                    })
-                })
-                .collect();
-            serde_json::to_vec(&images).unwrap()
+        let image = |name: &str, version: &str| {
+            let manifests = ["amd64", "arm64"].map(|arch| {
+                json!({"platform": {"os": "linux", "architecture": arch},
+                    "digest": format!("sha256:{version}-{arch}")})
+            });
+            json!({"name": name, "repository": format!("ghcr.io/nvidia/nemoclaw/v1/{name}"),
+                "index_digest": format!("sha256:{version}"), "manifests": {"manifests": manifests}})
         };
-        let tested = inventory(&[("pi", &["sha256:a", "sha256:b"]), ("proxy", &["sha256:c"])]);
-        let reordered = inventory(&[("proxy", &["sha256:c"]), ("pi", &["sha256:b", "sha256:a"])]);
-        let changed = inventory(&[("pi", &["sha256:a", "sha256:d"]), ("proxy", &["sha256:c"])]);
-        for (rc, scanned, allowed) in [
-            ("v0.1.1-rc.2", hash(&tested), true),
-            ("v0.1.1-rc.2", hash(&reordered), false),
-            ("v0.1.1-rc.2", hash(&changed), false),
-            ("v0.1.10-rc.1", hash(&tested), false),
-            ("v0.1.1-rc.2", String::new(), false),
+        let agent = image("hermes", "agent");
+        let runner = image("cli", "final");
+        let candidate = json!([agent, image("cli", "rc")]).to_string();
+        let release = json!([agent, runner]);
+        let mut incomplete = release.clone();
+        incomplete[1]["manifests"]["manifests"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        let mut changed = release.clone();
+        changed[0]["manifests"]["manifests"][0]["digest"] = json!("sha256:other");
+        let mut renamed = release.clone();
+        renamed[1]["repository"] = json!("ghcr.io/nvidia/nemoclaw/v1/other");
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("pins")).unwrap();
+        fs::write(root.path().join("rc-inventory.json"), &candidate).unwrap();
+        let scanned = hash(candidate.as_bytes());
+        let rc = "v0.1.1-rc.2";
+        for (tag, checksum, staged, allowed) in [
+            (rc, &scanned, release.clone(), true),
+            (rc, &scanned, json!([runner, agent]), false),
+            (rc, &scanned, changed, false),
+            (rc, &scanned, renamed, false),
+            (rc, &scanned, incomplete, false),
+            (rc, &scanned, json!([agent]), false),
+            ("v0.1.10-rc.1", &scanned, release.clone(), false),
+            (rc, &hash(b"other"), release.clone(), false),
+            (rc, &String::new(), release, false),
         ] {
+            fs::write(root.path().join("pins/inventory.json"), staged.to_string()).unwrap();
             let output = Command::new("/bin/bash")
                 .args(["-euo", "pipefail", "-c", script])
                 .env_clear()
+                .env("RUNNER_TEMP", root.path())
                 .env("TAG", "v0.1.1")
-                .env("RC", rc)
-                .env("SCANNED_INVENTORY", scanned)
-                .env("INVENTORY_SHA256", hash(&tested))
+                .env("RC", tag)
+                .env("SCANNED_INVENTORY", checksum)
                 .output()
                 .unwrap();
             assert_eq!(output.status.success(), allowed, "{output:?}");

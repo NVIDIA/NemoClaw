@@ -10,7 +10,7 @@
 # private, and the module's output names only the targets that failed.
 
 terraform {
-  required_version = "= 1.13.11"
+  required_version = "= 1.13.12"
 }
 
 variable "context" {

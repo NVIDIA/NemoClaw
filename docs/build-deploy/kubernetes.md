@@ -26,7 +26,7 @@ Choose an external gateway for production, when a gateway operator already runs 
 
 Both cases need the following before the first plan:
 
-- Install the NemoClaw bundle, as [Installing the CLI](../get-started/install.md) describes, or [build one from source](build.md#building-a-native-bundle).
+- [Install the CLI bundle](../get-started/install.md), [build one from source](build.md#building-a-native-bundle), or use the [CLI runner image](#running-nemoclaw-in-a-pod).
 - Put the agent images in a registry the cluster can pull from, and get each image's metadata bundle, as [Preparing Agent Images](#preparing-agent-images) describes.
 - Provide an inference endpoint that the sandboxes can reach from inside the cluster, such as [a model server you run in the cluster](#using-a-model-server-in-the-cluster), because Kubernetes does not support managed model services under `spec.services` ([#12641](https://github.com/NVIDIA/NemoClaw/issues/12641)).
 - [Size the cluster](#sandbox-count-and-cluster-size) for the sandboxes you declare, at most 256 per document.
@@ -323,50 +323,20 @@ Changing `resources` restarts the gateway, and its sandboxes and agents keep run
 
 ### Running NemoClaw in a Pod
 
-When `nemoclaw` runs in a pod, such as a CI job, omit the target's `kubeconfig` and `context`, and NemoClaw connects as the pod's service account, with the token and CA that Kubernetes mounts in `/var/run/secrets/kubernetes.io/serviceaccount/`.
-Where `KUBERNETES_SERVICE_HOST` or `KUBERNETES_SERVICE_PORT` is unset, as outside a pod, plan then fails with `the pod's in-cluster Kubernetes configuration is missing`.
-In the pod, omit `--kubeconfig` and `--context` from the `kubectl` commands on this page.
-No automated test runs NemoClaw in a pod, and the following rules are untested on clusters other than kind ([current limits](../resources/limits.md#platforms-models-and-placement)).
+Follow [Run NemoClaw as Kubernetes Jobs](../../examples/platforms/kubernetes/in-cluster/README.md) to plan, apply, reapply, and destroy from a pipeline.
+Use `components.cli.image` from the release's [version-pins.json](../reference/compatibility.md#using-one-release-together) for all the Jobs. The Linux AMD64 and ARM64 images contain the same bundle as their corresponding CLI archives, with `nemoclaw` as the entrypoint.
+The image runs as UID 10001 by default. On OpenShift, let `restricted-v2` assign the pod's UID and group as the example describes.
 
-To run NemoClaw in a pod, follow these steps:
+For a managed gateway in the same cluster, omit `kubeconfig` and `context`.
+Kubernetes mounts the service account token and CA in `/var/run/secrets/kubernetes.io/serviceaccount/`; leave token mounting enabled.
+Without `KUBERNETES_SERVICE_HOST` or `KUBERNETES_SERVICE_PORT`, plan fails with `the pod's in-cluster Kubernetes configuration is missing`.
+NemoClaw dials `https://<release>.<namespace>.svc:8080` directly, so allow DNS and egress to the Service. The Jobs need no `pods/portforward` permission.
 
-1. Create the deployment's namespace, which NemoClaw then binds, and a service account for the pod in it.
-   Kubernetes mounts the account's token unless the pod or the account sets `automountServiceAccountToken: false`.
-2. Create a ClusterRole with the following rules, which include the chart's own, because Kubernetes lets an account create a Role or ClusterRole only with rules it holds itself:
-
-   ```yaml
-   rules:
-     # NemoClaw's own rule, which the chart's ClusterRole also grants.
-     - {apiGroups: [""], resources: [namespaces], verbs: [get]}
-     - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles, clusterrolebindings], verbs: [get, create, delete]}
-     # Granted by the chart's ClusterRole.
-     - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
-     - {apiGroups: [node.k8s.io], resources: [runtimeclasses], verbs: [get]}
-     - {apiGroups: [scheduling.k8s.io], resources: [priorityclasses], verbs: [get]}
-     - {apiGroups: [authentication.k8s.io], resources: [tokenreviews], verbs: [create]}
-   ```
-
-3. Create a Role in the namespace with the following rules:
-
-   ```yaml
-   rules:
-     - {apiGroups: [""], resources: [configmaps, serviceaccounts, services], verbs: [get, create, delete]}
-     - {apiGroups: [""], resources: [secrets], verbs: [get, list, create, update, delete]}
-     - {apiGroups: [apps], resources: [deployments, statefulsets], verbs: [get, create, delete]}
-     - {apiGroups: [batch], resources: [jobs], verbs: [get, watch, create, delete]}
-     - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, create, delete]}
-     - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, create, delete]}
-     # Granted by the chart's Roles.
-     - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, patch, delete]}
-     - {apiGroups: [""], resources: [events], verbs: [get, list, watch]}
-     - {apiGroups: [agents.x-k8s.io], resources: [sandboxes, sandboxes/status], verbs: [get, list, watch, create, update, patch, delete]}
-     # Granted by the chart's Role when allow_driver_config is true.
-     - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get]}
-   ```
-
-4. Bind the ClusterRole with a ClusterRoleBinding, and the Role with a RoleBinding in the namespace, both to the service account.
-5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and each credential that the document's references name, in `NAME` or in a mounted file whose path `NAME_FILE` holds ([Credential Resolution](../reference/cli.md#credential-resolution)).
-   Without `kubeconfig`, NemoClaw dials the gateway's Service, `https://<release>.<namespace>.svc:8080`, so the pod needs DNS and egress to that port.
+The [RBAC manifest](../../examples/platforms/kubernetes/in-cluster/manifests/rbac.yaml) binds a ClusterRole and a Role in the deployment namespace to the runner's service account.
+They include the chart's rules because Kubernetes lets an account grant only permissions it holds.
+The Jobs mount the deployment and image metadata from a ConfigMap and credentials from a Secret through [`NAME_FILE`](../reference/cli.md#credential-resolution).
+Keep the [state claim](../../examples/platforms/kubernetes/in-cluster/manifests/state.yaml) across Jobs and run only one Job at a time per deployment.
+The live kind case uses these manifests with an OIDC issuer. Other clusters are [untested](../resources/limits.md#platforms-models-and-placement).
 
 These rules cover plan, a first apply, export, and destroy with `workspace_mode: shared`, which NemoClaw sets, and OpenShell's default supervisor topology, but not what the chart's Roles and PodDisruptionBudget need with `supervisor_topology: gateway`.
 They grant no `patch` or `update` on the chart's StatefulSets, Deployments, Services, or ConfigMaps, so if an apply that upgrades the gateway's release, such as after a `resources` or `spec.gateway.config` change, fails with a permission error, add those verbs to the Role.
@@ -415,13 +385,13 @@ To change one of them before any apply, plan again with a new state directory, a
 
 From the directory holding `deployment.yaml`, follow these steps:
 
-1. Set the variables that the document names, such as these for the example without a client certificate:
+1. Set the variables that the document names. For example, after [getting an access token](#authenticating-through-an-existing-oidc-issuer), use the following for a gateway without a client certificate:
 
    ```sh
-   export GATEWAY_TOKEN="$(REPLACE_WITH_TOKEN_COMMAND)"
+   export GATEWAY_TOKEN="$NEMOCLAW_GATEWAY_TOKEN"
    export GATEWAY_CA="$PWD/gateway-ca.pem"
    export NEMOCLAW_AGENT_IMAGE_METADATA="$PWD/openclaw.metadata.json"
-   export INFERENCE_API_KEY="$(REPLACE_WITH_KEY_COMMAND)"
+   export INFERENCE_API_KEY_FILE=/run/secrets/inference-key
    ```
 
    Plan and apply ask for an unset variable that they read, and with `--non-interactive` fail instead ([Credential Resolution](../reference/cli.md#credential-resolution)).

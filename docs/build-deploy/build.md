@@ -27,6 +27,7 @@ The following table lists what this guide builds and which deployments need each
 | Artifact | Build Host | Result | Needed By |
 |---|---|---|---|
 | [Native bundle](#building-a-native-bundle) | The client's platform, or another target with its toolchain | `dist/PLATFORM`, with the CLI in `dist/PLATFORM/bin` | Every deployment, through the CLI or the [Rust SDK](../reference/sdk.md) |
+| [CLI runner image](#building-the-cli-runner-image) | Linux ARM64 or AMD64 with Docker Buildx and a matching native bundle | `nc-fabric:cli` | [Running the CLI in a pod](kubernetes.md#running-nemoclaw-in-a-pod) or a pipeline |
 | [Agent image](#building-agent-images) | Linux ARM64 or AMD64 engine, matching the sandbox host; includes Docker Desktop ARM64 for the macOS Hermes path | A local image such as `nc-fabric:openclaw`, selected by digest in `sandboxes.<name>.image.ref` | Every sandbox |
 | [Runtime image](#building-a-runtime-image) | Native Linux ARM64 or AMD64, matching the model host | A local image such as `nc-prototype-vllm:rust-v1`, selected by digest in `spec.services.<name>.image` | Deployments with a managed vLLM, Ollama, or llama.cpp service |
 
@@ -195,6 +196,19 @@ Before you operate it with a bundle built from a different pin, refer to [the ch
 | `source inputs changed during the build; no artifact published` | A source file changed while the builder assembled the bundle | Finish editing, then run the bundle command again |
 | The SDK rejects a manifest that omits the schema | The bundle was created before schema packaging | Rebuild the bundle |
 | The SDK rejects a schema or other file that fails its recorded hash, or a bundle without the pinned Helm provider or its license | A bundle file changed or is missing | Rebuild the bundle, and keep it unchanged during operations |
+
+## Building the CLI Runner Image
+
+After building a Linux bundle, package it for the same platform:
+
+```sh
+docker buildx bake cli --load
+docker run --rm nc-fabric:cli --version
+```
+
+Bake copies `dist/linux_amd64` or `dist/linux_arm64` into `/opt/nemoclaw` on Ubuntu 24.04 without recompiling it.
+The version must match the native CLI's. The entrypoint is `nemoclaw`; pass its subcommand and arguments after the image name.
+For a read-only root filesystem, mount writable scratch space at `/tmp` and a persistent volume for `--state-dir`, as the [Job example](../../examples/platforms/kubernetes/in-cluster/README.md) does.
 
 ## Building Agent Images
 

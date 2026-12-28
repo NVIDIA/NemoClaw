@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 terraform {
-  required_version = "= 1.13.11"
+  required_version = "= 1.13.12"
 }
 
 # Set by hcl_live::case. Each module declares the fields it reads.

@@ -17,6 +17,9 @@ pub fn yaml_files(directory: &Path) -> Vec<PathBuf> {
             continue;
         }
         if entry.file_type().unwrap().is_dir() {
+            if path.ends_with("platforms/kubernetes/in-cluster/manifests") {
+                continue;
+            }
             files.extend(yaml_files(&path));
         } else if path
             .extension()

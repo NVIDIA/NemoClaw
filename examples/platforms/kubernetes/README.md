@@ -11,6 +11,7 @@ Choose an example, copy it to your own deployment directory, and replace the val
 | File | Gateway | Agents and inference | What it shows |
 |---|---|---|---|
 | [managed-development.yaml](managed-development.yaml) | Managed, `development` profile | Three OpenClaw agents on hosted NVIDIA inference | The guide's starting point |
+| [in-cluster/](in-cluster/README.md) | Managed, `development` profile | One OpenClaw agent on hosted NVIDIA inference | Run the CLI from Jobs with a service account, a mounted Secret, and persistent state |
 | [sandbox-placement.yaml](sandbox-placement.yaml) | Managed, `development` profile | One OpenClaw agent on hosted NVIDIA inference | A node selector, a toleration, CPU and memory requests and limits, and the StorageClass and size of the sandbox's claim |
 | [published-nodeport.yaml](published-nodeport.yaml) | Managed, `oidc` profile | One OpenClaw agent on hosted NVIDIA inference | A gateway that a NodePort Service publishes, for the OpenShell CLI |
 | [published-route.yaml](../openshift/published-route.yaml) | Managed on OpenShift, `oidc` profile | One OpenClaw agent on hosted NVIDIA inference | A gateway that a pass-through OpenShift Route publishes, for the OpenShell CLI |
@@ -26,7 +27,11 @@ Choose an example, copy it to your own deployment directory, and replace the val
 [OpenShift examples](../openshift/README.md) holds `published-route.yaml` and the OpenShift versions of `managed-development.yaml` and `external-gateway.yaml`.
 [Deploying to OpenShift](../../../docs/build-deploy/openshift.md) describes what differs on OpenShift.
 
-## What Is Tested
+## Testing the Runner Jobs
+
+The live kind suite uses the [in-cluster manifests](in-cluster/README.md) with its own [OIDC deployment and stub model](../../../crates/nemoclaw-e2e/cases/kind-kubernetes-in-cluster.yaml).
+
+## Testing NemoClaw Deployment Documents
 
 Unit tests check every NemoClaw document here against the schema and compile it.
 Integration scenarios plan `hosted-nvidia.yaml` and `hosted-nvidia.tf`, and run `external-gateway.yaml` against a fake gateway that requires its TLS and bearer token.
