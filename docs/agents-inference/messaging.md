@@ -20,7 +20,7 @@ Run an example with the [shared run procedure](../../examples/README.md#prepare-
 Replace the IDs in an example with your own; its channel's section names them.
 Give each deployment its own bot: the examples assume that one agent receives the bot's messages.
 
-A reply has been verified for the Slack, Discord, and Telegram examples and for the Hermes Teams example; [#14986](https://github.com/NVIDIA/NemoClaw/issues/14986) tracks the rest.
+A reply has been verified for the Slack, Discord, and Telegram examples and for the Hermes Teams example, and not for the OpenClaw Teams example.
 The Telegram and Teams sections say what is untested for each.
 
 ## Parts of a Channel Configuration
