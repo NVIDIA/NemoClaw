@@ -52,5 +52,6 @@ RUN --network=none --mount=type=cache,target=/target \
     cargo test --locked --offline --release --target-dir /target
 
 FROM scratch AS runtime
+LABEL org.nemoclaw.backend="ollama-proxy"
 COPY --from=build /out/ /
 ENTRYPOINT ["/usr/local/bin/nemoclaw-ollama-proxy"]

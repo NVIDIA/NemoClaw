@@ -38,8 +38,8 @@ pub use journey_state::{
     JourneyResolution, JourneyState,
 };
 pub use managed_models::{
-    ManagedModelEntry, ManagedServiceKind, QualifiedManagedModel, managed_model_label,
-    qualifying_models,
+    LocalOllamaModel, LocalOllamaObservation, ManagedModelEntry, ManagedServiceKind,
+    QualifiedManagedModel, managed_model_label, qualifying_models,
 };
 pub use network_presets::{
     DEFAULT_NETWORK_TIER, NETWORK_TIERS, NetworkPreset, NetworkTier, network_presets,
