@@ -1487,6 +1487,17 @@ The coverage disposition is:
 | A live Brave result, model-generated search title, and Brave service reachability | Removed from the gate. These depended on third-party availability and quota; mocked coverage does not claim to qualify the live Brave service. |
 | Brave-specific export assertion helper and its self-tests | `braveExportOutcome` reads the export result for `brave-search`; `brave-search-isolation.test.ts` covers its refusal, success, and leaked-key cases. |
 
+### Tavily Search export coverage
+
+The `tavily-search-export-openclaw` and `tavily-search-export-hermes` targets each onboard a real Classic sandbox with a synthetic Tavily credential and run `nemoclaw config export` on it with stdout output.
+`test/e2e/fixtures/tavily-backend.ts` routes onboarding's Tavily key validation to a loopback backend through a test-only curl wrapper, and its Node preload refuses the optional in-sandbox Tavily probe, curl for OpenClaw and Python for Hermes, without sending it.
+The test first requires one authenticated validation request and one refused probe, so a silently disabled provider cannot pass.
+On Docker, the YAML must write Tavily as a v1 `kind: api` integration with `POST /search` and `POST /extract` rules and `TAVILY_API_KEY`, and the agent must reference it.
+The OpenClaw export must also load the Tavily plugin from the read-only plugin volume at `/sandbox/plugins`; the Hermes export needs no plugin.
+The synthetic key must not appear in the output.
+On Podman, export must refuse.
+`test/onboarding/tavily-search-integration.test.ts` runs the production key validation against the loopback backend, and `test/e2e/support/tavily-search-export.test.ts` covers the preload and the export outcome helper.
+
 The common-egress targets retain their live network policy and agent-fetch boundaries.
 They disable optional search explicitly and use the `nvidia-inference` profile.
 The weather case checks five initial presets, then the added weather preset and its verified agent fetch.
