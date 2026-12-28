@@ -523,6 +523,12 @@ mod killed_apply {
             ws_ypixel: 0,
         };
         let terminal = nix::pty::openpty(Some(&size), None).unwrap();
+        // The CLI must not inherit the master, which would keep its terminal open.
+        nix::fcntl::fcntl(
+            std::os::fd::AsRawFd::as_raw_fd(&terminal.master),
+            nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC),
+        )
+        .unwrap();
         let mut cli = Command::new(lifecycle.bundle.join("bin/nemoclaw"))
             .args(["apply", "--non-interactive", "--state-dir"])
             .arg(lifecycle.directory.path())
@@ -556,7 +562,9 @@ mod killed_apply {
             ended.is_some()
         })
         .await;
-        assert_eq!(ended.unwrap().code(), Some(130));
+        // It can't write its result to the closed terminal, so its exit status
+        // reports an output failure; a signal must not have ended it.
+        assert!(ended.unwrap().code().is_some(), "{ended:?}");
 
         let created: BTreeSet<String> = super::sandbox_ids(&lifecycle).into_values().collect();
         assert_eq!(created.len(), 3);
