@@ -122,12 +122,16 @@ describe("inference-switch catalogue boundary", () => {
     expect(rebuild.testFile).toBe("test/e2e/live/hermes-inference-switch.test.ts");
   });
 
-  it("selects the Hermes native NVIDIA switch target when the hosted export helper changes (#15307)", () => {
-    expect(
-      catalogueTargetsForChangedFiles([
-        "test/e2e/live/config-export/config-export-inference-hosted.ts",
-      ]).map((target) => target.id),
-    ).toContain("hermes-inference-switch");
+  it.each([
+    "test/e2e/live/config-export/config-export-inference-hosted.ts",
+    "test/e2e/live/config-export/config-export-validation.ts",
+    "src/lib/actions/config/export.ts",
+    "src/lib/adapters/config/live-export-source.ts",
+    "src/lib/domain/config/verify-export-source.ts",
+  ])("selects the Hermes native NVIDIA switch target when %s changes (#15307)", (changedFile) => {
+    expect(catalogueTargetsForChangedFiles([changedFile]).map((target) => target.id)).toContain(
+      "hermes-inference-switch",
+    );
   });
 
   it("selects the public Super VL model for both native NVIDIA switch targets", () => {

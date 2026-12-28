@@ -59,6 +59,9 @@ import {
 } from "./public-nvidia-switch-provider.ts";
 
 const TIMEOUT_MS = testTimeout(45 * 60_000);
+// Onboarding, one cold build of the pinned v1 parser (capped at 15 minutes), and the export.
+// The job budget in tools/e2e/target-catalogue.mts reserves this for each export test.
+const EXPORT_TEST_TIMEOUT_MS = 20 * 60_000;
 const MOCK_BASELINE_API_KEY = "hermes-inference-switch-baseline-credential";
 const MOCK_BASELINE_MODEL = "hermes-inference-switch-baseline-model";
 const HERMES_DASHBOARD_INTERNAL_PORT =
@@ -593,7 +596,7 @@ test(
 test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
   "Hermes exports native NVIDIA Endpoints to v1 YAML (#15307)",
   {
-    timeout: testTimeout(30 * 60_000),
+    timeout: EXPORT_TEST_TIMEOUT_MS,
     meta: {
       e2ePhases: [
         "onboard hermes on native NVIDIA Endpoints",
@@ -636,7 +639,7 @@ test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
 test.skipIf(SWITCH_PROVIDER !== PUBLIC_NVIDIA_SWITCH_PROVIDER)(
   "OpenClaw exports native NVIDIA Endpoints to v1 YAML (#15307)",
   {
-    timeout: testTimeout(30 * 60_000),
+    timeout: EXPORT_TEST_TIMEOUT_MS,
     meta: {
       e2ePhases: [
         "onboard openclaw on native NVIDIA Endpoints",

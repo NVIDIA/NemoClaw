@@ -3097,11 +3097,13 @@ The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on
 
 [`config-export-inference-hosted.ts`](live/config-export/config-export-inference-hosted.ts) checks a
 native hosted route after onboarding. It runs the installed Classic export, parses the unedited YAML
-with the export contract, and requires one primary route that selects the
+with the export contract and the pinned v1 parser, and requires one primary route that selects the
 named hosted provider with the expected endpoint, model, and credential reference. The YAML must not
 contain a managed service or the credential value. Every case exports before any rebuild or route
-change, because export refuses a rebuilt sandbox. TC-INF-07 and TC-INF-07H export their
-`NEMOCLAW_PROVIDER=openrouter` sandbox before their rebuild checks. The OpenClaw and
+change. In E2E run 51124671804, export refused both OpenRouter sandboxes after their rebuild because
+their managed startup profile no longer matched the one v1 export supports; the cause is not yet
+known. TC-INF-07 and TC-INF-07H export their `NEMOCLAW_PROVIDER=openrouter` sandbox before their
+rebuild checks. The OpenClaw and
 Hermes NVIDIA Endpoints cases each onboard a separate `NEMOCLAW_PROVIDER=build` sandbox and run only
 in the native NVIDIA variant of `hermes-inference-switch`. The OpenClaw case selects text-only input
 because export refuses image input. Onboarding needs the provider key to verify the route; the

@@ -6,7 +6,7 @@
  *
  * The caller onboards a managed-image OpenClaw or Hermes sandbox on a hosted provider and states
  * the route it selected. This helper exports that sandbox, parses the unedited YAML with the export
- * contract, and checks that the route still names the selected provider,
+ * contract and the pinned v1 parser, and checks that the route still names the selected provider,
  * endpoint, model, and credential reference without a managed service or credential value.
  */
 
@@ -16,11 +16,17 @@ import {
   NVIDIA_HOSTED_NATIVE_ENDPOINT,
 } from "../../../../src/lib/inference/native-nvidia/contract.ts";
 import { OPENROUTER_SMOKE } from "../../../../tools/e2e/hosted-provider-smoke.mts";
+import {
+  createV1ParseConsumer,
+  summarizeV1Parse,
+  type V1ParseSummary,
+} from "../../../support/v1-parse-consumer.ts";
 import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
 import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import type { SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
+import { expectedExportImageRef } from "../../fixtures/config-export-image-evidence.ts";
 import { expect } from "../../fixtures/e2e-test.ts";
 import type { TestProgress } from "../../fixtures/progress.ts";
 import type { RuntimeProviderPrerequisite } from "../../fixtures/runtime-provider.ts";
@@ -97,6 +103,7 @@ interface HostedInferenceExportEvidence {
   readonly endpointMatches: boolean;
   readonly credentialReferenceMatches: boolean;
   readonly noManagedService: boolean;
+  readonly pinnedV1SandboxMatches: boolean;
 }
 
 const PASSING_HOSTED_INFERENCE_EXPORT_EVIDENCE: HostedInferenceExportEvidence = {
@@ -111,6 +118,7 @@ const PASSING_HOSTED_INFERENCE_EXPORT_EVIDENCE: HostedInferenceExportEvidence = 
   endpointMatches: true,
   credentialReferenceMatches: true,
   noManagedService: true,
+  pinnedV1SandboxMatches: true,
 };
 
 /**
@@ -121,6 +129,7 @@ function evaluateHostedInferenceExport(
   raw: string,
   expected: HostedInferenceExportExpectation,
   secretValues: readonly string[],
+  pinnedV1: { readonly summary: V1ParseSummary; readonly imageRef: string },
 ): HostedInferenceExportEvidence {
   const safety = inspectConfigExportArtifactSafety(raw, secretValues);
   const document = parseConfigExport(raw);
@@ -133,6 +142,7 @@ function evaluateHostedInferenceExport(
     | undefined;
   const credential = provider?.credential as { env?: unknown } | undefined;
   const services = (document.spec as { services?: Record<string, unknown> }).services ?? {};
+  const pinnedSandbox = pinnedV1.summary.sandboxes[expected.sandboxName];
   return {
     reportHeaderPresent: raw.startsWith(EXPORT_REPORT_HEADER),
     knownSecretsAbsent: safety.knownSecretsAbsent,
@@ -150,12 +160,17 @@ function evaluateHostedInferenceExport(
     credentialReferenceMatches: credential?.env === expected.credentialEnv,
     noManagedService:
       provider !== undefined && !("serviceRef" in provider) && Object.keys(services).length === 0,
+    pinnedV1SandboxMatches:
+      Object.keys(pinnedV1.summary.sandboxes).length === 1 &&
+      pinnedSandbox?.harnessKind === expected.harnessKind &&
+      pinnedSandbox.imageRef === pinnedV1.imageRef,
   };
 }
 
 /**
  * Run the installed Classic CLI export for a live hosted sandbox and require every outcome in
- * {@link HostedInferenceExportEvidence}. Writes the evidence and, when it passes, the YAML.
+ * {@link HostedInferenceExportEvidence}. The pinned v1 parse throws when the v1 SDK at the checked
+ * revision rejects the YAML. Writes the evidence and, when it passes, the YAML.
  */
 export async function assertHostedInferenceExport(options: {
   readonly host: HostCliClient;
@@ -183,7 +198,18 @@ export async function assertHostedInferenceExport(options: {
     `${artifactName}: config export failed: ${artifacts.redact(exported.stderr).slice(0, 2_048)}`,
   ).toBe(0);
   const raw = exported.stdout;
-  const evidence = evaluateHostedInferenceExport(raw, expected, secretValues);
+  const imageRef = await expectedExportImageRef(raw, expected.harnessKind);
+  const consumer = createV1ParseConsumer();
+  let summary: V1ParseSummary;
+  try {
+    summary = summarizeV1Parse(consumer.parse(raw));
+  } finally {
+    consumer.dispose();
+  }
+  const evidence = evaluateHostedInferenceExport(raw, expected, secretValues, {
+    summary,
+    imageRef,
+  });
   await artifacts.writeJson(`${artifactName}-evidence.json`, { expected, evidence });
   expect(evidence, `${artifactName}: see ${artifactName}-evidence.json`).toEqual(
     PASSING_HOSTED_INFERENCE_EXPORT_EVIDENCE,
@@ -194,8 +220,8 @@ export async function assertHostedInferenceExport(options: {
 
 /**
  * Onboard a fresh sandbox on native NVIDIA Endpoints, with no rebuild or later change, and return
- * the route its export must carry. Export refuses a rebuilt sandbox. The key only lets onboarding
- * verify the route; the export check reads the credential env name.
+ * the route its export must carry. The key only lets onboarding verify the route; the export check
+ * reads the credential env name.
  */
 export async function onboardNvidiaEndpointsSandbox(options: {
   readonly agent: "openclaw" | "hermes";
