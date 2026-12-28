@@ -194,11 +194,25 @@ See the [full OpenClaw example](../../examples/platforms/docker/vllm/remote/amd6
 
 ## OpenClaw Tracing
 
-The OpenClaw adapter supports NeMo Relay telemetry for SDK, native API, browser, terminal, and messaging turns.
-Provide an installed `nemo-relay-openclaw` 0.11.x package in a volume visible to the sandbox.
-Enable `harness.telemetry.providers.relay` and set `harness.settings.relay_plugin_path` to the installed package directory.
-Follow the [Fabric OpenClaw tracing guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/openclaw/openclaw.mdx#nemo-relay-telemetry) for Relay configuration and status checks.
-Review [trace data exposure](../security/security.md) before enabling collection.
+The OpenClaw image bundles `nemo-relay-openclaw` 0.11.3 at `/opt/nemo-relay/plugins/openclaw`.
+Enable `harness.telemetry.providers.relay` and set `harness.settings.relay_plugin_path` to `/opt/nemo-relay/plugins/openclaw` (or a mounted 0.11.x plugin directory).
+The plugin observes the managed OpenClaw Gateway, strips tool arguments and results by default, and omits Fabric request and invocation IDs from trajectories; messaging channel-turn trajectory coverage is not yet verified.
+See the [Relay example](../../examples/features/relay.yaml) and the [Fabric OpenClaw tracing guide](https://github.com/NVIDIA/NeMo-Fabric/blob/v0.8.0/docs/integrations/harness/openclaw/openclaw.mdx#nemo-relay-telemetry).
+Review [trace data exposure](../security/security.md#retained-data-and-telemetry) before enabling collection.
+
+## Pi and Deep Agents Relay Tracing
+
+The Pi image installs `nemo-relay-cli-bin` 0.11.0 (on `PATH` and in the adapter's OpenShell executable list) and the matching Pi extension at `/opt/nemo-relay/plugins/pi-extension`.
+Enable `harness.telemetry.providers.relay` and set `harness.settings.relay_extension_path` to `/opt/nemo-relay/plugins/pi-extension`.
+The Deep Agents image installs `nemo-relay` 0.11.0 through Fabric's `relay` extra; enable `harness.telemetry.providers.relay` and `harness.relay.observability` with no extra plugin path.
+
+For local artifacts and OTLP export across OpenClaw, Pi, and Deep Agents:
+
+- Set `output_directory: /sandbox/artifacts/relay` on `atif` and `atof.sinks[]` so Relay writes inside writable sandbox storage.
+- Declare an explicit OpenShell network `grant` (for example `POST /v1/traces`) or a `kind: api` integration referenced by `opentelemetry.endpoints[].header_env`; NemoClaw grants no implicit egress for exporters.
+- Relay requires HTTPS for non-loopback OTLP endpoints unless `relay.observability.insecure_http_hosts` lists the collector host.
+
+See the [Relay example](../../examples/features/relay.yaml) and [Inspecting Agent Activity with Relay](../observability/troubleshooting.md#inspecting-agent-activity-with-relay).
 
 ## Hermes Relay Tracing
 

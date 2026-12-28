@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# Optional NeMo Relay observability for OpenClaw, Pi, and Deep Agents.
+# Writes local ATIF and ATOF files under /sandbox/artifacts/relay and exports
+# OpenTelemetry traces through an explicit OpenShell network grant.
+# Replace the UID, image digests, model endpoint, and collector.example.com:4318.
+# For local artifacts only, remove spec.grants, grantRefs, and opentelemetry.
+# For a plain-HTTP non-loopback collector, add insecure_http_hosts: [<host>] under
+# relay.observability. For an authenticated collector, declare an integration with
+# credential and sandboxEnv and reference its env var in opentelemetry.endpoints[].header_env.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: relay
+  uid: a1a25479-c314-4e7f-8bfd-ebda0a73fa77
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  inferences:
+    chat:
+      routes:
+        - name: primary
+          providerRef: local
+          overrides:
+            model: qwen3:4b
+  grants:
+    otlp:
+      endpoints:
+        - host: collector.example.com
+          port: 4318
+          protocol: rest
+          enforcement: enforce
+          rules:
+            - allow: {method: POST, path: /v1/traces}
+  sandboxes:
+    openclaw:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+        grantRefs: [otlp]
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          relay_plugin_path: /opt/nemo-relay/plugins/openclaw
+        telemetry:
+          providers:
+            relay: {}
+        relay:
+          observability:
+            version: 4
+            atif:
+              enabled: true
+              output_directory: /sandbox/artifacts/relay
+            atof:
+              enabled: true
+              sinks:
+                - type: file
+                  output_directory: /sandbox/artifacts/relay
+                  filename: events.jsonl
+            opentelemetry:
+              enabled: true
+              endpoints:
+                - type: gen_ai
+                  transport: http_binary
+                  endpoint: https://collector.example.com:4318/v1/traces
+                  service_name: nemoclaw-openclaw
+      agent:
+        name: openclaw
+        inferenceRef: chat
+    pi:
+      image:
+        ref: nc-fabric-pi@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+        grantRefs: [otlp]
+      harness:
+        kind: nvidia.fabric.pi
+        settings:
+          relay_extension_path: /opt/nemo-relay/plugins/pi-extension
+        telemetry:
+          providers:
+            relay: {}
+        relay:
+          observability:
+            version: 4
+            atif:
+              enabled: true
+              output_directory: /sandbox/artifacts/relay
+            atof:
+              enabled: true
+              sinks:
+                - type: file
+                  output_directory: /sandbox/artifacts/relay
+                  filename: events.jsonl
+            opentelemetry:
+              enabled: true
+              endpoints:
+                - type: gen_ai
+                  transport: http_binary
+                  endpoint: https://collector.example.com:4318/v1/traces
+                  service_name: nemoclaw-pi
+      agent:
+        name: pi
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b
+                maxTokens: 4096
+                extensions:
+                  context_window: 32768
+                  input: [text]
+                  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
+    deepagents:
+      image:
+        ref: nc-fabric-deepagents@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+        grantRefs: [otlp]
+      harness:
+        kind: nvidia.fabric.langchain.deepagents
+        telemetry:
+          providers:
+            relay: {}
+        relay:
+          observability:
+            version: 4
+            atif:
+              enabled: true
+              output_directory: /sandbox/artifacts/relay
+            atof:
+              enabled: true
+              sinks:
+                - type: file
+                  output_directory: /sandbox/artifacts/relay
+                  filename: events.jsonl
+            opentelemetry:
+              enabled: true
+              endpoints:
+                - type: gen_ai
+                  transport: http_binary
+                  endpoint: https://collector.example.com:4318/v1/traces
+                  service_name: nemoclaw-deepagents
+      agent:
+        name: deepagents
+        inferenceRef: chat

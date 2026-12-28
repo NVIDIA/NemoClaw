@@ -40,8 +40,11 @@ These files are unmodified upstream copies whose exact source commits and SHA-25
 Move these notice pins with the corresponding versions in Fabric's or Hermes's dependency lock.
 They supplement retained upstream attributions; they do not establish complete notice or source coverage for embedded native executables or frontend bundles.
 
+The OpenClaw image also installs the official `nemo-relay-openclaw` 0.11.3 plugin and its `nemo-relay-node` 0.11.3 native binding for the target architecture under `/opt/nemo-relay/plugins/openclaw/`, retaining their Apache-2.0 notices.
+The Deep Agents image also exports Fabric's `relay` extra (`nemo-relay` 0.11.0).
 Pi's builder follows Fabric's focused installation recipe and packs its adapter, common, and contract packages; those pinned packages are not published on npm.
 The runtime contains their packed code and npm's locked dependencies, including Pi's declared peers, without the Fabric source tests.
+The Pi image also installs Fabric's locked `nemo-relay-cli-bin` 0.11.0 CLI and the matching Relay Pi extension from `NVIDIA/NeMo-Relay` 0.11.0 under `/opt/nemo-relay/plugins/pi-extension/`, retaining its Apache-2.0 license.
 Fabric owns those source tests.
 
 The [image metadata contract](../internal-docs/design/fabric-management.md#image-metadata) describes the catalog labels and runtime manifests these recipes produce.
