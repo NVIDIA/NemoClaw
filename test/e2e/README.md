@@ -1093,9 +1093,10 @@ any earlier successful launcher result. A diagnostic containing encoded credenti
 with a fixed non-sensitive message. Support tests cover exceptions from each alias, redaction,
 bounded evidence, private-file cleanup, and parsed-document mismatches.
 
-The Hermes security, `hermes-discord`, and `network-policy` catalogue rows install the
-checksum-verified pinned V1 `protoc` through a first-party action pinned to a reviewed main commit,
-before candidate checkout and Docker Hub authentication. The installer runs from the action directory, not the candidate workspace.
+The Hermes security, `hermes-discord`, `network-policy`, `hosted-inference-openrouter`, and
+`hermes-inference-switch` catalogue rows install the checksum-verified pinned V1 `protoc` through a
+first-party action pinned to a reviewed main commit, before candidate checkout and Docker Hub
+authentication. The installer runs from the action directory, not the candidate workspace.
 The pinned consumer compiler finds this binary through `PATH`.
 
 The `hermes-discord` target owns the live messaging refusal boundary for #12987. After Discord
