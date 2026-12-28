@@ -995,7 +995,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     agentRuntime: "hermes",
     environmentOrInferenceEndpoint: "Ubuntu; native NVIDIA Endpoints provider",
     profile: "nvidia-api",
-    timeoutMinutes: 85,
+    // The switch test's 75 minutes, ten for each config export test, and ten for job cleanup.
+    timeoutMinutes: 105,
     installMode: "authenticated",
     installNonInteractive: true,
     restoreCli: true,
@@ -1009,6 +1010,11 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/inference/native-nvidia/index.ts",
       "managed-inference/provider-profiles/nemoclaw-nvidia-inference-v1.yaml",
       "test/e2e/live/public-nvidia-switch-provider.ts",
+      "test/e2e/live/config-export/config-export-inference-hosted.ts",
+      "test/e2e/live/config-export/config-export-validation.ts",
+      "src/lib/actions/config/",
+      "src/lib/adapters/config/",
+      "src/lib/domain/config/",
     ],
     environment: {
       ...nonInteractive,
