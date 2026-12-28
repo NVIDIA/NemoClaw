@@ -1463,6 +1463,10 @@ A test-only Node preload intercepts only onboarding's optional Brave egress subp
 The OpenShell CLI and installed component paths remain unchanged, so the production component-integrity check reads the real binaries.
 Sandbox creation, provider attachment, the production isolation guard, and the two runtime observations still execute through real OpenShell.
 The fixture verifies that validation ran and the configured Brave probe was intercepted, so disabled search cannot pass as isolation evidence.
+On Docker, the target then runs `nemoclaw config export` on the same sandbox with stdout output.
+The YAML must write Brave as a v1 `kind: api` integration with the Brave endpoint, header, read-write rules, and `BRAVE_API_KEY`.
+The agent must reference it, and OpenClaw must load the Brave plugin from the read-only plugin volume at `/sandbox/plugins`.
+The synthetic key must not appear in the output. On Podman, export must refuse.
 Cleanup destroys the sandbox and removes the mock backend, curl wrapper, and preload.
 Backend startup and request-report waits each have a five-second deadline; a failed wait terminates the worker and removes its temporary directory.
 

@@ -11,6 +11,7 @@
       "fast": [
         "test/onboarding/brave-search-integration.test.ts",
         "test/e2e/support/brave-search-isolation.test.ts",
+        "src/lib/domain/config/export-document.test.ts",
         "test/e2e/support/workflow-plan.test.ts"
       ]
     },
