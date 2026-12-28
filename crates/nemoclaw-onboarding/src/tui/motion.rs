@@ -25,17 +25,8 @@ const DECODE: Duration = Duration::from_millis(240);
 const SELECT: Duration = Duration::from_millis(240);
 /// How long the celebratory wave takes to run down the completed steps.
 pub(super) const WAVE: Duration = Duration::from_millis(350);
-/// Radians per second while cruising.
-const CRUISE: f32 = 0.85;
-/// The extra spin at the peak of an answer's boost, as a multiple of cruise.
-const BOOST: f32 = 7.0;
-/// The boost's spring stiffness: higher settles sooner.
-const SPRING: f32 = 4.5;
 /// How fast the answer's lime flash fades, per second.
 const FLASH_DECAY: f32 = 5.5;
-
-/// The emblem's resting angle.
-const REST_ANGLE: f32 = 0.65;
 
 /// Whether the environment asks for reduced motion.
 pub(crate) fn reduced_motion_enabled() -> bool {
@@ -84,7 +75,6 @@ impl Scene {
         Self {
             pose: Pose {
                 time: 0.0,
-                angle: REST_ANGLE,
                 flash: 0.0,
                 scanning: false,
             },
@@ -110,11 +100,9 @@ struct Moment {
     selection: (usize, bool, bool),
 }
 
-/// The clock behind the scene: spin, spring, flash, and transitions.
+/// The clock behind the scene: flash and transitions.
 pub(super) struct Motion {
     origin: Instant,
-    last: Instant,
-    angle: f32,
     kicked: Option<Instant>,
     decoded: Option<Instant>,
     choices_revealed: Option<Instant>,
@@ -131,8 +119,6 @@ impl Motion {
     pub(super) fn new(now: Instant, color: bool) -> Self {
         Self {
             origin: now,
-            last: now,
-            angle: REST_ANGLE,
             kicked: None,
             decoded: None,
             choices_revealed: None,
@@ -239,11 +225,9 @@ impl Motion {
             (now.saturating_duration_since(started) >= Duration::from_millis(150)).then_some(text)
         });
         if self.reduced {
-            self.last = now;
             return Scene {
                 pose: Pose {
                     time: 0.0,
-                    angle: REST_ANGLE,
                     flash: 0.0,
                     scanning: self.status.is_some(),
                 },
@@ -259,19 +243,8 @@ impl Motion {
         }
         let since =
             |start: Option<Instant>| start.map(|start| now.saturating_duration_since(start));
-        let boost = since(self.kicked).map_or(0.0, |elapsed| {
-            let t = elapsed.as_secs_f32() * SPRING;
-            (1.0 + t) * (-t).exp()
-        });
         let flash =
             since(self.kicked).map_or(0.0, |elapsed| (-elapsed.as_secs_f32() * FLASH_DECAY).exp());
-        let step = now
-            .saturating_duration_since(self.last)
-            .as_secs_f32()
-            .min(0.25);
-        self.last = now;
-        self.angle = (self.angle + step * CRUISE * (1.0 + BOOST * boost))
-            .rem_euclid(std::f32::consts::TAU * 4.0);
         let progress = |start: Option<Instant>, length: Duration| {
             since(start).map_or(1.0, |elapsed| {
                 (elapsed.as_secs_f32() / length.as_secs_f32()).min(1.0)
@@ -281,7 +254,6 @@ impl Motion {
         Scene {
             pose: Pose {
                 time,
-                angle: self.angle,
                 flash: if self.color { flash } else { 0.0 },
                 scanning: self.status.is_some(),
             },
@@ -304,30 +276,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_answer_spins_the_emblem_faster_then_it_settles_back_to_cruise() {
+    fn an_answer_flashes_the_emblem_then_fades() {
         let start = Instant::now();
         let mut motion = Motion::new(start, true);
         let at = |ms| start + Duration::from_millis(ms);
-        let cruise = {
-            let before = motion.scene(at(0)).pose.angle;
-            motion.scene(at(100)).pose.angle - before
-        };
+        assert_eq!(motion.scene(at(0)).pose.flash, 0.0);
         motion.celebrate(at(100));
-        let boosted = {
-            let before = motion.scene(at(100)).pose.angle;
-            motion.scene(at(200)).pose.angle - before
-        };
-        assert!(boosted > cruise * 3.0, "{boosted} vs {cruise}");
         assert!(motion.scene(at(150)).pose.flash > 0.5);
-        motion.scene(at(3000));
-        let settled = {
-            let before = motion.scene(at(3000)).pose.angle;
-            motion.scene(at(3100)).pose.angle - before
-        };
-        assert!(
-            (settled - cruise).abs() < cruise * 0.1,
-            "{settled} vs {cruise}"
-        );
         assert!(motion.scene(at(3100)).pose.flash < 0.01);
     }
 
@@ -336,9 +291,14 @@ mod tests {
         let start = Instant::now();
         let mut motion = Motion::new(start, true);
         motion.decoded = Some(start);
-        assert!(motion.scene(start).decode < 1.0);
+        motion.trigger_reveal(start);
+        let active = motion.scene(start);
+        assert!(active.decode < 1.0);
+        assert!(active.choices_reveal < 1.0);
         motion.skip();
-        assert_eq!(motion.scene(start).decode, 1.0);
+        let skipped = motion.scene(start);
+        assert_eq!(skipped.decode, 1.0);
+        assert_eq!(skipped.choices_reveal, 1.0);
         motion.celebrate(start);
         assert!(motion.celebrating(start + WAVE / 2));
         assert!(!motion.celebrating(start + WAVE));

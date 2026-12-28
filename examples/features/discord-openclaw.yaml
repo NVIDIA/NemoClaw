@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# One OpenClaw agent that answers in Discord. OpenClaw's Discord plugin comes
+# from a prepared, approved volume. OpenShell holds the bot token and sends it
+# with the agent's requests to Discord's API and gateway, and the sandbox
+# receives only its placeholder. Replace the UID, image, endpoint, model, and
+# Discord IDs, set DISCORD_BOT_TOKEN on the host that runs apply, and prepare
+# the volume first:
+# docs/agents-inference/messaging.md#preparing-openclaw-channel-plugins. The
+# guide also covers the Discord application and how to verify a reply.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: discord-openclaw
+  uid: 61758395-3a5a-4a75-be7b-95735ccb9d65
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+    config:
+      openshell.drivers.docker:
+        allow_driver_config: true
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      driverConfig:
+        docker:
+          mounts:
+            - type: volume
+              source: openclaw-channel-plugins
+              target: /sandbox/plugins
+              read_only: true
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          plugins:
+            external:
+              paths: [/sandbox/plugins/discord]
+              entries:
+                discord: {enabled: true}
+          channel_config:
+            bindings:
+              - agentId: default
+                match: {channel: discord}
+            channels:
+              discord:
+                token: {source: env, provider: default, id: DISCORD_BOT_TOKEN}
+                dmPolicy: allowlist
+                allowFrom: ["111111111111111111"]
+                groupPolicy: allowlist
+                guilds:
+                  "222222222222222222":
+                    requireMention: true
+                    users: ["111111111111111111"]
+      agent:
+        name: assistant
+        integrations:
+          discord:
+            kind: api
+            endpoints:
+              - https://discord.com/api
+              - wss://gateway.discord.gg
+            credential:
+              env: DISCORD_BOT_TOKEN
+            sandboxEnv: DISCORD_BOT_TOKEN
+            # Discord takes the token as "Authorization: Bot <token>". The
+            # client writes the prefix, and OpenShell replaces the placeholder.
+            authStyle: header
+            headerName: Authorization
+        inference:
+          routes:
+            - name: primary
+              providerRef: local
+              overrides:
+                model: qwen3:4b

@@ -67,8 +67,6 @@ type Vector = [f32; 3];
 pub(super) struct Pose {
     /// Seconds since the emblem appeared, driving the entrance sweep and sheen.
     pub time: f32,
-    /// Accumulated phase (kept for motion compatibility).
-    pub angle: f32,
     /// 0 at rest, 1 at the peak of an answer's flash.
     pub flash: f32,
     /// Whether the target is being read: a luminous scan beam sweeps the eye.
@@ -344,7 +342,6 @@ mod tests {
     fn the_emblem_draws_braille_inside_its_canvas_and_sweeps_in_over_time() {
         let pose = |time| Pose {
             time,
-            angle: time,
             flash: 0.0,
             scanning: false,
         };
@@ -367,7 +364,6 @@ mod tests {
     fn scanning_sweeps_a_beam_across_the_emblem() {
         let pose = Pose {
             time: 1.5,
-            angle: 1.5,
             flash: 0.0,
             scanning: true,
         };
