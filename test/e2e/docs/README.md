@@ -66,6 +66,16 @@ Live execution happens through shared fixtures:
   The onboarding fixture still requires the missing-presets failure. Export
   validation checks the retained runtime configuration, not onboarding completion.
 
+  The typed registry targets ask the `cloud-openclaw` onboarding for one
+  read-only host mount at `/sandbox/e2e-host-mount` on Docker rows; other
+  callers onboard without one. Its host directory holds one file with a random
+  sentinel, and cleanup removes the directory after the sandbox. Podman refuses
+  host mounts, so its rows onboard without one. For a mounted sandbox,
+  `required` export also needs exactly one `omitted hostMounts` report line that
+  names the mount's host directory, target, and `readOnly: true`. The report
+  may not contain the sentinel, and the YAML may contain neither the sentinel
+  nor the mount paths.
+
 - `artifacts`, `secrets`, `cleanup`, and `shellProbe` provide shared fixture
   services.
 - The automatic `progress` fixture reports the ordered semantic phase plan for
@@ -118,12 +128,11 @@ references must still be declared by the manifest.
 
 The typed live-target timeout contract budgets a two-minute config export
 ceiling for `required` and `expected-refusal`. A `required` target also budgets
-a one-minute effective-policy read and 10 minutes for the pinned v1 consumer.
-A `no-usable-sandbox` target adds none of those ceilings because it does not
-invoke config export. The
+a one-minute effective-policy read. A `no-usable-sandbox` target adds neither
+ceiling because it does not invoke config export. The
 `dcode-rebuild-invalid-credential` target has a 130-minute base budget for its
 lifecycle and ordered cloud checks. With required export, its default test
-timeout is 143 minutes and its job ceiling is 163 minutes.
+timeout is 133 minutes and its job ceiling is 153 minutes.
 `NEMOCLAW_TEST_TIMEOUT`, in milliseconds, can raise but cannot
 lower the derived test timeout. The derived job ceiling keeps at least 20
 minutes of headroom and rounds up to a whole minute.

@@ -429,10 +429,6 @@ jobs:
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
 
-      - name: Set up the pinned v1 protoc
-        if: ${{ inputs.catalogue_id == 'security-posture-hermes' || inputs.catalogue_id == 'hermes-discord' || inputs.catalogue_id == 'network-policy' || inputs.catalogue_id == 'hosted-inference-openrouter' || inputs.catalogue_id == 'hermes-inference-switch' }}
-        uses: NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62
-
       - name: Require managed public fixture preparation for this row
         if: ${{ inputs.public_fixture_required }}
         env:
@@ -619,8 +615,6 @@ jobs:
           CATALOGUE_ID: ${{ inputs.catalogue_id }}
           HOSTED_INFERENCE_API_KEY: ${{ inputs.trusted_main && secrets.HOSTED_INFERENCE_API_KEY || '' }}
           HOSTED_INFERENCE_MODEL: ${{ inputs.hosted_inference_model }}
-          # Same condition as the protoc step, so the flag and the tool come from one revision.
-          NEMOCLAW_E2E_CONFIG_EXPORT_V1_PARSE: ${{ inputs.catalogue_id == 'network-policy' && '1' || '' }}
           TEST_FILE: ${{ inputs.test_file }}
           NVIDIA_API_KEY: ${{ inputs.trusted_main && secrets.NVIDIA_API_KEY || '' }}
           NVIDIA_INFERENCE_API_KEY: ${{ inputs.trusted_main && secrets.NVIDIA_INFERENCE_API_KEY || '' }}

@@ -15,6 +15,7 @@ import type {
 } from "../../domain/config/export-evidence";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
+import { exportMessaging } from "../../domain/config/export-messaging-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
 import { MINIMUM_V1_RELEASE, meetsMinimumV1Release } from "../../domain/config/v1-release";
@@ -240,13 +241,19 @@ export async function runConfigExport(
   const image = await resolveV1ExportImages(observation.source, request.v1Release, release, lookup);
   if (image.kind !== "resolved") return { ok: false, failure: image };
   const documentUid = dependencies.createDocumentUid();
-  const config = buildExportConfig(observation.source, {
-    documentName: request.documentName,
-    documentUid,
-    ...image.images,
-  });
+  // The YAML and the report read this one mapping of the channels.
+  const messaging = exportMessaging(observation.source);
+  const config = buildExportConfig(
+    observation.source,
+    {
+      documentName: request.documentName,
+      documentUid,
+      ...image.images,
+    },
+    messaging,
+  );
   const rendered = renderCanonicalNemoClawConfig(config);
-  const omissions = exportOmissions(observation.source, documentUid, {
+  const omissions = exportOmissions(observation.source, documentUid, messaging, {
     agentImage: image.images.agentImageRef !== undefined,
     ollamaProxyImage: image.images.ollamaProxyImageRef !== undefined,
     vllmImage: image.images.vllmImageRef !== undefined,
