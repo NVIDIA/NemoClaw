@@ -5,6 +5,7 @@ import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import"
 import type * as TypeBoxValue from "typebox/value" with { "resolution-mode": "import" };
 import { isImmutableImageReference } from "../../config/model";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
+import { isV1ReleaseTag } from "../../domain/config/v1-release";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
 const { Check } = require("typebox/value") as typeof TypeBoxValue;
@@ -13,7 +14,6 @@ const RELEASES = "https://github.com/NVIDIA/NemoClaw/releases/download";
 const LATEST_RELEASE = "https://github.com/NVIDIA/NemoClaw/releases/latest";
 const LATEST_RELEASE_TAG =
   /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/releases\/tag\/(v\d+\.\d+\.\d+)$/u;
-const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const RELEASE_ASSET_ORIGIN = "https://release-assets.githubusercontent.com";
 const RELEASE_IMAGE_PREFIX = "ghcr.io/nvidia/nemoclaw/v1/";
 const MAX_PINS_BYTES = 1024 * 1024;
@@ -82,11 +82,6 @@ async function parsePinsBody(body: NonNullable<Response["body"]>): Promise<unkno
     reader.releaseLock();
   }
   return JSON.parse(Buffer.concat(chunks, size).toString("utf8")) as unknown;
-}
-
-/** Whether a value is an Agent Configs release tag, such as `v0.1.1` or `v0.1.2-rc.3`. */
-export function isV1ReleaseTag(value: string): boolean {
-  return RELEASE_TAG.test(value);
 }
 
 /** Read the latest published (non-prerelease) release tag from GitHub's redirect. */
