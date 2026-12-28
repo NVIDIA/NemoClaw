@@ -10,6 +10,7 @@ describe("hosted inference evidence selection", () => {
     ".github/workflows/e2e-standard-profile.yaml",
     "test/e2e/live/inference-routing-credential-scan.ts",
     "test/e2e/live/inference-routing-provider-smoke.test.ts",
+    "test/e2e/live/config-export/config-export-inference-hosted.ts",
     "tools/e2e/target-catalogue.mts",
     "src/lib/inference/native-provider/lifecycle.ts",
   ])("requires explicit hosted selection even when a boundary changes: %s", (changedFile) => {

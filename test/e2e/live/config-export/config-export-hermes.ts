@@ -11,12 +11,14 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { HERMES_INTERFACE_DEFAULTS } from "../../../../src/lib/config/model.ts";
-import { hasExportExcludedMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
+import { messagingChannelIds } from "../../../../src/lib/domain/config/export-messaging.ts";
 import {
-  exportedExplicitPolicy,
-  V1_IMAGE_REF_PLACEHOLDER,
-} from "../../../../src/lib/domain/config/export-document.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
+  exportMessagingForEntry,
+  type MessagingExport,
+  messagingChannelField,
+} from "../../../../src/lib/domain/config/export-messaging-document.ts";
+import { hasUnverifiableMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
+import { exportedExplicitPolicy } from "../../../../src/lib/domain/config/export-document.ts";
 import { fingerprintOpenShellSandboxId } from "../../../../src/lib/adapters/openshell/sandbox-identity.ts";
 import {
   namedOpenShellGateway,
@@ -28,20 +30,16 @@ import type { HostCliClient } from "../../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, type SandboxClient } from "../../fixtures/clients/sandbox.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
 import {
-  expectedQualifiedExportImageRef,
-  expectedWebSearchReleaseRefusal,
-  QUALIFIED_CONFIG_EXPORT_RELEASE,
+  expectedExportImageRef,
+  type ReleasePinSource,
 } from "../../fixtures/config-export-image-evidence.ts";
-import { redactString } from "../../fixtures/redaction.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../../fixtures/paths.ts";
 import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-  type V1ParseSummary,
-} from "../../../support/v1-parse-consumer.ts";
-import {
+  type ConfigExportDocument,
   inspectConfigExportArtifactSafety,
   parseConfigExport,
+  type PublishedIntegrationFields,
+  publishedIntegrationFields,
 } from "./config-export-validation.ts";
 
 interface HermesConfigExportLiveInput {
@@ -54,7 +52,14 @@ interface HermesConfigExportLiveInput {
   readonly host: HostCliClient;
   readonly redactionValues: readonly string[];
   readonly sandboxName: string;
-  readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
+  /**
+   * The channels the caller expects the export to publish, by integration name: Slack is `slack`
+   * and `slack-app`. The expected integrations come from the exporter's own projection, so
+   * without this a channel left out by mistake still passes.
+   */
+  readonly publishedChannels?: readonly string[];
+  /** Replaces the GitHub release lookup, for unit tests. */
+  readonly releasePins?: ReleasePinSource;
 }
 
 export interface HermesConfigExportLiveResult {
@@ -67,7 +72,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly agent: string | undefined;
   readonly aliasesEquivalent: boolean;
   readonly checked: true;
-  readonly consumer: HermesV1ParseSummary;
+  readonly integrations: HermesPublishedIntegrations;
   readonly credentialReferenceMatches: boolean;
   readonly credentialValuesOmitted: boolean;
   readonly gatewayPortMatches: boolean;
@@ -75,6 +80,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly identityDriftReported: boolean;
   readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
+  readonly messagingChannelsReported: boolean;
   readonly dashboardRuntimeMatches: boolean;
   readonly inferenceEndpointMatches: boolean;
   readonly launchersSucceeded: boolean;
@@ -82,16 +88,11 @@ interface HermesConfigExportPublishedEvidence {
   readonly sandboxNameMatches: boolean;
 }
 
-interface HermesV1ParseSummary {
-  readonly expected: V1ParseSummary;
-  readonly actual: Partial<Record<"nemoclaw" | "nemohermes", V1ParseSummary>>;
+/** The integration fields that the source calls for, beside those each launcher published. */
+interface HermesPublishedIntegrations {
+  readonly expected: PublishedIntegrationFields;
+  readonly actual: Partial<Record<"nemoclaw" | "nemohermes", PublishedIntegrationFields>>;
   readonly passed: boolean;
-  readonly failure?: {
-    readonly alias: "nemoclaw" | "nemohermes";
-    readonly operation: "parse-export-with-pinned-v1";
-    readonly revision: typeof V1ALPHA1_CHECKED_REVISION;
-    readonly diagnostic: string;
-  };
 }
 
 interface HermesConfigExportExpectedRefusalEvidence {
@@ -153,8 +154,7 @@ export function passesHermesConfigExportLiveEvidence(
   return (
     evidence.agent === "nvidia.fabric.hermes" &&
     evidence.aliasesEquivalent &&
-    evidence.consumer.passed &&
-    evidence.consumer.failure === undefined &&
+    evidence.integrations.passed &&
     evidence.credentialReferenceMatches &&
     evidence.credentialValuesOmitted &&
     evidence.gatewayPortMatches &&
@@ -162,6 +162,7 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.identityDriftReported &&
     evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
+    evidence.messagingChannelsReported &&
     evidence.dashboardRuntimeMatches &&
     evidence.inferenceEndpointMatches &&
     evidence.launchersSucceeded &&
@@ -170,80 +171,36 @@ export function passesHermesConfigExportLiveEvidence(
   );
 }
 
-function expectedHermesConsumerEvidence(
+/** The integration fields of a Hermes export that publishes these channel integrations. */
+function expectedHermesIntegrations(
   input: HermesConfigExportLiveInput,
-  imageRef = V1_IMAGE_REF_PLACEHOLDER,
-): V1ParseSummary {
+  integrations: MessagingExport["integrations"],
+): PublishedIntegrationFields {
   return {
-    revision: V1ALPHA1_CHECKED_REVISION,
-    sandboxes: {
-      [input.sandboxName]: {
-        harnessKind: "nvidia.fabric.hermes",
-        imageRef,
-        integrationRefs: [],
-      },
-    },
-    integrations: {},
+    integrationRefs: { [input.sandboxName]: Object.keys(integrations) },
+    credentialEnv: Object.fromEntries(
+      Object.entries(integrations).map(([name, integration]) => [name, integration.credential.env]),
+    ),
   };
 }
 
-function parseWithPinnedV1(raw: string): V1ParseSummary {
-  const consumer = createV1ParseConsumer();
-  try {
-    return summarizeV1Parse(consumer.parse(raw));
-  } finally {
-    consumer.dispose();
-  }
-}
-
-async function validateHermesConsumers(
+/** Compare the integration fields in both launchers' YAML with those the source calls for. */
+function checkHermesIntegrations(
   input: HermesConfigExportLiveInput,
-  nemoclawRaw: string,
-  nemohermesRaw: string,
-): Promise<HermesV1ParseSummary> {
-  const expected = expectedHermesConsumerEvidence(
-    input,
-    expectedQualifiedExportImageRef(nemoclawRaw, "nvidia.fabric.hermes"),
-  );
-  expectedQualifiedExportImageRef(nemohermesRaw, "nvidia.fabric.hermes");
-  const actual: HermesV1ParseSummary["actual"] = {};
-  const validate = input.validateWithPinnedV1 ?? parseWithPinnedV1;
-  for (const [alias, raw] of [
-    ["nemoclaw", nemoclawRaw],
-    ["nemohermes", nemohermesRaw],
-  ] as const) {
-    try {
-      actual[alias] = validate(raw);
-    } catch (error) {
-      const diagnostic = redactString(
-        error instanceof Error ? error.message : String(error),
-        input.redactionValues,
-      );
-      const diagnosticSafe = inspectConfigExportArtifactSafety(
-        diagnostic,
-        input.redactionValues,
-        diagnostic,
-      ).knownSecretsAbsent;
-      return {
-        expected,
-        actual,
-        passed: false,
-        failure: {
-          alias,
-          operation: "parse-export-with-pinned-v1",
-          revision: V1ALPHA1_CHECKED_REVISION,
-          diagnostic: (diagnosticSafe
-            ? diagnostic
-            : "[REDACTED] Consumer diagnostic contained credential material."
-          ).slice(0, 2000),
-        },
-      };
-    }
-  }
+  documents: Record<"nemoclaw" | "nemohermes", ConfigExportDocument>,
+  integrations: MessagingExport["integrations"],
+): HermesPublishedIntegrations {
+  const expected = expectedHermesIntegrations(input, integrations);
+  const actual = {
+    nemoclaw: publishedIntegrationFields(documents.nemoclaw),
+    nemohermes: publishedIntegrationFields(documents.nemohermes),
+  };
+  const published = input.publishedChannels ?? Object.keys(integrations);
   return {
     expected,
     actual,
     passed:
+      isDeepStrictEqual(Object.keys(integrations), [...published]) &&
       isDeepStrictEqual(actual.nemoclaw, expected) &&
       isDeepStrictEqual(actual.nemohermes, expected),
   };
@@ -330,16 +287,7 @@ export async function verifyHermesConfigExportLive(
   };
   const nemoclaw = await input.host.command(
     "node",
-    [
-      CLI_ENTRYPOINT,
-      "config",
-      "export",
-      input.sandboxName,
-      "--version",
-      QUALIFIED_CONFIG_EXPORT_RELEASE,
-      "--output",
-      nemoclawPath,
-    ],
+    [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawPath],
     { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw" },
   );
   const nemohermes = await input.host.command(
@@ -349,8 +297,6 @@ export async function verifyHermesConfigExportLive(
       "config",
       "export",
       input.sandboxName,
-      "--version",
-      QUALIFIED_CONFIG_EXPORT_RELEASE,
       "--output",
       nemohermesPath,
     ],
@@ -373,44 +319,9 @@ export async function verifyHermesConfigExportLive(
     typeof entry.credentialEnv === "string" &&
     entry.credentialEnv.length > 0 &&
     entry.endpointUrl?.toLowerCase().startsWith("http:") === true;
-  const expectsMessagingRefusal = hasExportExcludedMessaging(entry);
-  const expectsObservationRefusal =
+  const expectsMessagingRefusal = hasUnverifiableMessaging(entry);
+  const expectsRefusal =
     expectsMessagingRefusal || entry.openshellDriver === "podman" || expectsCredentialHttpRefusal;
-  const expectsWebSearchReleaseRefusal =
-    !expectsObservationRefusal && entry.webSearchEnabled === true;
-  if (expectsWebSearchReleaseRefusal) {
-    const diagnostics = [nemoclawDiagnostics, nemohermesDiagnostics];
-    const evidence: HermesConfigExportExpectedRefusalEvidence = {
-      outcome: "expected-refusal",
-      aliasesEquivalent:
-        nemoclaw.exitCode === 2 &&
-        nemohermes.exitCode === 2 &&
-        !nemoclaw.timedOut &&
-        !nemohermes.timedOut &&
-        nemoclaw.signal === null &&
-        nemohermes.signal === null &&
-        nemoclawDiagnostics === nemohermesDiagnostics,
-      checked: true,
-      credentialValuesOmitted:
-        !containsCredential &&
-        diagnostics.every(
-          (diagnostic) =>
-            inspectConfigExportArtifactSafety(diagnostic, input.redactionValues, diagnostic)
-              .knownSecretsAbsent,
-        ),
-      outputFilesAbsent: !fs.existsSync(nemoclawPath) && !fs.existsSync(nemohermesPath),
-      refusalCausesMatch: diagnostics.every(
-        (diagnostic) => diagnostic === expectedWebSearchReleaseRefusal,
-      ),
-      refusalCategoriesMatch: diagnostics.every(
-        (diagnostic) => diagnostic === expectedWebSearchReleaseRefusal,
-      ),
-      sourceRegistryUnchanged: isDeepStrictEqual(load(), registryBeforeExport),
-    };
-    await input.artifacts.writeJson("hermes-config-export-live-evidence.json", evidence);
-    return { checked: true, passed: passesHermesConfigExportLiveEvidence(evidence) };
-  }
-  const expectsRefusal = expectsObservationRefusal;
   if (expectsRefusal || !launchersSucceeded) {
     if (expectsRefusal) {
       const diagnostics = [nemoclawDiagnostics, nemohermesDiagnostics];
@@ -435,7 +346,7 @@ export async function verifyHermesConfigExportLive(
       const expectedFields = [
         ...(expectsCredentialHttpRefusal ? ["spec.inferenceProviders[].credential"] : []),
         ...(entry.openshellDriver === "podman" ? ["spec.sandboxes[].runtime.provider"] : []),
-        ...(expectsMessagingRefusal ? ["spec.sandboxes[].integrations.messaging"] : []),
+        ...(expectsMessagingRefusal ? ["source.messaging"] : []),
       ];
       const allowedFields = [
         ...expectedFields,
@@ -486,11 +397,7 @@ export async function verifyHermesConfigExportLive(
       agent: undefined,
       aliasesEquivalent: false,
       checked: true,
-      consumer: {
-        expected: expectedHermesConsumerEvidence(input),
-        actual: {},
-        passed: false,
-      },
+      integrations: { expected: expectedHermesIntegrations(input, {}), actual: {}, passed: false },
       credentialReferenceMatches: false,
       credentialValuesOmitted: !containsCredential,
       gatewayPortMatches: false,
@@ -498,6 +405,7 @@ export async function verifyHermesConfigExportLive(
       identityDriftReported: false,
       agentImageMatches: false,
       interfacesOmitted: false,
+      messagingChannelsReported: false,
       dashboardRuntimeMatches: false,
       inferenceEndpointMatches: false,
       launchersSucceeded,
@@ -525,11 +433,23 @@ export async function verifyHermesConfigExportLive(
     sandboxName: input.sandboxName,
     scope: "base",
   });
-  // Compare in the export's own projection (TLS spellings, omitted sections), not a second copy.
-  const expectedPolicy = policy.ok
-    ? exportedExplicitPolicy(YAML.parse(policy.value.document))
+  // Compare in the export's own projection (TLS spellings, omitted sections, and the entries of
+  // messaging channels), not a second copy.
+  const sourcePolicy = policy.ok ? YAML.parse(policy.value.document) : null;
+  const messaging = exportMessagingForEntry(entry, sourcePolicy ?? {});
+  const expectedPolicy = sourcePolicy
+    ? exportedExplicitPolicy(sourcePolicy, messaging.droppedPolicies, messaging.unboundPolicies)
     : null;
-  const consumer = await validateHermesConsumers(input, nemoclawRaw, nemohermesRaw);
+  const integrations = checkHermesIntegrations(
+    input,
+    { nemoclaw: nemoclawDocument, nemohermes: nemohermesDocument },
+    messaging.integrations,
+  );
+  const [expectedImageRef, nemohermesImageRef] = await Promise.all(
+    [nemoclawRaw, nemohermesRaw].map((raw) =>
+      expectedExportImageRef(raw, "nvidia.fabric.hermes", input.releasePins),
+    ),
+  );
 
   const nemoclawMismatchPath = path.join(exportDirectory, "nemoclaw-mismatch.yaml");
   const nemohermesMismatchPath = path.join(exportDirectory, "nemohermes-mismatch.yaml");
@@ -550,16 +470,7 @@ export async function verifyHermesConfigExportLive(
     });
     const nemoclawDrift = await input.host.command(
       "node",
-      [
-        CLI_ENTRYPOINT,
-        "config",
-        "export",
-        input.sandboxName,
-        "--version",
-        QUALIFIED_CONFIG_EXPORT_RELEASE,
-        "--output",
-        nemoclawMismatchPath,
-      ],
+      [CLI_ENTRYPOINT, "config", "export", input.sandboxName, "--output", nemoclawMismatchPath],
       { ...commonOptions, artifactName: "phase-6-hermes-config-export-nemoclaw-drift" },
     );
     const nemohermesDrift = await input.host.command(
@@ -569,8 +480,6 @@ export async function verifyHermesConfigExportLive(
         "config",
         "export",
         input.sandboxName,
-        "--version",
-        QUALIFIED_CONFIG_EXPORT_RELEASE,
         "--output",
         nemohermesMismatchPath,
       ],
@@ -589,7 +498,7 @@ export async function verifyHermesConfigExportLive(
     aliasesEquivalent: isDeepStrictEqual(nemohermesDocument.spec, nemoclawDocument.spec),
     agent: sandbox.harness.kind,
     checked: true,
-    consumer,
+    integrations,
     credentialValuesOmitted: !containsCredential && exportsSafe,
     credentialReferenceMatches: hostedProvider?.credential?.env === entry.credentialEnv,
     gatewayPortMatches: nemoclawDocument.spec.gateway.target.docker.port === entry.gatewayPort,
@@ -604,10 +513,19 @@ export async function verifyHermesConfigExportLive(
       nemoclawDriftDiagnostics.includes("drifted") &&
       nemohermesDriftDiagnostics.includes("drifted"),
     agentImageMatches:
-      sandbox.image.ref === consumer.expected.sandboxes[input.sandboxName]?.imageRef,
+      sandbox.image.ref === expectedImageRef &&
+      Object.values(nemohermesDocument.spec.sandboxes)[0]!.image.ref === nemohermesImageRef,
+    // Beside the terminal interface, the settings hold only what the published channels need.
     interfacesOmitted: isDeepStrictEqual(sandbox.harness.settings, {
+      ...messaging.settings,
       interfaces: { terminal: { port: 9119 } },
     }),
+    // The report names every source channel, whether the export writes it or leaves it out.
+    messagingChannelsReported: messagingChannelIds(entry).every(
+      (channelId) =>
+        nemoclawRaw.includes(messagingChannelField(channelId)) &&
+        nemohermesRaw.includes(messagingChannelField(channelId)),
+    ),
     dashboardRuntimeMatches: await dashboardRuntimeMatches(input),
     inferenceEndpointMatches: hostedProvider?.endpoint === entry.endpointUrl,
     launchersSucceeded,

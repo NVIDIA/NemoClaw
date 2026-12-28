@@ -11,11 +11,11 @@ import {
   braveSnapshot,
   hermesSnapshot,
   snapshot as openclawSnapshot,
-  tavilySnapshot,
 } from "../../domain/config/export-source-test-fixture";
 import { lookupV1ImagePin } from "./v1-release-pins";
 
-const release = V1_RELEASE_PINS.release;
+const release = "v0.1.2";
+const exportPins = { ...V1_RELEASE_PINS, release };
 const latestV1Release = async () => release;
 const adapter = "nvidia.fabric.hermes";
 const { reference } = V1_RELEASE_PINS.agentImages[0]!;
@@ -28,32 +28,57 @@ const exportCases = [
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("web search exports by release (#15388)", () => {
-  // No supported release parses the `kind: api` rules that #15365 added to v1.
+describe("minimum Agent Configs version for Classic exports", () => {
   it.each(
-    [
-      { search: "OpenClaw Brave", source: braveSnapshot },
-      { search: "Hermes Tavily", source: () => tavilySnapshot("hermes") },
-    ].flatMap((testCase) => [
-      { ...testCase, selection: "default", v1Release: undefined },
-      { ...testCase, selection: "explicit", v1Release: release },
-    ]),
-  )(
-    "refuses $search search for the $selection release before writing",
-    async ({ source, v1Release }) => {
-      const lookup = vi.fn(async () => ({ kind: "pinned", reference }) as const);
-      const exported = await exportSnapshots([source()], undefined, undefined, {
-        v1Release,
-        lookupV1ImagePin: lookup,
-        latestV1Release,
-      });
-      expect(exported.outcome).toEqual({
-        ok: false,
-        failure: { kind: "release-integration", release, field: "source.webSearch" },
-      });
-      expect(exported.writeStdout).not.toHaveBeenCalled();
-    },
-  );
+    ["v0.1.1", "v0.1.2-rc.3"].flatMap((target) =>
+      ["default", "explicit"].map((selection) => ({ target, selection })),
+    ),
+  )("refuses older $selection target $target", async ({ target, selection }) => {
+    const lookup = vi.fn(async () => ({ kind: "pinned", reference }) as const);
+    const exported = await exportSnapshots([braveSnapshot()], undefined, undefined, {
+      v1Release: selection === "explicit" ? target : undefined,
+      lookupV1ImagePin: lookup,
+      latestV1Release: async () => target,
+    });
+
+    expect(exported.outcome).toEqual({
+      ok: false,
+      failure: { kind: "release-version", release: target, minimumRelease: "v0.1.2" },
+    });
+    expect(exported.read).not.toHaveBeenCalled();
+    expect(exported.writeStdout).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    ["v0.1.2", "v0.1.3", "v0.1.10"].flatMap((target) =>
+      ["default", "explicit"].map((selection) => ({ target, selection })),
+    ),
+  )("exports web search for $selection target $target", async ({ target, selection }) => {
+    const exported = await exportSnapshots([braveSnapshot()], undefined, undefined, {
+      v1Release: selection === "explicit" ? target : undefined,
+      lookupV1ImagePin: async () => ({ kind: "pinned", reference }),
+      latestV1Release: async () => target,
+    });
+
+    expect(exported.outcome.ok).toBe(true);
+    expect(exported.writeStdout).toHaveBeenCalledWith(expect.stringContaining("kind: api"));
+  });
+
+  it("does not publish a file for an older target even with force", async () => {
+    const exported = await exportSnapshots(
+      [braveSnapshot()],
+      { kind: "file", outputPath: "/tmp/alpha.yaml", force: true },
+      undefined,
+      { v1Release: "v0.1.1", lookupV1ImagePin: vi.fn() },
+    );
+
+    expect(exported.outcome).toEqual({
+      ok: false,
+      failure: { kind: "release-version", release: "v0.1.1", minimumRelease: "v0.1.2" },
+    });
+    expect(exported.publish).not.toHaveBeenCalled();
+  });
 });
 
 describe("Classic export release image pins", () => {
@@ -69,7 +94,7 @@ describe("Classic export release image pins", () => {
       const fetchPins = vi
         .fn()
         .mockResolvedValueOnce(Response.redirect(asset, 302))
-        .mockResolvedValueOnce(Response.json(V1_RELEASE_PINS));
+        .mockResolvedValueOnce(Response.json(exportPins));
       vi.stubGlobal("fetch", fetchPins);
       const exported = await exportSnapshots([source()], undefined, undefined, {
         v1Release,
@@ -97,7 +122,7 @@ describe("Classic export release image pins", () => {
     {
       kind: "no-suitable-pin",
       response: () =>
-        Response.json({ ...V1_RELEASE_PINS, agentImages: V1_RELEASE_PINS.agentImages.slice(1) }),
+        Response.json({ ...exportPins, agentImages: V1_RELEASE_PINS.agentImages.slice(1) }),
     },
   ])(
     "keeps the placeholder on default lookup failure and refuses explicit lookup with $kind",
@@ -175,7 +200,7 @@ describe("Classic export release image pins", () => {
     ["a foreign registry", ollamaProxy.replace("ghcr.io", "example.com"), {}],
     ["another image", ollamaProxy.replace("/ollama-proxy@", "/ollama@"), {}],
   ])("reads the ollama-proxy pin only from %s", async (_label, image, expected) => {
-    const pins = { ...V1_RELEASE_PINS, components: { "ollama-proxy": { image } } };
+    const pins = { ...exportPins, components: { "ollama-proxy": { image } } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
     await expect(lookupV1ImagePin(release, adapter)).resolves.toEqual({
       kind: "pinned",

@@ -72,15 +72,15 @@ describe("trusted E2E planning boundary", () => {
   });
 
   it.each([
-    "https://integrate.api.nvidia.com/v1",
-    "${{ matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && 'https://openrouter.ai/api/v1/' || 'https://integrate.api.nvidia.com/v1' }}",
-    "${{ matrix.id == 'ubuntu-repo-cloud-openclaw' && 'https://openrouter.ai/api/v1' || 'https://integrate.api.nvidia.com/v1' }}",
+    "https://openrouter.ai/api/v1",
+    "https://integrate.api.nvidia.com/v1/",
+    "${{ matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && 'https://openrouter.ai/api/v1' || 'https://integrate.api.nvidia.com/v1' }}",
   ])(
     "rejects an inference endpoint that is not paired with its selected credential: %s",
     (endpoint) => {
       const workflow = readWorkflow() as E2eWorkflow;
       const validationError =
-        "live E2E endpoint must select canonical OpenRouter only for the typed DCode target and NVIDIA for other targets";
+        "live E2E endpoint must be the public NVIDIA endpoint its credential belongs to";
       expect(validateE2eWorkflow(workflow)).toEqual([]);
 
       workflow.jobs.live!.env!.NEMOCLAW_ENDPOINT_URL = endpoint;
@@ -89,7 +89,7 @@ describe("trusted E2E planning boundary", () => {
     },
   );
 
-  it("rejects falling back to the NVIDIA key when the DCode OpenRouter key is absent", () => {
+  it("rejects sending the OpenRouter key to the NVIDIA endpoint", () => {
     const workflow = readWorkflow() as E2eWorkflow;
     const run = workflow.jobs.live!.steps.find((step) => step.name === "Run live E2E tests")!;
     const validationError =
@@ -97,8 +97,8 @@ describe("trusted E2E planning boundary", () => {
     expect(validateE2eWorkflow(workflow)).toEqual([]);
 
     run.env!.NVIDIA_INFERENCE_API_KEY = run.env!.NVIDIA_INFERENCE_API_KEY!.replace(
-      "secrets[matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && 'OPENROUTER_API_KEY' || 'NVIDIA_API_KEY']",
-      "(matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && secrets.OPENROUTER_API_KEY || secrets.NVIDIA_API_KEY)",
+      "secrets.NVIDIA_API_KEY",
+      "secrets.OPENROUTER_API_KEY",
     );
 
     expect(validateE2eWorkflow(workflow)).toContain(validationError);

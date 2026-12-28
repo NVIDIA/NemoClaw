@@ -7,12 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import { expect, vi } from "vitest";
 import {
-  PINNED_CONSUMER_EVIDENCE as sourceConsumerEvidence,
   IMAGE_REF,
   POLICY,
   document as sourceDocument,
   manifest,
-  searchConsumerEvidence as sourceSearchConsumerEvidence,
   sourceProfile,
 } from "./config-export-consumer-evidence-fixture.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
@@ -31,10 +29,6 @@ import { listTargets } from "../registry/registry.ts";
 import type { TargetDefinition } from "../registry/types.ts";
 
 export const SOURCE_REVISION = "b".repeat(40);
-export const SEARCH_RELEASE_REFUSAL =
-  'Config export failed for Agent Configs release "v0.1.0". source.webSearch: this release can\'t read the kind: api rules that the exported web search integration uses.';
-export const searchReleaseFailure = (message = SEARCH_RELEASE_REFUSAL) =>
-  JSON.stringify({ error: { message } });
 function imagePin(harness: string): string {
   return V1_RELEASE_PINS.agentImages.find(({ adapters }) => adapters.includes(harness))!.reference;
 }
@@ -60,14 +54,6 @@ export function document(
 export function serialized(value: unknown): string {
   return `# release tag="v0.1.0"\n${JSON.stringify(value)}`;
 }
-export const PINNED_CONSUMER_EVIDENCE = structuredClone(sourceConsumerEvidence);
-PINNED_CONSUMER_EVIDENCE.sandboxes.sandbox!.imageRef = imagePin("nvidia.fabric.openclaw");
-export function searchConsumerEvidence(...args: Parameters<typeof sourceSearchConsumerEvidence>) {
-  const value = sourceSearchConsumerEvidence(...args);
-  value.sandboxes.sandbox!.imageRef = imagePin(value.sandboxes.sandbox!.harnessKind);
-  return value;
-}
-
 export const createdDirectories: string[] = [];
 export const artifactDirectories: string[] = [];
 
@@ -183,7 +169,6 @@ export function dependencies(
     removeDirectory:
       options.removeDirectory ??
       ((directory) => fs.rmSync(directory, { force: true, recursive: true })),
-    validateWithPinnedV1: () => PINNED_CONSUMER_EVIDENCE,
   };
 }
 

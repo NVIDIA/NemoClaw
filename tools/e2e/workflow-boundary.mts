@@ -239,7 +239,7 @@ const GUARDED_DOCKER_HUB_AUTH_REQUIRED = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} &
 const GUARDED_DOCKER_HUB_USERNAME = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_USERNAME || '' }}`;
 const GUARDED_DOCKER_HUB_TOKEN = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_TOKEN || '' }}`;
 const GUARDED_HERMES_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.OPENROUTER_API_KEY || '' }}`;
-const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets[matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && 'OPENROUTER_API_KEY' || 'NVIDIA_API_KEY'] || '' }}`;
+const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}`;
 const RUNNER_ROUTING_OUTPUT = "${{ steps.runner_routing.outputs.runner_routing }}";
 const RUNNER_ROUTING_STEP_NAME = "Build trusted larger-runner routing";
 const RUNNER_ROUTING_SCRIPT = [
@@ -1389,13 +1389,8 @@ function validateHostedCompatibleInferenceFlag(
 }
 
 function validateLiveHostedEndpoint(errors: string[], jobEnv: WorkflowRecord): void {
-  if (
-    jobEnv.NEMOCLAW_ENDPOINT_URL !==
-    "${{ (matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code') && 'https://openrouter.ai/api/v1' || 'https://integrate.api.nvidia.com/v1' }}"
-  ) {
-    errors.push(
-      "live E2E endpoint must select canonical OpenRouter only for the typed DCode target and NVIDIA for other targets",
-    );
+  if (jobEnv.NEMOCLAW_ENDPOINT_URL !== "https://integrate.api.nvidia.com/v1") {
+    errors.push("live E2E endpoint must be the public NVIDIA endpoint its credential belongs to");
   }
 }
 
@@ -1747,27 +1742,18 @@ function validateDockerHubAuthBoundary(errors: string[], jobs: WorkflowRecord): 
             (step) => step.name === "Build candidate CLI and shared policy boundary",
           )
         : -1;
-    const pinnedV1ToolchainIndex =
-      jobName === "live" || jobName === "hermes-e2e"
-        ? workflowSteps.findIndex(
-            (step) => step.name === "Set up pinned v1 compatibility toolchain",
-          )
-        : -1;
     const authIndex = workflowSteps.indexOf(auth);
     const cleanupIndex = workflowSteps.indexOf(cleanup);
     const expectedAuthIndex =
-      jobName === "live" || jobName === "hermes-e2e"
-        ? pinnedV1ToolchainIndex + 1
-        : jobName === "hermes-gpu-startup"
-          ? checkoutIndex + 3
-          : jobName === "managed-image-protected-runtime"
-            ? protectedCacheDownloadIndex + 1
-            : jobName === "managed-image-multiarch-startup"
-              ? sharedBoundaryBuildIndex + 1
-              : checkoutIndex + 1;
+      jobName === "hermes-gpu-startup"
+        ? checkoutIndex + 3
+        : jobName === "managed-image-protected-runtime"
+          ? protectedCacheDownloadIndex + 1
+          : jobName === "managed-image-multiarch-startup"
+            ? sharedBoundaryBuildIndex + 1
+            : checkoutIndex + 1;
     if (
       checkoutIndex < 0 ||
-      ((jobName === "live" || jobName === "hermes-e2e") && pinnedV1ToolchainIndex < 0) ||
       (jobName === "managed-image-protected-runtime" && protectedCacheDownloadIndex < 0) ||
       (jobName === "managed-image-multiarch-startup" && sharedBoundaryBuildIndex < 0) ||
       authIndex !== expectedAuthIndex
@@ -1777,9 +1763,7 @@ function validateDockerHubAuthBoundary(errors: string[], jobs: WorkflowRecord): 
           ? `${jobName} Docker Hub auth must run immediately after the protected cache download`
           : jobName === "managed-image-multiarch-startup"
             ? `${jobName} Docker Hub auth must run immediately after the shared boundary build`
-            : jobName === "live" || jobName === "hermes-e2e"
-              ? `${jobName} Docker Hub auth must run immediately after the pinned v1 toolchain setup`
-              : `${jobName} Docker Hub auth must run immediately after checkout`,
+            : `${jobName} Docker Hub auth must run immediately after checkout`,
       );
     }
     if (authIndex < 0 || cleanupIndex <= authIndex) {
