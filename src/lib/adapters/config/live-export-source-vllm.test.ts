@@ -15,8 +15,7 @@ import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import YAML from "yaml";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { runConfigExport } from "../../actions/config/export";
-import { V1_RELEASE_PINS as olderRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
-import { V1_RELEASE_PINS as latestRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.1-image-pins";
+import { V1_RELEASE_PINS as latestRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.2-image-pins";
 import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import {
   parseNemoClawConfigDocumentName,
@@ -294,8 +293,8 @@ describe("managed vLLM export pipeline", () => {
     {
       hardware: "AMD64 Docker",
       station: false,
-      pins: olderRelease,
-      v1Release: olderRelease.release,
+      pins: latestRelease,
+      v1Release: latestRelease.release,
     },
   ])(
     "exports the selected release's vLLM image on $hardware",

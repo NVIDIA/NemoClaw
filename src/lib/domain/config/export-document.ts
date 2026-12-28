@@ -13,6 +13,7 @@ import type {
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
 import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
+import { mapExportInterfaces } from "./export-interfaces";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -26,6 +27,20 @@ export const OPENSHELL_PROVIDER_RULE_PREFIX = "_provider_";
 
 export function isOpenShellProviderRule(name: string): boolean {
   return name.startsWith(OPENSHELL_PROVIDER_RULE_PREFIX);
+}
+
+/**
+ * OpenShell marks an endpoint `advisor_proposed` when an approved policy-advisor proposal adds it
+ * or merges into an authored endpoint for the same host and port. OpenShell lets such an endpoint
+ * reach only public addresses, while an authored exact host may also reach private ones. v1 has
+ * no marker for that limit, so the export stops instead of writing these endpoints.
+ */
+export function isAdvisorProposedEndpoint(endpoint: unknown): boolean {
+  return (
+    typeof endpoint === "object" &&
+    endpoint !== null &&
+    (endpoint as { advisor_proposed?: unknown }).advisor_proposed === true
+  );
 }
 
 /** Explicit-policy sections that describe the source image rather than its network access. */
@@ -235,7 +250,12 @@ export function exportFabricAdapter(
 }
 
 function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
-  const settings = searchPluginSettings(source);
+  const pluginSettings = searchPluginSettings(source);
+  const { interfaces } = mapExportInterfaces(source);
+  const settings =
+    pluginSettings === undefined && interfaces === undefined
+      ? undefined
+      : { ...pluginSettings, ...(interfaces === undefined ? {} : { interfaces }) };
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
@@ -273,10 +293,19 @@ function exportAgent(source: VerifiedExportSource, providerName: string): V1Alph
 
 function targetEndpoint(endpoint: Record<string, unknown>): void {
   delete endpoint.provider_credentialed;
+  delete endpoint.advisor_proposed;
   // v1 names a raw TLS tunnel `skip`; OpenShell called the same behavior `passthrough`.
   if (endpoint.tls === "passthrough") endpoint.tls = "skip";
   // Omitting `tls` is v1's automatic TLS detection and termination, which `terminate` named.
   if (endpoint.tls === "terminate") delete endpoint.tls;
+}
+
+type PolicyNetwork = { endpoints?: Record<string, unknown>[] };
+
+/** One exported entry, with each endpoint in its v1 spelling. */
+function exportedNetwork(network: PolicyNetwork): PolicyNetwork {
+  network.endpoints?.forEach(targetEndpoint);
+  return network;
 }
 
 /**
@@ -285,14 +314,14 @@ function targetEndpoint(endpoint: Record<string, unknown>): void {
  */
 export function exportedExplicitPolicy(sourcePolicy: unknown): Record<string, unknown> {
   const policy = structuredClone(sourcePolicy) as Record<string, unknown>;
-  const composed = policy.network_policies as
-    | Record<string, { endpoints?: Record<string, unknown>[] }>
-    | undefined;
-  const networks =
-    composed &&
-    Object.fromEntries(Object.entries(composed).filter(([name]) => !isOpenShellProviderRule(name)));
-  if (networks) policy.network_policies = networks;
-  for (const network of Object.values(networks ?? {})) network.endpoints?.forEach(targetEndpoint);
+  const composed = policy.network_policies as Record<string, PolicyNetwork> | undefined;
+  if (composed) {
+    policy.network_policies = Object.fromEntries(
+      Object.entries(composed)
+        .filter(([name]) => !isOpenShellProviderRule(name))
+        .map(([name, network]) => [name, exportedNetwork(network)] as const),
+    );
+  }
   // These sections describe the V0 image (its run_as identity and writable paths). The v1 image
   // differs, so they have no exact equivalent; the export report lists each one.
   for (const section of IMAGE_POLICY_SECTIONS) delete policy[section];

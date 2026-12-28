@@ -36,7 +36,6 @@ describe("export omissions (#14580)", () => {
       "inference.reasoning",
       "inference.reasoningEffort",
       "execution.heartbeatEvery",
-      "interfaces",
       "image.ref",
       "network.policy.explicit.filesystem_policy",
       "network.policy.explicit.process",
@@ -51,11 +50,14 @@ describe("export omissions (#14580)", () => {
   it.each([
     { agent: "OpenClaw", source: snapshot },
     { agent: "Hermes", source: hermesSnapshot },
-  ])("reports the placeholder image and interfaces for $agent", async ({ source }) => {
-    expect(await omittedFields(source())).toEqual(
-      expect.arrayContaining(["interfaces", "image.ref"]),
-    );
-  });
+  ])(
+    "reports the placeholder image without interface omissions for default $agent (#15438)",
+    async ({ source }) => {
+      const fields = await omittedFields(source());
+      expect(fields).toContain("image.ref");
+      expect(fields).not.toContain("interfaces");
+    },
+  );
 
   it.each([
     { provider: "brave", source: braveSnapshot, label: "Brave" },
@@ -93,7 +95,7 @@ describe("export omissions (#14580)", () => {
 });
 
 describe("export omissions for always-reported settings (#14580)", () => {
-  it("warns about tuning, tool disclosure and interfaces even when v0 holds its own defaults", async () => {
+  it("warns about tuning and tool disclosure even when v0 holds its own defaults", async () => {
     const fields = await omittedFields(snapshot());
     expect(fields).toEqual(
       expect.arrayContaining([
@@ -101,9 +103,9 @@ describe("export omissions for always-reported settings (#14580)", () => {
         "inference.contextWindow",
         "inference.reasoning",
         "inference.reasoningEffort",
-        "interfaces",
       ]),
     );
+    expect(fields).not.toContain("interfaces");
     expect(fields).not.toContain("execution.heartbeatEvery");
     expect(fields).not.toContain("proxy");
   });

@@ -48,6 +48,7 @@ import {
   exportWebSearchBinding,
   exportNativeInferenceReceipt,
 } from "./export-evidence";
+import { policyRepresentationFindings } from "./export-policy-representation";
 import { inspectAgentInterfaces } from "./verify-agent-interfaces";
 import type {
   CanonicalExportPolicy,
@@ -1758,6 +1759,7 @@ export function verifyExportSource(
       ),
     );
   }
+  if (policy) findings.push(...policyRepresentationFindings(policy));
   if (findings.length > 0 || !policy) return { kind: "rejected", findings: nonEmpty(findings) };
 
   return completeVerifiedSource(requestedSandboxName, snapshot, authority, policy);

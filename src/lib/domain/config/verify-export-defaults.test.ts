@@ -63,6 +63,7 @@ describe("effective v1alpha1 export defaults (#12132)", () => {
     expect(sandbox.harness).toEqual({
       kind: "nvidia.fabric.openclaw",
       runtime: { timeout_seconds: 600 },
+      settings: { interfaces: { dashboard: { port: 18_789 } } },
     });
   });
 

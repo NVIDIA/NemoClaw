@@ -3,7 +3,7 @@
 
 import { expect, it } from "vitest";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
-import { V1_RELEASE_PINS as latestRelease } from "../../fixtures/v1-config-consumer/v0.1.1-image-pins.ts";
+import { V1_RELEASE_PINS as latestRelease } from "../../fixtures/v1-config-consumer/v0.1.2-image-pins.ts";
 import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 import { document } from "./config-export-consumer-evidence-fixture.ts";
 

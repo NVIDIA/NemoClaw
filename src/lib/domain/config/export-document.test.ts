@@ -414,7 +414,7 @@ describe("export config builder", () => {
     );
     const sandbox = document.spec.sandboxes.alpha!;
     expect(sandbox).not.toHaveProperty("driverConfig");
-    expect(sandbox.harness).not.toHaveProperty("settings");
+    expect(sandbox.harness.settings?.plugins).toBeUndefined();
     expect(document.spec.gateway).not.toHaveProperty("config");
   });
 

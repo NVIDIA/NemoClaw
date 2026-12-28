@@ -5,6 +5,7 @@ import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
 import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import {
+  exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
@@ -12,6 +13,7 @@ import {
   openClawSearchPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
+import { mapExportInterfaces } from "./export-interfaces";
 
 /** A JSON value from the V0 source that is safe to repeat in the export report. */
 export type ExportOmissionValue =
@@ -243,16 +245,7 @@ function fabricImageOmissions(
   source: VerifiedExportSource,
   pins: ExportImagePins,
 ): ExportOmission[] {
-  const found: ExportOmission[] = [];
-  if (source.agent !== "langchain-deepagents-code") {
-    found.push(
-      omitted(
-        "interfaces",
-        "no confirmed v1 equivalent: v0 interface ports and v1 interface ports are not known to mean the same thing.",
-        source.interfaces,
-      ),
-    );
-  }
+  const found: ExportOmission[] = [...mapExportInterfaces(source).omissions];
   if ("serving" in source.inference) {
     found.push(...serviceImageOmission(source.inference.serving.backend, pins));
   }
@@ -331,11 +324,13 @@ function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
 }
 
 function binaryReview(source: VerifiedExportSource): ExportOmission[] {
-  const networks = (source.policy as { network_policies?: Record<string, { binaries?: unknown }> })
-    .network_policies;
+  // The exported entries: provider-composed and approval-only entries are not written.
+  const networks = exportedExplicitPolicy(source.policy).network_policies as
+    | Record<string, { binaries?: unknown }>
+    | undefined;
   const paths = new Set<string>();
-  for (const [name, network] of Object.entries(networks ?? {})) {
-    if (isOpenShellProviderRule(name) || !Array.isArray(network.binaries)) continue;
+  for (const network of Object.values(networks ?? {})) {
+    if (!Array.isArray(network.binaries)) continue;
     for (const binary of network.binaries) {
       const path = (binary as { path?: unknown }).path;
       if (typeof path === "string") paths.add(path);
