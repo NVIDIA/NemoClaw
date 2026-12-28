@@ -625,6 +625,33 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       OPENSHELL_GATEWAY: "nemoclaw",
     },
   }),
+  ...(["openclaw", "hermes"] as const).map((agent) =>
+    managedRuntimeTarget(`tavily-search-export-${agent}`, {
+      targetId: "tavily-search-export",
+      displayName: `Search: Classic ${agent === "openclaw" ? "OpenClaw" : "Hermes"} Tavily exports as a v1 kind: api integration`,
+      agentRuntime: agent,
+      environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference and mocked Tavily Search",
+      profile: "nvidia-inference",
+      testFile: "test/e2e/live/tavily-search-export.test.ts",
+      timeoutMinutes: 60,
+      installMode: "credential-free",
+      installNonInteractive: true,
+      restoreCli: true,
+      exposeCliBin: true,
+      hostPreparation: agent === "hermes" ? "hermes-swap" : "none",
+      shard: agent,
+      selector: `^tavily-search-export:${agent}:`,
+      owningPaths: [
+        "test/e2e/live/tavily-search-export-helpers.ts",
+        "test/e2e/fixtures/tavily-backend.ts",
+      ],
+      environment: {
+        ...hostedInference,
+        ...nonInteractive,
+        OPENSHELL_GATEWAY: "nemoclaw",
+      },
+    }),
+  ),
   managedRuntimeTarget("channels-add-remove", {
     displayName: "Messaging: adds and removes Telegram configuration",
     agentRuntime: "openclaw",

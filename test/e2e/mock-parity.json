@@ -16,6 +16,19 @@
       ]
     },
     {
+      "live": "test/e2e/live/tavily-search-export.test.ts",
+      "liveSources": [
+        "test/e2e/live/tavily-search-export-helpers.ts",
+        "test/e2e/fixtures/tavily-backend.ts"
+      ],
+      "fast": [
+        "test/onboarding/tavily-search-integration.test.ts",
+        "test/e2e/support/tavily-search-export.test.ts",
+        "src/lib/domain/config/export-document.test.ts",
+        "test/e2e/support/workflow-plan.test.ts"
+      ]
+    },
+    {
       "live": "test/e2e/live/deferred-onboarding.test.ts",
       "fast": [
         "src/lib/actions/installer/deferred-onboarding.test.ts",
