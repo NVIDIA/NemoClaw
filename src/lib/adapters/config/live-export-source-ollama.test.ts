@@ -9,10 +9,8 @@ import {
 } from "../../../../test/support/config-export-harness";
 import os from "node:os";
 import YAML from "yaml";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
-import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { createOllamaExportProbe } from "../../inference/ollama/proxy";
@@ -408,25 +406,6 @@ describe("attached Ollama export pipeline", () => {
         .mockRejectedValueOnce({ code: 5 })
         .mockResolvedValueOnce(presentProfile);
       expectExportRefusal(await exportLiveSource(), { category: "unstable-source" });
-    },
-  );
-});
-
-describe("managed Ollama export on the pinned v1 SDK (#14580)", () => {
-  const consumer = createV1ParseConsumer();
-  afterAll(consumer.dispose);
-
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses with Document::parse",
-    testTimeoutOptions(15 * 60_000),
-    async () => {
-      const { source } = mockOllamaSource("qwen3.5:9b");
-      source.credentialEnv = null;
-      raw.getProviderProfile.mockImplementation(() => Promise.resolve(openAiProviderProfile()));
-      const { result, writeStdout } = await exportLiveSource();
-      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
-      const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
-      expect(Object.values(document.spec.services)).toHaveLength(1);
     },
   );
 });

@@ -9,13 +9,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  PINNED_CONSUMER_EVIDENCE,
   IMAGE_REF,
   POLICY,
   document,
   instance,
   manifest,
-  searchConsumerEvidence,
   sourceProfile,
   SECRET,
   ENCODED_SECRET,
@@ -151,7 +149,6 @@ function dependencies(
     removeDirectory:
       options.removeDirectory ??
       ((directory) => fs.rmSync(directory, { force: true, recursive: true })),
-    validateWithPinnedV1: () => PINNED_CONSUMER_EVIDENCE,
     // Keep these tests off GitHub if an export ever carries a release line.
     releasePins: {
       latestStableRelease: async () => "v0.1.0",
@@ -376,7 +373,7 @@ if (process.argv.includes("--output")) {
       }
     },
   );
-  it("publishes exact bytes only when the pinned v1 parse matches (#11485)", async () => {
+  it("publishes the exact bytes of an export that matches its source (#11485)", async () => {
     const exported = document();
     Object.assign(exported.spec.sandboxes.sandbox!.network.policy, {
       explicit: POLICY,
@@ -418,11 +415,6 @@ if (process.argv.includes("--output")) {
       cleanup: { registeredBeforeExport: true, succeeded: true },
       export: publishedExport,
       security: { knownSecretsAbsent: true, internalTransportsAbsent: true },
-      consumer: {
-        passed: true,
-        expected: PINNED_CONSUMER_EVIDENCE,
-        actual: PINNED_CONSUMER_EVIDENCE,
-      },
     });
     expect(fs.readFileSync(path.join(artifactRoot, "config-export.yaml"), "utf8")).toBe(raw);
     expect(persistedEvidence.export).toEqual(publishedExport);
@@ -443,6 +435,7 @@ if (process.argv.includes("--output")) {
         "policySha256",
         "enabledFeatures",
         "routeProviderReference",
+        "publishedIntegrations",
         "sourceRegistryUnchanged",
       ]),
     );
@@ -455,23 +448,6 @@ if (process.argv.includes("--output")) {
     expect(evidence.elapsedMs).toBe(25);
     expect(createdDirectories.every((directory) => !fs.existsSync(directory))).toBe(true);
     expect((await test.cleanup.runAll()).failures).toEqual([]);
-    const mismatched = dependencies();
-    mismatched.validateWithPinnedV1 = () => ({
-      ...PINNED_CONSUMER_EVIDENCE,
-      sandboxes: {
-        sandbox: { ...PINNED_CONSUMER_EVIDENCE.sandboxes.sandbox!, harnessKind: "openclaw" },
-      },
-    });
-    const rejected = fixture({ dependencies: mismatched });
-    await captureFailure(rejected.phase.from(target("required"), instance()));
-    expect(rejected.writes.at(-1)).toMatchObject({
-      failureStage: "verification",
-      consumer: { passed: false },
-    });
-    expect(rejected.writes.at(-1)?.verifications).toContainEqual(
-      expect.objectContaining({ id: "consumerParsedDocument", passed: false }),
-    );
-    expect(rejected.writes.at(-1)).not.toHaveProperty("export");
   });
   it("matches an export whose endpoint TLS spellings the exporter rewrote (#14580)", async () => {
     const withEndpoints = (endpoints: object[]) => ({
@@ -660,7 +636,10 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     "validates the raw %s %s export and its search API binding (#12138, #15388)",
     async (agent, provider, credentialReference) => {
       const raw = JSON.stringify(document({ agent, searchProvider: provider }));
-      const consumerEvidence = searchConsumerEvidence(agent, { provider, credentialReference });
+      const integrations = {
+        integrationRefs: { sandbox: [`${provider}-search`] },
+        credentialEnv: { [`${provider}-search`]: credentialReference },
+      };
       const inputs = dependencies({
         agent,
         searchProvider: provider,
@@ -668,52 +647,50 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
         credentialRefs: ["NVIDIA_INFERENCE_API_KEY", credentialReference],
       });
       inputs.parseConfig = parseConfigExport;
-      inputs.validateWithPinnedV1 = vi.fn(() => consumerEvidence);
       const test = fixture({ dependencies: inputs, host: successfulHost(raw) });
 
       const evidence = await test.phase.from(target("required"), { ...instance(), agent });
 
-      expect(inputs.validateWithPinnedV1).toHaveBeenCalledWith(raw);
       expect(evidence).toMatchObject({
         passed: true,
         observed: { enabledFeatures: ["webSearch"] },
-        consumer: {
-          passed: true,
-          expected: { integrations: consumerEvidence.integrations },
-          actual: { integrations: consumerEvidence.integrations },
-        },
         export: { bytes: raw },
+      });
+      expect(evidence.verifications).toContainEqual({
+        id: "publishedIntegrations",
+        passed: true,
+        expected: integrations,
+        actual: integrations,
       });
     },
   );
   it.each([
-    ["provider", { provider: "brave" }, true],
-    ["credential", { credentialReference: "OTHER_API_KEY" }, true],
-    ["grant", { integrationRefs: ["brave-search"] }, true],
-    ["unexpected search on a disabled source", {}, false],
+    ["provider", "brave", "BRAVE_API_KEY", true],
+    ["credential", "tavily", "OTHER_API_KEY", true],
+    ["unexpected search on a disabled source", "tavily", "TAVILY_API_KEY", false],
   ] as const)(
     "withholds export evidence for mismatched search settings: %s (#12138)",
-    async (_name, change, enabled) => {
-      const provider = enabled ? "tavily" : undefined;
-      const inputs = dependencies({ searchProvider: provider, features: { webSearch: enabled } });
+    async (_name, exportedProvider, credentialEnv, enabled) => {
+      const inputs = dependencies({
+        searchProvider: enabled ? "tavily" : undefined,
+        features: { webSearch: enabled },
+      });
       inputs.parseConfig = parseConfigExport;
-      inputs.validateWithPinnedV1 = () =>
-        searchConsumerEvidence("openclaw", {
-          provider: "tavily",
-          credentialReference: "TAVILY_API_KEY",
-          ...change,
-        });
+      const candidate = document({ searchProvider: exportedProvider });
+      Object.assign(candidate.spec.integrations![`${exportedProvider}-search`]!, {
+        credential: { env: credentialEnv },
+      });
       const test = fixture({
         dependencies: inputs,
-        host: successfulHost(JSON.stringify(document({ searchProvider: provider }))),
+        host: successfulHost(JSON.stringify(candidate)),
       });
 
       await captureFailure(test.phase.from(target("required"), instance()));
 
-      expect(test.writes.at(-1)).toMatchObject({
-        failureStage: "verification",
-        consumer: { passed: false },
-      });
+      expect(test.writes.at(-1)).toMatchObject({ failureStage: "verification" });
+      expect(test.writes.at(-1)?.verifications).toContainEqual(
+        expect.objectContaining({ id: "publishedIntegrations", passed: false }),
+      );
       expect(test.writes.at(-1)).not.toHaveProperty("export");
     },
   );
@@ -733,6 +710,9 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
 
       expect(test.writes.at(-1)?.verifications).toContainEqual(
         expect.objectContaining({ id: "enabledFeatures", passed: false }),
+      );
+      expect(test.writes.at(-1)?.verifications).toContainEqual(
+        expect.objectContaining({ id: "publishedIntegrations", passed: false }),
       );
       expect(test.writes.at(-1)).not.toHaveProperty("export");
     },

@@ -354,6 +354,40 @@ const ExportWebSearchSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/**
+ * One channel of the verified messaging plan: what the sandbox build wrote for the agent, the
+ * names of its credential variables, and no credential value or hash.
+ */
+const ExportMessagingChannelSchema = Type.Object(
+  {
+    id: Type.String({ minLength: 1 }),
+    /** False when the channel is stopped in the source sandbox. */
+    active: Type.Boolean(),
+    /** Non-secret inputs by manifest input ID. */
+    inputs: Type.Record(Type.String(), Type.String()),
+    credentialEnvs: Type.Array(
+      Type.Refine(CredentialEnvironmentReferenceNameSchema, isCredentialEnvironmentReferenceName),
+    ),
+    /** Network policy entries that the channel's preset adds. */
+    policyKeys: Type.Array(Type.String({ minLength: 1 })),
+    /** JSON fragments written into the agent's native configuration file. */
+    render: Type.Array(
+      Type.Object(
+        { path: Type.String({ minLength: 1 }), value: Type.Unknown() },
+        { additionalProperties: false },
+      ),
+    ),
+    /** Lines written into the agent's environment file. */
+    envLines: Type.Array(Type.String()),
+  },
+  { additionalProperties: false },
+);
+
+const ExportMessagingSchema = Type.Object(
+  { channels: Type.Array(ExportMessagingChannelSchema, { minItems: 1 }) },
+  { additionalProperties: false },
+);
+
 /** Representable values only; provenance and policy qualification remain separate. */
 const exportSourceFields = {
   sandboxName: Type.Refine(SandboxNameSchema, isValidNemoClawSandboxName),
@@ -369,6 +403,7 @@ const exportSourceFields = {
   inference: ExportInferenceSchema,
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
+  messaging: Type.Optional(ExportMessagingSchema),
 };
 
 export const ExportSourceValuesSchema = Type.Refine(
@@ -399,13 +434,19 @@ export const ExportSourceValuesSchema = Type.Refine(
       return false;
     return value.agent === "hermes"
       ? value.webSearch === undefined || value.webSearch.provider === "tavily"
-      : value.auth === undefined && value.webSearch === undefined && value.interfaces === undefined;
+      : value.auth === undefined &&
+          value.webSearch === undefined &&
+          value.messaging === undefined &&
+          value.interfaces === undefined;
   },
 );
 
 type ExportSourceValues = DeepReadonly<TypeBoxModule.Type.Static<typeof ExportSourceValuesSchema>>;
 export type VerifiedExportGateway = ExportSourceValues["gateway"];
 export type VerifiedExportInference = ExportSourceValues["inference"];
+export type VerifiedExportMessagingChannel = NonNullable<
+  ExportSourceValues["messaging"]
+>["channels"][number];
 
 declare const VERIFIED_EXPORT_SOURCE: unique symbol;
 
