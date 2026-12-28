@@ -95,15 +95,24 @@ impl QuestionResolver<'_> {
         }
 
         if policy.preset_pending() {
+            let mut choices: Vec<Value> = ProviderPreset::ALL
+                .into_iter()
+                .map(|preset| Value::String(preset.id().into()))
+                .collect();
+            for kind in self.qualifying_managed_kinds() {
+                choices.push(Value::String(kind.preset_id().into()));
+            }
             let suggestion = self
-                .current_preset()
-                .map(|preset| Value::String(preset.id().into()));
+                .current_preset_choice()
+                .filter(|choice| {
+                    choices
+                        .iter()
+                        .any(|candidate| candidate.as_str() == Some(choice.as_str()))
+                })
+                .map(Value::String);
             questions.push(JourneyQuestion {
                 target: QuestionTarget::InferencePreset {
-                    route: self
-                        .position
-                        .selected_route
-                        .expect("selected external route"),
+                    route: self.position.selected_route.expect("selected route"),
                 },
                 kind: JourneyQuestionKind::Field,
                 reopened_because: None,
@@ -115,15 +124,45 @@ impl QuestionResolver<'_> {
                     JourneyQuestionReason::Missing
                 },
                 required: true,
-                choices: ProviderPreset::ALL
-                    .into_iter()
-                    .map(|preset| Value::String(preset.id().into()))
-                    .collect(),
+                choices,
                 suggestion,
                 schema: serde_json::json!({"type":"string"}),
                 title: None,
                 description: None,
             });
+        }
+        if policy.managed_model_pending()
+            && let Some(kind) = self.current_managed_kind()
+            && let Some(route) = self.position.selected_route
+        {
+            let qualifying = self.qualifying_managed_models(kind);
+            let choices: Vec<Value> = qualifying
+                .iter()
+                .map(|model| Value::String(model.entry.id.into()))
+                .collect();
+            if !choices.is_empty() {
+                let current = self
+                    .route_model_path()
+                    .and_then(|path| self.authored.values.pointer(&path).cloned())
+                    .filter(|value| choices.contains(value));
+                let suggestion = current.or_else(|| choices.first().cloned());
+                questions.push(JourneyQuestion {
+                    target: QuestionTarget::ManagedModel { route, kind },
+                    kind: JourneyQuestionKind::Field,
+                    reopened_because: None,
+                    note: None,
+                    id: MANAGED_MODEL.into(),
+                    reason: JourneyQuestionReason::ExplicitAsk,
+                    required: true,
+                    choices,
+                    suggestion,
+                    schema: serde_json::json!({"type":"string"}),
+                    title: Some(format!("{} model", kind.label())),
+                    description: Some(
+                        "Choose a qualified model for this host's GPU and memory.".into(),
+                    ),
+                });
+            }
         }
         if self
             .definition

@@ -6280,3 +6280,100 @@ fn withdrawing_a_rejected_local_image_prunes_its_stale_rail_row() {
         "re-selecting an image should leave exactly one Image row: {image_rows:?}"
     );
 }
+
+#[test]
+fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
+    use crate::express::{ExpressMode, Host};
+    use nemoclaw_runtime::hardware::{Capacity, GIB, Gpu, GpuMemory, firmware::FirmwareIdentity};
+
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    let mut capacity = Capacity {
+        firmware: FirmwareIdentity::Other,
+        architecture: "amd64".into(),
+        total: 128 * GIB,
+        available: 120 * GIB,
+        free: 120 * GIB,
+        ..Default::default()
+    };
+    capacity.set_gpus(vec![Gpu {
+        pci_device_id: None,
+        index: 0,
+        uuid: "GPU-33333333-3333-3333-3333-333333333333".into(),
+        name: "NVIDIA RTX PRO 6000 Blackwell".into(),
+        driver_major: 580,
+        compute_capability: 120,
+        memory: Some(GpuMemory {
+            total: 96 * GIB,
+            free: 96 * GIB,
+        }),
+    }]);
+    let host = Host {
+        firmware: FirmwareIdentity::Other,
+        capacity: Ok(capacity),
+    };
+    // Non-DGX host gets no Express offer, but its GPU still feeds guided onboarding.
+    assert!(!super::terminal::check_express(&mut wizard, ExpressMode::Offer, host).unwrap());
+    wizard.begin(false);
+    for answer in ["nvidia.fabric.openclaw", "local-vllm", "docker"] {
+        wizard.submit(Some(serde_json::json!(answer))).unwrap();
+    }
+
+    let preset = wizard.question().unwrap().unwrap();
+    assert_eq!(preset.id(), "inference:preset");
+    assert_eq!(
+        super::labels::choice(&preset, &serde_json::json!("managed-vllm")),
+        "Managed vLLM (local GPU)"
+    );
+    assert_eq!(
+        super::labels::choice(&preset, &serde_json::json!("managed-ollama")),
+        "Managed Ollama (local GPU)"
+    );
+
+    wizard
+        .submit(Some(serde_json::json!("managed-vllm")))
+        .unwrap();
+    let model = wizard.question().unwrap().unwrap();
+    assert_eq!(model.id(), "inference:managed_model");
+    assert_eq!(super::labels::missing_text(&model), None);
+    assert_eq!(
+        super::labels::choice(&model, &serde_json::json!("Qwen/Qwen3-4B")),
+        "Qwen3 4B"
+    );
+    wizard
+        .submit(Some(serde_json::json!("Qwen/Qwen3-4B")))
+        .unwrap();
+    let vllm_image = format!("ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:{}", "d".repeat(64));
+    let mut seen_questions = Vec::new();
+    for _ in 0..10 {
+        if wizard.reviewing() {
+            break;
+        }
+        let q = wizard.question().unwrap().unwrap();
+        seen_questions.push(q.id().to_owned());
+        if q.id().ends_with("/image/ref") {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+        } else if q.id() == "/spec/services/vllm/image" {
+            wizard.submit(Some(serde_json::json!(vllm_image))).unwrap();
+        } else {
+            wizard.advance();
+        }
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert!(
+        !seen_questions
+            .iter()
+            .any(|id| id.ends_with("/overrides/maxTokens")),
+        "unexpected maxTokens prompt in guided managed vLLM: {seen_questions:?}"
+    );
+    assert!(
+        seen_questions.contains(&"/spec/services/vllm/image".to_owned()),
+        "expected service image question: {seen_questions:?}"
+    );
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    let yaml = wizard.saved_yaml().unwrap();
+    assert!(yaml.contains("kind: vllm"), "{yaml}");
+    assert!(yaml.contains("profile: rtx-pro-6000-blackwell"), "{yaml}");
+}

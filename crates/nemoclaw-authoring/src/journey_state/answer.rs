@@ -171,14 +171,23 @@ impl JourneyState {
                 candidate.position.select_route(index);
             }
             QuestionTarget::InferencePreset { .. } => {
-                let preset = ProviderPreset::from_id(
-                    value
-                        .as_ref()
-                        .and_then(Value::as_str)
-                        .expect("advertised preset"),
-                )
-                .expect("advertised preset");
-                candidate.put_inference_preset(preset)?;
+                let choice = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .expect("advertised preset");
+                if let Some(kind) = ManagedServiceKind::from_preset_id(choice) {
+                    candidate.put_managed_inference(kind)?;
+                } else {
+                    let preset = ProviderPreset::from_id(choice).expect("advertised preset");
+                    candidate.put_inference_preset(preset)?;
+                }
+            }
+            QuestionTarget::ManagedModel { kind, .. } => {
+                let model = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .expect("advertised managed model");
+                candidate.put_managed_model(*kind, model)?;
             }
             QuestionTarget::AdapterSetting { adapter, pointer } => {
                 if harness_kind(&candidate.authored.values) != Some(adapter.as_str()) {
@@ -246,6 +255,16 @@ impl JourneyState {
                     )?;
                     candidate.authored.sync_gateway_port()?;
                 }
+                if matches!(
+                    role,
+                    SdkFieldRole::GatewayTarget
+                        | SdkFieldRole::GatewayManagement
+                        | SdkFieldRole::GatewayEngine
+                ) && !candidate.is_managed_docker_gateway()
+                    && !candidate.decisions.managed_routes.is_empty()
+                {
+                    candidate.revert_authored_services_to_hosted(path)?;
+                }
                 if self
                     .definition
                     .ask_scopes
@@ -303,6 +322,11 @@ impl JourneyState {
         if let QuestionTarget::InferencePreset { route } = target {
             previous.decisions.accepted_presets.remove(&route);
         }
+        if let QuestionTarget::ManagedModel { route, .. } = target
+            && let Some(managed) = previous.decisions.managed_routes.get_mut(&route)
+        {
+            managed.model_accepted = false;
+        }
         previous.decisions.omitted.remove(id);
         let suggestion = match &target {
             QuestionTarget::NetworkPresets => {
@@ -358,9 +382,12 @@ impl JourneyState {
                 previous.authored.put_setting(pointer, None)?;
                 value
             }
-            QuestionTarget::InferencePreset { .. } => self
-                .current_preset()
-                .map(|preset| Value::String(preset.id().into())),
+            QuestionTarget::InferencePreset { .. } => {
+                self.current_preset_choice().map(Value::String)
+            }
+            QuestionTarget::ManagedModel { .. } => self
+                .route_model_path()
+                .and_then(|path| self.authored.values.pointer(&path).cloned()),
             QuestionTarget::StructuralForm { path } => {
                 let selected = previous
                     .position

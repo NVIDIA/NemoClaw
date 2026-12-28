@@ -235,6 +235,16 @@ impl JourneyWizard {
         self.changed();
     }
 
+    /// Keep what this host reported about its GPUs and memory so guided
+    /// onboarding can offer qualified managed vLLM and Ollama setups.
+    pub(super) fn use_local_hardware(
+        &mut self,
+        observation: nemoclaw_sdk::hardware_discovery::HardwareObservation,
+    ) {
+        self.state.use_local_hardware(observation);
+        self.changed();
+    }
+
     /// Keep one observation of the target.
     #[cfg(test)]
     pub(super) fn record(
