@@ -268,6 +268,8 @@ pub enum RejectableOperation {
     DeleteProvider,
     DeleteProviderProfile,
     DeleteWorkspace,
+    StopSandbox,
+    StartSandbox,
 }
 
 impl RejectableOperation {
@@ -280,6 +282,8 @@ impl RejectableOperation {
             Self::DeleteProvider => "DeleteProvider",
             Self::DeleteProviderProfile => "DeleteProviderProfile",
             Self::DeleteWorkspace => "DeleteWorkspace",
+            Self::StopSandbox => "StopSandbox",
+            Self::StartSandbox => "StartSandbox",
         }
     }
 }

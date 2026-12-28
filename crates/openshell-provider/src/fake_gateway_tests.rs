@@ -715,6 +715,139 @@ async fn an_exited_sandbox_is_observed_with_its_exit() {
     );
 }
 
+/// The stop and start requests the fake gateway received, in order.
+fn lifecycle_requests(fixture: &Fixture) -> Vec<String> {
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rpcs
+        .iter()
+        .filter_map(|rpc| rpc.strip_prefix("/openshell.v1.OpenShell/"))
+        .filter(|rpc| ["StopSandbox", "StartSandbox"].contains(rpc))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A sandbox that ran and was stopped by its platform without a main-process
+/// exit code is observed as stopped rather than exited, and an update stops
+/// and starts it in place while keeping its ID and policy hash.
+#[tokio::test]
+async fn a_sandbox_stopped_by_its_platform_restarts_in_place() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .declare(&serde_json::json!({"change": {"interrupt_sandbox": sandbox["name"]}}));
+    let bound = client
+        .read("sandbox", &sandbox, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(bound[crate::EXITED], "");
+    assert_eq!(
+        bound[crate::STOPPED],
+        "SANDBOX_PHASE_ERROR, reason PodTerminating, exit code unknown"
+    );
+    let updated = client
+        .update("sandbox", &sandbox, &bound)
+        .await
+        .into_parts()
+        .0
+        .unwrap();
+    assert_eq!(
+        lifecycle_requests(&fixture),
+        ["StopSandbox", "StartSandbox"]
+    );
+    assert_eq!(updated["id"], sandbox["id"]);
+    assert!(!updated[crate::POLICY_HASH].is_empty());
+    assert_eq!(updated[crate::STOPPED], "");
+    assert_eq!(updated[crate::EXITED], "");
+}
+
+/// A sandbox that doesn't run again after its restart is recorded without a
+/// policy hash, as one that never ran, so the next observation finds it exited
+/// and the plan replaces it.
+#[tokio::test]
+async fn a_sandbox_that_does_not_run_again_after_its_restart_is_observed_as_exited() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .declare(&serde_json::json!({"change": {"interrupt_sandbox": sandbox["name"]}}));
+    let bound = client
+        .read("sandbox", &sandbox, false)
+        .await
+        .unwrap()
+        .unwrap();
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.sandbox_phase = Some(proto::SandboxPhase::Error);
+        state.sandbox_conditions = vec![proto::SandboxCondition {
+            r#type: "Ready".into(),
+            status: "False".into(),
+            reason: "ControlSupervisorStartFailed".into(),
+            ..Default::default()
+        }];
+    }
+    let result = client.update("sandbox", &sandbox, &bound).await;
+    assert_eq!(
+        lifecycle_requests(&fixture),
+        ["StopSandbox", "StartSandbox"]
+    );
+    let recorded = result.into_parts().0.unwrap();
+    assert!(recorded[crate::POLICY_HASH].is_empty());
+    let observed = client
+        .read("sandbox", &recorded, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        observed[crate::EXITED],
+        "SANDBOX_PHASE_ERROR, reason ControlSupervisorStartFailed, exit code unknown"
+    );
+    assert_eq!(observed[crate::STOPPED], "");
+}
+
+/// A substituted sandbox under the same name is refused before StopSandbox or
+/// StartSandbox runs.
+#[tokio::test]
+async fn restarting_a_stopped_sandbox_refuses_a_substituted_identity() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .declare(&serde_json::json!({"change": {"interrupt_sandbox": sandbox["name"]}}));
+    let bound = client
+        .read("sandbox", &sandbox, false)
+        .await
+        .unwrap()
+        .unwrap();
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .sandboxes
+            .get_mut(&key(&sandbox))
+            .unwrap()
+            .metadata
+            .as_mut()
+            .unwrap()
+            .id = "foreign-sandbox-id".into();
+    }
+    let result = client.update("sandbox", &sandbox, &bound).await;
+    assert_eq!(result.error(), Some(ObservationError::BindingMismatch));
+    assert!(lifecycle_requests(&fixture).is_empty());
+}
+
 #[tokio::test]
 async fn sandbox_launch_policy_and_provider_identity_survive_read_failures() {
     let fixture = Fixture::start().await;
@@ -2002,6 +2135,9 @@ impl crate::transport::OpenShellGateway for PhaseUnavailable {
     }
     async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError> {
         self.inner.delete_bound_sandbox(want).await
+    }
+    async fn restart_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError> {
+        self.inner.restart_bound_sandbox(want).await
     }
     async fn reissue_policy(&self, want: &Row) -> Result<(), ObservationError> {
         self.inner.reissue_policy(want).await
