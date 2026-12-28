@@ -35,6 +35,7 @@ import type { SandboxEntry } from "../../state/registry/types";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { webSearchEnvFor } from "../../inference/web-search";
 import { webSearchProviderProfileId } from "../../inference/web-search/provider-profile";
+import { retainedReadOnlyHostMountDeclarations } from "../../state/registry/host-mount";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
 
@@ -148,6 +149,11 @@ export function exportWebSearchBinding(
     profileId: webSearchProviderProfileId(provider, entry.agent),
     credentialEnv: webSearchEnvFor(provider),
   } as const;
+}
+
+/** The retained read-only host mounts, an empty list without any, or `null` when one is invalid. */
+export function exportHostMountDeclarations(entry: Pick<ObservedExportRegistry, "hostMounts">) {
+  return retainedReadOnlyHostMountDeclarations(entry.hostMounts);
 }
 
 declare const CANONICAL_EXPORT_POLICY: unique symbol;
@@ -354,6 +360,16 @@ const ExportWebSearchSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** A retained read-only host mount. The YAML leaves it out, and only the export report repeats it. */
+const ExportHostMountSchema = Type.Object(
+  {
+    source: Type.String({ pattern: "^/" }),
+    target: Type.String({ pattern: "^/sandbox/" }),
+    readOnly: Type.Literal(true),
+  },
+  { additionalProperties: false },
+);
+
 /**
  * One channel of the verified messaging plan: what the sandbox build wrote for the agent, the
  * names of its credential variables, and no credential value or hash.
@@ -403,6 +419,7 @@ const exportSourceFields = {
   inference: ExportInferenceSchema,
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
+  hostMounts: Type.Optional(Type.Array(ExportHostMountSchema, { minItems: 1 })),
   messaging: Type.Optional(ExportMessagingSchema),
 };
 
@@ -444,6 +461,7 @@ export const ExportSourceValuesSchema = Type.Refine(
 type ExportSourceValues = DeepReadonly<TypeBoxModule.Type.Static<typeof ExportSourceValuesSchema>>;
 export type VerifiedExportGateway = ExportSourceValues["gateway"];
 export type VerifiedExportInference = ExportSourceValues["inference"];
+export type VerifiedExportHostMount = NonNullable<ExportSourceValues["hostMounts"]>[number];
 export type VerifiedExportMessagingChannel = NonNullable<
   ExportSourceValues["messaging"]
 >["channels"][number];
