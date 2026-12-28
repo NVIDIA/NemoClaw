@@ -9,7 +9,6 @@ import { parseOpenShellSandboxId } from "../../../src/lib/adapters/openshell/san
 import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
-import { observeCredentialWindowRebuild } from "../fixtures/credential-window-lifecycle-observation.ts";
 import { assertCleanupSucceededOrAbsent } from "../fixtures/cleanup-resources.ts";
 import { assertExitZero as expectExitZero, resultText } from "../fixtures/clients/command.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
@@ -960,26 +959,16 @@ test(
     });
 
     progress.phase("rebuild the sandbox and confirm credential reuse");
-    const rebuild = await observeCredentialWindowRebuild(
-      {
-        artifacts,
-        sandboxName: SANDBOX_NAME,
-        sandboxId: sourceSandboxId,
-        env: openshellEnv(),
-        signal: cleanup.currentSignal(),
+    const rebuild = await host.nemoclaw([SANDBOX_NAME, "rebuild", "--yes"], {
+      artifactName: "credential-window-rebuild-with-provider-reuse",
+      env: {
+        ...buildAvailabilityProbeEnv(),
+        COMPATIBLE_API_KEY: COMPATIBLE_KEY,
+        NVIDIA_INFERENCE_API_KEY: COMPATIBLE_KEY,
       },
-      () =>
-        host.nemoclaw([SANDBOX_NAME, "rebuild", "--yes"], {
-          artifactName: "credential-window-rebuild-with-provider-reuse",
-          env: {
-            ...buildAvailabilityProbeEnv(),
-            COMPATIBLE_API_KEY: COMPATIBLE_KEY,
-            NVIDIA_INFERENCE_API_KEY: COMPATIBLE_KEY,
-          },
-          redactionValues: [COMPATIBLE_KEY, ...allSecrets],
-          timeoutMs: 25 * 60_000,
-        }),
-    );
+      redactionValues: [COMPATIBLE_KEY, ...allSecrets],
+      timeoutMs: 25 * 60_000,
+    });
     await captureSandboxFailureDiagnostics(host, rebuild, {
       sandboxName: SANDBOX_NAME,
       artifactPrefix: "credential-window-rebuild-failure",
