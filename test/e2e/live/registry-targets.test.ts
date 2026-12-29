@@ -125,6 +125,11 @@ for (const [targetIndex, target] of listTargets().entries()) {
         dcodeBaseImageReference,
         // The config export phase checks how the export reports a host mount.
         hostMount: true,
+        // The v1 export format cannot represent OpenClaw image input.
+        textOnlyInference:
+          target.configExport.expectation === "required" &&
+          (ready.onboarding === "cloud-openclaw" ||
+            ready.onboarding === "cloud-openclaw-policy-custom-missing-presets"),
         ...(timeoutContract.commandTimeoutMs === undefined
           ? {}
           : { timeoutMs: timeoutContract.commandTimeoutMs }),

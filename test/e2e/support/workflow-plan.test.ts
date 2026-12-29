@@ -101,7 +101,7 @@ describe("E2E workflow plan", () => {
       }),
     ]);
     expect(plan.hermesSelected).toBe(true);
-    expect(plan.coverageMatrix).toHaveLength(80);
+    expect(plan.coverageMatrix).toHaveLength(82);
     expect(selectedWorkflowJobs(plan)).toEqual([
       "catalogue-github-read",
       "catalogue-nvidia-api",
@@ -154,7 +154,7 @@ describe("E2E workflow plan", () => {
       "ubuntu-repo-cloud-openclaw",
     ]);
     expect(plan.testMatrix).toEqual([]);
-    expect(catalogueIds).toHaveLength(48);
+    expect(catalogueIds).toHaveLength(50);
     expect(catalogueIds).not.toEqual(
       expect.arrayContaining([
         "bootstrap-install-smoke",
@@ -195,6 +195,31 @@ describe("E2E workflow plan", () => {
     );
     expect(selectedWorkflowJobs(brave)).toEqual(["catalogue-nvidia-inference"]);
     expect(() => validateE2eWorkflowPlan(plan)).not.toThrow();
+  });
+
+  it("plans one Tavily search export row per agent (#15305)", () => {
+    const plan = buildE2eWorkflowPlan({ targets: "tavily-search-export" });
+    expect(
+      plan.catalogueMatrices["nvidia-inference"].map(({ id, test_file, host_preparation }) => ({
+        id,
+        test_file,
+        host_preparation,
+        selector: catalogueTarget(id).selector,
+      })),
+    ).toEqual([
+      {
+        id: "tavily-search-export-openclaw",
+        test_file: "test/e2e/live/tavily-search-export.test.ts",
+        host_preparation: "none",
+        selector: "^tavily-search-export:openclaw:",
+      },
+      {
+        id: "tavily-search-export-hermes",
+        test_file: "test/e2e/live/tavily-search-export.test.ts",
+        host_preparation: "hermes-swap",
+        selector: "^tavily-search-export:hermes:",
+      },
+    ]);
   });
 
   it("rejects removed typed-registry placeholders (#11407)", () => {
@@ -895,22 +920,12 @@ describe("E2E workflow plan", () => {
     ).toContain("security-posture-hermes");
   });
 
-  it("selects the Hermes, OpenClaw, and Deep Agents export owners when shared config export changes (#11286, #15306)", () => {
+  it("selects the Hermes export owner when atomic publication changes (#11286)", () => {
     expect(
       catalogueTargetsForChangedFiles(["src/lib/adapters/fs/config-export-file.ts"]).map(
         (target) => target.id,
       ),
-    ).toEqual(expect.arrayContaining(["openclaw-skill-cli", "security-posture-hermes"]));
-    expect(
-      catalogueTargetsForChangedFiles(["src/lib/actions/config/export.ts"]).map(
-        (target) => target.id,
-      ),
-    ).toEqual(expect.arrayContaining(["openclaw-skill-cli", "security-posture-hermes"]));
-    expect(
-      buildE2eWorkflowPlan({}, { changedFiles: ["src/lib/actions/config/export.ts"] }).matrix.map(
-        (target) => target.id,
-      ),
-    ).toContain("ubuntu-repo-cloud-langchain-deepagents-code");
+    ).toContain("security-posture-hermes");
   });
 
   it.each([

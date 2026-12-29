@@ -322,7 +322,9 @@ A v0.1.2 prerelease is older than v0.1.2. An older target release prevents YAML 
 When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
 For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
-If automatic lookup fails, or the release has no image for your adapter, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
+If automatic lookup cannot resolve an image for your adapter, the export includes an `image.ref` placeholder.
+Choose a compatible Agent Configs release that publishes an image for your adapter.
+Before planning, replace the placeholder with the full image reference and digest from that release's `version-pins.json`.
 If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
 
 Each export starts with a comment block, the export report, whose first line is `# nemoclaw-export-report: 1`.
@@ -373,10 +375,6 @@ The exporter refuses sources that require host proxy credential replay.
 Experimental runtime identity is not supported by this export command.
 For its separate OpenClaw workflow, refer to [Configure Experimental Runtime Identity](/user-guide/openclaw/reference/configure-runtime-identity).
 
-The v0 command projects verified source state into the pre-release v1alpha1 YAML shape.
-Every exported sandbox carries the placeholder `image.ref`, because no v0 agent image ships Fabric.
-Replace it with a compatible v1 agent image digest before planning.
-
 If staging cleanup fails, the diagnostic identifies the temporary file and its original directory by device and inode when that evidence is available.
 The directory can have moved from the requested output location.
 Before manual removal, use `stat` to verify both identities and confirm that the temporary entry is a regular file.
@@ -401,7 +399,7 @@ The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.
 Other local inference and Podman exports remain deferred.
 Deep Agents export requires hosted OpenAI Completions inference and explicitly disabled automatic approval, observability, and web search.
-It emits the `nvidia.fabric.langchain.deepagents` harness, the placeholder `image.ref`, and one `agent`.
+It emits the `nvidia.fabric.langchain.deepagents` harness and one `agent`.
 The command rejects other Deep Agents settings instead of omitting them.
 When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-search` integration of `kind: api` for `https://api.search.brave.com` with the `BRAVE_API_KEY` environment-variable reference, never the key.
 Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.

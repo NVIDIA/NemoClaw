@@ -66,6 +66,9 @@ Live execution happens through shared fixtures:
   The onboarding fixture still requires the missing-presets failure. Export
   validation checks the retained runtime configuration, not onboarding completion.
 
+  OpenClaw cloud targets that require export select text-only input at
+  onboarding because the v1 export format cannot represent image input.
+
   The typed registry targets ask the `cloud-openclaw` onboarding for one
   read-only host mount at `/sandbox/e2e-host-mount` on Docker rows; other
   callers onboard without one. Its host directory holds one file with a random

@@ -5,7 +5,9 @@
 
 Direct E2E coverage runs through Vitest.
 
-The Deep Agents Code baseline verifies the Nemotron 3 Ultra harness profile and preserves native conversations across rebuild.
+The Deep Agents Code baseline uses Nemotron 3.5 Super VL for public NVIDIA inference.
+It verifies the installed Nemotron 3 Ultra harness profile without calling Ultra.
+The baseline also checks that native conversations survive rebuild.
 Its existing invalid-credential lifecycle creates a real `dcode` thread containing parenthesized SQL bind markers.
 The installed thread inspector reads that conversation before and after sandbox replacement.
 After `dcode` resumes, the inspector verifies the new user turn in the original thread.
@@ -1478,6 +1480,11 @@ A test-only Node preload intercepts only onboarding's optional Brave egress subp
 The OpenShell CLI and installed component paths remain unchanged, so the production component-integrity check reads the real binaries.
 Sandbox creation, provider attachment, the production isolation guard, and the two runtime observations still execute through real OpenShell.
 The fixture verifies that validation ran and the configured Brave probe was intercepted, so disabled search cannot pass as isolation evidence.
+The target then runs `nemoclaw config export` on the same sandbox with stdout output.
+On Docker, the YAML must write Brave as a v1 `kind: api` integration with the Brave endpoint, header, read-write rules, and `BRAVE_API_KEY`.
+The agent must reference it, and OpenClaw must load the Brave plugin from the read-only plugin volume at `/sandbox/plugins`.
+The synthetic key must not appear in the output.
+On Podman, export must refuse.
 Cleanup destroys the sandbox and removes the mock backend, curl wrapper, and preload.
 Backend startup and request-report waits each have a five-second deadline; a failed wait terminates the worker and removes its temporary directory.
 
@@ -1488,14 +1495,25 @@ The coverage disposition is:
 | Former live evidence | Current owner and scope |
 | --- | --- |
 | Successful Brave validation | The local-backend integration test covers successful and failed HTTP validation without an external quota. |
-| Stable export, credential references, profile validation, and safe diagnostics | `src/lib/adapters/config/live-export-source.test.ts` and the config domain tests exercise production export logic with mocked SDK metadata. |
+| Stable export, credential references, profile validation, and safe diagnostics | `src/lib/adapters/config/live-export-source.test.ts` and the config domain tests exercise production export logic with mocked SDK metadata. `brave-search` exports its live sandbox and checks the Brave integration, plugin, and absent key. |
 | OpenClaw search configuration and credential placeholder | `test/generation/generate-openclaw-config-web-search.test.ts` tests generated configuration. |
 | Raw credential rejection and search response verification | `src/lib/onboard/web-search-verify.test.ts` covers the production isolation guard, placeholder requests, results, and failures with mocked sandbox commands. |
 | Disabled-search reuse and retained policy | `src/lib/onboard/openclaw-setup.test.ts` and `policy-resume-selection.test.ts` cover reconciliation and policy selection. |
 | Raw Brave credential isolation in the running agent and fresh login shell | `brave-search` retains both real sandbox observations with a synthetic key. |
 | Sandbox identity, cleanup, and inference/MCP provider credential rewriting | The existing lifecycle, security-posture, and `openshell-credential-generation-window` live targets retain the shared runtime boundaries. |
 | A live Brave result, model-generated search title, and Brave service reachability | Removed from the gate. These depended on third-party availability and quota; mocked coverage does not claim to qualify the live Brave service. |
-| Brave-specific export assertion helper and its self-tests | Removed with the export scenarios. Production export tests remain. |
+| Brave-specific export assertion helper and its self-tests | `braveExportOutcome` reads the export result for `brave-search`; `brave-search-isolation.test.ts` covers its refusal, success, and leaked-key cases. |
+
+### Tavily Search export coverage
+
+The `tavily-search-export-openclaw` and `tavily-search-export-hermes` targets each onboard a real Classic sandbox with a synthetic Tavily credential and run `nemoclaw config export` on it with stdout output.
+`test/e2e/fixtures/tavily-backend.ts` routes onboarding's Tavily key validation to a loopback backend through a test-only curl wrapper, and its Node preload refuses the optional in-sandbox Tavily probe, curl for OpenClaw and Python for Hermes, without sending it.
+The test first requires one authenticated validation request and one refused probe, so a silently disabled provider cannot pass.
+On Docker, the YAML must write Tavily as a v1 `kind: api` integration with `POST /search` and `POST /extract` rules and `TAVILY_API_KEY`, and the agent must reference it.
+The OpenClaw export must also load the Tavily plugin from the read-only plugin volume at `/sandbox/plugins`; the Hermes export needs no plugin.
+The synthetic key must not appear in the output.
+On Podman, export must refuse.
+`test/onboarding/tavily-search-integration.test.ts` runs the production key validation against the loopback backend, and `test/e2e/support/tavily-search-export.test.ts` covers the preload and the export outcome helper.
 
 The common-egress targets retain their live network policy and agent-fetch boundaries.
 They disable optional search explicitly and use the `nvidia-inference` profile.
