@@ -9,6 +9,7 @@ import type {
   V1Alpha1ExportIntegration,
   V1Alpha1ExportIntegrationName,
   V1Alpha1ExportSandbox,
+  V1Alpha1ExportSkills,
   V1Alpha1ExportVolumeMount,
   V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
@@ -311,18 +312,46 @@ function routeOverrides(source: VerifiedExportSource) {
   };
 }
 
+/** Mount target for the host-exported skills folder in v1 sandboxes. */
+export const EXPORTED_SKILLS_MOUNT_TARGET = "/sandbox/skills" as const;
+
+function exportedSkillBundled(
+  source: VerifiedExportSource,
+): V1Alpha1ExportSkills["bundled"] | undefined {
+  const bundled = source.agentTooling?.skills.bundled;
+  return source.agent === "hermes" ? (bundled ?? { enabled: true }) : bundled;
+}
+
+function exportAgentSkills(source: VerifiedExportSource): V1Alpha1ExportSkills | undefined {
+  if (source.agent === "langchain-deepagents-code") return undefined;
+  const hasEnabledSkills = (source.agentTooling?.skills.enabledSkills.length ?? 0) > 0;
+  const bundled = exportedSkillBundled(source);
+  if (!hasEnabledSkills && !bundled) return undefined;
+  return {
+    ...(hasEnabledSkills
+      ? {
+          directories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
+          duplicates: "reject" as const,
+        }
+      : {}),
+    ...(bundled ? { bundled } : {}),
+  };
+}
+
 function exportAgent(
   source: VerifiedExportSource,
   providerName: string,
   integrations: V1Alpha1Export["spec"]["integrations"],
 ): V1Alpha1ExportAgent {
   // v0's tool `disclosure` is an adapter-native control with no v1 home, so it is not exported.
+  const skills = exportAgentSkills(source);
   return {
     name: "primary",
     ...(integrations === undefined
       ? {}
       : { integrationRefs: Object.keys(integrations) as V1Alpha1ExportIntegrationName[] }),
     ...(source.auth !== undefined ? { auth: { method: source.auth.method } } : {}),
+    ...(skills ? { skills } : {}),
     inference: {
       routes: [{ name: "primary", providerRef: providerName, overrides: routeOverrides(source) }],
     },

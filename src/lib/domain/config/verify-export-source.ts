@@ -21,6 +21,7 @@ import {
   type ManagedStartupProfileBuilderInput,
 } from "../../onboard/managed-startup/profile-builder";
 import { readManagedWorkloadAuthority } from "../../onboard/workload/authority";
+import type { AgentToolingVerification } from "./verify-agent-tooling";
 import { sortCanonicalMappings } from "../../config/canonical-mapping";
 import {
   isCredentialEnvironmentReferenceName,
@@ -1771,6 +1772,7 @@ function completeVerifiedSource(
   snapshot: QualifiedExportSnapshot,
   authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
   policy: CanonicalExportPolicy,
+  agentTooling: VerifiedExportSource["agentTooling"],
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
   const observability = authority ? exportedObservability(authority.profile) : undefined;
@@ -1778,6 +1780,7 @@ function completeVerifiedSource(
   const settings = authority ? projectAgentSettings(authority.profile) : {};
   const values = {
     ...(observability ? { observability } : {}),
+    ...(agentTooling ? { agentTooling } : {}),
     sandboxName: requestedSandboxName,
     agent: entry.agent,
     ...projectVerifiedExecution(settings),
@@ -1807,9 +1810,11 @@ function completeVerifiedSource(
   };
 }
 
+/** `tooling` is `verifyAgentTooling(snapshot)`; the caller runs it. */
 export function verifyExportSource(
   requestedSandboxName: string,
   snapshot: QualifiedExportSnapshot,
+  tooling: AgentToolingVerification,
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
   const findings = validateAgreement(requestedSandboxName, snapshot);
@@ -1818,6 +1823,15 @@ export function verifyExportSource(
     snapshot.inference.managedServing?.serving,
   );
   findings.push(...workloadFindings);
+  for (const toolingFinding of tooling.findings) {
+    const duplicate = findings.some(
+      (existing) =>
+        existing.field === toolingFinding.field &&
+        existing.category === toolingFinding.category &&
+        existing.diagnostic === toolingFinding.diagnostic,
+    );
+    if (!duplicate) findings.push(toolingFinding);
+  }
   const policy = snapshot.policy.kind === "verified" ? snapshot.policy.canonical : undefined;
   if (snapshot.policy.kind === "not-representable") {
     findings.push(
@@ -1831,5 +1845,11 @@ export function verifyExportSource(
   if (policy) findings.push(...policyRepresentationFindings(policy, entry));
   if (findings.length > 0 || !policy) return { kind: "rejected", findings: nonEmpty(findings) };
 
-  return completeVerifiedSource(requestedSandboxName, snapshot, authority, policy);
+  return completeVerifiedSource(
+    requestedSandboxName,
+    snapshot,
+    authority,
+    policy,
+    tooling.verified,
+  );
 }

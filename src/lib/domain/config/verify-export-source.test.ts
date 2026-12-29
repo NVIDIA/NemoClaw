@@ -1205,6 +1205,7 @@ describe("dashboard settings export", () => {
     });
     expect(document.spec.sandboxes.alpha!.agent).toEqual({
       name: "primary",
+      skills: { bundled: { enabled: true } },
       inference: {
         routes: [
           { name: "primary", providerRef: "hosted-openai-api", overrides: { model: "gpt-5" } },

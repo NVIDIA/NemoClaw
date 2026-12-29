@@ -42,7 +42,18 @@ import {
   publishedIntegrationFields,
 } from "./config-export-validation.ts";
 
-interface HermesConfigExportLiveInput {
+export interface HermesPublishedToolingExpectations {
+  readonly skillDirectories?: ReadonlyArray<{ folder?: string; skill?: string }>;
+  readonly exportedSkillNames?: readonly string[];
+  readonly bundledSkills?: Readonly<{
+    enabled?: boolean;
+    include?: readonly string[];
+    exclude?: readonly string[];
+  }>;
+  readonly reportSubstrings?: readonly string[];
+}
+
+export interface HermesConfigExportLiveInput {
   readonly artifacts: ArtifactSink;
   readonly cleanup: CleanupRegistry;
   readonly enabled: boolean;
@@ -52,6 +63,7 @@ interface HermesConfigExportLiveInput {
   readonly host: HostCliClient;
   readonly redactionValues: readonly string[];
   readonly sandboxName: string;
+  readonly publishedTooling?: HermesPublishedToolingExpectations;
   /**
    * The channels the caller expects the export to publish, by integration name: Slack is `slack`
    * and `slack-app`. The expected integrations come from the exporter's own projection, so
@@ -80,6 +92,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly identityDriftReported: boolean;
   readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
+  readonly toolingMatches: boolean;
   readonly messagingChannelsReported: boolean;
   readonly dashboardRuntimeMatches: boolean;
   readonly inferenceEndpointMatches: boolean;
@@ -160,6 +173,7 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.identityDriftReported &&
     evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
+    evidence.toolingMatches &&
     evidence.messagingChannelsReported &&
     evidence.dashboardRuntimeMatches &&
     evidence.inferenceEndpointMatches &&
@@ -400,6 +414,7 @@ export async function verifyHermesConfigExportLive(
       identityDriftReported: false,
       agentImageMatches: false,
       interfacesOmitted: false,
+      toolingMatches: false,
       messagingChannelsReported: false,
       dashboardRuntimeMatches: false,
       inferenceEndpointMatches: false,
@@ -488,6 +503,32 @@ export async function verifyHermesConfigExportLive(
     save(registry);
   }
 
+  const expectedReportSubstrings = input.publishedTooling?.reportSubstrings ?? [];
+  const observedSkills = sandbox.agent.skills?.directories ?? [];
+  const expectedSkills = input.publishedTooling?.skillDirectories ?? [];
+  const expectedBundled = input.publishedTooling?.bundledSkills;
+  const expectedSkillNames = input.publishedTooling?.exportedSkillNames ?? [];
+  const exportedSkillsPresent = expectedSkillNames.every((skillName) =>
+    ["nemoclaw-skills", "nemohermes-skills"].every((dirName) => {
+      try {
+        const stat = fs.lstatSync(path.join(exportDirectory, dirName, skillName, "SKILL.md"));
+        return !stat.isSymbolicLink() && stat.isFile();
+      } catch {
+        return false;
+      }
+    }),
+  );
+  const bundledMatches =
+    expectedBundled === undefined ||
+    isDeepStrictEqual(sandbox.agent.skills?.bundled, expectedBundled);
+  const toolingMatches =
+    isDeepStrictEqual(observedSkills, expectedSkills) &&
+    bundledMatches &&
+    exportedSkillsPresent &&
+    expectedReportSubstrings.every(
+      (line) => nemoclawRaw.includes(line) && nemohermesRaw.includes(line),
+    );
+
   const evidence: HermesConfigExportLiveEvidence = {
     outcome: "published",
     aliasesEquivalent: isDeepStrictEqual(nemohermesDocument.spec, nemoclawDocument.spec),
@@ -513,6 +554,7 @@ export async function verifyHermesConfigExportLive(
       ...messaging.settings,
       interfaces: { terminal: { port: 9119 } },
     }),
+    toolingMatches,
     // The report names every source channel, whether the export writes it or leaves it out.
     messagingChannelsReported: messagingChannelIds(entry).every(
       (channelId) =>

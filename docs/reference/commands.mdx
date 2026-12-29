@@ -303,16 +303,17 @@ Use `--output -` to write YAML to standard output on any supported host or in a 
 $$nemoclaw config export my-assistant --output -
 ```
 
-| Option                         | Description                                                                                        |
-| ------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                         |
-| `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter. |
-| `--version <tag>`              | Select the Agent Configs release that supplies the published agent and service images.             |
-| `--force`                      | Replace an existing regular file. The command refuses symbolic links and other file types.         |
-| `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.     |
+| Option                         | Description                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                              |
+| `--skills-dir <dir>`           | Copy exported sandbox skills into `<dir>/<name>/`. Defaults to `<output-stem>-skills` beside `--output`. |
+| `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter.      |
+| `--version <tag>`              | Select the Agent Configs release that supplies the published agent and service images.                  |
+| `--force`                      | Replace an existing regular file or exported skills directory. Refuses symbolic links and other types.  |
+| `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.          |
 
 Exports never contain credential values. They include credential environment-variable references only when the target configuration requires one. File output uses mode `0600`. Without `--force`, an existing destination is preserved and the command fails. With `--force`, publication checks that the existing destination is a regular file before ordinary atomic replacement.
-With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, and `specDigest`.
+With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, `specDigest`, and `skillsDir` when sandbox skills were exported.
 
 The exporter looks up the image digest for the sandbox's Fabric adapter in the latest published Agent Configs release.
 Prereleases are skipped.
@@ -323,7 +324,9 @@ When the lookup succeeds, `image.ref` holds the published image reference and th
 For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
 A managed vLLM export also takes `services.vllm.image` from the same release's published vLLM image.
 Use the matching Agent Configs CLI bundle to deploy the YAML and pull the images.
-If automatic lookup fails, or the release has no image for your adapter, replace the `image.ref` placeholder with the full image reference and digest for your adapter from your release's `version-pins.json`.
+If automatic lookup cannot resolve an image for your adapter, the export includes an `image.ref` placeholder.
+Choose a compatible Agent Configs release that publishes an image for your adapter.
+Before planning, replace the placeholder with the full image reference and digest from that release's `version-pins.json`.
 If automatic lookup finds no vLLM image, rerun the export with `--version <tag>` for the release you deploy, or replace the `services.vllm.image` placeholder with the vLLM image reference and digest from that release's `version-pins.json`.
 If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
 If you specify a release that has no vLLM image, a managed vLLM export reports the release and writes no YAML.
@@ -337,7 +340,7 @@ The report has one line for each setting the export left out, replaced with a pl
 ```
 
 - `kind` is `omitted`, `placeholder`, `changed`, or `review`.
-  A `review` line names exported values that come from the source image and may not exist in the v1 image.
+  A `review` line names an exported value, file reference, or external dependency that requires destination verification or preparation before deployment; source-image path compatibility is one such case.
 - `value` is the setting's value in the source sandbox.
 - `before` and `after` appear on `changed` lines and show the source value and its exported form.
   `after=omitted` means the export drops the field to get the same v1 behavior.
@@ -376,10 +379,6 @@ The exporter refuses sources that require host proxy credential replay.
 Experimental runtime identity is not supported by this export command.
 For its separate OpenClaw workflow, refer to [Configure Experimental Runtime Identity](/user-guide/openclaw/reference/configure-runtime-identity).
 
-The v0 command projects verified source state into the pre-release v1alpha1 YAML shape.
-Every exported sandbox carries the placeholder `image.ref`, because no v0 agent image ships Fabric.
-Replace it with a compatible v1 agent image digest before planning.
-
 If staging cleanup fails, the diagnostic identifies the temporary file and its original directory by device and inode when that evidence is available.
 The directory can have moved from the requested output location.
 Before manual removal, use `stat` to verify both identities and confirm that the temporary entry is a regular file.
@@ -407,7 +406,7 @@ OpenClaw exports for a verified managed vLLM deployment include a `vllm` service
 Its `image` is the selected release's vLLM image, or the same placeholder when automatic lookup finds none.
 Other local inference and Podman exports remain deferred.
 Deep Agents export requires hosted OpenAI Completions inference and explicitly disabled automatic approval, observability, and web search.
-It emits the `nvidia.fabric.langchain.deepagents` harness, the placeholder `image.ref`, and one `agent`.
+It emits the `nvidia.fabric.langchain.deepagents` harness and one `agent`.
 The command rejects other Deep Agents settings instead of omitting them.
 When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-search` integration of `kind: api` for `https://api.search.brave.com` with the `BRAVE_API_KEY` environment-variable reference, never the key.
 Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.
@@ -420,6 +419,9 @@ Export verifies the source's provider and profile binding, including the Hermes-
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
+For OpenClaw and Hermes sandboxes, the export copies each enabled user-supplied skill into a fresh `<skills-dir>/<name>/` folder (defaulting to `<output-stem>-skills` beside `--output`, or `--skills-dir <dir>` when writing to stdout; an existing skills folder is refused) using the same transfer safety checks as `$$nemoclaw <sandbox> download` (refusing symbolic links and special files), writes a single `{ folder: /sandbox/skills }` entry with `duplicates: reject` under `agent.skills`, and refuses duplicate enabled skill names.
+For Hermes, export writes `agent.skills.bundled: { enabled: true }` when Classic has no bundled skills disabled (because v1 leaves Hermes built-in skills off by default), or `bundled: { exclude: [...] }` when Classic disables bundled skills.
+Unlike other workspace files (which `config export` does not copy), enabled skills are copied into that folder; the export report flags `skills.directories` for `review` so operators inspect the copied folder and mount it on a volume at `/sandbox/skills` using the volume-mounting steps in [Carrying Workspace Files Forward](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward), and records disabled skills, unresolved skill directories, and unrepresentable bundled-skill selections as `omitted`.
 A sandbox with messaging channels exports each channel whole or leaves it out, and the export report names every channel.
 A managed OpenClaw or Hermes sandbox with Telegram exports the channel's native settings under `harness.settings`, and a `telegram` integration of `kind: api` for `https://api.telegram.org` with the `TELEGRAM_BOT_TOKEN` reference, never the token.
 The integration sends the token in the request path beneath `/bot<token>` and allows the `GET` and `POST` requests of the source's Telegram policy there.

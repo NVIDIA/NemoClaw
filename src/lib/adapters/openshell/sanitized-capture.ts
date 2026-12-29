@@ -22,7 +22,7 @@ type SanitizedCaptureOptions = Readonly<{
 }>;
 
 type SanitizedAsyncCaptureOptions = Omit<SanitizedCaptureOptions, "maxBuffer" | "env"> &
-  Readonly<{ outputLimitBytes: number }> &
+  Readonly<{ outputLimitBytes: number; signal?: AbortSignal }> &
   (
     | Readonly<{ openshellBinary?: never; env?: Record<string, string> }>
     | Readonly<{ openshellBinary: string; env: NodeJS.ProcessEnv }>
@@ -83,6 +83,17 @@ export async function captureSanitizedResolvedOpenshellAsync(
   args: string[],
   opts: SanitizedAsyncCaptureOptions,
 ): Promise<CapturedOpenShellCommandResult> {
+  if (opts.signal?.aborted) {
+    return {
+      status: 1,
+      output: "",
+      ...(opts.includeStreams ? { stdout: "", stderr: "" } : {}),
+      error: Object.assign(new Error("OpenShell command cancelled by AbortSignal"), {
+        code: "ECANCELED",
+      }),
+      signal: "SIGTERM",
+    };
+  }
   const resolved =
     opts.openshellBinary !== undefined
       ? { openshell: opts.openshellBinary, env: opts.env }
