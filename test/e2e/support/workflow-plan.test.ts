@@ -101,7 +101,7 @@ describe("E2E workflow plan", () => {
       }),
     ]);
     expect(plan.hermesSelected).toBe(true);
-    expect(plan.coverageMatrix).toHaveLength(80);
+    expect(plan.coverageMatrix).toHaveLength(82);
     expect(selectedWorkflowJobs(plan)).toEqual([
       "catalogue-github-read",
       "catalogue-nvidia-api",
@@ -154,7 +154,7 @@ describe("E2E workflow plan", () => {
       "ubuntu-repo-cloud-openclaw",
     ]);
     expect(plan.testMatrix).toEqual([]);
-    expect(catalogueIds).toHaveLength(48);
+    expect(catalogueIds).toHaveLength(50);
     expect(catalogueIds).not.toEqual(
       expect.arrayContaining([
         "bootstrap-install-smoke",
@@ -195,6 +195,31 @@ describe("E2E workflow plan", () => {
     );
     expect(selectedWorkflowJobs(brave)).toEqual(["catalogue-nvidia-inference"]);
     expect(() => validateE2eWorkflowPlan(plan)).not.toThrow();
+  });
+
+  it("plans one Tavily search export row per agent (#15305)", () => {
+    const plan = buildE2eWorkflowPlan({ targets: "tavily-search-export" });
+    expect(
+      plan.catalogueMatrices["nvidia-inference"].map(({ id, test_file, host_preparation }) => ({
+        id,
+        test_file,
+        host_preparation,
+        selector: catalogueTarget(id).selector,
+      })),
+    ).toEqual([
+      {
+        id: "tavily-search-export-openclaw",
+        test_file: "test/e2e/live/tavily-search-export.test.ts",
+        host_preparation: "none",
+        selector: "^tavily-search-export:openclaw:",
+      },
+      {
+        id: "tavily-search-export-hermes",
+        test_file: "test/e2e/live/tavily-search-export.test.ts",
+        host_preparation: "hermes-swap",
+        selector: "^tavily-search-export:hermes:",
+      },
+    ]);
   });
 
   it("rejects removed typed-registry placeholders (#11407)", () => {
