@@ -25,7 +25,6 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
-  "test/e2e/support/brev-public-fixture-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
   "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
@@ -118,18 +117,6 @@ function triggeredBy(relativePath: string): string[] {
 }
 
 describe("Vitest opaque-input watch triggers", () => {
-  it.each([
-    ".github/workflows/public-fixture-key-canary.yaml",
-    ".github/workflows/e2e-public-fixture-canary.yaml",
-    "tools/e2e/public-fixture-key-canary.py",
-  ])("selects synthetic key-handoff contracts for %s", (input) => {
-    expect(triggeredBy(input)).toEqual([
-      "test/e2e/support/brev-public-fixture-workflow.test.ts",
-      "test/e2e/support/brev-public-fixture-handoff.test.ts",
-      "test/e2e/support/public-fixture-key-canary.test.ts",
-    ]);
-  });
-
   it("selects copied-PR branch-identity regressions when its workflow changes", () => {
     expect(triggeredBy(".github/workflows/pr-self-hosted.yaml")).toContain(
       "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
@@ -322,6 +309,7 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
       "test/agents/deepagents/dcode-base-image-workflow.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-nemotron-profile-plugin.test.ts",
+      "test/agents/deepagents/dcode-shell-cancellation.test.ts",
       "src/lib/onboard/managed-startup-profile.test.ts",
       "test/mcp/mcp-tool-discovery-image-contract.test.ts",
     ]);
@@ -342,6 +330,8 @@ describe("Vitest opaque-input watch triggers", () => {
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",
       "test/agents/hermes/hermes-restart-config-seal-write-lock.test.ts",
       "test/agents/hermes/hermes-nvidia-restore-validation.test.ts",
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
     ]);
     expect(triggeredBy("agents/hermes/mcp-config-transaction.py")).toEqual([
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",
@@ -437,7 +427,6 @@ describe("Vitest opaque-input watch triggers", () => {
     ]);
     expect(triggeredBy(".github/workflows/e2e-standard-profile.yaml")).toEqual([
       "test/e2e/support/standard-profile-workflow-boundary.test.ts",
-      "test/e2e/support/brev-public-fixture-workflow.test.ts",
       "test/e2e/support/openshell-sdk-install.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/portable-profile-e2e.yaml")).toEqual([

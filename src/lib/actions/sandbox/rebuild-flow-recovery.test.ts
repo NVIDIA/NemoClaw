@@ -18,6 +18,8 @@ import {
   openClawLifecycle,
   snapshotBackup,
   pairingSettlement,
+  rebuildPreflightPhase as rebuildPreflight,
+  rebuildPostRestorePhase as rebuildPostRestore,
 } from "../../../../test/helpers/rebuild-flow-harness";
 import * as sandboxState from "../../state/sandbox";
 import { loadPresetForAgent, resolveAgentBaselinePolicy } from "../../policy";
@@ -34,6 +36,46 @@ import {
 
 describe("rebuildSandbox flow: recovery", () => {
   installRebuildFlowTestHooks();
+
+  it.each([
+    {
+      failure: new rebuildPostRestore.HermesCronRestoreIncompleteError(),
+      command: "nemoclaw alpha rebuild",
+      omittedCommand: "nemoclaw alpha recover",
+      detail:
+        "Use the original replacement settings and preserve the backup, onboarding session, and replacement sandbox.",
+    },
+    {
+      failure: new Error("cron gate validation failed"),
+      command: "nemoclaw alpha recover",
+      omittedCommand: "nemoclaw alpha rebuild",
+      detail: "Correct the reported restore problem",
+    },
+  ])(
+    "prints $command after $failure.message",
+    async ({ failure, command, omittedCommand, detail }) => {
+      const harness = createRebuildFlowHarness({ agentName: "hermes" });
+      vi.spyOn(rebuildPreflight, "runHermesCronRestoreBackupPreflight").mockReturnValue({
+        plan: { activeJobs: 1, scriptJobs: 0, requiresDispatchGate: true },
+      });
+      vi.spyOn(rebuildPostRestore, "runHermesCronRestoreTransaction").mockRejectedValue(failure);
+      const postRestore = vi.spyOn(rebuildPostRestore, "runRebuildPostRestorePhase");
+
+      await expect(
+        harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
+      ).rejects.toThrow("Hermes cron restore validation failed; dispatch was not re-enabled.");
+
+      const errors = harness.errorSpy.mock.calls.flat().join("\n");
+      expect(errors).toContain(command);
+      expect(errors).not.toContain(omittedCommand);
+      expect(errors).toContain(detail);
+      expect(errors).toContain(`Backup is preserved at: ${harness.backupPath}`);
+      expect(fs.existsSync(path.join(harness.backupPath, ".nemoclaw-rebuild-recovery.json"))).toBe(
+        true,
+      );
+      expect(postRestore).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([null, "disabled", "thread-opt-in"] as const)(
     "runs the printed zero-MCP recovery command with DCode mode %s against the retained transaction",

@@ -17,7 +17,7 @@
     "@openclaw/whatsapp": "2026.10.5",
     "@tencent-weixin/openclaw-weixin": "2.4.10",
     "agent-base": "6.0.2",
-    "axios": "1.20.0",
+    "axios": "1.21.0",
     "https-proxy-agent": "5.0.1",
     "nemoclaw-openclaw-override-fast-uri": "npm:fast-uri@4.2.3",
     "nemoclaw-openclaw-override-hono-node-server": "npm:@hono/node-server@2.1.1",
@@ -52,12 +52,12 @@
         "protobufjs": "8.8.0"
       }
     },
-    "axios": "1.20.0",
+    "axios": "1.21.0",
     "body-parser": "2.4.0",
     "cross-spawn": "7.1.1",
     "domutils": "4.1.0",
     "fast-uri": "3.1.9",
-    "follow-redirects": "1.16.1",
+    "follow-redirects": "1.16.2",
     "hono": "4.13.11",
     "npm": {
       ".": "12.2.1",

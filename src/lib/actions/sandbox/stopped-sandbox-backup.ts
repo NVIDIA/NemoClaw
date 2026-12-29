@@ -436,11 +436,12 @@ function unreachableBackupResult(error: string): sandboxState.BackupResult {
  * final 30 seconds for restoring the sandbox's stopped state.
  *
  * A sandbox started for backup may still be booting when its SSH transport
- * first answers, so its same-UID process set keeps changing while the native
- * capture quiesces and the capture fails with `nativeChurn` (the capture
- * script's exit 21). Such a backup is retried within the backup share of the
- * transaction until the boot settles or that share expires (#12867). A settled
- * sandbox still runs exactly one backup, preserving the #11936 bound.
+ * first answers. Its process set may change while the native capture quiesces
+ * (exit 21), or a frozen SQLite writer may hold a lock needed for the copy
+ * (exit 23). Both report `nativeChurn` after capture resumes the processes.
+ * Retry within the backup share of the transaction until boot settles or that
+ * share expires (#12867). A settled sandbox still runs exactly one backup,
+ * preserving the #11936 bound.
  */
 export async function backupStartedSandboxState(
   sandboxName: string,
@@ -471,8 +472,8 @@ export async function backupStartedSandboxState(
   }
 
   // SSH is up but the sandbox's boot may still be settling. Run the backup,
-  // retrying only when the native capture reports the still-churning process
-  // set, and fail closed once the backup share of the transaction expires.
+  // retrying only transient process churn or SQLite contention, and fail
+  // closed once the backup share of the transaction expires.
   let lastChurnResult: sandboxState.BackupResult | undefined;
   while (deps.now() < backupDeadlineMs) {
     const result = deps.backup(

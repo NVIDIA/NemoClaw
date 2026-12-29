@@ -45,6 +45,63 @@ def prepare_generated_config(
     )
 
 
+def verify_onboarding_state(*, hermes_home: Path = Path("/sandbox/.hermes")) -> None:
+    """Native callbacks must preserve fresh and retained config integrity inputs."""
+    import tempfile
+    from types import SimpleNamespace
+
+    import cli
+    from agent.onboarding import (
+        BUSY_INPUT_FLAG,
+        OPENCLAW_RESIDUE_FLAG,
+        PROFILE_BUILD_FLAG,
+        TOOL_PROGRESS_FLAG,
+        is_seen,
+        mark_seen,
+    )
+    from hermes_cli.config import read_user_config_raw
+    from hermes_cli.cli_stream_mixin import CLIStreamMixin
+
+    flags = (
+        BUSY_INPUT_FLAG,
+        TOOL_PROGRESS_FLAG,
+        OPENCLAW_RESIDUE_FLAG,
+        PROFILE_BUILD_FLAG,
+    )
+    generated = read_user_config_raw(hermes_home / "config.yaml")
+    original_cli = cli.CLI_CONFIG, cli._hermes_home, cli._cprint
+    try:
+        for retained_flags in (None, {flag: False for flag in flags}):
+            with tempfile.TemporaryDirectory(prefix="nemoclaw-onboarding-probe-") as temporary:
+                home = Path(temporary)
+                config_path = home / "config.yaml"
+                config = dict(generated)
+                config.pop("onboarding", None)
+                if retained_flags is not None:
+                    config["onboarding"] = {"seen": retained_flags}
+                config_path.write_text(json.dumps(config), encoding="utf-8")
+                original = config_path.read_bytes()
+                for flag in flags:
+                    assert is_seen(config, flag), f"native onboarding flag is not handled: {flag}"
+                cli.CLI_CONFIG, cli._hermes_home, cli._cprint = config, home, lambda _line: None
+                owner = SimpleNamespace(
+                    tool_progress_mode="all",
+                    _pending_tool_info={},
+                    _last_scrollback_tool=None,
+                    _invalidate=lambda: None,
+                    _turn_summary_record=lambda *_args: None,
+                )
+                CLIStreamMixin._on_tool_progress(
+                    owner, "tool.completed", "terminal", duration=61.0, result="success"
+                )
+                assert config_path.read_bytes() == original, "native long-tool hint rewrote config"
+                assert not is_seen(config, "nemoclaw_probe_unrelated")
+                assert mark_seen(config_path, "nemoclaw_probe_unrelated")
+                assert is_seen(read_user_config_raw(config_path), "nemoclaw_probe_unrelated")
+    finally:
+        cli.CLI_CONFIG, cli._hermes_home, cli._cprint = original_cli
+
+
 def verify_compatibility_retirement(
     *,
     hermes: Path = Path("/usr/local/bin/hermes"),
@@ -827,6 +884,7 @@ COMMANDS: dict[str, Callable[[], None]] = {
     "gateway-runtime-metadata": verify_gateway_runtime_metadata,
     "langfuse-credentials": verify_langfuse_credentials,
     "managed-runtime-capability": verify_managed_runtime_capability,
+    "onboarding-state": verify_onboarding_state,
     "profile-policy": verify_profile_policy,
     "prepare-generated-config": prepare_generated_config,
     "session-delete": verify_session_delete,

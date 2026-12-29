@@ -285,11 +285,54 @@ describe("managed rebuild restore authority", () => {
           validateBeforeMutation: expect.any(Function),
         }),
       );
+      expect(restore.mock.calls[0]![2].prepareHermesIntegrity).toEqual(
+        agent === "hermes" ? expect.any(Function) : undefined,
+      );
       expect(runtimeProvider.preflight).toHaveBeenCalledTimes(2);
       expect(runtimeProvider.validateRestore).toHaveBeenCalledTimes(2);
       expect(runtimeProvider.restore).toHaveBeenCalledOnce();
     },
   );
+
+  it("carries prepared Hermes registration authority through a custom-image restore", async () => {
+    let current = sandbox("hermes");
+    const restore = vi.fn(restoreWorkspace);
+    const requireProvider = vi.fn();
+    const prepareHermesIntegrity = vi.fn(
+      async (
+        _name: string,
+        _resolve: () => SandboxEntry | null | Promise<SandboxEntry | null>,
+      ) => ({
+        begin: async () => undefined,
+        wrapRestoreCommand: (command: string) => ["bash", "-c", command],
+        release: async () => undefined,
+        assertReleased: async () => undefined,
+        assertCurrent: async () => undefined,
+        publish: async () => undefined,
+      }),
+    );
+    const result = await restoreRecreatedSandboxStateWithManagedAuthority(
+      "alpha",
+      { ...manifest("hermes"), workload: undefined, runtimeSnapshot: undefined },
+      { targetAgentType: "hermes" },
+      { getSandbox: () => current, requireProvider, restore, prepareHermesIntegrity },
+    );
+    expect(result.success).toBe(true);
+    const healthProbe = { url: "http://localhost:8642/health", port: 8642, timeout_seconds: 90 };
+    await restore.mock.calls[0]![2].prepareHermesIntegrity?.(healthProbe);
+    expect(prepareHermesIntegrity).toHaveBeenCalledExactlyOnceWith(
+      "alpha",
+      expect.any(Function),
+      healthProbe,
+      undefined,
+    );
+    const resolveTarget = prepareHermesIntegrity.mock.calls[0]![1];
+    expect(resolveTarget).toBeTypeOf("function");
+    expect(await resolveTarget?.()).toBe(current);
+    current = { ...current, lifecycleGeneration: "replacement-generation" };
+    expect(await resolveTarget?.()).toBe(current);
+    expect(requireProvider).not.toHaveBeenCalled();
+  });
 
   it("keeps legacy rebuild manifests on the state-only restore path", async () => {
     const legacy = {

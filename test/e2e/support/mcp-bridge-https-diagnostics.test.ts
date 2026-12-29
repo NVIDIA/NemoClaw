@@ -8,10 +8,17 @@ import path from "node:path";
 import https from "node:https";
 import net from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { startFakeMcpHttpsServer } from "../live/mcp-bridge-servers.ts";
+import {
+  startFakeMcpHttpsServer,
+  startPublicMcpHttpsTunnel,
+  buildCloudflaredQuickTunnelArgs,
+} from "../live/mcp-bridge-servers.ts";
+import { startTestProgress } from "../fixtures/progress.ts";
 import { shouldRetryMcpDiscoveryAfterRestart } from "../live/mcp-bridge-tool-discovery.ts";
 import { createMcpFixtureTls } from "../fixtures/mcp-fixture-tls.ts";
 import { CleanupRegistry } from "../fixtures/cleanup.ts";
+import { startFakeHttpsCompatibleServer } from "../live/https-pin-compatible-server.ts";
+import { startRuntimeIdentityOAuthServer } from "../live/runtime-identity-oauth-server.ts";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -20,6 +27,56 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const { tls: fixtureTls, close: closeFixtureTls } = createMcpFixtureTls();
 afterAll(closeFixtureTls);
+it.each([
+  {
+    name: "HTTPS pin",
+    path: "/v1/models",
+    start: () => startFakeHttpsCompatibleServer({ apiKey: "fixture-key", model: "fixture-model" }),
+  },
+  {
+    name: "runtime identity OAuth",
+    path: "/resource",
+    start: () =>
+      startRuntimeIdentityOAuthServer({
+        clientId: "fixture-client",
+        clientSecret: "fixture-secret",
+        initialRefreshToken: "fixture-refresh",
+        resourcePath: "/resource",
+      }),
+  },
+])("verifies $name origin TLS and rejects a wrong CA or hostname", async (scenario) => {
+  const server = await scenario.start();
+  const request = (tls: { ca?: Buffer; servername?: string }) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const req = https.get(
+        {
+          hostname: "127.0.0.1",
+          port: server.port,
+          path: scenario.path,
+          method: "HEAD",
+          agent: false,
+          ...tls,
+        },
+        (response) => {
+          response.resume();
+          response.once("end", () => resolve(response.statusCode));
+        },
+      );
+      req.once("error", reject);
+    });
+  try {
+    expect(server.originTls?.ca).toBeInstanceOf(Buffer);
+    await expect(request(server.originTls!)).resolves.toBe(401);
+    await expect(request({ ca: fixtureTls.cert })).rejects.toMatchObject({
+      code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+    });
+    await expect(
+      request({ ...server.originTls, servername: "wrong.fixture.invalid" }),
+    ).rejects.toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+  } finally {
+    await server.close();
+  }
+});
 describe("MCP HTTPS transport diagnostics", () => {
   it("bounds stalled diagnostic persistence so later owned cleanup still runs", async () => {
     let started!: () => void;
@@ -267,4 +324,119 @@ it.each([
     mkdir.mockRestore();
     fs.rmSync(parent, { recursive: true, force: true });
   }
+});
+
+describe("cloudflared verified origin and rate denial", () => {
+  it("verifies a private HTTPS origin with its own CA and certificate hostname", () => {
+    const args = buildCloudflaredQuickTunnelArgs(43123, "https", {
+      caCertPath: "/private/fixture/ca.crt",
+      servername: "host.openshell.internal",
+    });
+    expect(args).toContain("https://127.0.0.1:43123");
+    expect(args.slice(args.indexOf("--origin-ca-pool"), -2)).toEqual([
+      "--origin-ca-pool",
+      "/private/fixture/ca.crt",
+      "--origin-server-name",
+      "host.openshell.internal",
+    ]);
+    expect(args).not.toContain("--no-tls-verify");
+    expect(buildCloudflaredQuickTunnelArgs(43123)).not.toContain("--no-tls-verify");
+  });
+
+  it("uses cloudflared despite legacy configuration and removes its private origin CA", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-ca-test-"));
+    const cloudflared = path.join(directory, "cloudflared");
+    const curl = path.join(directory, "curl");
+    const receipt = path.join(directory, "receipt");
+    const cleanup = new CleanupRegistry();
+    const progress = startTestProgress("public tunnel", ["connect", "remove origin CA"], {
+      logLine: () => {},
+    });
+    fs.writeFileSync(
+      cloudflared,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const ca = args[args.indexOf('--origin-ca-pool') + 1];
+if (args.includes('--no-tls-verify') || !args.includes('--origin-ca-pool')) process.exit(11);
+if (args[args.indexOf('--origin-server-name') + 1] !== 'host.openshell.internal') process.exit(12);
+if ((fs.statSync(ca).mode & 0o777) !== 0o600) process.exit(13);
+if (fs.readFileSync(ca, 'utf8') !== 'fixture CA') process.exit(14);
+fs.writeFileSync(${JSON.stringify(receipt)}, ca);
+process.stderr.write('https://fixture-ca.trycloudflare.com\\n');
+setInterval(() => {}, 1000);
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(curl, "#!/bin/sh\nprintf 405\n", { mode: 0o755 });
+    let caPath: string | undefined;
+    try {
+      vi.stubEnv("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG", path.join(directory, "unused.json"));
+      await startPublicMcpHttpsTunnel({
+        cloudflaredBin: cloudflared,
+        curlBin: curl,
+        cleanup,
+        label: "origin CA fixture",
+        progress,
+        server: {
+          port: 43123,
+          close: async () => {},
+          originTls: { ca: Buffer.from("fixture CA"), servername: "host.openshell.internal" },
+        },
+      });
+      caPath = fs.readFileSync(receipt, "utf8");
+      expect(fs.existsSync(caPath)).toBe(true);
+    } finally {
+      await cleanup.runAll();
+      vi.unstubAllEnvs();
+      progress.stop();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+    expect(caPath).toBeTypeOf("string");
+    expect(fs.existsSync(caPath!)).toBe(false);
+  });
+
+  it.each(["registration", "readiness"])(
+    "stops after an explicit %s HTTP 429 without another registration",
+    async (phase) => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-rate-"));
+      const cloudflared = path.join(directory, "cloudflared");
+      const curl = path.join(directory, "curl");
+      const started = path.join(directory, "started");
+      const progress = startTestProgress("public tunnel", ["connect", "verify no retry"], {
+        logLine: () => {},
+      });
+      const output =
+        phase === "registration"
+          ? 'Error unmarshaling QuickTunnel response status_code="429 Too Many Requests"'
+          : "https://fixture-rate.trycloudflare.com";
+      fs.writeFileSync(
+        cloudflared,
+        `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(started)}, '1');
+process.stderr.write(${JSON.stringify(`${output}\n`)});
+setInterval(() => {}, 1000);
+`,
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(curl, "#!/bin/sh\nprintf 429\n", { mode: 0o755 });
+      try {
+        await expect(
+          startPublicMcpHttpsTunnel({
+            cloudflaredBin: cloudflared,
+            curlBin: curl,
+            cleanup: { add: vi.fn() },
+            label: "rate fixture",
+            progress,
+            server: { port: 43123, close: async () => {} },
+          }),
+        ).rejects.toThrow("stopped after explicit HTTP 429; no retry");
+        expect(fs.readFileSync(started, "utf8")).toBe("1");
+      } finally {
+        progress.stop();
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 });

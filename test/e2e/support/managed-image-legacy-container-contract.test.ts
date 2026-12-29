@@ -59,8 +59,18 @@ it("rejects a runtime without a reviewed container identity contract", () => {
   );
 });
 
-it.each(["0.1.3", "0.1.5", "0.1.7", "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13"] as const)(
-  "requires the native isolation identity for a %s workload",
+it.each([
+  "0.1.3",
+  "0.1.5",
+  "0.1.7",
+  "0.1.9",
+  "0.1.10",
+  "0.1.11",
+  "0.1.12",
+  "0.1.13",
+  "0.1.14",
+] as const)(
+  "requires the native isolation identity and namespace boundary for a %s managed workload",
   (runtimeVersion) => {
     expect(requireManagedImageHarnessOpenShellVersion(runtimeVersion)).toBe(runtimeVersion);
     expect(managedImageSandboxListLimitFlag(runtimeVersion)).toBe("--page-size");

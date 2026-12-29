@@ -10,4 +10,13 @@ if (!endpoint?.trim() || violation) {
   console.error(`Hosted endpoint ${violation?.reason ?? "is required."}`);
   process.exit(1);
 }
-process.stdout.write(normalizeProviderBaseUrl(endpoint, "openai"));
+const normalized = normalizeProviderBaseUrl(endpoint, "openai");
+// Expected adapter comes from the selected fixture endpoint, never sandbox output.
+if (process.argv[3] === "--dcode-provider") {
+  process.stdout.write(normalized === "https://openrouter.ai/api/v1" ? "openrouter" : "openai");
+} else if (process.argv[3] === undefined) {
+  process.stdout.write(normalized);
+} else {
+  console.error("Unknown hosted endpoint output mode.");
+  process.exit(1);
+}

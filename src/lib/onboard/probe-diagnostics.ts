@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { isNvcfFunctionNotFoundForAccount } from "../inference/nvcf-model-access";
+
 const SAFE_PROBE_DIAGNOSTICS = new Map<string, string>([
   ["anthropic-streaming-content-after-message-stop", "content events after message_stop"],
   ["anthropic-streaming-content-before-message-start", "content events before message_start"],
@@ -33,7 +35,17 @@ function summarizeProbeFailureForDisplay(failure: Record<string, unknown>): stri
   const httpStatus = typeof failure.httpStatus === "number" ? failure.httpStatus : 0;
   const curlStatus = typeof failure.curlStatus === "number" ? failure.curlStatus : 0;
   if (httpStatus > 0 && (httpStatus < 200 || httpStatus >= 300)) {
-    return `${name}: HTTP ${httpStatus}`;
+    const accountFailure =
+      httpStatus === 404 &&
+      failure.curlStatus === 0 &&
+      [failure.body, failure.message].some(
+        (value) => typeof value === "string" && isNvcfFunctionNotFoundForAccount(value),
+      );
+    const guidance = accountFailure
+      ? " (NVIDIA model is not deployed for this account; " +
+        "choose another model or check access at https://build.nvidia.com)"
+      : "";
+    return `${name}: HTTP ${httpStatus}${guidance}`;
   }
   if (curlStatus !== 0) return `${name}: curl exit ${curlStatus}`;
   const diagnostics = summarizeSafeProbeDiagnostics(failure.diagnosticCodes);

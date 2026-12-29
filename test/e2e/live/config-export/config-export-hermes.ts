@@ -117,6 +117,7 @@ interface HermesConfigExportExpectedRefusalEvidence {
   readonly outputFilesAbsent: boolean;
   readonly refusalCausesMatch: boolean;
   readonly refusalCategoriesMatch: boolean;
+  readonly sourceRegistryUnchanged: boolean;
 }
 
 export type HermesConfigExportLiveEvidence =
@@ -160,7 +161,8 @@ export function passesHermesConfigExportLiveEvidence(
       evidence.credentialValuesOmitted &&
       evidence.outputFilesAbsent &&
       evidence.refusalCausesMatch &&
-      evidence.refusalCategoriesMatch
+      evidence.refusalCategoriesMatch &&
+      evidence.sourceRegistryUnchanged
     );
   }
   return (
@@ -289,6 +291,8 @@ export async function verifyHermesConfigExportLive(
   );
 
   const registry = load();
+  // A fresh read preserves normalized null-prototype authority maps in the snapshot.
+  const registryBeforeExport = load();
   const entry = registry.sandboxes[input.sandboxName]!;
   const nemoclawPath = path.join(exportDirectory, "nemoclaw.yaml");
   const nemohermesPath = path.join(exportDirectory, "nemohermes.yaml");
@@ -399,6 +403,7 @@ export async function verifyHermesConfigExportLive(
         outputFilesAbsent: !fs.existsSync(nemoclawPath) && !fs.existsSync(nemohermesPath),
         refusalCausesMatch,
         refusalCategoriesMatch,
+        sourceRegistryUnchanged: isDeepStrictEqual(load(), registryBeforeExport),
       };
       await input.artifacts.writeJson("hermes-config-export-live-evidence.json", evidence);
       return { checked: true, passed: passesHermesConfigExportLiveEvidence(evidence) };
@@ -458,10 +463,10 @@ export async function verifyHermesConfigExportLive(
     { nemoclaw: nemoclawDocument, nemohermes: nemohermesDocument },
     messaging.integrations,
   );
-  const expectedImageRef = await expectedExportImageRef(
-    nemoclawRaw,
-    "nvidia.fabric.hermes",
-    input.releasePins,
+  const [expectedImageRef, nemohermesImageRef] = await Promise.all(
+    [nemoclawRaw, nemohermesRaw].map((raw) =>
+      expectedExportImageRef(raw, "nvidia.fabric.hermes", input.releasePins),
+    ),
   );
 
   const nemoclawMismatchPath = path.join(exportDirectory, "nemoclaw-mismatch.yaml");
@@ -559,7 +564,9 @@ export async function verifyHermesConfigExportLive(
     identityDriftReported:
       nemoclawDriftDiagnostics.includes("drifted") &&
       nemohermesDriftDiagnostics.includes("drifted"),
-    agentImageMatches: sandbox.image.ref === expectedImageRef,
+    agentImageMatches:
+      sandbox.image.ref === expectedImageRef &&
+      Object.values(nemohermesDocument.spec.sandboxes)[0]!.image.ref === nemohermesImageRef,
     // Beside the terminal interface and tool settings, the settings hold only what the published channels need.
     interfacesOmitted:
       isDeepStrictEqual(sandbox.harness.settings?.interfaces, {

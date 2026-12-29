@@ -17,6 +17,8 @@ import {
   toolingSnapshot,
   type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
+import { MINIMUM_V1_RELEASE } from "../../../src/lib/domain/config/v1-release.ts";
+import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import {
   HERMES_LIVE_PUBLISHED_TOOLING,
   HERMES_TOOLING_SKILL_NAME,
@@ -32,12 +34,18 @@ import {
 
 export { toolingSnapshot, type ToolingAgent };
 
+const RELEASE_PINS = { ...V1_RELEASE_PINS, release: MINIMUM_V1_RELEASE };
+const OPENCLAW_RELEASE_IMAGE = RELEASE_PINS.agentImages.find(({ adapters }) =>
+  adapters.includes("nvidia.fabric.openclaw"),
+)!.reference;
+
 export async function renderToolingExport(
   agent: ToolingAgent,
   skillsDir = "/tmp/e2e-exported-skills",
+  releaseLookup?: Parameters<typeof exportSnapshots>[3],
 ): Promise<string> {
   const source = toolingSnapshot(agent);
-  const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, undefined, {
+  const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, releaseLookup, {
     skillsDir,
   });
   if (!exported.outcome.ok) {
@@ -90,7 +98,10 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       }),
     );
 
-    const baseRaw = await renderToolingExport("openclaw");
+    const baseRaw = await renderToolingExport("openclaw", undefined, {
+      lookupV1ImagePin: async () => ({ kind: "pinned", reference: OPENCLAW_RELEASE_IMAGE }),
+      latestV1Release: async () => MINIMUM_V1_RELEASE,
+    });
     const publishedRaw = options.mutatePublishedRaw ? options.mutatePublishedRaw(baseRaw) : baseRaw;
     const result = await verifyOpenClawToolingConfigExportLive({
       artifacts: {
@@ -153,8 +164,8 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
       sandboxName: "alpha",
       releasePins: {
-        latestStableRelease: async () => "v0.1.0",
-        releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
+        latestStableRelease: async () => MINIMUM_V1_RELEASE,
+        releasePins: async () => RELEASE_PINS,
       },
     });
     return { result, writtenJson, writtenText, hostCalls };

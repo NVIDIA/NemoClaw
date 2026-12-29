@@ -50,6 +50,29 @@ export type InitialSandboxPolicy = {
   cleanupExact?: () => boolean;
 };
 
+/**
+ * Express required Landlock enforcement in the selected OpenShell's spelling.
+ * OpenShell 0.0.116 and supported 0.1.x parsers require "hard_requirement";
+ * "strict" otherwise becomes best-effort enforcement. Other modes are unchanged.
+ */
+export function requireStrictLandlockEnforcement(policy: unknown): boolean {
+  if (
+    SUPPORTED_OPENSHELL_FALLBACK_VERSION !== "0.0.116" &&
+    !usesOpenShellNativeProjection(SUPPORTED_OPENSHELL_FALLBACK_VERSION)
+  ) {
+    return false;
+  }
+  if (
+    !isObjectRecord(policy) ||
+    !isObjectRecord(policy.landlock) ||
+    policy.landlock.compatibility !== "strict"
+  ) {
+    return false;
+  }
+  policy.landlock.compatibility = "hard_requirement";
+  return true;
+}
+
 export function discloseInitialSandboxPolicy(policy: InitialSandboxPolicy): void {
   if (policy.appliedPresets.length === 0) return;
   console.log("  Including policy preset(s) at sandbox boot:", policy.appliedPresets.join(", "));
@@ -507,17 +530,9 @@ function resolveInitialSandboxCreatePolicy(
     }
   };
   try {
-    if (usesOpenShellNativeProjection(SUPPORTED_OPENSHELL_FALLBACK_VERSION)) {
-      const policy = YAML.parse(basePolicy);
-      if (
-        isObjectRecord(policy) &&
-        isObjectRecord(policy.landlock) &&
-        policy.landlock.compatibility === "strict"
-      ) {
-        // OpenShell 0.1.3 renamed the fail-closed Landlock mode.
-        policy.landlock.compatibility = "hard_requirement";
-        adoptPolicy(YAML.stringify(policy), "nemoclaw-landlock-policy");
-      }
+    const landlockPolicy = YAML.parse(basePolicy);
+    if (requireStrictLandlockEnforcement(landlockPolicy)) {
+      adoptPolicy(YAML.stringify(landlockPolicy), "nemoclaw-landlock-policy");
     }
     if (options.inferenceProvider === NVIDIA_HOSTED_NATIVE_PROVIDER) {
       adoptPolicy(buildNativeNvidiaSandboxPolicy(basePolicy), "nemoclaw-native-inference-policy");

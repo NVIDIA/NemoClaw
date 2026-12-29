@@ -98,7 +98,7 @@ export const PRE_CANDIDATE_STEP_CONDITIONS: Readonly<Record<string, string | und
   "Record trusted E2E dispatch receipt": "${{ github.event_name == 'workflow_dispatch' }}",
   "Upload trusted E2E dispatch receipt": "${{ github.event_name == 'workflow_dispatch' }}",
   "Authorize Launchable E2E maintainer dispatch":
-    "${{ github.event_name == 'workflow_dispatch' && inputs.checkout_sha == '' && ((inputs.jobs == 'staging-brev-launchable' && inputs.targets == '') || (inputs.jobs == 'staging-brev-launchable-identity' && inputs.targets == '') || (inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '')) }}",
+    "${{ github.event_name == 'workflow_dispatch' && inputs.checkout_sha == '' && (contains(format(',{0},{1},', inputs.jobs, inputs.targets), ',staging-brev-launchable,') || (inputs.jobs == 'staging-brev-launchable-identity' && inputs.targets == '') || (inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '')) }}",
 };
 
 // The two omitted shells intentionally retain the Ubuntu runner's default invocation.
