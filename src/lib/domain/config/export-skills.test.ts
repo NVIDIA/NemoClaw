@@ -299,6 +299,7 @@ describe("Classic agent skills export (#15306)", () => {
     ).toContain("skills-dir-required");
 
     const cleanupOnAbort = vi.fn();
+    const commit = vi.fn();
     const failedPublish = await exportSnapshots(
       [withSkill],
       { kind: "file", outputPath: "/tmp/existing.yaml", force: false },
@@ -315,11 +316,31 @@ describe("Classic agent skills export (#15306)", () => {
         exportSkills: async (req) => ({
           ok: true,
           skillsDir: req.skillsDir,
+          commit,
           cleanupOnAbort,
         }),
       },
     );
     expect(failedPublish.outcome.ok).toBe(false);
+    expect(cleanupOnAbort).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
+
+    const succeededPublish = await exportSnapshots(
+      [withSkill],
+      { kind: "file", outputPath: "/tmp/fresh.yaml", force: true },
+      () => ({ ok: true, outputPath: "/tmp/fresh.yaml" }),
+      undefined,
+      {
+        exportSkills: async (req) => ({
+          ok: true,
+          skillsDir: req.skillsDir,
+          commit,
+          cleanupOnAbort,
+        }),
+      },
+    );
+    expect(succeededPublish.outcome.ok).toBe(true);
+    expect(commit).toHaveBeenCalledTimes(1);
     expect(cleanupOnAbort).toHaveBeenCalledTimes(1);
 
     const overlapping = await exportSnapshots(

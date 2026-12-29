@@ -161,7 +161,12 @@ async function resolveV1ExportImage(
 }
 
 type SkillsExportStepResult =
-  | Readonly<{ ok: true; skillsDir?: string; cleanupOnAbort?: () => void }>
+  | Readonly<{
+      ok: true;
+      skillsDir?: string;
+      commit?: () => void;
+      cleanupOnAbort?: () => void;
+    }>
   | Readonly<{ ok: false; failure: Extract<ConfigExportFailure, { kind: "skills-export" }> }>;
 
 function resolveTargetSkillsDir(request: ConfigExportRequest): string | undefined {
@@ -228,7 +233,12 @@ async function exportVerifiedSkills(
       failure: { kind: "skills-export", category: exported.category, detail: exported.detail },
     };
   }
-  return { ok: true, skillsDir: exported.skillsDir, cleanupOnAbort: exported.cleanupOnAbort };
+  return {
+    ok: true,
+    skillsDir: exported.skillsDir,
+    commit: exported.commit,
+    cleanupOnAbort: exported.cleanupOnAbort,
+  };
 }
 
 async function writeExport(
@@ -290,6 +300,25 @@ function renderExportPayload(
   return { yaml, specDigest: rendered.specDigest, omissions };
 }
 
+function finalizeSkillsPublication(
+  output: ConfigExportCompletion | Extract<ConfigExportFailure, { kind: "output" }>,
+  skillsStep: Extract<SkillsExportStepResult, { ok: true }>,
+  corporateCaOmitted: boolean | undefined,
+  omissions: readonly ExportOmission[],
+): ConfigExportOutcome {
+  if (output.kind === "output") {
+    skillsStep.cleanupOnAbort?.();
+    return { ok: false, failure: output };
+  }
+  skillsStep.commit?.();
+  return {
+    ok: true,
+    ...(corporateCaOmitted ? { corporateCaOmitted: true } : {}),
+    omissions,
+    completion: output,
+  };
+}
+
 export async function runConfigExport(
   request: ConfigExportRequest,
   dependencies: ConfigExportDependencies,
@@ -335,14 +364,10 @@ export async function runConfigExport(
     payload.specDigest,
     skillsStep.skillsDir,
   );
-  if (output.kind === "output") {
-    skillsStep.cleanupOnAbort?.();
-    return { ok: false, failure: output };
-  }
-  return {
-    ok: true,
-    ...(observation.corporateCaOmitted ? { corporateCaOmitted: true } : {}),
-    omissions: payload.omissions,
-    completion: output,
-  };
+  return finalizeSkillsPublication(
+    output,
+    skillsStep,
+    observation.corporateCaOmitted,
+    payload.omissions,
+  );
 }

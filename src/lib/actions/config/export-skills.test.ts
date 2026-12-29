@@ -94,10 +94,12 @@ describe("config export sandbox skills action (#15306)", () => {
       { download },
     );
     expect(replaced.ok).toBe(true);
+    (replaced as Extract<typeof replaced, { ok: true }>).commit?.();
     expect(fs.existsSync(path.join(skillsDir, "stale-skill"))).toBe(false);
     expect(fs.readFileSync(path.join(skillsDir, "fresh-skill", "SKILL.md"), "utf8")).toBe(
       "fresh\n",
     );
+    expect(fs.readdirSync(root)).toEqual(["nemoclaw-skills"]);
   });
 
   it("refuses symlinked skills destinations and leaves no partial folder when a download fails", async () => {
@@ -205,5 +207,64 @@ describe("config export sandbox skills action (#15306)", () => {
     expect(fs.readFileSync(path.join(skillsDir, "kept-skill", "SKILL.md"), "utf8")).toBe(
       "keep-me\n",
     );
+  });
+
+  it("preserves an existing forced skills directory when publication fails or YAML write aborts", async () => {
+    const root = makeTempDir("nemoclaw-export-skills-atomic-");
+    const skillsDir = path.join(root, "existing-skills");
+    fs.mkdirSync(path.join(skillsDir, "original-skill"), { recursive: true });
+    fs.writeFileSync(path.join(skillsDir, "original-skill", "SKILL.md"), "original\n");
+
+    const download = vi.fn(async (opts: { hostDest?: string }) => {
+      fs.mkdirSync(opts.hostDest!, { recursive: true });
+      fs.writeFileSync(path.join(opts.hostDest!, "SKILL.md"), "replacement\n");
+    });
+
+    const injectedPublishFailure = vi.fn((_src: string, dest: string) => {
+      fs.mkdirSync(dest, { recursive: true });
+      fs.writeFileSync(path.join(dest, "partial.txt"), "incomplete");
+      throw new Error("Simulated publication failure mid-copy");
+    });
+
+    const failedPublish = await exportSandboxSkills(
+      {
+        sandboxName: "alpha",
+        skills: [{ name: "new-skill", path: "/sandbox/.openclaw/workspace/skills/new-skill" }],
+        skillsDir,
+        force: true,
+      },
+      { download, publish: injectedPublishFailure },
+    );
+
+    expect(failedPublish).toMatchObject({
+      ok: false,
+      category: "unsafe-output",
+      detail: "Simulated publication failure mid-copy",
+    });
+    expect(fs.readFileSync(path.join(skillsDir, "original-skill", "SKILL.md"), "utf8")).toBe(
+      "original\n",
+    );
+    expect(fs.readdirSync(root)).toEqual(["existing-skills"]);
+
+    const swapped = await exportSandboxSkills(
+      {
+        sandboxName: "alpha",
+        skills: [{ name: "new-skill", path: "/sandbox/.openclaw/workspace/skills/new-skill" }],
+        skillsDir,
+        force: true,
+      },
+      { download },
+    );
+    expect(swapped.ok).toBe(true);
+    expect(fs.readFileSync(path.join(skillsDir, "new-skill", "SKILL.md"), "utf8")).toBe(
+      "replacement\n",
+    );
+
+    (swapped as Extract<typeof swapped, { ok: true }>).cleanupOnAbort?.();
+    expect(fs.readFileSync(path.join(skillsDir, "original-skill", "SKILL.md"), "utf8")).toBe(
+      "original\n",
+    );
+    expect(fs.existsSync(path.join(skillsDir, "new-skill"))).toBe(false);
+    expect(fs.readdirSync(root)).toEqual(["existing-skills"]);
   });
 });

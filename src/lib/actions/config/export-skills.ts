@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,6 +30,9 @@ export type ExportSandboxSkillsOutcome =
   | Readonly<{
       ok: true;
       skillsDir: string;
+      /** Discard any retained backup after YAML publication completes. */
+      commit?: () => void;
+      /** Remove a newly created folder or restore a replaced folder if YAML publication fails. */
       cleanupOnAbort?: () => void;
     }>
   | Readonly<{
@@ -39,6 +43,7 @@ export type ExportSandboxSkillsOutcome =
 
 export interface ExportSandboxSkillsDeps {
   readonly download?: (opts: SandboxDownloadOptions) => Promise<unknown>;
+  readonly publish?: typeof publishDownloadArtifact;
 }
 
 function errnoCode(error: unknown): string | undefined {
@@ -155,26 +160,83 @@ function assertStagedSkillsPublishable(
   }
 }
 
-function clearExistingDirectoryEntries(directory: string): void {
-  const stat = fs.lstatSync(directory);
-  if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new Error(`Refusing to clear non-directory skills destination '${directory}'.`);
-  }
-  for (const entry of fs.readdirSync(directory)) {
-    fs.rmSync(path.join(directory, entry), { recursive: true, force: true });
+function removeDirectoryIfRegular(dirPath: string): void {
+  try {
+    const stat = fs.lstatSync(dirPath);
+    if (!stat.isSymbolicLink() && stat.isDirectory()) {
+      fs.rmSync(dirPath, { recursive: true, force: true });
+    }
+  } catch {
+    // Best-effort cleanup; ignore missing or inaccessible directories.
   }
 }
 
 function cleanupNewSkillsDir(resolvedSkillsDir: string): () => void {
   return () => {
+    removeDirectoryIfRegular(resolvedSkillsDir);
+  };
+}
+
+function restoreReplacedSkillsDir(resolvedSkillsDir: string, backupDir: string): () => void {
+  return () => {
     try {
-      const stat = fs.lstatSync(resolvedSkillsDir);
-      if (!stat.isSymbolicLink() && stat.isDirectory()) {
-        fs.rmSync(resolvedSkillsDir, { recursive: true, force: true });
-      }
+      const backupStat = fs.lstatSync(backupDir);
+      if (backupStat.isSymbolicLink() || !backupStat.isDirectory()) return;
+      removeDirectoryIfRegular(resolvedSkillsDir);
+      fs.renameSync(backupDir, resolvedSkillsDir);
     } catch {
-      // Best-effort cleanup of a newly created skills directory when YAML publication fails.
+      // Best-effort restoration when YAML publication aborts.
     }
+  };
+}
+
+function revalidateDestinationBeforeSwap(resolvedSkillsDir: string, existed: boolean): void {
+  try {
+    const stat = fs.lstatSync(resolvedSkillsDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(
+        `Refusing to replace non-directory skills destination '${resolvedSkillsDir}'.`,
+      );
+    }
+    if (!existed) {
+      throw new Error(
+        `Skills destination '${resolvedSkillsDir}' appeared unexpectedly before publication.`,
+      );
+    }
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT" && !existed) return;
+    throw error;
+  }
+}
+
+function swapReplacementIntoPlace(
+  replacementDir: string,
+  resolvedSkillsDir: string,
+  existed: boolean,
+): Pick<Extract<ExportSandboxSkillsOutcome, { ok: true }>, "commit" | "cleanupOnAbort"> {
+  revalidateDestinationBeforeSwap(resolvedSkillsDir, existed);
+  if (!existed) {
+    fs.renameSync(replacementDir, resolvedSkillsDir);
+    return { cleanupOnAbort: cleanupNewSkillsDir(resolvedSkillsDir) };
+  }
+  const backupDir = path.join(
+    path.dirname(resolvedSkillsDir),
+    `.nemoclaw-skills-bak-${process.pid}-${randomUUID().slice(0, 8)}`,
+  );
+  fs.renameSync(resolvedSkillsDir, backupDir);
+  try {
+    fs.renameSync(replacementDir, resolvedSkillsDir);
+  } catch (swapError) {
+    try {
+      fs.renameSync(backupDir, resolvedSkillsDir);
+    } catch {
+      // Keep backupDir intact on disk if immediate restoration also fails.
+    }
+    throw swapError;
+  }
+  return {
+    commit: () => removeDirectoryIfRegular(backupDir),
+    cleanupOnAbort: restoreReplacedSkillsDir(resolvedSkillsDir, backupDir),
   };
 }
 
@@ -182,6 +244,10 @@ function cleanupNewSkillsDir(resolvedSkillsDir: string): () => void {
  * Copy each verified Classic skill into `<skills-dir>/<name>/` by reusing the
  * existing `nemoclaw <sandbox> download` action (`downloadFromSandbox`), which
  * rejects symlinks and special files before and after transfer.
+ *
+ * Replacement directories are published into a fresh sibling directory first and
+ * swapped into place only after the complete tree is verified, preserving any
+ * existing skills directory across download, publication, and YAML-write failures.
  */
 export async function exportSandboxSkills(
   request: ExportSandboxSkillsRequest,
@@ -192,8 +258,14 @@ export async function exportSandboxSkills(
   if (!destination.ok) return destination;
 
   const download = deps.download ?? downloadFromSandbox;
+  const publish = deps.publish ?? publishDownloadArtifact;
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-skills-export-"));
+  const replacementDir = path.join(
+    path.dirname(resolvedSkillsDir),
+    `.nemoclaw-skills-${process.pid}-${randomUUID().slice(0, 8)}`,
+  );
   let phase: "download" | "publish" = "download";
+  let replacementSwapped = false;
   try {
     for (const skill of request.skills) {
       await download({
@@ -205,12 +277,17 @@ export async function exportSandboxSkills(
     }
     phase = "publish";
     assertStagedSkillsPublishable(stagingDir, request.skills);
-    if (destination.existed) clearExistingDirectoryEntries(resolvedSkillsDir);
-    publishDownloadArtifact(stagingDir, resolvedSkillsDir, "dir");
+    publish(stagingDir, replacementDir, "dir");
+    const lifecycle = swapReplacementIntoPlace(
+      replacementDir,
+      resolvedSkillsDir,
+      destination.existed,
+    );
+    replacementSwapped = true;
     return {
       ok: true,
       skillsDir: resolvedSkillsDir,
-      ...(!destination.existed ? { cleanupOnAbort: cleanupNewSkillsDir(resolvedSkillsDir) } : {}),
+      ...lifecycle,
     };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -221,5 +298,6 @@ export async function exportSandboxSkills(
     };
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
+    if (!replacementSwapped) removeDirectoryIfRegular(replacementDir);
   }
 }
