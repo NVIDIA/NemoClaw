@@ -78,6 +78,7 @@ describe("stable config export source observation (#10938)", () => {
           revision: "3",
         }),
       }),
+      expect.objectContaining({ findings: [] }),
     );
   });
 

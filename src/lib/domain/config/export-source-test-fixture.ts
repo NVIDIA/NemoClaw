@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 import { verifyExportSource } from "./verify-export-source";
+import { verifyAgentTooling } from "./verify-agent-tooling";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
 import {
@@ -16,6 +17,7 @@ import type {
   ObservedExportSnapshot,
   QualifiedExportSnapshot,
 } from "./export-evidence";
+import type { ObservedExportAgentTooling } from "./export-tooling-evidence";
 
 export const sandboxId = "018f47e2-9d93-7d15-9c41-3ecf70b2550f";
 export const fingerprint = fingerprintOpenShellSandboxId(sandboxId)!;
@@ -400,7 +402,7 @@ export function verify(
       ? { ...identity, kind: "verified", canonical: canonicalPolicy }
       : { ...identity, kind: "not-representable" },
   } as QualifiedExportSnapshot;
-  return verifyExportSource(requestedSandboxName, qualified);
+  return verifyExportSource(requestedSandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 export function changeRetainedProfile(
@@ -562,4 +564,59 @@ export function proxySnapshot(
     ...snapshot(),
     registry: { ...entry(), workload: managedWorkload(profileInput({ environment })) },
   } satisfies ObservedExportSnapshot;
+}
+
+export type ToolingAgent = "openclaw" | "hermes";
+
+export function emptyObservedTooling(
+  overrides: Partial<ObservedExportAgentTooling> = {},
+): ObservedExportAgentTooling {
+  return {
+    skills: {
+      enabledSkills: [],
+      configuredFolders: [],
+      unresolvedDirectories: [],
+      disabledSkills: [],
+      ...overrides.skills,
+    },
+  };
+}
+
+export function toolingSnapshot(agent: ToolingAgent): ObservedExportSnapshot {
+  if (agent === "openclaw") {
+    return {
+      ...snapshot(),
+      agentTooling: emptyObservedTooling({
+        skills: {
+          enabledSkills: [
+            {
+              name: "openclaw-skill-cli-fixture",
+              path: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture",
+              files: ["SKILL.md"],
+            },
+          ],
+          configuredFolders: [],
+          unresolvedDirectories: [],
+          disabledSkills: [],
+        },
+      }),
+    };
+  }
+  return {
+    ...hermesSnapshot(),
+    agentTooling: emptyObservedTooling({
+      skills: {
+        enabledSkills: [
+          {
+            name: "ops-triage",
+            path: "/sandbox/.hermes/skills/ops-triage",
+            files: ["SKILL.md"],
+          },
+        ],
+        configuredFolders: [],
+        unresolvedDirectories: [],
+        disabledSkills: [],
+      },
+    }),
+  };
 }

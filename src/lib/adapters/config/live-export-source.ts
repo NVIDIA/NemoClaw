@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import os from "node:os";
-import { normalizeNativeLocalProviderAttachment } from "../../inference/native-local/contract";
 import {
+  normalizeNativeLocalProviderAttachment,
   providerContract,
   matchesProviderMetadata,
   resolveExportInferenceSelection,
@@ -22,9 +22,11 @@ import {
   EXPORT_REGISTRY_EVIDENCE_KEYS,
   exportWebSearchBinding,
 } from "../../domain/config/export-evidence";
+import { observeLiveAgentTooling } from "./live-export-agent-tooling";
 import type {
   ExportSnapshotReadStage,
   ExportSnapshotReader,
+  ObservedExportAgentTooling,
   ObservedExportGateway,
   ObservedExportInference,
   ObservedExportWebSearchProvider,
@@ -344,17 +346,60 @@ async function effectivePolicy(gateway: ObservedExportGateway, row: Sandbox, sig
   };
 }
 
+type SnapshotBudget = Readonly<{
+  signal: AbortSignal;
+  deadlineMs: number;
+}>;
+
+function createSnapshotBudget(): SnapshotBudget {
+  return {
+    signal: AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
+    deadlineMs: Date.now() + CAPTURE_TIMEOUT_MS,
+  };
+}
+
+async function optionalWebSearchProvider(
+  entry: Readonly<SandboxEntry>,
+  gatewayName: string,
+  signal: AbortSignal,
+  setStage: (stage: ExportSnapshotReadStage) => void,
+): Promise<ObservedExportWebSearchProvider | undefined> {
+  const search = exportWebSearchBinding(entry);
+  if (!search) return undefined;
+  setStage("web-search-provider");
+  return readWebSearchProvider(search, gatewayName, signal);
+}
+
+async function readToolingEvidence(
+  entry: Readonly<SandboxEntry>,
+  gatewayName: string,
+  budget: SnapshotBudget,
+  setStage: (stage: ExportSnapshotReadStage) => void,
+): Promise<{ readonly agentTooling: ObservedExportAgentTooling }> {
+  setStage("agent-tooling");
+  const agentTooling = await observeLiveAgentTooling({
+    sandboxName: entry.name,
+    gatewayName,
+    agent: entry.agent,
+    signal: budget.signal,
+    deadlineMs: budget.deadlineMs,
+  });
+  return { agentTooling };
+}
+
 async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
   let stage: ExportSnapshotReadStage = "registry";
+  const setStage = (nextStage: ExportSnapshotReadStage): void => {
+    stage = nextStage;
+  };
   try {
     const entry = loadRegistry().sandboxes[sandboxName] ?? null;
-    if (!entry) {
-      return { kind: "not-found", sandboxName };
-    }
+    if (!entry) return { kind: "not-found", sandboxName };
     stage = "gateway-binding";
     const gateway = gatewayFor(entry);
     stage = "sandbox-inventory";
-    const signal = AbortSignal.timeout(CAPTURE_TIMEOUT_MS);
+    const budget = createSnapshotBudget();
+    const { signal } = budget;
     const row = await createSandboxes().get({
       target: namedOpenShellGateway(gateway.name),
       workspace: "default",
@@ -370,21 +415,14 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
         ? observeManagedVllmForExport(entry.servingProfileProvenance)
         : undefined;
     stage = "inference-route";
-    const inference = await inferenceFor(
+    const inference = await inferenceFor(entry, setStage, signal, sandbox, managedServing);
+    const webSearchProvider = await optionalWebSearchProvider(
       entry,
-      (nextStage) => {
-        stage = nextStage;
-      },
+      gateway.name,
       signal,
-      sandbox,
-      managedServing,
+      setStage,
     );
-    let webSearchProvider: ObservedExportWebSearchProvider | undefined;
-    const search = exportWebSearchBinding(entry);
-    if (search) {
-      stage = "web-search-provider";
-      webSearchProvider = await readWebSearchProvider(search, gateway.name, signal);
-    }
+    const toolingEvidence = await readToolingEvidence(entry, gateway.name, budget, setStage);
     stage = "effective-policy";
     const { configuration, ...policy } = await effectivePolicy(gateway, row, signal);
     return {
@@ -395,6 +433,7 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
       sandbox,
       inference,
       ...(webSearchProvider === undefined ? {} : { webSearchProvider }),
+      ...toolingEvidence,
       policy,
       configuration,
     };

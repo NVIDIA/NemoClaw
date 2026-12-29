@@ -86,6 +86,27 @@ const ExportRouteSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const ExportSkillDirectoryEntrySchema = Type.Union([
+  Type.Object({ folder: NonEmptyStringSchema }, { additionalProperties: false }),
+  Type.Object({ skill: NonEmptyStringSchema }, { additionalProperties: false }),
+]);
+const ExportSkillsSchema = Type.Object(
+  {
+    directories: Type.Optional(Type.Array(ExportSkillDirectoryEntrySchema, { minItems: 1 })),
+    duplicates: Type.Optional(Type.Literal("reject")),
+    bundled: Type.Optional(
+      Type.Object(
+        {
+          enabled: Type.Optional(Type.Boolean()),
+          include: Type.Optional(Type.Array(NonEmptyStringSchema)),
+          exclude: Type.Optional(Type.Array(NonEmptyStringSchema)),
+        },
+        { additionalProperties: false, minProperties: 1 },
+      ),
+    ),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
 const ExportAgentSchema = Type.Object(
   {
     name: LocalNameSchema,
@@ -114,6 +135,7 @@ const ExportAgentSchema = Type.Object(
         { minItems: 1, maxItems: 6, uniqueItems: true },
       ),
     ),
+    skills: Type.Optional(ExportSkillsSchema),
   },
   { additionalProperties: false },
 );

@@ -3,8 +3,10 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import {
+  EXPORTED_SKILLS_MOUNT_TARGET,
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
@@ -343,6 +345,59 @@ function policyChanges(
   ];
 }
 
+export const V1_MIGRATION_WORKSPACE_FILES_URL =
+  "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward";
+
+function skillOmissions(
+  skills: VerifiedExportAgentTooling["skills"],
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  if (skills.enabledSkills.length > 0) {
+    const folderLabel = exportedSkillsDir ?? "<skills-dir>";
+    found.push({
+      field: "skills.directories",
+      kind: "review",
+      message: `Review the exported skills folder (${folderLabel}) and place it on a volume mounted at ${EXPORTED_SKILLS_MOUNT_TARGET} before applying this configuration; see ${V1_MIGRATION_WORKSPACE_FILES_URL}.`,
+      value: {
+        mountTarget: EXPORTED_SKILLS_MOUNT_TARGET,
+        ...(exportedSkillsDir ? { skillsDir: exportedSkillsDir } : {}),
+        count: skills.enabledSkills.length,
+      },
+    });
+  }
+  for (const unresolved of skills.unresolvedDirectories) {
+    found.push(
+      omitted(
+        unresolved.field,
+        `${unresolved.reason}; copy the skill into the exported skills folder mounted at ${EXPORTED_SKILLS_MOUNT_TARGET}.`,
+        unresolved.path,
+      ),
+    );
+  }
+  for (const disabled of skills.disabledSkills) {
+    found.push(
+      omitted(
+        disabled.field,
+        "disabled skills are left out of the exported skills folder.",
+        disabled.name,
+      ),
+    );
+  }
+  if (skills.unsupportedBundledReason) {
+    found.push(omitted("skills.bundled", skills.unsupportedBundledReason));
+  }
+  return found;
+}
+
+function agentToolingOmissions(
+  source: VerifiedExportSource,
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  if (source.agent === "langchain-deepagents-code" || !source.agentTooling) return [];
+  return skillOmissions(source.agentTooling.skills, exportedSkillsDir);
+}
+
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
@@ -354,9 +409,11 @@ export function exportOmissions(
   documentUid: NemoClawConfigDocumentUid,
   messaging: MessagingExport,
   pins: ExportImagePins = NO_IMAGE_PINS,
+  exportedSkillsDir?: string,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
+    ...agentToolingOmissions(source, exportedSkillsDir),
     ...hostMountOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
