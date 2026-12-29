@@ -981,3 +981,87 @@ fn local_nim_and_a_managed_vllm_service_replace_each_other() {
             .is_none()
     );
 }
+
+/// Answer the selected route's questions until onboarding asks for a route.
+fn finish_route(state: &mut JourneyState) {
+    let capabilities = Capabilities::available();
+    for _ in 0..80 {
+        let resolution = state.resolve(&capabilities).unwrap();
+        if resolution.questions().is_empty() || resolution.question("route:selection").is_some() {
+            return;
+        }
+        let question = &resolution.questions()[0];
+        let id = question.id().to_owned();
+        let answer = match id.as_str() {
+            "/spec/services/local-nim/image" => Some(json!(NANO_IMAGE)),
+            "/spec/services/local-nim/ngcCredential/file" => Some(json!("/etc/nemoclaw/ngc-key")),
+            "/spec/sandboxes/assistant/agent/inference/default" => Some(json!("primary")),
+            id if id.ends_with("/image/ref") => Some(json!(
+                "nc-fabric@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            )),
+            id if id.ends_with("/image") => Some(json!(
+                "nc-prototype-vllm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            )),
+            _ => question
+                .suggestion()
+                .cloned()
+                .or_else(|| question.choices().first().cloned()),
+        };
+        state.answer(&capabilities, &id, answer).unwrap();
+    }
+    panic!("the route never finished");
+}
+
+#[test]
+fn leaving_local_nim_joins_a_managed_service_that_took_over_its_provider() {
+    let capabilities = Capabilities::available();
+    let mut state = guided_from(&two_routes());
+    state.offer_local_nim(host(&[]));
+    state.use_local_hardware(spark());
+    state
+        .answer(&capabilities, "route:selection", Some(json!("primary")))
+        .unwrap();
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    finish_route(&mut state);
+    state
+        .answer(&capabilities, "route:selection", Some(json!("secondary")))
+        .unwrap();
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!("managed-vllm")),
+        )
+        .unwrap();
+    finish_route(&mut state);
+
+    state
+        .answer(
+            &capabilities,
+            "/spec/sandboxes/assistant/harness/kind",
+            Some(json!("nvidia.fabric.hermes")),
+        )
+        .unwrap();
+
+    // The shared provider now serves the vLLM service, so the route that left
+    // the NIM uses that service's model and is offered again to ask its provider.
+    let routes = &state.values()["spec"]["sandboxes"]["assistant"]["agent"]["inference"]["routes"];
+    assert_eq!(routes[0]["providerRef"], json!("nvidia-prod"));
+    assert_eq!(
+        routes[0]["overrides"]["model"],
+        routes[1]["overrides"]["model"]
+    );
+    finish_route(&mut state);
+    state
+        .answer(&capabilities, "route:selection", Some(json!("primary")))
+        .unwrap();
+    let resolution = state.resolve(&capabilities).unwrap();
+    let preset = resolution.question("inference:preset").unwrap();
+    assert_eq!(preset.suggestion(), Some(&json!("managed-vllm")));
+    assert_eq!(
+        state.decision_status("inference:preset"),
+        DecisionStatus::Unreviewed
+    );
+}

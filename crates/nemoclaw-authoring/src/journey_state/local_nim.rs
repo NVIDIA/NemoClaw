@@ -232,9 +232,11 @@ impl JourneyState {
         if self.decisions.before_local_nim.is_some() && harness != Some(QUALIFIED_HARNESS) {
             let route = self.decisions.local_nim_route;
             self.leave_local_nim()?;
-            // The user didn't pick the provider NIM replaced, so ask again.
+            // The user didn't pick the provider NIM replaced, so ask again,
+            // offering the route again if it was already finished.
             if let Some(route) = route {
                 self.decisions.accepted_presets.remove(&route);
+                self.position.completed_routes.remove(&route);
             }
         }
         Ok(())
@@ -248,7 +250,7 @@ impl JourneyState {
                 "This local NIM service came with the template; edit the template to replace it.",
             ));
         };
-        self.decisions.local_nim_route = None;
+        let route = self.decisions.local_nim_route.take();
         for decided in std::mem::take(&mut self.decisions.local_nim_decided) {
             self.decisions.accepted.remove(&decided);
         }
@@ -291,6 +293,10 @@ impl JourneyState {
             .is_some_and(Map::is_empty)
         {
             self.authored.put_sdk_field("/spec/services", None)?;
+        }
+        // Another route may have made the restored provider a managed service.
+        if let Some(route) = route {
+            self.join_managed_service(route)?;
         }
         self.reopen_changed(&before, INFERENCE_PRESET);
         Ok(())

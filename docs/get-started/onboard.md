@@ -115,7 +115,7 @@ Onboarding skips the owner check for a rootless Docker socket under `/run/user/`
 - Asks for the NIM image. Releases don't publish NIM images, so [build the image for the model](../build-deploy/build.md#building-a-runtime-image) with NGC access. Onboarding offers only images built for the chosen model.
 
 Choosing a hosted provider afterwards restores the provider and agent settings that Local NVIDIA NIM replaced, except settings you changed while it was chosen.
-Switching the agent away from OpenClaw does the same, and then asks for the provider again.
+Switching the agent away from OpenClaw does the same, and then asks for the provider again; if another route has since made that provider a managed vLLM or Ollama service, the route uses that service and its model.
 Choosing a managed vLLM or Ollama service afterwards also removes the NIM, and choosing Local NVIDIA NIM after one of them replaces that service.
 Choosing another NIM model keeps the NGC key file and asks for an image built for that model.
 If you choose Local NVIDIA NIM again, onboarding keeps the NGC key file you gave it, and the image too if the model is the same.
@@ -123,7 +123,7 @@ While Local NVIDIA NIM is chosen, onboarding refuses a gateway it can't run besi
 Ctrl+D doesn't fill in the rest while Local NVIDIA NIM is chosen, because NIM has no model catalog to confirm the suggestions against; answer the remaining questions instead.
 A template that already defines a NIM keeps its model and service settings as written; changing its model to a qualified one rewrites only the service's model settings and asks for an image built for it.
 Onboarding doesn't ask for that route's provider, because replacing a template's NIM means editing the template.
-One local NIM serves one route; choosing it on one route leaves the others as they were.
+One local NIM serves one route; choosing it on one route leaves the others as they were, except that routes sharing a managed vLLM or Ollama service with it go back to the hosted NVIDIA provider and ask for their provider again.
 A template that already runs a NIM on any route isn't offered a second one, since each needs its own GPU budget.
 Choosing the local NIM again after switching away keeps the model chosen before, when this machine still runs it.
 The first apply downloads the model into the service's cache before the agent starts.
