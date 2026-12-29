@@ -38,7 +38,10 @@ describe("OpenClaw observability export (#12144, #14580)", () => {
     expect(YAML.parse(raw).spec.sandboxes.alpha.harness).toEqual({
       kind: "nvidia.fabric.openclaw",
       runtime: { timeout_seconds: 600 },
-      settings: { interfaces: { dashboard: { port: 18_789 } } },
+      settings: {
+        interfaces: { dashboard: { port: 18_789 } },
+        tools: { toolSearch: true },
+      },
     });
     expect(
       (exported.outcome as unknown as { omissions: { field: string }[] }).omissions.map(

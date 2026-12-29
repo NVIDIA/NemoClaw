@@ -108,6 +108,10 @@ const INTERFACES = {
   openclaw: { dashboard: { port: 18_789 } },
 } as const;
 const TEAMS = CHANNEL_INPUTS.teams;
+const DEFAULT_TOOLS = {
+  openclaw: { toolSearch: true },
+  hermes: { tool_search: { enabled: true } },
+} as const;
 
 describe("messaging export (#15389)", () => {
   it("writes Hermes platform settings and an API integration for each channel token", async () => {
@@ -119,6 +123,7 @@ describe("messaging export (#15389)", () => {
 
     expect(sandbox.harness.settings).toEqual({
       interfaces: INTERFACES.hermes,
+      tools: DEFAULT_TOOLS.hermes,
       platforms: {
         telegram: { enabled: true },
         discord: { enabled: true },
@@ -172,6 +177,7 @@ describe("messaging export (#15389)", () => {
 
     expect(sandbox.harness.settings).toEqual({
       interfaces: INTERFACES.openclaw,
+      tools: DEFAULT_TOOLS.openclaw,
       plugins: {
         external: {
           paths: ["/sandbox/plugins/tavily", "/sandbox/plugins/discord", "/sandbox/plugins/slack"],
@@ -290,6 +296,7 @@ describe("messaging export (#15389)", () => {
       written: "v1 waits for the channel's listener to start",
       settings: {
         interfaces: INTERFACES.hermes,
+        tools: DEFAULT_TOOLS.hermes,
         platforms: {
           teams: {
             enabled: true,
@@ -316,6 +323,7 @@ describe("messaging export (#15389)", () => {
       written: 'mode: "off"',
       settings: {
         interfaces: INTERFACES.openclaw,
+        tools: DEFAULT_TOOLS.openclaw,
         // OpenClaw starts slowly with the Teams plugin, so the export raises the start deadline.
         startup_timeout_seconds: 75,
         plugins: {
@@ -437,7 +445,10 @@ describe("messaging export (#15389)", () => {
   ] as const)("exports the %s sandbox without %j and reports why", async (agent, channel, why) => {
     const { text, document, sandbox, omissions } = await exportMessaging(agent, [channel]);
 
-    expect(sandbox.harness.settings).toEqual({ interfaces: INTERFACES[agent] });
+    expect(sandbox.harness.settings).toEqual({
+      interfaces: INTERFACES[agent],
+      tools: DEFAULT_TOOLS[agent],
+    });
     expect(document.spec.integrations).toBeUndefined();
     expect(Object.keys(sandbox.network.policy.explicit.network_policies)).toEqual(["api"]);
     expect(omissions).toContainEqual(
