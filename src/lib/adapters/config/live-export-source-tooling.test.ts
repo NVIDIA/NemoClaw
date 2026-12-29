@@ -37,7 +37,6 @@ describe("live agent skills export observation (#15306)", () => {
       sandboxName: "alpha",
       skills: [{ name: "summarize", path: "/sandbox/.openclaw/workspace/skills/summarize" }],
       skillsDir: "/tmp/live-skills",
-      force: false,
     });
     const yaml = exported.writeStdout.mock.calls[0]?.[0] ?? "";
     expect(yaml).toContain("# review skills.directories ");

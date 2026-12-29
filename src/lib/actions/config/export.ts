@@ -161,24 +161,14 @@ async function resolveV1ExportImage(
 }
 
 type SkillsExportStepResult =
-  | Readonly<{
-      ok: true;
-      skillsDir?: string;
-      commit?: () => void;
-      cleanupOnAbort?: () => void;
-    }>
+  | Readonly<{ ok: true; skillsDir?: string; cleanupOnAbort?: () => void }>
   | Readonly<{ ok: false; failure: Extract<ConfigExportFailure, { kind: "skills-export" }> }>;
 
 function resolveTargetSkillsDir(request: ConfigExportRequest): string | undefined {
   if (request.skillsDir !== undefined) return path.resolve(request.skillsDir);
-  if (request.target.kind === "file") return defaultExportSkillsDir(request.target.outputPath);
-  return undefined;
-}
-
-function skillsDirOverlapsOutput(skillsDir: string, target: ConfigExportTarget): boolean {
-  if (target.kind !== "file") return false;
-  const resolvedOutput = path.resolve(target.outputPath);
-  return resolvedOutput === skillsDir || resolvedOutput.startsWith(`${skillsDir}${path.sep}`);
+  return request.target.kind === "file"
+    ? defaultExportSkillsDir(request.target.outputPath)
+    : undefined;
 }
 
 async function exportVerifiedSkills(
@@ -201,16 +191,6 @@ async function exportVerifiedSkills(
       },
     };
   }
-  if (skillsDirOverlapsOutput(skillsDir, request.target)) {
-    return {
-      ok: false,
-      failure: {
-        kind: "skills-export",
-        category: "unsafe-output",
-        detail: "The exported skills directory cannot equal or contain the YAML --output path.",
-      },
-    };
-  }
   if (!dependencies.exportSkills) {
     return {
       ok: false,
@@ -225,20 +205,13 @@ async function exportVerifiedSkills(
     sandboxName: request.sandboxName,
     skills: enabledSkills.map((entry) => ({ name: entry.name, path: entry.path })),
     skillsDir,
-    force: request.target.kind === "file" ? request.target.force : false,
   });
-  if (!exported.ok) {
-    return {
-      ok: false,
-      failure: { kind: "skills-export", category: exported.category, detail: exported.detail },
-    };
-  }
-  return {
-    ok: true,
-    skillsDir: exported.skillsDir,
-    commit: exported.commit,
-    cleanupOnAbort: exported.cleanupOnAbort,
-  };
+  return exported.ok
+    ? { ok: true, skillsDir: exported.skillsDir, cleanupOnAbort: exported.cleanupOnAbort }
+    : {
+        ok: false,
+        failure: { kind: "skills-export", category: exported.category, detail: exported.detail },
+      };
 }
 
 async function writeExport(
@@ -300,25 +273,6 @@ function renderExportPayload(
   return { yaml, specDigest: rendered.specDigest, omissions };
 }
 
-function finalizeSkillsPublication(
-  output: ConfigExportCompletion | Extract<ConfigExportFailure, { kind: "output" }>,
-  skillsStep: Extract<SkillsExportStepResult, { ok: true }>,
-  corporateCaOmitted: boolean | undefined,
-  omissions: readonly ExportOmission[],
-): ConfigExportOutcome {
-  if (output.kind === "output") {
-    skillsStep.cleanupOnAbort?.();
-    return { ok: false, failure: output };
-  }
-  skillsStep.commit?.();
-  return {
-    ok: true,
-    ...(corporateCaOmitted ? { corporateCaOmitted: true } : {}),
-    omissions,
-    completion: output,
-  };
-}
-
 export async function runConfigExport(
   request: ConfigExportRequest,
   dependencies: ConfigExportDependencies,
@@ -364,10 +318,14 @@ export async function runConfigExport(
     payload.specDigest,
     skillsStep.skillsDir,
   );
-  return finalizeSkillsPublication(
-    output,
-    skillsStep,
-    observation.corporateCaOmitted,
-    payload.omissions,
-  );
+  if (output.kind === "output") {
+    skillsStep.cleanupOnAbort?.();
+    return { ok: false, failure: output };
+  }
+  return {
+    ok: true,
+    ...(observation.corporateCaOmitted ? { corporateCaOmitted: true } : {}),
+    omissions: payload.omissions,
+    completion: output,
+  };
 }
