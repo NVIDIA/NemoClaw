@@ -159,17 +159,26 @@ describe("CLI config export terminal interfaces (#15438)", () => {
     {
       label: "OpenClaw default sandbox exports dashboard.port 18789",
       observed: snapshot,
-      expectedSettings: { interfaces: { dashboard: { port: 18_789 } } },
+      expectedSettings: {
+        interfaces: { dashboard: { port: 18_789 } },
+        tools: { toolSearch: true },
+      },
     },
     {
       label: "Hermes default sandbox exports terminal.port 9119",
       observed: hermesSnapshot,
-      expectedSettings: { interfaces: { terminal: { port: 9119 } } },
+      expectedSettings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     },
     {
       label: "Hermes enabled Classic dashboard exports terminal.port 9119",
       observed: hermesDashboardScenario,
-      expectedSettings: { interfaces: { terminal: { port: 9119 } } },
+      expectedSettings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     },
     {
       label: "Deep Agents exports without interface settings",
@@ -200,13 +209,16 @@ describe("CLI config export terminal interfaces (#15438)", () => {
     {
       label: "OpenClaw remote bind keeps loopback dashboard.port and reports 0.0.0.0 omission",
       observed: () => openClawScenario(19_000, "0.0.0.0"),
-      expectedSettings: { interfaces: { dashboard: { port: 19_000 } } },
+      expectedSettings: {
+        interfaces: { dashboard: { port: 19_000 } },
+        tools: { toolSearch: true },
+      },
       expectedReportSubstring: '# omitted interfaces.dashboard.bind value="0.0.0.0":',
     },
     {
       label: "OpenClaw port above 65425 omits dashboard and reports port omission",
       observed: () => openClawScenario(65_500),
-      expectedSettings: undefined,
+      expectedSettings: { tools: { toolSearch: true } },
       expectedReportSubstring: "# omitted interfaces.dashboard.port value=65500:",
     },
   ])(

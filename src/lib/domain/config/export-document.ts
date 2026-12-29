@@ -10,6 +10,7 @@ import type {
   V1Alpha1ExportIntegrationName,
   V1Alpha1ExportSandbox,
   V1Alpha1ExportSkills,
+  V1Alpha1ExportTools,
   V1Alpha1ExportVolumeMount,
   V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
@@ -281,22 +282,83 @@ export function exportFabricAdapter(
   return FABRIC_HARNESS_KIND[agent];
 }
 
+function openclawToolsSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
+  const toolSettings = source.agentTooling?.toolSettings;
+  const tools: Record<string, unknown> = {};
+  if (toolSettings?.openclawToolSearch !== undefined) {
+    tools.toolSearch = toolSettings.openclawToolSearch;
+  } else if (source.tools !== undefined) {
+    tools.toolSearch = source.tools.disclosure === "progressive";
+  }
+  if (toolSettings?.openclawCodeMode !== undefined) tools.codeMode = toolSettings.openclawCodeMode;
+  if (toolSettings?.openclawNotifyOnExit !== undefined) {
+    tools.exec = { notifyOnExit: toolSettings.openclawNotifyOnExit };
+  }
+  return Object.keys(tools).length > 0 ? tools : undefined;
+}
+
+function openclawHarnessSettings(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+): Record<string, unknown> | undefined {
+  const tools = openclawToolsSettings(source);
+  const dreaming = source.agentTooling?.toolSettings.memoryCoreDreaming;
+  const externalPluginsBlock = pluginSettings(source, messaging)?.plugins;
+  const plugins: Record<string, unknown> = {
+    ...(externalPluginsBlock ?? {}),
+    ...(dreaming === undefined
+      ? {}
+      : {
+          bundled: {
+            entries: {
+              "memory-core": { config: { dreaming: { enabled: dreaming } } },
+            },
+          },
+        }),
+  };
+  const settings: Record<string, unknown> = {};
+  if (tools) settings.tools = tools;
+  if (Object.keys(plugins).length > 0) settings.plugins = plugins;
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+function hermesHarnessSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
+  const settings: Record<string, unknown> = {};
+  if (source.tools !== undefined) {
+    settings.tools = { tool_search: { enabled: source.tools.disclosure === "progressive" } };
+  }
+  const controls = source.agentTooling?.toolSettings.hermesPluginControls;
+  if (controls && Object.keys(controls).length > 0) {
+    settings.plugins = { ...controls };
+  }
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+function exportHarnessSettings(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+): Record<string, unknown> | undefined {
+  if (source.agent === "openclaw") return openclawHarnessSettings(source, messaging);
+  if (source.agent === "hermes") return hermesHarnessSettings(source);
+  return undefined;
+}
+
 function exportHarness(
   source: VerifiedExportSource,
   messaging: MessagingExport,
 ): V1Alpha1ExportSandbox["harness"] {
-  const plugins = pluginSettings(source, messaging);
+  const toolingSettings = exportHarnessSettings(source, messaging);
   const { interfaces } = mapExportInterfaces(source);
   const settings =
-    plugins || interfaces || messaging.settings
-      ? { ...plugins, ...(interfaces ? { interfaces } : {}), ...messaging.settings }
+    toolingSettings || interfaces || messaging.settings
+      ? { ...toolingSettings, ...(interfaces ? { interfaces } : {}), ...messaging.settings }
       : undefined;
   return {
     kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
       ? {}
       : { runtime: { timeout_seconds: source.execution.timeoutSeconds } }),
-    ...(settings === undefined ? {} : { settings }),
+    ...(settings ? { settings } : {}),
   };
 }
 
@@ -338,12 +400,24 @@ function exportAgentSkills(source: VerifiedExportSource): V1Alpha1ExportSkills |
   };
 }
 
+function exportAgentTools(source: VerifiedExportSource): V1Alpha1ExportTools | undefined {
+  const settings = source.agentTooling?.toolSettings;
+  if (!settings) return undefined;
+  const hasEnabled = settings.enabledTools !== undefined;
+  const hasBlocked = settings.blockedTools.length > 0;
+  if (!hasEnabled && !hasBlocked) return undefined;
+  return {
+    ...(hasEnabled ? { enabled: settings.enabledTools } : {}),
+    ...(hasBlocked ? { blocked: settings.blockedTools } : {}),
+  };
+}
+
 function exportAgent(
   source: VerifiedExportSource,
   providerName: string,
   integrations: V1Alpha1Export["spec"]["integrations"],
 ): V1Alpha1ExportAgent {
-  // v0's tool `disclosure` is an adapter-native control with no v1 home, so it is not exported.
+  const tools = exportAgentTools(source);
   const skills = exportAgentSkills(source);
   return {
     name: "primary",
@@ -351,6 +425,7 @@ function exportAgent(
       ? {}
       : { integrationRefs: Object.keys(integrations) as V1Alpha1ExportIntegrationName[] }),
     ...(source.auth !== undefined ? { auth: { method: source.auth.method } } : {}),
+    ...(tools ? { tools } : {}),
     ...(skills ? { skills } : {}),
     inference: {
       routes: [{ name: "primary", providerRef: providerName, overrides: routeOverrides(source) }],

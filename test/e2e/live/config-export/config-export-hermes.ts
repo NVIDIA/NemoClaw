@@ -92,6 +92,7 @@ interface HermesConfigExportPublishedEvidence {
   readonly identityDriftReported: boolean;
   readonly agentImageMatches: boolean;
   readonly interfacesOmitted: boolean;
+  readonly toolDisclosureMatches: boolean;
   readonly toolingMatches: boolean;
   readonly messagingChannelsReported: boolean;
   readonly dashboardRuntimeMatches: boolean;
@@ -173,6 +174,7 @@ export function passesHermesConfigExportLiveEvidence(
     evidence.identityDriftReported &&
     evidence.agentImageMatches &&
     evidence.interfacesOmitted &&
+    evidence.toolDisclosureMatches &&
     evidence.toolingMatches &&
     evidence.messagingChannelsReported &&
     evidence.dashboardRuntimeMatches &&
@@ -414,6 +416,7 @@ export async function verifyHermesConfigExportLive(
       identityDriftReported: false,
       agentImageMatches: false,
       interfacesOmitted: false,
+      toolDisclosureMatches: false,
       toolingMatches: false,
       messagingChannelsReported: false,
       dashboardRuntimeMatches: false,
@@ -503,6 +506,14 @@ export async function verifyHermesConfigExportLive(
     save(registry);
   }
 
+  const toolSearchSetting = (
+    sandbox.harness.settings?.tools as { tool_search?: { enabled?: unknown } } | undefined
+  )?.tool_search?.enabled;
+  const expectedToolSearch = (entry.toolDisclosure ?? "progressive") === "progressive";
+  const toolDisclosureMatches =
+    toolSearchSetting === undefined
+      ? entry.toolDisclosure === undefined
+      : toolSearchSetting === expectedToolSearch;
   const expectedReportSubstrings = input.publishedTooling?.reportSubstrings ?? [];
   const observedSkills = sandbox.agent.skills?.directories ?? [];
   const expectedSkills = input.publishedTooling?.skillDirectories ?? [];
@@ -549,11 +560,26 @@ export async function verifyHermesConfigExportLive(
       nemoclawDriftDiagnostics.includes("drifted") &&
       nemohermesDriftDiagnostics.includes("drifted"),
     agentImageMatches: sandbox.image.ref === expectedImageRef,
-    // Beside the terminal interface, the settings hold only what the published channels need.
-    interfacesOmitted: isDeepStrictEqual(sandbox.harness.settings, {
-      ...messaging.settings,
-      interfaces: { terminal: { port: 9119 } },
-    }),
+    // Beside the terminal interface and tool settings, the settings hold only what the published channels need.
+    interfacesOmitted:
+      isDeepStrictEqual(sandbox.harness.settings?.interfaces, {
+        terminal: { port: 9119 },
+      }) &&
+      isDeepStrictEqual(
+        Object.fromEntries(
+          Object.entries(sandbox.harness.settings ?? {}).filter(
+            ([key]) => key !== "interfaces" && key !== "tools" && key !== "plugins",
+          ),
+        ),
+        messaging.settings ?? {},
+      ) &&
+      (input.publishedTooling !== undefined
+        ? !(
+            "external" in
+            ((sandbox.harness.settings?.plugins as Record<string, unknown> | undefined) ?? {})
+          )
+        : sandbox.harness.settings?.plugins === undefined),
+    toolDisclosureMatches,
     toolingMatches,
     // The report names every source channel, whether the export writes it or leaves it out.
     messagingChannelsReported: messagingChannelIds(entry).every(

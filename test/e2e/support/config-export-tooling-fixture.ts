@@ -52,6 +52,7 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
     agentMatches: true,
     imageMatches: true,
     credentialValuesOmitted: true,
+    harnessToolSettingsMatch: true,
     reportLinesMatch: true,
     skillsMatch: true,
   };
@@ -61,6 +62,8 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly endpointUrl?: string;
   readonly refusedDiagnosticLeaksTransport?: boolean;
   readonly omitCopiedSkillFile?: boolean;
+  readonly sandboxToolSearchProbe?: "true" | "false" | "absent";
+  readonly mutatePublishedRaw?: (raw: string) => string;
 }) {
   const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-e2e-home-"));
   const disposables: Array<() => void> = [];
@@ -87,7 +90,8 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       }),
     );
 
-    const publishedRaw = await renderToolingExport("openclaw");
+    const baseRaw = await renderToolingExport("openclaw");
+    const publishedRaw = options.mutatePublishedRaw ? options.mutatePublishedRaw(baseRaw) : baseRaw;
     const result = await verifyOpenClawToolingConfigExportLive({
       artifacts: {
         writeJson: async (name: string, payload: unknown) => {
@@ -143,7 +147,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
           exitCode: 0,
           signal: null,
           timedOut: false,
-          stdout: "",
+          stdout: `${options.sandboxToolSearchProbe ?? "absent"}\n`,
           stderr: "",
         }),
       } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],

@@ -87,6 +87,13 @@ const ExportRouteSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const ExportToolsSchema = Type.Object(
+  {
+    enabled: Type.Optional(Type.Array(NonEmptyStringSchema)),
+    blocked: Type.Optional(Type.Array(NonEmptyStringSchema, { minItems: 1 })),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
 const ExportSkillDirectoryEntrySchema = Type.Union([
   Type.Object({ folder: NonEmptyStringSchema }, { additionalProperties: false }),
   Type.Object({ skill: NonEmptyStringSchema }, { additionalProperties: false }),
@@ -136,25 +143,21 @@ const ExportAgentSchema = Type.Object(
         { minItems: 1, maxItems: 6, uniqueItems: true },
       ),
     ),
+    tools: Type.Optional(ExportToolsSchema),
     skills: Type.Optional(ExportSkillsSchema),
   },
   { additionalProperties: false },
 );
 // An OpenClaw search export loads exactly one search plugin from the mounted plugin volume.
-const OpenClawSearchPluginsSchema = Type.Union(
+const OpenClawExternalSearchPluginSchema = Type.Union(
   (["brave", "tavily"] as const).map((provider) =>
     Type.Object(
       {
-        external: Type.Object(
+        paths: Type.Tuple([Type.Literal(`/sandbox/plugins/${provider}`)]),
+        entries: Type.Object(
           {
-            paths: Type.Tuple([Type.Literal(`/sandbox/plugins/${provider}`)]),
-            entries: Type.Object(
-              {
-                [provider]: Type.Object(
-                  { enabled: Type.Literal(true) },
-                  { additionalProperties: false },
-                ),
-              },
+            [provider]: Type.Object(
+              { enabled: Type.Literal(true) },
               { additionalProperties: false },
             ),
           },
@@ -165,63 +168,124 @@ const OpenClawSearchPluginsSchema = Type.Union(
     ),
   ),
 );
-const ExportInterfacesSchema = Type.Union([
-  Type.Object(
-    {
-      dashboard: Type.Object(
-        { port: Type.Integer({ minimum: 1024, maximum: 65_425 }) },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      terminal: Type.Object(
-        { port: Type.Integer({ minimum: 1024, maximum: 65_535 }) },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-]);
-const ExportHarnessSettingsSchema = Type.Object(
+const OpenClawBundledMemoryCorePluginSchema = Type.Object(
   {
-    interfaces: Type.Optional(ExportInterfacesSchema),
-    plugins: Type.Optional(OpenClawSearchPluginsSchema),
+    entries: Type.Object(
+      {
+        "memory-core": Type.Object(
+          {
+            config: Type.Object(
+              {
+                dreaming: Type.Object({ enabled: Type.Boolean() }, { additionalProperties: false }),
+              },
+              { additionalProperties: false },
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+const OpenClawInterfacesSchema = Type.Object(
+  {
+    dashboard: Type.Object(
+      { port: Type.Integer({ minimum: 1024, maximum: 65_425 }) },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+const HermesInterfacesSchema = Type.Object(
+  {
+    terminal: Type.Object(
+      { port: Type.Integer({ minimum: 1024, maximum: 65_535 }) },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+const OpenClawHarnessSettingsSchema = Type.Object(
+  {
+    channel_config: Type.Optional(UnknownRecordSchema),
+    interfaces: Type.Optional(OpenClawInterfacesSchema),
+    // Set with the Teams plugin, which makes OpenClaw slow to start.
+    startup_timeout_seconds: Type.Optional(Type.Literal(75)),
+    tools: Type.Optional(
+      Type.Object(
+        {
+          toolSearch: Type.Optional(Type.Boolean()),
+          codeMode: Type.Optional(Type.Boolean()),
+          exec: Type.Optional(
+            Type.Object({ notifyOnExit: Type.Boolean() }, { additionalProperties: false }),
+          ),
+        },
+        { additionalProperties: false, minProperties: 1 },
+      ),
+    ),
+    plugins: Type.Optional(
+      Type.Object(
+        {
+          bundled: Type.Optional(OpenClawBundledMemoryCorePluginSchema),
+          external: Type.Optional(
+            Type.Union([OpenClawExternalSearchPluginSchema, UnknownRecordSchema]),
+          ),
+        },
+        { additionalProperties: false, minProperties: 1 },
+      ),
+    ),
   },
   { additionalProperties: false, minProperties: 1 },
 );
-// An export with channels also holds their native settings, which the Fabric adapters validate:
-// OpenClaw's under `channel_config` beside the plugins it loads, Hermes's for each platform.
-const MessagingSettingsSchema = Type.Union([
+const HermesHarnessSettingsSchema = Type.Object(
+  {
+    interfaces: Type.Optional(HermesInterfacesSchema),
+    platforms: Type.Optional(UnknownRecordSchema),
+    telegram: Type.Optional(UnknownRecordSchema),
+    discord: Type.Optional(UnknownRecordSchema),
+    slack: Type.Optional(UnknownRecordSchema),
+    tools: Type.Optional(
+      Type.Object(
+        {
+          tool_search: Type.Object({ enabled: Type.Boolean() }, { additionalProperties: false }),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+    plugins: Type.Optional(Type.Record(NonEmptyStringSchema, Type.Unknown(), { minProperties: 1 })),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+const ExportHarnessRuntimeSchema = Type.Optional(
+  Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
+);
+const ExportHarnessSchema = Type.Union([
   Type.Object(
     {
-      channel_config: UnknownRecordSchema,
-      interfaces: Type.Optional(ExportInterfacesSchema),
-      plugins: Type.Optional(UnknownRecordSchema),
-      // Set with the Teams plugin, which makes OpenClaw slow to start.
-      startup_timeout_seconds: Type.Optional(Type.Literal(75)),
+      kind: Type.Literal("nvidia.fabric.openclaw"),
+      runtime: ExportHarnessRuntimeSchema,
+      settings: Type.Optional(OpenClawHarnessSettingsSchema),
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
-      platforms: UnknownRecordSchema,
-      interfaces: Type.Optional(ExportInterfacesSchema),
-      telegram: Type.Optional(UnknownRecordSchema),
-      discord: Type.Optional(UnknownRecordSchema),
-      slack: Type.Optional(UnknownRecordSchema),
+      kind: Type.Literal("nvidia.fabric.hermes"),
+      runtime: ExportHarnessRuntimeSchema,
+      settings: Type.Optional(HermesHarnessSettingsSchema),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("nvidia.fabric.langchain.deepagents"),
+      runtime: ExportHarnessRuntimeSchema,
     },
     { additionalProperties: false },
   ),
 ]);
-const ExportHarnessFields = {
-  runtime: Type.Optional(
-    Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
-  ),
-  settings: Type.Optional(Type.Union([ExportHarnessSettingsSchema, MessagingSettingsSchema])),
-};
 const ExportSandboxFields = {
   image: Type.Object(
     { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
@@ -367,17 +431,7 @@ const ExportIntegrationsSchema = Type.Union([
 const ExportSandboxSchema = Type.Object(
   {
     ...ExportSandboxFields,
-    harness: Type.Object(
-      {
-        kind: Type.Union([
-          Type.Literal("nvidia.fabric.langchain.deepagents"),
-          Type.Literal("nvidia.fabric.hermes"),
-          Type.Literal("nvidia.fabric.openclaw"),
-        ]),
-        ...ExportHarnessFields,
-      },
-      { additionalProperties: false },
-    ),
+    harness: ExportHarnessSchema,
     agent: ExportAgentSchema,
   },
   { additionalProperties: false },
@@ -945,8 +999,8 @@ function semanticsFromDocument(document: ConfigExportDocument): ConfigExportSema
     runtimeProvider: Object.keys(document.spec.gateway.target)[0] ?? null,
     gatewayPort: document.spec.gateway.target.docker.port,
     dashboardInterfacePort:
-      sandbox?.harness.settings?.interfaces && "dashboard" in sandbox.harness.settings.interfaces
-        ? (sandbox.harness.settings.interfaces.dashboard?.port ?? null)
+      sandbox?.harness.kind === "nvidia.fabric.openclaw"
+        ? (sandbox.harness.settings?.interfaces?.dashboard?.port ?? null)
         : null,
     imageRef: sandbox?.image?.ref ?? null,
     inferenceProviderName: provider ? (providerName ?? null) : null,
