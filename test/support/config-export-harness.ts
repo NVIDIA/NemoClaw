@@ -99,15 +99,24 @@ export function mockSupportedLiveSource(
 }
 
 export async function exportLiveSource(
-  releaseLookup: Pick<ConfigExportDependencies, "lookupV1ImagePin" | "latestV1Release"> = {},
+  releaseLookup: Pick<
+    ConfigExportDependencies,
+    "lookupV1ImagePin" | "latestV1Release" | "exportSkills"
+  > = {},
+  options: { readonly skillsDir?: string } = {},
 ) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
   const publish = vi.fn();
+  const exportSkills = vi.fn(
+    releaseLookup.exportSkills ??
+      (async (req) => ({ ok: true as const, skillsDir: req.skillsDir })),
+  );
   const result = await runConfigExport(
     {
       sandboxName: "alpha",
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target: { kind: "stdout" },
+      skillsDir: options.skillsDir,
     },
     {
       observe: (name) => observeStableExportSource(name, createLiveExportSnapshotReader()),
@@ -116,9 +125,10 @@ export async function exportLiveSource(
       writeStdout,
       publish,
       ...releaseLookup,
+      exportSkills,
     },
   );
-  return { result, writeStdout, publish };
+  return { result, writeStdout, publish, exportSkills };
 }
 
 export function expectExportRefusal(

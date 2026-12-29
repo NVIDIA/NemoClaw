@@ -303,16 +303,17 @@ Use `--output -` to write YAML to standard output on any supported host or in a 
 $$nemoclaw config export my-assistant --output -
 ```
 
-| Option                         | Description                                                                                        |
-| ------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                         |
-| `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter. |
-| `--version <tag>`              | Select the Agent Configs release that supplies the published agent image.                          |
-| `--force`                      | Replace an existing regular file. The command refuses symbolic links and other file types.         |
-| `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.     |
+| Option                         | Description                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                              |
+| `--skills-dir <dir>`           | Copy exported sandbox skills into `<dir>/<name>/`. Defaults to `<output-stem>-skills` beside `--output`. |
+| `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter.      |
+| `--version <tag>`              | Select the Agent Configs release that supplies the published agent image.                               |
+| `--force`                      | Replace an existing regular file or exported skills directory. Refuses symbolic links and other types.  |
+| `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.          |
 
 Exports never contain credential values. They include credential environment-variable references only when the target configuration requires one. File output uses mode `0600`. Without `--force`, an existing destination is preserved and the command fails. With `--force`, publication checks that the existing destination is a regular file before ordinary atomic replacement.
-With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, and `specDigest`.
+With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, `specDigest`, and `skillsDir` when sandbox skills were exported.
 
 The exporter looks up the image digest for the sandbox's Fabric adapter in the latest published Agent Configs release.
 Prereleases are skipped.
@@ -412,7 +413,9 @@ Export verifies the source's provider and profile binding, including the Hermes-
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
-The export translates enabled user-supplied skills across OpenClaw, Hermes, and Deep Agents (`agent.skills.directories`, `agent.skills.duplicates: reject`, and representable `agent.skills.bundled` selections), flags user-supplied skill directories as `review` entries in the export report, and records disabled skills, unresolved skill directories, and unrepresentable bundled-skill selections as `omitted`.
+For OpenClaw and Hermes sandboxes, the export copies each enabled user-supplied skill into `<skills-dir>/<name>/` (defaulting to `<output-stem>-skills` beside `--output`, or `--skills-dir <dir>` when writing to stdout) using the same transfer safety checks as `$$nemoclaw <sandbox> download` (refusing symbolic links and special files), writes a single `{ folder: /sandbox/skills }` entry with `duplicates: reject` under `agent.skills`, and refuses duplicate enabled skill names.
+For Hermes, export writes `agent.skills.bundled: { enabled: true }` when Classic has no bundled skills disabled (because v1 leaves Hermes built-in skills off by default), or `bundled: { exclude: [...] }` when Classic disables bundled skills.
+The export report flags `skills.directories` for `review` so operators inspect the exported skills folder and mount it on a volume at `/sandbox/skills` (linking [Carrying Workspace Files Forward](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward)), and records disabled skills, unresolved skill directories, and unrepresentable bundled-skill selections as `omitted`.
 A sandbox with messaging channels exports each channel whole or leaves it out, and the export report names every channel.
 A managed OpenClaw or Hermes sandbox with Telegram exports the channel's native settings under `harness.settings`, and a `telegram` integration of `kind: api` for `https://api.telegram.org` with the `TELEGRAM_BOT_TOKEN` reference, never the token.
 The integration sends the token in the request path beneath `/bot<token>` and allows the `GET` and `POST` requests of the source's Telegram policy there.

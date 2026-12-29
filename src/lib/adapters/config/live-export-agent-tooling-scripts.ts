@@ -269,50 +269,19 @@ function buildHermesInspectPythonScript(sandboxRoot = "/sandbox"): string {
   return [...buildPythonHelpers(sandboxRoot), ...PYTHON_HERMES_SKILLS_SECTION].join("\n");
 }
 
-function buildDeepAgentsInspectPythonScript(sandboxRoot = "/sandbox"): string {
-  return [
-    ...buildPythonHelpers(sandboxRoot),
-    "enabled_skills = []; seen = set()",
-    "for rdir in [ROOT / '.deepagents' / 'agent' / 'skills', ROOT / '.agents' / 'skills']:",
-    "    try: names = sorted(os.listdir(rdir))",
-    "    except OSError: continue",
-    "    for n in names:",
-    "        if n.startswith('.'): continue",
-    "        sd = rdir / n; sds = str(sd)",
-    "        if sds in seen: continue",
-    "        try: st = os.lstat(sd)",
-    "        except OSError: continue",
-    "        if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode): continue",
-    "        md = read_no_follow(sd / 'SKILL.md')",
-    "        if md is None: continue",
-    "        seen.add(sds); enabled_skills.append({'name': frontmatter_name(md, n), 'path': sds, 'files': list_skill_files(sd)})",
-    "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': [], 'unresolvedDirectories': [], 'disabledSkills': []}}",
-    "sys.stdout.write(json.dumps(out))",
-  ].join("\n");
-}
-
 export function buildAgentToolingInspectCommand(
-  agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  agent: "openclaw" | "hermes",
   sandboxRoot = "/sandbox",
 ): readonly string[] {
   if (agent === "openclaw") {
     return ["node", "-e", buildOpenClawInspectNodeScript(sandboxRoot)];
   }
-  if (agent === "hermes") {
-    return [
-      "sh",
-      "-c",
-      'if [ -x /opt/hermes/.venv/bin/python ]; then exec /opt/hermes/.venv/bin/python -I -c "$1"; fi; exec python3 -I -c "$1"',
-      "sh",
-      buildHermesInspectPythonScript(sandboxRoot),
-    ];
-  }
   return [
     "sh",
     "-c",
-    'if [ -x /opt/venv/bin/python3 ]; then exec /opt/venv/bin/python3 -I -c "$1"; fi; exec python3 -I -c "$1"',
+    'if [ -x /opt/hermes/.venv/bin/python ]; then exec /opt/hermes/.venv/bin/python -I -c "$1"; fi; exec python3 -I -c "$1"',
     "sh",
-    buildDeepAgentsInspectPythonScript(sandboxRoot),
+    buildHermesInspectPythonScript(sandboxRoot),
   ];
 }
 
@@ -393,7 +362,7 @@ function parseSkillsSection(
 }
 
 export function parseAgentToolingInspectOutput(
-  _agent: "openclaw" | "hermes" | "langchain-deepagents-code",
+  _agent: "openclaw" | "hermes",
   rawStdout: string,
 ): ObservedExportAgentTooling {
   if (Buffer.byteLength(rawStdout, "utf8") > AGENT_TOOLING_OUTPUT_MAX_BYTES) {

@@ -1072,7 +1072,7 @@ Unit tests own the refusals for secondary agents (`verify-additional-agents.test
 The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 and #15306 in the `security-posture-hermes` target.
 After canonical hosted-inference onboarding, its `hermes-tooling-config-export-live` helper stages a representative Hermes skill (`e2e-export-skill`), invokes `config export` through both the `nemoclaw`
 and `nemohermes` launchers with `publishedTooling` expectations, and removes the staged skill before returning. It requires the validated documents to have identical specs and checks
-the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, exported skill directory, review report entries, and omission
+the Hermes agent type, image digest for the reported Agent Configs release or the fallback placeholder, hosted route, effective policy, exported `{ folder: /sandbox/skills }` and `bundled: { enabled: true }` fields, copied `<skills-dir>/e2e-export-skill/SKILL.md` files for both launchers, review report entries, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
@@ -1112,14 +1112,16 @@ increases.
 The `openclaw-skill-cli` target also owns the live skills export boundary for Issue #15306. After
 `nemoclaw skill install` and agent verification on the live OpenClaw sandbox, its shared
 `openclaw-tooling-config-export-live` fixture runs `nemoclaw config export`, validates the published
-`v1alpha1` YAML, exported `agent.skills.directories`, `# review skills.directories` report line,
-secret omission, and the agent image reference. Domain (`src/lib/domain/config/export-skills.test.ts`),
+`v1alpha1` YAML (`agent.skills.directories: [{ folder: /sandbox/skills }]` and `duplicates: reject`),
+the copied `<skills-dir>/<skill>/SKILL.md` file, `# review skills.directories` report line linking
+`Carrying Workspace Files Forward`, secret omission, and the agent image reference. Domain
+(`src/lib/domain/config/export-skills.test.ts`), action (`src/lib/actions/config/export-skills.test.ts`),
 CLI integration (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
 (`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic skill mapping,
-bundled/disabled/unresolved skill handling and cleanup-failure rejection across
-OpenClaw, Hermes, and Deep Agents. The target retires its redundant `fs.existsSync(CLI_ENTRYPOINT)`
-pre-check because subsequent live commands invoke `CLI_ENTRYPOINT` directly and package-contract
-tests own CLI entrypoint presence; no live assertion count increases.
+duplicate-name refusal, download transfer safety, bundled/disabled/unresolved skill handling, and
+cleanup-failure rejection across OpenClaw and Hermes. The target retires its redundant
+`fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent live commands invoke `CLI_ENTRYPOINT`
+directly and package-contract tests own CLI entrypoint presence; no live assertion count increases.
 
 The `ubuntu-repo-cloud-langchain-deepagents-code` target owns live Deep Agents export evidence for
 Issue #11860. Its ordered checks first exercise opt-in observability and thread approval, then restore
@@ -1145,10 +1147,7 @@ The probe compares private state digests and never emits database contents. Dete
 archive readback, and credential rejection in raw sidecar bytes.
 The TUI check then runs without changing that registry baseline. The installed
 CLI on Docker must emit a v1alpha1 document with the `deepagents` harness, hosted OpenAI-compatible route,
-credential reference, and independently observed effective policy. On Docker, `verifyDeepAgentsToolingConfigExportIfSelected`
-(`test/e2e/fixtures/deepagents-tooling-config-export-live.ts`) then stages a Deep Agents skill
-(`SKILL.md` with a secret canary) to verify published `agent.skills`, export report lines, secret
-redaction, and the agent image reference, and removes the staged skill before continuing.
+credential reference, and independently observed effective policy.
 On Docker, the fixture compares the registry before and after export. State validation confirms that the
 sandbox remains ready after the read-only command.
 Registry targets on Podman require the unsupported-runtime refusal and no output file.

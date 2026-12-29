@@ -566,7 +566,7 @@ export function proxySnapshot(
   } satisfies ObservedExportSnapshot;
 }
 
-export type ToolingAgent = "openclaw" | "hermes" | "langchain-deepagents-code";
+export type ToolingAgent = "openclaw" | "hermes";
 
 export function emptyObservedTooling(
   overrides: Partial<ObservedExportAgentTooling> = {},
@@ -602,33 +602,14 @@ export function toolingSnapshot(agent: ToolingAgent): ObservedExportSnapshot {
       }),
     };
   }
-  if (agent === "hermes") {
-    return {
-      ...hermesSnapshot(),
-      agentTooling: emptyObservedTooling({
-        skills: {
-          enabledSkills: [
-            {
-              name: "ops-triage",
-              path: "/sandbox/.hermes/skills/ops-triage",
-              files: ["SKILL.md"],
-            },
-          ],
-          configuredFolders: [],
-          unresolvedDirectories: [],
-          disabledSkills: [],
-        },
-      }),
-    };
-  }
   return {
-    ...dcodeSnapshot(),
+    ...hermesSnapshot(),
     agentTooling: emptyObservedTooling({
       skills: {
         enabledSkills: [
           {
-            name: "repo-helper",
-            path: "/sandbox/.deepagents/agent/skills/repo-helper",
+            name: "ops-triage",
+            path: "/sandbox/.hermes/skills/ops-triage",
             files: ["SKILL.md"],
           },
         ],

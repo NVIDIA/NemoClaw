@@ -1317,7 +1317,6 @@
     {
       "live": "test/e2e/live/registry-targets.test.ts",
       "liveSources": [
-        "test/e2e/fixtures/deepagents-tooling-config-export-live.ts",
         "test/e2e/live/config-export/config-export-validation.ts",
         "test/e2e/live/cloud-experimental-check-list.ts",
         "test/e2e/live/cloud-experimental-checks.ts",
@@ -1327,7 +1326,6 @@
         "test/e2e/live/run-plan.ts"
       ],
       "fast": [
-        "test/e2e/support/config-export-tooling-e2e.test.ts",
         "test/e2e/support/config-export-ollama-proxy-image.test.ts",
         "test/e2e/support/e2e-live-registry-discovery.test.ts",
         "test/e2e/support/e2e-matrix.test.ts",

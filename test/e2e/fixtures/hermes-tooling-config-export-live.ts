@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../../src/lib/domain/config/export-document.ts";
+import { V1_MIGRATION_WORKSPACE_FILES_URL } from "../../../src/lib/domain/config/export-omissions.ts";
 import { hasUnverifiableMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
 import { load } from "../../../src/lib/state/registry/persistence.ts";
 import type {
@@ -16,8 +18,14 @@ export const HERMES_TOOLING_SKILL_PATH = `/sandbox/.hermes/skills/${HERMES_TOOLI
 export const HERMES_TOOLING_SKILL_SECRET_CANARY = "test-fake-hermes-skill-body-secret-canary";
 
 export const HERMES_LIVE_PUBLISHED_TOOLING: HermesPublishedToolingExpectations = {
-  skillDirectories: [{ skill: HERMES_TOOLING_SKILL_PATH }],
-  reportSubstrings: ["# review skills.directories"],
+  skillDirectories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
+  exportedSkillNames: [HERMES_TOOLING_SKILL_NAME],
+  bundledSkills: { enabled: true },
+  reportSubstrings: [
+    "# review skills.directories",
+    EXPORTED_SKILLS_MOUNT_TARGET,
+    V1_MIGRATION_WORKSPACE_FILES_URL,
+  ],
 };
 
 const HERMES_SKILL_OWNERSHIP_MARKER = ".nemoclaw-e2e-owned";

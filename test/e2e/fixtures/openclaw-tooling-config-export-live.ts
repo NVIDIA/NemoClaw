@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../../src/lib/domain/config/export-document.ts";
+import { V1_MIGRATION_WORKSPACE_FILES_URL } from "../../../src/lib/domain/config/export-omissions.ts";
 import { load } from "../../../src/lib/state/registry/persistence.ts";
 import type { ArtifactSink } from "./artifacts.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
@@ -92,7 +94,7 @@ export async function verifyOpenClawToolingConfigExportLive(
     fs.rmSync(exportDir, { force: true, recursive: true });
   });
   const allSecrets = [...input.redactionValues];
-  const expectedSkillDir = path.posix.dirname(input.expectedSkillPath);
+  const expectedSkillName = path.posix.basename(path.posix.dirname(input.expectedSkillPath));
 
   const previousHome = process.env.HOME;
   if (input.env.HOME) process.env.HOME = input.env.HOME;
@@ -162,16 +164,32 @@ export async function verifyOpenClawToolingConfigExportLive(
     input.releasePins,
   );
 
+  const expectedSkillsDir = path.join(exportDir, "openclaw-skills-skills");
+  const copiedSkillFile = path.join(expectedSkillsDir, expectedSkillName, "SKILL.md");
+  let copiedSkillPresent = false;
+  try {
+    const stat = fs.lstatSync(copiedSkillFile);
+    copiedSkillPresent = !stat.isSymbolicLink() && stat.isFile();
+  } catch {
+    copiedSkillPresent = false;
+  }
+
   const evidence: OpenClawToolingConfigExportPublishedEvidence = {
     outcome: "published",
     agentMatches: sandbox?.harness.kind === "nvidia.fabric.openclaw",
     imageMatches: sandbox?.image.ref === expectedImageRef,
     credentialValuesOmitted: safety.knownSecretsAbsent && safety.internalTransportsAbsent,
-    reportLinesMatch: ["# nemoclaw-export-report: 1", "# review skills.directories"].every((line) =>
-      raw.includes(line),
-    ),
+    reportLinesMatch: [
+      "# nemoclaw-export-report: 1",
+      "# review skills.directories",
+      EXPORTED_SKILLS_MOUNT_TARGET,
+      V1_MIGRATION_WORKSPACE_FILES_URL,
+    ].every((line) => raw.includes(line)),
     skillsMatch:
-      isDeepStrictEqual(sandbox?.agent.skills?.directories, [{ skill: expectedSkillDir }]) &&
+      copiedSkillPresent &&
+      isDeepStrictEqual(sandbox?.agent.skills?.directories, [
+        { folder: EXPORTED_SKILLS_MOUNT_TARGET },
+      ]) &&
       sandbox?.agent.skills?.duplicates === "reject",
   };
   const passed = passesOpenClawToolingConfigExportLiveEvidence(evidence);

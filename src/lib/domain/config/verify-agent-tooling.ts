@@ -7,6 +7,8 @@ import type {
   VerifiedExportAgentTooling,
 } from "./export-tooling-evidence";
 
+const SAFE_EXPORT_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+
 function hasNonEmptySkills(skills: VerifiedExportAgentTooling["skills"]): boolean {
   return (
     skills.enabledSkills.length > 0 ||
@@ -23,6 +25,41 @@ export interface AgentToolingVerification {
   readonly findings: readonly ExportFinding[];
 }
 
+function hasDuplicateValidSkillName(
+  skills: ObservedExportAgentTooling["skills"]["enabledSkills"],
+): boolean {
+  const seenNames = new Set<string>();
+  for (const entry of skills) {
+    if (!SAFE_EXPORT_SKILL_NAME_RE.test(entry.name)) continue;
+    if (seenNames.has(entry.name)) return true;
+    seenNames.add(entry.name);
+  }
+  return false;
+}
+
+function validateEnabledSkills(
+  skills: ObservedExportAgentTooling["skills"]["enabledSkills"],
+): ExportFinding[] {
+  const findings: ExportFinding[] = [];
+  if (skills.some((entry) => !SAFE_EXPORT_SKILL_NAME_RE.test(entry.name))) {
+    findings.push({
+      field: "spec.sandboxes[].agent.skills",
+      category: "unsupported",
+      diagnostic:
+        "Enabled skill names must be single safe directory identifiers (letters, digits, '.', '_', or '-') to export into a shared skills folder.",
+    });
+  }
+  if (hasDuplicateValidSkillName(skills)) {
+    findings.push({
+      field: "spec.sandboxes[].agent.skills",
+      category: "ambiguous",
+      diagnostic:
+        "Multiple enabled skills share the same name; rename or disable duplicates before exporting.",
+    });
+  }
+  return findings;
+}
+
 function projectObservedSkills(
   skills: ObservedExportAgentTooling["skills"],
 ): VerifiedExportAgentTooling["skills"] {
@@ -33,7 +70,7 @@ function projectObservedSkills(
         path: entry.path,
         files: [...entry.files].sort(),
       }))
-      .sort((a, b) => a.path.localeCompare(b.path)),
+      .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)),
     configuredFolders: [...new Set(skills.configuredFolders)].sort(),
     unresolvedDirectories: [...skills.unresolvedDirectories].sort((a, b) =>
       `${a.field}:${a.path}`.localeCompare(`${b.field}:${b.path}`),
@@ -57,8 +94,13 @@ function projectObservedSkills(
 }
 
 export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentToolingVerification {
+  if (snapshot.registry?.agent === "langchain-deepagents-code") {
+    return { findings: [] };
+  }
   const observed = snapshot.agentTooling;
   if (!observed) return { findings: [] };
+  const findings = validateEnabledSkills(observed.skills.enabledSkills);
+  if (findings.length > 0) return { findings };
   const candidate: VerifiedExportAgentTooling = {
     skills: projectObservedSkills(observed.skills),
   };

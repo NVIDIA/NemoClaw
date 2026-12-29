@@ -6,6 +6,7 @@ import type { VerifiedExportSource } from "./export-evidence";
 import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import {
+  EXPORTED_SKILLS_MOUNT_TARGET,
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
@@ -344,21 +345,24 @@ function policyChanges(
   ];
 }
 
-function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmission[] {
+export const V1_MIGRATION_WORKSPACE_FILES_URL =
+  "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward";
+
+function skillOmissions(
+  skills: VerifiedExportAgentTooling["skills"],
+  exportedSkillsDir?: string,
+): ExportOmission[] {
   const found: ExportOmission[] = [];
-  if (skills.enabledSkills.length > 0 || skills.configuredFolders.length > 0) {
+  if (skills.enabledSkills.length > 0) {
+    const folderLabel = exportedSkillsDir ?? "<skills-dir>";
     found.push({
       field: "skills.directories",
       kind: "review",
-      message:
-        "skills.directories references user-supplied skill files in the V0 sandbox that export does not copy. Mount a volume or build a derived v1 image providing these paths, or update agent.skills.directories to match the destination mount target.",
+      message: `Review the exported skills folder (${folderLabel}) and place it on a volume mounted at ${EXPORTED_SKILLS_MOUNT_TARGET} before applying this configuration; see ${V1_MIGRATION_WORKSPACE_FILES_URL}.`,
       value: {
-        ...(skills.configuredFolders.length > 0 ? { folders: skills.configuredFolders } : {}),
-        skills: skills.enabledSkills.map((entry) => ({
-          name: entry.name,
-          path: entry.path,
-          files: entry.files,
-        })),
+        mountTarget: EXPORTED_SKILLS_MOUNT_TARGET,
+        ...(exportedSkillsDir ? { skillsDir: exportedSkillsDir } : {}),
+        count: skills.enabledSkills.length,
       },
     });
   }
@@ -366,7 +370,7 @@ function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmi
     found.push(
       omitted(
         unresolved.field,
-        `${unresolved.reason}; mount a prepared directory at an absolute sandbox path and add it to agent.skills.directories.`,
+        `${unresolved.reason}; copy the skill into the exported skills folder mounted at ${EXPORTED_SKILLS_MOUNT_TARGET}.`,
         unresolved.path,
       ),
     );
@@ -375,7 +379,7 @@ function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmi
     found.push(
       omitted(
         disabled.field,
-        "disabled skills are left out of agent.skills.directories.",
+        "disabled skills are left out of the exported skills folder.",
         disabled.name,
       ),
     );
@@ -386,9 +390,12 @@ function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmi
   return found;
 }
 
-function agentToolingOmissions(source: VerifiedExportSource): ExportOmission[] {
-  if (!source.agentTooling) return [];
-  return skillOmissions(source.agentTooling.skills);
+function agentToolingOmissions(
+  source: VerifiedExportSource,
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  if (source.agent === "langchain-deepagents-code" || !source.agentTooling) return [];
+  return skillOmissions(source.agentTooling.skills, exportedSkillsDir);
 }
 
 /**
@@ -402,10 +409,11 @@ export function exportOmissions(
   documentUid: NemoClawConfigDocumentUid,
   messaging: MessagingExport,
   pins: ExportImagePins = NO_IMAGE_PINS,
+  exportedSkillsDir?: string,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
-    ...agentToolingOmissions(source),
+    ...agentToolingOmissions(source, exportedSkillsDir),
     ...hostMountOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),

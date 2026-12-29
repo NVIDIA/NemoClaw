@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
+  REGISTRY_FILE: "/unused-export-registry.json",
   load: mocks.load,
   save: mocks.save,
 }));
