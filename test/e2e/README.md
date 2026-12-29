@@ -3127,15 +3127,14 @@ The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on
 native hosted route after onboarding. It runs the installed Classic export, parses the unedited YAML
 with the export contract, and requires one primary route that selects the
 named hosted provider with the expected endpoint, model, and credential reference. The YAML must not
-contain a managed service or the credential value. Every case exports before any rebuild or route
-change. In E2E run 51124671804, export refused both OpenRouter sandboxes after their rebuild because
-their managed startup profile no longer matched the one v1 export supports; the cause is not yet
-known. TC-INF-07 and TC-INF-07H export their `NEMOCLAW_PROVIDER=openrouter` sandbox before their
-rebuild checks. The OpenClaw and
-Hermes NVIDIA Endpoints cases each onboard a separate `NEMOCLAW_PROVIDER=build` sandbox and run only
-in the native NVIDIA variant of `hermes-inference-switch`. The OpenClaw case selects text-only input
-because export refuses image input. Onboarding needs the provider key to verify the route; the
-export check reads only the credential env name.
+contain a managed service or the credential value. NVIDIA Endpoints cases export after onboarding.
+TC-INF-07 rebuilds the OpenClaw `NEMOCLAW_PROVIDER=openrouter` sandbox, exports it, then switches
+models. TC-INF-07H rebuilds the Hermes OpenRouter sandbox, verifies the post-rebuild turn, then
+exports it. The OpenClaw and Hermes NVIDIA Endpoints cases each onboard a separate
+`NEMOCLAW_PROVIDER=build` sandbox and run only in the native NVIDIA variant of
+`hermes-inference-switch`. The OpenClaw case selects text-only input because export refuses image
+input. Onboarding needs the provider key to verify the route; the export check reads only the
+credential env name.
 
 ## Fixed hosted provider qualification
 
@@ -3153,6 +3152,7 @@ OpenRouter onboards OpenClaw and starts a fresh agent process.
 The `hosted-inference-openrouter` target also onboards Hermes and Deep Agents Code with the same
 OpenRouter key and model. The Hermes case requires a real turn before rebuild, a successful
 `connect --probe-only`, and an immediate real turn after rebuilding without a fresh host credential.
+After that turn, the case exports the rebuilt sandbox.
 If that turn fails, it records only bounded classifications of the sandbox credential environment,
 managed config slots, and OpenShell provider attachment. It checks the reply even when
 `hermes -z` exits zero.
