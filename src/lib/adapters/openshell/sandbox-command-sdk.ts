@@ -8,6 +8,7 @@ import {
   type OpenShellSdkConnectionDeps,
 } from "./sdk";
 import { isValidName } from "../../sandbox-name-contract";
+import { wrapSandboxCommandWithDeadline } from "./sandbox-command-deadline";
 import type {
   OpenShellSandboxCommandCompletion,
   OpenShellSandboxCommandError,
@@ -236,12 +237,18 @@ export function createSdkOpenShellSandboxCommandExecutor(
           closeTimeoutMs,
           deps.onCleanupTimeout,
         );
-        const stream = client.sandbox.execStream(request.sandboxName, [...request.command], {
-          noLoginShell: true,
-          ...(request.signal ? { signal: request.signal } : {}),
-          ...(request.timeoutSeconds !== undefined ? { timeoutSecs: request.timeoutSeconds } : {}),
-          ...(request.workdir ? { workdir: request.workdir } : {}),
-        });
+        const stream = client.sandbox.execStream(
+          request.sandboxName,
+          wrapSandboxCommandWithDeadline(request.command, request.timeoutSeconds),
+          {
+            noLoginShell: true,
+            ...(request.signal ? { signal: request.signal } : {}),
+            ...(request.timeoutSeconds !== undefined
+              ? { timeoutSecs: request.timeoutSeconds }
+              : {}),
+            ...(request.workdir ? { workdir: request.workdir } : {}),
+          },
+        );
         const exitCode = await consumeExecStream(stream, request.signal, stdout, stderr);
         return { outcome: { kind: "completed", exitCode }, release: () => {} };
       } catch (error) {

@@ -3,10 +3,17 @@
 
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
+import { promisify } from "node:util";
 
 import { afterEach, expect, it, vi } from "vitest";
 import { assertManagedGatewayStateDirectoryParentTrusted } from "../../../src/lib/onboard/gateway/state-dir.ts";
 import { CleanupRegistry } from "../fixtures/cleanup.ts";
+import { shellQuote } from "../fixtures/clients/command.ts";
 
 const captured = vi.hoisted(() => ({ test: vi.fn() }));
 vi.mock("../live/cloudflared-prerequisite.ts", () => ({
@@ -76,6 +83,117 @@ async function loadNativeSwitchRun(nativeCustom = false) {
   const run = captured.test.mock.calls[0]![2] as (input: object) => Promise<void>;
   return { progress, run };
 }
+
+it.each([
+  {
+    label: "valid reply",
+    status: 200,
+    model: "mock-anthropic-model",
+    malformed: false,
+    passes: true,
+    expected: "ok",
+  },
+  {
+    label: "edge rejection",
+    status: 403,
+    model: "mock-anthropic-model",
+    malformed: false,
+    passes: false,
+    expected: expect.stringContaining("Sandbox inference did not work after switch: HTTP 403"),
+  },
+  {
+    label: "wrong model",
+    status: 200,
+    model: "wrong-model",
+    malformed: false,
+    passes: false,
+    expected: expect.stringContaining("expected model mock-anthropic-model, got wrong-model"),
+  },
+  {
+    label: "malformed reply",
+    status: 200,
+    model: "mock-anthropic-model",
+    malformed: true,
+    passes: false,
+    expected: expect.stringContaining("HTTP 200 response was not parseable JSON"),
+  },
+])(
+  "identifies the native Anthropic fixture client and checks $label",
+  async ({ status, model, malformed, passes, expected }) => {
+    vi.stubEnv("NEMOCLAW_SWITCH_INFERENCE_API", "anthropic-messages");
+    vi.stubEnv("NEMOCLAW_SWITCH_MODEL", "mock-anthropic-model");
+    await loadNativeSwitchRun(true);
+    const { checkSandboxInference } = await import("../live/openclaw-inference-switch.test.ts");
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "switch-inference-probe-"));
+    disposables.push(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const requests: Array<{
+      method: string | undefined;
+      url: string | undefined;
+      headers: object;
+      body: string;
+    }> = [];
+    const server = createServer(async (request, response) => {
+      const body = await text(request);
+      requests.push({ method: request.method, url: request.url, headers: request.headers, body });
+      response.writeHead(status, { "Content-Type": "application/json" });
+      response.end(
+        malformed
+          ? "not JSON"
+          : JSON.stringify({ model, content: [{ type: "text", text: "PONG" }] }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    disposables.push(
+      () =>
+        new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        ),
+    );
+    const placeholder = "openshell:resolve:env:v1_COMPATIBLE_ANTHROPIC_API_KEY";
+    const execShell = vi.fn(async (_name: string, script: string) => {
+      // Materialize the sandbox's fixed payload path in this test's private directory.
+      const localScript = script.replaceAll(
+        "/tmp/nemoclaw-switch-payload.json",
+        shellQuote(path.join(directory, "payload.json")),
+      );
+      const result = await promisify(execFile)("bash", ["-c", localScript], {
+        env: { HOME: directory, PATH: process.env.PATH, COMPATIBLE_ANTHROPIC_API_KEY: placeholder },
+        timeout: 5_000,
+      });
+      return { ...result, exitCode: 0 };
+    });
+    const writeJson = vi.fn(async () => "artifact.json");
+    const probe = checkSandboxInference(
+      { execShell } as unknown as Parameters<typeof checkSandboxInference>[0],
+      { writeJson } as unknown as Parameters<typeof checkSandboxInference>[1],
+      directory,
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    );
+    expect(await probe.catch((error: Error) => error.message)).toEqual(expected);
+    expect(execShell).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      method: "POST",
+      url: "/v1/messages",
+      headers: {
+        "user-agent": "NemoClaw-E2E-PublicFixture/1.0",
+        "content-type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "x-api-key": placeholder,
+      },
+    });
+    expect(JSON.parse(requests[0]!.body)).toEqual({
+      model: "mock-anthropic-model",
+      messages: [{ role: "user", content: "Reply with exactly one word: PONG" }],
+      max_tokens: 32,
+    });
+    expect(fs.existsSync(path.join(directory, "payload.json"))).toBe(false);
+    expect(writeJson).toHaveBeenCalledWith(
+      "retry/openclaw-post-switch-inference.json",
+      expect.objectContaining({ outcome: passes ? "passed-first-attempt" : "failed-no-retry" }),
+    );
+  },
+);
 
 it("keeps the tunneled Anthropic mock authenticated and ready for HEAD probes (#13904)", async () => {
   vi.stubEnv("COMPATIBLE_ANTHROPIC_API_KEY", "unit-anthropic-key");

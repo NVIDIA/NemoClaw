@@ -13,6 +13,30 @@ import { validateMcpOpenShellWorkflowBoundary } from "../../../tools/e2e/mcp-wor
 import { requireFixture } from "./require-fixture";
 
 describe("MCP workflow artifact boundary", () => {
+  it.each(["mcp-bridge", "mcp-bridge-dev", "openshell-credential-generation-window"])(
+    "rejects a disabled cloudflared prerequisite in %s",
+    (jobName) => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
+      const workflowPath = path.join(directory, "e2e.yaml");
+      try {
+        const workflow = expandPublicFixtureConsumers(
+          YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+        ).workflow as { jobs: Record<string, { steps: Array<{ name?: string; if?: string }> }> };
+        const install = workflow.jobs[jobName].steps.find(
+          (step) => step.name === "Install and verify cloudflared prerequisite",
+        );
+        requireFixture(install, `${jobName} cloudflared prerequisite is missing`);
+        install.if = "${{ false }}";
+        fs.writeFileSync(workflowPath, YAML.stringify(workflow));
+        expect(validateMcpOpenShellWorkflowBoundary(workflowPath)).toContain(
+          `${jobName} must install cloudflared unconditionally`,
+        );
+      } finally {
+        fs.rmSync(directory, { force: true, recursive: true });
+      }
+    },
+  );
+
   it.each(
     ["mcp-bridge", "mcp-bridge-dev"].flatMap((jobName) =>
       [

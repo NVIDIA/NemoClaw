@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { patchBundledNpmPromzard } from "./patch-bundled-npm-promzard.mts";
 import { patchBundledNpmTar } from "../patch-bundled-npm-tar.mts";
 import { patchNpmArchiveIngress } from "./patch-npm-archive-ingress.mts";
 import {
@@ -181,6 +182,7 @@ export function remediateOpenClawRuntimeDependencies(
     ) {
       throw new Error("OpenClaw runtime npm remediation lock identity has drifted");
     }
+    patchBundledNpmPromzard(join(root, "node_modules", "npm"));
     patchBundledNpmUndiciFromRegistry(join(root, "node_modules", "npm"));
     if (options.updateLock) {
       npmUndici.version = FIXED_UNDICI_VERSION;

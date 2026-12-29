@@ -43,8 +43,8 @@ const reviewedAuditConfig = JSON.parse(
     integrity: string;
     lockSha256: string;
     packageSpec: string;
-    replacement?: { lockSha256: string };
     tarballUrl: string;
+    replacement?: { lockSha256: string };
   }>;
 };
 const expectedReviewedNpmVersion = reviewedAuditConfig.npmVersion;
@@ -133,13 +133,6 @@ describe("mcporter image supply-chain controls", () => {
         version: "7.1.1",
       }),
     );
-    expect(findDependency(graph, "es-toolkit")).toEqual(
-      expect.objectContaining({
-        overridden: true,
-        resolved: "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.53.1.tgz",
-        version: "1.53.1",
-      }),
-    );
     expect(findDependency(graph, "fast-uri")).toEqual(
       expect.objectContaining({
         overridden: true,
@@ -159,6 +152,13 @@ describe("mcporter image supply-chain controls", () => {
         overridden: true,
         resolved: expectedZodTarball,
         version: expectedZodVersion,
+      }),
+    );
+    expect(findDependency(graph, "es-toolkit")).toEqual(
+      expect.objectContaining({
+        overridden: true,
+        resolved: "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.53.1.tgz",
+        version: "1.53.1",
       }),
     );
   });

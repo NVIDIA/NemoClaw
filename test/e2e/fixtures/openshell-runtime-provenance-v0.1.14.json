@@ -1,0 +1,61 @@
+{
+  "SPDX-FileCopyrightText": "Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.",
+  "SPDX-License-Identifier": "Apache-2.0",
+  "kind": "nemoclaw-reviewed-openshell-runtime-evidence-v1",
+  "releaseTag": "v0.1.14",
+  "source": {
+    "repository": "ai-openshell/openshell",
+    "commit": "7cccb5afd881b06427c0aa0f053f8e429befd348",
+    "url": "https://github.com/ai-openshell/openshell/tree/7cccb5afd881b06427c0aa0f053f8e429befd348"
+  },
+  "release": {
+    "id": 493128265,
+    "url": "https://github.com/ai-openshell/openshell/releases/tag/v0.1.14",
+    "publishedAt": "2026-12-22T16:02:49Z"
+  },
+  "supervisor": {
+    "image": "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c"
+  },
+  "artifacts": {
+    "cli": {
+      "asset": "openshell-x86_64-unknown-linux-musl.tar.gz",
+      "assetId": 922535032,
+      "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.14/openshell-x86_64-unknown-linux-musl.tar.gz",
+      "archiveBytes": 11611389,
+      "archiveSha256": "227cdf8cc2f02441002e8a4d5a85292acc2ee2dc83446233e6f14f57f64dbfbb",
+      "binaryBytes": 29472512,
+      "binarySha256": "e8f0b6ad0b4fce6d484ef7b9e9e731d41c2618168ea4a24f9599eea6a32f9d73",
+      "member": "openshell"
+    },
+    "gateway": {
+      "asset": "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz",
+      "assetId": 922535024,
+      "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.14/openshell-gateway-x86_64-unknown-linux-gnu.tar.gz",
+      "archiveBytes": 48610585,
+      "archiveSha256": "dea9e6ea4c58f6e9fc67146a3da3ed5429ce4c7ffb644521da808f0fe2fcecd5",
+      "binaryBytes": 120123064,
+      "binarySha256": "4e20582d4fb0aa707f82ff383129adbe1bff52a04a58ad5803cf0930e5f2496e",
+      "member": "openshell-gateway"
+    },
+    "standaloneSandbox": {
+      "asset": "openshell-sandbox-x86_64-unknown-linux-musl.tar.gz",
+      "assetId": 922535027,
+      "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.14/openshell-sandbox-x86_64-unknown-linux-musl.tar.gz",
+      "archiveBytes": 4908875,
+      "archiveSha256": "6678b6d0df037469099d1a189f537dc07fb6868f8ce79ab0907e20e2382de079",
+      "binaryBytes": 12175896,
+      "binarySha256": "a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516",
+      "member": "openshell-sandbox"
+    }
+  },
+  "verification": {
+    "reviewedAt": "2026-12-22",
+    "archiveChecksumsMatchedReleaseManifests": true,
+    "archiveBytesAndExtractedMemberHashesVerified": true,
+    "supervisorDigestMatchedRegistryManifest": true,
+    "ociSignaturesIndependentlyVerified": false,
+    "reproducibleBinaryRebuild": false,
+    "runtimeQualification": false
+  },
+  "scope": "Inert review evidence for the MCP runtime mapping test. This fixture does not authorize an installer release or alter upgrade admission."
+}

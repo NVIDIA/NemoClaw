@@ -70,6 +70,23 @@ describe("managed DCode session supervisor platform boundary", () => {
 });
 
 describe.runIf(canRun)("managed DCode session supervisor", () => {
+  it("reaps adopted exited children while preserving the native session and live processes", () => {
+    const result = spawnSync(
+      "python3",
+      [path.join(import.meta.dirname, "dcode-session-supervisor.fixture.py"), supervisor],
+      { encoding: "utf8", timeout: 15_000 },
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      reapedWhileNativeAlive: true,
+      liveAdoptedChildPreserved: true,
+      nativeExitCode: 7,
+      unrelatedProcessPreserved: true,
+      normalExitCleanup: true,
+    });
+  });
+
   it("queues rapid pre-spawn disconnect signals and forwards them in order", () => {
     const probe = [
       "import importlib.util",

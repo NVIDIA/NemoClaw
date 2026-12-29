@@ -3,9 +3,13 @@
 
 import { isObjectRecord } from "../core/json-types";
 import type { SandboxEntry } from "./registry/types";
-import { normalizePendingSandboxCreateIdentity } from "./registry/pending-create-identity";
+import {
+  normalizePendingSandboxCreateIdentity,
+  pendingCreateCleanupAuthorityMatches,
+} from "./registry/pending-create-identity";
 
-export { normalizePendingSandboxCreateIdentity };
+export { normalizePendingSandboxCreateIdentity, pendingCreateCleanupAuthorityMatches };
+export { withVerifiedCreateCheckpoint } from "./registry/pending-create-identity";
 
 const POLICY_SHADOW_FIELDS = [
   "baselineExclusions",
@@ -30,6 +34,15 @@ export function normalizeSandboxPolicyAttribution(entry: SandboxEntry): SandboxE
     result.pendingCreateIdentity = normalizePendingSandboxCreateIdentity(
       result.pendingCreateIdentity,
     );
+    if (
+      result.pendingCreateIdentity?.cleanupAuthority &&
+      (!pendingCreateCleanupAuthorityMatches(result.pendingCreateIdentity, result) ||
+        result.hostMounts === undefined)
+    ) {
+      throw new Error(
+        "Sandbox registry cleanup authority differs from its verified create checkpoint.",
+      );
+    }
   }
   return result;
 }

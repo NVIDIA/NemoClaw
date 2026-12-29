@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 import { validateE2eWorkflow } from "../../../tools/e2e/workflow-boundary.mts";
+import { buildE2eWorkflowPlan, selectedWorkflowJobs } from "../../../tools/e2e/workflow-plan.mts";
 import {
   readWorkflow,
   type Workflow,
@@ -20,6 +22,75 @@ function step(value: Workflow, name: string, jobName = JOB): WorkflowStep {
   const found = value.jobs[jobName]!.steps!.find((entry) => entry.name === name);
   expect(found).toBeDefined();
   return found!;
+}
+
+function stagingConditions(
+  inputs: {
+    jobs?: string;
+    targets?: string;
+    include_staging_brev_launchable?: boolean;
+    checkout_sha?: string;
+  },
+  selectedJobs: string[],
+  overrides: { repository?: string; ref?: string; event_name?: string; result?: string } = {},
+) {
+  const value = workflow();
+  const { result = "success", ...github } = overrides;
+  const expressions = {
+    run: value.jobs["staging-brev-launchable"]!.if,
+    authorize: step(value, "Authorize Launchable E2E maintainer dispatch", "generate-matrix").if,
+  };
+  return JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { readFileSync } from 'node:fs';
+         import { runInNewContext } from 'node:vm';
+         const { expressions, context } = JSON.parse(readFileSync(0, 'utf8'));
+         context.fromJSON = JSON.parse;
+         context.contains = (value, part) => value.includes(part);
+         context.format = (pattern, ...args) => pattern.replace(/\\{(\\d+)\\}/g, (_, n) => String(args[Number(n)]));
+         const evaluate = expression => runInNewContext(
+           expression.slice(3, -2).replaceAll('needs.generate-matrix', "needs['generate-matrix']"),
+           context, { timeout: 1000 });
+         process.stdout.write(JSON.stringify(Object.fromEntries(
+           Object.entries(expressions).map(([name, expression]) => [name,
+             name === 'run' && context.needs['generate-matrix'].result !== 'success'
+               ? false : evaluate(expression)]))));`,
+      ],
+      {
+        input: JSON.stringify({
+          expressions,
+          context: {
+            inputs: {
+              jobs: "",
+              targets: "",
+              include_staging_brev_launchable: false,
+              checkout_sha: "",
+              ...inputs,
+            },
+            github: {
+              repository: "NVIDIA/NemoClaw",
+              ref: "refs/heads/v0",
+              event_name: "workflow_dispatch",
+              ...github,
+            },
+            needs: {
+              "generate-matrix": {
+                result,
+                outputs: { selected_workflow_jobs: JSON.stringify(selectedJobs) },
+              },
+            },
+          },
+        }),
+        env: {},
+        encoding: "utf8",
+        timeout: 5000,
+      },
+    ),
+  ) as { run: boolean; authorize: boolean };
 }
 
 const workflowMutations: Array<[string, (value: Workflow) => void, string]> = [
@@ -146,6 +217,113 @@ const workflowMutations: Array<[string, (value: Workflow) => void, string]> = [
 ];
 
 describe("staging Brev Launchable identity workflow boundary", () => {
+  const fullRows = buildE2eWorkflowPlan().coverageMatrix;
+  const fullSelectors = {
+    jobs: fullRows
+      .filter((row) => row.source !== "typed-registry")
+      .map((row) => row.id)
+      .join(","),
+    targets: fullRows
+      .filter((row) => row.source === "typed-registry")
+      .map((row) => row.id)
+      .join(","),
+  };
+
+  it.each([
+    { name: "full explicit list", ...fullSelectors, include: true, expected: true },
+    {
+      name: "full explicit list without the inclusion flag",
+      ...fullSelectors,
+      include: false,
+      expected: true,
+    },
+    {
+      name: "single selection",
+      jobs: "staging-brev-launchable",
+      targets: "",
+      include: false,
+      expected: true,
+    },
+    { name: "implicit opt-in", jobs: "", targets: "", include: true, expected: true },
+    { name: "implicit opt-out", jobs: "", targets: "", include: false, expected: false },
+    {
+      name: "unrelated selection with the inclusion flag",
+      jobs: "hermes-e2e",
+      targets: "",
+      include: true,
+      expected: false,
+    },
+    { name: "identity-only selection", jobs: JOB, targets: "", include: false, expected: false },
+  ])(
+    "runs staging only when the planner selects it for $name",
+    ({ jobs, targets, include, expected }) => {
+      const plan = buildE2eWorkflowPlan(
+        { jobs, targets },
+        { includeStagingBrevLaunchable: include },
+      );
+      const selected = selectedWorkflowJobs(plan);
+      expect(selected.includes("staging-brev-launchable")).toBe(expected);
+      expect(
+        stagingConditions({ jobs, targets, include_staging_brev_launchable: include }, selected)
+          .run,
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    { name: "full explicit list", ...fullSelectors, include_staging_brev_launchable: true },
+    {
+      name: "full explicit list without the inclusion flag",
+      ...fullSelectors,
+      include_staging_brev_launchable: false,
+    },
+    { name: "single selection", jobs: "staging-brev-launchable" },
+    { name: "implicit opt-in", include_staging_brev_launchable: true },
+    { name: "identity-only selection", jobs: JOB },
+  ])(
+    "requires maintainer authorization before planning $name without a PR candidate",
+    ({ name: _name, ...inputs }) => {
+      expect(stagingConditions(inputs, ["staging-brev-launchable"]).authorize).toBe(true);
+      expect(
+        stagingConditions({ ...inputs, checkout_sha: "a".repeat(40) }, ["staging-brev-launchable"])
+          .authorize,
+      ).toBe(false);
+    },
+  );
+
+  it.each([
+    { repository: "contributor/NemoClaw" },
+    { ref: "refs/heads/feature" },
+    { ref: "refs/pull/42/merge" },
+    { event_name: "push" },
+    { event_name: "pull_request" },
+    { result: "failure" },
+    { result: "cancelled" },
+    { result: "skipped" },
+  ])("does not run selected staging outside a successful trusted dispatch: %j", (context) => {
+    expect(
+      stagingConditions({ jobs: "staging-brev-launchable" }, ["staging-brev-launchable"], context)
+        .run,
+    ).toBe(false);
+  });
+
+  it.each(["refs/heads/main", "refs/heads/v0"])(
+    "runs the selected PR candidate from trusted ref %s",
+    (ref) => {
+      expect(
+        stagingConditions(
+          { jobs: "staging-brev-launchable", checkout_sha: "a".repeat(40) },
+          ["staging-brev-launchable"],
+          { ref },
+        ).run,
+      ).toBe(true);
+    },
+  );
+
+  it("does not run staging when successful planning omits it", () => {
+    expect(stagingConditions({ jobs: "staging-brev-launchable" }, []).run).toBe(false);
+  });
+
   it.each(["staging-brev-launchable", JOB])(
     "rejects %s scheduling that replaces waiting jobs or cancels an active job",
     (jobName) => {

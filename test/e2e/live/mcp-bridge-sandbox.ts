@@ -11,6 +11,7 @@ import type { HostCliClient } from "../fixtures/clients/host.ts";
 import { discoverHostAddress } from "../fixtures/host-address.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
+import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
 
 const MCP_CURL_HTTP_CODE_MARKER = "NEMOCLAW_MCP_CURL_HTTP_CODE=";
 
@@ -129,22 +130,22 @@ export {
 } from "./dns-rebinding-hosts-fixture.ts";
 
 /**
- * Accept the two fail-closed shapes OpenShell can expose for a denied HTTPS
- * request: an L7 HTTP 403, or curl's exit 56 for a CONNECT-level proxy 403.
+ * These probes deny the destination, executable identity, or resolved address
+ * before HTTPS CONNECT. A final HTTP 403 can come from a public edge instead.
  */
 export function isExpectedMcpCurlPolicyDenial(
   result: Pick<ShellProbeResult, "exitCode" | "stderr" | "stdout" | "timedOut">,
 ): boolean {
   if (result.timedOut) return false;
 
-  const httpCode = result.stdout.match(
-    new RegExp(`^${MCP_CURL_HTTP_CODE_MARKER}([0-9]{3})$`, "m"),
-  )?.[1];
-  if (result.exitCode === 0) return httpCode === "403";
-
+  const httpCodes = [
+    ...result.stdout.matchAll(new RegExp(`^${MCP_CURL_HTTP_CODE_MARKER}([0-9]{3})\\r?$`, "gm")),
+  ];
   return (
     result.exitCode === 56 &&
-    /curl:\s*\(56\)\s*CONNECT tunnel failed,\s*response 403/i.test(result.stderr)
+    httpCodes.length === 1 &&
+    httpCodes[0]?.[1] === "000" &&
+    /^curl: \(56\) CONNECT tunnel failed, response 403\r?$/mu.test(result.stderr)
   );
 }
 
@@ -173,6 +174,8 @@ export function buildMcpDnsRebindingProbeScript(
   const curlArgs = [
     "curl",
     "-sS",
+    "--user-agent",
+    PUBLIC_FIXTURE_USER_AGENT,
     "--max-time",
     "30",
     "-o",
