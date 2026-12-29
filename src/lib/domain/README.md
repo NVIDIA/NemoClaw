@@ -22,8 +22,7 @@ src/lib/domain/<area>/<topic>.ts
 
 Configuration export represents retained startup intent from a validated managed-image receipt.
 Preserve image authority and full residual profile comparison when admitting a supported setting.
-Export translates Landlock `strict` to the pinned v1 consumer's `hard_requirement` value.
-Keep fail-closed enforcement and preserve `best_effort` unchanged.
+Export leaves out the source image's `filesystem_policy`, `process`, and `landlock` sections and reports each one.
 
 Web-search export preserves Brave for OpenClaw and admits Tavily for OpenClaw and Hermes.
 The verifier checks the registered provider, its actual profile binding, credential names, and sandbox attachments.
@@ -33,6 +32,10 @@ Only the primary agent receives the named integration grant. Disabled search cre
 Deep Agents keeps its explicitly disabled export baseline. Missing or mismatched provider evidence
 must prevent publication. Export does not read provider credential values.
 
+Messaging export verifies the persisted plan against the built plan and the attached providers.
+It writes Telegram, Discord, Slack, and Microsoft Teams for OpenClaw and Hermes.
+It reports every other channel with the reason it is left out.
+
 V1alpha1 configuration export omits corporate CA material and its digest. An otherwise supported
 managed sandbox with an imported CA remains exportable after its retained bundle and startup-profile
 digest pass workload authority validation. CA state still participates in stable observation.
@@ -41,6 +44,13 @@ source-host trust to another deployment; review destination trust separately.
 Verification carries only the CA omission flag to the CLI, outside the exported source values.
 After successful export, the CLI reports that omission on stderr, including with `--json`.
 The notice leaves YAML and the version 1 JSON result unchanged.
+
+Read-only host mounts are reported, not exported. The verifier checks the retained declarations again
+with `retainedReadOnlyHostMountDeclarations`, which applies onboarding's declaration rules that need no
+host access and requires each host directory in the resolved form that onboarding stores. It then
+repeats each host directory, sandbox target, and read-only flag in one `omitted hostMounts` report
+entry. Invalid declarations prevent publication. The report never carries the captured source
+identity or any file contents.
 
 Managed OpenClaw exports `agents[].tools.disclosure: direct` only when the registry selection agrees with
 the validated startup profile. Absent or explicit `progressive` selection keeps
@@ -79,7 +89,7 @@ listener is currently running.
 `config/verify-agent-interfaces.ts` owns retained dashboard and API checks for OpenClaw and Hermes,
 and `config/export-interfaces.ts` maps verified OpenClaw (`interfaces.dashboard.port`) and Hermes
 (`interfaces.terminal.port: 9119`, keeping SDK execution enabled) terminal UI settings while
-`config/export-document.ts` merges them with OpenClaw search `plugins` settings. Hermes's Classic
+`config/export-document.ts` merges them with plugin and messaging settings. Hermes's Classic
 `dashboard.tui` flag describes browser Chat tab behavior rather than the native terminal. Enabled
 Hermes dashboards still require matching registry settings and an allocated API port during source
 verification before export writes `interfaces.terminal.port: 9119`.

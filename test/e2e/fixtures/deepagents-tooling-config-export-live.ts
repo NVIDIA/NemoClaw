@@ -6,12 +6,6 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
-import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-  type V1ParseSummary,
-} from "../../support/v1-parse-consumer.ts";
 import type { ArtifactSink } from "./artifacts.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
 import { resultText, shellQuote } from "./clients/command.ts";
@@ -46,7 +40,6 @@ export interface DeepAgentsToolingConfigExportLiveInput {
   readonly releasePins?: ReleasePinSource;
   readonly sandbox: SandboxClient;
   readonly sandboxName: string;
-  readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
 }
 
 export interface DeepAgentsToolingConfigExportPublishedEvidence {
@@ -56,8 +49,7 @@ export interface DeepAgentsToolingConfigExportPublishedEvidence {
   readonly cleanupSucceeded: boolean;
   readonly conflictRefusalPreventedPublication: boolean;
   readonly conflictRefusalReported: boolean;
-  readonly consumerChecked: boolean;
-  readonly consumerPassed: boolean;
+  readonly imageMatches: boolean;
   readonly credentialValuesOmitted: boolean;
   readonly mcpServersMatch: boolean;
   readonly reportLinesMatch: boolean;
@@ -76,22 +68,12 @@ export function passesDeepAgentsToolingConfigExportLiveEvidence(
     evidence.cleanupSucceeded &&
     evidence.conflictRefusalPreventedPublication &&
     evidence.conflictRefusalReported &&
-    evidence.consumerChecked &&
-    evidence.consumerPassed &&
+    evidence.imageMatches &&
     evidence.credentialValuesOmitted &&
     evidence.mcpServersMatch &&
     evidence.reportLinesMatch &&
     evidence.skillsMatch
   );
-}
-
-function parseWithPinnedV1(raw: string): V1ParseSummary {
-  const consumer = createV1ParseConsumer();
-  try {
-    return summarizeV1Parse(consumer.parse(raw));
-  } finally {
-    consumer.dispose();
-  }
 }
 
 function sanitizeDiagnostic(raw: string, secrets: readonly string[]): string {
@@ -212,22 +194,6 @@ export function buildRestoreDeepAgentsToolingScript(
   return `set -eu; if [ -x /opt/venv/bin/python3 ]; then PY=/opt/venv/bin/python3; else PY=python3; fi; "$PY" -I -c ${shellQuote(py)}`;
 }
 
-function expectedConsumerSummary(sandboxName: string, imageRef: string): V1ParseSummary {
-  return {
-    revision: V1ALPHA1_CHECKED_REVISION,
-    sandboxes: {
-      [sandboxName]: {
-        harnessKind: "nvidia.fabric.langchain.deepagents",
-        imageRef,
-        integrationRefs: [],
-        skillDirectories: [{ skill: DEEPAGENTS_TOOLING_SKILL_DIR }],
-        mcpServers: [DEEPAGENTS_TOOLING_MCP_SERVER],
-      },
-    },
-    integrations: {},
-  };
-}
-
 export async function verifyDeepAgentsToolingConfigExportLive(
   input: DeepAgentsToolingConfigExportLiveInput,
 ): Promise<DeepAgentsToolingConfigExportLiveResult> {
@@ -318,17 +284,14 @@ export async function verifyDeepAgentsToolingConfigExportLive(
     const document = parseConfigExport(raw);
     const safety = inspectConfigExportArtifactSafety(raw, allSecrets, document);
     const sandbox = document.spec.sandboxes[input.sandboxName];
-    const validateConsumer = input.validateWithPinnedV1 ?? parseWithPinnedV1;
-    const actualSummary = validateConsumer(raw);
-    const expectedSummary = expectedConsumerSummary(
-      input.sandboxName,
-      await expectedExportImageRef(raw, "nvidia.fabric.langchain.deepagents", input.releasePins),
+    const expectedImageRef = await expectedExportImageRef(
+      raw,
+      "nvidia.fabric.langchain.deepagents",
+      input.releasePins,
     );
-    const consumerPassed = isDeepStrictEqual(actualSummary, expectedSummary);
 
     const requiredReportSubstrings = [
       "# nemoclaw-export-report: 1",
-      "# review skills.directories",
       `# review mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}`,
       `# omitted mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}.env`,
     ];
@@ -340,8 +303,7 @@ export async function verifyDeepAgentsToolingConfigExportLive(
       conflictRefusalReported:
         refusedDiag.includes("drifted") &&
         refusedDiag.includes("spec.sandboxes[].agent.mcp.servers"),
-      consumerChecked: true,
-      consumerPassed,
+      imageMatches: sandbox?.image.ref === expectedImageRef,
       credentialValuesOmitted:
         safety.knownSecretsAbsent &&
         safety.internalTransportsAbsent &&
@@ -357,10 +319,7 @@ export async function verifyDeepAgentsToolingConfigExportLive(
         },
       }),
       reportLinesMatch: requiredReportSubstrings.every((substring) => raw.includes(substring)),
-      skillsMatch: isDeepStrictEqual(sandbox?.agent.skills, {
-        directories: [{ skill: DEEPAGENTS_TOOLING_SKILL_DIR }],
-        duplicates: "reject",
-      }),
+      skillsMatch: sandbox?.agent.skills === undefined,
     };
   } catch (error) {
     primaryError = error;

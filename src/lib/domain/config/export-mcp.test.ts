@@ -1,15 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
-import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-} from "../../../../test/support/v1-parse-consumer";
-import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import { formatConfigExportFailure } from "../../cli/config-export-diagnostics";
 import { parseHermesToolGatewayPresetEnv } from "../../onboard/hermes-managed-tools";
 import {
@@ -38,9 +33,6 @@ import {
   snapshot,
   stdioServer,
 } from "./export-source-test-fixture";
-
-const consumer = createV1ParseConsumer();
-afterAll(consumer.dispose);
 
 const SECRET_CANARY = "sk-live-secret-canary-value-0123456789abcdef";
 
@@ -239,7 +231,9 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       }),
     };
 
-    const exported = await exportSnapshots([observed]);
+    const exported = await exportSnapshots([observed], { kind: "stdout" }, undefined, undefined, {
+      skillsDir: "/tmp/openclaw-skills",
+    });
     expect(exported.outcome.ok).toBe(true);
     const raw = exported.writeStdout.mock.calls[0]![0];
     const header = headerLines(raw);
@@ -275,10 +269,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
       blocked: ["browser"],
     });
     expect(sandbox.agent.skills).toEqual({
-      directories: [
-        { skill: "/sandbox/.openclaw/workspace/skills/summarize" },
-        { folder: "/sandbox/team-skills" },
-      ],
+      directories: [{ folder: "/sandbox/skills" }],
       duplicates: "reject",
       bundled: { include: ["github"] },
     });
@@ -581,10 +572,7 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     const sandbox = asExportedConfig(YAML.parse(raw)).spec.sandboxes.alpha!;
 
     expect(sandbox.harness).toEqual({ kind: "nvidia.fabric.langchain.deepagents" });
-    expect(sandbox.agent.skills).toEqual({
-      directories: [{ skill: "/sandbox/.deepagents/agent/skills/repo-audit" }],
-      duplicates: "reject",
-    });
+    expect(sandbox.agent.skills).toBeUndefined();
     expect(sandbox.agent.mcp).toEqual({
       servers: {
         kb: {
@@ -1031,22 +1019,20 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
     },
   );
 
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses OpenClaw, Hermes, and Deep Agents skills, MCP, and tool exports with the pinned v1 SDK",
-    testTimeoutOptions(15 * 60_000),
-    async () => {
-      const openclawBase = snapshot({
-        registry: entry({
-          toolDisclosure: "direct",
-          workload: managedWorkload(
-            profileInput({
-              toolDisclosure: "direct",
-              environment: { NEMOCLAW_TOOL_DISCLOSURE: "direct" },
-            }),
-          ),
-        }),
-      });
-      const openclawExport = await exportSnapshots([
+  it("emits canonical OpenClaw and Hermes skills, MCP, and tool exports in YAML", async () => {
+    const openclawBase = snapshot({
+      registry: entry({
+        toolDisclosure: "direct",
+        workload: managedWorkload(
+          profileInput({
+            toolDisclosure: "direct",
+            environment: { NEMOCLAW_TOOL_DISCLOSURE: "direct" },
+          }),
+        ),
+      }),
+    });
+    const openclawExport = await exportSnapshots(
+      [
         {
           ...openclawBase,
           sandbox: { ...openclawBase.sandbox, providerNames: ["alpha-mcp-bookings"] },
@@ -1121,89 +1107,85 @@ describe("Classic skills, MCP, and tool settings export (#15306)", () => {
             },
           }),
         },
-      ]);
-      expect(openclawExport.outcome.ok).toBe(true);
-      const parsedOpenClaw = consumer.parse(openclawExport.writeStdout.mock.calls[0]![0]);
-      const summary = summarizeV1Parse(parsedOpenClaw);
-      expect(summary.integrations).toEqual({
-        "mcp-bookings": {
-          endpoints: ["https://bookings.example.com/mcp"],
-          credentialReference: "BOOKINGS_API_KEY",
-        },
-      });
-      expect(parsedOpenClaw.apiProfiles?.["mcp-bookings"]).toEqual({
-        endpoints: [
-          {
-            host: "bookings.example.com",
-            port: 443,
-            path: "/mcp/**",
-            protocol: "rest",
-            rules: [],
-          },
-        ],
-      });
-      expect(summary.sandboxes.alpha!.integrationRefs).toEqual(["mcp-bookings"]);
-      expect(parsedOpenClaw.document.spec.sandboxes.alpha.harness.settings).toEqual({
-        interfaces: { dashboard: { port: 18789 } },
-        tools: { toolSearch: false, codeMode: false, exec: { notifyOnExit: false } },
-        plugins: {
-          bundled: { entries: { "memory-core": { config: { dreaming: { enabled: false } } } } },
-        },
-      });
-      expect(parsedOpenClaw.document.spec.sandboxes.alpha.agent.mcp.servers.bookings).toEqual({
-        transport: "streamable-http",
-        url: "https://bookings.example.com/mcp?tenant=acme&version=2",
-        exposure: "harness_native",
-        custom_headers: { Authorization: "Bearer ${BOOKINGS_API_KEY}" },
-      });
+      ],
+      { kind: "stdout" },
+      undefined,
+      undefined,
+      { skillsDir: "/tmp/openclaw-mcp-skills" },
+    );
+    expect(openclawExport.outcome.ok).toBe(true);
+    const parsedOpenClaw = asExportedConfig(
+      YAML.parse(openclawExport.writeStdout.mock.calls[0]![0]),
+    );
+    expect(parsedOpenClaw.spec.integrations).toEqual({
+      "mcp-bookings": {
+        kind: "api",
+        endpoints: ["https://bookings.example.com/mcp"],
+        credential: { env: "BOOKINGS_API_KEY" },
+        sandboxEnv: "BOOKINGS_API_KEY",
+      },
+    });
+    expect(parsedOpenClaw.spec.sandboxes.alpha?.agent.integrationRefs).toEqual(["mcp-bookings"]);
+    expect(parsedOpenClaw.spec.sandboxes.alpha?.harness.settings).toEqual({
+      interfaces: { dashboard: { port: 18789 } },
+      tools: { toolSearch: false, codeMode: false, exec: { notifyOnExit: false } },
+      plugins: {
+        bundled: { entries: { "memory-core": { config: { dreaming: { enabled: false } } } } },
+      },
+    });
+    expect(parsedOpenClaw.spec.sandboxes.alpha?.agent.mcp?.servers.bookings).toEqual({
+      transport: "streamable-http",
+      url: "https://bookings.example.com/mcp?tenant=acme&version=2",
+      exposure: "harness_native",
+      custom_headers: { Authorization: "Bearer ${BOOKINGS_API_KEY}" },
+    });
 
-      const hermesExport = await exportSnapshots([
-        {
-          ...hermesSnapshot({
-            toolDisclosure: "direct",
-            hermesToolGateways: ["nous-web"],
-            workload: managedWorkload(
-              {
-                ...hermesProfileInput(),
-                toolDisclosure: "direct",
-                hermesToolGateways: ["nous-web"],
-              },
-              hermesImageRef,
-            ),
-          }),
-          agentTooling: emptyTooling({
-            mcpServers: [
-              {
-                kind: "remote",
-                name: "events",
-                sourceField: "mcp_servers.events",
-                sourceKind: "native",
-                enabled: true,
-                transport: "sse",
-                url: "https://api.example.com/sse",
-                safeCustomHeaders: {},
-                literalSecretHeaderCount: 0,
-                oauthConfigured: false,
-              },
-            ],
-            toolSettings: {
-              blockedTools: ["vision"],
-              hermesPluginControls: { isolation: "host", load_timeout_seconds: 15 },
-              omittedToolSettings: [],
-              omittedPlugins: [],
+    const hermesExport = await exportSnapshots([
+      {
+        ...hermesSnapshot({
+          toolDisclosure: "direct",
+          hermesToolGateways: ["nous-web"],
+          workload: managedWorkload(
+            {
+              ...hermesProfileInput(),
+              toolDisclosure: "direct",
+              hermesToolGateways: ["nous-web"],
             },
-          }),
-        },
-      ]);
-      expect(hermesExport.outcome.ok).toBe(true);
-      const parsedHermes = consumer.parse(hermesExport.writeStdout.mock.calls[0]![0]);
-      expect(parsedHermes.document.spec.sandboxes.alpha.harness.settings).toEqual({
-        interfaces: { terminal: { port: 9119 } },
-        tools: { tool_search: { enabled: false } },
-        plugins: { isolation: "host", load_timeout_seconds: 15 },
-      });
-    },
-  );
+            hermesImageRef,
+          ),
+        }),
+        agentTooling: emptyTooling({
+          mcpServers: [
+            {
+              kind: "remote",
+              name: "events",
+              sourceField: "mcp_servers.events",
+              sourceKind: "native",
+              enabled: true,
+              transport: "sse",
+              url: "https://api.example.com/sse",
+              safeCustomHeaders: {},
+              literalSecretHeaderCount: 0,
+              oauthConfigured: false,
+            },
+          ],
+          toolSettings: {
+            blockedTools: ["vision"],
+            hermesPluginControls: { isolation: "host", load_timeout_seconds: 15 },
+            omittedToolSettings: [],
+            omittedPlugins: [],
+          },
+        }),
+      },
+    ]);
+    expect(hermesExport.outcome.ok).toBe(true);
+    const parsedHermes = asExportedConfig(YAML.parse(hermesExport.writeStdout.mock.calls[0]![0]));
+    expect(parsedHermes.spec.sandboxes.alpha?.harness.settings).toEqual({
+      interfaces: { terminal: { port: 9119 } },
+      tools: { tool_search: { enabled: false } },
+      plugins: { isolation: "host", load_timeout_seconds: 15 },
+    });
+  });
 
   it("accepts and omits endpointless _provider_* entries composed by OpenShell for nemoclaw-mcp-v1", async () => {
     const base = snapshot();

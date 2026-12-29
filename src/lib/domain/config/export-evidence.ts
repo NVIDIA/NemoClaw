@@ -35,12 +35,17 @@ import type { SandboxEntry } from "../../state/registry/types";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { webSearchEnvFor } from "../../inference/web-search";
 import { webSearchProviderProfileId } from "../../inference/web-search/provider-profile";
-import { HERMES_TOOL_GATEWAY_PRESET_IDS } from "../mcp-credential-target";
+import {
+  HERMES_TOOL_GATEWAY_PRESET_IDS,
+  isHermesToolGatewayPreset,
+  type HermesToolGatewayPreset,
+} from "../mcp-credential-target";
 import {
   VerifiedExportAgentToolingSchema,
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,
 } from "./export-tooling-evidence";
+import { retainedReadOnlyHostMountDeclarations } from "../../state/registry/host-mount";
 
 export {
   type ObservedExportAgentTooling,
@@ -159,6 +164,11 @@ export function exportWebSearchBinding(
     profileId: webSearchProviderProfileId(provider, entry.agent),
     credentialEnv: webSearchEnvFor(provider),
   } as const;
+}
+
+/** The retained read-only host mounts, an empty list without any, or `null` when one is invalid. */
+export function exportHostMountDeclarations(entry: Pick<ObservedExportRegistry, "hostMounts">) {
+  return retainedReadOnlyHostMountDeclarations(entry.hostMounts);
 }
 
 declare const CANONICAL_EXPORT_POLICY: unique symbol;
@@ -383,6 +393,50 @@ const ExportAgentToolsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** A retained read-only host mount. The YAML leaves it out, and only the export report repeats it. */
+const ExportHostMountSchema = Type.Object(
+  {
+    source: Type.String({ pattern: "^/" }),
+    target: Type.String({ pattern: "^/sandbox/" }),
+    readOnly: Type.Literal(true),
+  },
+  { additionalProperties: false },
+);
+
+/**
+ * One channel of the verified messaging plan: what the sandbox build wrote for the agent, the
+ * names of its credential variables, and no credential value or hash.
+ */
+const ExportMessagingChannelSchema = Type.Object(
+  {
+    id: Type.String({ minLength: 1 }),
+    /** False when the channel is stopped in the source sandbox. */
+    active: Type.Boolean(),
+    /** Non-secret inputs by manifest input ID. */
+    inputs: Type.Record(Type.String(), Type.String()),
+    credentialEnvs: Type.Array(
+      Type.Refine(CredentialEnvironmentReferenceNameSchema, isCredentialEnvironmentReferenceName),
+    ),
+    /** Network policy entries that the channel's preset adds. */
+    policyKeys: Type.Array(Type.String({ minLength: 1 })),
+    /** JSON fragments written into the agent's native configuration file. */
+    render: Type.Array(
+      Type.Object(
+        { path: Type.String({ minLength: 1 }), value: Type.Unknown() },
+        { additionalProperties: false },
+      ),
+    ),
+    /** Lines written into the agent's environment file. */
+    envLines: Type.Array(Type.String()),
+  },
+  { additionalProperties: false },
+);
+
+const ExportMessagingSchema = Type.Object(
+  { channels: Type.Array(ExportMessagingChannelSchema, { minItems: 1 }) },
+  { additionalProperties: false },
+);
+
 /** Representable values only; provenance and policy qualification remain separate. */
 const exportSourceFields = {
   sandboxName: Type.Refine(SandboxNameSchema, isValidNemoClawSandboxName),
@@ -399,17 +453,21 @@ const exportSourceFields = {
   inference: ExportInferenceSchema,
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
+  hostMounts: Type.Optional(Type.Array(ExportHostMountSchema, { minItems: 1 })),
+  messaging: Type.Optional(ExportMessagingSchema),
 };
 
 function isValidDeepAgentsSourceValues(value: {
   readonly auth?: unknown;
   readonly webSearch?: unknown;
+  readonly messaging?: unknown;
   readonly interfaces?: unknown;
   readonly tools?: { readonly enabledGateways?: unknown };
 }): boolean {
   return (
     value.auth === undefined &&
     value.webSearch === undefined &&
+    value.messaging === undefined &&
     value.interfaces === undefined &&
     value.tools?.enabledGateways === undefined
   );
@@ -420,6 +478,7 @@ function isValidExportSourceValues(value: {
   readonly execution?: unknown;
   readonly observability?: unknown;
   readonly auth?: unknown;
+  readonly messaging?: unknown;
   readonly interfaces?: unknown;
   readonly webSearch?: { readonly provider: "brave" | "tavily" };
   readonly tools?: { readonly enabledGateways?: unknown };
@@ -456,6 +515,10 @@ export const ExportSourceValuesSchema = Type.Refine(
 type ExportSourceValues = DeepReadonly<TypeBoxModule.Type.Static<typeof ExportSourceValuesSchema>>;
 export type VerifiedExportGateway = ExportSourceValues["gateway"];
 export type VerifiedExportInference = ExportSourceValues["inference"];
+export type VerifiedExportHostMount = NonNullable<ExportSourceValues["hostMounts"]>[number];
+export type VerifiedExportMessagingChannel = NonNullable<
+  ExportSourceValues["messaging"]
+>["channels"][number];
 
 declare const VERIFIED_EXPORT_SOURCE: unique symbol;
 
@@ -476,4 +539,37 @@ export type ExportSourceVerificationResult =
 /** The only observation port. Each call reads one complete source snapshot. */
 export interface ExportSnapshotReader {
   read(sandboxName: string): Promise<RawExportSnapshot>;
+}
+
+export function normalizedHermesToolGateways(entry: ObservedExportRegistry | undefined): {
+  readonly gateways: readonly HermesToolGatewayPreset[];
+  readonly findings: ExportFinding[];
+} {
+  const raw = entry?.hermesToolGateways;
+  if (!entry || !raw || raw.length === 0) return { gateways: [], findings: [] };
+  if (entry.agent !== "hermes") {
+    return {
+      gateways: [],
+      findings: [
+        {
+          field: "source.registry",
+          category: "unsupported",
+          diagnostic: "V1 export does not support stale agent-specific registry state.",
+        },
+      ],
+    };
+  }
+  if (!raw.every(isHermesToolGatewayPreset)) {
+    return {
+      gateways: [],
+      findings: [
+        {
+          field: "spec.sandboxes[].agent.tools",
+          category: "unsupported",
+          diagnostic: "V1 export does not support enabled Hermes tool gateways.",
+        },
+      ],
+    };
+  }
+  return { gateways: [...new Set(raw)].sort(), findings: [] };
 }

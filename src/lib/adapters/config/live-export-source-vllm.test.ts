@@ -8,9 +8,7 @@ import {
   expectExportRefusal,
 } from "../../../../test/support/config-export-harness";
 import { createHash } from "node:crypto";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
-import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
+import { describe, expect, it, vi } from "vitest";
 
 import YAML from "yaml";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
@@ -487,21 +485,4 @@ describe("managed vLLM export pipeline", () => {
     });
     expect(raw.getProvider).not.toHaveBeenCalled();
   });
-});
-
-describe("managed vLLM export on the pinned v1 SDK (#14580)", () => {
-  const consumer = createV1ParseConsumer();
-  afterAll(consumer.dispose);
-
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses with Document::parse",
-    testTimeoutOptions(15 * 60_000),
-    async () => {
-      mockManagedVllmSource();
-      const { result, writeStdout } = await exportLiveSource();
-      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
-      const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
-      expect(Object.values(document.spec.services)).toHaveLength(1);
-    },
-  );
 });

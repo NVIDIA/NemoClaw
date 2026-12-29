@@ -120,7 +120,7 @@ describe("MCP and agent tooling live observation (#15306)", () => {
       },
     });
 
-    const exported = await exportLiveSource();
+    const exported = await exportLiveSource({}, { skillsDir: "/tmp/live-skills" });
     expect(exported.result.ok).toBe(true);
     expect(observeLiveAgentTooling).toHaveBeenCalledWith(
       expect.objectContaining({

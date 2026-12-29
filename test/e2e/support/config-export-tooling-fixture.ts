@@ -17,6 +17,7 @@ import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-
 import {
   emptyObservedTooling,
   entry,
+  hermesSnapshot,
   managedWorkload,
   mcpBridgePolicyDocument,
   profileInput,
@@ -24,8 +25,6 @@ import {
   toolingSnapshot,
   type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
-import { summarizeV1Parse, type V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import {
   DEEPAGENTS_LIVE_EXPORT_TARGET_ID,
   DEEPAGENTS_TOOLING_MCP_SERVER,
@@ -61,13 +60,17 @@ import {
   type OpenClawToolingConfigExportPublishedEvidence,
   verifyOpenClawToolingConfigExportLive,
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
-import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
 
 export { toolingSnapshot, type ToolingAgent };
 
-export async function renderToolingExport(agent: ToolingAgent): Promise<string> {
+export async function renderToolingExport(
+  agent: ToolingAgent,
+  skillsDir = "/tmp/e2e-exported-skills",
+): Promise<string> {
   const source = toolingSnapshot(agent);
-  const exported = await exportSnapshots([source]);
+  const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, undefined, {
+    skillsDir,
+  });
   if (!exported.outcome.ok) {
     throw new Error(`expected tooling export for ${agent} to succeed`);
   }
@@ -176,7 +179,9 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
       },
     }),
   };
-  const exported = await exportSnapshots([source]);
+  const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, undefined, {
+    skillsDir: "/tmp/openclaw-live-skills",
+  });
   if (!exported.outcome.ok) {
     throw new Error("expected OpenClaw live fixture export to succeed");
   }
@@ -188,8 +193,7 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
     outcome: "published",
     agentMatches: true,
     cleanupSucceeded: true,
-    consumerChecked: true,
-    consumerPassed: true,
+    imageMatches: true,
     credentialValuesOmitted: true,
     harnessToolSettingsMatch: true,
     managedMcpIntegrationMatches: true,
@@ -212,6 +216,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly policyWriteRejects?: boolean;
   readonly policyRestoreFails?: boolean;
   readonly refusedDiagnosticLeaksTransport?: boolean;
+  readonly omitCopiedSkillFile?: boolean;
 }) {
   const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-e2e-home-"));
   const disposables: Array<() => void> = [];
@@ -310,6 +315,18 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
                 };
               }
               fs.writeFileSync(outPath, publishedRaw);
+              if (!options.omitCopiedSkillFile) {
+                const copiedDir = path.join(
+                  path.dirname(outPath),
+                  "openclaw-tooling-skills",
+                  "openclaw-skill-cli-fixture",
+                );
+                fs.mkdirSync(copiedDir, { recursive: true });
+                fs.writeFileSync(
+                  path.join(copiedDir, "SKILL.md"),
+                  "---\nname: openclaw-skill-cli-fixture\n---\n",
+                );
+              }
               return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
             }
             return { exitCode: 0, signal: null, timedOut: false, stdout: "ok", stderr: "" };
@@ -375,11 +392,6 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
           },
         } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
         sandboxName: "alpha",
-        validateWithPinnedV1: (raw: string): V1ParseSummary =>
-          summarizeV1Parse({
-            revision: V1ALPHA1_CHECKED_REVISION,
-            document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-          }),
         releasePins: {
           latestStableRelease: async () => "v0.1.0",
           releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
@@ -411,8 +423,7 @@ export function passingDeepAgentsToolingEvidence(): DeepAgentsToolingConfigExpor
     cleanupSucceeded: true,
     conflictRefusalPreventedPublication: true,
     conflictRefusalReported: true,
-    consumerChecked: true,
-    consumerPassed: true,
+    imageMatches: true,
     credentialValuesOmitted: true,
     mcpServersMatch: true,
     reportLinesMatch: true,
@@ -539,11 +550,6 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
         },
       } as unknown as Parameters<typeof verifyDeepAgentsToolingConfigExportLive>[0]["sandbox"],
       sandboxName: "alpha",
-      validateWithPinnedV1: (raw: string): V1ParseSummary =>
-        summarizeV1Parse({
-          revision: V1ALPHA1_CHECKED_REVISION,
-          document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-        }),
     });
     return {
       result,
@@ -600,7 +606,7 @@ export async function runLiveShellStagingRoundtrip() {
       "langchain-deepagents-code",
       dcodeConflictStdout,
     );
-    const { dcodeSnapshot, hermesSnapshot } =
+    const { dcodeSnapshot } =
       await import("../../../src/lib/domain/config/export-source-test-fixture.ts");
     const conflictExport = await exportSnapshots([
       { ...dcodeSnapshot(), agentTooling: dcodeConflictTooling },
@@ -678,16 +684,22 @@ export async function runLiveShellStagingRoundtrip() {
         ],
         binaries: [{ path: "/usr/bin/python3" }],
       };
-      const hermesExport = await exportSnapshots([
-        {
-          ...baseHermes,
-          policy: {
-            ...baseHermes.policy,
-            document: YAML.stringify(parsedPolicy),
+      const hermesExport = await exportSnapshots(
+        [
+          {
+            ...baseHermes,
+            policy: {
+              ...baseHermes.policy,
+              document: YAML.stringify(parsedPolicy),
+            },
+            agentTooling: hermesTooling,
           },
-          agentTooling: hermesTooling,
-        },
-      ]);
+        ],
+        { kind: "stdout" },
+        undefined,
+        undefined,
+        { skillsDir: path.join(root, "exported-skills") },
+      );
       const hermesYaml = hermesExport.outcome.ok ? hermesExport.writeStdout.mock.calls[0]![0] : "";
       const hermesReportSubstrings = HERMES_LIVE_PUBLISHED_TOOLING.reportSubstrings ?? [];
       hermesReportMatches =
@@ -697,7 +709,7 @@ export async function runLiveShellStagingRoundtrip() {
         hermesExport.outcome.ok &&
         !hermesYaml.includes(HERMES_TOOLING_SKILL_SECRET_CANARY) &&
         hermesYaml.includes(HERMES_TOOLING_MCP_SERVER) &&
-        hermesYaml.includes(HERMES_TOOLING_SKILL_NAME);
+        hermesYaml.includes("/sandbox/skills");
       execFileSync("bash", ["-c", buildRestoreHermesToolingScript(sandboxRoot, backupRoot)], {
         env,
         encoding: "utf8",
@@ -716,7 +728,6 @@ export async function runLiveShellStagingRoundtrip() {
       dcodeCleanOk: dcodeCleanExport.outcome.ok,
       dcodeReportMatches: [
         "# nemoclaw-export-report: 1",
-        "# review skills.directories",
         `# review mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}`,
         `# omitted mcpServers.${DEEPAGENTS_TOOLING_MCP_SERVER}.env`,
       ].every((sub) => dcodeYaml.includes(sub)),

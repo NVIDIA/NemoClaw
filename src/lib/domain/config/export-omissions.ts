@@ -8,14 +8,16 @@ import type {
   VerifiedRemoteMcpServer,
   VerifiedStdioMcpServer,
 } from "./export-tooling-evidence";
+import type { MessagingExport } from "./export-messaging-document";
 import {
+  EXPORTED_SKILLS_MOUNT_TARGET,
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   migratedMcpPolicyKeys,
   OLLAMA_SERVICE_NAME,
-  OPENCLAW_SEARCH_PLUGIN_MOUNT,
-  openClawSearchPluginVolume,
+  OPENCLAW_PLUGIN_MOUNT,
+  openClawPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 import { mapExportInterfaces } from "./export-interfaces";
@@ -159,48 +161,6 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
   return found;
 }
 
-function skillOmissions(skills: VerifiedExportAgentTooling["skills"]): ExportOmission[] {
-  const found: ExportOmission[] = [];
-  if (skills.enabledSkills.length > 0 || skills.configuredFolders.length > 0) {
-    found.push({
-      field: "skills.directories",
-      kind: "review",
-      message:
-        "skills.directories references user-supplied skill files in the V0 sandbox that export does not copy. Mount a volume or build a derived v1 image providing these paths, or update agent.skills.directories to match the destination mount target.",
-      value: {
-        ...(skills.configuredFolders.length > 0 ? { folders: skills.configuredFolders } : {}),
-        skills: skills.enabledSkills.map((entry) => ({
-          name: entry.name,
-          path: entry.path,
-          files: entry.files,
-        })),
-      },
-    });
-  }
-  for (const unresolved of skills.unresolvedDirectories) {
-    found.push(
-      omitted(
-        unresolved.field,
-        `${unresolved.reason}; mount a prepared directory at an absolute sandbox path and add it to agent.skills.directories.`,
-        unresolved.path,
-      ),
-    );
-  }
-  for (const disabled of skills.disabledSkills) {
-    found.push(
-      omitted(
-        disabled.field,
-        "disabled skills are left out of agent.skills.directories.",
-        disabled.name,
-      ),
-    );
-  }
-  if (skills.unsupportedBundledReason) {
-    found.push(omitted("skills.bundled", skills.unsupportedBundledReason));
-  }
-  return found;
-}
-
 function remoteMcpServerMessage(server: VerifiedRemoteMcpServer): string {
   if (server.credential) {
     return `${server.sourceField} connects to an externally operated MCP service. Export the host variable referenced by spec.integrations.${server.credential.integrationName} and verify service reachability and adapter limits.`;
@@ -296,30 +256,14 @@ function mcpOmissions(mcp: VerifiedExportAgentTooling["mcp"]): ExportOmission[] 
   return found;
 }
 
-function toolAndPluginOmissions(
-  toolSettings: VerifiedExportAgentTooling["toolSettings"],
-): ExportOmission[] {
-  const found: ExportOmission[] = [];
-  for (const entry of toolSettings.omittedToolSettings) {
-    found.push(omitted(entry.field, entry.reason));
-  }
-  for (const plugin of toolSettings.omittedPlugins) {
-    found.push(
-      omitted(plugin.sourceField, plugin.reason, {
-        id: plugin.id,
-        ...(plugin.path ? { path: plugin.path } : {}),
-      }),
-    );
-  }
-  return found;
-}
-
-function agentToolingOmissions(source: VerifiedExportSource): ExportOmission[] {
-  if (!source.agentTooling) return [];
+function hostMountOmissions(source: VerifiedExportSource): ExportOmission[] {
+  if (source.hostMounts === undefined) return [];
   return [
-    ...skillOmissions(source.agentTooling.skills),
-    ...mcpOmissions(source.agentTooling.mcp),
-    ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+    omitted(
+      "hostMounts",
+      "by default, OpenShell mounts only approved volumes or PVCs into a v1 sandbox, not host directories. Ask the platform operator for storage that holds these files, mounted read-only at each target.",
+      source.hostMounts,
+    ),
   ];
 }
 
@@ -387,7 +331,7 @@ function openClawSearchReview(
     {
       field: "webSearch",
       kind: "review",
-      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawSearchPluginVolume(documentUid)} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
+      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put @openclaw/${provider}-plugin at the image's OpenClaw version in the volume's ${provider} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.`,
     },
     {
       field: "webSearch.provider",
@@ -397,22 +341,63 @@ function openClawSearchReview(
   ];
 }
 
-function endpointMarkers(source: VerifiedExportSource): {
+/** How the operator prepares an OpenClaw channel plugin that v1's image lacks. */
+function channelPluginReview(
+  plugin: MessagingExport["plugins"][number],
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission {
+  const field = `messaging.channels.${plugin.channel}.plugin`;
+  return {
+    field,
+    kind: "review",
+    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put ${plugin.package} at the image's OpenClaw version in the volume's ${plugin.id} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.${plugin.preparation ? ` ${plugin.preparation}` : ""}`,
+  };
+}
+
+/** Entries the export leaves out: provider-composed, channel-dropped, and migrated MCP bridges. */
+function isLeftOutPolicy(name: string, droppedPolicies: ReadonlySet<string>): boolean {
+  return isOpenShellProviderRule(name) || droppedPolicies.has(name);
+}
+
+function droppedPolicyNames(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set<string>([...channelPolicies, ...migratedMcpPolicyKeys(source)]);
+}
+
+function collectNetworkMarkers(
+  network: { endpoints?: unknown },
+  unboundChannel: boolean,
+  tls: Set<unknown>,
+): boolean {
+  let hasCredentialBinding = false;
+  for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
+    const record = endpoint as { tls?: unknown; credential_binding?: unknown };
+    if (unboundChannel && record.credential_binding !== undefined) continue;
+    tls.add(record.tls);
+    if (record.credential_binding !== undefined) hasCredentialBinding = true;
+  }
+  return hasCredentialBinding;
+}
+
+function endpointMarkers(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+): {
   readonly tls: Set<unknown>;
   readonly hasCredentialBinding: boolean;
 } {
-  const dropped = migratedMcpPolicyKeys(source);
+  const dropped = droppedPolicyNames(source, messaging.droppedPolicies);
   const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
     .network_policies;
   const tls = new Set<unknown>();
   let hasCredentialBinding = false;
   for (const [name, network] of Object.entries(networks ?? {})) {
-    // Provider-composed and migrated MCP bridge entries are not exported, so their markers are not changed.
-    if (isOpenShellProviderRule(name) || dropped.has(name)) continue;
-    for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
-      const record = endpoint as { tls?: unknown; credential_binding?: unknown };
-      tls.add(record.tls);
-      if (record.credential_binding !== undefined) hasCredentialBinding = true;
+    // Entries the export leaves out keep their markers, so no change is reported for them.
+    if (isLeftOutPolicy(name, dropped)) continue;
+    if (collectNetworkMarkers(network, messaging.unboundPolicies.has(name), tls)) {
+      hasCredentialBinding = true;
     }
   }
   return { tls, hasCredentialBinding };
@@ -442,10 +427,15 @@ function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
   );
 }
 
-function binaryReview(source: VerifiedExportSource): ExportOmission[] {
-  // The exported entries: provider-composed, migrated MCP bridge, and approval-only entries are not written.
-  const networks = exportedExplicitPolicy(source.policy, migratedMcpPolicyKeys(source))
-    .network_policies as Record<string, { binaries?: unknown }> | undefined;
+function binaryReview(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
+  // The exported entries: provider-composed, channel-dropped, and migrated MCP bridge entries are not written.
+  const networks = exportedExplicitPolicy(
+    source.policy,
+    droppedPolicyNames(source, channelPolicies),
+  ).network_policies as Record<string, { binaries?: unknown }> | undefined;
   const paths = new Set<string>();
   for (const network of Object.values(networks ?? {})) {
     if (!Array.isArray(network.binaries)) continue;
@@ -466,8 +456,8 @@ function binaryReview(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
-function policyChanges(source: VerifiedExportSource): ExportOmission[] {
-  const { tls, hasCredentialBinding } = endpointMarkers(source);
+function policyChanges(source: VerifiedExportSource, messaging: MessagingExport): ExportOmission[] {
+  const { tls, hasCredentialBinding } = endpointMarkers(source, messaging);
   const tlsField = "network_policies[].endpoints[].tls";
   return [
     ...(hasCredentialBinding
@@ -507,25 +497,107 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
+export const V1_MIGRATION_WORKSPACE_FILES_URL =
+  "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward";
+
+function skillOmissions(
+  skills: VerifiedExportAgentTooling["skills"],
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  if (skills.enabledSkills.length > 0) {
+    const folderLabel = exportedSkillsDir ?? "<skills-dir>";
+    found.push({
+      field: "skills.directories",
+      kind: "review",
+      message: `Review the exported skills folder (${folderLabel}) and place it on a volume mounted at ${EXPORTED_SKILLS_MOUNT_TARGET} before applying this configuration; see ${V1_MIGRATION_WORKSPACE_FILES_URL}.`,
+      value: {
+        mountTarget: EXPORTED_SKILLS_MOUNT_TARGET,
+        ...(exportedSkillsDir ? { skillsDir: exportedSkillsDir } : {}),
+        count: skills.enabledSkills.length,
+      },
+    });
+  }
+  for (const unresolved of skills.unresolvedDirectories) {
+    found.push(
+      omitted(
+        unresolved.field,
+        `${unresolved.reason}; copy the skill into the exported skills folder mounted at ${EXPORTED_SKILLS_MOUNT_TARGET}.`,
+        unresolved.path,
+      ),
+    );
+  }
+  for (const disabled of skills.disabledSkills) {
+    found.push(
+      omitted(
+        disabled.field,
+        "disabled skills are left out of the exported skills folder.",
+        disabled.name,
+      ),
+    );
+  }
+  if (skills.unsupportedBundledReason) {
+    found.push(omitted("skills.bundled", skills.unsupportedBundledReason));
+  }
+  return found;
+}
+
+function toolAndPluginOmissions(
+  toolSettings: VerifiedExportAgentTooling["toolSettings"],
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  for (const entry of toolSettings.omittedToolSettings) {
+    found.push(omitted(entry.field, entry.reason));
+  }
+  for (const plugin of toolSettings.omittedPlugins) {
+    found.push(
+      omitted(plugin.sourceField, plugin.reason, {
+        id: plugin.id,
+        ...(plugin.path ? { path: plugin.path } : {}),
+      }),
+    );
+  }
+  return found;
+}
+
+function agentToolingOmissions(
+  source: VerifiedExportSource,
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  if (!source.agentTooling) return [];
+  return [
+    ...(source.agent === "langchain-deepagents-code"
+      ? []
+      : skillOmissions(source.agentTooling.skills, exportedSkillsDir)),
+    ...mcpOmissions(source.agentTooling.mcp),
+    ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+  ];
+}
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
- * values the export rewrote to their v1 spelling.
+ * values the export rewrote to their v1 spelling. `messaging` is the source's channel mapping,
+ * which the caller computes once for the document and the report.
  */
 export function exportOmissions(
   source: VerifiedExportSource,
   documentUid: NemoClawConfigDocumentUid,
+  messaging: MessagingExport,
   pins: ExportImagePins = NO_IMAGE_PINS,
+  exportedSkillsDir?: string,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
-    ...agentToolingOmissions(source),
+    ...agentToolingOmissions(source, exportedSkillsDir),
+    ...hostMountOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),
+    ...messaging.notes,
+    ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
-    ...binaryReview(source),
-    ...policyChanges(source),
+    ...binaryReview(source, messaging.droppedPolicies),
+    ...policyChanges(source, messaging),
   ];
 }

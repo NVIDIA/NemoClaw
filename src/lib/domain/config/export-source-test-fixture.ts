@@ -13,6 +13,7 @@ import {
 } from "../mcp-credential-target";
 import type { ObservedExportAgentTooling, ObservedStdioMcpServer } from "./export-tooling-evidence";
 import { verifyExportSource } from "./verify-export-source";
+import { verifyAgentTooling } from "./verify-agent-tooling";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
 import {
@@ -409,7 +410,7 @@ export function verify(
       ? { ...identity, kind: "verified", canonical: canonicalPolicy }
       : { ...identity, kind: "not-representable" },
   } as QualifiedExportSnapshot;
-  return verifyExportSource(requestedSandboxName, qualified);
+  return verifyExportSource(requestedSandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 export function changeRetainedProfile(
@@ -949,13 +950,7 @@ function dcodeToolingSnapshot() {
     policy: { ...base.policy, document: toolingBridgePolicy("alpha") },
     agentTooling: emptyObservedTooling({
       skills: {
-        enabledSkills: [
-          {
-            name: "repo-helper",
-            path: "/sandbox/.deepagents/agent/skills/repo-helper",
-            files: ["SKILL.md"],
-          },
-        ],
+        enabledSkills: [],
         configuredFolders: [],
         unresolvedDirectories: [],
         disabledSkills: [],

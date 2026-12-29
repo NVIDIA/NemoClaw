@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { NEMOCLAW_CONFIG_KIND } from "./model";
+import type { WebSearchProvider } from "../inference/web-search/provider";
 
 export const V1ALPHA1_EXPORT_API_VERSION = "nemoclaw.nvidia.com/v1alpha1" as const;
 
@@ -108,7 +109,7 @@ export interface V1Alpha1ExportAgent {
   readonly auth?: Readonly<{ method: "api-key" }>;
   readonly integrationRefs?: readonly string[];
   readonly tools?: Readonly<V1Alpha1ExportTools>;
-  readonly skills?: Readonly<V1Alpha1ExportSkills>;
+  readonly skills?: V1Alpha1ExportSkills;
   readonly mcp?: Readonly<{ servers: Readonly<Record<string, V1Alpha1ExportMcpServer>> }>;
 }
 
@@ -124,17 +125,62 @@ export type V1Alpha1FabricHarnessKind =
   | "nvidia.fabric.hermes"
   | "nvidia.fabric.openclaw";
 
+/** A messaging channel whose key OpenShell holds, named after the channel. */
+export type V1Alpha1ExportMessagingChannel = "telegram" | "discord" | "slack" | "teams";
+
+/** A channel's integrations: one named after the channel, and one for Slack's app-level token. */
+export type V1Alpha1ExportMessagingIntegration = V1Alpha1ExportMessagingChannel | "slack-app";
+
+/** The integrations an export can write: a search provider's or a messaging channel's API. */
+export type V1Alpha1ExportIntegrationName =
+  | `${WebSearchProvider}-search`
+  | V1Alpha1ExportMessagingIntegration;
+
+/** OpenClaw's reference to a channel credential: the variable name, never the value. */
+export type V1Alpha1ExportChannelSecretRef = Readonly<{
+  source: "env";
+  provider: "default";
+  id: string;
+}>;
+
+/**
+ * Native messaging settings, which the Fabric adapters pass to the harness unchanged: OpenClaw's
+ * channels and bindings under `channel_config`, or Hermes's platforms and per-platform rules.
+ */
+export type V1Alpha1ExportMessagingSettings = Readonly<{
+  channel_config?: Readonly<{
+    channels: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+    bindings: readonly Readonly<{ agentId: string; match: Readonly<{ channel: string }> }>[];
+  }>;
+  /** Teams keeps its settings under `extra`; the other platforms have a block of their own. */
+  platforms?: Readonly<
+    Record<string, Readonly<{ enabled: true; extra?: Readonly<Record<string, unknown>> }>>
+  >;
+  telegram?: Readonly<Record<string, unknown>>;
+  discord?: Readonly<Record<string, unknown>>;
+  slack?: Readonly<Record<string, unknown>>;
+  /** OpenClaw's start deadline in seconds, raised for a channel plugin that loads slowly. */
+  startup_timeout_seconds?: number;
+}>;
+
 export type V1Alpha1ExportInterfaces = Readonly<{
   dashboard?: Readonly<{ port: number }>;
   terminal?: Readonly<{ port: number }>;
 }>;
 
-/** Harness settings passed to the selected Fabric adapter. */
-export type V1Alpha1ExportHarnessSettings = Readonly<{
-  interfaces?: V1Alpha1ExportInterfaces;
-  tools?: Readonly<Record<string, unknown>>;
-  plugins?: Readonly<Record<string, unknown>>;
-}>;
+/** An OpenClaw plugin the v1 image lacks, which the sandbox loads from a prepared volume. */
+export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord" | "slack" | "msteams";
+
+/**
+ * Harness settings passed to the selected Fabric adapter: the interfaces it serves, native tool
+ * and plugin controls, and each harness's messaging channels.
+ */
+export type V1Alpha1ExportHarnessSettings = V1Alpha1ExportMessagingSettings &
+  Readonly<{
+    interfaces?: V1Alpha1ExportInterfaces;
+    tools?: Readonly<Record<string, unknown>>;
+    plugins?: Readonly<Record<string, unknown>>;
+  }>;
 
 interface V1Alpha1ExportHarness {
   readonly kind: V1Alpha1FabricHarnessKind;
@@ -150,11 +196,21 @@ export type V1Alpha1ExportVolumeMount = Readonly<{
   read_only: true;
 }>;
 
+/**
+ * A loopback port in the sandbox that the gateway serves at a URL it reports. A webhook's caller
+ * signs its requests with a bearer token, which the listener checks, so the gateway passes it on.
+ */
+export type V1Alpha1ExportServiceExposure = Readonly<{
+  targetPort: number;
+  authorizationMode: "BEARER_PASSTHROUGH";
+}>;
+
 export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
   Readonly<{
     harness: V1Alpha1ExportHarness;
     image: Readonly<{ ref: string }>;
     driverConfig?: Readonly<{ docker: Readonly<{ mounts: readonly V1Alpha1ExportVolumeMount[] }> }>;
+    serviceExposures?: Readonly<Record<string, V1Alpha1ExportServiceExposure>>;
     agent: Readonly<V1Alpha1ExportAgent>;
   }>;
 
@@ -172,9 +228,14 @@ export type V1Alpha1ApiIntegration = Readonly<{
   kind: "api";
   endpoints: readonly string[];
   credential: Readonly<{ env: string }>;
-  sandboxEnv?: string;
-  authStyle?: "bearer" | "header";
+  /** The variable the harness's client reads; it holds a placeholder, never the key. */
+  sandboxEnv: string;
+  /** Omitted for bearer, v1's default. `pathSubtree` sends the key in paths under `pathTemplate`. */
+  authStyle?: "bearer" | "header" | "pathSubtree";
   headerName?: string;
+  /** An absolute path with `{credential}` once, such as Telegram's `/bot{credential}`. */
+  pathTemplate?: string;
+  /** Omitted when an endpoint is a WebSocket or subtree MCP API: v1 then grants each endpoint's path subtree. */
   rules?: readonly V1Alpha1ExportApiRule[];
 }>;
 

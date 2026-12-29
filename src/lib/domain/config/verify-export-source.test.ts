@@ -732,7 +732,6 @@ describe("config export source verification (#10938)", () => {
         agent: "unsupported-agent",
         fromDockerfile: "/tmp/Dockerfile",
         sandboxGpuEnabled: true,
-        hostMounts: [{ source: "/host", target: "/sandbox", readOnly: true }],
         observabilityEnabled: true,
         webSearchEnabled: true,
         messaging: { configured: {} } as never,
@@ -746,10 +745,9 @@ describe("config export source verification (#10938)", () => {
       expect.arrayContaining([
         "spec.sandboxes[].runtime.customImage",
         "spec.sandboxes[].runtime.gpu",
-        "spec.sandboxes[].mounts",
         "spec.sandboxes[].observability",
         "source.webSearch",
-        "spec.sandboxes[].integrations.messaging",
+        "source.messaging",
         "spec.sandboxes[].harness.kind",
         "spec.inferenceProviders",
       ]),
@@ -1212,6 +1210,7 @@ describe("dashboard settings export", () => {
     });
     expect(document.spec.sandboxes.alpha!.agent).toEqual({
       name: "primary",
+      skills: { bundled: { enabled: true } },
       inference: {
         routes: [
           { name: "primary", providerRef: "hosted-openai-api", overrides: { model: "gpt-5" } },

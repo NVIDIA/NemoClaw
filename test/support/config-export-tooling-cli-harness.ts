@@ -12,6 +12,7 @@ import {
   buildAgentToolingInspectCommand,
   parseAgentToolingInspectOutput,
 } from "../../src/lib/adapters/config/live-export-agent-tooling-scripts.ts";
+import type { SandboxDownloadOptions } from "../../src/lib/actions/sandbox/download.ts";
 import type { ObservedExportSnapshot } from "../../src/lib/domain/config/export-evidence.ts";
 import type { ObservedExportAgentTooling } from "../../src/lib/domain/config/export-tooling-evidence.ts";
 import {
@@ -34,6 +35,7 @@ export const CLI_EMBEDDED_URL_SECRET_CANARY = "test-fake-embedded-url-secret-can
 
 export type CliToolingScenario =
   | "valid"
+  | "duplicate-skill-name"
   | "mcp-restricted-bridge"
   | "deny-tools-bridge"
   | "drifted-mcp-url"
@@ -104,6 +106,11 @@ function populateSandboxFilesystem(
       path.join(skillDir, "scripts", "run.sh"),
       `#!/bin/sh\necho ${CLI_SKILL_SECRET_CANARY}\n`,
     );
+    if (scenario === "duplicate-skill-name") {
+      const dupDir = path.join(sandboxRoot, ".openclaw", "skills", "triage-helper-copy");
+      fs.mkdirSync(dupDir, { recursive: true });
+      fs.writeFileSync(path.join(dupDir, "SKILL.md"), "---\nname: triage-helper\n---\nDuplicate\n");
+    }
     const servers: Record<string, unknown> = {
       zephyr: {
         transport: "sse",
@@ -128,7 +135,7 @@ function populateSandboxFilesystem(
         url: bookingsUrl,
         headers: {
           Authorization:
-            scenario === "valid"
+            scenario === "valid" || scenario === "duplicate-skill-name"
               ? "Bearer ${BOOKINGS_API_KEY}"
               : "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY",
         },
@@ -176,6 +183,16 @@ function populateSandboxFilesystem(
       path.join(sandboxRoot, ".hermes", "skills", ".bundled_manifest"),
       JSON.stringify({ "bundled-core/SKILL.md": "0123456789abcdef" }),
     );
+    const extraDirsBlock: string[] = [];
+    if (scenario === "duplicate-skill-name") {
+      const extDir = path.join(sandboxRoot, "extra-hermes-skills", "user-audit-dup");
+      fs.mkdirSync(extDir, { recursive: true });
+      fs.writeFileSync(path.join(extDir, "SKILL.md"), "---\nname: user-audit\n---\nDuplicate\n");
+      extraDirsBlock.push(
+        "  external_dirs:",
+        `    - ${path.join(sandboxRoot, "extra-hermes-skills")}`,
+      );
+    }
     const mcpBlock =
       scenario === "orphan-mcp-provider"
         ? []
@@ -184,7 +201,7 @@ function populateSandboxFilesystem(
             "  bookings:",
             `    url: ${JSON.stringify(bookingsUrl)}`,
             "    headers:",
-            scenario === "valid"
+            scenario === "valid" || scenario === "duplicate-skill-name"
               ? '      Authorization: "Bearer ${BOOKINGS_API_KEY}"'
               : '      Authorization: "Bearer openshell:resolve:env:v1_BOOKINGS_API_KEY"',
           ];
@@ -197,6 +214,7 @@ function populateSandboxFilesystem(
         "skills:",
         "  disabled:",
         "    - bundled-core",
+        ...extraDirsBlock,
         ...mcpBlock,
         "plugins:",
         "  auto_apply: false",
@@ -269,7 +287,7 @@ function buildRawSnapshotForFilesystem(
     executeRealSandboxInspect(agent, sandboxRoot),
     sandboxRoot,
   );
-  const usesManagedBridge = scenario !== "valid";
+  const usesManagedBridge = scenario !== "valid" && scenario !== "duplicate-skill-name";
   const mcpProviders = usesManagedBridge
     ? [
         {
@@ -383,23 +401,45 @@ export interface CliToolingE2eOutcome {
   readonly outputExists: boolean;
   readonly outputMode: number | null;
   readonly publishedYaml: string;
+  readonly skillsDirExists: boolean;
+  readonly exportedSkillFiles: readonly string[];
   readonly readCount: number;
   readonly stderr: string;
   readonly stdout: string;
 }
 
+function listExportedFiles(rootDir: string): string[] {
+  if (!fs.existsSync(rootDir)) return [];
+  const results: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, nextRel);
+      else if (entry.isFile()) results.push(nextRel);
+    }
+  };
+  walk(rootDir, "");
+  return results.sort();
+}
+
 export async function runConfigExportCliRoundtrip(
   installReader: (reader: { read: () => Promise<ObservedExportSnapshot> }) => void,
+  installDownload: (download: (opts: SandboxDownloadOptions) => Promise<unknown>) => void,
   options: {
     readonly agent: ToolingAgent;
     readonly scenario?: CliToolingScenario;
     readonly extraArgs?: readonly string[];
+    readonly customSkillsDirName?: string;
   },
 ): Promise<CliToolingE2eOutcome> {
   const scenario = options.scenario ?? "valid";
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cli-tooling-e2e-"));
   const sandboxRoot = path.join(workDir, "sandbox");
   const outputPath = path.join(workDir, "exported.yaml");
+  const skillsDir = options.customSkillsDirName
+    ? path.join(workDir, options.customSkillsDirName)
+    : path.join(workDir, "exported-skills");
   fs.mkdirSync(sandboxRoot, { recursive: true });
   populateSandboxFilesystem(options.agent, sandboxRoot, scenario);
 
@@ -409,6 +449,13 @@ export async function runConfigExportCliRoundtrip(
       readCount += 1;
       return buildRawSnapshotForFilesystem(options.agent, sandboxRoot, scenario);
     },
+  });
+  installDownload(async (opts) => {
+    const localSource = opts.sandboxPath.startsWith("/sandbox/")
+      ? path.join(sandboxRoot, opts.sandboxPath.slice("/sandbox/".length))
+      : opts.sandboxPath;
+    fs.cpSync(localSource, opts.hostDest!, { recursive: true });
+    return { sandboxPath: opts.sandboxPath, hostDest: opts.hostDest! };
   });
 
   let stdout = "";
@@ -432,11 +479,15 @@ export async function runConfigExportCliRoundtrip(
     stderr += `${args.map(String).join(" ")}\n`;
   };
 
+  const args = [
+    "alpha",
+    "--output",
+    outputPath,
+    ...(options.customSkillsDirName ? ["--skills-dir", skillsDir] : []),
+    ...(options.extraArgs ?? []),
+  ];
   try {
-    await ConfigExportCommand.run(
-      ["alpha", "--output", outputPath, ...(options.extraArgs ?? [])],
-      process.cwd(),
-    );
+    await ConfigExportCommand.run(args, process.cwd());
   } catch (error) {
     exitError = error instanceof Error ? error : new Error(String(error));
   } finally {
@@ -448,6 +499,8 @@ export async function runConfigExportCliRoundtrip(
   const outputExists = fs.existsSync(outputPath);
   const outputMode = outputExists ? fs.lstatSync(outputPath).mode & 0o777 : null;
   const publishedYaml = outputExists ? fs.readFileSync(outputPath, "utf8") : "";
+  const skillsDirExists = fs.existsSync(skillsDir);
+  const exportedSkillFiles = listExportedFiles(skillsDir);
   fs.rmSync(workDir, { force: true, recursive: true });
 
   return {
@@ -455,6 +508,8 @@ export async function runConfigExportCliRoundtrip(
     outputExists,
     outputMode,
     publishedYaml,
+    skillsDirExists,
+    exportedSkillFiles,
     readCount,
     stderr,
     stdout,

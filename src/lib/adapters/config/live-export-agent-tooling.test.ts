@@ -337,7 +337,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     ]);
   });
 
-  it("inspects Deep Agents skills and detects native vs legacy MCP conflicts via uv python", () => {
+  it("inspects Deep Agents MCP servers without exporting skills and detects native vs legacy MCP conflicts via uv python", () => {
     const root = makeSandboxRoot();
     const dcodeDir = path.join(root, ".deepagents");
     const skillDir = path.join(dcodeDir, "agent", "skills", "code-audit");
@@ -372,9 +372,7 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
     const stdout = runPythonInspect(pythonCode);
     const parsed = parseAgentToolingInspectOutput("langchain-deepagents-code", stdout);
 
-    expect(parsed.skills.enabledSkills).toEqual([
-      { name: "code-audit", path: skillDir, files: ["SKILL.md"] },
-    ]);
+    expect(parsed.skills.enabledSkills).toEqual([]);
     expect(parsed.legacyMcpConflict).toBe("kb");
     expect(parsed.mcpServers).toHaveLength(1);
     expect(parsed.mcpServers[0]).toMatchObject({

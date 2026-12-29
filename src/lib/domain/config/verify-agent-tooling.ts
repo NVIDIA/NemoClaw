@@ -7,14 +7,14 @@ import {
   isValidNemoClawBoundedText,
   isValidNemoClawInferenceEndpoint,
 } from "../../config/model";
-import type {
-  CanonicalExportPolicy,
-  ExportFinding,
-  ExportSourceFailureCategory,
-  ObservedExportRegistry,
-  QualifiedExportSnapshot,
+import {
+  exportWebSearchBinding,
+  normalizedHermesToolGateways,
+  type CanonicalExportPolicy,
+  type ExportFinding,
+  type ExportSourceFailureCategory,
+  type QualifiedExportSnapshot,
 } from "./export-evidence";
-import { exportWebSearchBinding } from "./export-evidence";
 import { isOpenShellProviderRule } from "./export-document";
 import {
   HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
@@ -28,7 +28,6 @@ import {
   hasCredentialBearingMcpUrl,
   hasMcpHeaderTemplateSyntax,
   isAllowedMcpCredentialHeaderName,
-  isHermesToolGatewayPreset,
   isMcpBridgeProviderCandidate,
   isProvenSafeMcpLiteralHeader,
   isProvenSafeMcpStdioArg,
@@ -50,45 +49,14 @@ import {
   type VerifiedStdioMcpServer,
 } from "./export-tooling-evidence";
 
+const SAFE_EXPORT_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+
 function finding(
   field: string,
   category: ExportSourceFailureCategory,
   diagnostic: string,
 ): ExportFinding {
   return { field, category, diagnostic };
-}
-
-export function normalizedHermesToolGateways(entry: ObservedExportRegistry): {
-  readonly gateways: readonly HermesToolGatewayPreset[];
-  readonly findings: ExportFinding[];
-} {
-  const raw = entry.hermesToolGateways;
-  if (!raw || raw.length === 0) return { gateways: [], findings: [] };
-  if (entry.agent !== "hermes") {
-    return {
-      gateways: [],
-      findings: [
-        finding(
-          "source.registry",
-          "unsupported",
-          "V1 export does not support stale agent-specific registry state.",
-        ),
-      ],
-    };
-  }
-  if (!raw.every(isHermesToolGatewayPreset)) {
-    return {
-      gateways: [],
-      findings: [
-        finding(
-          "spec.sandboxes[].agent.tools",
-          "unsupported",
-          "V1 export does not support enabled Hermes tool gateways.",
-        ),
-      ],
-    };
-  }
-  return { gateways: [...new Set(raw)].sort(), findings: [] };
 }
 
 interface PolicyMcpBridgeSummary {
@@ -1008,7 +976,7 @@ function verifyHermesGatewayProviderAttachment(
   providersByName: ReadonlyMap<string, ObservedExportMcpProvider>,
 ): { readonly providerNames: string[]; readonly findings: ExportFinding[] } {
   const name = deriveHermesToolGatewayProviderName(snapshot.sandboxName);
-  const attached = snapshot.sandbox.providerNames.includes(name);
+  const attached = snapshot.sandbox?.providerNames.includes(name) ?? false;
   if (!attached) return { providerNames: [], findings: [] };
   if (gateways.length === 0) {
     return {
@@ -1057,7 +1025,7 @@ function checkOrphanedMcpState(
   matchedProviders: ReadonlySet<string>,
 ): ExportFinding[] {
   const unmatchedBridge = [...bridges.keys()].some((key) => !matchedBridges.has(key));
-  const candidateProviders = snapshot.sandbox.providerNames.filter((name) =>
+  const candidateProviders = (snapshot.sandbox?.providerNames ?? []).filter((name) =>
     isMcpBridgeProviderCandidate(snapshot.sandboxName, name),
   );
   const unmatchedProvider = candidateProviders.some((name) => !matchedProviders.has(name));
@@ -1077,7 +1045,7 @@ function createRemoteContext(
   bridges: ReadonlyMap<string, PolicyMcpBridgeSummary>,
   providersByName: ReadonlyMap<string, ObservedExportMcpProvider>,
 ): RemoteMcpContext {
-  const search = exportWebSearchBinding(snapshot.registry);
+  const search = snapshot.registry ? exportWebSearchBinding(snapshot.registry) : null;
   const takenIntegrationNames = new Set<string>(search ? [`${search.provider}-search`] : []);
   const claimedSandboxEnvs = new Set<string>(search ? [search.credentialEnv] : []);
   return {
@@ -1092,26 +1060,67 @@ function createRemoteContext(
   };
 }
 
+function hasDuplicateValidSkillName(
+  skills: ObservedExportAgentTooling["skills"]["enabledSkills"],
+): boolean {
+  const seenNames = new Set<string>();
+  for (const entry of skills) {
+    if (!SAFE_EXPORT_SKILL_NAME_RE.test(entry.name)) continue;
+    if (seenNames.has(entry.name)) return true;
+    seenNames.add(entry.name);
+  }
+  return false;
+}
+
+function validateEnabledSkills(
+  skills: ObservedExportAgentTooling["skills"]["enabledSkills"],
+): ExportFinding[] {
+  const findings: ExportFinding[] = [];
+  if (skills.some((entry) => !SAFE_EXPORT_SKILL_NAME_RE.test(entry.name))) {
+    findings.push({
+      field: "spec.sandboxes[].agent.skills",
+      category: "unsupported",
+      diagnostic:
+        "Enabled skill names must be single safe directory identifiers (letters, digits, '.', '_', or '-') to export into a shared skills folder.",
+    });
+  }
+  if (hasDuplicateValidSkillName(skills)) {
+    findings.push({
+      field: "spec.sandboxes[].agent.skills",
+      category: "ambiguous",
+      diagnostic:
+        "Multiple enabled skills share the same name; rename or disable duplicates before exporting.",
+    });
+  }
+  return findings;
+}
+
 function projectObservedSkills(
   observed: ObservedExportAgentTooling["skills"],
 ): VerifiedExportAgentTooling["skills"] {
   return {
-    enabledSkills: observed.enabledSkills.map((s) => ({
-      name: s.name,
-      path: s.path,
-      files: [...s.files],
-    })),
-    configuredFolders: [...observed.configuredFolders],
-    unresolvedDirectories: observed.unresolvedDirectories.map((d) => ({ ...d })),
-    disabledSkills: observed.disabledSkills.map((d) => ({ ...d })),
+    enabledSkills: observed.enabledSkills
+      .map((entry) => ({
+        name: entry.name,
+        path: entry.path,
+        files: [...entry.files].sort(),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)),
+    configuredFolders: [...new Set(observed.configuredFolders)].sort(),
+    unresolvedDirectories: [...observed.unresolvedDirectories].sort((a, b) =>
+      `${a.field}:${a.path}`.localeCompare(`${b.field}:${b.path}`),
+    ),
+    disabledSkills: [...observed.disabledSkills].sort((a, b) =>
+      `${a.field}:${a.name}`.localeCompare(`${b.field}:${b.name}`),
+    ),
     ...(observed.bundled
       ? {
           bundled: {
             ...(observed.bundled.enabled === undefined
               ? {}
               : { enabled: observed.bundled.enabled }),
-            ...(observed.bundled.include ? { include: [...observed.bundled.include] } : {}),
-            ...(observed.bundled.exclude ? { exclude: [...observed.bundled.exclude] } : {}),
+            ...(observed.bundled.include ? { include: [...observed.bundled.include].sort() } : {}),
+            ...(observed.bundled.exclude ? { exclude: [...observed.bundled.exclude].sort() } : {}),
           },
         }
       : {}),
@@ -1120,6 +1129,13 @@ function projectObservedSkills(
       : {}),
   };
 }
+
+const EMPTY_VERIFIED_SKILLS: VerifiedExportAgentTooling["skills"] = {
+  enabledSkills: [],
+  configuredFolders: [],
+  unresolvedDirectories: [],
+  disabledSkills: [],
+};
 
 function projectObservedToolSettings(
   observed: ObservedExportAgentTooling["toolSettings"],
@@ -1214,8 +1230,23 @@ function normalizedMcpServerCollisionFindings(
   return findings;
 }
 
+function verifyObservedSkills(
+  snapshot: QualifiedExportSnapshot,
+  observed: ObservedExportAgentTooling,
+):
+  | Readonly<{ ok: true; skills: VerifiedExportAgentTooling["skills"] }>
+  | Readonly<{ ok: false; findings: ExportFinding[] }> {
+  if (snapshot.registry?.agent === "langchain-deepagents-code") {
+    return { ok: true, skills: EMPTY_VERIFIED_SKILLS };
+  }
+  const findings = validateEnabledSkills(observed.skills.enabledSkills);
+  return findings.length > 0
+    ? { ok: false, findings }
+    : { ok: true, skills: projectObservedSkills(observed.skills) };
+}
+
 export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentToolingVerification {
-  const policy = snapshot.policy.kind === "verified" ? snapshot.policy.canonical : undefined;
+  const policy = snapshot.policy?.kind === "verified" ? snapshot.policy.canonical : undefined;
   const bridges = readPolicyMcpBridges(policy);
   const providersByName = new Map(
     (snapshot.mcpProviders ?? []).map((provider) => [provider.name, provider]),
@@ -1241,8 +1272,12 @@ export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentTool
     ...[...context.matchedProviders].sort(),
   ];
   if (!observed || findings.length > 0) return { findings, expectedExtraProviders };
+  const verifiedSkills = verifyObservedSkills(snapshot, observed);
+  if (!verifiedSkills.ok) {
+    return { findings: verifiedSkills.findings, expectedExtraProviders };
+  }
   const candidate: VerifiedExportAgentTooling = {
-    skills: projectObservedSkills(observed.skills),
+    skills: verifiedSkills.skills,
     mcp: { servers: mcpOutcome.verifiedServers, omittedServers: mcpOutcome.omittedServers },
     toolSettings: projectObservedToolSettings(observed.toolSettings),
   };

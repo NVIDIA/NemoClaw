@@ -4,17 +4,17 @@
 import fs from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
-import { summarizeV1Parse } from "../../support/v1-parse-consumer.ts";
+import { catalogueTargetsForChangedFiles } from "../../../tools/e2e/target-catalogue.mts";
+import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../../src/lib/domain/config/export-document.ts";
 import { document } from "./config-export-consumer-evidence-fixture.ts";
 import {
   passingDeepAgentsToolingEvidence,
   passingOpenClawToolingEvidence,
   renderToolingExport,
+  runInterruptedStagingReconciliationCheck,
   runLiveShellStagingRoundtrip,
   runMockedDeepAgentsToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
-  runInterruptedStagingReconciliationCheck,
   runPreexistingFixtureSkillOwnershipCheck,
   toolingSnapshot,
 } from "./config-export-tooling-fixture.ts";
@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
+  REGISTRY_FILE: "/unused-export-registry.json",
   load: mocks.load,
   save: mocks.save,
 }));
@@ -78,9 +79,21 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       expect(parsed.spec.sandboxes.alpha?.agent.mcp?.servers).toHaveProperty(
         OPENCLAW_TOOLING_MCP_SERVER,
       );
-      expect(parsed.spec.sandboxes.alpha?.agent.skills?.directories).toHaveLength(1);
+      expect(parsed.spec.sandboxes.alpha?.agent.skills?.directories).toEqual(
+        agent === "langchain-deepagents-code"
+          ? undefined
+          : [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
+      );
     },
   );
+
+  it("selects OpenClaw and Hermes live skill export targets when shared config export changes", () => {
+    expect(
+      catalogueTargetsForChangedFiles(["src/lib/actions/config/export-skills.ts"]).map(
+        (target) => target.id,
+      ),
+    ).toEqual(expect.arrayContaining(["openclaw-skill-cli", "security-posture-hermes"]));
+  });
 
   it("preserves secondary SSE MCP collision-free sandboxEnv and static custom headers in E2E parse", async () => {
     const raw = await renderToolingExport("openclaw");
@@ -215,10 +228,6 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
         stderr: "Config export failed (drifted).",
       });
     const disposables: Array<() => void> = [];
-    const parsedSummary = summarizeV1Parse({
-      revision: V1ALPHA1_CHECKED_REVISION,
-      document: JSON.parse(JSON.stringify(parseConfigExport(raw))),
-    });
 
     const outcome = await verifyHermesConfigExportLive({
       artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
@@ -229,7 +238,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       env: {},
       host: { command: mocks.command } as never,
       publishedTooling: {
-        skillDirectories: [{ skill: "/sandbox/.hermes/skills/user-audit" }],
+        skillDirectories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
         mcpServers,
         mcpIntegrations: {
           [`mcp-${OPENCLAW_TOOLING_MCP_SERVER}`]: {
@@ -246,7 +255,6 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       },
       redactionValues: [OPENCLAW_TOOLING_MCP_SECRET],
       sandboxName: "alpha",
-      validateWithPinnedV1: () => parsedSummary,
       releasePins: {
         latestStableRelease: async () => "v0.1.0",
         releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
@@ -266,7 +274,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     );
   });
 
-  it("verifies OpenClaw live tooling export, drifted refusal, and cleanup restoration", async () => {
+  it("verifies OpenClaw live tooling export, drifted refusal, missing copied skill rejection, and cleanup restoration", async () => {
     mocks.load.mockImplementation(() => ({
       sandboxes: {
         alpha: {
@@ -292,6 +300,12 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       ["alpha", "mcp", "remove"],
     ]);
     expect(run.sandboxShellCalls).toHaveLength(3);
+
+    const missingCopiedSkill = await runMockedOpenClawToolingLiveFixture({
+      omitCopiedSkillFile: true,
+    });
+    expect(missingCopiedSkill.result).toEqual({ passed: false });
+    expect(missingCopiedSkill.writtenJson[0]?.payload).toMatchObject({ skillsMatch: false });
   });
 
   it("restores openclaw.json when staging fails after backup creation", async () => {
@@ -446,8 +460,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
   it.each([
     "agentMatches",
     "cleanupSucceeded",
-    "consumerChecked",
-    "consumerPassed",
+    "imageMatches",
     "credentialValuesOmitted",
     "harnessToolSettingsMatch",
     "managedMcpIntegrationMatches",
@@ -596,7 +609,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     });
   });
 
-  it("refuses to overwrite or delete pre-existing Deep Agents and Hermes skill directories", () => {
+  it("refuses to overwrite or delete a pre-existing fixture skill directory", () => {
     expect(runPreexistingFixtureSkillOwnershipCheck()).toEqual({
       dcodeStageExit: 2,
       dcodeStageMentionsPath: true,
@@ -609,7 +622,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     });
   });
 
-  it("reconciles owned Deep Agents and Hermes fixture skills when staging throws after creating them", async () => {
+  it("reconciles owned fixture skills when staging throws after creating them", async () => {
     mocks.load.mockReturnValue({
       sandboxes: {
         alpha: {
