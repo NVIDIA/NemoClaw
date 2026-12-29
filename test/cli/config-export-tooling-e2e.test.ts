@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   createLiveExportSnapshotReader: vi.fn(),
   downloadFromSandbox: vi.fn(),
-  lookupV1ImagePin: vi.fn(),
+  lookupV1ImagePins: vi.fn(),
 }));
 
 vi.mock("../../src/lib/adapters/config/live-export-source", async (importOriginal) => ({
@@ -20,7 +20,7 @@ vi.mock("../../src/lib/actions/sandbox/download", async (importOriginal) => ({
 }));
 
 vi.mock("../../src/lib/adapters/config/v1-release-pins", () => ({
-  lookupV1ImagePin: mocks.lookupV1ImagePin,
+  lookupV1ImagePins: mocks.lookupV1ImagePins,
   latestV1Release: async () => undefined,
   isV1ReleaseTag: () => true,
 }));
@@ -38,7 +38,10 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.lookupV1ImagePin.mockResolvedValue({ kind: "asset-unavailable" });
+  mocks.lookupV1ImagePins.mockResolvedValue({
+    agent: { kind: "asset-unavailable" },
+    vllm: { kind: "asset-unavailable" },
+  });
 });
 
 describe("nemoclaw config export CLI skills end-to-end (#15306)", () => {
