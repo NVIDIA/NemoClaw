@@ -86,6 +86,7 @@ export const VerifiedToolSettingsSchema = Type.Object(
   {
     enabledTools: Type.Optional(Type.Array(BoundedString, { maxItems: 256 })),
     blockedTools: Type.Array(BoundedString, { maxItems: 256 }),
+    openclawToolSearch: Type.Optional(Type.Boolean()),
     openclawCodeMode: Type.Optional(Type.Boolean()),
     openclawNotifyOnExit: Type.Optional(Type.Boolean()),
     memoryCoreDreaming: Type.Optional(Type.Boolean()),
@@ -149,6 +150,7 @@ export interface ObservedExportAgentTooling {
   readonly toolSettings: Readonly<{
     enabledTools?: readonly string[];
     blockedTools: readonly string[];
+    openclawToolSearch?: boolean;
     openclawCodeMode?: boolean;
     openclawNotifyOnExit?: boolean;
     memoryCoreDreaming?: boolean;

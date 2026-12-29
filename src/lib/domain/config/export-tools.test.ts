@@ -294,4 +294,54 @@ describe("Classic tool disclosure, native tool settings, plugins, and Hermes gat
       tool_search: { enabled: false },
     });
   });
+
+  it("preserves OpenClaw sandbox tools.toolSearch: false even when registry toolDisclosure is progressive", async () => {
+    const overridden = await exportSnapshots([
+      {
+        ...snapshot({
+          registry: entry({
+            toolDisclosure: "progressive",
+            workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
+          }),
+        }),
+        agentTooling: emptyObservedTooling({
+          toolSettings: {
+            blockedTools: [],
+            openclawToolSearch: false,
+            omittedToolSettings: [],
+            omittedPlugins: [],
+          },
+        }),
+      },
+    ]);
+    expect(overridden.outcome.ok).toBe(true);
+    const overriddenDoc = asExportedConfig(YAML.parse(overridden.writeStdout.mock.calls[0]![0]));
+    expect(overriddenDoc.spec.sandboxes.alpha?.harness.settings?.tools).toEqual({
+      toolSearch: false,
+    });
+
+    const structured = await exportSnapshots([
+      {
+        ...snapshot({
+          registry: entry({
+            toolDisclosure: "progressive",
+            workload: managedWorkload(profileInput({ toolDisclosure: "progressive" })),
+          }),
+        }),
+        agentTooling: emptyObservedTooling({
+          toolSettings: {
+            blockedTools: [],
+            openclawToolSearch: true,
+            omittedToolSettings: [],
+            omittedPlugins: [],
+          },
+        }),
+      },
+    ]);
+    expect(structured.outcome.ok).toBe(true);
+    const structuredDoc = asExportedConfig(YAML.parse(structured.writeStdout.mock.calls[0]![0]));
+    expect(structuredDoc.spec.sandboxes.alpha?.harness.settings?.tools).toEqual({
+      toolSearch: true,
+    });
+  });
 });

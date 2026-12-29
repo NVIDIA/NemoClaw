@@ -277,7 +277,11 @@ export function exportFabricAdapter(
 function openclawToolsSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
   const toolSettings = source.agentTooling?.toolSettings;
   const tools: Record<string, unknown> = {};
-  if (source.tools !== undefined) tools.toolSearch = source.tools.disclosure === "progressive";
+  if (toolSettings?.openclawToolSearch !== undefined) {
+    tools.toolSearch = toolSettings.openclawToolSearch;
+  } else if (source.tools !== undefined) {
+    tools.toolSearch = source.tools.disclosure === "progressive";
+  }
   if (toolSettings?.openclawCodeMode !== undefined) tools.codeMode = toolSettings.openclawCodeMode;
   if (toolSettings?.openclawNotifyOnExit !== undefined) {
     tools.exec = { notifyOnExit: toolSettings.openclawNotifyOnExit };
