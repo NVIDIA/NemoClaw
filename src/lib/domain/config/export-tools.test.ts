@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
-import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
-import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import { formatConfigExportFailure } from "../../cli/config-export-diagnostics";
 import { parseHermesToolGatewayPresetEnv } from "../../onboard/hermes-managed-tools";
 import {
@@ -26,9 +24,6 @@ import {
   profileInput,
   snapshot,
 } from "./export-source-test-fixture";
-
-const consumer = createV1ParseConsumer();
-afterAll(consumer.dispose);
 
 function headerLines(raw: string): string {
   return raw
@@ -244,63 +239,59 @@ describe("Classic tool disclosure, native tool settings, plugins, and Hermes gat
     expect(formatConfigExportFailure(failure)).toContain(`${field} (${category}):`);
   });
 
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses OpenClaw and Hermes tool settings and plugin controls with the pinned v1 SDK",
-    testTimeoutOptions(15 * 60_000),
-    async () => {
-      const openclaw = await exportSnapshots([
-        {
-          ...snapshot({
-            registry: entry({
-              toolDisclosure: "direct",
-              workload: managedWorkload(profileInput({ toolDisclosure: "direct" })),
-            }),
-          }),
-          agentTooling: emptyObservedTooling({
-            toolSettings: {
-              enabledTools: ["read"],
-              blockedTools: ["browser"],
-              openclawCodeMode: true,
-              openclawNotifyOnExit: false,
-              memoryCoreDreaming: true,
-              omittedToolSettings: [],
-              omittedPlugins: [],
-            },
-          }),
-        },
-      ]);
-      const hermes = await exportSnapshots([
-        {
-          ...hermesSnapshot({
+  it("emits canonical OpenClaw and Hermes tool settings and plugin controls in exported YAML", async () => {
+    const openclaw = await exportSnapshots([
+      {
+        ...snapshot({
+          registry: entry({
             toolDisclosure: "direct",
-            workload: managedWorkload(
-              { ...hermesProfileInput(), toolDisclosure: "direct" },
-              hermesImageRef,
-            ),
+            workload: managedWorkload(profileInput({ toolDisclosure: "direct" })),
           }),
-          agentTooling: emptyObservedTooling({
-            toolSettings: {
-              blockedTools: ["terminal"],
-              hermesPluginControls: { auto_apply: false, isolation: "in_process" },
-              omittedToolSettings: [],
-              omittedPlugins: [],
-            },
-          }),
-        },
-      ]);
+        }),
+        agentTooling: emptyObservedTooling({
+          toolSettings: {
+            enabledTools: ["read"],
+            blockedTools: ["browser"],
+            openclawCodeMode: true,
+            openclawNotifyOnExit: false,
+            memoryCoreDreaming: true,
+            omittedToolSettings: [],
+            omittedPlugins: [],
+          },
+        }),
+      },
+    ]);
+    const hermes = await exportSnapshots([
+      {
+        ...hermesSnapshot({
+          toolDisclosure: "direct",
+          workload: managedWorkload(
+            { ...hermesProfileInput(), toolDisclosure: "direct" },
+            hermesImageRef,
+          ),
+        }),
+        agentTooling: emptyObservedTooling({
+          toolSettings: {
+            blockedTools: ["terminal"],
+            hermesPluginControls: { auto_apply: false, isolation: "in_process" },
+            omittedToolSettings: [],
+            omittedPlugins: [],
+          },
+        }),
+      },
+    ]);
 
-      expect(openclaw.outcome.ok).toBe(true);
-      expect(hermes.outcome.ok).toBe(true);
-      const ocDoc = consumer.parse(openclaw.writeStdout.mock.calls[0]![0]).document;
-      const hmDoc = consumer.parse(hermes.writeStdout.mock.calls[0]![0]).document;
-      expect(ocDoc.spec.sandboxes.alpha.harness.settings.tools).toEqual({
-        toolSearch: false,
-        codeMode: true,
-        exec: { notifyOnExit: false },
-      });
-      expect(hmDoc.spec.sandboxes.alpha.harness.settings.tools).toEqual({
-        tool_search: { enabled: false },
-      });
-    },
-  );
+    expect(openclaw.outcome.ok).toBe(true);
+    expect(hermes.outcome.ok).toBe(true);
+    const ocDoc = asExportedConfig(YAML.parse(openclaw.writeStdout.mock.calls[0]![0]));
+    const hmDoc = asExportedConfig(YAML.parse(hermes.writeStdout.mock.calls[0]![0]));
+    expect(ocDoc.spec.sandboxes.alpha?.harness.settings?.tools).toEqual({
+      toolSearch: false,
+      codeMode: true,
+      exec: { notifyOnExit: false },
+    });
+    expect(hmDoc.spec.sandboxes.alpha?.harness.settings?.tools).toEqual({
+      tool_search: { enabled: false },
+    });
+  });
 });

@@ -7,8 +7,6 @@ import path from "node:path";
 import { liveTargetTimeoutContract } from "../../../tools/e2e/onboard-timeout-contract.mts";
 import { testTimeout } from "../../helpers/timeouts.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
-import { verifyDeepAgentsToolingConfigExportIfSelected } from "../fixtures/deepagents-tooling-config-export-live.ts";
 import { HOSTED_INFERENCE_SECRET } from "../fixtures/hosted-inference.ts";
 import { CLI_DIST_ENTRYPOINT, CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
 import {
@@ -82,7 +80,6 @@ for (const [targetIndex, target] of listTargets().entries()) {
       lifecycle,
       onboard,
       progress,
-      sandbox,
       secrets,
       stateValidation,
     }) => {
@@ -123,6 +120,13 @@ for (const [targetIndex, target] of listTargets().entries()) {
       const instance = await onboard.from(ready, {
         sandboxName: `e2e-reg-${targetIndex.toString(36)}`,
         dcodeBaseImageReference,
+        // The config export phase checks how the export reports a host mount.
+        hostMount: true,
+        // The v1 export format cannot represent OpenClaw image input.
+        textOnlyInference:
+          target.configExport.expectation === "required" &&
+          (ready.onboarding === "cloud-openclaw" ||
+            ready.onboarding === "cloud-openclaw-policy-custom-missing-presets"),
         ...(timeoutContract.commandTimeoutMs === undefined
           ? {}
           : { timeoutMs: timeoutContract.commandTimeoutMs }),
@@ -159,17 +163,6 @@ for (const [targetIndex, target] of listTargets().entries()) {
       const validateConfigExport = async () => {
         progress.phase("validate the exported sandbox configuration");
         configExport = await configExportValidation.from(target, instance);
-        await verifyDeepAgentsToolingConfigExportIfSelected({
-          artifacts,
-          cleanup,
-          configExportClassification: configExport.classification,
-          env: buildAvailabilityProbeEnv(),
-          host,
-          redactionValues: secrets.redactionValues(),
-          sandbox,
-          sandboxName: instance.sandboxName,
-          targetId: target.id,
-        });
       };
       const runCloudChecks = async () => {
         progress.phase("run target-specific cloud checks");

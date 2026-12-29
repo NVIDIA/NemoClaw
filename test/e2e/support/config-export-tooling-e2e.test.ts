@@ -3,14 +3,14 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { catalogueTargetsForChangedFiles } from "../../../tools/e2e/target-catalogue.mts";
+import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../../src/lib/domain/config/export-document.ts";
 import {
-  passingDeepAgentsToolingEvidence,
   passingOpenClawToolingEvidence,
   renderToolingExport,
-  runLiveShellStagingRoundtrip,
-  runMockedDeepAgentsToolingLiveFixture,
-  runMockedOpenClawToolingLiveFixture,
   runInterruptedStagingReconciliationCheck,
+  runLiveShellStagingRoundtrip,
+  runMockedOpenClawToolingLiveFixture,
   runPreexistingFixtureSkillOwnershipCheck,
 } from "./config-export-tooling-fixture.ts";
 
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
+  REGISTRY_FILE: "/unused-export-registry.json",
   load: mocks.load,
   save: mocks.save,
 }));
@@ -49,7 +50,7 @@ beforeEach(() => {
 });
 
 describe("E2E config export skills schema and live fixture contracts (#15306)", () => {
-  it.each(["openclaw", "hermes", "langchain-deepagents-code"] as const)(
+  it.each(["openclaw", "hermes"] as const)(
     "validates the real %s skills export against the E2E v1alpha1 schema",
     async (agent) => {
       const raw = await renderToolingExport(agent);
@@ -57,12 +58,22 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
       const safety = inspectConfigExportArtifactSafety(raw, [], parsed);
 
       expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
-      expect(parsed.spec.sandboxes.alpha?.agent.skills?.directories).toHaveLength(1);
+      expect(parsed.spec.sandboxes.alpha?.agent.skills?.directories).toEqual([
+        { folder: EXPORTED_SKILLS_MOUNT_TARGET },
+      ]);
       expect(parsed.spec.sandboxes.alpha?.agent.skills?.duplicates).toBe("reject");
     },
   );
 
-  it("verifies OpenClaw live skills export and expected HTTP credential refusal", async () => {
+  it("selects OpenClaw and Hermes live skill export targets when shared config export changes", () => {
+    expect(
+      catalogueTargetsForChangedFiles(["src/lib/actions/config/export-skills.ts"]).map(
+        (target) => target.id,
+      ),
+    ).toEqual(expect.arrayContaining(["openclaw-skill-cli", "security-posture-hermes"]));
+  });
+
+  it("verifies OpenClaw live skills export, missing copied skill rejection, and expected HTTP credential refusal", async () => {
     mocks.load.mockImplementation(() => ({
       sandboxes: {
         alpha: {
@@ -79,6 +90,12 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
     expect(okRun.result).toEqual({ passed: true });
     expect(okRun.writtenJson[0]?.payload).toEqual(passingOpenClawToolingEvidence());
     expect(okRun.writtenText).toHaveLength(1);
+
+    const missingCopiedSkill = await runMockedOpenClawToolingLiveFixture({
+      omitCopiedSkillFile: true,
+    });
+    expect(missingCopiedSkill.result).toEqual({ passed: false });
+    expect(missingCopiedSkill.writtenJson[0]?.payload).toMatchObject({ skillsMatch: false });
 
     mocks.load.mockImplementation(() => ({
       sandboxes: {
@@ -116,8 +133,7 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
 
   it.each([
     "agentMatches",
-    "consumerChecked",
-    "consumerPassed",
+    "imageMatches",
     "credentialValuesOmitted",
     "harnessToolSettingsMatch",
     "reportLinesMatch",
@@ -170,40 +186,17 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
     );
   });
 
-  it("verifies Deep Agents Code live skill export and restoration", async () => {
-    const okRun = await runMockedDeepAgentsToolingLiveFixture({});
-    expect(okRun.result).toEqual({ passed: true });
-    expect(okRun.writtenJson[0]?.payload).toEqual(passingDeepAgentsToolingEvidence());
-    expect(okRun.writtenText).toHaveLength(1);
-    expect(okRun.sandboxShellCalls).toHaveLength(2);
-
-    const restoreFail = await runMockedDeepAgentsToolingLiveFixture({ restoreFails: true });
-    expect(restoreFail.result).toEqual({ passed: false });
-    expect(restoreFail.writtenText).toHaveLength(0);
-    expect(restoreFail.writtenJson[0]?.payload).toMatchObject({
-      cleanupSucceeded: false,
-    });
-  });
-
-  it("executes generated Hermes and Deep Agents live skill staging and restoration scripts end to end", async () => {
+  it("executes generated Hermes live skill staging and restoration scripts end to end", async () => {
     const outcome = await runLiveShellStagingRoundtrip();
     expect(outcome).toEqual({
-      dcodeCleanOk: true,
-      dcodeReportMatches: true,
-      dcodeSecretRedacted: true,
-      dcodeRestored: true,
       hermesReportMatches: true,
       hermesSecretRedacted: true,
       hermesSkillRemoved: true,
     });
   });
 
-  it("refuses to overwrite or delete pre-existing Deep Agents and Hermes skill directories", () => {
+  it("refuses to overwrite or delete a pre-existing Hermes skill directory", () => {
     expect(runPreexistingFixtureSkillOwnershipCheck()).toEqual({
-      dcodeStageExit: 2,
-      dcodeStageMentionsPath: true,
-      dcodeRestoreExit: 1,
-      dcodeSkillUnchanged: true,
       hermesStageExit: 2,
       hermesStageMentionsPath: true,
       hermesRestoreExit: 1,
@@ -211,7 +204,7 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
     });
   });
 
-  it("reconciles owned Deep Agents and Hermes fixture skills when staging throws after creating them", async () => {
+  it("reconciles an owned Hermes fixture skill when staging throws after creating it", async () => {
     mocks.load.mockReturnValue({
       sandboxes: {
         alpha: {
@@ -226,9 +219,6 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
       },
     });
     expect(await runInterruptedStagingReconciliationCheck()).toEqual({
-      dcodeCalls: 2,
-      dcodeError: "dcode stage transport interrupted",
-      dcodeDirAbsent: true,
       hermesCalls: 2,
       hermesError: "hermes stage transport interrupted",
       hermesDirAbsent: true,

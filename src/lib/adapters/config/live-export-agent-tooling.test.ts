@@ -143,27 +143,16 @@ describe("live-export-agent-tooling skills sandbox inspection (#15306)", () => {
     });
   });
 
-  it("inspects Deep Agents skills under .deepagents and .agents without leaking SKILL.md bodies", () => {
-    const root = makeSandboxRoot();
-    const secretCanary = `dcode-skill-secret-${"6".repeat(12)}`;
-    const primarySkill = path.join(root, ".deepagents", "agent", "skills", "repo-helper");
-    const altSkill = path.join(root, ".agents", "skills", "lint-helper");
-    fs.mkdirSync(primarySkill, { recursive: true });
-    fs.mkdirSync(altSkill, { recursive: true });
-    fs.writeFileSync(
-      path.join(primarySkill, "SKILL.md"),
-      `---\nname: repo-helper\n---\nSecret ${secretCanary}\n`,
-    );
-    fs.writeFileSync(path.join(altSkill, "SKILL.md"), "---\nname: lint-helper\n---\n");
-
-    const command = buildAgentToolingInspectCommand("langchain-deepagents-code", root);
-    const stdout = runPythonInspect(command.at(-1)!);
-    expect(stdout).not.toContain(secretCanary);
-    const parsed = parseAgentToolingInspectOutput("langchain-deepagents-code", stdout);
-    expect(parsed.skills.enabledSkills).toEqual([
-      { name: "repo-helper", path: primarySkill, files: ["SKILL.md"] },
-      { name: "lint-helper", path: altSkill, files: ["SKILL.md"] },
-    ]);
+  it("skips sandbox skill inspection for unsupported Deep Agents sandboxes", async () => {
+    const sdkSpy = vi.spyOn(sandboxCommandSdk, "createSdkOpenShellSandboxCommandExecutor");
+    const observed = await observeLiveAgentTooling({
+      sandboxName: "alpha",
+      gatewayName: "nemoclaw",
+      agent: "langchain-deepagents-code",
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(sdkSpy).not.toHaveBeenCalled();
+    expect(observed.skills.enabledSkills).toEqual([]);
   });
 
   it("rejects oversized or non-object inspection stdout", () => {

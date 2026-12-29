@@ -6,13 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { V1ALPHA1_CHECKED_REVISION } from "../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
+import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../../src/lib/domain/config/export-document.ts";
+import { V1_MIGRATION_WORKSPACE_FILES_URL } from "../../../src/lib/domain/config/export-omissions.ts";
 import { load } from "../../../src/lib/state/registry/persistence.ts";
-import {
-  createV1ParseConsumer,
-  summarizeV1Parse,
-  type V1ParseSummary,
-} from "../../support/v1-parse-consumer.ts";
 import type { ArtifactSink } from "./artifacts.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
 import { resultText } from "./clients/command.ts";
@@ -37,7 +33,6 @@ export interface OpenClawToolingConfigExportLiveInput {
   readonly redactionValues: readonly string[];
   readonly sandbox: SandboxClient;
   readonly sandboxName: string;
-  readonly validateWithPinnedV1?: (raw: string) => V1ParseSummary;
   /** Replaces the GitHub release lookup, for unit tests. */
   readonly releasePins?: ReleasePinSource;
 }
@@ -45,8 +40,7 @@ export interface OpenClawToolingConfigExportLiveInput {
 export interface OpenClawToolingConfigExportPublishedEvidence {
   readonly outcome: "published";
   readonly agentMatches: boolean;
-  readonly consumerChecked: boolean;
-  readonly consumerPassed: boolean;
+  readonly imageMatches: boolean;
   readonly credentialValuesOmitted: boolean;
   readonly harnessToolSettingsMatch: boolean;
   readonly reportLinesMatch: boolean;
@@ -78,22 +72,12 @@ export function passesOpenClawToolingConfigExportLiveEvidence(
   }
   return (
     evidence.agentMatches &&
-    evidence.consumerChecked &&
-    evidence.consumerPassed &&
+    evidence.imageMatches &&
     evidence.credentialValuesOmitted &&
     evidence.harnessToolSettingsMatch &&
     evidence.reportLinesMatch &&
     evidence.skillsMatch
   );
-}
-
-function parseWithPinnedV1(raw: string): V1ParseSummary {
-  const consumer = createV1ParseConsumer();
-  try {
-    return summarizeV1Parse(consumer.parse(raw));
-  } finally {
-    consumer.dispose();
-  }
 }
 
 function sanitizeDiagnostic(raw: string, secrets: readonly string[]): string {
@@ -104,25 +88,6 @@ function sanitizeDiagnostic(raw: string, secrets: readonly string[]): string {
     : "[REDACTED] OpenClaw skills export live diagnostic contained sensitive material.";
 }
 
-function expectedConsumerSummary(
-  sandboxName: string,
-  expectedSkillDir: string,
-  imageRef: string,
-): V1ParseSummary {
-  return {
-    revision: V1ALPHA1_CHECKED_REVISION,
-    sandboxes: {
-      [sandboxName]: {
-        harnessKind: "nvidia.fabric.openclaw",
-        imageRef,
-        integrationRefs: [],
-        skillDirectories: [{ skill: expectedSkillDir }],
-      },
-    },
-    integrations: {},
-  };
-}
-
 export async function verifyOpenClawToolingConfigExportLive(
   input: OpenClawToolingConfigExportLiveInput,
 ): Promise<OpenClawToolingConfigExportLiveResult> {
@@ -131,7 +96,7 @@ export async function verifyOpenClawToolingConfigExportLive(
     fs.rmSync(exportDir, { force: true, recursive: true });
   });
   const allSecrets = [...input.redactionValues];
-  const expectedSkillDir = path.posix.dirname(input.expectedSkillPath);
+  const expectedSkillName = path.posix.basename(path.posix.dirname(input.expectedSkillPath));
 
   const previousHome = process.env.HOME;
   if (input.env.HOME) process.env.HOME = input.env.HOME;
@@ -200,17 +165,15 @@ export async function verifyOpenClawToolingConfigExportLive(
     "nvidia.fabric.openclaw",
     input.releasePins,
   );
-  const expectedSummary = expectedConsumerSummary(
-    input.sandboxName,
-    expectedSkillDir,
-    expectedImageRef,
-  );
-  let consumerPassed = false;
+
+  const expectedSkillsDir = path.join(exportDir, "openclaw-skills-skills");
+  const copiedSkillFile = path.join(expectedSkillsDir, expectedSkillName, "SKILL.md");
+  let copiedSkillPresent = false;
   try {
-    const summary = (input.validateWithPinnedV1 ?? parseWithPinnedV1)(raw);
-    consumerPassed = isDeepStrictEqual(summary, expectedSummary);
+    const stat = fs.lstatSync(copiedSkillFile);
+    copiedSkillPresent = !stat.isSymbolicLink() && stat.isFile();
   } catch {
-    consumerPassed = false;
+    copiedSkillPresent = false;
   }
 
   const openclawSettings =
@@ -218,15 +181,20 @@ export async function verifyOpenClawToolingConfigExportLive(
   const evidence: OpenClawToolingConfigExportPublishedEvidence = {
     outcome: "published",
     agentMatches: sandbox?.harness.kind === "nvidia.fabric.openclaw",
-    consumerChecked: true,
-    consumerPassed,
+    imageMatches: sandbox?.image.ref === expectedImageRef,
     credentialValuesOmitted: safety.knownSecretsAbsent && safety.internalTransportsAbsent,
     harnessToolSettingsMatch: typeof openclawSettings?.tools?.toolSearch === "boolean",
-    reportLinesMatch: ["# nemoclaw-export-report: 1", "# review skills.directories"].every((line) =>
-      raw.includes(line),
-    ),
+    reportLinesMatch: [
+      "# nemoclaw-export-report: 1",
+      "# review skills.directories",
+      EXPORTED_SKILLS_MOUNT_TARGET,
+      V1_MIGRATION_WORKSPACE_FILES_URL,
+    ].every((line) => raw.includes(line)),
     skillsMatch:
-      isDeepStrictEqual(sandbox?.agent.skills?.directories, [{ skill: expectedSkillDir }]) &&
+      copiedSkillPresent &&
+      isDeepStrictEqual(sandbox?.agent.skills?.directories, [
+        { folder: EXPORTED_SKILLS_MOUNT_TARGET },
+      ]) &&
       sandbox?.agent.skills?.duplicates === "reject",
   };
   const passed = passesOpenClawToolingConfigExportLiveEvidence(evidence);

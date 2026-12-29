@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 import { verifyExportSource } from "./verify-export-source";
+import { verifyAgentTooling } from "./verify-agent-tooling";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import { fingerprintOpenShellSandboxId } from "../sandbox/openshell-identity";
 import {
@@ -401,7 +402,7 @@ export function verify(
       ? { ...identity, kind: "verified", canonical: canonicalPolicy }
       : { ...identity, kind: "not-representable" },
   } as QualifiedExportSnapshot;
-  return verifyExportSource(requestedSandboxName, qualified);
+  return verifyExportSource(requestedSandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 export function changeRetainedProfile(
@@ -565,7 +566,7 @@ export function proxySnapshot(
   } satisfies ObservedExportSnapshot;
 }
 
-export type ToolingAgent = "openclaw" | "hermes" | "langchain-deepagents-code";
+export type ToolingAgent = "openclaw" | "hermes";
 
 export function emptyObservedTooling(
   overrides: Partial<ObservedExportAgentTooling> = {},
@@ -607,33 +608,14 @@ export function toolingSnapshot(agent: ToolingAgent): ObservedExportSnapshot {
       }),
     };
   }
-  if (agent === "hermes") {
-    return {
-      ...hermesSnapshot(),
-      agentTooling: emptyObservedTooling({
-        skills: {
-          enabledSkills: [
-            {
-              name: "ops-triage",
-              path: "/sandbox/.hermes/skills/ops-triage",
-              files: ["SKILL.md"],
-            },
-          ],
-          configuredFolders: [],
-          unresolvedDirectories: [],
-          disabledSkills: [],
-        },
-      }),
-    };
-  }
   return {
-    ...dcodeSnapshot(),
+    ...hermesSnapshot(),
     agentTooling: emptyObservedTooling({
       skills: {
         enabledSkills: [
           {
-            name: "repo-helper",
-            path: "/sandbox/.deepagents/agent/skills/repo-helper",
+            name: "ops-triage",
+            path: "/sandbox/.hermes/skills/ops-triage",
             files: ["SKILL.md"],
           },
         ],

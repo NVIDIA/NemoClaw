@@ -14,10 +14,10 @@ import {
 const INSPECT_TIMEOUT_SECONDS = 30;
 const INSPECT_TIMEOUT_MS = INSPECT_TIMEOUT_SECONDS * 1_000;
 
-type SupportedInspectAgent = "openclaw" | "hermes" | "langchain-deepagents-code";
+type SupportedInspectAgent = "openclaw" | "hermes";
 
 function isSupportedInspectAgent(value: string | null | undefined): value is SupportedInspectAgent {
-  return value === "openclaw" || value === "hermes" || value === "langchain-deepagents-code";
+  return value === "openclaw" || value === "hermes";
 }
 
 export interface LiveAgentToolingReadInput {

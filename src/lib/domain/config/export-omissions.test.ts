@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import {
   braveSnapshot,
   dcodeSnapshot,
+  entry,
   hermesSnapshot,
   proxySnapshot,
   sandboxId,
@@ -72,9 +74,11 @@ describe("export omissions (#14580)", () => {
         ["webSearch.provider", "review"],
       ]);
       expect(search[0]!.message).toContain(
-        `${label} search plugin, so the export loads it from the openclaw-search-plugins-${sandboxId} volume at /sandbox/plugins/${provider}`,
+        `${label} search plugin, so the export loads it from the openclaw-plugins-${sandboxId} volume at /sandbox/plugins/${provider}`,
       );
-      expect(search[0]!.message).toContain(`@openclaw/${provider}-plugin`);
+      expect(search[0]!.message).toContain(
+        `put @openclaw/${provider}-plugin at the image's OpenClaw version in the volume's ${provider} folder`,
+      );
       expect(search[1]!.message).toContain("tools.web.search.provider");
       expect(search[1]!.message).toContain(`Keep ${label} the agent's only search key`);
     },
@@ -107,5 +111,37 @@ describe("export omissions for always-reported settings (#14580)", () => {
     expect(fields).not.toContain("interfaces");
     expect(fields).not.toContain("execution.heartbeatEvery");
     expect(fields).not.toContain("proxy");
+  });
+});
+
+describe("read-only host mount omissions (#15309)", () => {
+  const hostMounts = [
+    {
+      source: "/srv/project",
+      target: "/sandbox/project",
+      readOnly: true as const,
+      sourceIdentity: { device: "64768", inode: "1234" },
+    },
+  ];
+
+  it.each([
+    { agent: "OpenClaw", source: () => snapshot({ registry: entry({ hostMounts }) }) },
+    { agent: "Hermes", source: () => hermesSnapshot({ hostMounts }) },
+  ])("reports each $agent mount and keeps it out of the YAML", async ({ source }) => {
+    const { outcome, writeStdout } = await exportSnapshots([source()]);
+    expect(outcome.ok).toBe(true);
+    const contents = writeStdout.mock.calls[0]![0];
+
+    expect(contents.split("\n")).toContainEqual(
+      '# omitted hostMounts value=[{"source":"/srv/project","target":"/sandbox/project","readOnly":true}]: hostMounts is not included in the exported YAML: by default, OpenShell mounts only approved volumes or PVCs into a v1 sandbox, not host directories. Ask the platform operator for storage that holds these files, mounted read-only at each target.',
+    );
+    const body = JSON.stringify(YAML.parse(contents));
+    expect(body).not.toContain("/srv/project");
+    expect(body).not.toContain("/sandbox/project");
+    expect(contents).not.toContain("64768");
+  });
+
+  it("reports no mounts for a sandbox without them", async () => {
+    expect(await omittedFields(snapshot())).not.toContain("hostMounts");
   });
 });

@@ -401,7 +401,7 @@ test(
         "prepare clean Hermes Discord runner",
         "install Hermes Discord sandbox",
         "validate Hermes health",
-        "verify config export refuses persisted Discord messaging",
+        "verify config export publishes Discord messaging",
         "exercise native Discord gateway rewrite",
         "verify Discord token isolation and REST boundary",
         "finalize Hermes Discord resources",
@@ -497,7 +497,7 @@ test(
       health ? resultText(health) : "missing health result",
     ).toBe(true);
 
-    progress.phase("verify config export refuses persisted Discord messaging");
+    progress.phase("verify config export publishes Discord messaging");
     await assertHermesConfigExport({
       artifacts,
       cleanup,
@@ -506,6 +506,7 @@ test(
       host,
       redactionValues,
       sandboxName: SANDBOX_NAME,
+      publishedChannels: ["discord"],
     });
 
     progress.phase("exercise native Discord gateway rewrite");
@@ -722,7 +723,7 @@ done`,
         installHermesDiscord: true,
         providerRegistered: true,
         hermesHealthy: true,
-        configExportRefusesPersistedMessaging: true,
+        configExportPublishesMessaging: true,
         nodeDiscordGatewayDenied: true,
         nativePythonDiscordGatewayRewrite: true,
         rawTokenAbsentFromConfigEnvProcessAndFilesystem: true,

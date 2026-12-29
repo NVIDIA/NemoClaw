@@ -9,10 +9,12 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
+import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../domain/config/export-document";
+import { V1_MIGRATION_WORKSPACE_FILES_URL } from "../../domain/config/export-omissions";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
 
 describe("live agent skills export observation (#15306)", () => {
-  it("reads live sandbox skills and projects agent.skills into v1alpha1 YAML", async () => {
+  it("reads live sandbox skills, copies them via exportSkills, and projects /sandbox/skills into YAML", async () => {
     mockSupportedLiveSource();
     vi.mocked(observeLiveAgentTooling).mockResolvedValue({
       skills: {
@@ -34,13 +36,19 @@ describe("live agent skills export observation (#15306)", () => {
       },
     });
 
-    const exported = await exportLiveSource();
+    const exported = await exportLiveSource({}, { skillsDir: "/tmp/live-skills" });
     expect(exported.result.ok).toBe(true);
+    expect(exported.exportSkills).toHaveBeenCalledWith({
+      sandboxName: "alpha",
+      skills: [{ name: "summarize", path: "/sandbox/.openclaw/workspace/skills/summarize" }],
+      skillsDir: "/tmp/live-skills",
+    });
     const yaml = exported.writeStdout.mock.calls[0]?.[0] ?? "";
     expect(yaml).toContain("# review skills.directories ");
+    expect(yaml).toContain(V1_MIGRATION_WORKSPACE_FILES_URL);
     const document = asExportedConfig(YAML.parse(yaml));
     expect(document.spec.sandboxes.alpha?.agent.skills).toEqual({
-      directories: [{ skill: "/sandbox/.openclaw/workspace/skills/summarize" }],
+      directories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
       duplicates: "reject",
     });
   });
