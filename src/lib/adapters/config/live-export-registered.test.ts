@@ -78,11 +78,9 @@ describe("registered provider live export evidence", () => {
     assert(exported.result.ok);
     expect(exported.result.completion).toEqual({ kind: "stdout" });
     expect(exported.result.omissions.map(({ field, kind }) => ({ field, kind }))).toEqual([
-      { field: "tools.disclosure", kind: "omitted" },
       { field: "inference.contextWindow", kind: "omitted" },
       { field: "inference.reasoning", kind: "omitted" },
       { field: "inference.reasoningEffort", kind: "omitted" },
-      { field: "interfaces", kind: "omitted" },
       { field: "image.ref", kind: "placeholder" },
       { field: "network.policy.explicit.filesystem_policy", kind: "omitted" },
       { field: "network.policy.explicit.process", kind: "omitted" },

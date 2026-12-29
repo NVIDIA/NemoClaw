@@ -30,7 +30,7 @@ beforeEach(() => {
   fs.mkdirSync(bin);
   writeFakeOpenshell(bin);
   writeFakeSsh(bin);
-  writeSnapshotRegistry(home, "alpha", "hermes");
+  writeSnapshotRegistry(home, "alpha");
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   vi.stubEnv("NEMOCLAW_OPENSHELL_BIN", path.join(bin, "openshell"));
   vi.stubEnv("NEMOCLAW_TEST_NATIVE_ROOT", nativeRoot);
