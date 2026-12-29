@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
+  REGISTRY_FILE: "/unused-export-registry.json",
   load: mocks.load,
   save: mocks.save,
 }));
@@ -100,6 +101,8 @@ function passingEvidence(): Extract<HermesConfigExportLiveEvidence, { outcome: "
     identityDriftReported: true,
     agentImageMatches: true,
     interfacesOmitted: true,
+    toolDisclosureMatches: true,
+    toolingMatches: true,
     messagingChannelsReported: true,
     dashboardRuntimeMatches: true,
     inferenceEndpointMatches: true,
@@ -464,6 +467,8 @@ describe("Hermes config export live evidence", () => {
     "identityDriftReported",
     "agentImageMatches",
     "interfacesOmitted",
+    "toolDisclosureMatches",
+    "toolingMatches",
     "messagingChannelsReported",
     "dashboardRuntimeMatches",
     "inferenceEndpointMatches",

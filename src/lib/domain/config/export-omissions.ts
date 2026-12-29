@@ -3,8 +3,10 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import {
+  EXPORTED_SKILLS_MOUNT_TARGET,
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
@@ -133,9 +135,22 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
-  if (source.tools !== undefined) {
+  if (source.agent === "langchain-deepagents-code" && source.tools?.disclosure === "progressive") {
     found.push(
-      omitted("tools.disclosure", "v1 has no equivalent setting.", source.tools.disclosure),
+      omitted(
+        "tools.disclosure",
+        "nvidia.fabric.langchain.deepagents has no tool-search setting in its Fabric adapter schema; v1 presents Deep Agents tools directly unless custom middleware is provided in a derived image.",
+        source.tools.disclosure,
+      ),
+    );
+  }
+  if (source.tools?.enabledGateways && source.tools.enabledGateways.length > 0) {
+    found.push(
+      omitted(
+        "tools.enabledGateways",
+        "Agent Configs has no Nous tool-gateway broker. Configure equivalent api integrations, MCP servers, or plugins on the destination deployment.",
+        source.tools.enabledGateways,
+      ),
     );
   }
   return found;
@@ -343,6 +358,82 @@ function policyChanges(
   ];
 }
 
+export const V1_MIGRATION_WORKSPACE_FILES_URL =
+  "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward";
+
+function skillOmissions(
+  skills: VerifiedExportAgentTooling["skills"],
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  if (skills.enabledSkills.length > 0) {
+    const folderLabel = exportedSkillsDir ?? "<skills-dir>";
+    found.push({
+      field: "skills.directories",
+      kind: "review",
+      message: `Review the exported skills folder (${folderLabel}) and place it on a volume mounted at ${EXPORTED_SKILLS_MOUNT_TARGET} before applying this configuration; see ${V1_MIGRATION_WORKSPACE_FILES_URL}.`,
+      value: {
+        mountTarget: EXPORTED_SKILLS_MOUNT_TARGET,
+        ...(exportedSkillsDir ? { skillsDir: exportedSkillsDir } : {}),
+        count: skills.enabledSkills.length,
+      },
+    });
+  }
+  for (const unresolved of skills.unresolvedDirectories) {
+    found.push(
+      omitted(
+        unresolved.field,
+        `${unresolved.reason}; copy the skill into the exported skills folder mounted at ${EXPORTED_SKILLS_MOUNT_TARGET}.`,
+        unresolved.path,
+      ),
+    );
+  }
+  for (const disabled of skills.disabledSkills) {
+    found.push(
+      omitted(
+        disabled.field,
+        "disabled skills are left out of the exported skills folder.",
+        disabled.name,
+      ),
+    );
+  }
+  if (skills.unsupportedBundledReason) {
+    found.push(omitted("skills.bundled", skills.unsupportedBundledReason));
+  }
+  return found;
+}
+
+function toolAndPluginOmissions(
+  toolSettings: VerifiedExportAgentTooling["toolSettings"],
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  for (const entry of toolSettings.omittedToolSettings) {
+    found.push(omitted(entry.field, entry.reason));
+  }
+  for (const plugin of toolSettings.omittedPlugins) {
+    found.push(
+      omitted(plugin.sourceField, plugin.reason, {
+        id: plugin.id,
+        ...(plugin.path ? { path: plugin.path } : {}),
+      }),
+    );
+  }
+  return found;
+}
+
+function agentToolingOmissions(
+  source: VerifiedExportSource,
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  if (!source.agentTooling) return [];
+  return [
+    ...(source.agent === "langchain-deepagents-code"
+      ? []
+      : skillOmissions(source.agentTooling.skills, exportedSkillsDir)),
+    ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+  ];
+}
+
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
@@ -354,9 +445,11 @@ export function exportOmissions(
   documentUid: NemoClawConfigDocumentUid,
   messaging: MessagingExport,
   pins: ExportImagePins = NO_IMAGE_PINS,
+  exportedSkillsDir?: string,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
+    ...agentToolingOmissions(source, exportedSkillsDir),
     ...hostMountOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),

@@ -69,6 +69,25 @@ export interface V1Alpha1VllmService {
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
 
+export type V1Alpha1SkillDirectoryEntry =
+  | Readonly<{ folder: string }>
+  | Readonly<{ skill: string }>;
+
+export interface V1Alpha1ExportSkills {
+  readonly directories?: readonly V1Alpha1SkillDirectoryEntry[];
+  readonly duplicates?: "reject";
+  readonly bundled?: Readonly<{
+    enabled?: boolean;
+    include?: readonly string[];
+    exclude?: readonly string[];
+  }>;
+}
+
+export interface V1Alpha1ExportTools {
+  readonly enabled?: readonly string[];
+  readonly blocked?: readonly string[];
+}
+
 export interface V1Alpha1ExportAgent {
   readonly name: string;
   readonly inference: Readonly<{
@@ -80,6 +99,8 @@ export interface V1Alpha1ExportAgent {
   }>;
   readonly auth?: Readonly<{ method: "api-key" }>;
   readonly integrationRefs?: readonly V1Alpha1ExportIntegrationName[];
+  readonly tools?: Readonly<V1Alpha1ExportTools>;
+  readonly skills?: V1Alpha1ExportSkills;
 }
 
 interface V1Alpha1ExportSandboxBase {
@@ -141,21 +162,14 @@ export type V1Alpha1ExportInterfaces = Readonly<{
 export type V1Alpha1ExportExternalPlugin = WebSearchProvider | "discord" | "slack" | "msteams";
 
 /**
- * Harness settings passed to the selected Fabric adapter: the interfaces it serves, and the
- * native settings it passes to the harness unchanged, which are OpenClaw's external plugins and
- * each harness's messaging channels.
+ * Harness settings passed to the selected Fabric adapter: the interfaces it serves, native tool
+ * and plugin controls, and each harness's messaging channels.
  */
 export type V1Alpha1ExportHarnessSettings = V1Alpha1ExportMessagingSettings &
   Readonly<{
     interfaces?: V1Alpha1ExportInterfaces;
-    plugins?: Readonly<{
-      external: Readonly<{
-        paths: readonly string[];
-        entries: Readonly<
-          Partial<Record<V1Alpha1ExportExternalPlugin, Readonly<{ enabled: true }>>>
-        >;
-      }>;
-    }>;
+    tools?: Readonly<Record<string, unknown>>;
+    plugins?: Readonly<Record<string, unknown>>;
   }>;
 
 interface V1Alpha1ExportHarness {

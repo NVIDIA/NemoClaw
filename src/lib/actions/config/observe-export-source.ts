@@ -23,6 +23,7 @@ import {
   parseOpenShellPolicy,
   stripProviderComposedPolicies,
 } from "../../adapters/openshell/policy-boundary";
+import { verifyAgentTooling } from "../../domain/config/verify-agent-tooling";
 import { verifyExportSource } from "../../domain/config/verify-export-source";
 import {
   isSandboxPolicyCredentialFree,
@@ -98,6 +99,8 @@ const LIVE_READ_SOURCE_LABELS = {
   "inference-route": "live gateway inference route",
   "provider-metadata": "live inference provider metadata",
   "web-search-provider": "live web-search provider metadata",
+  "mcp-providers": "live tool provider metadata",
+  "agent-tooling": "live agent skills and tool configuration",
   "managed-serving": "managed serving runtime",
   "ollama-serving": "live Ollama daemon and proxy mapping",
   "effective-policy": "effective OpenShell policy",
@@ -143,7 +146,8 @@ async function observeAttempt(
       findings: [finding("source.registry", "not-found", "The source sandbox is not registered.")],
     };
   }
-  return verifyExportSource(sandboxName, qualifySnapshot(observed));
+  const qualified = qualifySnapshot(observed);
+  return verifyExportSource(sandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 /** Compare two complete snapshots and retry the pair once when they differ. */
