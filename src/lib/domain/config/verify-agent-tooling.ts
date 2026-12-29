@@ -926,6 +926,7 @@ function hasNonEmptyToolSettings(settings: VerifiedExportAgentTooling["toolSetti
   return (
     settings.enabledTools !== undefined ||
     settings.blockedTools.length > 0 ||
+    settings.openclawToolSearch !== undefined ||
     settings.openclawCodeMode !== undefined ||
     settings.openclawNotifyOnExit !== undefined ||
     settings.memoryCoreDreaming !== undefined ||
@@ -1143,6 +1144,9 @@ function projectObservedToolSettings(
   return {
     ...(observed.enabledTools ? { enabledTools: [...observed.enabledTools] } : {}),
     blockedTools: [...observed.blockedTools],
+    ...(observed.openclawToolSearch === undefined
+      ? {}
+      : { openclawToolSearch: observed.openclawToolSearch }),
     ...(observed.openclawCodeMode === undefined
       ? {}
       : { openclawCodeMode: observed.openclawCodeMode }),

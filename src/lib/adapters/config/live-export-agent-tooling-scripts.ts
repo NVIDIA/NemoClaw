@@ -22,6 +22,8 @@ export const AGENT_TOOLING_OUTPUT_MAX_BYTES = 262_144;
 const OPENCLAW_BASELINE_PLUGINS = new Set([
   "bonjour",
   "nemoclaw",
+  "nemoclaw-kimi-inference-compat",
+  "nemoclaw-gemini-inference-compat",
   "diagnostics-otel",
   "brave",
   "tavily",
@@ -36,6 +38,8 @@ const OPENCLAW_BASELINE_PLUGINS = new Set([
   "reef",
   "x",
 ]);
+
+const OPENCLAW_NEMOCLAW_PLUGIN_LOAD_ROOT = "/usr/local/share/nemoclaw";
 
 const OPENCLAW_EXPORTED_TOOL_KEYS = new Set(["toolSearch", "codeMode", "exec", "allow", "deny"]);
 
@@ -274,9 +278,12 @@ const NODE_OPENCLAW_COLLECTOR = [
   "const toolsObj = cfg.tools && typeof cfg.tools === 'object' && !Array.isArray(cfg.tools) ? cfg.tools : {};",
   "const enabledTools = Array.isArray(toolsObj.allow) && toolsObj.allow.every((t) => typeof t === 'string') ? [...toolsObj.allow] : undefined;",
   "const blockedTools = Array.isArray(toolsObj.deny) && toolsObj.deny.every((t) => typeof t === 'string') ? [...toolsObj.deny] : [];",
+  "const openclawToolSearch = typeof toolsObj.toolSearch === 'boolean' ? toolsObj.toolSearch : toolsObj.toolSearch && typeof toolsObj.toolSearch === 'object' && !Array.isArray(toolsObj.toolSearch) ? true : undefined;",
   "const openclawCodeMode = typeof toolsObj.codeMode === 'boolean' ? toolsObj.codeMode : undefined;",
   "const openclawNotifyOnExit = typeof toolsObj.exec?.notifyOnExit === 'boolean' ? toolsObj.exec.notifyOnExit : undefined;",
-  "const extraToolKeys = Object.keys(toolsObj).sort();",
+  "const isDefaultAlsoAllow = Array.isArray(toolsObj.alsoAllow) && toolsObj.alsoAllow.every((entry) => entry === 'bundle-mcp');",
+  "const isDefaultWebTools = (() => { const w = toolsObj.web; if (!w || typeof w !== 'object' || Array.isArray(w)) return false; const wk = Object.keys(w); if (!wk.every((k) => k === 'fetch' || k === 'search')) return false; if (w.fetch !== undefined) { const f = w.fetch; if (!f || typeof f !== 'object' || Array.isArray(f)) return false; const fk = Object.keys(f); if (!fk.every((k) => k === 'enabled' || k === 'useTrustedEnvProxy') || f.enabled !== true || (f.useTrustedEnvProxy !== undefined && f.useTrustedEnvProxy !== true)) return false; } if (w.search !== undefined) { const s = w.search; if (!s || typeof s !== 'object' || Array.isArray(s)) return false; const sk = Object.keys(s); if (s.enabled === false) { if (sk.length !== 1) return false; } else if (s.enabled === true && (s.provider === 'brave' || s.provider === 'tavily')) { if (!sk.every((k) => k === 'enabled' || k === 'provider')) return false; } else { return false; } } return true; })();",
+  "const extraToolKeys = Object.keys(toolsObj).filter((k) => !(k === 'alsoAllow' && isDefaultAlsoAllow) && !(k === 'web' && isDefaultWebTools)).sort();",
   "const pluginsObj = cfg.plugins && typeof cfg.plugins === 'object' && !Array.isArray(cfg.plugins) ? cfg.plugins : {};",
   "const memoryCoreDreaming = typeof pluginsObj.entries?.['memory-core']?.config?.dreaming?.enabled === 'boolean' ? pluginsObj.entries['memory-core'].config.dreaming.enabled : undefined;",
   "const pluginEntries = [];",
@@ -288,7 +295,7 @@ const NODE_OPENCLAW_COLLECTOR = [
   "}",
   "const pluginLoadPaths = Array.isArray(pluginsObj.load?.paths) ? pluginsObj.load.paths.filter((p) => typeof p === 'string') : [];",
   "const pluginInstalls = pluginsObj.installs && typeof pluginsObj.installs === 'object' ? Object.keys(pluginsObj.installs).sort() : [];",
-  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, mcpServers, ...(legacyMcpConflict ? { legacyMcpConflict } : {}), rawTools: { enabledTools, blockedTools, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls } }));",
+  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, mcpServers, ...(legacyMcpConflict ? { legacyMcpConflict } : {}), rawTools: { enabledTools, blockedTools, openclawToolSearch, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls } }));",
 ];
 
 function buildOpenClawInspectNodeScript(sandboxRoot = "/sandbox"): string {
@@ -814,6 +821,12 @@ function collectOpenClawOmittedPlugins(rawPlugins: Record<string, unknown>): Omi
     });
   }
   for (const loadPath of stringList(rawPlugins.pluginLoadPaths)) {
+    if (
+      loadPath === OPENCLAW_NEMOCLAW_PLUGIN_LOAD_ROOT ||
+      loadPath.startsWith(`${OPENCLAW_NEMOCLAW_PLUGIN_LOAD_ROOT}/`)
+    ) {
+      continue;
+    }
     omitted.push({
       id: loadPath,
       sourceField: "plugins.load.paths",
@@ -959,6 +972,9 @@ function parseToolSettingsSection(
       ? { enabledTools: stringList(rawTools.enabledTools) }
       : {}),
     blockedTools: stringList(rawTools.blockedTools),
+    ...(typeof rawTools.openclawToolSearch === "boolean"
+      ? { openclawToolSearch: rawTools.openclawToolSearch }
+      : {}),
     ...(typeof rawTools.openclawCodeMode === "boolean"
       ? { openclawCodeMode: rawTools.openclawCodeMode }
       : {}),

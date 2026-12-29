@@ -233,18 +233,8 @@ describe("live-export-agent-tooling sandbox inspection scripts (#15306)", () => 
       memoryCoreDreaming: false,
       omittedToolSettings: [
         {
-          field: "tools.alsoAllow",
-          reason:
-            "nvidia.fabric.openclaw does not accept tools.alsoAllow; configure MCP servers under agent.mcp.servers (exposure: harness_native) or list allowed tools in agent.tools.enabled on the destination deployment.",
-        },
-        {
           field: "tools.experimentalCustom",
           reason: "the selected Fabric adapter schema does not accept this native tool setting.",
-        },
-        {
-          field: "tools.web",
-          reason:
-            "nvidia.fabric.openclaw does not accept tools.web; managed Brave or Tavily search exports via spec.integrations and the OpenClaw search plugin volume, and custom tools.web.fetch or search overrides require destination image configuration.",
         },
       ],
     });

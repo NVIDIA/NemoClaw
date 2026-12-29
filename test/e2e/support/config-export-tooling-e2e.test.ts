@@ -299,13 +299,39 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       ["config", "export", "alpha"],
       ["alpha", "mcp", "remove"],
     ]);
-    expect(run.sandboxShellCalls).toHaveLength(3);
+    expect(run.sandboxShellCalls).toHaveLength(4);
 
     const missingCopiedSkill = await runMockedOpenClawToolingLiveFixture({
       omitCopiedSkillFile: true,
     });
     expect(missingCopiedSkill.result).toEqual({ passed: false });
     expect(missingCopiedSkill.writtenJson[0]?.payload).toMatchObject({ skillsMatch: false });
+
+    const reversedProgressive = await runMockedOpenClawToolingLiveFixture({
+      sandboxToolSearchProbe: "true",
+      mutatePublishedRaw: (raw) => raw.replace("toolSearch: true", "toolSearch: false"),
+    });
+    expect(reversedProgressive.result).toEqual({ passed: false });
+    expect(reversedProgressive.writtenJson[0]?.payload).toMatchObject({
+      harnessToolSettingsMatch: false,
+    });
+
+    const reversedDisabled = await runMockedOpenClawToolingLiveFixture({
+      sandboxToolSearchProbe: "false",
+    });
+    expect(reversedDisabled.result).toEqual({ passed: false });
+    expect(reversedDisabled.writtenJson[0]?.payload).toMatchObject({
+      harnessToolSettingsMatch: false,
+    });
+
+    const matchingDisabled = await runMockedOpenClawToolingLiveFixture({
+      sandboxToolSearchProbe: "false",
+      mutatePublishedRaw: (raw) => raw.replace("toolSearch: true", "toolSearch: false"),
+    });
+    expect(matchingDisabled.result).toEqual({ passed: true });
+    expect(matchingDisabled.writtenJson[0]?.payload).toMatchObject({
+      harnessToolSettingsMatch: true,
+    });
   });
 
   it("restores openclaw.json when staging fails after backup creation", async () => {

@@ -174,6 +174,38 @@ function renderRepresentableBridgePolicy(
   return YAML.stringify(parsedPolicy);
 }
 
+const READ_OPENCLAW_TOOL_SEARCH_SCRIPT = [
+  "node -e '",
+  'const fs = require("node:fs");',
+  "try {",
+  '  const cfg = JSON.parse(fs.readFileSync("/sandbox/.openclaw/openclaw.json", "utf8"));',
+  "  const ts = cfg && cfg.tools ? cfg.tools.toolSearch : undefined;",
+  '  if (typeof ts === "boolean") console.log(String(ts));',
+  '  else if (ts && typeof ts === "object" && !Array.isArray(ts)) console.log("true");',
+  '  else console.log("absent");',
+  '} catch { console.log("absent"); }',
+  "'",
+].join(" ");
+
+async function readExpectedOpenClawToolSearch(
+  input: OpenClawToolingConfigExportLiveInput,
+  fallbackDisclosure: string | undefined,
+): Promise<boolean> {
+  const probe = await input.sandbox.execShell(
+    input.sandboxName,
+    trustedSandboxShellScript(READ_OPENCLAW_TOOL_SEARCH_SCRIPT),
+    {
+      artifactName: "openclaw-tooling-read-tool-search",
+      env: input.env,
+      timeoutMs: 30_000,
+    },
+  );
+  const token = probe.exitCode === 0 ? probe.stdout.trim() : "";
+  if (token === "true") return true;
+  if (token === "false") return false;
+  return (fallbackDisclosure ?? "progressive") === "progressive";
+}
+
 export async function verifyOpenClawToolingConfigExportLive(
   input: OpenClawToolingConfigExportLiveInput,
 ): Promise<OpenClawToolingConfigExportLiveResult> {
@@ -395,6 +427,7 @@ export async function verifyOpenClawToolingConfigExportLive(
       }
     )?.network_policies;
     const bridgeKey = deriveMcpBridgePolicyKey(OPENCLAW_TOOLING_MCP_SERVER);
+    const expectedToolSearch = await readExpectedOpenClawToolSearch(input, entry?.toolDisclosure);
     const requiredReportSubstrings = [
       "# nemoclaw-export-report: 1",
       `# changed network_policies.${bridgeKey}`,
@@ -416,7 +449,7 @@ export async function verifyOpenClawToolingConfigExportLive(
         refusedSafety.knownSecretsAbsent &&
         refusedSafety.internalTransportsAbsent,
       harnessToolSettingsMatch: isDeepStrictEqual(sandbox?.harness.settings?.tools, {
-        toolSearch: true,
+        toolSearch: expectedToolSearch,
         codeMode: true,
       }),
       managedMcpIntegrationMatches:

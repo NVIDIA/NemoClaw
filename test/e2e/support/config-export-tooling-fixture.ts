@@ -217,6 +217,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly policyRestoreFails?: boolean;
   readonly refusedDiagnosticLeaksTransport?: boolean;
   readonly omitCopiedSkillFile?: boolean;
+  readonly sandboxToolSearchProbe?: "true" | "false" | "absent";
 }) {
   const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-e2e-home-"));
   const disposables: Array<() => void> = [];
@@ -386,6 +387,15 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
                 timedOut: false,
                 stdout: "",
                 stderr: "restore failed",
+              };
+            }
+            if (text.includes("tools.toolSearch")) {
+              return {
+                exitCode: 0,
+                signal: null,
+                timedOut: false,
+                stdout: `${options.sandboxToolSearchProbe ?? "absent"}\n`,
+                stderr: "",
               };
             }
             return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
