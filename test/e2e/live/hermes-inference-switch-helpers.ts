@@ -61,7 +61,6 @@ import {
   type RetryEvidence,
   type RetryFailureClass,
 } from "../../../tools/e2e/retry-evidence.mts";
-import type { TestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { stripAnsi } from "./json-envelope.ts";
 import { isTransientProviderValidationFailure } from "./network-policy-transient-provider.ts";
@@ -892,13 +891,11 @@ export function sandboxInferenceCommand(
 export async function runHermesNvidiaDiscordRebuild({
   host,
   sandbox,
-  progress,
   publicApiKey,
   redactionValues,
 }: {
   host: Pick<HostCliClient, "command">;
   sandbox: Pick<SandboxClient, "exec">;
-  progress: Pick<TestProgress, "phase">;
   publicApiKey: string | null;
   redactionValues: string[];
 }): Promise<void> {
@@ -906,7 +903,6 @@ export async function runHermesNvidiaDiscordRebuild({
     case null:
       break;
     default: {
-      progress.phase("verify NVIDIA inference after Discord state rebuild");
       const enrollmentEnv = withDiscordEnrollmentFixture(
         env(undefined, {
           NVIDIA_INFERENCE_API_KEY: publicApiKey,

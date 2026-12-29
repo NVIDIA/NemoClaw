@@ -73,8 +73,12 @@ export function formatConfigExportFailure(failure: ConfigExportFailure): string 
     };
     return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)} and adapter ${failure.adapter}. ${reasons[failure.category]}`;
   }
-  if (failure.kind === "release-integration") {
-    return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)}. ${failure.field}: this release can't read the kind: api rules that the exported web search integration uses.`;
+  if (failure.kind === "release-version") {
+    return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)}. Export requires Agent Configs release ${failure.minimumRelease} or newer.`;
+  }
+  if (failure.kind === "skills-export") {
+    const detail = failure.detail ?? "Exporting sandbox skills failed.";
+    return `Config export failed (${failure.category}): ${detail}`;
   }
   const diagnostic =
     failure.target === "stdout"

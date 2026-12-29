@@ -81,6 +81,10 @@ describe("OpenShell version helpers", () => {
     ["0.1.9-dev", false],
     ["0.1.12", true],
     ["0.1.13", true],
+    ["0.1.10", true],
+    ["0.1.14", true],
+    ["0.1.14-dev", false],
+    ["0.1.15", false],
     ["0.1.5-dev", false],
   ] as const)("classifies native projection for OpenShell %s as %s", (version, expected) => {
     expect(usesOpenShellNativeProjection(version)).toBe(expected);
@@ -446,7 +450,7 @@ describe("computeOpenshellInstallEnv", () => {
       },
     );
     expect(result.env).toBe(null);
-    expect(errors.join("\n")).toContain("requires exact stable OpenShell 0.1.13");
+    expect(errors.join("\n")).toContain("requires exact stable OpenShell 0.1.14");
   });
 
   it("overlays MIN/MAX/PIN env vars from blueprint when latest exceeds max", () => {

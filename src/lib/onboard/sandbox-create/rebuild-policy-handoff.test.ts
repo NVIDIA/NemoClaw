@@ -10,7 +10,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadMessagingChannelPolicyPreset } from "../../messaging";
 import { getMessagingPolicyKeysByChannel } from "../../messaging/channels";
 import * as policies from "../../policy";
-import { getCredentialBindingProviders } from "../initial-policy";
+import {
+  getCredentialBindingProviders,
+  prepareInitialSandboxCreatePolicy,
+} from "../initial-policy";
 import { allMessagingChannelPolicyPresets } from "../messaging-policy-presets";
 import {
   materializeRebuildPolicyHandoff,
@@ -150,6 +153,54 @@ seccomp:
       source: live,
     });
   });
+
+  it.each(["langchain-deepagents-code", "pi"])(
+    "enforces strict Landlock when rebuilding an existing %s sandbox (#15433)",
+    (agentName) => {
+      const source = path.resolve(
+        import.meta.dirname,
+        "../../../../agents",
+        agentName,
+        "policy-additions.yaml",
+      );
+      const live = fs
+        .readFileSync(source, "utf8")
+        .replace("compatibility: hard_requirement", "compatibility: strict");
+      expect(YAML.parse(live).landlock.compatibility).toBe("strict");
+      const livePolicyPath = tempPolicy("live.yaml", live);
+
+      const handoff = materializeRebuildPolicyHandoff({
+        agentName,
+        livePolicyPath,
+        replacementPolicy: prepareInitialSandboxCreatePolicy(source, [], { agentName }),
+      });
+      try {
+        const rebuilt = YAML.parse(fs.readFileSync(handoff.policyPath, "utf8"));
+        expect(rebuilt).toEqual({
+          ...YAML.parse(live),
+          landlock: { ...YAML.parse(live).landlock, compatibility: "hard_requirement" },
+        });
+        expect(handoff.sourceBytes?.toString("utf8")).toBe(
+          fs.readFileSync(handoff.policyPath, "utf8"),
+        );
+        expect(fs.readFileSync(livePolicyPath, "utf8")).toBe(live);
+      } finally {
+        handoff.cleanup?.();
+      }
+    },
+  );
+
+  it.each(["best_effort", "hard_requirement"])(
+    "keeps the live %s Landlock mode during rebuild (#15433)",
+    (compatibility) => {
+      const live = `version: 1\nlandlock:\n  compatibility: ${compatibility}\n`;
+      const replacement = "version: 1\nlandlock:\n  compatibility: hard_requirement\n";
+      expect(mergeReplacementPolicyAccess(live, replacement)).toEqual({
+        changed: false,
+        source: live,
+      });
+    },
+  );
 
   it("fills only missing replacement process identity fields", () => {
     const merged = mergeReplacementPolicyAccess(

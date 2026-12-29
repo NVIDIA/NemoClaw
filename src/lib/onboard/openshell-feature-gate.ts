@@ -86,6 +86,9 @@ const PINNED_SANDBOX_BUILD_VERSIONS = new Map<string, string>([
   // OpenShell v0.1.13 standalone sandbox binaries.
   ["cfed25ebeb6162ac770a467fbb996d567a41ba520b635e9eae6c6b43a338a1c5", "0.1.13"],
   ["c041cd69b54f7ea534265d54b2c027ffee0bcda7ba046e83a7a46b246a906be0", "0.1.13"],
+  // OpenShell v0.1.14 standalone sandbox binaries.
+  ["a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516", "0.1.14"],
+  ["09a8123f1d9c1720f18a270ad7534b3e97ce4989de93f32e5fa4e37f6ccfab9e", "0.1.14"],
   // OpenShell v0.1.10 standalone sandbox binaries.
   ["31c58b2d4acadd1fd9b13033522e77b55bd80e00fe51e786579b00d9597a4900", "0.1.10"],
   ["ccb9ad59659888333bcf9e54aeeaae129ec3d6bacc2850a8036d6ba09e060cdc", "0.1.10"],
@@ -255,7 +258,8 @@ export function hasRequiredOpenshellMessagingFeatures(options: {
           pinnedVersion === "0.1.9" ||
           pinnedVersion === "0.1.10" ||
           pinnedVersion === "0.1.12" ||
-          pinnedVersion === "0.1.13") &&
+          pinnedVersion === "0.1.13" ||
+          pinnedVersion === "0.1.14") &&
           pinnedVersion === openshellVersion)
       );
     } catch {

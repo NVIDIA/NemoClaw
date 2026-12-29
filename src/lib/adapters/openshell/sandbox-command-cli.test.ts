@@ -17,6 +17,7 @@ import {
   type OpenShellCommandSignalSource,
 } from "./sandbox-command-cli";
 import { namedOpenShellGateway, selectedOpenShellGateway } from "./sandbox-observer";
+import { wrapSandboxCommandWithDeadline } from "./sandbox-command-deadline";
 
 function completedChild(
   status: number | null,
@@ -78,7 +79,7 @@ describe("CLI OpenShell sandbox command executor", () => {
       "--timeout",
       "30",
       "--",
-      ...command,
+      ...wrapSandboxCommandWithDeadline(command, 30),
     ]);
   });
 

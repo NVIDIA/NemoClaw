@@ -52,6 +52,7 @@ Landlock LSM enforcement applies on a best-effort basis.
 <AgentOnly variant="deepagents">
   For Deep Agents, Landlock enforcement is strict. If the kernel or runtime cannot enforce the
   managed filesystem policy, sandbox startup fails closed.
+  Rebuild sandboxes created by an earlier NemoClaw release to apply strict enforcement.
 </AgentOnly>
 
 ### Network Policies
@@ -153,7 +154,7 @@ During onboarding, the wizard prompts for a policy tier that determines the defa
 | Restricted | No tier defaults | Starts from the baseline policy. Web search or messaging integrations selected earlier can still suggest their required presets; deselect them during policy review for baseline-only access. Restricted suppresses other agent-required additions; reapply them later with `policy add` only after reviewing the additional egress. |
 | Balanced (default) | `npm`, `pypi`, `huggingface`, `brew-balanced`, `brave`; selected `tavily` web search access when supported | Full dev tooling. Fresh onboarding filters web-search egress to the provider selected for the active agent. No messaging platform access. Apply the `weather` preset explicitly if your agent needs read-only weather lookups. |
 | Open | `npm`, `pypi`, `huggingface`, `brew`, `brave`, `weather`, `public-reference`, `slack`, `discord`, `telegram`, `wechat` (experimental), `whatsapp` (experimental), `teams` (experimental), `jira`, `outlook`; selected `tavily` web search access when supported | Broad access across third-party services including messaging, productivity, weather, and public-reference APIs. Fresh onboarding filters web-search egress to the provider selected for the active agent. |
-| Personal | `personal-open-internet` (mandatory) | Grants every sandbox binary TCP access to allowed public and private address ranges on ports `80` and `443`. Arbitrary hostname access remains blocked on OpenShell `0.1.13`; refer to the limitation below. Unspecified, loopback, and link-local ranges remain blocked. |
+| Personal | `personal-open-internet` (mandatory) | Grants every sandbox binary TCP access to allowed public and private address ranges on ports `80` and `443`. Arbitrary hostname access remains blocked on OpenShell `0.1.14`; refer to the limitation below. Unspecified, loopback, and link-local ranges remain blocked. |
 
 Balanced uses `brew-balanced` to allow only GET and HEAD to `raw.githubusercontent.com` for the preset's binaries.
 Open retains unrestricted raw GitHub access through `brew`, and Personal retains its broad web policy.
@@ -164,7 +165,7 @@ Resuming onboarding reapplies the saved selection; skipping optional setup prese
 
 When Personal is selected or carried forward, the `personal-open-internet` preset is mandatory for every agent and every onboarding entry point. Interactive choices, `NEMOCLAW_POLICY_MODE=custom`, and `NEMOCLAW_POLICY_MODE=skip` control only additional presets; they cannot deselect, skip, or replace Personal's required web authority.
 
-OpenShell `0.1.13` accepts the overlapping address rules fixed by [OpenShell #5088](https://github.com/ai-openshell/openshell/pull/5088).
+OpenShell `0.1.14` accepts the overlapping address rules fixed by [OpenShell #5088](https://github.com/ai-openshell/openshell/pull/5088).
 However, hostless `allowed_ips` rules do not make arbitrary hostnames eligible for policy DNS resolution.
 Personal therefore still cannot provide arbitrary website access through transparent networking; [OpenShell #3856](https://github.com/ai-openshell/openshell/issues/3856) remains unresolved.
 NemoClaw continues to refuse Personal when an attached custom provider uses port `80` or `443`.

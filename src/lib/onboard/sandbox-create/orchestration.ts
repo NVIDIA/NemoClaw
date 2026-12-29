@@ -87,9 +87,14 @@ import type {
 import * as sandboxCreatePlanMaterialization from "../sandbox-create-plan-materialization";
 import {
   captureNativeDockerRecoveryAuthority,
+  resolvePendingCreateCleanupAuthority,
   pendingSandboxCreateIdentityForBoundary,
   resolveLegacyCompatibilityFinalHandoffRuntime,
   sandboxCreateBoundaryFromPendingIdentity,
+  assertOnboardSnapshotRestoreRetry,
+  OnboardSnapshotRestoreIncompleteError,
+  prepareOnboardSnapshotRestore,
+  qualifyOnboardRestoreSnapshot,
 } from "./identity-boundary";
 import {
   prepareSandboxCreateProviderAdapter,
@@ -919,10 +924,19 @@ function throwPostCreateFailure(error: unknown, recordRecovery: () => void): nev
 export async function runAsyncWithPostCreateRecovery<Result>(
   operation: () => Promise<Result>,
   recordRecovery: () => void,
+  revalidateSnapshotRestoreRetry?: () => void,
 ): Promise<Result> {
   try {
     return await operation();
   } catch (error) {
+    if (error instanceof OnboardSnapshotRestoreIncompleteError && revalidateSnapshotRestoreRetry) {
+      try {
+        revalidateSnapshotRestoreRetry();
+      } catch (revalidationError) {
+        return throwPostCreateFailure(revalidationError, recordRecovery);
+      }
+      throw error;
+    }
     return throwPostCreateFailure(error, recordRecovery);
   }
 }
@@ -2472,6 +2486,27 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
       readEntry: () => registry.getSandbox(sandboxName),
     });
     const resumingVerifiedCreate = acceptedTargetPendingIdentity !== null;
+    const getCreatedSandboxRuntimeFields = () =>
+      agentCreateInput.hermesPortableLifecycle
+        ? sandboxRegistryMetadata.getHermesPortableSandboxRuntimeRegistryFields(
+            effectiveSandboxGpuConfig,
+            HERMES_PORTABLE_OPENSHELL_VERSION,
+          )
+        : getSandboxRuntimeRegistryFields(effectiveSandboxGpuConfig);
+    const createCleanupAuthority = resolvePendingCreateCleanupAuthority(
+      acceptedTargetPendingIdentity,
+      {
+        openshellDriver: getCreatedSandboxRuntimeFields().openshellDriver,
+        agent: requestedAgentName,
+        hostMounts: resolvedCreateIntent.hostMounts ?? [],
+      },
+    );
+    const resumedRestoreSnapshot = prepareOnboardSnapshotRestore(
+      sandboxName,
+      requestedAgentName,
+      acceptedTargetPendingIdentity?.restoreSnapshot?.backupPath,
+      acceptedTargetPendingIdentity?.restoreSnapshot,
+    ).restoreSnapshot;
     const openshellGatewayStateDir = recordedOpenShellGatewayStateDir(
       getDockerDriverGatewayStateDir,
       acceptedTargetPendingIdentity,
@@ -2593,7 +2628,7 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
           ),
         },
       });
-    let pendingStateRestoreBackupPath: string | null = null,
+    let pendingStateRestoreBackupPath: string | null = resumedRestoreSnapshot?.backupPath ?? null,
       preparedSandboxWorkload!: Awaited<ReturnType<typeof ensurePreparedSandboxWorkload>>,
       managedStateVolumeLifecycle!: ReturnType<typeof prepareManagedStateVolumeLifecycle>;
     if (fromImage && !liveExists && existingEntry) {
@@ -3228,6 +3263,14 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
     });
     const restoreBackupPath =
       pendingStateRestore?.manifest?.backupPath ?? pendingStateRestoreBackupPath;
+    const snapshotRestore = prepareOnboardSnapshotRestore(
+      sandboxName,
+      requestedAgentName,
+      restoreBackupPath,
+      resumedRestoreSnapshot,
+    );
+    const { restoreSnapshot } = snapshotRestore;
+    const restoreTransactionId = onboardSession.loadSession()?.checkpoint?.sandboxRecreate?.id;
     onboardSessionBootstrap.verifyReadOnlyHostMountSources(resolvedCreateIntent.hostMounts);
     runForNewSandboxCreate(agentCreateInput.hermesPortableLifecycle || resumingVerifiedCreate, () =>
       recreateRuntime.advance("creating"),
@@ -3470,6 +3513,28 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
         requirePendingCreateIdentity(),
       );
     };
+    const revalidateSnapshotRestoreRetry = (): void => {
+      const checkpoint = requirePendingCreateIdentity();
+      const session = onboardSession.loadSession();
+      assertOnboardSnapshotRestoreRetry({
+        sandboxName,
+        expectedSessionId: createCheckpointSession?.sessionId,
+        expectedTransactionId: restoreTransactionId,
+        restoreSnapshot,
+        checkpoint,
+        session,
+      });
+      qualifyOnboardRestoreSnapshot(
+        sandboxName,
+        requestedAgentName,
+        restoreSnapshot!.backupPath,
+        restoreSnapshot,
+      );
+      revalidateVerifiedCreateIdentity(
+        requireVerifiedCreateBoundary(),
+        `preserving original snapshot recovery for sandbox '${sandboxName}'`,
+      );
+    };
     const createAuthorities = new Map<
       string,
       ReturnType<typeof captureNativeDockerRecoveryAuthority>
@@ -3590,10 +3655,14 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
         },
         persistCreateIdentity: (_identity, _exactIdentity, boundary) => {
           requireDurableCreatedSandboxIdentity(boundary.lifecycleLiveIdentityFingerprint);
-          const checkpoint = pendingSandboxCreateIdentityForBoundary(
-            boundary,
-            pendingCreateIdentity,
-          );
+          const checkpoint = {
+            ...pendingSandboxCreateIdentityForBoundary(
+              boundary,
+              pendingCreateIdentity,
+              createCleanupAuthority,
+            ),
+            ...(restoreSnapshot ? { restoreSnapshot } : {}),
+          };
           registry.recordPendingSandboxCreateIdentity(requireCreateReservation(), checkpoint, {
             ...(pendingCreateIdentity ? { expected: pendingCreateIdentity } : {}),
           });
@@ -3845,12 +3914,7 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
         throw new AggregateError(cleanupErrors, "Temporary sandbox create sources remain.");
       }
     };
-    const sandboxRuntimeFields = agentCreateInput.hermesPortableLifecycle
-      ? sandboxRegistryMetadata.getHermesPortableSandboxRuntimeRegistryFields(
-          effectiveSandboxGpuConfig,
-          HERMES_PORTABLE_OPENSHELL_VERSION,
-        )
-      : getSandboxRuntimeRegistryFields(effectiveSandboxGpuConfig);
+    const sandboxRuntimeFields = getCreatedSandboxRuntimeFields();
     const createdSandboxCompletion = createOnboardCreatedSandboxCompletion(
       sandboxName,
       restoreBackupPath,
@@ -3905,6 +3969,7 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
         persistFinalHandoffAcknowledgement,
         persistFinalHandoffCommitStarted,
         dashboardRemoteBindPrepared,
+        ...snapshotRestore,
       },
       prebuild.imageRef,
       buildId,
@@ -4146,6 +4211,7 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
               const registration = await runAsyncWithPostCreateRecovery(
                 () => completeCreatedSandboxRegistration(created, null),
                 () => recordPostCreateRecovery("registry publication"),
+                revalidateSnapshotRestoreRetry,
               );
               if (
                 managedStartupProtocol &&

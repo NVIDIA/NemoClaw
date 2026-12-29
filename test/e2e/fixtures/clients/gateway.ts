@@ -14,6 +14,19 @@ import { assertExitZero } from "./command.ts";
 import type { HostCliClient } from "./host.ts";
 import type { SandboxClient } from "./sandbox.ts";
 
+export function openshellStatusIsConnected(text: string, gatewayName?: string): boolean {
+  const lines = stripVTControlCharacters(text).split(/\r?\n/u);
+  const statuses = lines.flatMap((line) => line.match(/^\s*Status:\s*(.*?)\s*$/iu)?.slice(1) ?? []);
+  const gateways = lines.flatMap(
+    (line) => line.match(/^\s*Gateway:\s*(\S+)\s*$/iu)?.slice(1) ?? [],
+  );
+  return (
+    statuses.length === 1 &&
+    /^Connected(?: \(HTTP\))?$/iu.test(statuses[0]!) &&
+    (gatewayName === undefined || (gateways.length === 1 && gateways[0] === gatewayName))
+  );
+}
+
 /**
  * Build the env passed to in-sandbox probes via `openshell sandbox exec`.
  *
@@ -183,6 +196,7 @@ export class GatewayClient {
         timeoutMs: 15_000,
       },
     );
+    assertExitZero(container, "OpenShell gateway runtime observation");
     const ids = container.stdout
       .split(/\r?\n/u)
       .map((line) => line.trim().split(/\s+/u))
@@ -237,8 +251,8 @@ export class GatewayClient {
       ...options,
     });
     assertExitZero(result, "openshell status");
-    const text = stripVTControlCharacters(`${result.stdout}\n${result.stderr}`);
-    if (!/\bconnected\b/i.test(text) || !new RegExp(gatewayName, "i").test(text)) {
+    const text = `${result.stdout}\n${result.stderr}`;
+    if (!openshellStatusIsConnected(text, gatewayName)) {
       throw new Error(`openshell status did not report connected gateway '${gatewayName}'.`);
     }
     return result;

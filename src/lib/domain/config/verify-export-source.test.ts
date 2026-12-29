@@ -617,32 +617,34 @@ describe("config export source verification (#10938)", () => {
   });
 
   it.each([
-    { label: "stale direct selection", selection: "direct", retained: "progressive" },
-    { label: "unregistered direct profile", selection: undefined, retained: "direct" },
-    { label: "matching direct selection and profile", selection: "direct", retained: "direct" },
-  ] as const)("does not publish Hermes with $label", async ({ selection, retained }) => {
+    {
+      label: "stale direct selection",
+      selection: "direct",
+      retained: "progressive",
+      category: "drifted",
+    },
+    {
+      label: "unregistered direct profile",
+      selection: undefined,
+      retained: "direct",
+      category: "missing-provenance",
+    },
+  ] as const)("does not publish Hermes with $label", async ({ selection, retained, category }) => {
     const workload = managedWorkload(
       { ...hermesProfileInput(), toolDisclosure: retained },
       hermesImageRef,
     );
     const result = await exportSnapshots([hermesSnapshot({ toolDisclosure: selection, workload })]);
-    expect(result.outcome).toMatchObject({ ok: false, failure: { kind: "observation" } });
-    expect(result.outcome).not.toMatchObject({
+    expect(result.outcome).toMatchObject({
+      ok: false,
       failure: {
-        findings: expect.arrayContaining([expect.objectContaining({ category: "drifted" })]),
+        kind: "observation",
+        findings: expect.arrayContaining([expect.objectContaining({ category })]),
       },
     });
     expect(result.writeStdout).not.toHaveBeenCalled();
     expect(result.publish).not.toHaveBeenCalled();
   });
-
-  it.each(["progressive", "direct"])(
-    "rejects Hermes tool disclosure %s at the verified value boundary",
-    (disclosure) => {
-      const source = verifiedSource(verify(hermesSnapshot()));
-      expect(Check(ExportSourceValuesSchema, { ...source, tools: { disclosure } })).toBe(false);
-    },
-  );
 
   it("exports explicit retained Hermes Nous API-key authentication (#11432)", async () => {
     const observed = hermesManagedAuthSnapshot();
@@ -730,7 +732,6 @@ describe("config export source verification (#10938)", () => {
         agent: "unsupported-agent",
         fromDockerfile: "/tmp/Dockerfile",
         sandboxGpuEnabled: true,
-        hostMounts: [{ source: "/host", target: "/sandbox", readOnly: true }],
         observabilityEnabled: true,
         webSearchEnabled: true,
         messaging: { configured: {} } as never,
@@ -744,10 +745,9 @@ describe("config export source verification (#10938)", () => {
       expect.arrayContaining([
         "spec.sandboxes[].runtime.customImage",
         "spec.sandboxes[].runtime.gpu",
-        "spec.sandboxes[].mounts",
         "spec.sandboxes[].observability",
         "source.webSearch",
-        "spec.sandboxes[].integrations.messaging",
+        "source.messaging",
         "spec.sandboxes[].harness.kind",
         "spec.inferenceProviders",
       ]),
@@ -1197,16 +1197,20 @@ function dashboardSnapshot(
 }
 
 describe("dashboard settings export", () => {
-  it("disables the target-default Hermes dashboard for a canonical source (#12132)", async () => {
+  it("exports Hermes terminal.port 9119 without enabling the v1 dashboard (#12132, #15438)", async () => {
     const exported = await exportSnapshots([hermesSnapshot()]);
     expect(exported.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     const document = asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0]));
-    // Interfaces are left out until v1 and V0 port meanings are confirmed equivalent.
     expect(document.spec.sandboxes.alpha!.harness).toEqual({
       kind: "nvidia.fabric.hermes",
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        tools: { tool_search: { enabled: true } },
+      },
     });
     expect(document.spec.sandboxes.alpha!.agent).toEqual({
       name: "primary",
+      skills: { bundled: { enabled: true } },
       inference: {
         routes: [
           { name: "primary", providerRef: "hosted-openai-api", overrides: { model: "gpt-5" } },
@@ -1275,7 +1279,10 @@ describe("dashboard settings export", () => {
     expect(explicit.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(explicit.writeStdout.mock.calls).toEqual(legacy.writeStdout.mock.calls);
     const document = asExportedConfig(YAML.parse(explicit.writeStdout.mock.calls[0]![0]));
-    expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("settings");
+    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
+      interfaces: { dashboard: { port: 18789 } },
+      tools: { toolSearch: true },
+    });
   });
 
   it("preserves inference and execution tuning alongside dashboard settings (#10904)", async () => {

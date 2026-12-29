@@ -724,6 +724,80 @@
         "ae9a2e44bd07e2dc7d4906f8162f0067ad0a2cecee3e22053f100ac23d34b339"
       ],
       "version": "0.1.13"
+    },
+    {
+      "brevTemplateSha256": ["093e13367a727ff41d7e9229f54e5cc4a9616124319effe096204f743178356b"],
+      "formula": {
+        "asset": "openshell.rb",
+        "sha256": "670886777dc6c43cfde7277b6af51c6bf5ddc99738cfd0e42e54fc7ed4ff902e",
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.14/openshell.rb"
+      },
+      "installerTemplateSha256": [
+        "10c0964457d9f69145fcfde4b2e209eaa93290ff52c59dd230e94a2986f4f999"
+      ],
+      "manifests": [
+        {
+          "asset": "openshell-checksums-sha256.txt",
+          "sha256": "60e1b2ad3ae5a634b11391588b7f7d49debebfa9d0629884d2efea0b14c80155"
+        },
+        {
+          "asset": "openshell-gateway-checksums-sha256.txt",
+          "sha256": "bd4e7f3d3b51a364f731ed8bce50dd7469a7ab1a9df03650401e80ad6794830d"
+        },
+        {
+          "asset": "openshell-sandbox-checksums-sha256.txt",
+          "sha256": "0b97d88f705c766de7b80c681933741896f3d3201a0b744ef35143a721ee0947"
+        }
+      ],
+      "sandboxBuilds": [
+        {
+          "required": false,
+          "sha256": "a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516"
+        },
+        {
+          "required": false,
+          "sha256": "09a8123f1d9c1720f18a270ad7534b3e97ce4989de93f32e5fa4e37f6ccfab9e"
+        }
+      ],
+      "supervisor": {
+        "image": "quay.io/ai-openshell/supervisor",
+        "manifestDigest": "sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c",
+        "required": false,
+        "runtimeTemplateSha256": [
+          "b57824eb1a31d2024c320130a0e71ddb91c5738321086605ad482f666851b27e"
+        ]
+      },
+      "pinLayout": {
+        "brev": {
+          "assets": [
+            "openshell-x86_64-unknown-linux-musl.tar.gz",
+            "openshell-aarch64-unknown-linux-musl.tar.gz"
+          ],
+          "manifests": ["openshell-checksums-sha256.txt"]
+        },
+        "installer": {
+          "assets": [
+            "openshell-x86_64-unknown-linux-musl.tar.gz",
+            "openshell-aarch64-unknown-linux-musl.tar.gz",
+            "openshell-aarch64-apple-darwin.tar.gz",
+            "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz",
+            "openshell-gateway-aarch64-unknown-linux-gnu.tar.gz",
+            "openshell-gateway-aarch64-apple-darwin.tar.gz",
+            "openshell-sandbox-x86_64-unknown-linux-musl.tar.gz",
+            "openshell-sandbox-aarch64-unknown-linux-musl.tar.gz",
+            "openshell.rb"
+          ],
+          "manifests": [
+            "openshell-checksums-sha256.txt",
+            "openshell-gateway-checksums-sha256.txt",
+            "openshell-sandbox-checksums-sha256.txt"
+          ]
+        }
+      },
+      "featureGateTemplateSha256": [
+        "8a8f28aaff06074db1d683d86d08df37ec2241b062393d0ee41fc2e4f7ada0ee"
+      ],
+      "version": "0.1.14"
     }
   ],
   "revokedTemplateSha256": [

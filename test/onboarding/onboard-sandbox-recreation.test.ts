@@ -10,6 +10,7 @@ import path from "node:path";
 import { describe, it } from "vitest";
 import { RECREATION_RESTORE_CASES } from "./dcode-recreation-identity.fixture";
 import { runOnboardProcessAsync } from "../helpers/onboard-child-process-harness";
+import { prepareNativeBackupFixture } from "../helpers/onboard-native-backup-fixture";
 import { writeOkOpenshell } from "../helpers/onboard-openshell-fixture";
 import { type CommandEntry, onboardScriptMocksPath } from "../helpers/onboard-split-context";
 
@@ -307,6 +308,7 @@ const { createSandbox } = require(${onboardPath});
       const { agent = "openclaw", drift = false } = row;
       const repoRoot = path.join(import.meta.dirname, "../..");
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-onboard-recreate-backup-"));
+      const backupManifest = prepareNativeBackupFixture(tmpDir, agent);
       const fakeBin = path.join(tmpDir, "bin");
       const scriptPath = path.join(tmpDir, "recreate-backup.js");
       const onboardPath = JSON.stringify(path.join(repoRoot, "src", "lib", "onboard.ts"));
@@ -336,7 +338,7 @@ const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
 const sessions = require(${JSON.stringify(path.join(repoRoot, "src/lib/state/onboard-session.ts"))});
 let sourceDeleted = false;
-const dcodeFixture = require(${JSON.stringify(path.join(repoRoot, "test/onboarding/dcode-recreation-identity.fixture.ts"))}).installDcodeRecreationIdentityFixture(require(${JSON.stringify(path.join(repoRoot, "src/lib/onboard/dcode-selection-drift.ts"))}), ${JSON.stringify(drift)}, () => sourceDeleted, sandboxState, ${JSON.stringify(tmpDir)});
+const dcodeFixture = require(${JSON.stringify(path.join(repoRoot, "test/onboarding/dcode-recreation-identity.fixture.ts"))}).installDcodeRecreationIdentityFixture(require(${JSON.stringify(path.join(repoRoot, "src/lib/onboard/dcode-selection-drift.ts"))}), ${JSON.stringify(drift)}, () => sourceDeleted, sandboxState, ${JSON.stringify(tmpDir)}, ${JSON.stringify(backupManifest.backupPath)});
 const events = [];
 let nativeConfig = { agents: { defaults: { model: { primary: "openai/gpt-4o" } } }, models: { providers: {} }, custom: { retained: true } };
 let registered = null;
@@ -404,11 +406,10 @@ runner.run = (command) => {
 	  getSandbox: registry.getSandbox,
       registerSandbox: (entry) => { registered = entry; },
 	});
-let latestBackup = null;
-sandboxState.getLatestBackup = () => latestBackup;
 sandboxState.backupSandboxState = (name) => {
   events.push({ kind: "backup", name });
-  latestBackup = { backupPath: "/tmp/fake-backup-path", timestamp: "2026-05-25T00:00:00Z" };
+  const latestBackup = ${JSON.stringify(backupManifest)};
+  require("node:fs").writeFileSync(require("node:path").join(latestBackup.backupPath, "rebuild-manifest.json"), JSON.stringify(latestBackup));
   return {
     success: true,
     backedUpDirs: ["workspace", "skills"],
@@ -518,7 +519,7 @@ const { createSandbox } = require(${onboardPath});
       const restoreEvent = events[restoreIndex];
       assert.equal(
         restoreEvent?.backupPath,
-        "/tmp/fake-backup-path",
+        backupManifest.backupPath,
         "restore must use backup path",
       );
       assert.equal(restoreEvent?.options?.targetAgentType, agent);
@@ -703,6 +704,7 @@ const { createSandbox } = require(${onboardPath});
     async (context) => {
       const repoRoot = path.join(import.meta.dirname, "../..");
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-onboard-recreate-notready-"));
+      const backupManifest = prepareNativeBackupFixture(tmpDir, "openclaw");
       const fakeBin = path.join(tmpDir, "bin");
       const scriptPath = path.join(tmpDir, "recreate-notready.js");
       const onboardPath = JSON.stringify(path.join(repoRoot, "src", "lib", "onboard.ts"));
@@ -779,11 +781,10 @@ runner.run = (command) => {
 	  getSandbox: registry.getSandbox,
 	});
 
-let latestBackup = null;
-sandboxState.getLatestBackup = () => latestBackup;
 sandboxState.backupSandboxState = (name) => {
   events.push({ kind: "backup", name });
-  latestBackup = { backupPath: "/tmp/fake-backup-notready", timestamp: "2026-05-25T00:00:00Z" };
+  const latestBackup = ${JSON.stringify(backupManifest)};
+  require("node:fs").writeFileSync(require("node:path").join(latestBackup.backupPath, "rebuild-manifest.json"), JSON.stringify(latestBackup));
   return {
     success: true,
     backedUpDirs: ["workspace"],

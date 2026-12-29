@@ -11,6 +11,12 @@ export function writeExecutable(filePath: string, source: string): void {
   fs.writeFileSync(filePath, source, { mode: 0o755 });
 }
 
+export function mutateNativeArchiveAfterRestore(backup: string, target: string): void {
+  if (fs.existsSync(path.join(target, "workspace/marker"))) {
+    fs.appendFileSync(path.join(backup, "native-home.tar"), "changed");
+  }
+}
+
 export function writeSnapshotRegistry(
   home: string,
   sandboxName: string,

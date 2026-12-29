@@ -61,8 +61,6 @@ const CONFIG_EXPORT_REQUIREMENT_SCRIPT =
     'case "$(jq -er \'.classification\' "$evidence")" in',
     "  success)",
     '    test -f "$yaml"',
-    "    jq -e '.consumer.passed == true' \"$evidence\" >/dev/null",
-    '    jq -er \'.consumer.revision | strings | select(test("^[0-9a-f]{40}$"))\' "$evidence" >/dev/null',
     '    expected_sha="$(jq -er \'.export.sha256 | strings | select(test("^[0-9a-f]{64}$"))\' "$evidence")"',
     '    actual_sha="$(sha256sum -- "$yaml")"',
     '    actual_sha="${actual_sha%% *}"',
@@ -164,8 +162,6 @@ const ISSUE_MUTATION_BEYOND_COMMENT =
   /github\.rest\.issues\.(?:addAssignees|addLabels|create|deleteComment|lock|removeAssignees|removeLabel|setLabels|unlock|update|updateComment)\s*\(/u;
 const GENERIC_GITHUB_WRITE_SURFACE =
   /github\s*(?:(?:\?\.|\.)\s*(?:graphql|request)\b|\[\s*["'](?:graphql|request)["']\s*\])|\b(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*\s*=\s*github\b|\{[^}]*\b(?:graphql|request)\b[^}]*\}\s*=\s*github(?:\.rest)?\b)|\bfetch\b|\bgh\s+api\b/u;
-const PUBLIC_FIXTURE_CAPABILITY_GET =
-  "await fetch(`https://api.github.com/repos/NVIDIA/NemoClaw/contents/test/e2e/live/mcp-bridge-servers.ts?ref=${encodeURIComponent(process.env.SOURCE_REVISION)}`, {\n    method: 'GET',\n    headers: {Authorization: `Bearer ${process.env.SOURCE_TOKEN}`, Accept: 'application/vnd.github+json'},\n    signal: AbortSignal.timeout(30_000),\n  });";
 const GH_API_WRITE_METHOD =
   /\bgh\s+api\b[\s\S]{0,160}?(?:(?:--method|-X)\s+(?:POST|PUT|PATCH|DELETE)\b|graphql\b[\s\S]{0,160}?\bmutation\b)/iu;
 const NATIVE_RUNTIME_QUALIFICATION_READ_JOBS = new Set([
@@ -255,24 +251,6 @@ function permissionMap(permissions: WorkflowPermissions | undefined): Record<str
 
 function findStep(job: WorkflowJob, name: string): WorkflowStep {
   return job.steps?.find((step) => step.name === name) ?? {};
-}
-
-function hasPinnedV1ToolchainBeforeDockerAuthentication(job: WorkflowJob): boolean {
-  const steps = job.steps ?? [];
-  const checkoutIndex = steps.indexOf(
-    steps.find((step) => step.uses?.startsWith("actions/checkout@")) ?? {},
-  );
-  const compatibilityToolchain = findStep(job, "Set up pinned v1 compatibility toolchain");
-  const compatibilityToolchainIndex = steps.indexOf(compatibilityToolchain);
-  const dockerAuthenticationIndex = steps.indexOf(findStep(job, "Authenticate to Docker Hub"));
-  return (
-    compatibilityToolchain.uses ===
-      "actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659" &&
-    compatibilityToolchain.with?.toolchain === "1.98.1" &&
-    checkoutIndex >= 0 &&
-    checkoutIndex < compatibilityToolchainIndex &&
-    compatibilityToolchainIndex < dockerAuthenticationIndex
-  );
 }
 
 function executableSource(job: WorkflowJob): string {
@@ -961,13 +939,6 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
     );
   }
   const sdkSteps = live.steps ?? [];
-  if (!hasPinnedV1ToolchainBeforeDockerAuthentication(live)) {
-    errors.push("live E2E must set up the pinned v1 toolchain before Docker authentication");
-  }
-  const hermesE2e = workflow.jobs["hermes-e2e"] ?? {};
-  if (!hasPinnedV1ToolchainBeforeDockerAuthentication(hermesE2e)) {
-    errors.push("Hermes E2E must set up the pinned v1 toolchain before Docker authentication");
-  }
   const sdkDownload = findStep(live, "Download reviewed OpenShell SDK archive");
   const sdkInstall = findStep(live, REVIEWED_OPEN_SHELL_SDK_INSTALL_STEP);
   const prepareIndex = sdkSteps.indexOf(findStep(live, "Prepare E2E workspace"));
@@ -1066,9 +1037,6 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
         "base-image-publication",
         "generate-matrix",
         "package-openshell-sdk",
-        ...(jobName === "catalogue-standard"
-          ? ["public-fixture-plan", "prepare-public-fixtures"]
-          : []),
       ])
     ) {
       errors.push(`${jobName} must wait for matrix generation and base-image publication`);
@@ -1481,21 +1449,9 @@ function validateIssueRoutingRetirement(errors: string[], workflow: OperationsWo
     ) {
       errors.push(`${name} must limit GitHub API access to the reviewed read-only contract`);
     }
-    const plan = job.steps?.find((step) => step.id === "plan");
-    const reviewedFixtureRead =
-      name === "public-fixture-plan" &&
-      isDeepStrictEqual(permissions, { contents: "read" }) &&
-      plan?.env?.SOURCE_REVISION === "${{ inputs.checkout_sha }}" &&
-      plan?.env?.SOURCE_TOKEN === "${{ github.token }}";
-    const sourceWithoutFixtureRead = reviewedFixtureRead
-      ? sourceWithoutSlackPublisher.replace(
-          PUBLIC_FIXTURE_CAPABILITY_GET,
-          "validatedFixtureCapabilityRead()",
-        )
-      : sourceWithoutSlackPublisher;
     const sourceWithoutReviewedReads = trustedQualificationReadJob
-      ? sourceWithoutFixtureRead.replace(/\bgh\s+api\b/gu, "validatedGhRead")
-      : sourceWithoutFixtureRead;
+      ? sourceWithoutSlackPublisher.replace(/\bgh\s+api\b/gu, "validatedGhRead")
+      : sourceWithoutSlackPublisher;
 
     if (
       ISSUE_API_REFERENCE.test(jobSource) ||
@@ -1850,25 +1806,6 @@ function validateSparkQualificationBoundary(errors: string[], workflow: Operatio
     }
 }
 
-/** The pinned v1 SDK build runs protoc, so every job that builds the v1 consumer installs it. */
-function validatePinnedV1Protoc(errors: string[], workflow: OperationsWorkflow): void {
-  for (const [name, job] of Object.entries(workflow.jobs)) {
-    const steps = job.steps ?? [];
-    const toolchain = steps.findIndex(
-      (step) => step.name === "Set up pinned v1 compatibility toolchain",
-    );
-    if (toolchain < 0) continue;
-    const protoc = steps.findIndex(
-      (step) =>
-        step.name === "Set up the pinned v1 protoc" &&
-        String(step.run ?? "").includes(".github/actions/setup-v1-protoc/install.sh"),
-    );
-    if (protoc <= toolchain) {
-      errors.push(`${name} must install the pinned v1 protoc after the pinned v1 toolchain`);
-    }
-  }
-}
-
 export function validateE2eOperationsWorkflow(workflow: OperationsWorkflow): string[] {
   const expanded = expandPublicFixtureConsumers(workflow);
   workflow = expanded.workflow;
@@ -1887,7 +1824,6 @@ export function validateE2eOperationsWorkflow(workflow: OperationsWorkflow): str
   validateIssueRoutingRetirement(errors, workflow);
   validateScorecard(errors, workflow);
   validateTraceTiming(errors, workflow);
-  validatePinnedV1Protoc(errors, workflow);
   return errors;
 }
 

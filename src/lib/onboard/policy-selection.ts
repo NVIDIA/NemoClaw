@@ -473,7 +473,7 @@ export function hasNativeCustomProviderWebConflict(sandboxName: string): boolean
 // authorize arbitrary hostname traffic (ai-openshell/openshell#3856).
 function refusePersonalBesideNativeCustomProvider(): never {
   console.error(
-    "  The Personal tier is unavailable for this sandbox's attached custom provider. OpenShell 0.1.13 accepts overlapping rules, but Personal hostname traffic remains blocked by OpenShell #3856. Choose another tier.",
+    "  The Personal tier is unavailable for this sandbox's attached custom provider. OpenShell 0.1.14 accepts overlapping rules, but Personal hostname traffic remains blocked by OpenShell #3856. Choose another tier.",
   );
   process.exit(1);
 }

@@ -798,6 +798,7 @@ describe("rebuild post-restore phase", () => {
       restoreSucceeded,
       gatewayDetail,
       recoveryDetail,
+      recoveryCommand,
     }) => {
       agentName = "hermes";
       vi.mocked(sandboxVersion.checkAgentVersion).mockResolvedValue({
@@ -844,12 +845,13 @@ describe("rebuild post-restore phase", () => {
       );
       expect(errors).not.toContain("did not match");
       expect(errors).toContain("Backup is preserved at: /tmp/alpha-backup");
-      expect(errors).toContain("nemoclaw alpha recover");
+      expect(errors).toContain(recoveryCommand);
+      expect(errors.includes("nemoclaw alpha recover")).toBe(restoreSucceeded);
       expect(logs).toContain("nemoclaw alpha mcp restart");
       expect(errors).toContain(gatewayDetail);
       expect(errors).toContain(recoveryDetail);
       expect(errors.includes("gateway restart")).toBe(!cronGate && !preparedBackupRecovery);
-      expect(errors.indexOf(gatewayDetail)).toBeLessThan(errors.indexOf("alpha recover"));
+      expect(errors.indexOf(gatewayDetail)).toBeLessThan(errors.indexOf(recoveryCommand));
       expect(registry.updateSandbox).toHaveBeenLastCalledWith("alpha", { agentVersion: null });
       expect(
         rebuildHermesPostRestore.completeHermesCronRestoreAfterGatewayReplacement,

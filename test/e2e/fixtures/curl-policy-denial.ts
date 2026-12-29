@@ -55,7 +55,8 @@ export function isExpectedMcpCurlPolicyDenial(
 
   return (
     result.exitCode === 56 &&
-    /curl:\s*\(56\)\s*CONNECT tunnel failed,\s*response 403/i.test(result.stderr)
+    httpCode === "000" &&
+    /^curl:\s*\(56\)\s*CONNECT tunnel failed,\s*response 403\r?$/imu.test(result.stderr)
   );
 }
 

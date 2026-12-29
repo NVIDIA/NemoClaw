@@ -25,6 +25,10 @@ import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { buildChildEnv } from "../fixtures/redaction.ts";
 import {
+  assertHostedInferenceExport,
+  openRouterExportExpectation,
+} from "./config-export/config-export-inference-hosted.ts";
+import {
   cleanupSandbox,
   expectOnboardSuccess,
   inferenceSandboxName,
@@ -245,6 +249,7 @@ test(
         "confirm hosted OpenRouter prerequisites",
         "onboard Hermes with OpenRouter",
         "verify a Hermes turn before rebuild",
+        "export the Hermes OpenRouter configuration",
         "rebuild without a host credential",
         "verify the rebuilt sandbox connect probe",
         "verify the first Hermes turn after rebuild",
@@ -271,6 +276,7 @@ test(
       model,
       contract: [
         "Hermes completes a native OpenRouter turn before rebuild",
+        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
         "the first Hermes turn after rebuild authenticates without a fresh host credential",
       ],
     });
@@ -309,6 +315,16 @@ test(
         !/HTTP 401|Missing Authentication header/iu.test(resultText(before)),
       "Hermes OpenRouter onboarding or baseline turn failed; inspect the redacted artifacts",
     ).toBe(true);
+
+    // Export before the rebuild: E2E run 51124671804 showed export refusing rebuilt sandboxes.
+    progress.phase("export the Hermes OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.hermes", model),
+      secretValues: [apiKey],
+      artifactName: "tc-inf-07h-config-export",
+    });
 
     progress.phase("rebuild without a host credential");
     const rebuilt = await host.command(
@@ -494,6 +510,7 @@ test(
         "confirm hosted provider prerequisites",
         "recreate the hosted sandbox",
         "onboard the hosted provider",
+        "export the OpenClaw OpenRouter configuration",
         "exercise the selected hosted lifecycle",
         "verify native agent configuration",
         "verify hosted credential isolation",
@@ -523,6 +540,7 @@ test(
       model,
       contract: [
         "hosted provider onboards",
+        "Classic config export carries the OpenRouter endpoint, model, and credential reference to v1",
         "OpenRouter remains usable after rebuild without a fresh host credential",
         "agent uses the native endpoint with a credential placeholder",
         "selected credential is absent from sandbox environment, process arguments, and sampled files",
@@ -548,6 +566,15 @@ test(
     cleanup.add(`strict hosted inference cleanup for ${sandboxName}`, () =>
       cleanupSandbox(host, sandbox, sandboxName, { strict: true }),
     );
+    // Export before the rebuild: E2E run 51124671804 showed export refusing rebuilt sandboxes.
+    progress.phase("export the OpenClaw OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.openclaw", model),
+      secretValues: [apiKey],
+      artifactName: `${selected.id}-config-export`,
+    });
     progress.phase("exercise the selected hosted lifecycle");
     // Reuse routing and isolation checks after rebuild without a fresh host key.
     const rebuilt = await host.command(

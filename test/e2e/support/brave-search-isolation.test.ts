@@ -6,7 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BRAVE_AGENT_BOUNDARY, BRAVE_SHELL_BOUNDARY } from "../live/brave-search-helpers.ts";
+import {
+  BRAVE_AGENT_BOUNDARY,
+  BRAVE_SHELL_BOUNDARY,
+  braveExportOutcome,
+} from "../live/brave-search-helpers.ts";
 
 import { startBraveBackend, writeBraveEgressPreload } from "../fixtures/brave-backend.ts";
 
@@ -298,5 +302,89 @@ process.stdout.write(JSON.stringify(hasRequiredOpenshellMessagingFeatures(${JSON
     );
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toBe(expected);
+  });
+});
+
+describe("Brave config export outcome", () => {
+  const uid = "0b0f6c8e-7c1d-4f0e-9a51-6f7c2d3e4a5b";
+  const yaml = [
+    "apiVersion: nemoclaw.nvidia.com/v1alpha1",
+    "kind: NemoClawConfig",
+    "metadata:",
+    `  uid: ${uid}`,
+    "spec:",
+    "  integrations:",
+    "    brave-search:",
+    "      kind: api",
+    "      endpoints: [https://api.search.brave.com]",
+    "      credential: { env: BRAVE_API_KEY }",
+    "  sandboxes:",
+    "    e2e-brave-search:",
+    "      driverConfig:",
+    "        docker:",
+    `          mounts: [{ type: volume, source: openclaw-plugins-${uid}, target: /sandbox/plugins, read_only: true }]`,
+    "      harness:",
+    "        settings:",
+    "          plugins: { external: { paths: [/sandbox/plugins/brave], entries: { brave: { enabled: true } } } }",
+    "      agent:",
+    "        integrationRefs: [brave-search]",
+    "",
+  ].join("\n");
+
+  it("reads the published Brave integration, plugin, and volume", () => {
+    expect(
+      braveExportOutcome({ exitCode: 0, stdout: yaml, stderr: "" }, "e2e-brave-search", "secret"),
+    ).toEqual({
+      exported: true,
+      integration: {
+        kind: "api",
+        endpoints: ["https://api.search.brave.com"],
+        credential: { env: "BRAVE_API_KEY" },
+      },
+      integrationRefs: ["brave-search"],
+      plugins: {
+        external: { paths: ["/sandbox/plugins/brave"], entries: { brave: { enabled: true } } },
+      },
+      mounts: [
+        {
+          type: "volume",
+          source: `openclaw-plugins-${uid}`,
+          target: "/sandbox/plugins",
+          read_only: true,
+        },
+      ],
+      pluginVolume: `openclaw-plugins-${uid}`,
+      keyInOutput: false,
+    });
+  });
+
+  it("reports a Podman refusal without parsing output", () => {
+    expect(
+      braveExportOutcome(
+        {
+          exitCode: 2,
+          stdout: "",
+          stderr:
+            "Config export failed (unsupported).\nspec.sandboxes[].runtime.provider (unsupported): V1alpha1 export currently supports the Docker runtime; Podman compatibility is deferred.",
+        },
+        "e2e-brave-search",
+        "secret",
+      ),
+    ).toEqual({ exported: false, podmanRefusal: true, keyInOutput: false });
+  });
+
+  it("counts a raw or runner-redacted key in the output as a leak", () => {
+    expect([
+      braveExportOutcome(
+        { exitCode: 2, stdout: "", stderr: "key secret" },
+        "e2e-brave-search",
+        "secret",
+      ).keyInOutput,
+      braveExportOutcome(
+        { exitCode: 2, stdout: "", stderr: "key [REDACTED]" },
+        "e2e-brave-search",
+        "secret",
+      ).keyInOutput,
+    ]).toEqual([true, true]);
   });
 });

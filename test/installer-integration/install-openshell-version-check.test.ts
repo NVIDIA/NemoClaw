@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.13.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.14.json";
 import {
   prepareInstallerBin,
   runCommandWithInstalledVersion,
@@ -20,7 +20,7 @@ import {
   CANDIDATE_RUNTIME_ENABLED,
   OPENSHELL_FEATURE_MARKERS,
   OPENSHELL_MCP_FEATURE_MARKER,
-  PINNED_OPEN_SHELL_V0113_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0114_SHA256 as PINNED_OPEN_SHELL_SHA256,
   trustedFormulaBoundaryEvents,
   ZERO_SHA256,
 } from "../helpers/openshell-release-fixtures";
@@ -33,11 +33,11 @@ const LEGACY_OPENSHELL_VERSION = "0.0.44";
 
 describe("install-openshell.sh version check", { timeout: 15_000 }, () => {
   it.each(["0.1.13", "0.1.12-dev", "0.1.11"])(
-    "repairs an unqualified compute driver %s beside official core 0.1.13",
+    "repairs an unqualified compute driver %s beside official core 0.1.14",
     (computeDriverVersion) => {
-      const result = runCommandWithInstalledVersion("0.1.13", {}, { computeDriverVersion });
+      const result = runCommandWithInstalledVersion("0.1.14", {}, { computeDriverVersion });
       expect(result.downloads).not.toBe("");
-      expect(result.stdout + result.stderr).toContain("reinstalling pinned OpenShell 0.1.13");
+      expect(result.stdout + result.stderr).toContain("reinstalling pinned OpenShell 0.1.14");
     },
   );
 
@@ -1142,8 +1142,8 @@ exit 0`,
     expect(result.stdout).toMatch(/below minimum.*upgrading/);
   });
 
-  it("reinstalls the pinned release when openshell 0.1.14 is above MAX_VERSION", () => {
-    const result = runCommandWithInstalledVersion("0.1.14");
+  it("reinstalls the pinned release when openshell 0.1.15 is above MAX_VERSION", () => {
+    const result = runCommandWithInstalledVersion("0.1.15");
     expect(result.status).not.toBe(0);
     expect(result.stdout).toContain(
       `above the maximum (${REQUIRED_OPENSHELL_VERSION}) supported by this NemoClaw release`,

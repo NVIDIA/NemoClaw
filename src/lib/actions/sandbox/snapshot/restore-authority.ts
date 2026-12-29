@@ -12,6 +12,7 @@ import {
 import { requireRuntimeProviderBundleForSandbox } from "../../../onboard/runtime-provider/registry";
 import type { SandboxEntry } from "../../../state/registry/types";
 import * as sandboxState from "../../../state/sandbox";
+import { prepareHermesSnapshotIntegrity } from "../../../sandbox/hermes-snapshot-integrity";
 import {
   prepareManagedSnapshotProfileRestore,
   readManagedSnapshotProfileAuthority,
@@ -29,6 +30,7 @@ interface ProviderRestoreAuthorityDependencies {
   readonly prepareHostLocalInference: typeof prepareHostLocalInferenceAuthority;
   readonly confirmHostLocalInference: typeof confirmHostLocalInferenceAuthority;
   readonly restore: typeof sandboxState.restoreRecreatedSandboxState;
+  readonly prepareHermesIntegrity: typeof prepareHermesSnapshotIntegrity;
 }
 
 const defaultDependencies: Omit<ProviderRestoreAuthorityDependencies, "getSandbox"> = {
@@ -38,6 +40,7 @@ const defaultDependencies: Omit<ProviderRestoreAuthorityDependencies, "getSandbo
   prepareHostLocalInference: prepareHostLocalInferenceAuthority,
   confirmHostLocalInference: confirmHostLocalInferenceAuthority,
   restore: (...args) => sandboxState.restoreRecreatedSandboxState(...args),
+  prepareHermesIntegrity: prepareHermesSnapshotIntegrity,
 };
 
 function failure(error: unknown): sandboxState.RestoreResult {
@@ -65,6 +68,22 @@ export async function restoreRecreatedSandboxStateWithManagedAuthority(
     Partial<Omit<ProviderRestoreAuthorityDependencies, "getSandbox">>,
 ): Promise<sandboxState.RestoreResult> {
   const dependencies = { ...defaultDependencies, ...overrides };
+  const resolveTarget = () => dependencies.getSandbox(sandboxName);
+  const restoreOptions =
+    options.targetAgentType === "hermes"
+      ? {
+          ...options,
+          prepareHermesIntegrity: (
+            healthProbe: Parameters<typeof prepareHermesSnapshotIntegrity>[2],
+          ) =>
+            dependencies.prepareHermesIntegrity(
+              sandboxName,
+              resolveTarget,
+              healthProbe,
+              options.runtimeSelection,
+            ),
+        }
+      : options;
   let snapshotProfile;
   try {
     snapshotProfile = readManagedSnapshotProfileAuthority({
@@ -77,7 +96,7 @@ export async function restoreRecreatedSandboxStateWithManagedAuthority(
   }
   const hostLocalInferenceReceipt = manifest.hostLocalInferenceReceipt;
   if (!snapshotProfile && typeof hostLocalInferenceReceipt !== "string") {
-    return dependencies.restore(sandboxName, manifest.backupPath, options);
+    return dependencies.restore(sandboxName, manifest.backupPath, restoreOptions);
   }
   if (snapshotProfile && !manifest.runtimeSnapshot) {
     return failure("managed snapshot is missing provider runtime authority");
@@ -136,7 +155,7 @@ export async function restoreRecreatedSandboxStateWithManagedAuthority(
   }
 
   const restore = await dependencies.restore(sandboxName, manifest.backupPath, {
-    ...options,
+    ...restoreOptions,
     authority: contentAuthority,
     validateBeforeMutation: async () => {
       const current = await dependencies.getSandbox(sandboxName);

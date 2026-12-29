@@ -541,6 +541,7 @@ function stageOptimizedSandboxBuildContext(
   );
   for (const file of [
     "patch-bundled-npm-undici.mts",
+    "patch-bundled-npm-promzard.mts",
     "remediate-openclaw-runtime-dependencies.mts",
     "install-openclaw-optional-plugins.sh",
     "install-openclaw-migration-runtimes.sh",

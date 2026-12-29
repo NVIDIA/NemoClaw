@@ -43,20 +43,6 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
   });
   it("accepts the checked-in workflow", () => {
     expect(validateE2eOperationsWorkflowBoundary()).toEqual([]);
-    const workflow = readE2eOperationsWorkflow();
-    const steps = workflow.jobs.live.steps!;
-    const toolchain = steps.splice(
-      steps.findIndex((step) => step.name === "Set up pinned v1 compatibility toolchain"),
-      1,
-    )[0]!;
-    steps.splice(
-      steps.findIndex((step) => step.name === "Authenticate to Docker Hub") + 1,
-      0,
-      toolchain,
-    );
-    expect(validateE2eOperationsWorkflow(workflow)).toContain(
-      "live E2E must set up the pinned v1 toolchain before Docker authentication",
-    );
   });
   it.each([true, undefined])("rejects recorder cone mode %s (#11489)", (coneMode) => {
     const workflow = readE2eOperationsWorkflow();
@@ -81,20 +67,6 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
       "live E2E must upload cold-onboard performance evidence",
     );
   });
-  it.each(["live", "hermes-e2e"])(
-    "requires the pinned v1 protoc wherever %s sets up the pinned v1 toolchain (#14580)",
-    (job) => {
-      const workflow = readE2eOperationsWorkflow();
-      const steps = workflow.jobs[job]!.steps!;
-      workflow.jobs[job]!.steps = steps.filter(
-        (step) => step.name !== "Set up the pinned v1 protoc",
-      );
-
-      expect(validateE2eOperationsWorkflow(workflow)).toContain(
-        `${job} must install the pinned v1 protoc after the pinned v1 toolchain`,
-      );
-    },
-  );
   it("requires automatic config export evidence in retained live artifacts (#11485)", () => {
     const workflow = readE2eOperationsWorkflow();
     const upload = workflow.jobs.live.steps!.find((step) => step.name === "Upload E2E artifacts")!;
@@ -140,28 +112,6 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
         "jq -e '.passed == true' \"$evidence\" >/dev/null",
         'case "$(jq -er \'.classification\' "$evidence")" in',
         '  success) test -f "$yaml" ;;',
-        "  expected-refusal|no-usable-sandbox) ;;",
-        "  *) exit 1 ;;",
-        "esac",
-      ].join("\n"),
-      continueOnError: false,
-    },
-    {
-      mode: "missing pinned consumer proof",
-      run: [
-        "set -euo pipefail",
-        `evidence="${CONFIG_EXPORT_EVIDENCE_PATH}"`,
-        `yaml="${CONFIG_EXPORT_YAML_PATH}"`,
-        'test -f "$evidence"',
-        "jq -e '.passed == true' \"$evidence\" >/dev/null",
-        'case "$(jq -er \'.classification\' "$evidence")" in',
-        "  success)",
-        '    test -f "$yaml"',
-        '    expected_sha="$(jq -er \'.export.sha256 | strings | select(test("^[0-9a-f]{64}$"))\' "$evidence")"',
-        '    actual_sha="$(sha256sum -- "$yaml")"',
-        '    actual_sha="${actual_sha%% *}"',
-        '    test "$actual_sha" = "$expected_sha"',
-        "    ;;",
         "  expected-refusal|no-usable-sandbox) ;;",
         "  *) exit 1 ;;",
         "esac",

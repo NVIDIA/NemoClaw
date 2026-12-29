@@ -11,6 +11,7 @@ import type { HostCliClient } from "../fixtures/clients/host.ts";
 import { discoverHostAddress } from "../fixtures/host-address.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
+import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
 
 import {
   buildMcpProviderRewriteAuthorization,
@@ -221,6 +222,8 @@ export function buildMcpDnsRebindingProbeScript(
     "curl",
     "-sS",
     "--verbose",
+    "--user-agent",
+    PUBLIC_FIXTURE_USER_AGENT,
     "--max-time",
     "30",
     "-o",

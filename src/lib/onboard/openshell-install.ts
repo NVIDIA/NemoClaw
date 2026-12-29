@@ -189,7 +189,7 @@ export function areRequiredDockerDriverBinariesPresent(
     : deps.resolveOpenShellComputeDriverBinary();
   if (!gatewayBinary || !computeDriverBinary) return false;
   if (platform === "linux" && !sandboxBinary) return false;
-  // Official OpenShell 0.1.13 uses the separately released 0.1.12 compute drivers.
+  // Official OpenShell 0.1.14 uses the separately released 0.1.12 compute drivers.
   return deps.getOpenShellComputeDriverVersion(computeDriverBinary) === "0.1.12";
 }
 
@@ -203,12 +203,12 @@ export function ensureOpenshellForOnboard(
     localBin: null,
     futureShellPathHint: null,
   };
-  const minOpenshellVersion = deps.getBlueprintMinOpenshellVersion() ?? "0.1.13";
+  const minOpenshellVersion = deps.getBlueprintMinOpenshellVersion() ?? "0.1.14";
 
   if (deps.shouldUseOpenshellDevChannel()) {
     deps.error("");
     deps.error(
-      "  ✗ NemoClaw requires exact stable OpenShell 0.1.13; the dev channel is not supported.",
+      "  ✗ NemoClaw requires exact stable OpenShell 0.1.14; the dev channel is not supported.",
     );
     deps.error("");
     deps.exit(1);
@@ -249,7 +249,7 @@ export function ensureOpenshellForOnboard(
       if (needsUpgrade) {
         if (needsStableRelease) {
           deps.log(
-            "  OpenShell development builds are unsupported. Reinstalling exact stable 0.1.13...",
+            "  OpenShell development builds are unsupported. Reinstalling exact stable 0.1.14...",
           );
         } else if (needsDockerDriverBinaries) {
           const required =
@@ -284,14 +284,14 @@ export function ensureOpenshellForOnboard(
   if (!installedOpenshellVersion) {
     deps.error("");
     deps.error("  \u2717 OpenShell version could not be determined after installation.");
-    deps.error("    Install exact stable OpenShell 0.1.13 and retry.");
+    deps.error("    Install exact stable OpenShell 0.1.14 and retry.");
     deps.error("");
     deps.exit(1);
   }
   if (deps.isOpenshellDevVersion(openshellVersionOutput)) {
     deps.error("");
     deps.error("  ✗ OpenShell development builds are not supported by this NemoClaw release.");
-    deps.error("    Install exact stable OpenShell 0.1.13 and retry.");
+    deps.error("    Install exact stable OpenShell 0.1.14 and retry.");
     deps.error("");
     deps.exit(1);
   }
@@ -326,7 +326,7 @@ export function ensureOpenshellForOnboard(
     deps.exit(1);
   }
 
-  const maxOpenshellVersion = deps.getBlueprintMaxOpenshellVersion() ?? "0.1.13";
+  const maxOpenshellVersion = deps.getBlueprintMaxOpenshellVersion() ?? "0.1.14";
   if (
     installedOpenshellVersion &&
     maxOpenshellVersion &&
@@ -352,7 +352,7 @@ export function ensureOpenshellForOnboard(
     deps.error(
       "  ✗ OpenShell requires gateway and supervisor binaries plus a selected compute driver at version 0.1.12 after installation.",
     );
-    deps.error("    Reinstall exact stable OpenShell 0.1.13 and retry.");
+    deps.error("    Reinstall exact stable OpenShell 0.1.14 and retry.");
     deps.exit(1);
   }
 

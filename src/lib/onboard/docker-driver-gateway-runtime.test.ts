@@ -45,7 +45,7 @@ function makeHelpers(overrides: Partial<DockerDriverGatewayRuntimeDeps> = {}): {
     loadDockerDriverGatewayEnv: createGatewayEnvLoader(dockerDriverGatewayEnv),
     runCapture,
     shouldUseOpenshellDevChannel: () => false,
-    supportedOpenshellFallbackVersion: "0.1.13",
+    supportedOpenshellFallbackVersion: "0.1.14",
     ...overrides,
   };
   return {
@@ -179,7 +179,7 @@ describe("docker-driver gateway runtime helpers", () => {
         },
         () => {
           const { helpers } = makeHelpers({
-            supportedOpenshellFallbackVersion: "0.1.13",
+            supportedOpenshellFallbackVersion: "0.1.14",
           });
 
           expect(helpers.getDockerDriverGatewayStateDir()).toBe(path.resolve(stateDir));
@@ -193,7 +193,7 @@ describe("docker-driver gateway runtime helpers", () => {
           expect(env.OPENSHELL_DOCKER_NETWORK_NAME).toBe("custom-openshell-docker");
           expect(env.OPENSHELL_DOCKER_SUPERVISOR_BIN).toBe(path.resolve(sandboxBin));
           expect(env.OPENSHELL_DOCKER_SUPERVISOR_IMAGE).toBe(
-            "quay.io/ai-openshell/supervisor@sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433",
+            "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c",
           );
           expect(env.OPENSHELL_GATEWAY_CONFIG).toBe(
             path.join(path.resolve(stateDir), "openshell-gateway.toml"),
@@ -283,7 +283,7 @@ describe("docker-driver gateway runtime helpers", () => {
     withTemporaryGatewayState(() => {
       const explicit = makeHelpers({ shouldUseOpenshellDevChannel: () => true });
       expect(() => explicit.helpers.getDockerDriverGatewayEnv("openshell 0.0.72", "linux")).toThrow(
-        "exact stable OpenShell 0.1.13",
+        "exact stable OpenShell 0.1.14",
       );
 
       const detected = makeHelpers({
@@ -291,25 +291,25 @@ describe("docker-driver gateway runtime helpers", () => {
       });
       expect(() =>
         detected.helpers.getDockerDriverGatewayEnv("openshell 0.0.72-dev.8+g7bce1223", "linux"),
-      ).toThrow("exact stable OpenShell 0.1.13");
+      ).toThrow("exact stable OpenShell 0.1.14");
     });
   });
 
-  it("pins the stable 0.1.13 supervisor and rejects a foreign override", () => {
+  it("pins the stable 0.1.14 supervisor and rejects a foreign override", () => {
     const image = (fallback: string) =>
       makeHelpers({
-        getBlueprintMaxOpenshellVersion: () => "0.1.13",
+        getBlueprintMaxOpenshellVersion: () => "0.1.14",
         supportedOpenshellFallbackVersion: fallback,
       }).helpers.getDockerDriverGatewayEnv(null, "linux").OPENSHELL_DOCKER_SUPERVISOR_IMAGE;
     const stable = withTemporaryGatewayState(() =>
-      withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: undefined }, () => image("0.1.13")),
+      withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: undefined }, () => image("0.1.14")),
     );
     const qualified =
-      "quay.io/ai-openshell/supervisor@sha256:ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433";
+      "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c";
     expect(stable).toBe(qualified);
     expect(
       withTemporaryGatewayState(() =>
-        withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: qualified }, () => image("0.1.13")),
+        withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: qualified }, () => image("0.1.14")),
       ),
     ).toBe(qualified);
     expect(() =>
@@ -318,7 +318,7 @@ describe("docker-driver gateway runtime helpers", () => {
           {
             OPENSHELL_DOCKER_SUPERVISOR_IMAGE: "registry.example.test/supervisor@sha256:override",
           },
-          () => image("0.1.13"),
+          () => image("0.1.14"),
         ),
       ),
     ).toThrow("requires the reviewed Docker supervisor image");
@@ -328,7 +328,7 @@ describe("docker-driver gateway runtime helpers", () => {
     const { helpers } = makeHelpers();
 
     expect(() => helpers.getDockerDriverGatewayEnv("openshell 0.0.106", "linux")).toThrow(
-      "requires exact stable OpenShell 0.1.13; found 0.0.106",
+      "requires exact stable OpenShell 0.1.14; found 0.0.106",
     );
   });
 
@@ -340,7 +340,7 @@ describe("docker-driver gateway runtime helpers", () => {
     "pins the $platform $driver sandbox executable image to the core release",
     ({ driver, platform, architecture }) => {
       const qualified =
-        "quay.io/ai-openshell/sandbox@sha256:426df4feed4afa294ffcd9c942381d3cbdf55d05cb32ea48c4f9d418715631e8";
+        "quay.io/ai-openshell/sandbox@sha256:a8eca740f677d1ca166bb9862a86f903e3f17eb02f83f11c427c78d9e4f9200d";
       withTemporaryGatewayState(() =>
         withEnv(
           {
@@ -396,7 +396,7 @@ describe("docker-driver gateway runtime helpers", () => {
     withEnv({ OPENSHELL_SANDBOX_RUNTIME_IMAGE: undefined }, () => {
       const env = helpers.getDockerDriverGatewayEnv(null, "linux");
       expect(env.OPENSHELL_SANDBOX_RUNTIME_IMAGE).toBe(
-        "quay.io/ai-openshell/sandbox@sha256:426df4feed4afa294ffcd9c942381d3cbdf55d05cb32ea48c4f9d418715631e8",
+        "quay.io/ai-openshell/sandbox@sha256:a8eca740f677d1ca166bb9862a86f903e3f17eb02f83f11c427c78d9e4f9200d",
       );
       expect(env.OPENSHELL_DRIVERS).toBe("docker");
       expect(buildEnv).toHaveBeenCalledOnce();

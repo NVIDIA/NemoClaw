@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS } from "../../../tools/e2e/onboard-timeout-contract.mts";
 import { ArtifactSink } from "../fixtures/artifacts.ts";
@@ -134,12 +134,26 @@ function ready(overrides: Partial<EnvironmentReady> = {}): EnvironmentReady {
   };
 }
 
+const HOST_MOUNT_ARGUMENT = /^\/.+\/e2e-host-mount-[^/]+:\/sandbox\/e2e-host-mount$/;
+
 describe("onboarding phase fixture", () => {
+  // Docker OpenClaw onboarding creates a host directory for its read-only mount under TMPDIR.
+  let temporaryRoot = "";
+  beforeEach(() => {
+    temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-onboarding-tmp-"));
+    vi.stubEnv("TMPDIR", temporaryRoot);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  });
+
   it("runs cloud OpenClaw onboarding with explicit non-interactive inputs", async () => {
     const runner = new FakeRunner();
     runner.enqueue(shellResult(0, "onboarded\n"));
     const secrets = new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" });
-    const onboard = new OnboardingPhaseFixture(new HostCliClient(runner), secrets);
+    const cleanup = new FakeCleanup();
+    const onboard = new OnboardingPhaseFixture(new HostCliClient(runner), secrets, cleanup);
 
     const instance = await withProcessEnvironment(
       { [DCODE_BASE_IMAGE_ENV]: DCODE_BASE_IMAGE_REF },
@@ -174,77 +188,107 @@ describe("onboarding phase fixture", () => {
       },
     ]);
     expect(runner.calls[0]?.options?.env?.[DCODE_BASE_IMAGE_ENV]).toBeUndefined();
+    expect(runner.calls[0]?.options?.env?.NEMOCLAW_INFERENCE_INPUTS).toBeUndefined();
+    expect(instance).not.toHaveProperty("hostMount");
+    expect(cleanup.calls.map(({ name }) => name)).toEqual([
+      "destroy NemoClaw sandbox e2e-cloud-oc",
+    ]);
   });
 
   it.each([
-    ["cloud-openclaw", 0, "onboarded", "required", true],
-    ["cloud-langchain-deepagents-code", 0, "onboarded", "required", true],
+    ["cloud-openclaw", 0, "onboarded"],
     [
       "cloud-openclaw-policy-custom-missing-presets",
       1,
       "NEMOCLAW_POLICY_PRESETS is required when NEMOCLAW_POLICY_MODE=custom.",
-      "required",
-      true,
     ],
-    ["cloud-openclaw-no-docker", 1, "Docker is required before onboarding", "missing", false],
   ] as const)(
-    "passes the selected model through %s",
-    async (onboarding, exitCode, output, expectation, available) => {
+    "passes text-only export inputs to %s onboarding",
+    async (onboarding, exitCode, output) => {
       const runner = new FakeRunner();
       runner.enqueue(shellResult(exitCode, output));
-      const cleanup = new FakeCleanup();
       const onboard = new OnboardingPhaseFixture(
         new HostCliClient(runner),
         new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" }),
-        cleanup,
       );
-      const environment = ready({
-        onboarding,
-        runtimeProvider: { ...ready().runtimeProvider, expectation, available },
+
+      await onboard.from(ready({ onboarding }), {
+        sandboxName: "e2e-export",
+        textOnlyInference: true,
       });
-      await withProcessEnvironment(
-        {
-          [DCODE_BASE_IMAGE_ENV]: DCODE_BASE_IMAGE_REF,
-          NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
-          NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1",
-          NEMOCLAW_MODEL: "unavailable-model",
-          NEMOCLAW_COMPAT_MODEL: "unavailable-model",
-        },
-        () =>
-          onboard.from(environment, {
-            sandboxName: "e2e-model",
-            model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-          }),
-      );
-      expect(runner.calls[0]?.options?.env).toMatchObject({
-        NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-        NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-        NEMOCLAW_ENDPOINT_URL: "https://integrate.api.nvidia.com/v1",
-        COMPATIBLE_API_KEY: "secret-token",
-      });
-      expect(cleanup.calls).toHaveLength(1);
+
+      expect(runner.calls[0]?.options?.env?.NEMOCLAW_INFERENCE_INPUTS).toBe("text");
     },
   );
 
-  it("preserves a caller's model when no model option is supplied", async () => {
+  it("adds a read-only host mount on Docker when the caller asks for one", async () => {
     const runner = new FakeRunner();
-    runner.enqueue(shellResult(0, "onboarded"));
+    runner.enqueue(shellResult(0, "onboarded\n"));
+    const cleanup = new FakeCleanup();
     const onboard = new OnboardingPhaseFixture(
       new HostCliClient(runner),
       new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" }),
+      cleanup,
     );
-    await withProcessEnvironment(
-      {
-        NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
-        NEMOCLAW_MODEL: "caller-model",
-        NEMOCLAW_COMPAT_MODEL: "legacy-model",
-      },
-      () => onboard.from(ready()),
+
+    const instance = await onboard.from(ready(), { sandboxName: "e2e-cloud-oc", hostMount: true });
+
+    expect(runner.calls[0]?.args).toEqual([
+      "onboard",
+      "--non-interactive",
+      "--yes",
+      "--yes-i-accept-third-party-software",
+      "--host-mount",
+      expect.stringMatching(HOST_MOUNT_ARGUMENT),
+    ]);
+    const mount = instance.hostMount!;
+    expect(runner.calls[0]?.args.at(-1)).toBe(`${mount.source}:${mount.target}`);
+    expect(mount.source.startsWith(temporaryRoot)).toBe(true);
+    expect(fs.readFileSync(path.join(mount.source, "sentinel.txt"), "utf8")).toBe(
+      `${mount.sentinel}\n`,
     );
-    expect(runner.calls[0]?.options?.env).toMatchObject({
-      NEMOCLAW_MODEL: "caller-model",
-      NEMOCLAW_COMPAT_MODEL: "caller-model",
-    });
+    expect(mount.sentinel).toMatch(/^e2e-host-mount-[0-9a-f-]{36}$/);
+    expect(cleanup.calls.map(({ name }) => name)).toEqual([
+      `remove host mount directory ${mount.source}`,
+      "destroy NemoClaw sandbox e2e-cloud-oc",
+    ]);
+    await cleanup.calls[0]?.run();
+    expect(fs.existsSync(mount.source)).toBe(false);
+  });
+
+  it("onboards Podman OpenClaw without a host mount, which Podman refuses", async () => {
+    const runner = new FakeRunner();
+    runner.enqueue(shellResult(0, "onboarded\n"));
+    const cleanup = new FakeCleanup();
+    const onboard = new OnboardingPhaseFixture(
+      new HostCliClient(runner),
+      new FakeSecrets({ NVIDIA_INFERENCE_API_KEY: "secret-token" }),
+      cleanup,
+    );
+
+    const instance = await onboard.from(
+      ready({
+        runtimeProvider: {
+          id: "managed-runtime-running",
+          expectation: "required",
+          providerId: "podman",
+          available: true,
+          result: shellResult(0),
+        },
+      }),
+      { sandboxName: "e2e-podman-oc", hostMount: true },
+    );
+
+    expect(runner.calls[0]?.args).toEqual([
+      "onboard",
+      "--non-interactive",
+      "--yes",
+      "--yes-i-accept-third-party-software",
+    ]);
+    expect(instance).not.toHaveProperty("hostMount");
+    expect(cleanup.calls.map(({ name }) => name)).toEqual([
+      "destroy NemoClaw sandbox e2e-podman-oc",
+    ]);
   });
 
   it("passes a caller-selected final-handoff timeout to the public command (#9622)", async () => {
@@ -606,7 +650,7 @@ describe("onboarding phase fixture", () => {
     expect(cleanup.calls[0]?.name).toBe("destroy NemoClaw sandbox e2e-no-docker");
   });
 
-  it("keeps the missing custom policy presets sandbox exportable with a multimodal model", async () => {
+  it("runs the missing custom policy presets negative path", async () => {
     const runner = new FakeRunner();
     runner.enqueue(
       shellResult(1, "NEMOCLAW_POLICY_PRESETS is required when NEMOCLAW_POLICY_MODE=custom."),
@@ -627,7 +671,7 @@ describe("onboarding phase fixture", () => {
 
     const instance = await onboard.from(
       ready({ onboarding: "cloud-openclaw-policy-custom-missing-presets" }),
-      { sandboxName: "e2e-policy-missing", model: "nvidia/nemotron-3.5-super-vl-120b-a12b" },
+      { sandboxName: "e2e-policy-missing" },
     );
 
     expect(instance).toMatchObject({
@@ -646,8 +690,6 @@ describe("onboarding phase fixture", () => {
         env: expect.objectContaining({
           NEMOCLAW_POLICY_MODE: "custom",
           NEMOCLAW_POLICY_PRESETS: "",
-          NEMOCLAW_INFERENCE_INPUTS: "text",
-          NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
           NEMOCLAW_SANDBOX_NAME: "e2e-policy-missing",
           NVIDIA_INFERENCE_API_KEY: "secret-token",
         }),

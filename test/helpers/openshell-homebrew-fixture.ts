@@ -4,11 +4,11 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.13.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.14.json";
 import { prepareInstallerBin, writeExecutable } from "../support/openshell-installed-version";
 import {
   OPENSHELL_FEATURE_MARKERS,
-  PINNED_OPEN_SHELL_V0113_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0114_SHA256 as PINNED_OPEN_SHELL_SHA256,
 } from "./openshell-release-fixtures";
 
 const SCRIPT = path.join(import.meta.dirname, "../..", "scripts", "install-openshell.sh");

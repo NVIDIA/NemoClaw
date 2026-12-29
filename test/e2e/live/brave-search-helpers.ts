@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import YAML from "yaml";
+
 const BRAVE_REFERENCE_PATTERN = String.raw`openshell:resolve:env:(?:(?:v[0-9]{1,20}|s[a-f0-9]{64})_)?BRAVE_API_KEY`;
 
 // Launch the real agent and inspect its owned child after the wrapper execs
@@ -58,3 +60,35 @@ value = os.environ.get("BRAVE_API_KEY", "")
 sys.exit(0 if not value or re.fullmatch(r"${BRAVE_REFERENCE_PATTERN}", value) else 98)
 PY
 `;
+
+/**
+ * What `config export --output -` published for the Brave sandbox, or that it refused. Podman
+ * refuses export; Docker writes the YAML to stdout. The E2E runner replaces each secret it knows
+ * with `[REDACTED]` before returning output, so either form counts as the key in the output.
+ */
+export function braveExportOutcome(
+  result: { exitCode: number | null; stdout: string; stderr: string },
+  sandboxName: string,
+  key: string,
+) {
+  const output = `${result.stdout}\n${result.stderr}`;
+  const keyInOutput = output.includes(key) || output.includes("[REDACTED]");
+  if (result.exitCode !== 0) {
+    return {
+      exported: false,
+      podmanRefusal: result.stderr.includes("Podman compatibility is deferred"),
+      keyInOutput,
+    };
+  }
+  const document = YAML.parse(result.stdout);
+  const sandbox = document.spec.sandboxes[sandboxName];
+  return {
+    exported: true,
+    integration: document.spec.integrations["brave-search"],
+    integrationRefs: sandbox.agent.integrationRefs,
+    plugins: sandbox.harness.settings.plugins,
+    mounts: sandbox.driverConfig.docker.mounts,
+    pluginVolume: `openclaw-plugins-${document.metadata.uid}`,
+    keyInOutput,
+  };
+}

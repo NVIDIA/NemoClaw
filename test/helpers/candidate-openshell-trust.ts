@@ -43,7 +43,7 @@ export function fixture(selectedVersion = version) {
   ) as Record<keyof typeof CANDIDATE_OPENSHELL_SOURCES, string>;
   const current = validateInstallerSources(sources);
   const registry = readOpenShellTrustRegistry();
-  const historical = ["0.1.7", "0.1.10", "0.1.11", "0.1.12"].includes(selectedVersion)
+  const historical = ["0.1.7", "0.1.10", "0.1.11", "0.1.12", "0.1.13"].includes(selectedVersion)
     ? registry.releases.find((entry) => entry.version === selectedVersion)
     : undefined;
   const release = structuredClone(
@@ -61,7 +61,13 @@ export function fixture(selectedVersion = version) {
     `"${prior}"`,
     `"${selectedVersion}"`,
   );
-  if (historical) {
+  if (historical && selectedVersion === "0.1.13") {
+    // Keep the split-driver layout and avoid duplicating the retained release table.
+    sources.installerSource = sources.installerSource.replace(
+      /^    v0\.1\.13:[^\n]+\)\n      printf [^\n]+\n      ;;\n/gm,
+      "",
+    );
+  } else if (historical) {
     sources.installerSource = installerReleaseTemplate(
       sources.installerSource,
       ["0.1.11", "0.1.12"].includes(selectedVersion) ? "0.1.12" : "0.1.10",
@@ -115,7 +121,7 @@ export function fixture(selectedVersion = version) {
     const historicalDigests =
       selectedVersion === "0.1.11"
         ? OPENSHELL_V0111_ASSET_DIGESTS
-        : selectedVersion === "0.1.12"
+        : ["0.1.12", "0.1.13"].includes(selectedVersion)
           ? new Map(
               extractInstallerPins(
                 readFileSync(
@@ -148,6 +154,7 @@ export function fixture(selectedVersion = version) {
       source.replace(
         /(^    v[0-9.]+:([^\n)]+)\)\n      printf [^\n]* ")[a-f0-9]{64}("\n      ;;)/gm,
         (_match, prefix: string, asset: string, suffix: string) => {
+          if (!prefix.startsWith(`    v${selectedVersion}:`)) return _match;
           const digest = historicalDigests.get(asset);
           if (!digest) throw new Error(`Missing historical fixture digest: ${asset}`);
           return `${prefix}${digest}${suffix}`;
@@ -158,6 +165,10 @@ export function fixture(selectedVersion = version) {
     release.installerTemplateSha256 = [
       ...new Set([
         ...release.installerTemplateSha256,
+        ...(selectedVersion === "0.1.13"
+          ? current.installerReleases.find((entry) => entry.version === current.releaseVersion)!
+              .installerTemplateSha256
+          : []),
         ...registry.releases.find((entry) => entry.version === "0.1.10")!.installerTemplateSha256,
         ...registry.releases.find((entry) => entry.version === "0.1.12")!.installerTemplateSha256,
       ]),

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,6 +31,7 @@ const ONBOARD_ARGS = [
   "--yes-i-accept-third-party-software",
 ];
 const DEFAULT_TIMEOUT_MS = execTimeout(15 * 60_000);
+const HOST_MOUNT_TARGET = "/sandbox/e2e-host-mount";
 const OPENCLAW_GATEWAY_URL = "http://127.0.0.1:18789";
 const NEGATIVE_PREFLIGHT_LOG = "negative-preflight.log";
 const DOCKER_MISSING_PATTERNS = [
@@ -73,14 +75,25 @@ export interface OnboardingCleanup {
 
 export interface OnboardingOptions {
   dcodeBaseImageReference?: string;
-  model?: string;
+  /** Add a read-only host mount on Docker, for a caller that checks its export (#15309). */
+  hostMount?: boolean;
   sandboxName?: string;
+  /** Select text input for an OpenClaw config export fixture. */
+  textOnlyInference?: boolean;
   timeoutMs?: number;
 }
 
 export type OnboardingExpectedFailure =
   | { phase: "onboarding"; errorClass: "policy-presets-required" }
   | { phase: "preflight"; errorClass: "docker-missing" };
+
+/** A read-only host directory that onboarding exposes to the sandbox (#15309). */
+export interface E2eHostMount {
+  source: string;
+  target: string;
+  /** Random contents of the directory's only file. No export output may contain it. */
+  sentinel: string;
+}
 
 export interface NemoClawInstance {
   onboarding: string;
@@ -92,6 +105,7 @@ export interface NemoClawInstance {
   gatewayUrl: string;
   result: ShellProbeResult;
   expectedFailure?: OnboardingExpectedFailure;
+  hostMount?: E2eHostMount;
 }
 
 function defaultSandboxName(onboarding: string): string {
@@ -104,11 +118,7 @@ function sandboxNameFromOptions(onboarding: string, options: OnboardingOptions):
   return sandboxName;
 }
 
-function commandEnv(
-  sandboxName: string,
-  options: OnboardingOptions,
-  extra: NodeJS.ProcessEnv = {},
-): NodeJS.ProcessEnv {
+function commandEnv(sandboxName: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const useHostedCompatible = process.env.NEMOCLAW_E2E_USE_HOSTED_INFERENCE === "1";
   const model =
     process.env.NEMOCLAW_MODEL ||
@@ -133,9 +143,6 @@ function commandEnv(
     NEMOCLAW_SANDBOX_NAME: sandboxName,
     ...compatibleEnv,
     ...extra,
-    ...(options.model
-      ? { NEMOCLAW_MODEL: options.model, NEMOCLAW_COMPAT_MODEL: options.model }
-      : {}),
   };
 }
 
@@ -227,6 +234,11 @@ export class OnboardingPhaseFixture {
     }
     const sandboxName = sandboxNameFromOptions(environment.onboarding, options);
     const apiKey = this.secrets.required("NVIDIA_INFERENCE_API_KEY");
+    // NemoClaw supports read-only host mounts only with the Docker driver.
+    const hostMount =
+      options.hostMount === true && environment.runtimeProvider.providerId === "docker"
+        ? await this.prepareHostMount()
+        : undefined;
     this.registerSandboxCleanup(sandboxName);
     const policyEnv: NodeJS.ProcessEnv = environment.policyTier
       ? {
@@ -243,9 +255,16 @@ export class OnboardingPhaseFixture {
             : {}),
         }
       : {};
-    const result = await this.host.nemoclaw(ONBOARD_ARGS, {
+    const args = hostMount
+      ? [...ONBOARD_ARGS, "--host-mount", `${hostMount.source}:${hostMount.target}`]
+      : ONBOARD_ARGS;
+    const result = await this.host.nemoclaw(args, {
       artifactName: "onboard-cloud-openclaw",
-      env: commandEnv(sandboxName, options, { NVIDIA_INFERENCE_API_KEY: apiKey, ...policyEnv }),
+      env: commandEnv(sandboxName, {
+        NVIDIA_INFERENCE_API_KEY: apiKey,
+        ...policyEnv,
+        ...(options.textOnlyInference ? { NEMOCLAW_INFERENCE_INPUTS: "text" } : {}),
+      }),
       redactionValues: [apiKey],
       timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     });
@@ -258,7 +277,20 @@ export class OnboardingPhaseFixture {
       providerEnv: "cloud",
       gatewayUrl: OPENCLAW_GATEWAY_URL,
       result,
+      ...(hostMount ? { hostMount } : {}),
     };
+  }
+
+  /** Create the host directory for a read-only mount. Cleanup removes it after the sandbox. */
+  private async prepareHostMount(): Promise<E2eHostMount> {
+    const source = await mkdtemp(join(tmpdir(), "e2e-host-mount-"));
+    this.cleanup?.add(`remove host mount directory ${source}`, async () => {
+      await rm(source, { recursive: true, force: true });
+    });
+    const sentinel = `e2e-host-mount-${randomUUID()}`;
+    await writeFile(join(source, "sentinel.txt"), `${sentinel}\n`, { mode: 0o644 });
+    await chmod(source, 0o755);
+    return { source, target: HOST_MOUNT_TARGET, sentinel };
   }
 
   async cloudLangchainDeepAgentsCode(
@@ -287,7 +319,7 @@ export class OnboardingPhaseFixture {
     this.registerSandboxCleanup(sandboxName);
     const result = await this.host.nemoclaw([...ONBOARD_ARGS, "--observability"], {
       artifactName: "onboard-cloud-langchain-deepagents-code",
-      env: commandEnv(sandboxName, options, {
+      env: commandEnv(sandboxName, {
         NEMOCLAW_AGENT: "langchain-deepagents-code",
         NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
         NEMOCLAW_PROVIDER: HOSTED_INFERENCE_PROVIDER,
@@ -338,7 +370,7 @@ export class OnboardingPhaseFixture {
     try {
       await writeFile(shimPath, noDockerShim(), "utf8");
       await chmod(shimPath, 0o700);
-      const env = commandEnv(sandboxName, options, { NVIDIA_INFERENCE_API_KEY: apiKey });
+      const env = commandEnv(sandboxName, { NVIDIA_INFERENCE_API_KEY: apiKey });
       env.PATH = prependPath(shimDir, env.PATH);
       const result = await this.host.nemoclaw(ONBOARD_ARGS, {
         artifactName: "onboard-cloud-openclaw-no-docker",
@@ -385,12 +417,11 @@ export class OnboardingPhaseFixture {
     const sandboxName = sandboxNameFromOptions(environment.onboarding, options);
     const apiKey = this.secrets.required("NVIDIA_INFERENCE_API_KEY");
     this.registerSandboxCleanup(sandboxName);
-    const env = commandEnv(sandboxName, options, {
+    const env = commandEnv(sandboxName, {
       NVIDIA_INFERENCE_API_KEY: apiKey,
       NEMOCLAW_POLICY_MODE: "custom",
       NEMOCLAW_POLICY_PRESETS: "",
-      // This target exports the surviving sandbox; v1 cannot preserve image input.
-      NEMOCLAW_INFERENCE_INPUTS: "text",
+      ...(options.textOnlyInference ? { NEMOCLAW_INFERENCE_INPUTS: "text" } : {}),
     });
     const result = await this.host.nemoclaw(ONBOARD_ARGS, {
       artifactName: "onboard-cloud-openclaw-policy-custom-missing-presets",

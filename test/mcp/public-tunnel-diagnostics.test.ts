@@ -144,7 +144,10 @@ it("keeps URL-discovery failure when cleanup publishes a late URL", async () => 
   }
 });
 
-function startReadinessExitFixture(recover: boolean) {
+function startReadinessExitFixture(
+  recover: boolean,
+  response: { status: number; diagnostics: string } = { status: 502, diagnostics: "" },
+) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-tunnel-exit-"));
   const executable = path.join(directory, "fixture");
   const countFile = path.join(directory, "count");
@@ -165,7 +168,8 @@ function startReadinessExitFixture(recover: boolean) {
       "} else {",
       '  process.stdout.write("HTTP/2 502\\r\\nServer: cloudflare\\r\\nSet-Cookie: PRIVATE_COOKIE\\r\\n\\r\\n");',
       `  const fail = !${recover} || Number(fs.readFileSync(countFile, "utf8")) === 1;`,
-      '  process.stderr.write(fail ? "502" : "405", () => {',
+      `  process.stdout.write(${JSON.stringify(response.diagnostics)});`,
+      `  process.stderr.write(fail ? ${JSON.stringify(String(response.status))} : "405", () => {`,
       '    if (fail) process.kill(Number(fs.readFileSync(pidFile, "utf8")), "SIGTERM");',
       "  });",
       "}",
@@ -223,6 +227,38 @@ it("retains the failed readiness probe and exit status after recovery", async ()
     expect(fixture.events()).toContain("public HEAD /mcp returned HTTP 502");
     expect(fixture.events()).not.toContain("readiness-exit.trycloudflare.com");
     expect(fixture.attempts()).toBe("2");
+  } finally {
+    await fixture.close();
+  }
+});
+
+it.each([403, 405])(
+  "classifies a Cloudflare challenge at HTTP %i without exposing headers",
+  async (status) => {
+    const fixture = startReadinessExitFixture(false, {
+      status,
+      diagnostics: "cf-mitigated: challenge\nSet-Cookie: PRIVATE_COOKIE\n",
+    });
+    try {
+      const failure = await fixture.pending.catch((error: Error) => error.message);
+      expect(failure).toContain(`HTTP ${status} (Cloudflare challenge)`);
+      expect(fixture.events()).toContain("Cloudflare challenge");
+      expect(String(failure) + fixture.events()).not.toContain("PRIVATE_COOKIE");
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+it("bounds readiness diagnostics and omits arbitrary header values", async () => {
+  const fixture = startReadinessExitFixture(false, {
+    status: 405,
+    diagnostics: "cf-mitigated: " + "PRIVATE_VALUE".repeat(100),
+  });
+  try {
+    const failure = await fixture.pending.catch((error: Error) => error.message);
+    expect(failure).toContain("returned an invalid status");
+    expect(String(failure) + fixture.events()).not.toContain("PRIVATE_VALUE");
   } finally {
     await fixture.close();
   }

@@ -165,10 +165,6 @@ export interface FocusedE2eJob {
   matchedFiles: string[];
 }
 
-export interface StagingBrevLaunchableDispatchEvaluation {
-  runLaunchableE2e: boolean;
-}
-
 type CachedFreeStandingJobsInventory = {
   fixtureConsumerSha256: string;
   mtimeMs: number;
@@ -940,30 +936,6 @@ export function evaluateE2eWorkflowDispatchSelectors(input: {
   };
 }
 
-export function evaluateStagingBrevLaunchableDispatch(input: {
-  eventName: "push" | "workflow_dispatch";
-  includeStagingBrevLaunchable?: boolean;
-  jobs?: string;
-  targets?: string;
-  trustedMain?: boolean;
-}): StagingBrevLaunchableDispatchEvaluation {
-  const jobs = input.jobs ?? "";
-  const targets = input.targets ?? "";
-  const fullDispatch =
-    input.eventName === "workflow_dispatch" &&
-    input.includeStagingBrevLaunchable === true &&
-    jobs === "" &&
-    targets === "";
-  const explicitlySelected =
-    input.eventName === "workflow_dispatch" && jobs === "staging-brev-launchable" && targets === "";
-  const requested = fullDispatch || explicitlySelected;
-  const trustedMain = input.trustedMain !== false;
-
-  return {
-    runLaunchableE2e: requested && trustedMain,
-  };
-}
-
 function namedStep(steps: readonly WorkflowStep[], name: string): WorkflowStep | undefined {
   return steps.find((step) => step.name === name);
 }
@@ -1326,13 +1298,7 @@ function validateFreeStandingJobSelector(
     jobName === "external-gateway-health"
       ? ["generate-matrix", "package-openshell-sdk"]
       : jobName === "mcp-bridge" || jobName === "openshell-credential-generation-window"
-        ? [
-            "base-image-publication",
-            "generate-matrix",
-            "package-openshell-sdk",
-            "public-fixture-plan",
-            "prepare-public-fixtures",
-          ]
+        ? ["base-image-publication", "generate-matrix", "package-openshell-sdk"]
         : jobName === "mcp-bridge-dev"
           ? [
               "base-image-publication",
@@ -1419,6 +1385,12 @@ function validateHostedCompatibleInferenceFlag(
   }
   if (jobEnv.NEMOCLAW_E2E_USE_HOSTED_INFERENCE !== "1") {
     errors.push(`${jobName} job must enable hosted-compatible inference mode`);
+  }
+}
+
+function validateLiveHostedEndpoint(errors: string[], jobEnv: WorkflowRecord): void {
+  if (jobEnv.NEMOCLAW_ENDPOINT_URL !== "https://integrate.api.nvidia.com/v1") {
+    errors.push("live E2E endpoint must be the public NVIDIA endpoint its credential belongs to");
   }
 }
 
@@ -1770,27 +1742,18 @@ function validateDockerHubAuthBoundary(errors: string[], jobs: WorkflowRecord): 
             (step) => step.name === "Build candidate CLI and shared policy boundary",
           )
         : -1;
-    const pinnedV1ToolchainIndex =
-      jobName === "live" || jobName === "hermes-e2e"
-        ? workflowSteps.findIndex(
-            (step) => step.name === "Set up pinned v1 compatibility toolchain",
-          )
-        : -1;
     const authIndex = workflowSteps.indexOf(auth);
     const cleanupIndex = workflowSteps.indexOf(cleanup);
     const expectedAuthIndex =
-      jobName === "live" || jobName === "hermes-e2e"
-        ? pinnedV1ToolchainIndex + 1
-        : jobName === "hermes-gpu-startup"
-          ? checkoutIndex + 3
-          : jobName === "managed-image-protected-runtime"
-            ? protectedCacheDownloadIndex + 1
-            : jobName === "managed-image-multiarch-startup"
-              ? sharedBoundaryBuildIndex + 1
-              : checkoutIndex + 1;
+      jobName === "hermes-gpu-startup"
+        ? checkoutIndex + 3
+        : jobName === "managed-image-protected-runtime"
+          ? protectedCacheDownloadIndex + 1
+          : jobName === "managed-image-multiarch-startup"
+            ? sharedBoundaryBuildIndex + 1
+            : checkoutIndex + 1;
     if (
       checkoutIndex < 0 ||
-      ((jobName === "live" || jobName === "hermes-e2e") && pinnedV1ToolchainIndex < 0) ||
       (jobName === "managed-image-protected-runtime" && protectedCacheDownloadIndex < 0) ||
       (jobName === "managed-image-multiarch-startup" && sharedBoundaryBuildIndex < 0) ||
       authIndex !== expectedAuthIndex
@@ -1800,9 +1763,7 @@ function validateDockerHubAuthBoundary(errors: string[], jobs: WorkflowRecord): 
           ? `${jobName} Docker Hub auth must run immediately after the protected cache download`
           : jobName === "managed-image-multiarch-startup"
             ? `${jobName} Docker Hub auth must run immediately after the shared boundary build`
-            : jobName === "live" || jobName === "hermes-e2e"
-              ? `${jobName} Docker Hub auth must run immediately after the pinned v1 toolchain setup`
-              : `${jobName} Docker Hub auth must run immediately after checkout`,
+            : `${jobName} Docker Hub auth must run immediately after checkout`,
       );
     }
     if (authIndex < 0 || cleanupIndex <= authIndex) {
@@ -2052,7 +2013,7 @@ function validateStagingBrevLaunchableJob(errors: string[], jobs: WorkflowRecord
     errors.push("staging-brev-launchable must allow only trusted-main dispatches");
   }
   const expectedSelector =
-    "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && ((inputs.jobs == 'staging-brev-launchable' && inputs.targets == '') || (inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '')) }}";
+    "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && needs.generate-matrix.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'staging-brev-launchable') }}";
   if (job.if !== expectedSelector) {
     errors.push("staging-brev-launchable must retain trusted manual selection");
   }
@@ -3249,6 +3210,7 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
     errors.push("live job must set NEMOCLAW_RUN_LIVE_E2E=1");
   }
   validateHostedCompatibleInferenceFlag(errors, "live", jobEnv);
+  validateLiveHostedEndpoint(errors, jobEnv);
   if (!stringValue(jobEnv.E2E_ARTIFACT_DIR).includes("e2e-artifacts/live")) {
     errors.push("live job must write artifacts under e2e-artifacts/live");
   }

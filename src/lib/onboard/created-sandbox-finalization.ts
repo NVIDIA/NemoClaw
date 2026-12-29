@@ -6,7 +6,6 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { retireUnselectedNativeLocalProviders } from "../inference/native-local/selection";
 
-import { restoreRecreatedSandboxStateWithManagedAuthority } from "../actions/sandbox/snapshot/restore-authority";
 import {
   hermesDashboardStateMigrationRecoveryGuidance,
   migrateHermesLegacyDashboardState,
@@ -41,7 +40,12 @@ import type { HermesDashboardOnboardState } from "./hermes-dashboard";
 import { warnIfLandlockUnsupported } from "./landlock-warning";
 import * as managedWorkloadOnboard from "./managed-workload/onboard-orchestration";
 import { printMessagingProviderMissing } from "./preflight-messages";
-import { pendingSandboxCreateIdentityForBoundary } from "./sandbox-create/identity-boundary";
+import {
+  pendingSandboxCreateIdentityForBoundary,
+  qualifyOnboardRestoreSnapshot,
+} from "./sandbox-create/identity-boundary";
+import { restoreSelectedOnboardSnapshot } from "./sandbox-create/snapshot-restore-recovery";
+import type { PendingSandboxRestoreSnapshot } from "../state/registry/types";
 import type { SandboxGpuCreateFlowResult } from "./sandbox-gpu-create-flow";
 import type {
   CreatedSandboxLifecycle,
@@ -84,6 +88,7 @@ export type CreatedSandboxFinalizationOptions = {
 
 export type CreatedSandboxFinalizationDeps = {
   revalidateSandboxIdentity?(operation: string): void;
+  preserveSnapshotRestoreForResume?(cause?: unknown): never;
   writeRestoredOpenclawInferenceRoute?: typeof writeRestoredOpenclawInferenceRoute;
   restoreRecreatedSandboxState(
     sandboxName: string,
@@ -609,6 +614,8 @@ function assertVerifiedCreateMatchesCreateBoundary(
     exactFinalHandoffCommitStarted: _commitStarted,
     exactFinalHandoffRuntimeId: _runtimeId,
     exactFinalHandoffAcknowledged: _acknowledged,
+    restoreSnapshot: _restoreSnapshot,
+    cleanupAuthority: _cleanupAuthority,
     ...identity
   } = verifiedCreate.checkpoint;
   if (!isDeepStrictEqual(identity, pendingSandboxCreateIdentityForBoundary(boundary))) {
@@ -698,45 +705,9 @@ type OnboardPreparedPolicy = Pick<
     runtimePatch: SandboxGpuCreateFlowResult["runtimePatch"],
   ) => void;
   readonly persistFinalHandoffCommitStarted: (replacementRuntimeId: string | null) => void;
+  readonly restoreSnapshot?: PendingSandboxRestoreSnapshot;
+  readonly preserveSnapshotRestoreForResume?: (cause?: unknown) => never;
 };
-
-type CurrentRestoreSnapshotDependencies = {
-  getLatestBackup: typeof sandboxState.getLatestBackup;
-  restoreManaged: typeof restoreRecreatedSandboxStateWithManagedAuthority;
-  restore: typeof sandboxState.restoreRecreatedSandboxState;
-};
-
-const currentRestoreSnapshotDependencies: CurrentRestoreSnapshotDependencies = {
-  getLatestBackup: (...args) => sandboxState.getLatestBackup(...args),
-  restoreManaged: (...args) => restoreRecreatedSandboxStateWithManagedAuthority(...args),
-  restore: (...args) => sandboxState.restoreRecreatedSandboxState(...args),
-};
-
-/** Re-read latest snapshot authority at the state-restoration boundary. */
-export async function restoreSelectedOnboardSnapshot(
-  sandboxName: string,
-  backupPath: string,
-  restoreOptions: RecreatedSandboxRestoreOptions,
-  resolveTarget?: () => SandboxEntry | Promise<SandboxEntry>,
-  dependencies: CurrentRestoreSnapshotDependencies = currentRestoreSnapshotDependencies,
-): Promise<RestoreResult> {
-  const latest = dependencies.getLatestBackup(sandboxName);
-  if (latest?.backupPath !== backupPath) {
-    return {
-      success: false,
-      restoredDirs: [],
-      failedDirs: [],
-      restoredFiles: [],
-      failedFiles: [],
-      error: `Selected restore snapshot for '${sandboxName}' changed before state restoration. Retry the upgrade so it can bind current snapshot authority.`,
-    };
-  }
-  return resolveTarget
-    ? dependencies.restoreManaged(sandboxName, latest, restoreOptions, {
-        getSandbox: (requestedName) => (requestedName === sandboxName ? resolveTarget() : null),
-      })
-    : dependencies.restore(sandboxName, backupPath, restoreOptions);
-}
 
 /** Assemble the exact post-Ready owners without adding an onboarding decision. */
 export function createOnboardCreatedSandboxCompletion(
@@ -889,8 +860,27 @@ export function createOnboardCreatedSandboxCompletion(
       },
     },
     {
-      restoreRecreatedSandboxState: (name, backupPath, restoreOptions, resolveTarget) =>
-        restoreSelectedOnboardSnapshot(name, backupPath, restoreOptions, resolveTarget),
+      restoreRecreatedSandboxState: (name, backupPath, restoreOptions, resolveTarget) => {
+        if (preparedPolicy.restoreSnapshot) {
+          qualifyOnboardRestoreSnapshot(
+            name,
+            restoreOptions.targetAgentType ?? "openclaw",
+            backupPath,
+            preparedPolicy.restoreSnapshot,
+          );
+        }
+        return restoreSelectedOnboardSnapshot(
+          name,
+          backupPath,
+          restoreOptions,
+          resolveTarget,
+          undefined,
+          preparedPolicy.restoreSnapshot,
+        );
+      },
+      ...(preparedPolicy.preserveSnapshotRestoreForResume
+        ? { preserveSnapshotRestoreForResume: preparedPolicy.preserveSnapshotRestoreForResume }
+        : {}),
       getDcodeSelectionDrift: createDcodeSelectionDriftReader(
         commandExecutor,
         () => gateway.gatewayName,
@@ -923,8 +913,9 @@ export async function finalizeCreatedSandbox(
   };
   let preparedRegistration: SandboxEntry | undefined;
   let openClawRestoreWindow: OpenClawPostRestoreDoctorWindow | null = null;
-  const abortOpenClawRestoreWindow = async (): Promise<void> => {
-    if (!openClawRestoreWindow) return;
+  let verifyHermesRestoredStartup: RestoreResult["verifyHermesRestoredStartup"];
+  const abortOpenClawRestoreWindow = async (): Promise<boolean> => {
+    if (!openClawRestoreWindow) return true;
     const aborted = await abortUnregisteredOpenClawPostRestoreDoctor(openClawRestoreWindow);
     if (!aborted.ok) {
       deps.error(
@@ -932,6 +923,26 @@ export async function finalizeCreatedSandbox(
       );
     }
     openClawRestoreWindow = null;
+    return aborted.ok;
+  };
+  const preserveFailedSnapshotRestore = async (cause?: unknown): Promise<void> => {
+    const cleanupComplete = await abortOpenClawRestoreWindow();
+    if (deps.preserveSnapshotRestoreForResume) {
+      if (!cleanupComplete) {
+        throw new Error(
+          "Offline restore cleanup did not converge; snapshot resume authority was not released.",
+        );
+      }
+      deps.preserveSnapshotRestoreForResume(cause);
+    }
+  };
+  const verifyRestoredStartup = async (): Promise<void> => {
+    try {
+      await verifyHermesRestoredStartup?.();
+    } catch (error) {
+      await preserveFailedSnapshotRestore(error);
+      throw error;
+    }
   };
   if (options.restoreBackupPath) {
     deps.note(
@@ -988,7 +999,7 @@ export async function finalizeCreatedSandbox(
         resolveTarget,
       );
     } catch (error) {
-      await abortOpenClawRestoreWindow();
+      await preserveFailedSnapshotRestore(error);
       throw error;
     }
     deps.revalidateSandboxIdentity?.(
@@ -996,14 +1007,18 @@ export async function finalizeCreatedSandbox(
     );
     if (restore.success) {
       if (options.targetAgentType === "hermes") {
+        verifyHermesRestoredStartup = restore.verifyHermesRestoredStartup;
+        await verifyRestoredStartup();
         deps.revalidateSandboxIdentity?.(
           `migrating restored Hermes dashboard state for sandbox '${options.sandboxName}'`,
         );
         const migrate = deps.migrateHermesLegacyDashboardState ?? migrateHermesLegacyDashboardState;
         let migration: Awaited<ReturnType<typeof migrateHermesLegacyDashboardState>> = null;
+        let migrationError: unknown;
         try {
           migration = await migrate(options.sandboxName);
         } catch (error) {
+          migrationError = error;
           deps.error(
             `  Hermes legacy dashboard-state migration transport failed: ${
               error instanceof Error ? error.message : String(error)
@@ -1018,17 +1033,24 @@ export async function finalizeCreatedSandbox(
           const detail = migration?.stderr.trim();
           if (detail) deps.error(`  ${detail.slice(0, 500)}`);
           deps.error(`  ${hermesDashboardStateMigrationRecoveryGuidance(options.sandboxName)}`);
+          await preserveFailedSnapshotRestore(
+            migrationError ??
+              new Error(
+                `Hermes legacy dashboard-state migration failed${detail ? `: ${detail.slice(0, 500)}` : "."}`,
+              ),
+          );
           reportUnregisteredSandboxRecovery();
           deps.error(`  Keep the snapshot for manual recovery: ${options.restoreBackupPath}`);
           return deps.exitProcess(1);
         }
+        await verifyRestoredStartup();
       }
       deps.note(
         `  ✓ State restored (${restore.restoredDirs.length} directories, ${restore.restoredFiles.length} files)`,
       );
     } else {
       if (restore.error === MANAGED_REBUILD_RESTORE_AUTHORITY_ERROR) {
-        await abortOpenClawRestoreWindow();
+        await preserveFailedSnapshotRestore(new Error(restore.error));
         deps.error(
           `  Managed rebuild restore is deferred for newly created sandbox '${options.sandboxName}' until its runtime authority can be bound before registry publication.`,
         );
@@ -1056,7 +1078,9 @@ export async function finalizeCreatedSandbox(
       deps.error(
         "  Workspace state restoration did not complete. Registry metadata was not updated.",
       );
-      await abortOpenClawRestoreWindow();
+      await preserveFailedSnapshotRestore(
+        new Error(restore.error ?? "Workspace state restoration did not complete."),
+      );
       reportUnregisteredSandboxRecovery();
       deps.error(`  Keep the snapshot for manual recovery: ${options.restoreBackupPath}`);
       return deps.exitProcess(1);
@@ -1096,7 +1120,7 @@ export async function finalizeCreatedSandbox(
           },
         );
       } catch (error) {
-        await abortOpenClawRestoreWindow();
+        await preserveFailedSnapshotRestore(error);
         throw error;
       }
     }
@@ -1106,11 +1130,13 @@ export async function finalizeCreatedSandbox(
       );
       const resumed = await finishUnregisteredOpenClawPostRestoreDoctor(openClawRestoreWindow);
       if (!resumed.ok) {
-        await abortOpenClawRestoreWindow();
         deps.error(
           `  Restored OpenClaw state, but the replacement gateway did not return healthy (${resumed.stage}: ${resumed.detail}).`,
         );
         deps.error("  Registry metadata was not updated.");
+        await preserveFailedSnapshotRestore(
+          new Error(`OpenClaw restored gateway did not return healthy (${resumed.stage}).`),
+        );
         reportUnregisteredSandboxRecovery();
         deps.error(`  Manual recovery: ${options.restoreBackupPath}`);
         return deps.exitProcess(1);
@@ -1148,6 +1174,7 @@ export async function finalizeCreatedSandbox(
   if (preparedRegistration) {
     preparedRegistration = await deps.revalidatePreparedRegistration!(preparedRegistration);
   }
+  await verifyRestoredStartup();
   const registration = await (preparedRegistration
     ? deps.register(preparedRegistration)
     : deps.register());

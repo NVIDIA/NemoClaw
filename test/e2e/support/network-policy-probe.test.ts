@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { buildWebFetchProbeScript } from "../live/network-policy.test.ts";
 import {
+  buildNetworkPolicyCurlProbe,
   buildNetworkPolicyRequest,
   isNetworkPolicyDenial,
   NETWORK_POLICY_RESULT_PREFIX,
@@ -54,6 +55,12 @@ describe("native network policy probe", () => {
     expect(probe.get.mock.calls[0]?.[0].href).toBe(new URL(url).href);
     expect(probe.get.mock.calls[0]?.[1]).toEqual({ autoSelectFamily: false });
     expect(isNetworkPolicyDenial({ exitCode: 0, stdout: probe.output.join("\n") })).toBe(true);
+  });
+
+  it("sends another method only when asked", () => {
+    expect(buildNetworkPolicyCurlProbe("http://h:1/", "POST")).toBe(
+      String.raw`curl -sS --connect-timeout 10 --max-time 20 -X POST -w '\nSTATUS_%{http_code}\n' 'http://h:1/' 2>&1`,
+    );
   });
 
   it.each([

@@ -10,7 +10,7 @@ import {
   OPENSHELL_FEATURE_MARKERS,
   OPENSHELL_MCP_FEATURE_MARKER,
   OPENSHELL_REWRITE_FEATURE_MARKERS,
-  PINNED_OPEN_SHELL_V0113_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0114_SHA256 as PINNED_OPEN_SHELL_SHA256,
 } from "../helpers/openshell-release-fixtures";
 
 const SCRIPTS = path.join(import.meta.dirname, "../..", "scripts");
@@ -221,7 +221,7 @@ exit 99`,
       writeExecutable(
         path.join(fixture.name.startsWith("openshell-driver-") ? fakeBin : driverBin, fixture.name),
         `#!/usr/bin/env bash
-if [ "\${1:-}" = "--version" ]; then echo "${fixture.name} ${fixture.name.startsWith("openshell-driver-") ? (options.computeDriverVersion ?? (version === "0.1.13" ? "0.1.12" : version)) : fixture.name === "openshell-sandbox" ? (options.sandboxVersion ?? options.driverVersion ?? version) : (options.driverVersion ?? version)}"; exit ${fixture.name.startsWith("openshell-driver-") ? 0 : fixture.name === "openshell-sandbox" ? (options.sandboxVersionExit ?? options.driverVersionExit ?? 0) : (options.driverVersionExit ?? 0)}; fi
+if [ "\${1:-}" = "--version" ]; then echo "${fixture.name} ${fixture.name.startsWith("openshell-driver-") ? (options.computeDriverVersion ?? (["0.1.13", "0.1.14"].includes(version) ? "0.1.12" : version)) : fixture.name === "openshell-sandbox" ? (options.sandboxVersion ?? options.driverVersion ?? version) : (options.driverVersion ?? version)}"; exit ${fixture.name.startsWith("openshell-driver-") ? 0 : fixture.name === "openshell-sandbox" ? (options.sandboxVersionExit ?? options.driverVersionExit ?? 0) : (options.driverVersionExit ?? 0)}; fi
 # ${fixture.markers}
 exit 0`,
       );

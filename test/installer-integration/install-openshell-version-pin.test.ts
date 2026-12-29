@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { expect, test } from "vitest";
 
-import { PINNED_OPEN_SHELL_V0113_SHA256 as PINNED_OPEN_SHELL_SHA256 } from "../helpers/openshell-release-fixtures";
+import { PINNED_OPEN_SHELL_V0114_SHA256 as PINNED_OPEN_SHELL_SHA256 } from "../helpers/openshell-release-fixtures";
 
 const REPO_ROOT = path.join(import.meta.dirname, "../..");
 const INSTALL_SCRIPT = path.join(REPO_ROOT, "scripts", "install-openshell.sh");
@@ -28,7 +28,7 @@ test(
       `#!/bin/sh
 printf '%s\\n' '${JSON.stringify([
         { tagName: "v0.0.99" },
-        { tagName: "v0.1.13" },
+        { tagName: "v0.1.14" },
         { tagName: "v0.1.9" },
       ])}'`,
     );
@@ -70,7 +70,7 @@ process.stdout.write(JSON.stringify({
       expect(result.status, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual({
         installed: "0.0.99",
-        resolution: { kind: "pin", version: "0.1.9", latest: "0.1.13", reason: "max-cap" },
+        resolution: { kind: "pin", version: "0.1.9", latest: "0.1.14", reason: "max-cap" },
         replacement: {
           INSTALLED_OPENSHELL_VERSION: "0.0.99",
           NEMOCLAW_OPENSHELL_MIN_VERSION: "0.1.9",
@@ -91,7 +91,7 @@ function writeExecutable(target: string, contents: string): void {
 }
 
 // Bash helpers shared by the gh and curl stubs: write a fake archive and emit
-// the same pinned digest lines the real OpenShell v0.1.13 release uses. A fake
+// the same pinned digest lines the real OpenShell v0.1.14 release uses. A fake
 // sha256sum below keeps this test self-contained even though the tarball bytes are
 // synthetic.
 const SHARED_DOWNLOAD_BASH_HELPERS = `\
@@ -369,7 +369,7 @@ exec /usr/bin/mktemp "$@"`,
     createFakeHelperBinaries(fakeBin);
     createFakeGh(fakeBin, downloadLog, options.ghDownloadMode);
     createFakeCurl(fakeBin, downloadLog);
-    createFakeTar(fakeBin, "0.1.13");
+    createFakeTar(fakeBin, "0.1.14");
     createFakeStrings(fakeBin);
     createFakeSha256sum(fakeBin);
     const unsafeDirectory = options.unsafeActiveDirectory?.location === "parent" ? tmp : fakeBin;
@@ -425,10 +425,10 @@ exec /usr/bin/mktemp "$@"`,
       expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
       expect(result.stdout).toMatch(options.expectedDecision);
 
-      // Assertion 2: download-log-contains-v0.1.13 — pinned release tag was
+      // Assertion 2: download-log-contains-v0.1.14 — pinned release tag was
       // requested from the release host.
       const downloads = fs.readFileSync(downloadLog, "utf-8");
-      expect(downloads).toContain("v0.1.13");
+      expect(downloads).toContain("v0.1.14");
 
       // Assertion 3: download-log-excludes-installed-version — the existing
       // release is never re-fetched in place of the pinned replacement.
@@ -437,23 +437,23 @@ exec /usr/bin/mktemp "$@"`,
       if (options.ghDownloadMode === "fail") {
         // Assertion 3b: curl-fallback-observed — the installer must recover from
         // gh download failure by re-requesting the pinned assets via curl.
-        expect(downloads).toContain("gh download-fail v0.1.13");
+        expect(downloads).toContain("gh download-fail v0.1.14");
         expect(downloads).toContain("curl ");
       } else {
-        expect(downloads).toContain("gh download v0.1.13");
+        expect(downloads).toContain("gh download v0.1.14");
         expect(downloads).not.toContain("curl ");
       }
 
-      // Assertion 4: replaced-openshell-reports-0.1.13 — the binary on disk in
+      // Assertion 4: replaced-openshell-reports-0.1.14 — the binary on disk in
       // the active install dir (== fakeBin, since ACTIVE_OPENSHELL_BIN resolved
-      // there and it is writable) was overwritten with the pinned 0.1.13 build.
+      // there and it is writable) was overwritten with the pinned 0.1.14 build.
       const replacedVersion = spawnSync(path.join(fakeBin, "openshell"), ["--version"], {
         encoding: "utf8",
         killSignal: "SIGKILL",
         timeout: 30_000,
       });
       expect(replacedVersion.status).toBe(0);
-      expect(replacedVersion.stdout).toContain("0.1.13");
+      expect(replacedVersion.stdout).toContain("0.1.14");
       expect(replacedVersion.stdout).not.toContain(options.installedVersion);
     };
     (unsafeActiveDirectory ? assertUnsafe : assertSuccessful)();
@@ -469,9 +469,9 @@ test(
   },
   () => {
     runVersionPinTarget({
-      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.13/u,
+      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.14/u,
       ghDownloadMode: "success",
-      installedVersion: "0.1.14",
+      installedVersion: "0.1.15",
     });
   },
 );
@@ -483,21 +483,21 @@ test(
   },
   () => {
     runVersionPinTarget({
-      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.13/u,
+      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.14/u,
       ghDownloadMode: "fail",
-      installedVersion: "0.1.14",
+      installedVersion: "0.1.15",
     });
   },
 );
 
 test(
-  "replaces an installed OpenShell 0.0.106 with the pinned 0.1.13 release (#11229)",
+  "replaces an installed OpenShell 0.0.106 with the pinned 0.1.14 release (#11229)",
   {
     timeout: TEST_TIMEOUT_MS,
   },
   () => {
     runVersionPinTarget({
-      expectedDecision: /below minimum 0\.1\.13.*upgrading/u,
+      expectedDecision: /below minimum 0\.1\.14.*upgrading/u,
       ghDownloadMode: "success",
       installedVersion: "0.0.106",
     });
@@ -513,9 +513,9 @@ test.each([
   { timeout: TEST_TIMEOUT_MS },
   (unsafeActiveDirectory) => {
     runVersionPinTarget({
-      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.13/u,
+      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.14/u,
       ghDownloadMode: "success",
-      installedVersion: "0.1.14",
+      installedVersion: "0.1.15",
       unsafeActiveDirectory: {
         ...unsafeActiveDirectory,
         assertDestination: ({ result, privateBin }) => {
@@ -525,7 +525,7 @@ test.each([
             timeout: 30_000,
           });
           expect(replacement.status).toBe(0);
-          expect(replacement.stdout).toContain("0.1.13");
+          expect(replacement.stdout).toContain("0.1.14");
         },
       },
     });
@@ -539,9 +539,9 @@ test(
   },
   () => {
     runVersionPinTarget({
-      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.13/u,
+      expectedDecision: /above the maximum.*reinstalling pinned OpenShell 0\.1\.14/u,
       ghDownloadMode: "success",
-      installedVersion: "0.1.14",
+      installedVersion: "0.1.15",
       unsafeActiveDirectory: {
         mode: 0o775,
         location: "parent",

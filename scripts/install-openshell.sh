@@ -209,10 +209,10 @@ info "Detected $OS_LABEL ($ARCH_LABEL)"
 # round-trippable base policies: WebSocket text frames, provider-shaped
 # aliases, REST request bodies, MCP/JSON-RPC L7 enforcement, and
 # `policy get --base` for MCP/JSON-RPC-safe read-modify-write operations.
-MIN_VERSION="0.1.13"
+MIN_VERSION="0.1.14"
 # Maximum version validated for this NemoClaw release. Newer OpenShell builds
 # may change sandbox semantics; upgrade NemoClaw before upgrading past this.
-MAX_VERSION="0.1.13"
+MAX_VERSION="0.1.14"
 # Pin fresh installs to this version. The TS installer normally overrides this
 # via NEMOCLAW_OPENSHELL_PIN_VERSION after resolving the highest published
 # OpenShell release that satisfies the blueprint's max_openshell_version
@@ -220,7 +220,7 @@ MAX_VERSION="0.1.13"
 PIN_VERSION="$MAX_VERSION"
 # Keep the base-trusted template selector aligned with the immutable release;
 # the dev channel is rejected below and cannot consume it.
-DEV_MIN_VERSION="0.1.13"
+DEV_MIN_VERSION="0.1.14"
 
 CHANNEL="${NEMOCLAW_OPENSHELL_CHANNEL:-auto}"
 case "$CHANNEL" in
@@ -536,6 +536,42 @@ try {
 openshell_pinned_sha256() {
   local release_tag="$1" asset="$2"
   case "${release_tag}:${asset}" in
+    v0.1.14:openshell-x86_64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "227cdf8cc2f02441002e8a4d5a85292acc2ee2dc83446233e6f14f57f64dbfbb"
+      ;;
+    v0.1.14:openshell-aarch64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "e6f350c18270e96a6eea9a1c921b2a76f4280f1ee399f7248118e21bd3b4a1f0"
+      ;;
+    v0.1.14:openshell-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "e5dc6ef5f0548b00c24bd9d631ca327b4011140b64db2b1b277d1f3974583882"
+      ;;
+    v0.1.14:openshell-gateway-x86_64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "dea9e6ea4c58f6e9fc67146a3da3ed5429ce4c7ffb644521da808f0fe2fcecd5"
+      ;;
+    v0.1.14:openshell-gateway-aarch64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "b83cc5b7fdc0ffb9ac0e8482e3c809ad9ae7574437b61bec1a394e77206f7219"
+      ;;
+    v0.1.14:openshell-gateway-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "1be952f448ad100d4a1366adef98f8b2bdefc766615dce7201dfa0b2df61486b"
+      ;;
+    v0.1.14:openshell-sandbox-x86_64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "6678b6d0df037469099d1a189f537dc07fb6868f8ce79ab0907e20e2382de079"
+      ;;
+    v0.1.14:openshell-sandbox-aarch64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "01b777375b1ac189438a3c5c85c3af51b38d6a2b0db279005619587da429bde6"
+      ;;
+    v0.1.14:openshell-checksums-sha256.txt)
+      printf '%s\n' "60e1b2ad3ae5a634b11391588b7f7d49debebfa9d0629884d2efea0b14c80155"
+      ;;
+    v0.1.14:openshell-gateway-checksums-sha256.txt)
+      printf '%s\n' "bd4e7f3d3b51a364f731ed8bce50dd7469a7ab1a9df03650401e80ad6794830d"
+      ;;
+    v0.1.14:openshell-sandbox-checksums-sha256.txt)
+      printf '%s\n' "0b97d88f705c766de7b80c681933741896f3d3201a0b744ef35143a721ee0947"
+      ;;
+    v0.1.14:openshell.rb)
+      printf '%s\n' "670886777dc6c43cfde7277b6af51c6bf5ddc99738cfd0e42e54fc7ed4ff902e"
+      ;;
     v0.1.13:openshell-x86_64-unknown-linux-musl.tar.gz)
       printf '%s\n' "7ecfbee3b9f2014673ba5efe8ac3be9d702d1b030bdff99573bbf29148d9c26d"
       ;;
@@ -748,6 +784,10 @@ pinned_sandbox_build_version() {
     cfed25ebeb6162ac770a467fbb996d567a41ba520b635e9eae6c6b43a338a1c5 | c041cd69b54f7ea534265d54b2c027ffee0bcda7ba046e83a7a46b246a906be0)
       printf '%s\n' "0.1.13"
       ;;
+    # OpenShell v0.1.14 standalone sandbox binaries.
+    a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516 | 09a8123f1d9c1720f18a270ad7534b3e97ce4989de93f32e5fa4e37f6ccfab9e)
+      printf '%s\n' "0.1.14"
+      ;;
     # OpenShell v0.1.12 standalone sandbox binaries.
     4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f | d258b6f8dda66b40d9a83daeae84c6f86634e61f6d11a45951ffde5ea74d1f86)
       printf '%s\n' "0.1.12"
@@ -872,7 +912,7 @@ component_matches_cli_build() {
   # Core 0.1.13 moved the compute drivers to a separate repository. Pair it
   # with the last official standalone driver release, never a moving dev build.
   case "$component_role:$openshell_version" in
-    driver-docker:0.1.13 | driver-podman:0.1.13 | driver-vm:0.1.13)
+    driver-docker:0.1.13 | driver-podman:0.1.13 | driver-vm:0.1.13 | driver-docker:0.1.14 | driver-podman:0.1.14 | driver-vm:0.1.14)
       [ "$component_version" = "0.1.12" ]
       return
       ;;
@@ -1062,7 +1102,7 @@ openshell_has_required_messaging_features() {
     sandbox_version="$(pinned_sandbox_build_version "$sandbox_digest")" || return 1
     openshell_version="$(component_build_version "$openshell_bin" cli)" || return 1
     case "$sandbox_version" in
-      0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9 | 0.1.10 | 0.1.12 | 0.1.13)
+      0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9 | 0.1.10 | 0.1.12 | 0.1.13 | 0.1.14)
         [ "$sandbox_version" = "$openshell_version" ] && return 0
         ;;
     esac

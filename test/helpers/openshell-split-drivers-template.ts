@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 
 /** Reconstruct the bundled-driver download flow for historical trust regression fixtures. */
 export function bundledDriverInstallerTemplate(source: string): string {
+  const selectedVersion = source.match(/^MIN_VERSION="([0-9.]+)"$/m)?.[1];
+  assert.ok(selectedVersion, "current installer version");
   const start = source.indexOf("select_sha_cmd() {");
   const end = source.indexOf("install_macos_homebrew_formula() {", start);
   assert.ok(start >= 0 && end > start, "split driver download helper boundaries");
@@ -78,8 +80,8 @@ export function bundledDriverInstallerTemplate(source: string): string {
       'declare -a CHECKSUM_FILES=("openshell-checksums-sha256.txt" "openshell-driver-checksums-sha256.txt")',
       'declare -a CHECKSUM_FILES=("openshell-checksums-sha256.txt")',
     )
-    .replace(/^    v0\.1\.13:[^\n]+\)\n      printf [^\n]+\n      ;;\n/gm, "")
-    .replace(/    # OpenShell v0\.1\.13 standalone sandbox binaries\.\n[^]*?      ;;\n/, "")
-    .replaceAll("0.1.12 | 0.1.13)", "0.1.12)")
-    .replaceAll("v0.1.12:", "v0.1.13:");
+    .replace(/^    v0\.1\.(?:13|14):[^\n]+\)\n      printf [^\n]+\n      ;;\n/gm, "")
+    .replace(/    # OpenShell v0\.1\.(?:13|14) standalone sandbox binaries\.\n[^]*?      ;;\n/g, "")
+    .replaceAll("0.1.12 | 0.1.13 | 0.1.14)", "0.1.12)")
+    .replaceAll("v0.1.12:", `v${selectedVersion}:`);
 }

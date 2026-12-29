@@ -73,6 +73,10 @@ function expectExplicitCatalogueCoverage(): void {
   }
 }
 
+const AUTOMATIC_TARGET_COUNT = E2E_TARGET_CATALOGUE.filter(
+  (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+).length;
+
 describe("E2E workflow plan", () => {
   it("defaults to every release-required target and tagged credential-free test", () => {
     const plan = buildE2eWorkflowPlan();
@@ -81,17 +85,14 @@ describe("E2E workflow plan", () => {
     expect(plan.testMatrix).toEqual(
       credentialFreeTestMatrix(discoverCredentialFreeTests(), ["docker"]),
     );
-    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
-    );
+    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(AUTOMATIC_TARGET_COUNT);
     expect(
       plan.coverageMatrix.reduce<Record<string, number>>((counts, row) => {
         counts[row.source] = (counts[row.source] ?? 0) + 1;
         return counts;
       }, {}),
     ).toEqual({
-      catalogue: E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference")
-        .length,
+      catalogue: AUTOMATIC_TARGET_COUNT,
       "typed-registry": 3,
       "shared-e2e": 1,
       "retained-workflow": 14,
@@ -104,7 +105,7 @@ describe("E2E workflow plan", () => {
       }),
     ]);
     expect(plan.hermesSelected).toBe(true);
-    expect(plan.coverageMatrix).toHaveLength(81);
+    expect(plan.coverageMatrix).toHaveLength(83);
     expect(selectedWorkflowJobs(plan)).toEqual([
       "catalogue-github-read",
       "catalogue-nvidia-api",
@@ -139,6 +140,10 @@ describe("E2E workflow plan", () => {
     ).toEqual([
       ["deferred-onboarding-hermes", "docker"],
       ["deferred-onboarding-hermes", "podman"],
+    ]);
+    expect(
+      plan.catalogueMatrices["nvidia-inference"].map((row) => [row.id, row.runtime_provider]),
+    ).toEqual([
       ["deferred-onboarding-langchain-deepagents-code", "docker"],
       ["deferred-onboarding-langchain-deepagents-code", "podman"],
     ]);
@@ -157,7 +162,7 @@ describe("E2E workflow plan", () => {
       "ubuntu-repo-cloud-openclaw",
     ]);
     expect(plan.testMatrix).toEqual([]);
-    expect(catalogueIds).toHaveLength(49);
+    expect(catalogueIds).toHaveLength(51);
     expect(catalogueIds).not.toEqual(
       expect.arrayContaining([
         "bootstrap-install-smoke",
@@ -198,6 +203,31 @@ describe("E2E workflow plan", () => {
     );
     expect(selectedWorkflowJobs(brave)).toEqual(["catalogue-nvidia-inference"]);
     expect(() => validateE2eWorkflowPlan(plan)).not.toThrow();
+  });
+
+  it("plans one Tavily search export row per agent (#15305)", () => {
+    const plan = buildE2eWorkflowPlan({ targets: "tavily-search-export" });
+    expect(
+      plan.catalogueMatrices["nvidia-inference"].map(({ id, test_file, host_preparation }) => ({
+        id,
+        test_file,
+        host_preparation,
+        selector: catalogueTarget(id).selector,
+      })),
+    ).toEqual([
+      {
+        id: "tavily-search-export-openclaw",
+        test_file: "test/e2e/live/tavily-search-export.test.ts",
+        host_preparation: "none",
+        selector: "^tavily-search-export:openclaw:",
+      },
+      {
+        id: "tavily-search-export-hermes",
+        test_file: "test/e2e/live/tavily-search-export.test.ts",
+        host_preparation: "hermes-swap",
+        selector: "^tavily-search-export:hermes:",
+      },
+    ]);
   });
 
   it("rejects removed typed-registry placeholders (#11407)", () => {
@@ -917,15 +947,12 @@ describe("E2E workflow plan", () => {
   });
 
   it("selects the Hermes reference target when its terminal proof helper changes", () => {
+    const id = "common-egress-agent-hermes-open-reference";
     const changedFiles = ["test/e2e/live/hermes-reference-proof.ts"];
     const plan = buildE2eWorkflowPlan({}, { changedFiles });
 
-    expect(catalogueTargetsForChangedFiles(changedFiles).map((target) => target.id)).toEqual([
-      "common-egress-agent-hermes-open-reference",
-    ]);
-    expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toContain(
-      "common-egress-agent-hermes-open-reference",
-    );
+    expect(catalogueTargetsForChangedFiles(changedFiles).map((target) => target.id)).toEqual([id]);
+    expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toContain(id);
   });
 
   it("maps the trusted main Personal stock selector to the candidate public-fetch target", () => {
@@ -970,9 +997,7 @@ describe("E2E workflow plan", () => {
       { changedFiles: [".github/workflows/e2e-standard-profile.yaml"] },
     );
 
-    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
-    );
+    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(AUTOMATIC_TARGET_COUNT);
     expect(plan.selectedJobs).toEqual([]);
     expect(plan.matrix).toEqual([]);
     expect(plan.testMatrix).toEqual([]);
@@ -1390,7 +1415,7 @@ describe("E2E workflow plan", () => {
     );
     expect(complete.stdout).toContain("### Repeated outcomes with distinct evidence");
     expect(complete.stdout).toContain(
-      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime |",
+      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime and environment or inference endpoint |",
     );
     expect(complete.stdout).toContain("### Intentional exclusions");
     expect(complete.stdout).toContain("llama-cpp-dgx-spark-qualification");

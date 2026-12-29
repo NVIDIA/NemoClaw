@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { recordedRegisteredInferenceProviderAttachment } from "../../inference/native-provider/registered";
 import type * as TypeBoxValueModule from "typebox/value" with { "resolution-mode": "import" };
 import { isDeepStrictEqual } from "node:util";
 import { cloneAndDeepFreeze } from "../../core/immutable";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
-import { normalizeInferenceSelection } from "../../inference/selection";
+import {
+  normalizeInferenceSelection,
+  recordedRegisteredInferenceProviderAttachment,
+} from "../../inference/selection";
 import { recordedNativeProviderAttachment } from "../../inference/native-provider/recorded-selection";
 import {
   hostedNativeProvider,
@@ -16,12 +18,13 @@ import { fixedNativeProviderForAttachment } from "../../inference/native-provide
 import { BUILD_ENDPOINT_URL } from "../../inference/provider-models";
 import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "../../inference/native-nvidia/contract";
 import type { ManagedStartupProfile } from "../../onboard/managed-startup/profile";
-import type { MessagingCompilerWorkflow } from "../../messaging/manifest";
+import type { MessagingCompilerWorkflow, SandboxMessagingPlan } from "../../messaging/manifest";
 import {
   buildManagedStartupProfile,
   type ManagedStartupProfileBuilderInput,
 } from "../../onboard/managed-startup/profile-builder";
 import { readManagedWorkloadAuthority } from "../../onboard/workload/authority";
+import type { AgentToolingVerification } from "./verify-agent-tooling";
 import { sortCanonicalMappings } from "../../config/canonical-mapping";
 import {
   isCredentialEnvironmentReferenceName,
@@ -48,9 +51,21 @@ import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
 import { MIN_HERMES_OLLAMA_CONTEXT_WINDOW } from "../../inference/ollama-runtime-context";
 import {
   ExportSourceValuesSchema,
+  exportHostMountDeclarations,
   exportWebSearchBinding,
   exportNativeInferenceReceipt,
+  normalizedHermesToolGateways,
 } from "./export-evidence";
+import {
+  builtMessagingPlan,
+  hasMessagingChannels,
+  messagingHydrationEnvironment,
+  messagingProviderNames,
+  readMessagingPlan,
+  settledBuiltPlan,
+  verifiedMessagingChannels,
+} from "./export-messaging";
+import { policyRepresentationFindings } from "./export-policy-representation";
 import { inspectAgentInterfaces } from "./verify-agent-interfaces";
 import type {
   CanonicalExportPolicy,
@@ -128,6 +143,7 @@ function isSupportedExportAgent(value: unknown): value is SupportedExportAgent {
 type VerifiedExportSourceData = Pick<
   VerifiedExportSource,
   | "agent"
+  | "agentTooling"
   | "execution"
   | "auth"
   | "gateway"
@@ -172,8 +188,13 @@ function hasEntries(value: unknown): boolean {
     : value !== undefined && value !== null && value !== false;
 }
 
-export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boolean {
+/**
+ * True when the persisted messaging state cannot be verified. A plan with channels must be the
+ * compact plan for this sandbox and agent; the export then writes or reports each channel.
+ */
+export function hasUnverifiableMessaging(entry: ObservedExportRegistry): boolean {
   if (!hasEntries(entry.messaging)) return false;
+  if (hasMessagingChannels(entry)) return readMessagingPlan(entry) === null;
   const plan = entry.messaging?.plan;
   if (
     !plan ||
@@ -213,12 +234,6 @@ export function hasExportExcludedMessaging(entry: ObservedExportRegistry): boole
 function classifyHermesExcludedCapabilities(entry: ObservedExportRegistry): ExportFinding[] {
   const excluded: Array<[string, unknown, string]> = [
     [
-      "spec.sandboxes[].agent.tools.disclosure",
-      entry.agent === "hermes" && entry.toolDisclosure === "direct",
-      "direct tool disclosure for Hermes",
-    ],
-    ["spec.sandboxes[].agent.tools", entry.hermesToolGateways, "enabled Hermes tool gateways"],
-    [
       "spec.sandboxes[].harness.interfaces.dashboard",
       entry.agent !== "hermes" &&
         [
@@ -234,7 +249,9 @@ function classifyHermesExcludedCapabilities(entry: ObservedExportRegistry): Expo
   ];
   const present = excluded.filter(([, value]) => hasEntries(value));
   if (entry.agent !== "hermes") {
-    return present.length > 0 || hasEntries(entry.hermesAuthMethod)
+    return present.length > 0 ||
+      hasEntries(entry.hermesAuthMethod) ||
+      hasEntries(entry.hermesToolGateways)
       ? [
           finding(
             "source.registry",
@@ -244,9 +261,12 @@ function classifyHermesExcludedCapabilities(entry: ObservedExportRegistry): Expo
         ]
       : [];
   }
-  const findings = present.map(([field, , capability]) =>
-    finding(field, "unsupported", "V1 export does not support " + capability + "."),
-  );
+  const findings = [
+    ...normalizedHermesToolGateways(entry).findings,
+    ...present.map(([field, , capability]) =>
+      finding(field, "unsupported", "V1 export does not support " + capability + "."),
+    ),
+  ];
   if (entry.hermesAuthMethod === "oauth")
     findings.push(
       finding(
@@ -320,15 +340,6 @@ function classifyDeepAgentsBaseline(entry: ObservedExportRegistry): ExportFindin
     ...deepAgentsApprovalFinding(entry),
     ...deepAgentsObservabilityFinding(entry),
     ...deepAgentsInferenceFinding(entry),
-    ...(entry.toolDisclosure !== undefined && entry.toolDisclosure !== "progressive"
-      ? [
-          finding(
-            "spec.sandboxes[].agent.tools",
-            "unsupported",
-            "Deep Agents export does not support retained tool disclosure settings.",
-          ),
-        ]
-      : []),
     ...(entry.webSearchEnabled !== false || entry.webSearchProvider !== null
       ? [
           finding(
@@ -401,14 +412,12 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
       entry.sandboxGpuEnabled || entry.sandboxGpuDevice,
       "direct sandbox GPU",
     ],
-    ["spec.sandboxes[].mounts", entry.hostMounts, "host mounts"],
     ["spec.sandboxes[].observability", entry.observabilityEnabled, "observability"],
     [
       "source.webSearch",
       !exportWebSearchBinding(entry) && (entry.webSearchEnabled || entry.webSearchProvider),
       "web search",
     ],
-    ["spec.sandboxes[].integrations.messaging", hasExportExcludedMessaging(entry), "messaging"],
     [
       "spec.sandboxes[].harness.interfaces.dashboard",
       entry.agent !== "openclaw" && entry.dashboardRemoteBindPrepared,
@@ -422,6 +431,15 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
     );
   return [
     ...findings,
+    ...(hasUnverifiableMessaging(entry)
+      ? [
+          finding(
+            "source.messaging",
+            "unsupported",
+            "The persisted messaging plan cannot be verified for this sandbox.",
+          ),
+        ]
+      : []),
     ...classifyHermesExcludedCapabilities(entry),
     ...classifyDeepAgentsBaseline(entry),
   ];
@@ -542,6 +560,14 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
       ),
     );
   findings.push(...classifyRegistryProvenance(entry), ...classifyWorkload(entry));
+  if (exportHostMountDeclarations(entry) === null)
+    findings.push(
+      finding(
+        "spec.sandboxes[].mounts",
+        "unsupported",
+        "Retained host mounts are not valid read-only declarations. Repair the local state first.",
+      ),
+    );
   if (entry.hostLocalInferenceReceipt || entry.hostLocalInferenceProvenance || entry.nimContainer)
     findings.push(
       finding(
@@ -556,7 +582,11 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
 function registeredToolDisclosure(
   entry: ObservedExportRegistry,
 ): ManagedStartupProfileBuilderInput["toolDisclosure"] {
-  return entry.agent === "openclaw" ? (entry.toolDisclosure ?? "progressive") : "progressive";
+  return entry.toolDisclosure ?? "progressive";
+}
+
+function registeredHermesToolGateways(entry: ObservedExportRegistry): string[] {
+  return entry.agent === "hermes" ? [...normalizedHermesToolGateways(entry).gateways] : [];
 }
 
 function deepAgentsUpstreamEndpoint(
@@ -592,7 +622,10 @@ function exportRouteEndpoint(entry: ObservedExportRegistry): string | undefined 
   );
 }
 
-function expectedManagedStartupProfile(entry: ObservedExportRegistry): ManagedStartupProfile {
+function expectedManagedStartupProfile(
+  entry: ObservedExportRegistry,
+  messagingPlan: SandboxMessagingPlan | null,
+): ManagedStartupProfile {
   if (!isSupportedExportAgent(entry.agent)) {
     throw new Error("The agent is unsupported.");
   }
@@ -632,8 +665,8 @@ function expectedManagedStartupProfile(entry: ObservedExportRegistry): ManagedSt
     dashboard: projection.dashboard,
     webSearch: search ? { fetchEnabled: true, provider: search.provider } : null,
     toolDisclosure: registeredToolDisclosure(entry),
-    hermesToolGateways: [],
-    messagingPlan: null,
+    hermesToolGateways: registeredHermesToolGateways(entry),
+    messagingPlan,
     dcodeAutoApprovalMode: deepAgentsApprovalMode(agent),
     observabilityEnabled: deepAgentsObservability(agent),
     environment:
@@ -704,16 +737,26 @@ function classifyToolDisclosureAgreement(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
 ): ExportFinding[] {
-  if (entry.agent !== "openclaw" || profile.tools.disclosure === expected.tools.disclosure) {
-    return [];
+  const findings: ExportFinding[] = [];
+  if (profile.tools.disclosure !== expected.tools.disclosure) {
+    findings.push(
+      finding(
+        "spec.sandboxes[].agent.tools.disclosure",
+        entry.toolDisclosure === undefined ? "missing-provenance" : "drifted",
+        "The retained tool disclosure and the registry selection do not agree.",
+      ),
+    );
   }
-  return [
-    finding(
-      "spec.sandboxes[].agent.tools.disclosure",
-      entry.toolDisclosure === undefined ? "missing-provenance" : "drifted",
-      "The retained tool disclosure and the registry selection do not agree.",
-    ),
-  ];
+  if (!isDeepStrictEqual(profile.tools.enabledGateways, expected.tools.enabledGateways)) {
+    findings.push(
+      finding(
+        "spec.sandboxes[].agent.tools",
+        !entry.hermesToolGateways?.length ? "missing-provenance" : "drifted",
+        "Registered Hermes tool gateways and the managed startup profile differ.",
+      ),
+    );
+  }
+  return findings;
 }
 
 /**
@@ -785,11 +828,35 @@ function supportedHostProfile(
   };
 }
 
+/**
+ * A verified plan that differs from the built one is a channel change the sandbox has not been
+ * rebuilt with. Only the profile's messaging section depends on the plan, so `built` sets that
+ * section aside for the remaining drift checks once a finding names it.
+ */
+function classifyMessagingAgreement(
+  profile: ManagedStartupProfile,
+  expected: ManagedStartupProfile,
+): { findings: ExportFinding[]; built: ManagedStartupProfile } {
+  const agrees = hasEqualJsonStructure(profile.messaging, expected.messaging);
+  if (agrees) return { findings: [], built: profile };
+  return {
+    findings: [
+      finding(
+        "source.messaging",
+        "drifted",
+        "The registered messaging plan differs from the plan the sandbox was built with. " +
+          "Rebuild the sandbox to apply its channel changes, then export again.",
+      ),
+    ],
+    built: { ...profile, messaging: expected.messaging },
+  };
+}
+
 function classifyProfileEquality(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
 ): ExportFinding[] {
-  const findings: ExportFinding[] = [];
+  const { findings, built } = classifyMessagingAgreement(profile, expected);
   const unsupportedInputs =
     profile.agent === "openclaw" && profile.inference?.inputModalities?.includes("image") === true;
   if (unsupportedInputs) {
@@ -817,7 +884,7 @@ function classifyProfileEquality(
       ),
     );
   }
-  if (!hasEqualJsonStructure({ ...profile, inference: expected.inference }, expected)) {
+  if (!hasEqualJsonStructure({ ...built, inference: expected.inference }, expected)) {
     findings.push(
       finding(
         "source.workload.startupProfile",
@@ -847,7 +914,10 @@ function expectedProfileWithObservedHostSettings(
   profile: ManagedStartupProfile,
 ): ManagedStartupProfile | null {
   try {
-    let expected = supportedHostProfile(profile, expectedManagedStartupProfile(entry));
+    let expected = supportedHostProfile(
+      profile,
+      expectedManagedStartupProfile(entry, builtMessagingPlan(entry, profile)),
+    );
     const servingPreset = profile.inference?.servingPreset;
     if (
       expected.inference &&
@@ -867,8 +937,10 @@ function expectedProfileWithObservedHostSettings(
 
 function classifyManagedStartupProfile(
   entry: ObservedExportRegistry,
-  profile: ManagedStartupProfile,
+  built: ManagedStartupProfile,
 ): ExportFinding[] {
+  // Compare the messaging plan as the registry holds it after the build retired removed channels.
+  const profile = { ...built, messaging: { ...built.messaging, plan: settledBuiltPlan(built) } };
   let expected = expectedProfileWithObservedHostSettings(entry, profile);
   if (!expected) {
     return [
@@ -1147,22 +1219,35 @@ function validateSandboxIdentity(
   return findings;
 }
 
-function sandboxProviderAttachmentsMatch(snapshot: QualifiedExportSnapshot): boolean {
+function sandboxProviderAttachmentsMatch(
+  snapshot: QualifiedExportSnapshot,
+  expectedExtraProviders: readonly string[],
+): boolean {
   const { registry: entry, sandbox, inference } = snapshot;
   const nativeReceipt = nativeExportReceipt(entry);
   if (nativeReceipt === null) return false;
   const inferenceAttachment = nativeReceipt?.providerName ?? inference.provider;
-  const additionalProviders = sandbox.providerNames.filter((name) => name !== inferenceAttachment);
+  const additionalProviders = [...sandbox.providerNames]
+    .filter((name) => name !== inferenceAttachment)
+    .sort();
   const webSearch = exportWebSearchBinding(entry);
-  const expectedAdditionalProviders = webSearch ? [webSearch.name] : [];
+  const messagingPlan = readMessagingPlan(entry);
+  const expectedAdditionalProviders = [
+    ...(webSearch ? [webSearch.name] : []),
+    ...(messagingPlan ? messagingProviderNames(messagingPlan) : []),
+    ...expectedExtraProviders,
+  ];
   return (
     !(nativeReceipt && !sandbox.providerNames.includes(nativeReceipt.providerName)) &&
-    isDeepStrictEqual(additionalProviders, expectedAdditionalProviders) &&
+    isDeepStrictEqual([...additionalProviders].sort(), expectedAdditionalProviders.sort()) &&
     new Set(sandbox.providerNames).size === sandbox.providerNames.length
   );
 }
 
-function validateSandboxConfiguration(snapshot: QualifiedExportSnapshot): ExportFinding[] {
+function validateSandboxConfiguration(
+  snapshot: QualifiedExportSnapshot,
+  expectedExtraProviders: readonly string[],
+): ExportFinding[] {
   const { registry: entry, sandbox } = snapshot;
   const findings: ExportFinding[] = [];
   if (sandbox.workspace !== "default")
@@ -1189,7 +1274,7 @@ function validateSandboxConfiguration(snapshot: QualifiedExportSnapshot): Export
         "Registry and live sandbox images differ.",
       ),
     );
-  if (!sandboxProviderAttachmentsMatch(snapshot))
+  if (!sandboxProviderAttachmentsMatch(snapshot, expectedExtraProviders))
     findings.push(
       finding(
         "source.sandbox.providers",
@@ -1598,11 +1683,12 @@ function validatePolicyIdentity(snapshot: QualifiedExportSnapshot): ExportFindin
 function validateAgreement(
   requestedSandboxName: string,
   snapshot: QualifiedExportSnapshot,
+  expectedExtraProviders: readonly string[],
 ): ExportFinding[] {
   return [
     ...classifyExportRegistry(snapshot.registry),
     ...validateSandboxIdentity(requestedSandboxName, snapshot),
-    ...validateSandboxConfiguration(snapshot),
+    ...validateSandboxConfiguration(snapshot, expectedExtraProviders),
     ...validateWebSearchProvider(snapshot),
     ...validateGateway(snapshot),
     ...validateInferenceSelection(snapshot),
@@ -1688,12 +1774,32 @@ function projectVerifiedWebSearch(entry: ObservedExportRegistry) {
   };
 }
 
-function projectVerifiedTools(
+function projectVerifiedMessaging(
   entry: ObservedExportRegistry,
   authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
 ) {
-  if (entry.agent !== "openclaw" || authority === null) return {};
-  return { tools: { disclosure: authority.profile.tools.disclosure } };
+  if (!authority) return {};
+  const plan = readMessagingPlan(entry, messagingHydrationEnvironment(authority.profile));
+  return plan ? { messaging: { channels: verifiedMessagingChannels(plan) } } : {};
+}
+
+function projectVerifiedTools(
+  _entry: ObservedExportRegistry,
+  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
+) {
+  if (authority === null) return {};
+  const enabledGateways = authority.profile.tools.enabledGateways;
+  return {
+    tools: {
+      disclosure: authority.profile.tools.disclosure,
+      ...(enabledGateways.length > 0 ? { enabledGateways } : {}),
+    },
+  };
+}
+
+function projectVerifiedHostMounts(entry: ObservedExportRegistry) {
+  const hostMounts = exportHostMountDeclarations(entry);
+  return hostMounts && hostMounts.length > 0 ? { hostMounts } : {};
 }
 
 function verifiedHermesAuth(entry: ObservedExportRegistry) {
@@ -1711,7 +1817,7 @@ function projectHostSettings(
   const proxy = authority.profile.proxy;
   return {
     ...(interfaces ? { interfaces } : {}),
-    ...(!hasEqualJsonStructure(proxy, expectedManagedStartupProfile(entry).proxy)
+    ...(!hasEqualJsonStructure(proxy, expectedManagedStartupProfile(entry, null).proxy)
       ? { proxy: { host: proxy.managedHost, port: proxy.managedPort } }
       : {}),
   };
@@ -1722,6 +1828,7 @@ function completeVerifiedSource(
   snapshot: QualifiedExportSnapshot,
   authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
   policy: CanonicalExportPolicy,
+  agentTooling: VerifiedExportSource["agentTooling"],
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
   const observability = authority ? exportedObservability(authority.profile) : undefined;
@@ -1729,15 +1836,18 @@ function completeVerifiedSource(
   const settings = authority ? projectAgentSettings(authority.profile) : {};
   const values = {
     ...(observability ? { observability } : {}),
+    ...(agentTooling ? { agentTooling } : {}),
     sandboxName: requestedSandboxName,
     agent: entry.agent,
     ...projectVerifiedExecution(settings),
     ...projectVerifiedWebSearch(entry),
+    ...projectVerifiedMessaging(entry, authority),
     ...verifiedHermesAuth(entry),
     runtime: { provider: entry.openshellDriver, imageRef: authority?.receipt.reference },
     gateway: { name: snapshot.gateway.name, port: snapshot.gateway.port },
     ...projectVerifiedTools(entry, authority),
     ...projectHostSettings(entry, authority),
+    ...projectVerifiedHostMounts(entry),
     inference: projectVerifiedInference(snapshot, selected, settings),
   };
   if (!Check(ExportSourceValuesSchema, values)) {
@@ -1756,14 +1866,29 @@ function completeVerifiedSource(
   };
 }
 
+/** `tooling` is `verifyAgentTooling(snapshot)`; the caller runs it. */
 export function verifyExportSource(
   requestedSandboxName: string,
   snapshot: QualifiedExportSnapshot,
+  tooling: AgentToolingVerification,
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
-  const findings = validateAgreement(requestedSandboxName, snapshot);
+  const findings = validateAgreement(
+    requestedSandboxName,
+    snapshot,
+    tooling.expectedExtraProviders,
+  );
   const { authority, findings: workloadFindings } = inspectWorkload(entry);
   findings.push(...workloadFindings);
+  for (const toolingFinding of tooling.findings) {
+    const duplicate = findings.some(
+      (existing) =>
+        existing.field === toolingFinding.field &&
+        existing.category === toolingFinding.category &&
+        existing.diagnostic === toolingFinding.diagnostic,
+    );
+    if (!duplicate) findings.push(toolingFinding);
+  }
   const policy = snapshot.policy.kind === "verified" ? snapshot.policy.canonical : undefined;
   if (snapshot.policy.kind === "not-representable") {
     findings.push(
@@ -1774,7 +1899,14 @@ export function verifyExportSource(
       ),
     );
   }
+  if (policy) findings.push(...policyRepresentationFindings(policy, entry));
   if (findings.length > 0 || !policy) return { kind: "rejected", findings: nonEmpty(findings) };
 
-  return completeVerifiedSource(requestedSandboxName, snapshot, authority, policy);
+  return completeVerifiedSource(
+    requestedSandboxName,
+    snapshot,
+    authority,
+    policy,
+    tooling.verified,
+  );
 }

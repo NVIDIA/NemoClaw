@@ -144,7 +144,7 @@ const MACOS_METHOD_START = `MACOS_INSTALL_METHOD="\${_NEMOCLAW_OPENSHELL_INSTALL
 const MACOS_METHOD_END = "esac\n";
 
 export function installerReleaseTemplate(source: string, version: string): string {
-  if (version === "0.1.13") return source;
+  if (version === "0.1.13" || version === "0.1.14") return source;
   source = bundledDriverInstallerTemplate(source);
   if (version === "0.1.12") return source;
   {

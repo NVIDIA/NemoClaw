@@ -33,7 +33,7 @@ import {
 } from "../../tools/candidate-compat.mts";
 
 const SHA = "a".repeat(40);
-const VERSION = "0.1.13";
+const VERSION = "0.1.14";
 const E2E_SOURCES = readFileSync(resolve(".github/workflows/e2e.yaml"), "utf8");
 const ASSETS = [
   { name: "openshell-x86_64-unknown-linux-musl.tar.gz", role: "cli" as const },
@@ -69,7 +69,7 @@ function releaseMetadata(
 ) {
   return {
     assets: selectedAssets
-      .filter(({ role }) => version !== "0.1.13" || !role.startsWith("driver-"))
+      .filter(({ role }) => !["0.1.13", "0.1.14"].includes(version) || !role.startsWith("driver-"))
       .map(({ name }, index) => ({
         browser_download_url: `https://github.com/ai-openshell/openshell/releases/download/v${version}/${name}`,
         digest: `sha256:${String(index + 1).repeat(64)}`,
@@ -103,29 +103,32 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
 }
 
 describe("OpenShell candidate compatibility contract", () => {
-  it("requires all released external drivers when resolving OpenShell 0.1.13", async () => {
-    const fetcher = async (url: string) =>
-      response(releaseMetadata(url.split("/v").at(-1)!, ASSETS));
-    const result = await resolveCandidate({
-      component: "openshell",
-      candidate: "0.1.13",
-      nemoclawSha: SHA,
-      fetcher,
-    });
-    expect(result.artifacts).toHaveLength(6);
-    expect(result.artifacts[3]?.role).toBe("driver-docker");
-    expect(result.artifacts[4]?.role).toBe("driver-podman");
-    expect(result.artifacts[5]?.role).toBe("driver-vm");
-    await expect(
-      resolveCandidate({
+  it.each(["0.1.13", "0.1.14"])(
+    "requires all released external drivers when resolving OpenShell %s",
+    async (candidate) => {
+      const fetcher = async (url: string) =>
+        response(releaseMetadata(url.split("/v").at(-1)!, ASSETS));
+      const result = await resolveCandidate({
         component: "openshell",
-        candidate: "0.1.13",
+        candidate,
         nemoclawSha: SHA,
-        fetcher: async (url) =>
-          response(releaseMetadata(url.split("/v").at(-1)!, ASSETS.slice(0, 3))),
-      }),
-    ).rejects.toThrow("missing openshell-driver-docker");
-  });
+        fetcher,
+      });
+      expect(result.artifacts).toHaveLength(6);
+      expect(result.artifacts[3]?.role).toBe("driver-docker");
+      expect(result.artifacts[4]?.role).toBe("driver-podman");
+      expect(result.artifacts[5]?.role).toBe("driver-vm");
+      await expect(
+        resolveCandidate({
+          component: "openshell",
+          candidate,
+          nemoclawSha: SHA,
+          fetcher: async (url) =>
+            response(releaseMetadata(url.split("/v").at(-1)!, ASSETS.slice(0, 3))),
+        }),
+      ).rejects.toThrow("missing openshell-driver-docker");
+    },
+  );
 
   it("links failed evidence to validated jobs and falls back to the workflow run", () => {
     const source = readFileSync(resolve(".github/workflows/candidate-compatibility.yaml"), "utf8");
@@ -732,7 +735,7 @@ describe("OpenShell candidate compatibility contract", () => {
       verifyObservedVersion(receipt(), "openshell-driver-docker 0.1.13", "driver-docker"),
     ).toThrow("does not match 0.1.12");
     expect(() => verifyObservedVersion(receipt(), "openshell-gateway 0.1.12", "gateway")).toThrow(
-      "does not match 0.1.13",
+      `does not match ${VERSION}`,
     );
   });
 });

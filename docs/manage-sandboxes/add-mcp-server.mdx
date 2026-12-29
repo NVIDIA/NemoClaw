@@ -111,7 +111,7 @@ Before registration, configure an HTTPS endpoint that meets these requirements:
 
 If the endpoint certificate chains to a private CA, provide that CA with `NEMOCLAW_CORPORATE_CA_BUNDLE` before onboarding.
 Managed-image rebuilds preserve the recorded CA profile and do not import a newly exported bundle.
-With OpenShell `0.1.13`, NemoClaw also supplies the validated CA to the gateway's network supervisors for destination TLS verification.
+With OpenShell `0.1.14`, NemoClaw also supplies the validated CA to the gateway's network supervisors for destination TLS verification.
 This trust applies across the gateway; changing it does not automatically update existing sandboxes.
 Private-CA MCP runtime qualification remains pending; refer to [Supervisor Destination Trust](../../security/configure-corporate-ca-trust#understand-supervisor-destination-trust).
 For source validation and custom-image requirements, refer to [Configure Corporate CA Trust](../../security/configure-corporate-ca-trust).
@@ -176,12 +176,12 @@ Do not reuse OpenShell Google Cloud compatibility names such as `GCP_PROJECT_ID`
 NemoClaw rejects them because OpenShell exposes those non-secret configuration names as child-process values.
 
 It also rejects `GCE_METADATA_HOST`, `GCE_METADATA_IP`, and `METADATA_SERVER_DETECTION`, which OpenShell rewrites for its metadata emulator.
-NemoClaw pins the child-visible compatibility list to OpenShell `v0.1.13` commit `18fae6bd0f145b6dcff94069478f2f5163e4f3de`.
+NemoClaw pins the child-visible compatibility list to OpenShell `v0.1.14` commit `7cccb5afd881b06427c0aa0f053f8e429befd348`.
 Review this list with every OpenShell version change.
 
 OpenShell reserves credential names matching `v[0-9]+_[A-Za-z0-9_]+` for revisioned placeholders.
 NemoClaw rejects names such as `v10_GITHUB_TOKEN` because OpenShell skips them instead of attaching a credential resolver.
-OpenShell `0.1.13` also reserves names matching `s<64-lowercase-hex>_[A-Za-z0-9_]+` for stable credential handles.
+OpenShell `0.1.14` also reserves names matching `s<64-lowercase-hex>_[A-Za-z0-9_]+` for stable credential handles.
 
 NemoClaw rejects host subprocess controls such as `PATH`, proxy or TLS variables, and `OPENSHELL_*`, `GRPC_*`, `LC_*`, or `XDG_*` keys.
 Loader, shell, language, and agent runtime controls such as `LD_PRELOAD`, `BASH_ENV`, `NODE_OPTIONS`, `PYTHONHOME`, `NEMOCLAW_*`, and `OPENCLAW_*` are rejected as well.

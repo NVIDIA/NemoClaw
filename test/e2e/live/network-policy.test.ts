@@ -22,7 +22,7 @@ import {
   buildNetworkPolicyRequest,
   isNetworkPolicyDenial,
 } from "../support/network-policy-probe.ts";
-import { assertSandboxPolicyExportRefusals } from "./config-export/config-export-sandbox-policy.ts";
+import { assertAuthoredPolicyExport } from "./config-export/config-export-sandbox-policy.ts";
 import { runRestrictedOnboardWithRetry } from "./restricted-onboard-helpers.ts";
 
 const SANDBOX_NAME = process.env.NEMOCLAW_SANDBOX_NAME ?? "e2e-net-policy";
@@ -297,10 +297,10 @@ test(
       e2ePhases: [
         "confirm built CLI selected runtime provider OpenShell and credential",
         "clear the sandbox and onboard restricted policy",
-        "export live configuration and reject identity drift",
         "deny default egress and hot-reload one host-gateway port",
         "allow the approved host-gateway port and deny another port",
         "prove the installed OpenClaw web_fetch path obeys the host-gateway policy",
+        "enforce and export an authored REST rule",
       ],
     },
   },
@@ -310,10 +310,10 @@ test(
       boundary: "live-sandbox-network-policy",
       contracts: [
         "restricted policy denies undeclared egress",
-        "SDK-backed export refuses secondary agents and identity drift",
         "a live policy update does not restart the sandbox",
         "a host-gateway policy allows only its declared port",
         "installed OpenClaw web_fetch uses the same host-gateway port boundary",
+        "export carries an authored REST rule and reports the image policy sections",
       ],
     });
 
@@ -355,12 +355,6 @@ test(
       apiKey,
       scenarioLabel: "network-policy",
       scenarioSlug: "network-policy",
-      extraOnboardEnv: {
-        NEMOCLAW_EXTRA_AGENTS_JSON: JSON.stringify([
-          { id: "researcher", tools: { allow: ["read"] } },
-          { id: "reviewer", tools: { allow: ["read"] } },
-        ]),
-      },
       preCleanupArtifactPrefix: "pre-cleanup-nemoclaw-destroy-network-policy",
       onboardArtifactPrefix: "onboard-restricted-network-policy",
       onboardTimeoutMs: ONBOARD_TIMEOUT_MS,
@@ -369,17 +363,6 @@ test(
       baseEnv,
     });
     expect(onboard.exitCode, text(onboard)).toBe(0);
-
-    progress.phase("export live configuration and reject identity drift");
-    await assertSandboxPolicyExportRefusals(
-      { artifacts, cleanup, host },
-      {
-        sandboxName: SANDBOX_NAME,
-        env: baseEnv(),
-        redactionValues: [apiKey],
-        timeoutMs: SANDBOX_EXEC_TIMEOUT_MS,
-      },
-    );
 
     progress.phase("deny default egress and hot-reload one host-gateway port");
     const defaultDenied = await probeUrl(
@@ -451,6 +434,19 @@ NEMOCLAW_WEB_FETCH_PROBE`,
     );
     expect(startTimeAfterDeny).toBe(startTimeBefore);
 
+    progress.phase("enforce and export an authored REST rule");
+    const authoredPolicy = await assertAuthoredPolicyExport(
+      { artifacts, cleanup, host },
+      {
+        enabled: true,
+        sandboxName: SANDBOX_NAME,
+        env: baseEnv(),
+        redactionValues: [apiKey],
+        timeoutMs: SANDBOX_EXEC_TIMEOUT_MS,
+        runInSandbox: (script, artifactName) => sandboxBash(sandbox, script, artifactName),
+      },
+    );
+
     await artifacts.target.complete({
       id: "network-policy",
       sandboxName: SANDBOX_NAME,
@@ -462,6 +458,8 @@ NEMOCLAW_WEB_FETCH_PROBE`,
         deniedHostGatewayPort: true,
         installedWebFetchApprovedHostGatewayPort: true,
         installedWebFetchDeniedUndeclaredPort: true,
+        authoredRuleEnforced: authoredPolicy.enforced,
+        authoredRuleExported: authoredPolicy.exported,
       },
     });
   },

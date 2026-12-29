@@ -2,10 +2,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Case: the stock Deep Agents Code sandbox resolves the Nemotron 3 Ultra
-# harness profile, and the installed managed resolver supplies the reviewed
-# Ultra template argument. The live inference model is selected independently;
-# both Ultra aliases are checked offline even when live inference uses another model.
+# Case: verify the sandbox's configured hosted model and check the installed
+# Nemotron 3 Ultra profile and managed resolver before later onboarding checks.
 #
 # This runtime contract builds the same pre-resolved ChatOpenAI settings that
 # DCode uses, then inspects the selected built-in profile. It never invokes the
@@ -24,6 +22,8 @@ REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 PREFIX="03-deepagents-code-nemotron-ultra-profile"
 HOSTED_ENDPOINT="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"
 HOSTED_ENDPOINT="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT")"
+DCODE_PROVIDER="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT" --dcode-provider)"
+HOSTED_MODEL="${CLOUD_EXPERIMENTAL_MODEL:-${NEMOCLAW_MODEL:-${NEMOCLAW_COMPAT_MODEL:-}}}"
 
 fail() {
   printf '%s: FAIL: %s\n' "$PREFIX" "$1" >&2
@@ -71,6 +71,7 @@ MANAGED_MODEL_IDS = (
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nvidia/nemotron-3-ultra",
 )
+PUBLIC_NVIDIA_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 EXPECTED_EXTRA_BODY = {
     "chat_template_kwargs": {"force_nonempty_content": True},
 }
@@ -126,11 +127,17 @@ assert bootstrap_hash == EXPECTED_BOOTSTRAP_SHA256, bootstrap_hash
 
 config = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 default_model = config["models"]["default"]
-configured_model_id = default_model.removeprefix("openai:")
-expected_model_id = sys.argv[2]
-assert configured_model_id == expected_model_id, (default_model, expected_model_id)
+expected_provider = sys.argv[3]
+assert expected_provider in ("openai", "openrouter")
+assert default_model.startswith(f"{expected_provider}:")
+configured_model_id = default_model.removeprefix(f"{expected_provider}:")
+assert configured_model_id in (*MANAGED_MODEL_IDS, PUBLIC_NVIDIA_MODEL_ID), default_model
+expected_model_id = (
+    sys.argv[2].strip().removeprefix(f"{expected_provider}:") or configured_model_id
+)
+assert default_model == f"{expected_provider}:{expected_model_id}", default_model
 
-provider = config["models"]["providers"]["openai"]
+provider = config["models"]["providers"][expected_provider]
 assert provider["models"] == [configured_model_id]
 assert provider["api_key_env"] == "COMPATIBLE_API_KEY"
 assert provider["base_url"] == sys.argv[1]
@@ -138,17 +145,27 @@ assert provider["enabled"] is True
 # Mirror managedDcodeRequiresNonemptyContent() in src/lib/inference/managed-dcode/identity.ts
 # and patch-managed-deepagents-code.py: integrate.api.nvidia.com omits force_nonempty_content.
 REQUIRES_NONEMPTY_CONTENT = sys.argv[1].rstrip("/") != "https://integrate.api.nvidia.com/v1"
+
+def expected_openai_kwargs(model_id):
+    kwargs = {"use_responses_api": False}
+    if REQUIRES_NONEMPTY_CONTENT and model_id in MANAGED_MODEL_IDS:
+        kwargs["extra_body"] = EXPECTED_EXTRA_BODY
+    return kwargs
+
+
+expected_kwargs = expected_openai_kwargs(configured_model_id)
 expected_params = {"use_responses_api": False}
-expected_kwargs = {"use_responses_api": False}
-if REQUIRES_NONEMPTY_CONTENT and configured_model_id in MANAGED_MODEL_IDS:
-    expected_params[configured_model_id] = {"extra_body": EXPECTED_EXTRA_BODY}
-    expected_kwargs["extra_body"] = EXPECTED_EXTRA_BODY
-assert provider["params"] == expected_params
+if "extra_body" in expected_kwargs:
+    expected_params[configured_model_id] = {"extra_body": expected_kwargs["extra_body"]}
+if expected_provider == "openai":
+    assert provider["params"] == expected_params
+else:
+    assert "params" not in provider
 
 model_kwargs = ModelConfig.load(CONFIG_PATH).get_kwargs(
-    "openai", model_name=configured_model_id
+    expected_provider, model_name=configured_model_id
 )
-assert model_kwargs == expected_kwargs
+assert model_kwargs == (expected_kwargs if expected_provider == "openai" else {})
 
 # Managed resolver contract (#7441). The assertions above cover the sandbox
 # configuration and upstream's config reader; the managed launcher builds its
@@ -202,7 +219,12 @@ OPENROUTER_CONTRACT = {
     "base_url": MANAGED_BASE_URL,
 }
 # Deliberate near miss: a different Nemotron generation must not be shaped.
-UNSHAPED_MODEL_NAMES = ("gpt-4.1-mini", "nvidia/nemotron-4-ultra-550b-a55b", None)
+UNSHAPED_MODEL_NAMES = (
+    PUBLIC_NVIDIA_MODEL_ID,
+    "gpt-4.1-mini",
+    "nvidia/nemotron-4-ultra-550b-a55b",
+    None,
+)
 BLOCKED_PROVIDERS = ("anthropic", "fireworks", "ollama", "nvidia")
 
 
@@ -281,20 +303,14 @@ class ProfileOnlyChatOpenAI(ChatOpenAI):
 
 
 def make_model(model_id):
-    profile_kwargs = {"use_responses_api": False}
-    if REQUIRES_NONEMPTY_CONTENT and model_id in MANAGED_MODEL_IDS:
-        profile_kwargs["extra_body"] = EXPECTED_EXTRA_BODY
+    kwargs = expected_openai_kwargs(model_id)
     model = ProfileOnlyChatOpenAI(
         model=model_id,
         api_key="nemoclaw-managed-placeholder",
         base_url=provider["base_url"],
-        **profile_kwargs,
+        **kwargs,
     )
-    assert model.extra_body == (
-        EXPECTED_EXTRA_BODY
-        if REQUIRES_NONEMPTY_CONTENT and model_id in MANAGED_MODEL_IDS
-        else None
-    )
+    assert model.extra_body == kwargs.get("extra_body")
     return model
 
 
@@ -331,6 +347,34 @@ canonical_profile = _HARNESS_PROFILES[
 assert middleware_names(canonical_profile) == EXPECTED_NATIVE_MIDDLEWARE
 assert all(profile is not canonical_profile for profile in managed_profiles)
 assert managed_profiles[0] is managed_profiles[1]
+# The native OpenRouter registration retains the pinned nudge unchanged. Only
+# the OpenAI alias needs internal-message-name compatibility. Inspect both Ultra
+# aliases explicitly without constructing a client or issuing inference.
+native_profiles = []
+canonical_middleware = middleware_items(canonical_profile)
+for model_id in MANAGED_MODEL_IDS:
+    native_profile = _HARNESS_PROFILES[f"openrouter:{model_id}"]
+    native_profiles.append(native_profile)
+    assert native_profile is not canonical_profile
+    assert native_profile.system_prompt_suffix == canonical_profile.system_prompt_suffix
+    assert native_profile.tool_description_overrides == canonical_profile.tool_description_overrides
+    assert middleware_names(native_profile) == EXPECTED_MIDDLEWARE
+    native_middleware = middleware_items(native_profile)
+    assert all(
+        type(managed) is type(canonical)
+        for managed, canonical in zip(native_middleware[:-1], canonical_middleware, strict=True)
+    )
+    assert all(
+        not getattr(item, "_nemoclaw_internal_name_compatibility", False)
+        for item in native_middleware
+    )
+    assert type(native_middleware[-1]).__module__ == "nemoclaw_deepagents_profile"
+assert native_profiles[0] is native_profiles[1]
+assert all(profile is not managed_profiles[0] for profile in native_profiles)
+if configured_model_id in MANAGED_MODEL_IDS:
+    assert _HARNESS_PROFILES[default_model] is (
+        native_profiles[0] if expected_provider == "openrouter" else managed_profiles[0]
+    )
 guard = next(
     item
     for item in middleware_items(managed_profiles[0])
@@ -477,10 +521,10 @@ sandbox_exec "test -x /opt/venv/bin/python3" >/dev/null || fail "/opt/venv/bin/p
 profile_source="$(profile_contract_source)"
 profile_output="$(
   openshell sandbox exec --name "$SANDBOX_NAME" -- \
-    /opt/venv/bin/python3 -I -c "$profile_source" "$HOSTED_ENDPOINT" "${CLOUD_EXPERIMENTAL_MODEL:-${NEMOCLAW_MODEL:-nvidia/nvidia/nemotron-3-ultra}}" 2>&1
+    /opt/venv/bin/python3 -I -c "$profile_source" "$HOSTED_ENDPOINT" "$HOSTED_MODEL" "$DCODE_PROVIDER" 2>&1
 )" || fail "Nemotron Ultra harness profile contract failed: $profile_output"
 printf '%s\n' "$profile_output" | grep -Fq "NEMOCLAW_NEMOTRON_ULTRA_PROFILE_OK:" || fail "profile verification marker is missing"
-pass "both Ultra aliases resolve the complete Nemotron profile without inference"
+pass "the installed Nemotron Ultra profile resolves without inference"
 printf '%s\n' "$profile_output" | grep -Fq "NEMOCLAW_MANAGED_RESOLVER_CONTRACT_OK:" || fail "managed resolver contract marker is missing"
 pass "installed managed resolver matches the tested Ultra, non-Ultra, provider, and network contracts without inference"
 

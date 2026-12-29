@@ -55,6 +55,8 @@ import {
   securityPostureModeEnv,
 } from "../fixtures/security-posture.ts";
 import { assertHermesConfigExport } from "./config-export/config-export-hermes.ts";
+import { assertAuthoredPolicyExport } from "./config-export/config-export-sandbox-policy.ts";
+import { assertHermesToolingAndConfigExport } from "../fixtures/hermes-tooling-config-export-live.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { assertHermesCliAdapterLiveContract } from "./hermes-cli-adapter-live.ts";
 import { HERMES_E2E_PHASES } from "./hermes-e2e-phases.ts";
@@ -861,7 +863,25 @@ test(
     });
     expect(logs.exitCode, resultText(logs)).toBe(0);
 
-    const configExportChecked = await assertHermesConfigExport({
+    const authoredPolicy = await assertAuthoredPolicyExport(
+      { artifacts, cleanup, host },
+      {
+        // The job paths that qualify config export.
+        enabled: securityPostureEnabled() || hermesDashboardE2eEnabled(),
+        sandboxName: SANDBOX_NAME,
+        env: commandEnv(),
+        redactionValues,
+        timeoutMs: 120_000,
+        runInSandbox: (script, artifactName) =>
+          sandbox.execShell(SANDBOX_NAME, trustedSandboxShellScript(script), {
+            artifactName,
+            env: commandEnv(),
+            timeoutMs: 120_000,
+          }),
+      },
+    );
+
+    const configExportChecked = await assertHermesToolingAndConfigExport({
       artifacts,
       cleanup,
       enabled: securityPostureEnabled() || hermesDashboardE2eEnabled(),
@@ -871,6 +891,7 @@ test(
       host,
       redactionValues,
       sandboxName: SANDBOX_NAME,
+      verifyExport: assertHermesConfigExport,
     });
 
     if (rootSupervisorTopology) {
@@ -1236,6 +1257,8 @@ test(
         hermesAcpCleansUpAndReconnectsAfterOpenShellGatewayRestart: true,
         dashboardChecked: hermesDashboardE2eEnabled(),
         configExportChecked,
+        authoredPolicyEnforced: authoredPolicy.enforced,
+        authoredPolicyExported: authoredPolicy.exported,
         securityPostureChecked: securityPosture !== null,
       },
       securityPosture,

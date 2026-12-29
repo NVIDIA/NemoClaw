@@ -4,10 +4,7 @@
   "title": "NemoClaw Sandbox Policy",
   "description": "Schema for the base sandbox policy (openclaw-sandbox.yaml) — defines filesystem, process, and network egress rules.",
   "type": "object",
-  "required": [
-    "version",
-    "network_policies"
-  ],
+  "required": ["version", "network_policies"],
   "additionalProperties": false,
   "properties": {
     "version": {
@@ -39,10 +36,7 @@
       "properties": {
         "compatibility": {
           "type": "string",
-          "enum": [
-            "hard_requirement",
-            "best_effort"
-          ]
+          "enum": ["hard_requirement", "best_effort"]
         }
       }
     },

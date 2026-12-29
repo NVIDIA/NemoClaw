@@ -122,6 +122,18 @@ describe("inference-switch catalogue boundary", () => {
     expect(rebuild.testFile).toBe("test/e2e/live/hermes-inference-switch.test.ts");
   });
 
+  it.each([
+    "test/e2e/live/config-export/config-export-inference-hosted.ts",
+    "test/e2e/live/config-export/config-export-validation.ts",
+    "src/lib/actions/config/export.ts",
+    "src/lib/adapters/config/live-export-source.ts",
+    "src/lib/domain/config/verify-export-source.ts",
+  ])("selects the Hermes native NVIDIA switch target when %s changes (#15307)", (changedFile) => {
+    expect(catalogueTargetsForChangedFiles([changedFile]).map((target) => target.id)).toContain(
+      "hermes-inference-switch",
+    );
+  });
+
   it("selects the public Super VL model for both native NVIDIA switch targets", () => {
     const superVl = "nvidia/nemotron-3.5-super-vl-120b-a12b";
     expect([DEFAULT_CLOUD_MODEL, PUBLIC_NVIDIA_SWITCH_MODEL]).toEqual([superVl, superVl]);

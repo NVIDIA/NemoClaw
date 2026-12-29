@@ -3,14 +3,19 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
+import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
+import type { MessagingExport } from "./export-messaging-document";
 import {
+  EXPORTED_SKILLS_MOUNT_TARGET,
+  exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
   OLLAMA_SERVICE_NAME,
-  OPENCLAW_SEARCH_PLUGIN_MOUNT,
-  openClawSearchPluginVolume,
+  OPENCLAW_PLUGIN_MOUNT,
+  openClawPluginVolume,
   VLLM_SERVICE_NAME,
 } from "./export-document";
+import { mapExportInterfaces } from "./export-interfaces";
 
 /** A JSON value from the V0 source that is safe to repeat in the export report. */
 export type ExportOmissionValue =
@@ -130,12 +135,36 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
-  if (source.tools !== undefined) {
+  if (source.agent === "langchain-deepagents-code" && source.tools?.disclosure === "progressive") {
     found.push(
-      omitted("tools.disclosure", "v1 has no equivalent setting.", source.tools.disclosure),
+      omitted(
+        "tools.disclosure",
+        "nvidia.fabric.langchain.deepagents has no tool-search setting in its Fabric adapter schema; v1 presents Deep Agents tools directly unless custom middleware is provided in a derived image.",
+        source.tools.disclosure,
+      ),
+    );
+  }
+  if (source.tools?.enabledGateways && source.tools.enabledGateways.length > 0) {
+    found.push(
+      omitted(
+        "tools.enabledGateways",
+        "Agent Configs has no Nous tool-gateway broker. Configure equivalent api integrations, MCP servers, or plugins on the destination deployment.",
+        source.tools.enabledGateways,
+      ),
     );
   }
   return found;
+}
+
+function hostMountOmissions(source: VerifiedExportSource): ExportOmission[] {
+  if (source.hostMounts === undefined) return [];
+  return [
+    omitted(
+      "hostMounts",
+      "by default, OpenShell mounts only approved volumes or PVCs into a v1 sandbox, not host directories. Ask the platform operator for storage that holds these files, mounted read-only at each target.",
+      source.hostMounts,
+    ),
+  ];
 }
 
 /** Which destination images the export took from the release's `version-pins.json`. */
@@ -172,16 +201,7 @@ function fabricImageOmissions(
   source: VerifiedExportSource,
   pins: ExportImagePins,
 ): ExportOmission[] {
-  const found: ExportOmission[] = [];
-  if (source.agent !== "langchain-deepagents-code") {
-    found.push(
-      omitted(
-        "interfaces",
-        "no confirmed v1 equivalent: v0 interface ports and v1 interface ports are not known to mean the same thing.",
-        source.interfaces,
-      ),
-    );
-  }
+  const found: ExportOmission[] = [...mapExportInterfaces(source).omissions];
   if ("serving" in source.inference) {
     found.push(...serviceImageOmission(source.inference.serving.backend, pins));
   }
@@ -211,7 +231,7 @@ function openClawSearchReview(
     {
       field: "webSearch",
       kind: "review",
-      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawSearchPluginVolume(documentUid)} volume at ${OPENCLAW_SEARCH_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, fill it with @openclaw/${provider}-plugin at the image's OpenClaw version, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_SEARCH_PLUGIN_MOUNT}.`,
+      message: `v1's OpenClaw image doesn't include the ${label} search plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${provider}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put @openclaw/${provider}-plugin at the image's OpenClaw version in the volume's ${provider} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.`,
     },
     {
       field: "webSearch.provider",
@@ -221,13 +241,31 @@ function openClawSearchReview(
   ];
 }
 
-function endpointTls(source: VerifiedExportSource): Set<unknown> {
+/** How the operator prepares an OpenClaw channel plugin that v1's image lacks. */
+function channelPluginReview(
+  plugin: MessagingExport["plugins"][number],
+  documentUid: NemoClawConfigDocumentUid,
+): ExportOmission {
+  const field = `messaging.channels.${plugin.channel}.plugin`;
+  return {
+    field,
+    kind: "review",
+    message: `${field}: v1's OpenClaw image doesn't include the ${plugin.id} channel plugin, so the export loads it from the ${openClawPluginVolume(documentUid)} volume at ${OPENCLAW_PLUGIN_MOUNT}/${plugin.id}. Before apply, create that volume with the sandbox-attachable labels for the workspace that plan reports, put ${plugin.package} at the image's OpenClaw version in the volume's ${plugin.id} folder, and check that the sandbox's filesystem policy allows reading ${OPENCLAW_PLUGIN_MOUNT}.${plugin.preparation ? ` ${plugin.preparation}` : ""}`,
+  };
+}
+
+/** Entries the export leaves out: provider-composed ones and those of messaging channels. */
+function isLeftOutPolicy(name: string, channelPolicies: ReadonlySet<string>): boolean {
+  return isOpenShellProviderRule(name) || channelPolicies.has(name);
+}
+
+function endpointTls(source: VerifiedExportSource, channelPolicies: ReadonlySet<string>) {
   const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
     .network_policies;
   const found = new Set<unknown>();
   for (const [name, network] of Object.entries(networks ?? {})) {
-    // Provider-composed entries are not exported, so their TLS spelling is not changed.
-    if (isOpenShellProviderRule(name)) continue;
+    // Entries the export leaves out keep their TLS spelling, so no change is reported for them.
+    if (isLeftOutPolicy(name, channelPolicies)) continue;
     for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
       found.add((endpoint as { tls?: unknown }).tls);
     }
@@ -259,12 +297,18 @@ function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
   );
 }
 
-function binaryReview(source: VerifiedExportSource): ExportOmission[] {
-  const networks = (source.policy as { network_policies?: Record<string, { binaries?: unknown }> })
-    .network_policies;
+function binaryReview(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
+  // The exported entries. Provider-composed entries and the channel entries that the export
+  // drops whole are not written.
+  const networks = exportedExplicitPolicy(source.policy, channelPolicies).network_policies as
+    | Record<string, { binaries?: unknown }>
+    | undefined;
   const paths = new Set<string>();
-  for (const [name, network] of Object.entries(networks ?? {})) {
-    if (isOpenShellProviderRule(name) || !Array.isArray(network.binaries)) continue;
+  for (const network of Object.values(networks ?? {})) {
+    if (!Array.isArray(network.binaries)) continue;
     for (const binary of network.binaries) {
       const path = (binary as { path?: unknown }).path;
       if (typeof path === "string") paths.add(path);
@@ -282,8 +326,11 @@ function binaryReview(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
-function policyChanges(source: VerifiedExportSource): ExportOmission[] {
-  const tls = endpointTls(source);
+function policyChanges(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
+  const tls = endpointTls(source, channelPolicies);
   const field = "network_policies[].endpoints[].tls";
   return [
     ...(tls.has("passthrough")
@@ -311,24 +358,107 @@ function policyChanges(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
+export const V1_MIGRATION_WORKSPACE_FILES_URL =
+  "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward";
+
+function skillOmissions(
+  skills: VerifiedExportAgentTooling["skills"],
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  if (skills.enabledSkills.length > 0) {
+    const folderLabel = exportedSkillsDir ?? "<skills-dir>";
+    found.push({
+      field: "skills.directories",
+      kind: "review",
+      message: `Review the exported skills folder (${folderLabel}) and place it on a volume mounted at ${EXPORTED_SKILLS_MOUNT_TARGET} before applying this configuration; see ${V1_MIGRATION_WORKSPACE_FILES_URL}.`,
+      value: {
+        mountTarget: EXPORTED_SKILLS_MOUNT_TARGET,
+        ...(exportedSkillsDir ? { skillsDir: exportedSkillsDir } : {}),
+        count: skills.enabledSkills.length,
+      },
+    });
+  }
+  for (const unresolved of skills.unresolvedDirectories) {
+    found.push(
+      omitted(
+        unresolved.field,
+        `${unresolved.reason}; copy the skill into the exported skills folder mounted at ${EXPORTED_SKILLS_MOUNT_TARGET}.`,
+        unresolved.path,
+      ),
+    );
+  }
+  for (const disabled of skills.disabledSkills) {
+    found.push(
+      omitted(
+        disabled.field,
+        "disabled skills are left out of the exported skills folder.",
+        disabled.name,
+      ),
+    );
+  }
+  if (skills.unsupportedBundledReason) {
+    found.push(omitted("skills.bundled", skills.unsupportedBundledReason));
+  }
+  return found;
+}
+
+function toolAndPluginOmissions(
+  toolSettings: VerifiedExportAgentTooling["toolSettings"],
+): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  for (const entry of toolSettings.omittedToolSettings) {
+    found.push(omitted(entry.field, entry.reason));
+  }
+  for (const plugin of toolSettings.omittedPlugins) {
+    found.push(
+      omitted(plugin.sourceField, plugin.reason, {
+        id: plugin.id,
+        ...(plugin.path ? { path: plugin.path } : {}),
+      }),
+    );
+  }
+  return found;
+}
+
+function agentToolingOmissions(
+  source: VerifiedExportSource,
+  exportedSkillsDir?: string,
+): ExportOmission[] {
+  if (!source.agentTooling) return [];
+  return [
+    ...(source.agent === "langchain-deepagents-code"
+      ? []
+      : skillOmissions(source.agentTooling.skills, exportedSkillsDir)),
+    ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+  ];
+}
+
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
- * values the export rewrote to their v1 spelling.
+ * values the export rewrote to their v1 spelling. `messaging` is the source's channel mapping,
+ * which the caller computes once for the document and the report.
  */
 export function exportOmissions(
   source: VerifiedExportSource,
   documentUid: NemoClawConfigDocumentUid,
+  messaging: MessagingExport,
   pins: ExportImagePins = NO_IMAGE_PINS,
+  exportedSkillsDir?: string,
 ): readonly ExportOmission[] {
   return [
     ...harnessOmissions(source),
+    ...agentToolingOmissions(source, exportedSkillsDir),
+    ...hostMountOmissions(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),
+    ...messaging.notes,
+    ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
-    ...binaryReview(source),
-    ...policyChanges(source),
+    ...binaryReview(source, messaging.droppedPolicies),
+    ...policyChanges(source, messaging.droppedPolicies),
   ];
 }

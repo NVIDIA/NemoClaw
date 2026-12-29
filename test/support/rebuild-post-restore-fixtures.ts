@@ -77,6 +77,7 @@ export const hermesRebuildVerificationCases = [
     restoreSucceeded: true,
     gatewayDetail: "nemoclaw alpha gateway restart",
     recoveryDetail: "If gateway health is still unverified",
+    recoveryCommand: "nemoclaw alpha recover",
   },
   {
     cronGate: true,
@@ -84,13 +85,16 @@ export const hermesRebuildVerificationCases = [
     restoreSucceeded: true,
     gatewayDetail: "Hermes gateway health was not verified after state restore.",
     recoveryDetail: "Hermes cron dispatch remains drained",
+    recoveryCommand: "nemoclaw alpha recover",
   },
   {
     cronGate: false,
     preparedBackupRecovery: true,
     restoreSucceeded: false,
-    gatewayDetail: "Correct the reported restore problem",
-    recoveryDetail: "nemoclaw alpha recover",
+    gatewayDetail: "State recovery remains incomplete",
+    recoveryDetail:
+      "Use the original replacement settings and preserve the backup, onboarding session, and replacement sandbox.",
+    recoveryCommand: "nemoclaw alpha rebuild",
   },
 ];
 

@@ -82,6 +82,7 @@ export function runHermesSandboxInitPreludeWithFakePath(
     const fakeBin = path.join(tmpDir, "bin");
     const fakeInit = path.join(tmpDir, "sandbox-init.sh");
     const fakeSupervisor = path.join(tmpDir, "gateway-supervisor.sh");
+    const fakeSnapshotGate = path.join(tmpDir, "snapshot-maintenance.py");
     const marker = path.join(tmpDir, "dirname-called");
     const sourcePathLog = path.join(tmpDir, "source-path.log");
     const scriptPath = path.join(tmpDir, "run.sh");
@@ -99,6 +100,7 @@ export function runHermesSandboxInitPreludeWithFakePath(
       ].join("\n"),
     );
     fs.writeFileSync(fakeSupervisor, "# supervisor fixture\n");
+    fs.writeFileSync(fakeSnapshotGate, "# No active snapshot in this PATH-isolation fixture.\n");
 
     const src = fs.readFileSync(startScript, "utf-8");
     const start = src.indexOf(
@@ -110,6 +112,7 @@ export function runHermesSandboxInitPreludeWithFakePath(
       .slice(start, end)
       .replaceAll("/usr/local/lib/nemoclaw/entrypoint-env-wrapper.sh", envWrapper)
       .replaceAll("/usr/local/lib/nemoclaw/sandbox-init.sh", fakeInit)
+      .replaceAll("/usr/local/lib/nemoclaw/hermes-snapshot-maintenance.py", fakeSnapshotGate)
       .replaceAll("/usr/local/lib/nemoclaw/gateway-supervisor.sh", fakeSupervisor);
 
     fs.writeFileSync(

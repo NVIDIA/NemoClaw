@@ -11,6 +11,7 @@ const processMocks = vi.hoisted(() => ({
   executePrivilegedSandboxCommand: vi.fn(),
   executeProviderCommand: vi.fn(),
   resolveTarget: vi.fn(),
+  checkAndRecoverSandboxProcesses: vi.fn(),
 }));
 
 vi.mock("../../sandbox/privileged-exec", async (importOriginal) => ({
@@ -22,6 +23,7 @@ vi.mock("../../sandbox/privileged-exec", async (importOriginal) => ({
 vi.mock("./process-recovery", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./process-recovery")>()),
   executePrivilegedSandboxCommand: processMocks.executePrivilegedSandboxCommand,
+  checkAndRecoverSandboxProcesses: processMocks.checkAndRecoverSandboxProcesses,
 }));
 
 import {
@@ -359,6 +361,82 @@ describe("Hermes cron rebuild restore contract", () => {
       ],
       130_000,
     );
+  });
+
+  it("validates the offline-restored gateway while preserving the original drain for completion", async () => {
+    const events: string[] = [];
+    processMocks.checkAndRecoverSandboxProcesses.mockResolvedValue({
+      checked: true,
+      wasRunning: true,
+      recovered: false,
+    });
+    processMocks.executePrivilegedSandboxCommand.mockImplementation(
+      (_name: string, argv: string[]) => {
+        const action = argv[3] as ReceiptAction;
+        events.push(action);
+        return {
+          status: 0,
+          stdout: action === "begin" ? receipt(action) : receipt(action, 77, 903),
+          stderr: "",
+        };
+      },
+    );
+    const verify = vi.fn(async () => {
+      events.push("verify-token");
+    });
+    const transaction = await runHermesCronRestoreTransaction("alpha", () => ({
+      restoreSucceeded: true,
+      verifyHermesRestoredStartup: verify,
+    }));
+    expect(events).toEqual([
+      "begin",
+      "verify-token",
+      "observe",
+      "observe",
+      "verify-token",
+      "validate",
+      "verify-token",
+    ]);
+    expect(transaction.identity).toEqual({
+      pid: 41,
+      start_time: 902,
+      drain_token: "restore-token",
+    });
+    expect(processMocks.executePrivilegedSandboxCommand.mock.calls.at(-1)?.[1]).toContain("77");
+  });
+
+  it("does not validate or release an unrelated replacement after offline restore", async () => {
+    processMocks.checkAndRecoverSandboxProcesses.mockResolvedValue({
+      checked: true,
+      wasRunning: true,
+      recovered: false,
+    });
+    processMocks.executePrivilegedSandboxCommand.mockImplementation(
+      (_name: string, argv: string[]) => ({
+        status: 0,
+        stdout: receipt(
+          argv[3] as ReceiptAction,
+          argv[3] === "begin" ? 41 : 77,
+          argv[3] === "begin" ? 902 : 903,
+        ),
+        stderr: "",
+      }),
+    );
+    const verify = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("restored generation changed"));
+    await expect(
+      runHermesCronRestoreTransaction("alpha", () => ({
+        restoreSucceeded: true,
+        verifyHermesRestoredStartup: verify,
+      })),
+    ).rejects.toThrow("restored generation changed");
+    const actions = processMocks.executePrivilegedSandboxCommand.mock.calls.map(
+      (args) => args[1][3],
+    );
+    expect(actions).not.toContain("validate");
+    expect(actions).not.toContain("complete");
   });
 
   it("rejects completion that did not bind to a replacement identity (#8472)", () => {

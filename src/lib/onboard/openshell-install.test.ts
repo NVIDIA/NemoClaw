@@ -117,10 +117,10 @@ describe("ensureOpenshellForOnboard", () => {
       const afterSuccessfulInstall = vi.fn();
       const deps = makeDeps({
         platform,
-        getInstalledOpenshellVersion: () => "0.1.13",
-        getBlueprintMinOpenshellVersion: () => "0.1.13",
-        getBlueprintMaxOpenshellVersion: () => "0.1.13",
-        runCaptureOpenshell: () => "openshell 0.1.13",
+        getInstalledOpenshellVersion: () => "0.1.14",
+        getBlueprintMinOpenshellVersion: () => "0.1.14",
+        getBlueprintMaxOpenshellVersion: () => "0.1.14",
+        runCaptureOpenshell: () => "openshell 0.1.14",
         isLinuxDockerDriverGatewayEnabled: () => true,
         resolveOpenShellComputeDriverBinary: resolveDriver,
       });
@@ -167,10 +167,10 @@ describe("ensureOpenshellForOnboard", () => {
       const deps = makeDeps({
         platform,
         isLinuxDockerDriverGatewayEnabled: () => true,
-        getInstalledOpenshellVersion: () => "0.1.13",
-        getBlueprintMinOpenshellVersion: () => "0.1.13",
-        getBlueprintMaxOpenshellVersion: () => "0.1.13",
-        runCaptureOpenshell: () => "openshell 0.1.13",
+        getInstalledOpenshellVersion: () => "0.1.14",
+        getBlueprintMinOpenshellVersion: () => "0.1.14",
+        getBlueprintMaxOpenshellVersion: () => "0.1.14",
+        runCaptureOpenshell: () => "openshell 0.1.14",
         getOpenShellComputeDriverVersion: version,
       });
 
@@ -183,16 +183,16 @@ describe("ensureOpenshellForOnboard", () => {
     },
   );
 
-  it.each([null, "0.1.11", "0.1.13", "0.1.12-dev+g1234567"])(
+  it.each([null, "0.1.11", "0.1.13", "0.1.14", "0.1.12-dev+g1234567"])(
     "stops before gateway-owner reconciliation when the repaired driver remains %s",
     (driverVersion) => {
       const afterSuccessfulInstall = vi.fn();
       const deps = makeDeps({
         isLinuxDockerDriverGatewayEnabled: () => true,
-        getInstalledOpenshellVersion: () => "0.1.13",
-        getBlueprintMinOpenshellVersion: () => "0.1.13",
-        getBlueprintMaxOpenshellVersion: () => "0.1.13",
-        runCaptureOpenshell: () => "openshell 0.1.13",
+        getInstalledOpenshellVersion: () => "0.1.14",
+        getBlueprintMinOpenshellVersion: () => "0.1.14",
+        getBlueprintMaxOpenshellVersion: () => "0.1.14",
+        runCaptureOpenshell: () => "openshell 0.1.14",
         getOpenShellComputeDriverVersion: () => driverVersion,
       });
 
@@ -252,7 +252,7 @@ describe("ensureOpenshellForOnboard", () => {
     );
   });
 
-  it("applies the 0.1.13 floor during final validation when the blueprint omits a minimum", () => {
+  it("applies the 0.1.14 floor during final validation when the blueprint omits a minimum", () => {
     const deps = makeDeps({
       isOpenshellInstalled: () => false,
       getInstalledOpenshellVersion: () => "0.0.81",
@@ -266,22 +266,22 @@ describe("ensureOpenshellForOnboard", () => {
     expect(deps.error).toHaveBeenCalledWith(
       "  \u2717 openshell 0.0.81 is below the minimum required by this NemoClaw release.",
     );
-    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml min_openshell_version: 0.1.13");
+    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml min_openshell_version: 0.1.14");
   });
 
-  it("applies the exact 0.1.13 ceiling when the blueprint omits a maximum", () => {
+  it("applies the exact 0.1.14 ceiling when the blueprint omits a maximum", () => {
     const deps = makeDeps({
-      getInstalledOpenshellVersion: () => "0.1.14",
+      getInstalledOpenshellVersion: () => "0.1.15",
       getBlueprintMinOpenshellVersion: () => null,
       getBlueprintMaxOpenshellVersion: () => null,
-      runCaptureOpenshell: () => "openshell 0.1.14",
+      runCaptureOpenshell: () => "openshell 0.1.15",
     });
 
     expect(() => ensureOpenshellForOnboard(deps)).toThrow("exit 1");
     expect(deps.error).toHaveBeenCalledWith(
-      "  \u2717 openshell 0.1.14 is above the maximum supported by this NemoClaw release.",
+      "  \u2717 openshell 0.1.15 is above the maximum supported by this NemoClaw release.",
     );
-    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml max_openshell_version: 0.1.13");
+    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml max_openshell_version: 0.1.14");
   });
 
   it("fails closed when the installed version remains unknown after installation", () => {
@@ -296,6 +296,6 @@ describe("ensureOpenshellForOnboard", () => {
     expect(deps.error).toHaveBeenCalledWith(
       "  \u2717 OpenShell version could not be determined after installation.",
     );
-    expect(deps.error).toHaveBeenCalledWith("    Install exact stable OpenShell 0.1.13 and retry.");
+    expect(deps.error).toHaveBeenCalledWith("    Install exact stable OpenShell 0.1.14 and retry.");
   });
 });

@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { shellQuote } from "../fixtures/clients/command.ts";
+
+const CURL_STATUS_FORMAT = String.raw`\nSTATUS_%{http_code}\n`;
+const CURL_STATUS_RECORD = /(?:^|\r?\n)STATUS_(\d{3})\r?\n?$/u;
+
 export const NETWORK_POLICY_RESULT_PREFIX = "NEMOCLAW_NETWORK_RESULT ";
 
 /** Preserve the syscall error; curl's exit 7 also represents unrelated failures. */
@@ -24,6 +29,22 @@ request.on("close", () => clearTimeout(deadline));
 request.on("error", (error) => { ${NETWORK_POLICY_ERROR_REPORT} });
 `;
   return ["/usr/local/bin/node", "-e", script];
+}
+
+export function buildNetworkPolicyCurlProbe(url: string, method: "GET" | "POST" = "GET"): string {
+  const request = method === "GET" ? "" : `-X ${method} `;
+  return `curl -sS --connect-timeout 10 --max-time 20 ${request}-w ${shellQuote(CURL_STATUS_FORMAT)} ${shellQuote(url)} 2>&1`;
+}
+
+export function parseNetworkPolicyCurlOutput(
+  output: string,
+): { response: string; status: number } | null {
+  const match = CURL_STATUS_RECORD.exec(output);
+  if (!match) return null;
+  return {
+    response: output.slice(0, match.index),
+    status: Number.parseInt(match[1]!, 10),
+  };
 }
 
 export function isNetworkPolicyDenial(result: {

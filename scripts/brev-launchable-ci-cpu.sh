@@ -145,20 +145,20 @@ assert_openshell_version() {
 
 case "${NEMOCLAW_OPENSHELL_CHANNEL:-stable}" in
   stable | auto) ;;
-  dev) fail "NemoClaw requires exact stable OpenShell 0.1.13; the dev channel is not supported." ;;
+  dev) fail "NemoClaw requires exact stable OpenShell 0.1.14; the dev channel is not supported." ;;
   *) fail "NEMOCLAW_OPENSHELL_CHANNEL must be one of: stable, auto" ;;
 esac
 if [ -z "$OPENSHELL_VERSION" ]; then
   case "${NEMOCLAW_OPENSHELL_CHANNEL:-stable}" in
-    stable | auto) OPENSHELL_VERSION="v0.1.13" ;;
+    stable | auto) OPENSHELL_VERSION="v0.1.14" ;;
   esac
 fi
 assert_openshell_version "$OPENSHELL_VERSION"
 if [[ "$OPENSHELL_VERSION" != v* ]]; then
   OPENSHELL_VERSION="v${OPENSHELL_VERSION}"
 fi
-if [[ "$OPENSHELL_VERSION" != "v0.1.13" ]]; then
-  fail "NemoClaw requires exact stable OpenShell 0.1.13; OPENSHELL_VERSION resolved to '${OPENSHELL_VERSION}'."
+if [[ "$OPENSHELL_VERSION" != "v0.1.14" ]]; then
+  fail "NemoClaw requires exact stable OpenShell 0.1.14; OPENSHELL_VERSION resolved to '${OPENSHELL_VERSION}'."
 fi
 if [ "${1:-}" = "--print-openshell-version" ]; then
   printf '%s\n' "$OPENSHELL_VERSION"
@@ -217,14 +217,14 @@ openshell_cli_asset_for_arch() {
 openshell_cli_pinned_sha256() {
   local release_tag="$1" asset="$2"
   case "${release_tag}:${asset}" in
-    v0.1.13:openshell-x86_64-unknown-linux-musl.tar.gz)
-      printf '%s\n' "7ecfbee3b9f2014673ba5efe8ac3be9d702d1b030bdff99573bbf29148d9c26d"
+    v0.1.14:openshell-x86_64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "227cdf8cc2f02441002e8a4d5a85292acc2ee2dc83446233e6f14f57f64dbfbb"
       ;;
-    v0.1.13:openshell-aarch64-unknown-linux-musl.tar.gz)
-      printf '%s\n' "9efb180e0dc7df990c52410b0ca0264b941aa258efbac960289778173d77bb29"
+    v0.1.14:openshell-aarch64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "e6f350c18270e96a6eea9a1c921b2a76f4280f1ee399f7248118e21bd3b4a1f0"
       ;;
-    v0.1.13:openshell-checksums-sha256.txt)
-      printf '%s\n' "55eccc3b1da7225d1199cad33a77fa92e62c6adf4e3456db45e4f2399097cdc7"
+    v0.1.14:openshell-checksums-sha256.txt)
+      printf '%s\n' "60e1b2ad3ae5a634b11391588b7f7d49debebfa9d0629884d2efea0b14c80155"
       ;;
     *)
       return 1

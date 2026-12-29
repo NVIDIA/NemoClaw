@@ -6,8 +6,6 @@ import YAML from "yaml";
 import { describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
-import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
-import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
 import { policy, snapshot } from "./export-source-test-fixture";
 
 function restrictedPolicyDocument(): string {
@@ -136,25 +134,6 @@ describe("effective policy export (#12148)", () => {
       "terminate",
     ]);
   });
-
-  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
-    "parses a restricted raw policy export with the pinned v1 SDK",
-    testTimeoutOptions(12 * 60_000),
-    async () => {
-      const baseline = snapshot();
-      const result = await exportSnapshots([
-        { ...baseline, policy: { ...baseline.policy, document: restrictedPolicyDocument() } },
-      ]);
-      expect(result.outcome.ok).toBe(true);
-      const consumer = createV1ParseConsumer();
-      try {
-        const { document } = consumer.parse(result.writeStdout.mock.calls[0]![0]);
-        expect(Object.keys(document.spec.sandboxes)).toEqual(["alpha"]);
-      } finally {
-        consumer.dispose();
-      }
-    },
-  );
 
   it("exports a source without a filesystem policy, with nothing to report for it (#14580)", async () => {
     const sourcePolicy = YAML.parse(policy);

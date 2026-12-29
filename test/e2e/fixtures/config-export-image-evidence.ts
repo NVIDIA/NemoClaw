@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
-
 const RELEASES = "https://github.com/NVIDIA/NemoClaw/releases";
 const LATEST_RELEASE_LOCATION =
   /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/releases\/tag\/(v\d+\.\d+\.\d+)$/u;
@@ -77,17 +75,19 @@ export const githubReleasePinSource: ReleasePinSource = {
 };
 
 /**
- * The agent image the export must name. An export with no release line is the placeholder.
- * Otherwise the line must name the latest stable release, and the image is that release's
- * published pin for the adapter.
+ * Check a default-version export against independently observed latest stable release pins.
+ * A missing or ambiguous release header cannot qualify a released agent image.
  */
 export async function expectedExportImageRef(
   raw: string,
   adapter: string,
   source: ReleasePinSource = githubReleasePinSource,
 ): Promise<string> {
-  const releaseLine = raw.split("\n").find((line) => line.startsWith("# release "));
-  if (releaseLine === undefined) return V1_IMAGE_REF_PLACEHOLDER;
+  const releaseLines = raw.split("\n").filter((line) => line.startsWith("# release "));
+  if (releaseLines.length !== 1) {
+    throw new Error("The config export must report exactly one Agent Configs release.");
+  }
+  const releaseLine = releaseLines[0]!;
   const release = RELEASE_HEADER.exec(releaseLine)?.[1];
   if (release === undefined) {
     throw new Error("The config export reported a release line that is not a stable release tag.");

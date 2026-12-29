@@ -11,6 +11,32 @@ vi.mock("../openshell-version", async (original) => ({
   SUPPORTED_OPENSHELL_FALLBACK_VERSION: "0.0.116",
 }));
 
+import { OnboardSnapshotRestoreIncompleteError } from "../sandbox-create/identity-boundary";
+import { printOnboardResumeHint, resetOnboardResumeHintForTests } from "../resume-hint";
+
+it("keeps snapshot recovery guidance separate from a long redacted restore cause", () => {
+  resetOnboardResumeHintForTests();
+  const secret = `nvapi-${"s".repeat(60)}`;
+  const failure = new OnboardSnapshotRestoreIncompleteError(
+    "saved",
+    new Error(`Authorization: Bearer ${secret}\n${"copy failed ".repeat(100)}`),
+  );
+  const error = vi.fn();
+  try {
+    expect(handleOnboardCommandError(failure, { error }, null)).toBe(1);
+    printOnboardResumeHint(false, error, "saved");
+    const output = error.mock.calls.flat().join("\n");
+    expect(output).toContain("The original snapshot and verified replacement were preserved.");
+    expect(output).toContain("nemoclaw onboard --resume");
+    expect(output).toContain("do not back up the partial replacement");
+    expect(output).not.toContain(secret);
+    expect(output).not.toContain("--fresh");
+    expect(output.split("\n").every((line) => line.length <= 240)).toBe(true);
+  } finally {
+    resetOnboardResumeHintForTests();
+  }
+});
+
 it("reports nested onboarding causes without replacing the failure", () => {
   const primary = new Error("Created sandbox identity changed");
   const nested = new AggregateError(

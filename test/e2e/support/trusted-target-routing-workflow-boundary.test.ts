@@ -71,6 +71,39 @@ describe("trusted E2E planning boundary", () => {
     expect(validateE2eWorkflow(workflow)).toContain(validationError);
   });
 
+  it.each([
+    "https://openrouter.ai/api/v1",
+    "https://integrate.api.nvidia.com/v1/",
+    "${{ matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && 'https://openrouter.ai/api/v1' || 'https://integrate.api.nvidia.com/v1' }}",
+  ])(
+    "rejects an inference endpoint that is not paired with its selected credential: %s",
+    (endpoint) => {
+      const workflow = readWorkflow() as E2eWorkflow;
+      const validationError =
+        "live E2E endpoint must be the public NVIDIA endpoint its credential belongs to";
+      expect(validateE2eWorkflow(workflow)).toEqual([]);
+
+      workflow.jobs.live!.env!.NEMOCLAW_ENDPOINT_URL = endpoint;
+
+      expect(validateE2eWorkflow(workflow)).toContain(validationError);
+    },
+  );
+
+  it("rejects sending the OpenRouter key to the NVIDIA endpoint", () => {
+    const workflow = readWorkflow() as E2eWorkflow;
+    const run = workflow.jobs.live!.steps.find((step) => step.name === "Run live E2E tests")!;
+    const validationError =
+      "live E2E step must guard NVIDIA_INFERENCE_API_KEY behind a trusted main run or an authorized NVIDIA-owned PR dispatch";
+    expect(validateE2eWorkflow(workflow)).toEqual([]);
+
+    run.env!.NVIDIA_INFERENCE_API_KEY = run.env!.NVIDIA_INFERENCE_API_KEY!.replace(
+      "secrets.NVIDIA_API_KEY",
+      "secrets.OPENROUTER_API_KEY",
+    );
+
+    expect(validateE2eWorkflow(workflow)).toContain(validationError);
+  });
+
   describe.each(["workflow", "job", "step"] as const)("hosted %s environment", (scope) => {
     it.each([
       ["TAVILY_API_KEY", "${{ secrets.TAVILY_API_KEY }}"],

@@ -223,6 +223,7 @@ export async function startRuntimeIdentityOAuthServer(options: {
   return {
     port,
     certificate: tls.cert,
+    originTls: { ca: tls.cert },
     tokenRequests: () => tokenRequests,
     resourceRequests: () => resourceRequests,
     secretValues: () => [options.clientId, options.clientSecret, ...accessTokens, ...refreshTokens],

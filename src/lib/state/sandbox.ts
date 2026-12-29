@@ -39,7 +39,7 @@ import { buildSelectedOpenShellSubprocessEnv } from "../adapters/openshell/comma
 import { resolveOpenshell } from "../adapters/openshell/resolve.js";
 import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-selection.js";
 import { OPENSHELL_PROBE_TIMEOUT_MS } from "../adapters/openshell/timeouts.js";
-import type { AgentMcpAdapter } from "../agent/defs.js";
+import type { AgentHealthProbe, AgentMcpAdapter } from "../agent/defs.js";
 import { loadAgent } from "../agent/defs.js";
 import { isObjectRecord } from "../core/json-types.js";
 import { GATEWAY_PORT } from "../core/ports.js";
@@ -202,15 +202,28 @@ for (const suffix of ["-journal", "-shm", "-wal"]) {
     if (!error || error.code !== "ENOENT") throw error;
   }
 }
-const database = new DatabaseSync(cursor, {
-  allowExtension: false,
-  readOnly: true,
-  timeout: 2_000,
-});
 try {
-  database.prepare("VACUUM INTO ?").run(output);
-} finally {
-  database.close();
+  const database = new DatabaseSync(cursor, {
+    allowExtension: false,
+    readOnly: true,
+    timeout: 2_000,
+  });
+  try {
+    database.prepare("VACUUM INTO ?").run(output);
+  } finally {
+    database.close();
+  }
+} catch (error) {
+  // A frozen writer cannot release its lock until the live capture resumes it.
+  // Classify SQLite's numeric BUSY/LOCKED families, never diagnostic text.
+  const code = error?.code === "ERR_SQLITE_ERROR" && Number.isInteger(error.errcode)
+    ? error.errcode & 0xff
+    : null;
+  if (code === 5 || code === 6) {
+    console.error("OpenClaw database is busy or locked during native capture");
+    process.exit(23);
+  }
+  throw error;
 }
 fs.chmodSync(output, sourceStat.mode & 0o777);
 fs.utimesSync(output, sourceStat.atime, sourceStat.mtime);
@@ -355,10 +368,11 @@ export interface BackupResult {
   // a partial tar read error.
   unreachable?: boolean;
   // Set when a live SSH native-state capture fails because the sandbox's
-  // same-UID process set kept changing while it was quiesced (the capture
-  // script exits 21). A freshly started sandbox is still booting when its SSH
-  // transport first answers, so retrying after the boot settles can succeed
-  // (#12867). Absent on stopped-state sources and on audit rejections.
+  // same-UID process set kept changing while it was quiesced (exit 21), or a
+  // frozen SQLite writer prevented a consistent database copy (exit 23).
+  // A freshly started sandbox may still be booting when SSH first answers;
+  // resuming it between bounded attempts lets either condition settle.
+  // Absent on stopped-state sources and on audit rejections.
   nativeChurn?: boolean;
 }
 
@@ -370,12 +384,29 @@ export interface RestoreResult {
   failedFiles: string[];
   /** A safe, user-actionable explanation for a restore precondition failure. */
   error?: string;
+  /** Internal, nonserialized authority for the current offline-restored Hermes startup. */
+  verifyHermesRestoredStartup?: () => Promise<void>;
 }
 
 export interface SnapshotRestoreAuthority {
   readonly schemaVersion: 1;
   readonly backupPath: string;
   readonly contentSha256: string;
+}
+
+export interface HermesSnapshotIntegrityInputs {
+  readonly config: Buffer;
+  readonly configSha256: string;
+  readonly envSha256: string;
+}
+
+export interface HermesSnapshotIntegrityAuthority {
+  begin(archiveSha256: string, selectedEnv?: NodeJS.ProcessEnv): Promise<void>;
+  assertCurrent(): Promise<void>;
+  wrapRestoreCommand(command: string): readonly string[];
+  publish(inputs: HermesSnapshotIntegrityInputs): Promise<void>;
+  release(): Promise<void>;
+  assertReleased(): Promise<void>;
 }
 
 export interface SnapshotRestoreOptions {
@@ -387,6 +418,10 @@ export interface SnapshotRestoreOptions {
   readonly authority?: SnapshotRestoreAuthority;
   /** Internal provider fence invoked at the same last-safe mutation edge. */
   readonly validateBeforeMutation?: () => void | Promise<void>;
+  /** Runtime authority supplied by the orchestration owner, including before registration. */
+  readonly prepareHermesIntegrity?: (
+    healthProbe: AgentHealthProbe | null | undefined,
+  ) => Promise<HermesSnapshotIntegrityAuthority>;
 }
 
 export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
@@ -398,7 +433,7 @@ export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
   keepReplacementDeepAgentsConfig?: true;
 }
 
-interface InternalRestoreOptions {
+interface InternalRestoreOptions extends SnapshotRestoreOptions {
   targetAgentType: string;
   runtimeSelection?: OpenShellRuntimeSelection;
   keepReplacementDeepAgentsConfig?: true;
@@ -3127,9 +3162,9 @@ function backupNativeSandboxState(
           'for pid in $candidates; do case " $stopped " in *" $pid "*) ;; *) exit 21 ;; esac; done',
           'if [ -e "$root/.openclaw/state/openclaw.sqlite" ] || [ -L "$root/.openclaw/state/openclaw.sqlite" ] || [ -e "$root/.openclaw-data/state/openclaw.sqlite" ] || [ -L "$root/.openclaw-data/state/openclaw.sqlite" ]; then command -v node >/dev/null 2>&1 || exit 22; node --no-warnings -e ' +
             shellQuote(OPENCLAW_SQLITE_COPY_SCRIPT) +
-            ' "$root" .openclaw/state/openclaw.sqlite "$db_stage/modern" || exit 22; node --no-warnings -e ' +
+            ' "$root" .openclaw/state/openclaw.sqlite "$db_stage/modern" || { status=$?; [ "$status" -eq 23 ] && exit 23; exit 22; }; node --no-warnings -e ' +
             shellQuote(OPENCLAW_SQLITE_COPY_SCRIPT) +
-            ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || exit 22; fi',
+            ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || { status=$?; [ "$status" -eq 23 ] && exit 23; exit 22; }; fi',
           // Expand hard links into independent file content without following
           // symbolic links; GNU tar's --hard-dereference is hard-link-only.
           `set -- tar -C "$root" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
@@ -3186,12 +3221,15 @@ function backupNativeSandboxState(
         !options.nativeStateSource &&
         result.status === 1 &&
         /file changed as we read it/iu.test(result.stderr?.toString() ?? "");
-      // Exit 21 is the quiesce guard: the booting sandbox kept spawning or
-      // forking same-UID processes while the capture froze the tree, so no
-      // consistent filesystem boundary existed to archive. This is a transient
-      // boot condition, not a transport failure or an audit rejection, so it is
-      // surfaced separately for the stopped-sandbox backup flow to retry.
-      const nativeChurn = !options.nativeStateSource && result.status === 21 && !result.signal;
+      // Exit 21 is the process-quiescence guard; exit 23 is SQLite BUSY/LOCKED
+      // while writers were frozen. The EXIT trap resumes them before this
+      // result can reach the stopped-sandbox flow's bounded retry. Other copy,
+      // transport, and audit failures remain nonretryable.
+      const nativeChurn =
+        !options.nativeStateSource &&
+        (result.status === 21 || result.status === 23) &&
+        !result.signal &&
+        !result.error;
       return nativeStateFailure(
         changedDuringRead
           ? "Native home/workspace capture changed while it was read after quiescing; no backup was published. Retry after stopping the sandbox."
@@ -3570,6 +3608,9 @@ export async function restoreSandboxState(
   }
   return restoreSandboxStateInternal(sandboxName, backupPath, {
     targetAgentType: String(target.agent || "openclaw"),
+    ...(options.prepareHermesIntegrity
+      ? { prepareHermesIntegrity: options.prepareHermesIntegrity }
+      : {}),
     ...(options.authority ? { authority: options.authority } : {}),
     ...(options.validateBeforeMutation
       ? { validateBeforeMutation: options.validateBeforeMutation }
@@ -3584,6 +3625,9 @@ export async function restoreRecreatedSandboxState(
 ): Promise<RestoreResult> {
   return restoreSandboxStateInternal(sandboxName, backupPath, {
     targetAgentType: options.targetAgentType,
+    ...(options.prepareHermesIntegrity
+      ? { prepareHermesIntegrity: options.prepareHermesIntegrity }
+      : {}),
     ...(options.runtimeSelection ? { runtimeSelection: options.runtimeSelection } : {}),
     ...(options.keepReplacementDeepAgentsConfig
       ? { keepReplacementDeepAgentsConfig: true as const }
@@ -3602,18 +3646,56 @@ export function nativeRestoreTransportError(): string | null {
     : null;
 }
 
+/** Read trust inputs from the same private descriptor that is uploaded for restore. */
+function readHermesSnapshotIntegrityInputs(descriptor: number): HermesSnapshotIntegrityInputs {
+  const inputs = new Map<string, Buffer>();
+  const limits = new Map([
+    [".hermes/config.yaml", 16 * 1024 * 1024],
+    [".hermes/.env", 4 * 1024 * 1024],
+  ]);
+  const violation = walkNativeTarMembers(
+    descriptor,
+    undefined,
+    (entry, type, offset, size) => {
+      const name = path.posix.normalize(entry).replace(/\/+$/u, "");
+      const limit = limits.get(name);
+      if (limit === undefined) return null;
+      if (inputs.has(name) || (type !== "0" && type !== "\0") || size > limit) {
+        return "Hermes snapshot integrity inputs must be unique bounded regular files";
+      }
+      const bytes = readArchiveRange(descriptor, offset, size);
+      if (!bytes) return "Hermes snapshot integrity input is unreadable";
+      inputs.set(name, bytes);
+      return null;
+    },
+    Date.now() + NATIVE_STATE_CAPTURE_TIMEOUT_MS,
+  );
+  if (violation) throw new Error("Hermes snapshot integrity inputs are unsafe or unreadable");
+  const config = inputs.get(".hermes/config.yaml");
+  const env = inputs.get(".hermes/.env");
+  if (!config || !env) throw new Error("Hermes snapshot is missing config.yaml or .env");
+  return {
+    config,
+    configSha256: createHash("sha256").update(config).digest("hex"),
+    envSha256: createHash("sha256").update(env).digest("hex"),
+  };
+}
+
 async function restoreNativeSandboxState(
   sandboxName: string,
   backupPath: string,
   options: InternalRestoreOptions,
 ): Promise<RestoreResult> {
+  let hermesMaintenanceAttempted = false;
   const failure = (error: string): RestoreResult => ({
     success: false,
     restoredDirs: [],
     failedDirs: ["."],
     restoredFiles: [],
     failedFiles: [],
-    error,
+    error: hermesMaintenanceAttempted
+      ? `${error}. Hermes startup may remain held. Keep the snapshot at '${backupPath}' and the target for recovery; do not replace this snapshot with a backup of partially restored state.`
+      : error,
   });
   const manifest = readManifest(backupPath);
   if (
@@ -3650,6 +3732,26 @@ async function restoreNativeSandboxState(
   const archiveFd = openedArchive.descriptor;
 
   try {
+    const hermesInputs =
+      options.targetAgentType === "hermes" ? readHermesSnapshotIntegrityInputs(archiveFd) : null;
+    if (hermesInputs && !options.prepareHermesIntegrity) {
+      return failure("Hermes snapshot restore requires prepared runtime integrity authority");
+    }
+    const hermesIntegrity = hermesInputs
+      ? await options.prepareHermesIntegrity!(loadAgent(options.targetAgentType).healthProbe)
+      : null;
+    if (
+      hermesInputs &&
+      (!hermesIntegrity ||
+        typeof hermesIntegrity.begin !== "function" ||
+        typeof hermesIntegrity.assertCurrent !== "function" ||
+        typeof hermesIntegrity.wrapRestoreCommand !== "function" ||
+        typeof hermesIntegrity.publish !== "function" ||
+        typeof hermesIntegrity.release !== "function" ||
+        typeof hermesIntegrity.assertReleased !== "function")
+    ) {
+      return failure("Hermes snapshot preparation returned no valid runtime integrity authority");
+    }
     const selectedEnv = options.runtimeSelection
       ? buildSelectedOpenShellSubprocessEnv(options.runtimeSelection)
       : undefined;
@@ -3667,23 +3769,32 @@ async function restoreNativeSandboxState(
       }
       const mutationError = await validateSnapshotRestoreMutation(backupPath, options);
       if (mutationError) return failure(mutationError);
+      if (hermesIntegrity) {
+        hermesMaintenanceAttempted = true;
+        await hermesIntegrity.begin(manifest.nativeState!.sha256, selectedEnv);
+        const heldMutationError = await validateSnapshotRestoreMutation(backupPath, options);
+        if (heldMutationError) return failure(heldMutationError);
+      }
+      await hermesIntegrity?.assertCurrent();
 
       const connection = sshArgs(temporary.file, sandboxName);
       const transfer = path.posix.join(
         rootResult.root,
         `.nemoclaw-native-restore-${path.basename(temporary.dir)}`,
       );
-      const runRemote = (script: string, args: string[]) =>
-        spawnSync(
-          "ssh",
-          [...connection, `bash -ceu ${shellQuote(script)} -- ${args.map(shellQuote).join(" ")}`],
-          {
-            ...(selectedEnv ? { env: selectedEnv } : {}),
-            stdio: ["ignore", "pipe", "pipe"],
-            timeout: NATIVE_STATE_CAPTURE_TIMEOUT_MS,
-            maxBuffer: 1024 * 1024,
-          },
-        );
+      const runRemote = (script: string, args: string[], wrapRestore = false) => {
+        const command = `bash -ceu ${shellQuote(script)} -- ${args.map(shellQuote).join(" ")}`;
+        const selectedCommand =
+          wrapRestore && hermesIntegrity
+            ? hermesIntegrity.wrapRestoreCommand(command).map(shellQuote).join(" ")
+            : command;
+        return spawnSync("ssh", [...connection, selectedCommand], {
+          ...(selectedEnv ? { env: selectedEnv } : {}),
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: NATIVE_STATE_CAPTURE_TIMEOUT_MS,
+          maxBuffer: 1024 * 1024,
+        });
+      };
       const commandError = (result: ReturnType<typeof runRemote>): string | null =>
         result.status === 0 && !result.error && !result.signal
           ? null
@@ -3750,7 +3861,7 @@ async function restoreNativeSandboxState(
           'digest="$(sha256sum /proc/self/fd/3)"',
           '[ "${digest%% *}" = "$4" ] || { echo "native restore archive checksum mismatch" >&2; exit 21; }',
           'stage="$transfer/state"; mkdir -m 700 -- "$stage"',
-          'tar --no-same-owner -xf /proc/self/fd/3 -C "$stage"',
+          '(umask 000; tar --no-same-owner -xf /proc/self/fd/3 -C "$stage")',
           "exec 3<&-",
           'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
           'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
@@ -3838,18 +3949,23 @@ async function restoreNativeSandboxState(
         // only the control-plane and generation-local paths excluded at capture;
         // replacement-only agent state is removed, while unsafe ownership or
         // writability conflicts fail instead of producing a mixed state tree.
-        const result = runRemote(restoreScript, [
-          transfer,
-          transferIdentity,
-          rootResult.root,
-          manifest.nativeState!.sha256,
-          options.keepReplacementDeepAgentsConfig &&
-          options.targetAgentType === "langchain-deepagents-code"
-            ? "1"
-            : "",
-          options.targetAgentType === "openclaw" ? "1" : "0",
-          options.targetAgentType === "hermes" ? "1" : "0",
-        ]);
+        await hermesIntegrity?.assertCurrent();
+        const result = runRemote(
+          restoreScript,
+          [
+            transfer,
+            transferIdentity,
+            rootResult.root,
+            manifest.nativeState!.sha256,
+            options.keepReplacementDeepAgentsConfig &&
+            options.targetAgentType === "langchain-deepagents-code"
+              ? "1"
+              : "",
+            options.targetAgentType === "openclaw" ? "1" : "0",
+            options.targetAgentType === "hermes" ? "1" : "0",
+          ],
+          true,
+        );
         const restoreError = commandError(result);
         return restoreError
           ? failure(`Native home/workspace restore failed: ${restoreError}`)
@@ -3869,10 +3985,11 @@ async function restoreNativeSandboxState(
           `Native home/workspace restore failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       } finally {
-        const removed = runRemote(verifyTransfer + '\nrm -rf -- "$transfer"', [
-          transfer,
-          transferIdentity,
-        ]);
+        const removed = runRemote(
+          verifyTransfer +
+            '\nfind -P "$transfer" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :\nrm -rf -- "$transfer"',
+          [transfer, transferIdentity],
+        );
         const cleanupError = commandError(removed);
         if (cleanupError) {
           outcome = {
@@ -3887,9 +4004,21 @@ async function restoreNativeSandboxState(
           };
         }
       }
+      if (outcome.success && hermesIntegrity && hermesInputs) {
+        const publicationError = await validateSnapshotRestoreMutation(backupPath, options);
+        if (publicationError) return failure(publicationError);
+        await hermesIntegrity.publish(hermesInputs);
+        await hermesIntegrity.release();
+        await hermesIntegrity.assertReleased();
+        return { ...outcome, verifyHermesRestoredStartup: hermesIntegrity.assertReleased };
+      }
       return outcome;
     };
     return withSshCleanupResult(await runWithTempSshConfigCleanupAsync(temporary, restore));
+  } catch (error) {
+    return failure(
+      error instanceof Error ? error.message : "Native restore integrity validation failed",
+    );
   } finally {
     closeSync(archiveFd);
   }

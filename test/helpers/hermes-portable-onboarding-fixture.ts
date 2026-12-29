@@ -134,7 +134,7 @@ export function unexpectedHermesPortablePodmanArgs(args: readonly string[]): nev
 
 export function hermesPortableTestOpenShellAuthority(): HermesPortableOpenShellExecutableAuthority {
   return {
-    version: "0.1.13",
+    version: "0.1.14",
     executable: {
       executablePath: "/usr/bin/openshell",
       device: "1",

@@ -129,13 +129,19 @@ import tomllib
 path = Path("/sandbox/.deepagents/config.toml")
 assert hashlib.sha256(path.read_bytes()).hexdigest() == sys.argv[1], "saved config changed"
 config = tomllib.loads(path.read_text(encoding="utf-8"))
-# This supported target uses NVIDIA hosted inference via compatible-endpoint.
-# Model and endpoint come from the saved native preferences, not metadata files.
+expected_provider, expected_identity_provider, expected_endpoint = sys.argv[2:]
+assert expected_provider in ("openai", "openrouter")
+assert config["models"]["default"].startswith(f"{expected_provider}:")
+provider = config["models"]["providers"][expected_provider]
+assert provider["api_key_env"] == "COMPATIBLE_API_KEY"
+assert provider["base_url"] == expected_endpoint
+# Native preferences must agree with the fixture-selected adapter and endpoint.
+# The sandbox user must still be unable to mutate root-owned metadata.
 expected = {
     "Route": "inference",
-    "Provider": "compatible-endpoint",
+    "Provider": expected_identity_provider,
     "Model": config["models"]["default"],
-    "Endpoint": config["models"]["providers"]["openai"]["base_url"],
+    "Endpoint": expected_endpoint,
 }
 assert os.getuid() != 0, "identity probe must run as the sandbox user"
 for name in ("dcode-provider-route", "dcode-upstream-provider"):
@@ -163,8 +169,17 @@ PY
 
 assert_saved_identity() {
   local config_digest="$1"
+  local hosted_endpoint dcode_provider identity_provider
+  hosted_endpoint="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"
+  hosted_endpoint="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$hosted_endpoint")"
+  dcode_provider="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$hosted_endpoint" --dcode-provider)"
+  identity_provider=compatible-endpoint
+  if [ "$dcode_provider" = openrouter ]; then
+    identity_provider=openrouter
+  fi
   openshell sandbox exec --name "$SANDBOX_NAME" -- \
     /usr/bin/env HOME=/sandbox /opt/venv/bin/python3 -I -c "$(saved_identity_source)" "$config_digest" \
+    "$dcode_provider" "$identity_provider" "$hosted_endpoint" \
     || fail "saved preferences or installed DCode identity failed verification"
 }
 
@@ -416,10 +431,10 @@ assert_autorun_evidence() {
 }
 
 capture_autorun_diagnostics() {
-  # The pinned DCode runtime writes per-thread streaming/tool events. Capture a
-  # bounded redacted tail before failure recovery rebuilds the sandbox.
+  # Capture client events and server classifier errors before recovery removes
+  # the sandbox. Append classifier decisions so streaming logs cannot hide them.
   timeout 20 openshell sandbox exec --name "$SANDBOX_NAME" -- bash -c \
-    "tail -c 12000 -- ${AUTORUN_DEBUG_DIR@Q}/*.log 2>/dev/null" 2>&1 \
+    "tail -c 12000 -- ${AUTORUN_DEBUG_DIR@Q}/*.log 2>/dev/null; grep -h -E 'Auto decision |Could not create Auto classifier|Auto human fallback' ${AUTORUN_DEBUG_DIR@Q}/*.log \"\${TMPDIR:-/tmp}\"/deepagents_server_log_*.txt 2>/dev/null | tail -c 8000" 2>&1 \
     | node --no-warnings "${REPO}/test/e2e/fixtures/redaction.ts" || true
 }
 

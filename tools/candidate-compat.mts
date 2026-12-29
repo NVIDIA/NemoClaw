@@ -183,7 +183,7 @@ function openShellAssets(version: string): Array<{ name: string; role: Artifact[
     { name: "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz", role: "gateway" },
     { name: `openshell-sandbox-x86_64-unknown-linux-${sandboxLibc}.tar.gz`, role: "sandbox" },
   ];
-  if (!["0.1.11", "0.1.12", "0.1.13"].includes(version)) return core;
+  if (!["0.1.11", "0.1.12", "0.1.13", "0.1.14"].includes(version)) return core;
   return [
     ...core,
     ...(["driver-docker", "driver-podman", "driver-vm"] as const).map((role) => ({
@@ -194,7 +194,7 @@ function openShellAssets(version: string): Array<{ name: string; role: Artifact[
 }
 
 function openShellAssetVersion(version: string, role: Artifact["role"]): string {
-  return version === "0.1.13" && role.startsWith("driver-") ? "0.1.12" : version;
+  return ["0.1.13", "0.1.14"].includes(version) && role.startsWith("driver-") ? "0.1.12" : version;
 }
 
 async function resolveOpenShell(

@@ -879,6 +879,7 @@ function installVerifiedSandboxCreateFixture(registry, options) {
       ...structuredClone(reservation.entry),
       lifecycleGeneration: checkpoint.lifecycleGeneration,
       lifecycleLiveIdentityFingerprint: checkpoint.sandboxIdentityFingerprint,
+      ...(checkpoint.cleanupAuthority ? structuredClone(checkpoint.cleanupAuthority) : {}),
       pendingCreateIdentity: structuredClone(checkpoint),
     };
     return structuredClone(pendingEntry);

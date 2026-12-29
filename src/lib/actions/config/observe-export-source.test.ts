@@ -78,6 +78,7 @@ describe("stable config export source observation (#10938)", () => {
           revision: "3",
         }),
       }),
+      expect.objectContaining({ findings: [] }),
     );
   });
 
@@ -209,6 +210,25 @@ describe("stable config export source observation (#10938)", () => {
       version: 1,
     });
     expect(qualifyEffectivePolicy(observedPolicy("network_policies: [not-a-map]"))).toEqual({
+      kind: "not-representable",
+      revision: "3",
+      sandboxId: "sandbox-id",
+    });
+  });
+
+  it.each(["hard_requirement", "best_effort"])(
+    "preserves the supported Landlock compatibility spelling %s",
+    (compatibility) => {
+      const source = `${policy}landlock:\n  compatibility: ${compatibility}\n`;
+      expect(qualifiedPolicy(qualifyEffectivePolicy(observedPolicy(source)))).toMatchObject({
+        landlock: { compatibility },
+      });
+    },
+  );
+
+  it("rejects an unknown Landlock compatibility spelling", () => {
+    const source = `${policy}landlock:\n  compatibility: hard-requirement\n`;
+    expect(qualifyEffectivePolicy(observedPolicy(source))).toEqual({
       kind: "not-representable",
       revision: "3",
       sandboxId: "sandbox-id",
