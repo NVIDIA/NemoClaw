@@ -203,7 +203,13 @@ impl Stage {
                     }
                 }
             }
-            hero::render(buffer, area, &scene, brand, compact);
+            hero::render(
+                buffer,
+                area,
+                &scene,
+                brand.filter(|_| area.width >= hero::MIN_BRAND_WIDTH),
+                compact,
+            );
             if let Some(loading_area) = self.loading {
                 super::view::render_loading(buffer, loading_area, &scene);
             }
@@ -618,6 +624,12 @@ pub(super) fn check_express(
     host: Host,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     wizard.express_checked = true;
+    if let Some(observation) = host.hardware_observation() {
+        wizard.use_local_hardware(observation);
+    }
+    if let Some(ollama) = host.ollama.clone() {
+        wizard.use_local_ollama(ollama);
+    }
     let engine = local_docker_engine(wizard);
     match express::assess(&host, engine.as_deref().map_err(Clone::clone)) {
         Some(Offer::Available(offer)) => {

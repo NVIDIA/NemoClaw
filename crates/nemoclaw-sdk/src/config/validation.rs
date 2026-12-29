@@ -67,20 +67,41 @@ impl Document {
             .map(|sandbox| sandbox.name)
     }
 
-    /// One diagnostic for each `image.ref` that still has the placeholder
-    /// digest, or `None`. The digest names no image, so apply can't pull it,
-    /// whatever the engine holds; the reference alone shows this, so plan and
-    /// apply report it without reading the engine. The document stays valid,
-    /// so the starter file and examples still serve as templates.
+    /// One diagnostic for each sandbox `image.ref` and service `image` that
+    /// still has the placeholder digest, or `None`. The digest names no image,
+    /// so apply can't pull it, whatever the engine holds; the reference alone
+    /// shows this, so plan and apply report it without reading the engine. The
+    /// document stays valid, so the starter file and examples still serve as
+    /// templates.
     pub fn placeholder_images(&self) -> Option<ConfigError> {
-        let message = format!(
-            "still has the all-zero placeholder digest from the starter file or example, which names no image, so apply can't pull it; replace it with the image's reference from the Images table of the release notes for this CLI's release, or with the digest of an image you built; see {}",
+        let message = |source: &str| {
+            format!(
+                "still has the all-zero placeholder digest from the starter file or example, which names no image, so apply can't pull it; replace it with {source}"
+            )
+        };
+        let agent_image = format!(
+            "{}; see {}",
+            crate::services::RELEASE_OR_BUILT_IMAGE,
             crate::documentation_url("docs/build-deploy/build.md#building-agent-images")
         );
-        let errors = self.placeholder_image_sandboxes().map(|name| {
-            ConfigError::at(format!("/spec/sandboxes/{name}/image/ref"), message.clone())
+        let sandboxes = self.placeholder_image_sandboxes().map(|name| {
+            ConfigError::at(
+                format!("/spec/sandboxes/{name}/image/ref"),
+                message(&agent_image),
+            )
         });
-        ConfigError::collect(errors).map(|error| self.locate(error, None))
+        let services = self
+            .spec
+            .services
+            .iter()
+            .filter(|(_, service)| is_placeholder_image(service.image()))
+            .map(|(name, service)| {
+                ConfigError::at(
+                    format!("/spec/services/{name}/image"),
+                    message(&service.image_source()),
+                )
+            });
+        ConfigError::collect(sandboxes.chain(services)).map(|error| self.locate(error, None))
     }
 
     /// Names where each of `error`'s diagnostics is, with its line and column

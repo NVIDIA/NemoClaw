@@ -297,27 +297,26 @@ pub(crate) async fn continue_after_save<R: AsyncBufRead + Unpin>(
         }
     };
 
-    match formatting::render(
+    if let Err(error) = formatting::render(
         CommandResult::Operation(Box::new(plan_result)),
         OutputFormat::Text,
         &plan_context,
-    ) {
-        Ok(rendered) => {
-            let _ = write!(stdout, "{rendered}");
-            let _ = stdout.flush();
-        }
-        Err(error) => {
-            let _ = writeln!(
-                stderr,
-                "{}",
-                formatting::render_output_error(error.as_ref(), &plan_context).trim_end()
-            );
-            return ContinuationOutcome {
-                exit_code: ExitCode::FAILURE,
-                apply_telemetry: None,
-                launch_openshell: None,
-            };
-        }
+    )
+    .and_then(|rendered| {
+        stdout.write_all(rendered.as_bytes())?;
+        stdout.flush()?;
+        Ok(())
+    }) {
+        let _ = writeln!(
+            stderr,
+            "{}",
+            formatting::render_output_error(error.as_ref(), &plan_context).trim_end()
+        );
+        return ContinuationOutcome {
+            exit_code: ExitCode::FAILURE,
+            apply_telemetry: None,
+            launch_openshell: None,
+        };
     }
 
     // Do not offer apply when placeholder images remain in the saved file.
@@ -929,6 +928,40 @@ mod tests {
         assert_eq!(ended.0, telemetry::record::Outcome::Succeeded);
         let stdout = String::from_utf8(stdout).unwrap();
         assert!(stdout.contains("is running"), "{stdout}");
+    }
+
+    #[tokio::test]
+    async fn an_unreported_plan_never_prompts_for_or_runs_apply() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("deployment.yaml");
+        let cli = cli_with_state(&dir.path().join("state"));
+        let doc = openclaw_document();
+        // An empty slice fails on write; buffering defers that error until flush.
+        for capacity in [0, 65536] {
+            let mut stdout = std::io::BufWriter::with_capacity(capacity, &mut [][..]);
+            let mut stderr = Vec::new();
+            let mut input = tokio::io::BufReader::new(&b"yes\ntest-key-value\n"[..]).lines();
+            let mut executor = FakeExecutor::succeeding();
+            let outcome = continue_after_save(
+                &cli,
+                &output,
+                &doc,
+                &mut input,
+                &mut stdout,
+                &mut stderr,
+                &CancellationToken::new(),
+                &mut executor,
+            )
+            .await;
+            assert_eq!(executor.plan_calls, 1);
+            assert_eq!(executor.apply_calls, 0);
+            assert_eq!(outcome.exit_code, ExitCode::FAILURE);
+            assert!(outcome.apply_telemetry.is_none());
+            assert_eq!(input.next_line().await.unwrap().as_deref(), Some("yes"));
+            let message = String::from_utf8(stderr).unwrap();
+            assert!(message.contains("could not be reported"), "{message}");
+            assert!(!message.contains("Launch "), "{message}");
+        }
     }
 
     #[tokio::test]

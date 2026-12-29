@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The header: the 3D-tilted shaded NVIDIA eye beside the sculpted NEMOCLAW
-//! wordmark, a whisper-quiet hairline with a gliding light glint, and the live
-//! status line while the target is read. Only lit cells are drawn, so the
-//! terminal's own background shows.
+//! wordmark and a whisper-quiet hairline with a gliding light glint. Only lit
+//! cells are drawn, so the terminal's own background shows.
 
 use super::{
     logo::BrandImage,
@@ -21,6 +20,8 @@ use ratatui::{
 /// Rows of the full header and of the compact one.
 pub(super) const FULL_HEIGHT: u16 = 8;
 pub(super) const COMPACT_HEIGHT: u16 = 3;
+/// Minimum header width that fits the inline brand image beside the wordmark.
+pub(super) const MIN_BRAND_WIDTH: u16 = 80;
 
 const WORDMARK: [&str; 6] = [
     "███╗   ██╗███████╗███╗   ███╗ ██████╗  ██████╗██╗      █████╗ ██╗    ██╗",
@@ -48,7 +49,7 @@ const EMBLEM_WIDTH: u16 = 28;
 const COMPACT_EMBLEM_WIDTH: u16 = 8;
 
 /// How bright the traveling shimmer is at `column` of `row`, from 0 to 1.
-fn shimmer(scene: &Scene, column: u16, row: u16, _width: u16) -> f32 {
+fn shimmer(scene: &Scene, column: u16, row: u16) -> f32 {
     let Some(time) = scene.shimmer else {
         return 0.0;
     };
@@ -61,8 +62,8 @@ fn shimmer(scene: &Scene, column: u16, row: u16, _width: u16) -> f32 {
 }
 
 /// The colour of a wordmark cell: lit faces, darker extruded sides.
-fn wordmark_color(scene: &Scene, symbol: char, column: u16, row: u16, width: u16) -> Style {
-    let light = shimmer(scene, column, row, width);
+fn wordmark_color(scene: &Scene, symbol: char, column: u16, row: u16) -> Style {
+    let light = shimmer(scene, column, row);
     let flash = scene.pose.flash;
     let face = symbol == '█';
     let base = if face {
@@ -135,7 +136,6 @@ fn render_full(buffer: &mut Buffer, area: Rect, scene: &Scene, brand: Option<Bra
                     symbol,
                     offset as u16,
                     index as u16,
-                    WORDMARK_WIDTH,
                 ));
             }
         }
@@ -172,7 +172,7 @@ fn render_compact(buffer: &mut Buffer, area: Rect, scene: &Scene, brand: Option<
         if cell_x >= rest {
             break;
         }
-        let light = shimmer(scene, offset as u16 * 9, 0, WORDMARK_WIDTH);
+        let light = shimmer(scene, offset as u16 * 9, 0);
         let color = mix(
             mix(FACE[0], SHINE, light * 0.8),
             LIME,
@@ -208,7 +208,7 @@ pub(super) fn texture_line(scene: &Scene, width: usize) -> Line<'static> {
                 } else {
                     1.0
                 };
-                let light = shimmer(scene, column as u16, 6, WORDMARK_WIDTH);
+                let light = shimmer(scene, column as u16, 6);
                 let glow = ((light + flash * 0.5) * fade).clamp(0.0, 1.0);
                 let symbol = if tail < 2 {
                     "·"

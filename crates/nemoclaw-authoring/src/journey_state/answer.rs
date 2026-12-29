@@ -3,6 +3,16 @@
 
 use super::*;
 
+fn is_image_ref_question(id: &str) -> bool {
+    id.strip_prefix("/spec/sandboxes/")
+        .and_then(|rest| rest.strip_suffix("/image/ref"))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+        || id
+            .strip_prefix("/spec/services/")
+            .and_then(|rest| rest.strip_suffix("/image"))
+            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
 impl JourneyState {
     /// Accept or omit an active answer. Previously accepted fields may be
     /// revisited; invalid answers leave the state unchanged.
@@ -52,7 +62,7 @@ impl JourneyState {
         if let Some(value) = &value
             && schema_accepts(&question.schema, value) != Some(true)
         {
-            if id.starts_with("/spec/sandboxes/") && id.ends_with("/image/ref") {
+            if is_image_ref_question(id) {
                 return Err(diagnostic(
                     "journey",
                     "Use an immutable repository digest: NAME@sha256: followed by 64 hexadecimal digits. A tag or image config ID cannot replace a repository digest; inspect RepoDigests on the selected engine.",
@@ -64,18 +74,19 @@ impl JourneyState {
             ));
         }
         // A template's placeholder digest satisfies the schema but names no
-        // image, and apply refuses it.
-        if id.starts_with("/spec/sandboxes/")
-            && id.ends_with("/image/ref")
+        // image.
+        if is_image_ref_question(id)
             && value
                 .as_ref()
                 .and_then(Value::as_str)
                 .is_some_and(nemoclaw_sdk::config::is_placeholder_image)
         {
-            return Err(diagnostic(
-                "journey",
-                "This is the template's all-zero placeholder digest, which names no image. Enter the image's reference from the Images table of the release notes, or the digest of an image you built.",
-            ));
+            let message = if id.starts_with("/spec/services/") {
+                "This is the template's all-zero placeholder digest, which names no image. Enter the digest of the service image."
+            } else {
+                "This is the template's all-zero placeholder digest, which names no image. Enter the image's reference from the Images table of the release notes, or the digest of an image you built."
+            };
+            return Err(diagnostic("journey", message));
         }
         if matches!(
             question.target,
@@ -168,6 +179,13 @@ impl JourneyState {
                 let local = candidate.route_nim().is_some();
                 if choice == crate::local_nim::LOCAL_NIM {
                     if !local {
+                        // A local NIM replaces a hosted provider, so a managed
+                        // service the journey wrote goes back to hosted first.
+                        if candidate.position.selected_route.is_some_and(|route| {
+                            candidate.decisions.managed_routes.contains_key(&route)
+                        }) {
+                            candidate.put_inference_preset(ProviderPreset::NvidiaEndpoints)?;
+                        }
                         // The model chosen before, if this machine still runs it.
                         let offered = candidate.offered_nim_models();
                         let left = candidate
@@ -191,10 +209,21 @@ impl JourneyState {
                     if local {
                         candidate.leave_local_nim()?;
                     }
-                    candidate.put_inference_preset(
-                        ProviderPreset::from_id(choice).expect("advertised preset"),
-                    )?;
+                    if let Some(kind) = ManagedServiceKind::from_preset_id(choice) {
+                        candidate.put_managed_inference(kind)?;
+                    } else {
+                        candidate.put_inference_preset(
+                            ProviderPreset::from_id(choice).expect("advertised preset"),
+                        )?;
+                    }
                 }
+            }
+            QuestionTarget::ManagedModel { kind, .. } => {
+                let model = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .expect("advertised managed model");
+                candidate.put_managed_model(*kind, model)?;
             }
             QuestionTarget::AdapterSetting { adapter, pointer } => {
                 if harness_kind(&candidate.authored.values) != Some(adapter.as_str()) {
@@ -297,6 +326,16 @@ impl JourneyState {
                     )?;
                     candidate.authored.sync_gateway_port()?;
                 }
+                if matches!(
+                    role,
+                    SdkFieldRole::GatewayTarget
+                        | SdkFieldRole::GatewayManagement
+                        | SdkFieldRole::GatewayEngine
+                ) && !candidate.is_managed_docker_gateway()
+                    && !candidate.decisions.managed_routes.is_empty()
+                {
+                    candidate.revert_authored_services_to_hosted(path)?;
+                }
                 // Another NIM model needs its own image, which is asked again.
                 if !nim_model_answer
                     && self
@@ -356,6 +395,11 @@ impl JourneyState {
         if let QuestionTarget::InferencePreset { route } = target {
             previous.decisions.accepted_presets.remove(&route);
         }
+        if let QuestionTarget::ManagedModel { route, .. } = target
+            && let Some(managed) = previous.decisions.managed_routes.get_mut(&route)
+        {
+            managed.model_accepted = false;
+        }
         previous.decisions.omitted.remove(id);
         let suggestion = match &target {
             QuestionTarget::NetworkPresets => {
@@ -414,9 +458,12 @@ impl JourneyState {
             QuestionTarget::InferencePreset { .. } if self.route_nim().is_some() => {
                 Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
             }
-            QuestionTarget::InferencePreset { .. } => self
-                .current_preset()
-                .map(|preset| Value::String(preset.id().into())),
+            QuestionTarget::InferencePreset { .. } => {
+                self.current_preset_choice().map(Value::String)
+            }
+            QuestionTarget::ManagedModel { .. } => self
+                .route_model_path()
+                .and_then(|path| self.authored.values.pointer(&path).cloned()),
             QuestionTarget::StructuralForm { path } => {
                 let selected = previous
                     .position

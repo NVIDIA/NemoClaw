@@ -127,3 +127,30 @@ fn a_gateway_that_needs_a_bearer_token_is_refused() {
         assert!(error.contains("add gateway.oidc"), "{error}");
     }
 }
+
+/// Destroy removes the gateway and workspace that the saved record names, so
+/// `osh` refuses before it runs OpenShell against them and says how to bring
+/// them back, as export does.
+#[test]
+fn a_destroyed_deployment_is_refused_before_openshell_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let ran = root.path().join("openshell-ran");
+    let mut cli = osh(
+        root.path(),
+        serde_json::Value::Null,
+        &format!("#!/bin/sh\n: > '{}'\n", ran.display()),
+    );
+    let intent = root.path().join("state/intent.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&intent).unwrap()).unwrap();
+    record["destroyed"] = serde_json::json!(true);
+    fs::write(&intent, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let output = cli.arg("status").output().unwrap();
+
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("destroyed"), "{error}");
+    assert!(error.contains("apply"), "{error}");
+    assert!(!ran.exists(), "OpenShell ran: {error}");
+}

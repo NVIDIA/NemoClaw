@@ -38,8 +38,8 @@ RUN apt-get update \
         dbus=1.14.10-4ubuntu4.2 dbus-bin=1.14.10-4ubuntu4.2 dbus-daemon=1.14.10-4ubuntu4.2 \
         dbus-session-bus-common=1.14.10-4ubuntu4.2 dbus-system-bus-common=1.14.10-4ubuntu4.2 \
         libdbus-1-3=1.14.10-4ubuntu4.2 \
-        libc-bin=2.39-0ubuntu8.13 libc-dev-bin=2.39-0ubuntu8.13 \
-        libc6=2.39-0ubuntu8.13 libc6-dev=2.39-0ubuntu8.13 \
+        libc-bin=2.39-0ubuntu8.14 libc-dev-bin=2.39-0ubuntu8.14 \
+        libc6=2.39-0ubuntu8.14 libc6-dev=2.39-0ubuntu8.14 \
         libssl3t64=3.0.13-0ubuntu3.18 openssl=3.0.13-0ubuntu3.18 \
         gnupg=2.4.4-2ubuntu17.7 \
         login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 \

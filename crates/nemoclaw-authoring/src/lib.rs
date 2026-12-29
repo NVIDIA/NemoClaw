@@ -19,6 +19,7 @@ mod journey_definition;
 mod journey_state;
 mod journey_tree;
 mod local_nim;
+mod managed_models;
 mod network_presets;
 mod partial_document;
 mod provider_presets;
@@ -38,6 +39,10 @@ pub use journey_state::{
     JourneyResolution, JourneyState,
 };
 pub use local_nim::{LOCAL_NIM, LocalNimHost, NIM_GPU_MEMORY_GIB, NIM_MODELS, NimModel};
+pub use managed_models::{
+    LocalOllamaModel, LocalOllamaObservation, ManagedModelEntry, ManagedServiceKind,
+    QualifiedManagedModel, managed_model_label, qualifying_models,
+};
 pub use network_presets::{
     DEFAULT_NETWORK_TIER, NETWORK_TIERS, NetworkPreset, NetworkTier, network_presets,
 };

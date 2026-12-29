@@ -123,7 +123,7 @@ impl JourneyWizard {
             frame.buffer_mut(),
             rows[0],
             scene,
-            brand.filter(|_| body.width >= 80),
+            brand.filter(|_| body.width >= hero::MIN_BRAND_WIDTH),
             compact,
         );
         let asking = self.started && matches!(&current, Ok(Some(_)));
@@ -134,12 +134,8 @@ impl JourneyWizard {
         let mut loading_reserved = false;
         let mut review_loading_line = None;
         let mut lines = if !self.started {
-            let (lines, loading) = welcome(
-                self.express.as_ref(),
-                self.welcome_notice.as_deref(),
-                rows[2].width,
-                scene,
-            );
+            let (lines, loading) =
+                welcome(self.express.as_ref(), self.welcome_notice.as_deref(), scene);
             loading_reserved = loading;
             lines
         } else if let Err(error) = &current {
@@ -388,7 +384,7 @@ impl JourneyWizard {
                 || question.kind() == JourneyQuestionKind::Image
                 || question.kind() == JourneyQuestionKind::InferenceModel);
         if loading_options {
-            lines.extend(loading_lines(scene, usize::from(width)));
+            lines.extend(loading_lines(scene));
             return QuestionView {
                 lines,
                 focus: None,
@@ -428,33 +424,14 @@ impl JourneyWizard {
         } else {
             let selected = self.choice_index(question);
             let is_multi = question.kind() == JourneyQuestionKind::MultipleSelection;
-            let images = self
-                .state()
-                .agent_images_request(question.id())
-                .and_then(|request| self.observations().get(&request));
-            let is_image_question = question.kind() == JourneyQuestionKind::Image
-                || images.is_some()
-                || question.id().ends_with("/image/ref");
+            let image_menu = self.image_menu(question);
+            let is_image_question = image_menu.is_some();
+            let images = image_menu.flatten();
             let mut choices: Vec<ChoiceItem> = question
                 .choices()
                 .iter()
                 .map(|value| {
                     let label = labels::choice(question, value);
-                    if question.kind() == nemoclaw_authoring::JourneyQuestionKind::MultipleSelection
-                    {
-                        let marker = if !question.choice_enabled(value) {
-                            "-"
-                        } else if self.checked(question).contains(value) {
-                            "x"
-                        } else {
-                            " "
-                        };
-                        let description = nemoclaw_authoring::network_presets()
-                            .iter()
-                            .find(|preset| value.as_str() == Some(preset.name.as_str()))
-                            .map_or("", |preset| preset.description.as_str());
-                        return ChoiceItem::plain(format!("[{marker}] {label} · {description}"));
-                    }
                     if question.id() == "/spec/gateway/target" {
                         let badge = value
                             .as_str()
@@ -510,6 +487,16 @@ impl JourneyWizard {
             if filterable(question) {
                 lines.push(self.filter_line(question));
             }
+            let col_w = if is_multi {
+                question
+                    .choices()
+                    .iter()
+                    .map(|v| Span::raw(labels::choice(question, v)).width())
+                    .max()
+                    .unwrap_or(12)
+            } else {
+                0
+            };
             let mut current_group: Option<ImageGroup> = None;
             let mut visible_row = 0usize;
             for (index, item) in choices.iter().enumerate() {
@@ -563,12 +550,6 @@ impl JourneyWizard {
                     } else {
                         CheckState::Unchecked
                     };
-                    let col_w = question
-                        .choices()
-                        .iter()
-                        .map(|v| Span::raw(labels::choice(question, v)).width())
-                        .max()
-                        .unwrap_or(12);
                     lines.push(checkbox_line(
                         &label,
                         description,
@@ -671,7 +652,7 @@ impl JourneyWizard {
     /// Readable primary label for an image choice, with its short digest as a
     /// right-aligned secondary badge so long tags never push the digest away
     /// and the SHA never appears twice.
-    fn image_choice_parts(
+    pub(super) fn image_choice_parts(
         &self,
         question_id: &str,
         value: &Value,
@@ -856,7 +837,7 @@ impl JourneyWizard {
         let mut loading_line = None;
         if scene.pose.scanning || scene.status.is_some() {
             loading_line = Some(lines.len());
-            lines.extend(loading_lines(scene, usize::from(width)));
+            lines.extend(loading_lines(scene));
             lines.push(Line::from(""));
         } else if self.saveable() {
             let mut cta = vec![
@@ -962,6 +943,8 @@ impl JourneyWizard {
                     ""
                 }
             )
+        } else if self.filtering() {
+            format!("{entry}     Enter  continue     Esc  clear filter     ⇧Tab  back")
         } else {
             // While text is typed, ← moves the cursor, so back is ⇧Tab.
             let back = if self.input.is_empty() {
@@ -1013,7 +996,6 @@ fn is_sandbox_image(question: &JourneyQuestion) -> bool {
 fn welcome(
     express: Option<&ExpressChoice>,
     notice: Option<&str>,
-    width: u16,
     scene: &Scene,
 ) -> (Vec<Line<'static>>, bool) {
     let muted = |text: String| Line::from(Span::styled(text, Style::new().fg(MUTED)));
@@ -1081,7 +1063,7 @@ fn welcome(
     let loading = scene.pose.scanning || scene.status.is_some();
     if loading {
         lines.push(Line::from(""));
-        lines.extend(loading_lines(scene, usize::from(width)));
+        lines.extend(loading_lines(scene));
     }
     (lines, loading)
 }

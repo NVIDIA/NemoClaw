@@ -70,6 +70,8 @@ pub(super) struct QuestionResolver<'a> {
     pub(super) answered_engines: Option<&'a [DiscoveryRequest]>,
     /// Which qualified NIM models this machine runs.
     pub(super) local_nim: &'a crate::local_nim::LocalNimHost,
+    pub(super) local_hardware: Option<&'a HardwareObservation>,
+    pub(super) local_ollama: Option<&'a LocalOllamaObservation>,
     capabilities: &'a Capabilities,
 }
 
@@ -84,6 +86,8 @@ impl<'a> QuestionResolver<'a> {
             position: &state.position,
             answered_engines: state.answered_engines.as_deref(),
             local_nim: &state.local_nim,
+            local_hardware: state.local_hardware.as_ref(),
+            local_ollama: state.local_ollama.as_ref(),
             capabilities,
         }
     }

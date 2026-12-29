@@ -897,3 +897,87 @@ fn a_template_that_runs_a_nim_isnt_offered_another() {
             .is_err()
     );
 }
+
+/// A DGX Spark, which qualifies a managed vLLM service.
+fn spark() -> nemoclaw_sdk::hardware_discovery::HardwareObservation {
+    use nemoclaw_sdk::{
+        discovery::ObservationStatus,
+        hardware_discovery::{GpuObservation, HardwareObservation},
+    };
+    const GIB: u64 = 1 << 30;
+    HardwareObservation {
+        status: ObservationStatus::Available,
+        source: "host_nvidia_smi".into(),
+        architecture: Some("arm64".into()),
+        operating_system: Some("linux".into()),
+        memory_bytes: Some(128 * GIB),
+        available_memory_bytes: Some(120 * GIB),
+        gpu_status: ObservationStatus::Available,
+        gpu_inventory_complete: true,
+        gpus: vec![GpuObservation {
+            id: Some("GPU-00000000-0000-0000-0000-000000000000".into()),
+            name: Some("NVIDIA GB10".into()),
+            memory_total_bytes: None,
+            memory_free_bytes: None,
+            memory_supported: Some(false),
+            driver_major: Some(580),
+            compute_capability: Some(121),
+        }],
+        ..HardwareObservation::unknown()
+    }
+}
+
+#[test]
+fn local_nim_and_a_managed_vllm_service_replace_each_other() {
+    let capabilities = Capabilities::available();
+    let mut state = guided();
+    state.offer_local_nim(host(&[]));
+    state.use_local_hardware(spark());
+    let choices = preset_choices(&state);
+    assert!(choices.contains(&json!("managed-vllm")), "{choices:?}");
+    assert!(choices.contains(&json!(LOCAL_NIM)), "{choices:?}");
+    let provider = "/spec/inferenceProviders";
+    let provider_of = |state: &JourneyState| {
+        let name = state.values()["spec"]["sandboxes"]["assistant"]["agent"]["inference"]["routes"]
+            [0]["providerRef"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        state
+            .values()
+            .pointer(&format!("{provider}/{name}/serviceRef"))
+            .cloned()
+    };
+
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!("managed-vllm")),
+        )
+        .unwrap();
+    assert_eq!(provider_of(&state), Some(json!("vllm")));
+
+    state
+        .answer(&capabilities, "inference:preset", Some(json!(LOCAL_NIM)))
+        .unwrap();
+    assert_eq!(provider_of(&state), Some(json!("local-nim")));
+    assert!(state.values().pointer("/spec/services/vllm").is_none());
+    assert!(state.values().pointer("/spec/services/local-nim").is_some());
+
+    state
+        .answer(
+            &capabilities,
+            "inference:preset",
+            Some(json!("managed-vllm")),
+        )
+        .unwrap();
+    assert_eq!(provider_of(&state), Some(json!("vllm")));
+    assert!(state.values().pointer("/spec/services/local-nim").is_none());
+    assert!(
+        state
+            .values()
+            .pointer(&format!("{provider}/local-nim"))
+            .is_none()
+    );
+}

@@ -13,7 +13,7 @@ Use the YAML from NemoClaw v0's `nemoclaw config export` to prepare and review a
 ## Boundaries
 
 - **Leave the NemoClaw v0 deployment untouched.** Use its read-only commands, such as `nemoclaw <sandbox> status` and `nemoclaw config export`. Never stop, rebuild, reconfigure, or destroy it, and never edit its files.
-- **No native data moves.** Conversations, memory, workspace files, and credentials stay in NemoClaw v0. Moving mounted data belongs to the platform; see [state and retention](../../../docs/build-deploy/state.md).
+- **No native data moves.** Conversations, session databases, pairing state, Hermes's persona and memory, and credentials stay in NemoClaw v0. OpenClaw workspace and memory files, scripts, and skills move only when the platform operator copies them (step 7). Never open, download, or copy them yourself; see [state and retention](../../../docs/build-deploy/state.md).
 - **No guessed settings.** Write a setting only after this checkout's docs and the selected image's Fabric adapter schema confirm what it means. Otherwise tell the user it is lost.
 - **Ask first** before sudo, before building images, and before `apply`, which pulls images, starts containers, and can incur inference charges.
 - This skill grants no permission to destroy anything, revoke credentials, or send agent requests.
@@ -44,7 +44,8 @@ NemoClaw v0 prints `Config export failed (<categories>).` and then one line per 
 <field> (<category>): <diagnostic>
 ```
 
-Each finding names a NemoClaw v0 capability the export cannot carry, such as messaging, host mounts, sandbox GPU, custom or locally built images, OpenClaw image input, or Hermes OAuth. Don't change the existing deployment to make the export pass.
+Each finding names a NemoClaw v0 capability the export cannot carry, such as messaging, sandbox GPU, custom or locally built images, OpenClaw image input, or Hermes OAuth. Don't change the existing deployment to make the export pass.
+An exporter without host mount reporting also refuses read-only host mounts; a newer one lists them on the report's `omitted hostMounts` line instead.
 
 1. Explain each finding using the [Agent Configs task map](../../../docs/get-started/migration.md#mapping-the-user-task) and [limits](../../../docs/resources/limits.md).
 2. Relay any option the diagnostic suggests, such as onboarding a new NemoClaw v0 sandbox without the capability. Let the user decide whether to use those different settings as the starting point.
@@ -70,7 +71,7 @@ The last line, `# gateway endpoint=... port=...`, gives the NemoClaw v0 gateway 
 
 Copy the export to a new file, `deployment.yaml`, and edit only the copy.
 Keep the report comments: they record the source settings.
-List every report line in a working note and mark each one as you handle it in steps 3 to 6.
+List every report line in a working note and mark each one as you handle it in steps 3 to 7.
 
 ## 3. Give the Deployment Its Own Identity
 
@@ -153,6 +154,7 @@ Check the image's descriptor alongside the native-runtime limitations in the [mi
 | `network_policies.<key>` | None needed | OpenShell generated the entry from a NemoClaw v0 provider and generates it again for the new deployment's providers. |
 | `network_policies[].binaries` (`review`) | Same rules, with paths from the selected image | Step 6. |
 | `network_policies[].endpoints[].tls` (`changed`) | Already written | `skip` selects a raw TLS tunnel; omitted `tls` is automatic termination. Tell the user, and see [sandbox network](../../../docs/security/sandbox-network.md). |
+| `hostMounts` | A volume or PVC from the platform operator, mounted read-only at each target | Step 7. `value` lists each host directory, its target, and `readOnly: true`. |
 
 Report a line that isn't in this table to the user unchanged, without guessing a home.
 
@@ -190,9 +192,25 @@ Report a line that isn't in this table to the user unchanged, without guessing a
   OpenShell generates those entries from a sandbox's attached providers and rejects them in authored policy; `plan` accepts them, but `apply` fails at sandbox creation.
   Current exports leave them out and report each as `omitted network_policies.<key>`.
 
-## 7. Plan
+## 7. Prepare the Workspace Handoff
 
-Use the revision-matched bundle to review the separate deployment. Finish the configuration edits in steps 3 to 6 before applying, even if plan succeeds without them.
+Export copies no files.
+Help the user choose the files to carry, and leave the copying to the platform operator, as [Carrying Workspace Files Forward](../../../docs/get-started/migration.md#carrying-workspace-files-forward) describes.
+
+1. List the known locations for the harness from [Choosing the Files](../../../docs/get-started/migration.md#choosing-the-files), and each mount on the report's `omitted hostMounts` line.
+   If the export refused host mounts, have the user run `nemoclaw <sandbox> status` on the NemoClaw v0 host and read its `Host mounts` section.
+2. Ask the user which OpenClaw workspace and memory files, scripts, and skills to keep, and whether other paths hold files that the work needs.
+3. Write one handoff entry for each chosen location: the NemoClaw v0 path, the destination volume or PVC and its target, whether the mount is read-only or writable, the owner, and the checks from [Copying and Checking the Files](../../../docs/get-started/migration.md#copying-and-checking-the-files).
+   Replace a host mount with a read-only mount at the same target.
+   If that target is `/sandbox/workspace`, `/sandbox/artifacts`, or `/sandbox/plugins`, choose another target or copy the files into a subfolder of the writable workspace volume.
+   Give the operator the OpenShell workspace that `nemoclaw plan` prints for the volume labels.
+4. When the operator names the volumes, add them to the sandbox's `driverConfig`, after any mounts the export already wrote, and allow driver configuration on the gateway, as [Declaring the Destination Storage](../../../docs/get-started/migration.md#declaring-the-destination-storage) shows.
+   Don't invent volume names.
+5. Tell the user what stays in NemoClaw v0: native conversations, session databases, pairing state, Hermes's persona and memory, and credential stores.
+
+## 8. Plan
+
+Use the revision-matched bundle to review the separate deployment. Finish the configuration edits in steps 3 to 7 before applying, even if plan succeeds without them.
 
 1. Put the bundle's `bin` directory on `PATH`.
 2. Have the user set the referenced credential variables without sharing their values.
@@ -210,6 +228,7 @@ Use the revision-matched bundle to review the separate deployment. Finish the co
 
    - The prepared YAML and a diff from the export.
    - Each report line and whether you wrote, retained, or could not carry over its setting.
+   - The workspace handoff entries from step 7, the OpenShell workspace for their volume labels, and any volume that the operator hasn't created yet.
    - The state directory, gateway port, subnet, and image reference.
    - The plan's completeness and any apply-time checks still deferred.
 

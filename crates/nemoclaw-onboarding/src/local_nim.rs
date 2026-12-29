@@ -203,6 +203,7 @@ mod tests {
         Host {
             firmware: FirmwareIdentity::Other,
             capacity: Ok(capacity),
+            ollama: None,
         }
     }
 
@@ -260,6 +261,7 @@ mod tests {
         let assessed = assess(&Host {
             firmware: FirmwareIdentity::Other,
             capacity: Err("nvidia-smi is not installed".into()),
+            ollama: None,
         });
         assert_eq!(
             assessed,

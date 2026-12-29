@@ -7,7 +7,7 @@
 use super::{labels, view::friendly_image_name};
 use nemoclaw_authoring::{BUILD_AGENT_IMAGES, Capabilities, CompatibilityStatus, ProviderPreset};
 use nemoclaw_sdk::{
-    config::{Document, InferenceTarget, NamedSandbox},
+    config::{Document, InferenceTarget, NamedSandbox, ServiceDefinition},
     discovery::{
         CredentialRequest, DiscoveryObservations, DiscoveryQuery, ObservationStatus, plan_queries,
     },
@@ -175,6 +175,23 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
             shown.push(key);
         }
     }
+    let multiple_services = document.spec.services.len() > 1;
+    for (name, service) in &document.spec.services {
+        let image = format_image_value(
+            service_image(service),
+            Some(service_kind_label(service)),
+            facts.capabilities,
+        );
+        let value = if multiple_services {
+            format!("{name}: {image}")
+        } else {
+            image
+        };
+        rows.push(Row::plain(
+            labels::step_for_id("/spec/services/*/image"),
+            value,
+        ));
+    }
     for reference in document.credential_names() {
         if !shown.iter().any(|shown| shown == reference)
             && is_credential_set(reference, facts.observations)
@@ -322,6 +339,28 @@ fn image_row(
         detail: (target == Some(CompatibilityStatus::Compatible))
             .then(|| "After starting, send a test prompt to confirm the model replies.".into()),
         ..Row::plain(label, value)
+    }
+}
+
+fn service_image(service: &ServiceDefinition) -> &str {
+    match service {
+        ServiceDefinition::Ollama(service) => &service.image,
+        ServiceDefinition::OllamaProxy(service) => &service.image,
+        ServiceDefinition::Vllm(service) => &service.image,
+        ServiceDefinition::LlamaCpp(service) => &service.image,
+        ServiceDefinition::Nim(service) => &service.image,
+        ServiceDefinition::Container(service) => &service.image,
+    }
+}
+
+fn service_kind_label(service: &ServiceDefinition) -> &'static str {
+    match service {
+        ServiceDefinition::Ollama(_) => "Ollama",
+        ServiceDefinition::OllamaProxy(_) => "Ollama proxy",
+        ServiceDefinition::Vllm(_) => "vLLM",
+        ServiceDefinition::LlamaCpp(_) => "llama.cpp",
+        ServiceDefinition::Nim(_) => "NIM",
+        ServiceDefinition::Container(_) => "container",
     }
 }
 

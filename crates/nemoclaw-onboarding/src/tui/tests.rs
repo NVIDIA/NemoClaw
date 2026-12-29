@@ -4375,6 +4375,7 @@ fn dgx_host(
     crate::express::Host {
         firmware,
         capacity: Ok(capacity),
+        ollama: None,
     }
 }
 
@@ -4447,6 +4448,35 @@ fn express_asks_only_for_the_images_discovery_leaves_open_and_saves_the_live_cas
             "{pointer}"
         );
     }
+}
+
+#[test]
+fn review_and_receipt_include_managed_service_runtime_image() {
+    let mut wizard = welcomed_on(dgx_spark(), crate::ExpressMode::Offer);
+    wizard.advance();
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[OPENCLAW_IMAGE]));
+    let query = runtime_images_probe(&wizard).unwrap();
+    wizard.record(query, runtime_images(&[VLLM_IMAGE]));
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+
+    let shown = screen(&wizard, 120, 44);
+    assert!(shown.contains("Service image"), "{shown}");
+    assert!(
+        shown.contains(&super::view::friendly_image_name(VLLM_IMAGE)),
+        "{shown}"
+    );
+
+    let mut receipt = Vec::new();
+    super::receipt::Receipt::of(&wizard)
+        .write(&mut receipt, false)
+        .unwrap();
+    let receipt = String::from_utf8(receipt).unwrap();
+    assert!(receipt.contains("Service image"), "{receipt}");
+    assert!(
+        receipt.contains(&super::view::friendly_image_name(VLLM_IMAGE)),
+        "{receipt}"
+    );
 }
 
 #[test]
@@ -5590,6 +5620,101 @@ fn slash_filters_a_long_menu_and_esc_closes_the_filter_first() {
 }
 
 #[test]
+fn slash_filter_matches_image_tags_and_labels_and_ignores_left_arrow() {
+    let release_ref_1 = format!(
+        "ghcr.io/nvidia/nemoclaw/agent-hermes@sha256:{}",
+        "a".repeat(64)
+    );
+    let release_ref_2 = format!(
+        "ghcr.io/nvidia/nemoclaw/agent-hermes@sha256:{}",
+        "b".repeat(64)
+    );
+    let capabilities = with_published_images(&[
+        ("nvidia.fabric.hermes", &release_ref_1),
+        ("nvidia.fabric.hermes", &release_ref_2),
+    ]);
+    let mut references: Vec<String> = vec![release_ref_1.clone(), release_ref_2.clone()];
+    references.extend((1..=10).map(|index| {
+        format!(
+            "localhost/img-{index:02}@sha256:{}",
+            format!("{index:x}")
+                .repeat(64)
+                .get(..64)
+                .unwrap()
+                .to_owned()
+        )
+    }));
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard
+        .submit(Some(serde_json::json!("nvidia.fabric.hermes")))
+        .unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    let details: serde_json::Map<String, Value> = references
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| {
+            let tags = if index < 2 {
+                vec!["ghcr.io/nvidia/nemoclaw/agent-hermes:v0.1.0-rc.5".to_owned()]
+            } else if index == 5 {
+                vec![
+                    "localhost/my-custom-build:dev".to_owned(),
+                    "localhost/second-hidden-tag:alt".to_owned(),
+                ]
+            } else {
+                vec![format!("localhost/img-{index:02}:local")]
+            };
+            (reference.clone(), serde_json::json!({"tags": tags}))
+        })
+        .collect();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available",
+                "reason": null,
+                "references": references,
+                "details": details,
+            }))
+            .unwrap(),
+        ),
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+
+    // Filter by local tag that does not appear in the raw digest reference.
+    wizard.press(key(KeyCode::Char('/')));
+    type_text(&mut wizard, "custom-build");
+    let shown = screen(&wizard, 120, 60);
+    assert!(shown.contains("my-custom-build:dev (+1 more)"), "{shown}");
+    assert!(shown.contains("1 of 12"), "{shown}");
+    assert!(shown.contains("Esc  clear filter"), "{shown}");
+    assert!(shown.contains("⇧Tab  back"), "{shown}");
+
+    // Filter by a secondary tag hidden behind "(+1 more)" in the primary label.
+    wizard.press(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    type_text(&mut wizard, "second-hidden-tag");
+    let shown = screen(&wizard, 120, 60);
+    assert!(shown.contains("my-custom-build:dev (+1 more)"), "{shown}");
+    assert!(shown.contains("1 of 12"), "{shown}");
+
+    // Left arrow while filtering must not navigate back out of the question.
+    wizard.press(key(KeyCode::Left));
+    assert!(wizard.filtering());
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+
+    // Filter by the rendered official release label.
+    wizard.press(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    type_text(&mut wizard, "v0.1.0-rc.5");
+    let shown = screen(&wizard, 120, 60);
+    assert!(
+        shown.contains("Official Hermes image · v0.1.0-rc.5"),
+        "{shown}"
+    );
+    assert!(shown.contains("2 of 12"), "{shown}");
+}
+
+#[test]
 fn the_screen_leaves_the_terminal_background_and_honours_no_color() {
     let wizard = wizard_at("/spec/sandboxes/assistant/harness/kind");
     let mut scene = super::motion::Scene::settled();
@@ -5722,6 +5847,7 @@ fn l40s_host() -> crate::express::Host {
     }]);
     crate::express::Host {
         firmware: FirmwareIdentity::Other,
+        ollama: None,
         capacity: Ok(capacity),
     }
 }
@@ -6513,5 +6639,177 @@ fn withdrawing_a_rejected_local_image_prunes_its_stale_rail_row() {
         image_rows.len(),
         1,
         "re-selecting an image should leave exactly one Image row: {image_rows:?}"
+    );
+}
+
+#[test]
+fn guided_onboarding_on_a_qualified_gpu_host_offers_and_labels_managed_vllm() {
+    use crate::express::{ExpressMode, Host};
+    use nemoclaw_runtime::hardware::{Capacity, GIB, Gpu, GpuMemory, firmware::FirmwareIdentity};
+
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    let mut capacity = Capacity {
+        firmware: FirmwareIdentity::Other,
+        architecture: "amd64".into(),
+        total: 128 * GIB,
+        available: 120 * GIB,
+        free: 120 * GIB,
+        ..Default::default()
+    };
+    capacity.set_gpus(vec![Gpu {
+        pci_device_id: None,
+        index: 0,
+        uuid: "GPU-33333333-3333-3333-3333-333333333333".into(),
+        name: "NVIDIA RTX PRO 6000 Blackwell".into(),
+        driver_major: 580,
+        compute_capability: 120,
+        memory: Some(GpuMemory {
+            total: 96 * GIB,
+            free: 96 * GIB,
+        }),
+    }]);
+    let host = Host {
+        firmware: FirmwareIdentity::Other,
+        capacity: Ok(capacity),
+        ollama: None,
+    };
+    // Non-DGX host gets no Express offer, but its GPU still feeds guided onboarding.
+    assert!(!super::terminal::check_express(&mut wizard, ExpressMode::Offer, host).unwrap());
+    wizard.begin(false);
+    for answer in ["nvidia.fabric.openclaw", "local-vllm", "docker"] {
+        wizard.submit(Some(serde_json::json!(answer))).unwrap();
+    }
+
+    let preset = wizard.question().unwrap().unwrap();
+    assert_eq!(preset.id(), "inference:preset");
+    assert_eq!(
+        super::labels::choice(&preset, &serde_json::json!("managed-vllm")),
+        "Managed vLLM (local GPU)"
+    );
+    assert_eq!(
+        super::labels::choice(&preset, &serde_json::json!("managed-ollama")),
+        "Managed Ollama (local GPU)"
+    );
+
+    wizard
+        .submit(Some(serde_json::json!("managed-vllm")))
+        .unwrap();
+    let model = wizard.question().unwrap().unwrap();
+    assert_eq!(model.id(), "inference:managed_model");
+    assert_eq!(super::labels::missing_text(&model), None);
+    assert_eq!(
+        super::labels::choice(&model, &serde_json::json!("Qwen/Qwen3-4B")),
+        "Qwen3 4B"
+    );
+    wizard
+        .submit(Some(serde_json::json!("Qwen/Qwen3-4B")))
+        .unwrap();
+    let vllm_image = format!("ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:{}", "d".repeat(64));
+    let mut seen_questions = Vec::new();
+    for _ in 0..10 {
+        if wizard.reviewing() {
+            break;
+        }
+        let q = wizard.question().unwrap().unwrap();
+        seen_questions.push(q.id().to_owned());
+        if q.id().ends_with("/image/ref") {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+        } else if q.id() == "/spec/services/vllm/image" {
+            wizard.submit(Some(serde_json::json!(vllm_image))).unwrap();
+        } else {
+            wizard.advance();
+        }
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert!(
+        !seen_questions
+            .iter()
+            .any(|id| id.ends_with("/overrides/maxTokens")),
+        "unexpected maxTokens prompt in guided managed vLLM: {seen_questions:?}"
+    );
+    assert!(
+        seen_questions.contains(&"/spec/services/vllm/image".to_owned()),
+        "expected service image question: {seen_questions:?}"
+    );
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    let yaml = wizard.saved_yaml().unwrap();
+    assert!(yaml.contains("kind: vllm"), "{yaml}");
+    assert!(yaml.contains("profile: rtx-pro-6000-blackwell"), "{yaml}");
+}
+
+#[test]
+fn guided_onboarding_offers_and_saves_reused_local_ollama_proxy() {
+    use crate::express::{ExpressMode, Host};
+    use nemoclaw_authoring::{LocalOllamaModel, LocalOllamaObservation};
+    use nemoclaw_runtime::hardware::firmware::FirmwareIdentity;
+
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.started = false;
+    let host = Host {
+        firmware: FirmwareIdentity::Other,
+        capacity: Err("no gpu".into()),
+        ollama: Some(LocalOllamaObservation {
+            upstream_endpoint: "http://127.0.0.1:11434/v1".into(),
+            proxy_port: 11435,
+            models: vec![LocalOllamaModel {
+                name: "llama3.2:3b".into(),
+                digest: "c".repeat(64),
+            }],
+        }),
+    };
+    assert!(!super::terminal::check_express(&mut wizard, ExpressMode::Offer, host).unwrap());
+    wizard.begin(false);
+    for answer in ["nvidia.fabric.openclaw", "local-ollama", "docker"] {
+        wizard.submit(Some(serde_json::json!(answer))).unwrap();
+    }
+    let preset = wizard.question().unwrap().unwrap();
+    assert_eq!(
+        super::labels::choice(&preset, &serde_json::json!("reuse-local-ollama")),
+        "Reuse local Ollama (existing daemon)"
+    );
+    wizard
+        .submit(Some(serde_json::json!("reuse-local-ollama")))
+        .unwrap();
+    let model_q = wizard.question().unwrap().unwrap();
+    assert_eq!(model_q.id(), "inference:managed_model");
+    assert_eq!(model_q.choices(), &[serde_json::json!("llama3.2:3b")]);
+    wizard
+        .submit(Some(serde_json::json!("llama3.2:3b")))
+        .unwrap();
+    let proxy_image = format!(
+        "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:{}",
+        "d".repeat(64)
+    );
+    for _ in 0..10 {
+        if wizard.reviewing() {
+            break;
+        }
+        let q = wizard.question().unwrap().unwrap();
+        if q.id().ends_with("/image/ref") {
+            wizard.submit(Some(serde_json::json!(AGENT_IMAGE))).unwrap();
+        } else if q.id() == "/spec/services/ollama-proxy/image" {
+            assert_eq!(
+                wizard.image_subject_label(Some(q.id())).as_deref(),
+                Some("Ollama proxy")
+            );
+            wizard.submit(Some(serde_json::json!(proxy_image))).unwrap();
+        } else {
+            wizard.advance();
+        }
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    assert!(wizard.reviewing(), "{:?}", wizard.question());
+    let yaml = wizard.saved_yaml().unwrap();
+    assert!(yaml.contains("kind: ollamaProxy"), "{yaml}");
+    assert!(yaml.contains("serviceRef: ollama-proxy"), "{yaml}");
+    assert!(yaml.contains(&"c".repeat(64)), "{yaml}");
+    assert!(
+        !yaml.contains("endpoint: http://127.0.0.1:11435/v1"),
+        "proxy endpoint must use the gateway bridge IP, not loopback: {yaml}"
     );
 }

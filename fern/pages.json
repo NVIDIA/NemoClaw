@@ -126,6 +126,11 @@
           "slug": "agents"
         },
         {
+          "title": "Connecting Messaging Channels",
+          "source": "docs/agents-inference/messaging.md",
+          "slug": "messaging"
+        },
+        {
           "title": "Accessing Agent Interfaces",
           "source": "docs/agents-inference/interfaces.md",
           "slug": "interfaces"

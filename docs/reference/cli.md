@@ -58,6 +58,7 @@ nemoclaw osh --state-dir .nemoclaw -- sandbox exec -n assistant --tty -- sh
 ```
 
 Use the same state directory and bundle as apply.
+After `nemoclaw destroy`, `nemoclaw osh` refuses until you apply the configuration again, because destroy removes the deployment's workspace and any managed gateway.
 NemoClaw reads its own options, such as `--state-dir` and `--bundle`, up to the first OpenShell argument or the optional `--`, and passes the rest to OpenShell unchanged.
 OpenShell replaces the NemoClaw process, so input, output, signals, and the exit status are OpenShell's.
 OpenShell keeps the deployment's configuration in `<state-dir>/openshell/`, apart from your own OpenShell profiles.

@@ -753,16 +753,14 @@ jobs:
   # scenarios only the hand-written examples run, and each summary lists the
   # ones that don't. The providers, CLI, and
   # SDK are the bundle's: NemoClaw ships and drives only OpenTofu, and
-  # Terraform is a test tool here, so nothing in a bundle includes it. Advisory
-  # until it has run green on v1; a failure shows as a failed job but doesn't
-  # fail the platform's Test check.
+  # Terraform is a test tool here, so nothing in a bundle includes it. A
+  # failure fails the platform's Test check, as an OpenTofu partition's does.
   terraform:
     name: ${{ matrix.layer == 'contract' && 'Contract' || 'Integration' }} tests on Terraform ${{ matrix.shard }} of ${{ matrix.shards }}
     if: >-
       ${{ !cancelled() && inputs.lifecycle && inputs.platform == 'linux_amd64'
       && needs.build.result == 'success' && needs.bundle.result == 'success' }}
     needs: [build, bundle]
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:

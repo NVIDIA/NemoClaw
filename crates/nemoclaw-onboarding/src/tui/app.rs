@@ -254,6 +254,26 @@ impl JourneyWizard {
         self.changed();
     }
 
+    /// Keep what this host reported about its GPUs and memory so guided
+    /// onboarding can offer qualified managed vLLM and Ollama setups.
+    pub(super) fn use_local_hardware(
+        &mut self,
+        observation: nemoclaw_sdk::hardware_discovery::HardwareObservation,
+    ) {
+        self.state.use_local_hardware(observation);
+        self.changed();
+    }
+
+    /// Keep models reported by a local loopback Ollama daemon so guided
+    /// onboarding can offer reusing it through `ollamaProxy`.
+    pub(super) fn use_local_ollama(
+        &mut self,
+        observation: nemoclaw_authoring::LocalOllamaObservation,
+    ) {
+        self.state.use_local_ollama(observation);
+        self.changed();
+    }
+
     /// Keep one observation of the target.
     #[cfg(test)]
     pub(super) fn record(
@@ -978,6 +998,7 @@ impl JourneyWizard {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match key.code {
             KeyCode::Esc => self.filter = None,
+            KeyCode::Left if !control => {}
             KeyCode::Enter
                 if !self
                     .visible_entries(question)
@@ -1014,6 +1035,22 @@ impl JourneyWizard {
         self.selection_changed = true;
     }
 
+    /// Whether `question` is an image menu, together with any observed local
+    /// agent image details for it.
+    pub(super) fn image_menu(
+        &self,
+        question: &JourneyQuestion,
+    ) -> Option<Option<&nemoclaw_sdk::discovery::AgentImagesObservation>> {
+        let images = self
+            .state()
+            .agent_images_request(question.id())
+            .and_then(|request| self.observations().get(&request));
+        let is_image_question = question.kind() == JourneyQuestionKind::Image
+            || images.is_some()
+            || question.id().ends_with("/image/ref");
+        is_image_question.then_some(images)
+    }
+
     /// Whether the menu entry at `index` matches the open filter. The custom
     /// and omit entries after the choices always do.
     pub(super) fn entry_visible(&self, question: &JourneyQuestion, index: usize) -> bool {
@@ -1024,10 +1061,37 @@ impl JourneyWizard {
             return true;
         };
         let needle = filter.to_lowercase();
-        super::labels::choice(question, value)
-            .to_lowercase()
-            .contains(&needle)
+        let fallback = super::labels::choice(question, value);
+        if fallback.to_lowercase().contains(&needle)
             || display_value(value).to_lowercase().contains(&needle)
+        {
+            return true;
+        }
+        if let Some(images) = self.image_menu(question) {
+            let (label, _, _) = self.image_choice_parts(question.id(), value, &fallback, images);
+            if label.to_lowercase().contains(&needle) {
+                return true;
+            }
+            if let Some(reference) = value.as_str() {
+                if super::view::friendly_image_name(reference)
+                    .to_lowercase()
+                    .contains(&needle)
+                {
+                    return true;
+                }
+                if let Some(details) = images.and_then(|images| images.details.get(reference))
+                    && details.tags.iter().any(|tag| {
+                        tag.to_lowercase().contains(&needle)
+                            || super::view::friendly_image_name(tag)
+                                .to_lowercase()
+                                .contains(&needle)
+                    })
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// The menu entries the filter leaves: the choices, then the custom
@@ -1214,6 +1278,7 @@ impl JourneyWizard {
             return Some(match kind {
                 Some("vllm") => "vLLM".into(),
                 Some("ollama") => "Ollama".into(),
+                Some("ollamaProxy") => "Ollama proxy".into(),
                 Some("llamaCpp") => "llama.cpp".into(),
                 Some("nim") => "NIM".into(),
                 Some(other) => other.into(),

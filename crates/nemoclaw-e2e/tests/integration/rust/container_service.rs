@@ -937,7 +937,7 @@ async fn a_stopped_gateway_container_is_named_with_how_to_start_it() {
     assert!(!error.contains(&start), "{error}");
 
     // The engine reports the container stopped, as after `docker stop`, and
-    // the gateway's API refuses connections.
+    // the gateway's API answers nothing.
     s.gateway.state.lock().unwrap().fail_read = None;
     s.gateway.stop();
     {

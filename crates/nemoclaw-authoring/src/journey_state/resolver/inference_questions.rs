@@ -103,16 +103,13 @@ impl QuestionResolver<'_> {
         let chose_nim_here = self.decisions.before_local_nim.is_some()
             && route_nim.as_ref().map(|(route, _, _)| *route) == self.decisions.local_nim_route;
         if policy.preset_pending() {
-            let suggestion = if route_nim.is_some() {
-                Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
-            } else {
-                self.current_preset()
-                    .map(|preset| Value::String(preset.id().into()))
-            };
             let mut choices: Vec<Value> = ProviderPreset::ALL
                 .into_iter()
                 .map(|preset| Value::String(preset.id().into()))
                 .collect();
+            for kind in self.qualifying_managed_kinds() {
+                choices.push(Value::String(kind.preset_id().into()));
+            }
             let runs_nim = self.decisions.before_local_nim.is_none()
                 && crate::journey_state::local_nim::runs_nim(&self.authored.values);
             if chose_nim_here
@@ -122,12 +119,20 @@ impl QuestionResolver<'_> {
             {
                 choices.push(Value::String(crate::local_nim::LOCAL_NIM.into()));
             }
+            let suggestion = if route_nim.is_some() {
+                Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
+            } else {
+                self.current_preset_choice()
+                    .filter(|choice| {
+                        choices
+                            .iter()
+                            .any(|candidate| candidate.as_str() == Some(choice.as_str()))
+                    })
+                    .map(Value::String)
+            };
             questions.push(JourneyQuestion {
                 target: QuestionTarget::InferencePreset {
-                    route: self
-                        .position
-                        .selected_route
-                        .expect("selected external route"),
+                    route: self.position.selected_route.expect("selected route"),
                 },
                 kind: JourneyQuestionKind::Field,
                 reopened_because: None,
@@ -152,6 +157,42 @@ impl QuestionResolver<'_> {
                 title: None,
                 description: None,
             });
+        }
+        if policy.managed_model_pending()
+            && let Some(kind) = self.current_managed_kind()
+            && let Some(route) = self.position.selected_route
+        {
+            let qualifying = self.qualifying_managed_models(kind);
+            let choices: Vec<Value> = qualifying
+                .into_iter()
+                .map(|model| Value::String(model.id))
+                .collect();
+            if !choices.is_empty() {
+                let current = self
+                    .route_model_path()
+                    .and_then(|path| self.authored.values.pointer(&path).cloned())
+                    .filter(|value| choices.contains(value));
+                let suggestion = current.or_else(|| choices.first().cloned());
+                let description = if kind == ManagedServiceKind::OllamaProxy {
+                    "Choose an installed model from your local Ollama daemon (Ollama must listen only on loopback)."
+                } else {
+                    "Choose a qualified model for this host's GPU and memory."
+                };
+                questions.push(JourneyQuestion {
+                    target: QuestionTarget::ManagedModel { route, kind },
+                    kind: JourneyQuestionKind::Field,
+                    reopened_because: None,
+                    note: None,
+                    id: MANAGED_MODEL.into(),
+                    reason: JourneyQuestionReason::ExplicitAsk,
+                    required: true,
+                    choices,
+                    suggestion,
+                    schema: serde_json::json!({"type":"string"}),
+                    title: Some(format!("{} model", kind.label())),
+                    description: Some(description.into()),
+                });
+            }
         }
         if self
             .definition

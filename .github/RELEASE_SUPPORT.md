@@ -10,7 +10,7 @@ internal-docs/contributing/releases.md describes.
 
 ## Support matrix
 
-**Release artifacts** lists what v0.1.2 ships for each configuration. **Tested** identifies results from earlier releases and the [live tests in CI](../internal-docs/contributing/release-candidates.md#support-matrix), which run `v1` commits from source.
+**Release artifacts** lists what v0.1.3 ships for each configuration. **Tested** identifies results from earlier releases and the [live tests in CI](../internal-docs/contributing/release-candidates.md#support-matrix), which run `v1` commits from source.
 Other configurations are accepted but untested.
 Choose a first deployment in the [prerequisites](../docs/get-started/prerequisites.md#before-the-first-deployment) and a harness in the [harness reference](../docs/reference/fabric-harnesses.md).
 A managed gateway needs only the CLI archive, which deploys the OpenShell gateway that `version-pins.json` pins.

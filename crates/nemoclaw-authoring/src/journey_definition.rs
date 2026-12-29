@@ -19,6 +19,7 @@ pub(crate) const NETWORK_PRESETS: &str = "network:presets";
 /// Classic network tier that seeds the preset checklist.
 pub(crate) const NETWORK_TIER: &str = "network:tier";
 pub(crate) const INFERENCE_PRESET: &str = "inference:preset";
+pub(crate) const MANAGED_MODEL: &str = "inference:managed_model";
 
 /// The pointer to the only sandbox, `/spec/sandboxes/<name>`. Sandboxes are
 /// keyed by name, and a journey keeps its one sandbox's name, whatever it is.
