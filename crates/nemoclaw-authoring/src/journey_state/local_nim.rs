@@ -230,7 +230,12 @@ impl JourneyState {
     /// unless it's the harness the NIM models were qualified with.
     pub(super) fn keep_local_nim_for(&mut self, harness: Option<&str>) -> Result<(), Diagnostics> {
         if self.decisions.before_local_nim.is_some() && harness != Some(QUALIFIED_HARNESS) {
+            let route = self.decisions.local_nim_route;
             self.leave_local_nim()?;
+            // The user didn't pick the provider NIM replaced, so ask again.
+            if let Some(route) = route {
+                self.decisions.accepted_presets.remove(&route);
+            }
         }
         Ok(())
     }

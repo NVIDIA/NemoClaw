@@ -4,8 +4,8 @@
 //! Local NVIDIA NIM as an onboarding provider choice (#15378).
 
 use nemoclaw_authoring::{
-    Capabilities, JourneyDefinition, JourneyScope, JourneyState, LOCAL_NIM, LocalNimHost,
-    NIM_MODELS, PartialDocument, ProviderPreset,
+    Capabilities, DecisionStatus, JourneyDefinition, JourneyScope, JourneyState, LOCAL_NIM,
+    LocalNimHost, NIM_MODELS, PartialDocument, ProviderPreset,
 };
 use nemoclaw_sdk::discovery::DiscoveryObservations;
 use serde_json::{Value, json};
@@ -390,6 +390,27 @@ fn switching_the_agent_away_from_openclaw_removes_the_local_nim() {
     assert_ne!(
         values.pointer("/spec/sandboxes/assistant/agent/tools"),
         Some(&json!({"enabled": ["read", "write"]}))
+    );
+}
+
+#[test]
+fn switching_the_agent_away_from_local_nim_asks_for_the_provider_again() {
+    let capabilities = Capabilities::available();
+    let mut state = choose_nim(&[]);
+    assert_eq!(
+        state.decision_status("inference:preset"),
+        DecisionStatus::Accepted
+    );
+    state
+        .answer(
+            &capabilities,
+            "/spec/sandboxes/assistant/harness/kind",
+            Some(json!("nvidia.fabric.hermes")),
+        )
+        .unwrap();
+    assert_eq!(
+        state.decision_status("inference:preset"),
+        DecisionStatus::Unreviewed
     );
 }
 
