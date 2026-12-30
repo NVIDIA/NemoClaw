@@ -660,3 +660,54 @@ async fn a_pull_on_a_unix_socket_nothing_answers_on_says_to_start_the_engine() {
         "{error}"
     );
 }
+
+async fn pull_failure(message: &'static str) -> String {
+    let fixture = Fixture::engine(move |request| {
+        assert_eq!(request.method, "POST");
+        assert!(request.path.starts_with("/images/create"));
+        let event = json!({"errorDetail": {"message": message}});
+        Some((200, format!("{event}\n").into_bytes()))
+    })
+    .await;
+    fixture
+        .engine_for("unix:///fixture")
+        .pull_image("image:tag")
+        .await
+        .unwrap_err()
+        .to_string()
+}
+
+#[tokio::test]
+async fn image_pull_names_full_engine_storage_without_echoing_registry_text() {
+    let error =
+        pull_failure("failed to register layer: write /private/path: no space left on device")
+            .await;
+    assert!(error.contains("no space left on device"), "{error}");
+    assert!(error.contains("engine storage"), "{error}");
+    assert!(error.contains("retry"), "{error}");
+    assert!(!error.contains("/private/path"), "{error}");
+}
+
+#[tokio::test]
+async fn image_pull_names_full_engine_storage_when_the_containerd_store_cannot_extract() {
+    let error = pull_failure(
+        "failed to extract layer (application/vnd.oci.image.layer.v1.tar+gzip sha256:0000) to overlayfs as \"extract-1\": write /private/path: no space left on device",
+    )
+    .await;
+    assert!(error.contains("engine storage"), "{error}");
+    assert!(!error.contains("/private/path"), "{error}");
+}
+
+#[tokio::test]
+async fn image_pull_limits_cleanup_advice_to_full_engine_storage() {
+    for message in [
+        "registry /private/path: no space left on device",
+        "failed to register layer: write /private/path: permission denied",
+        "failed to extract layer (sha256:0000) to overlayfs: write /private/path: permission denied",
+    ] {
+        let error = pull_failure(message).await;
+        assert!(!error.contains("engine storage"), "{error}");
+        assert!(!error.contains("free space"), "{error}");
+        assert!(!error.contains("/private/path"), "{error}");
+    }
+}
