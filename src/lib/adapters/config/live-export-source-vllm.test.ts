@@ -327,6 +327,8 @@ describe("managed vLLM export pipeline", () => {
       sandboxes: {
         alpha: {
           ...source,
+          // Classic records no agent for an OpenClaw sandbox that it built on the machine.
+          agent: null,
           imageTag: "nemoclaw-sandbox-local:alpha-1798604054365",
           workload: built.workload as SandboxEntry["workload"],
           dashboardPort: 18_790,

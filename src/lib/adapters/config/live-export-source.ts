@@ -434,13 +434,19 @@ async function readToolingEvidence(
   return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
 }
 
+/** Classic records no agent for an OpenClaw sandbox that it built on this machine. */
+function recordedSandbox(sandboxName: string): SandboxEntry | null {
+  const entry = loadRegistry().sandboxes[sandboxName];
+  return entry ? { ...entry, agent: entry.agent ?? "openclaw" } : null;
+}
+
 async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
   let stage: ExportSnapshotReadStage = "registry";
   const setStage = (nextStage: ExportSnapshotReadStage): void => {
     stage = nextStage;
   };
   try {
-    const entry = loadRegistry().sandboxes[sandboxName] ?? null;
+    const entry = recordedSandbox(sandboxName);
     if (!entry) return { kind: "not-found", sandboxName };
     stage = "gateway-binding";
     const gateway = gatewayFor(entry);
