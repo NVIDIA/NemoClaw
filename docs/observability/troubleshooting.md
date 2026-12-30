@@ -17,7 +17,33 @@ Record the command, exit status, stderr, source revision or bundle, state path, 
 The CLI writes operation results to stdout and failures to stderr.
 It has no separate persistent CLI log.
 Do not rerun apply just to collect output after an uncertain mutation.
-First resolve the reported failure using the following table.
+Use the [failure table](#identifying-the-failure) to identify the next step.
+
+### Reviewing a Saved Setup Failure
+
+After a failed or interrupted `plan` or `apply`, collect the [saved setup diagnostics](../reference/cli.md#collecting-setup-diagnostics) locally without contacting the deployment.
+NemoClaw has no global `doctor` or `status` command.
+
+Use the same account and state directory because the CLI looks up the failure in your user storage by the absolute state directory path.
+Run these commands from the original working directory so the default `.nemoclaw` path resolves correctly.
+If you used `--state-dir DIR`, pass it again to `nemoclaw diagnostics`.
+Choose a new filename if `setup.tar` already exists.
+
+```sh
+nemoclaw diagnostics --output setup.tar
+tar -xOf setup.tar setup.json
+```
+
+The second command prints `setup.json`.
+Check the operation and timestamp because a successful retry can leave an earlier failure on file.
+The archive includes recent steps, versions, a hash of the state directory path, and a sanitized failure summary.
+It excludes raw configuration, deployment state, and raw Fabric messages.
+
+Inspect the JSON before sharing the archive.
+The summary can still contain resource names or other sensitive text.
+If it does, share a redacted copy of the JSON instead of the archive.
+
+### Capturing a Plan Preview
 
 When planning is appropriate, collect a read-only runtime preview from the directory containing `deployment.yaml`:
 
@@ -209,8 +235,6 @@ Use the following OpenShell inspection and log collection procedure before clean
 If startup requires a different image or policy, change it and apply.
 That replaces the sandbox, deleting its files ([change paths](../build-deploy/usage.md#choosing-the-change-path)).
 A failed first apply can be [destroyed](../build-deploy/usage.md#destroying) when the retained state accounts for its resource identities.
-
-The current CLI has no `doctor`, `status`, or diagnostic-bundle command.
 
 ### Continuing After `session_recovery_required`
 
