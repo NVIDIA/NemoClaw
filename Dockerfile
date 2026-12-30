@@ -516,7 +516,7 @@ ADD --chmod=0444 --checksum=sha256:adbb4fb1b26e8069af99adff0079369c93f17cf887b91
 ADD --chmod=0444 --checksum=sha256:9bdb75d0bff49f156dd8c3bcb0e06b3fa96c3d88ddd4c342a4345866a40c08ca https://registry.npmjs.org/strip-ansi/-/strip-ansi-6.0.1.tgz /strip-ansi-6.0.1.tgz
 ADD --chmod=0444 --checksum=sha256:5d49f6c719f4558db329b8e3a6ba5109e8fb0d52c2d2f244edf6f1e06fc39a9e https://registry.npmjs.org/strip-final-newline/-/strip-final-newline-4.0.0.tgz /strip-final-newline-4.0.0.tgz
 ADD --chmod=0444 --checksum=sha256:e9e8e72d2c17baeea41f7526f4096f4e5b50c0414567db6a4f0e3e325ab2efbb https://registry.npmjs.org/strtok3/-/strtok3-10.6.2.tgz /strtok3-10.6.2.tgz
-ADD --chmod=0444 --checksum=sha256:025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba https://registry.npmjs.org/tar/-/tar-8.1.0.tgz /tar-8.1.0.tgz
+ADD --chmod=0444 --checksum=sha256:684f44082b4f9d2b49298816dcbc6440a26acf7fbe7bead5c47ae0b780023c1d https://registry.npmjs.org/tar/-/tar-8.1.6.tgz /tar-8.1.6.tgz
 ADD --chmod=0444 --checksum=sha256:3844297c05417cd619668a01c7af090c15a62b9d35f10ad6084b6859f688ce23 https://registry.npmjs.org/@openclaw/tavily-plugin/-/tavily-plugin-2026.10.5.tgz /tavily-plugin-2026.10.5.tgz
 ADD --chmod=0444 --checksum=sha256:129852dd6767fa19f980b1a70f0088973c0515a82ad7932f3773f8f35ae65ef4 https://registry.npmjs.org/@microsoft/teams.api/-/teams.api-2.1.0.tgz /teams.api-2.1.0.tgz
 ADD --chmod=0444 --checksum=sha256:594deabdb83ac69a06d8ba6d4d980219d9303fceb1a1e2a0025c488ad81f56cf https://registry.npmjs.org/@microsoft/teams.apps/-/teams.apps-2.1.0.tgz /teams.apps-2.1.0.tgz
@@ -943,7 +943,7 @@ RUN --mount=type=secret,id=nemoclaw-mcporter-audit-receipt,required=false \
     if [ -z "$EXPECTED_INTEGRITY" ]; then \
         echo "ERROR: OpenClaw ${OPENCLAW_VERSION} has no committed npm integrity pin" >&2; exit 1; \
     fi; \
-    OPENCLAW_LOCK_SHA256=8f6dbe4520f7f7afcf1b68dbff68cb16df435859f2b1f00f209c64ade71fae94; \
+    OPENCLAW_LOCK_SHA256=cdbcf84a356285dc5aa704e78ffe98a1a5e4c7e66c7620e2e5bfc295e90ec2de; \
     ACTUAL_OPENCLAW_LOCK_SHA256="$(sha256sum /usr/local/lib/nemoclaw/openclaw-runtime/package-lock.json | awk '{print $1}')"; \
     [ "$ACTUAL_OPENCLAW_LOCK_SHA256" = "$OPENCLAW_LOCK_SHA256" ] \
         || { echo "ERROR: OpenClaw lock SHA-256 mismatch (expected $OPENCLAW_LOCK_SHA256, found $ACTUAL_OPENCLAW_LOCK_SHA256)" >&2; exit 1; }; \

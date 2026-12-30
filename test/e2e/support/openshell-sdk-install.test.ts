@@ -166,7 +166,7 @@ export class OpenShellClient { static connect() { return transport; } }
           JSON.stringify({
             archiveGraphId: "action-fixture",
             archivePackages: [],
-            archiveTarVersion: "8.1.0",
+            archiveTarVersion: "8.1.6",
             artifactDirectory: "artifacts/reviewed-npm-audit",
             exceptionFile: "ci/npm-audit-exceptions.json",
             lockedGraphs: [],

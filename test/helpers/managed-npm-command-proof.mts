@@ -24,7 +24,7 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
   assert.equal(
     JSON.parse(await fs.readFile(path.join(npmRoot, "node_modules/tar/package.json"), "utf8"))
       .version,
-    "8.1.0",
+    "8.1.6",
   );
   const root = path.join(parent, "commands");
   await fs.mkdir(root);
