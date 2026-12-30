@@ -194,6 +194,8 @@ mod runtime_boundaries;
 mod runtime_compile;
 #[path = "sandbox_admission.rs"]
 mod sandbox_admission;
+#[path = "sandbox_image_upgrade.rs"]
+mod sandbox_image_upgrade;
 #[path = "service_references.rs"]
 mod service_references;
 #[path = "service_urls.rs"]

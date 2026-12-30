@@ -451,7 +451,9 @@ impl Deployment {
             .saved_plan(&bundle, &store, &environment, "apply.plan", cancel)
             .await?;
         runtime::preserve_docker_models(&document, &plan)?;
-        if !self.discard_sandbox_files {
+        // A plan with a placeholder image reports it as a deferral instead;
+        // apply refuses it before planning.
+        if !self.discard_sandbox_files && document.placeholder_images().is_none() {
             plan::keep_sandbox_files(&plan)?;
         }
         let changes = check_plan(

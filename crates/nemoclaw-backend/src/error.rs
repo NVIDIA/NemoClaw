@@ -25,7 +25,7 @@ pub enum Error {
     /// A new image would replace sandboxes whose files and conversations
     /// aren't on mounted volumes, so the replacement would delete them.
     #[error(
-        "a new image replaces sandbox {}, deleting its files and conversations, because /sandbox/workspace and /sandbox/artifacts aren't on mounted volumes; accept the loss explicitly to replace it; resources retained",
+        "a new image replaces sandbox {}, deleting its files and conversations, because /sandbox/workspace or /sandbox/artifacts isn't on a mounted volume; accept the loss explicitly to replace it; resources retained",
         sandboxes.join(", ")
     )]
     SandboxFilesNotKept { sandboxes: Vec<String> },

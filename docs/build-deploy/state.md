@@ -231,7 +231,8 @@ A new image replaces the sandbox.
 The new sandbox mounts the same volumes, so files on them stay, and harnesses that keep state find their native home again, as [Choosing What to Retain for Each Harness](#choosing-what-to-retain-for-each-harness) lists.
 Files elsewhere in the sandbox are deleted.
 
-Plan and apply refuse a new image for a sandbox unless its current configuration mounts both `/sandbox/workspace` and `/sandbox/artifacts`, and they change nothing.
+Plan and apply refuse a new image for a sandbox unless its current configuration keeps both `/sandbox/workspace` and `/sandbox/artifacts` on Docker or Podman `volume` or `bind` mounts, or Kubernetes volume mounts, and they change nothing.
+A `tmpfs` or `image` mount is deleted with the sandbox.
 The error names each such sandbox.
 To keep its files through later upgrades, copy the files you need out through [native access](../agents-inference/interfaces.md), add the [mounts](#keeping-agent-files-on-mounted-volumes), which also replaces the sandbox, and then change the image.
 To replace it anyway, deleting its files and conversations, run plan and apply with `--discard-sandbox-files`.

@@ -43,17 +43,18 @@ Within a release, configuration from `export` re-applies to the same deployment.
 
 NemoClaw Agent Configs doesn't migrate state between alpha releases.
 A release refuses state written by a release with another intent record format, without changing it: "deployment state was written by a different NemoClaw release (intent record version N; this release reads M); keep using the CLI bundle that created the deployment, or destroy it with that bundle and create a new deployment; state retained".
-Keep the release that created a deployment until you have destroyed it, then create a new deployment with the new release, using a fresh `metadata.uid` and state directory.
+When a later release refuses a deployment's state, keep the release that created the deployment until you have destroyed it, then create a new deployment with the new release, using a fresh `metadata.uid` and state directory.
 
 ### Supported Upgrade Paths
 
 | From | To | Supported | What stays |
 |---|---|---|---|
 | A deployment | The same CLI release with a newer agent image | In place | Files and conversation state on volumes mounted at `/sandbox/workspace` and `/sandbox/artifacts`; the new image replaces the sandbox, as [upgrading agent images](../build-deploy/state.md#upgrading-agent-images) describes |
-| A deployment | A later CLI release that reads its intent record version and, for a Docker or Podman gateway, pins the same gateway image | In place, with the later release's agent images | The same as above |
-| A deployment | A later CLI release with another intent record version or gateway image pin | No; plan, apply, export, and destroy refuse before changing anything | Everything, until you destroy the deployment with the release that created it; copy files out first, because destroy deletes the sandboxes |
+| A deployment | A later CLI release that reads its intent record version, whose providers read its resource schema versions, and, for a Docker or Podman gateway, that pins the same gateway image | In place, with the later release's agent images | The same as above |
+| A deployment | A later CLI release with another intent record version, resource schema version, or gateway image pin | No; the release refuses the state before changing anything | Everything, until you destroy the deployment with the release that created it; copy files out first, because destroy deletes the sandboxes |
 
-Plan and apply refuse a new image that would replace a sandbox without both mounts, before changing anything, unless run with `--discard-sandbox-files`.
+Plan and apply refuse a new image that would replace a sandbox without both paths on volume or bind mounts, or Kubernetes volume mounts, before changing anything, unless run with `--discard-sandbox-files`.
+No release so far has kept a previous release's intent record version, so the second row applies from the first release that does.
 Which conversations a harness resumes from its kept state is listed in [Choosing What to Retain for Each Harness](../build-deploy/state.md#choosing-what-to-retain-for-each-harness).
 
 The providers refuse state recorded under an older version of a resource's schema.
@@ -65,6 +66,7 @@ They do not upgrade it.
 The crate is not published.
 Generate its API reference locally as [the SDK guide](sdk.md#package-distribution-and-api-reference) describes.
 No hosted reference is published.
+`Deployment::plan` and `Deployment::apply` refuse a new image that would delete a sandbox's unmounted files unless `Deployment::with_discarded_sandbox_files(true)` is set.
 
 ## Derived Agent Images
 

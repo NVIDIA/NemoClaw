@@ -217,9 +217,12 @@ fn a_scenario_with_a_long_gateway_delay_runs_in_a_shard_of_its_own() {
 
 /// Whether every module a test file applies is a document that
 /// `nemoclaw export --format hcl` writes, so the scenario also runs against its HCL.
+/// A scenario that overrides a sandbox's image runs against the graph alone,
+/// since only the graph takes overrides.
 fn renders(text: &str) -> bool {
     let modules = references(text);
-    !modules.is_empty()
+    !text.contains("sandbox_images")
+        && !modules.is_empty()
         && modules.iter().all(|module| match input(module) {
             Some(Input::Document(path)) => Document::parse(fs::read(path).unwrap().as_slice())
                 .is_ok_and(|document| nemoclaw_sdk::project::check(&document).is_ok()),
@@ -407,6 +410,9 @@ fn prepare(
     let rendered = nemoclaw_sdk::project::check(&document)
         .is_ok()
         .then(|| (document.clone(), graph.clone(), requirements));
+    // The rendered project is what export writes, so only the graph the
+    // scenario applies takes image overrides.
+    overridable_images(&mut graph);
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join("nemoclaw.tf.json"), graph.to_string()).unwrap();
     fs::write(target.join("nemoclaw.yaml"), &source).unwrap();
@@ -849,13 +855,11 @@ fn check(
         .then(|| "a fixture credential leaked".into())
 }
 
-/// `tofu test` removes what it applied. Deletion follows the harness's
-/// `var.permit_destroy`, which a scenario's last run sets as the SDK's teardown
-/// graph does, and the fixture provider is declared beside the SDK's providers.
-/// A run can give a sandbox another image through `var.sandbox_images`, as a
-/// changed `image.ref` would: every value that names the sandbox's image,
-/// such as its pull and its harness reads, names the variable's instead.
-fn for_tofu_test(graph: &mut Value) {
+/// Let a run give a sandbox another image through `var.sandbox_images`, as a
+/// changed `image.ref` would: every value that names the sandbox's image, such
+/// as its pull and its harness reads, names the variable's instead. An image
+/// two sandboxes share stays as written, since one override would change both.
+fn overridable_images(graph: &mut Value) {
     fn substitute(value: &mut Value, image: &str, expression: &str) {
         match value {
             Value::String(text) if text == image => *text = expression.to_owned(),
@@ -874,12 +878,21 @@ fn for_tofu_test(graph: &mut Value) {
         .flatten()
         .filter_map(|(name, sandbox)| Some((name.clone(), sandbox["image"].as_str()?.to_owned())))
         .collect();
-    for (name, image) in images {
+    for (name, image) in &images {
+        if images.iter().filter(|(_, other)| other == image).count() > 1 {
+            continue;
+        }
         let expression = format!("${{lookup(var.sandbox_images, \"{name}\", \"{image}\")}}");
         for section in ["resource", "data"] {
-            substitute(&mut graph[section], &image, &expression);
+            substitute(&mut graph[section], image, &expression);
         }
     }
+}
+
+/// `tofu test` removes what it applied. Deletion follows the harness's
+/// `var.permit_destroy`, which a scenario's last run sets as the SDK's teardown
+/// graph does, and the fixture provider is declared beside the SDK's providers.
+fn for_tofu_test(graph: &mut Value) {
     for resource in graph["resource"]
         .as_object_mut()
         .unwrap()

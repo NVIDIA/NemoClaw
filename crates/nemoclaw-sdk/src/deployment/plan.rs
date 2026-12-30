@@ -348,17 +348,29 @@ pub(super) fn check_plan(
 /// keep its files and conversations.
 const KEPT_PATHS: [&str; 2] = ["/sandbox/workspace", "/sandbox/artifacts"];
 
-/// Whether OpenShell driver configuration mounts `path`: Docker and Podman
-/// mounts name it as `target`, Kubernetes volume mounts as `mount_path`.
-fn mounts(driver_config: &Value, path: &str) -> bool {
-    match driver_config {
-        Value::Object(fields) => fields.iter().any(|(key, value)| {
-            (matches!(key.as_str(), "target" | "mount_path") && value == path)
-                || mounts(value, path)
-        }),
-        Value::Array(items) => items.iter().any(|item| mounts(item, path)),
-        _ => false,
-    }
+/// Whether OpenShell driver configuration keeps `path` on storage that
+/// outlives the sandbox: a Docker or Podman `volume` or `bind` mount, or a
+/// Kubernetes volume mount, which OpenShell allows only for claims. A `tmpfs`
+/// or `image` mount goes with the sandbox.
+fn keeps(driver_config: &Value, path: &str) -> bool {
+    let at =
+        |target: &Value| target.as_str().map(|target| target.trim_end_matches('/')) == Some(path);
+    let engine = ["docker", "podman"].iter().any(|driver| {
+        driver_config[driver]["mounts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|mount| {
+                matches!(mount["type"].as_str(), Some("volume" | "bind")) && at(&mount["target"])
+            })
+    });
+    let kubernetes = driver_config["kubernetes"]["containers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, container)| container["volume_mounts"].as_array().into_iter().flatten())
+        .any(|mount| at(&mount["mount_path"]));
+    engine || kubernetes
 }
 
 /// Refuse a new image that replaces a sandbox whose files and conversations
@@ -393,7 +405,7 @@ pub(super) fn keep_sandbox_files(plan: &Plan) -> Result<(), Error> {
                 .as_str()
                 .and_then(|config| serde_json::from_str(config).ok())
                 .unwrap_or(Value::Null);
-            (!KEPT_PATHS.iter().all(|path| mounts(&driver_config, path))).then(|| name.to_owned())
+            (!KEPT_PATHS.iter().all(|path| keeps(&driver_config, path))).then(|| name.to_owned())
         })
         .collect();
     if sandboxes.is_empty() {
@@ -1208,7 +1220,12 @@ mod sandbox_file_tests {
     #[test]
     fn a_new_image_cant_replace_a_sandbox_whose_files_arent_on_mounted_volumes() {
         let replace = ["delete", "create"];
-        for driver_config in ["", &docker_mounts(&["/sandbox/workspace"])] {
+        let tmpfs = json!({"docker": {"mounts": [
+            {"type":"tmpfs", "target":"/sandbox/workspace"},
+            {"type":"volume", "source":"data", "target":"/sandbox/artifacts"}
+        ]}})
+        .to_string();
+        for driver_config in ["", &docker_mounts(&["/sandbox/workspace"]), &tmpfs] {
             let error = keep_sandbox_files(&sandbox(&replace, Some((OLD, driver_config)), NEW))
                 .unwrap_err();
             assert!(
@@ -1221,7 +1238,7 @@ mod sandbox_file_tests {
     #[test]
     fn a_new_image_replaces_a_sandbox_that_keeps_its_files_on_mounted_volumes() {
         let replace = ["delete", "create"];
-        let docker = docker_mounts(&["/sandbox/workspace", "/sandbox/artifacts"]);
+        let docker = docker_mounts(&["/sandbox/workspace/", "/sandbox/artifacts"]);
         let kubernetes = json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
             {"name":"data", "mount_path":"/sandbox/workspace", "sub_path":"workspace"},
             {"name":"data", "mount_path":"/sandbox/artifacts", "sub_path":"artifacts"}
