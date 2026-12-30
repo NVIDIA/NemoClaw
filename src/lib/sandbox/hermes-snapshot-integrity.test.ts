@@ -19,9 +19,11 @@ const mocks = vi.hoisted(() => ({
   stopSandbox: vi.fn(),
   lifecycle: vi.fn(),
   probe: vi.fn(),
+  completion: vi.fn(),
 }));
 vi.mock("../adapters/sandbox/ordinary-command", () => ({
-  executeOrdinarySandboxArgvCommand: mocks.probe,
+  executeOrdinarySandboxArgvCommand: (name: string, command: string[], ...rest: unknown[]) =>
+    (command[0] === "curl" ? mocks.probe : mocks.completion)(name, command, ...rest),
 }));
 vi.mock("../onboard/runtime-provider/current", () => ({ CURRENT_RUNTIME_PROVIDER_BUNDLES: [] }));
 vi.mock("../onboard/runtime-provider/registry", () => ({
@@ -98,6 +100,7 @@ describe("Hermes snapshot target authority", () => {
     mocks.stopSandbox.mockResolvedValue({ kind: "accepted" });
     mocks.startSandbox.mockResolvedValue({ kind: "accepted" });
     mocks.probe.mockResolvedValue(probeResponse());
+    mocks.completion.mockResolvedValue(probeResponse(""));
   });
 
   it("holds fresh startup before archive copy and publishes exact bytes before release", async () => {
@@ -409,6 +412,19 @@ describe("Hermes snapshot target authority", () => {
     expect(mocks.probe).toHaveBeenCalledTimes(4);
     expect(mocks.startSandbox).toHaveBeenCalledOnce();
     expect(actions().filter((value) => value === "release")).toHaveLength(1);
+  });
+
+  it("waits for the entrypoint to finish startup after the API is healthy", async () => {
+    vi.useFakeTimers();
+    const prepared = await begin();
+    await prepared.publish(inputs);
+    await prepared.release();
+    mocks.completion.mockResolvedValueOnce(probeResponse("", 1));
+    const verification = prepared.assertReleased();
+    await vi.runAllTimersAsync();
+    await expect(verification).resolves.toBeUndefined();
+    expect(mocks.completion).toHaveBeenCalledTimes(2);
+    expect(mocks.completion.mock.calls[0]![1].at(-1)).toContain("hermes-startup-completion.py");
   });
 
   it.each([
