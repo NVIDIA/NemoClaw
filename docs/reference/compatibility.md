@@ -45,6 +45,17 @@ NemoClaw Agent Configs doesn't migrate state between alpha releases.
 A release refuses state written by a release with another intent record format, without changing it: "deployment state was written by a different NemoClaw release (intent record version N; this release reads M); keep using the CLI bundle that created the deployment, or destroy it with that bundle and create a new deployment; state retained".
 Keep the release that created a deployment until you have destroyed it, then create a new deployment with the new release, using a fresh `metadata.uid` and state directory.
 
+### Supported Upgrade Paths
+
+| From | To | Supported | What stays |
+|---|---|---|---|
+| A deployment | The same CLI release with a newer agent image | In place | Files and conversation state on volumes mounted at `/sandbox/workspace` and `/sandbox/artifacts`; the new image replaces the sandbox, as [upgrading agent images](../build-deploy/state.md#upgrading-agent-images) describes |
+| A deployment | A later CLI release that reads its intent record version and, for a Docker or Podman gateway, pins the same gateway image | In place, with the later release's agent images | The same as above |
+| A deployment | A later CLI release with another intent record version or gateway image pin | No; plan, apply, export, and destroy refuse before changing anything | Everything, until you destroy the deployment with the release that created it; copy files out first, because destroy deletes the sandboxes |
+
+Plan and apply refuse a new image that would replace a sandbox without both mounts, before changing anything, unless run with `--discard-sandbox-files`.
+Which conversations a harness resumes from its kept state is listed in [Choosing What to Retain for Each Harness](../build-deploy/state.md#choosing-what-to-retain-for-each-harness).
+
 The providers refuse state recorded under an older version of a resource's schema.
 They do not upgrade it.
 

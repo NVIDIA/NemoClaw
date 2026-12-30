@@ -22,6 +22,13 @@ pub enum Error {
         "Docker model service '{service}' is preserved by updatePolicy: Preserve; replacing a running or incompletely observed container requires explicit updatePolicy: Recreate, which permits downtime if the replacement cannot start; resources retained"
     )]
     DockerModelUpdateRefused { service: String },
+    /// A new image would replace sandboxes whose files and conversations
+    /// aren't on mounted volumes, so the replacement would delete them.
+    #[error(
+        "a new image replaces sandbox {}, deleting its files and conversations, because /sandbox/workspace and /sandbox/artifacts aren't on mounted volumes; accept the loss explicitly to replace it; resources retained",
+        sandboxes.join(", ")
+    )]
+    SandboxFilesNotKept { sandboxes: Vec<String> },
     #[error("gateway is incompatible with this configuration: {0}")]
     GatewayIncompatible(String),
     /// The gateway's Helm release exists without a binding. The atomic

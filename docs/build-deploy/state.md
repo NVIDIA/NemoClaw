@@ -224,6 +224,23 @@ Keep the source volumes and the original harness version until the destination c
 Protect native homes and artifacts as credential-bearing data.
 Volume retention is separate from credential revocation.
 
+## Upgrading Agent Images
+
+An agent runtime upgrade changes the sandbox's `image.ref` to a newer image, such as the image a later release's `version-pins.json` lists or a [derived image](derived-images.md) rebuilt on it.
+A new image replaces the sandbox.
+The new sandbox mounts the same volumes, so files on them stay, and harnesses that keep state find their native home again, as [Choosing What to Retain for Each Harness](#choosing-what-to-retain-for-each-harness) lists.
+Files elsewhere in the sandbox are deleted.
+
+Plan and apply refuse a new image for a sandbox unless its current configuration mounts both `/sandbox/workspace` and `/sandbox/artifacts`, and they change nothing.
+The error names each such sandbox.
+To keep its files through later upgrades, copy the files you need out through [native access](../agents-inference/interfaces.md), add the [mounts](#keeping-agent-files-on-mounted-volumes), which also replaces the sandbox, and then change the image.
+To replace it anyway, deleting its files and conversations, run plan and apply with `--discard-sandbox-files`.
+Other changes that replace a sandbox, such as its agent configuration or CPU and memory limits, aren't refused; review the plan before applying them.
+An [OpenTofu project written by export](../reference/compatibility.md#written-opentofu-projects) doesn't make this check.
+
+A later CLI release can apply the new image to the same deployment only when it reads the deployment's state, as [deployment-state compatibility](../reference/compatibility.md#deployment-state) describes.
+Otherwise, upgrade the image with the CLI that created the deployment.
+
 ## Configuration Export and Agent Data
 
 Export produces checked desired-state YAML with credential references.

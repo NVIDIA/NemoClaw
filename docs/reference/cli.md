@@ -213,6 +213,7 @@ Each option applies to the commands in its scope:
 | `--write-only` | `onboard` | Save deployment YAML without loading a bundle, touching `--state-dir`, or running `plan` or `apply`. |
 | `--output FORMAT`, `-o FORMAT` | `plan`, `apply`, `destroy` | Select `text` (default) or `json`, including destroy previews. |
 | `--non-interactive` | `plan`, `apply` | Resolve credentials from `NAME` or the file that `NAME_FILE` names. Fail instead of prompting for unresolved required references. |
+| `--discard-sandbox-files` | `plan`, `apply` | Let a new image replace a sandbox whose `/sandbox/workspace` and `/sandbox/artifacts` aren't on mounted volumes, deleting its files and conversations. Without it, plan and apply refuse that replacement before changing anything; see [upgrading agent images](../build-deploy/state.md#upgrading-agent-images). |
 | `--destroy` | `plan` | Preview destroy. Cannot be combined with a YAML input. |
 | `--help`, `-h` | CLI and subcommands | Display help. |
 | `--version`, `-V` | CLI | Display the CLI version. |

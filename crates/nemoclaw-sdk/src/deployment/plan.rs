@@ -344,6 +344,65 @@ pub(super) fn check_plan(
     }
     Ok(changes)
 }
+/// The paths that must be on mounted volumes for a sandbox's replacement to
+/// keep its files and conversations.
+const KEPT_PATHS: [&str; 2] = ["/sandbox/workspace", "/sandbox/artifacts"];
+
+/// Whether OpenShell driver configuration mounts `path`: Docker and Podman
+/// mounts name it as `target`, Kubernetes volume mounts as `mount_path`.
+fn mounts(driver_config: &Value, path: &str) -> bool {
+    match driver_config {
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            (matches!(key.as_str(), "target" | "mount_path") && value == path)
+                || mounts(value, path)
+        }),
+        Value::Array(items) => items.iter().any(|item| mounts(item, path)),
+        _ => false,
+    }
+}
+
+/// Refuse a new image that replaces a sandbox whose files and conversations
+/// aren't on mounted volumes, since the replacement deletes them. A sandbox
+/// replaced for another reason, such as an agent configuration change, is
+/// left to the plan's review.
+pub(super) fn keep_sandbox_files(plan: &Plan) -> Result<(), Error> {
+    let sandboxes: Vec<String> = plan
+        .resource_changes
+        .iter()
+        .filter_map(|change| {
+            if change.mode.as_deref() == Some("data") {
+                return None;
+            }
+            let name = change.address.strip_prefix("openshell_sandbox.")?;
+            let (before, after) = (&change.change.before, &change.change.after);
+            let replaced = ["delete", "create"].iter().all(|action| {
+                change
+                    .change
+                    .actions
+                    .iter()
+                    .any(|planned| planned == action)
+            });
+            if change.deposed.is_some()
+                || !replaced
+                || before.is_null()
+                || before["image"] == after["image"]
+            {
+                return None;
+            }
+            let driver_config = before["driver_config_json"]
+                .as_str()
+                .and_then(|config| serde_json::from_str(config).ok())
+                .unwrap_or(Value::Null);
+            (!KEPT_PATHS.iter().all(|path| mounts(&driver_config, path))).then(|| name.to_owned())
+        })
+        .collect();
+    if sandboxes.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::SandboxFilesNotKept { sandboxes })
+    }
+}
+
 pub(super) fn check_destroy_plan(
     plan: &Plan,
     allowed: &BTreeMap<String, Row>,
@@ -1116,5 +1175,69 @@ mod nested_discovery_tests {
         assert_eq!(deferred.len(), 2);
         assert!(deferred.iter().any(|message| message.contains("Fabric")));
         assert!(deferred.iter().any(|message| message.contains("Gateway")));
+    }
+}
+
+#[cfg(test)]
+mod sandbox_file_tests {
+    use super::*;
+
+    const OLD: &str = "registry.example/agent@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    const NEW: &str = "registry.example/agent@sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+    fn docker_mounts(targets: &[&str]) -> String {
+        let mounts: Vec<Value> = targets
+            .iter()
+            .map(|target| json!({"type":"volume", "source":"data", "target":target, "read_only":false}))
+            .collect();
+        json!({"docker": {"mounts": mounts}}).to_string()
+    }
+
+    fn sandbox(actions: &[&str], before: Option<(&str, &str)>, image: &str) -> Plan {
+        let before = before.map_or(
+            Value::Null,
+            |(image, driver_config)| json!({"image": image, "driver_config_json": driver_config}),
+        );
+        serde_json::from_value(json!({"resource_changes":[{
+            "mode":"managed", "address":"openshell_sandbox.assistant",
+            "change":{"actions":actions, "before":before, "after":{"image":image}}
+        }]}))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_new_image_cant_replace_a_sandbox_whose_files_arent_on_mounted_volumes() {
+        let replace = ["delete", "create"];
+        for driver_config in ["", &docker_mounts(&["/sandbox/workspace"])] {
+            let error = keep_sandbox_files(&sandbox(&replace, Some((OLD, driver_config)), NEW))
+                .unwrap_err();
+            assert!(
+                matches!(&error, Error::SandboxFilesNotKept { sandboxes } if sandboxes == &["assistant"]),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_image_replaces_a_sandbox_that_keeps_its_files_on_mounted_volumes() {
+        let replace = ["delete", "create"];
+        let docker = docker_mounts(&["/sandbox/workspace", "/sandbox/artifacts"]);
+        let kubernetes = json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
+            {"name":"data", "mount_path":"/sandbox/workspace", "sub_path":"workspace"},
+            {"name":"data", "mount_path":"/sandbox/artifacts", "sub_path":"artifacts"}
+        ]}}}})
+        .to_string();
+        for driver_config in [docker, kubernetes] {
+            keep_sandbox_files(&sandbox(&replace, Some((OLD, &driver_config)), NEW)).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_a_new_image_on_an_existing_sandbox_is_refused() {
+        // The same image replaced for another reason, a new sandbox, and an
+        // in-place update aren't upgrades of the sandbox's image.
+        keep_sandbox_files(&sandbox(&["delete", "create"], Some((OLD, "")), OLD)).unwrap();
+        keep_sandbox_files(&sandbox(&["create"], None, NEW)).unwrap();
+        keep_sandbox_files(&sandbox(&["update"], Some((OLD, "")), OLD)).unwrap();
     }
 }

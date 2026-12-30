@@ -1344,6 +1344,22 @@ pub(crate) fn render_error(
                 )
             }
         ))),
+        Some(Error::SandboxFilesNotKept { sandboxes }) => Some(Cow::Owned(format!(
+            "Copy any files you need out of the sandbox first. To keep files and conversations through later image changes, mount volumes at /sandbox/workspace and /sandbox/artifacts in {}; adding mounts also replaces the sandbox. See {}. To replace it now, deleting its files and conversations: {}",
+            sandboxes
+                .iter()
+                .map(|sandbox| format!("spec.sandboxes.{sandbox}.driverConfig"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            documentation_url("docs/build-deploy/state.md#keeping-agent-files-on-mounted-volumes"),
+            context.follow_up_command(
+                &format!(
+                    "{} --discard-sandbox-files",
+                    context.operation.to_lowercase()
+                ),
+                context.input.as_deref(),
+            ),
+        ))),
         Some(Error::DockerModelUpdateRefused { service }) => Some(Cow::Owned(format!(
             "To replace the running model container, set spec.services.{service}.updatePolicy: Recreate and apply again; the model is unavailable until the replacement starts. See {}.",
             documentation_url(
@@ -2553,6 +2569,29 @@ mod tests {
             json["remainingState"],
             "Resource state is not confirmed. Changes may already have been made; preserve the deployment state directory."
         );
+    }
+
+    #[test]
+    fn unkept_sandbox_file_refusal_says_how_to_keep_or_discard_them() {
+        for command in ["plan", "apply"] {
+            let cli = Cli::try_parse_from(["nemoclaw", command, "spark.yaml"]).unwrap();
+            let context = RenderContext::new(&cli);
+            let error = Error::SandboxFilesNotKept {
+                sandboxes: vec!["assistant".into()],
+            };
+            let json: Value =
+                serde_json::from_str(&render_error(&error, OutputFormat::Json, &context)).unwrap();
+            let help = json["help"].as_str().unwrap();
+            for expected in [
+                "spec.sandboxes.assistant.driverConfig",
+                "docs/build-deploy/state.md#keeping-agent-files-on-mounted-volumes",
+                &format!("nemoclaw {command} --discard-sandbox-files"),
+            ] {
+                assert!(help.contains(expected), "missing {expected}: {help}");
+            }
+            let text = render_error(&error, OutputFormat::Text, &context);
+            assert!(text.contains(help), "{text}");
+        }
     }
 
     #[test]

@@ -852,7 +852,18 @@ fn check(
 /// `tofu test` removes what it applied. Deletion follows the harness's
 /// `var.permit_destroy`, which a scenario's last run sets as the SDK's teardown
 /// graph does, and the fixture provider is declared beside the SDK's providers.
+/// A run can give a sandbox another image through `var.sandbox_images`, as a
+/// changed `image.ref` would.
 fn for_tofu_test(graph: &mut Value) {
+    if let Some(sandboxes) = graph["resource"]["openshell_sandbox"].as_object_mut() {
+        for (name, sandbox) in sandboxes {
+            if let Some(image) = sandbox["image"].as_str() {
+                sandbox["image"] = json!(format!(
+                    "${{lookup(var.sandbox_images, \"{name}\", \"{image}\")}}"
+                ));
+            }
+        }
+    }
     for resource in graph["resource"]
         .as_object_mut()
         .unwrap()

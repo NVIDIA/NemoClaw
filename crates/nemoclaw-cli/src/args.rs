@@ -96,6 +96,9 @@ pub(crate) enum Command {
         /// Fail instead of prompting for missing credential values.
         #[arg(long)]
         non_interactive: bool,
+        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on mounted volumes, deleting their files and conversations.
+        #[arg(long)]
+        discard_sandbox_files: bool,
     },
     /// Apply a configuration read from a file or standard input.
     #[command(
@@ -111,6 +114,9 @@ pub(crate) enum Command {
         /// Fail instead of prompting for missing credential values.
         #[arg(long)]
         non_interactive: bool,
+        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on mounted volumes, deleting their files and conversations.
+        #[arg(long)]
+        discard_sandbox_files: bool,
     },
     /// Export observed configuration without secret values, or write OpenTofu projects in HCL with --format hcl.
     #[command(
