@@ -10,7 +10,6 @@ import {
   NemoClawManagedVllmServingSchema,
   NemoClawOllamaServingSchema,
   CredentialEnvironmentReferenceNameSchema,
-  ImmutableImageReferenceSchema,
   InferenceEndpointSchema,
   LocalResourceNameSchema,
   NemoClawInferenceApiSchema,
@@ -26,6 +25,7 @@ import {
   SandboxNameSchema,
   TcpPortSchema,
   isCredentialEnvironmentReferenceName,
+  isImmutableImageReference,
   isValidNemoClawBoundedText,
   isValidNemoClawInferenceEndpoint,
   isValidNemoClawSandboxName,
@@ -113,6 +113,50 @@ export const EXPORT_REGISTRY_EVIDENCE_KEYS = [
 type ObservedExportRegistryKey = (typeof EXPORT_REGISTRY_EVIDENCE_KEYS)[number];
 
 export type ObservedExportRegistry = DeepReadonly<Pick<SandboxEntry, ObservedExportRegistryKey>>;
+
+/**
+ * True for a NemoClaw sandbox whose image was built on the user's machine. Older releases built
+ * every image there and recorded no workload. A published image always has a digest.
+ */
+export function hasLocallyBuiltImage(
+  entry: Pick<ObservedExportRegistry, "fromDockerfile" | "imageTag" | "workload">,
+): boolean {
+  if (entry.fromDockerfile) return false;
+  return entry.workload === undefined
+    ? !isImmutableImageReference(entry.imageTag)
+    : entry.workload.kind === "legacy-dockerfile";
+}
+
+const PROXY_SETTINGS = ["NEMOCLAW_PROXY_HOST", "NEMOCLAW_PROXY_PORT"];
+/**
+ * The settings that a locally built image holds as environment variables, by agent. A published
+ * image keeps the same settings in its recorded startup profile instead.
+ */
+const BUILT_SANDBOX_SETTINGS: Readonly<Record<string, readonly string[]>> = {
+  openclaw: [
+    ...PROXY_SETTINGS,
+    "NEMOCLAW_AGENT_HEARTBEAT_EVERY",
+    "NEMOCLAW_AGENT_TIMEOUT",
+    "NEMOCLAW_CONTEXT_WINDOW",
+    "NEMOCLAW_EXTRA_AGENTS_JSON_B64",
+    "NEMOCLAW_INFERENCE_INPUTS",
+    "NEMOCLAW_MAX_TOKENS",
+    "NEMOCLAW_OPENCLAW_OTEL",
+    "NEMOCLAW_OPENCLAW_OTEL_ENDPOINT",
+    "NEMOCLAW_OPENCLAW_OTEL_SAMPLE_RATE",
+    "NEMOCLAW_OPENCLAW_OTEL_SERVICE_NAME",
+    "NEMOCLAW_REASONING",
+    "NEMOCLAW_REASONING_EFFORT",
+  ],
+  hermes: [...PROXY_SETTINGS, "NEMOCLAW_CONTEXT_WINDOW"],
+  "langchain-deepagents-code": [...PROXY_SETTINGS, "NEMOCLAW_REASONING_EFFORT"],
+};
+
+export function builtSandboxSettingNames(agent: string | null | undefined): readonly string[] {
+  return BUILT_SANDBOX_SETTINGS[agent ?? ""] ?? [];
+}
+
+export type BuiltSandboxSettings = Readonly<Record<string, string>>;
 
 function hasNativeLocalExportCredential(
   entry: ObservedExportRegistry,
@@ -357,6 +401,7 @@ export type ExportSnapshotReadStage =
   | "gateway-binding"
   | "sandbox-inventory"
   | "sandbox-identity"
+  | "sandbox-settings"
   | "inference-route"
   | "provider-metadata"
   | "web-search-provider"
@@ -381,6 +426,8 @@ export type RawExportSnapshot =
       sandboxName: string;
       registry: ObservedExportRegistry;
       sandbox: ObservedExportSandboxIdentity;
+      /** Present only when the sandbox image was built on this machine. */
+      builtSettings?: BuiltSandboxSettings;
       gateway: ObservedExportGateway;
       inference: ObservedExportInference;
       webSearchProvider?: ObservedExportWebSearchProvider;
@@ -538,10 +585,7 @@ const exportSourceFields = {
   tools: Type.Optional(ExportAgentToolsSchema),
   agentTooling: Type.Optional(VerifiedExportAgentToolingSchema),
   auth: Type.Optional(Type.Object({ method: Type.Literal("api-key") })),
-  runtime: Type.Object({
-    provider: RuntimeProviderSchema,
-    imageRef: ImmutableImageReferenceSchema,
-  }),
+  runtime: Type.Object({ provider: RuntimeProviderSchema }),
   gateway: Type.Object({ name: LocalResourceNameSchema, port: TcpPortSchema }),
   proxy: Type.Optional(NemoClawManagedProxyConfigSchema),
   inference: ExportInferenceSchema,

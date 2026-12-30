@@ -98,6 +98,7 @@ const LIVE_READ_SOURCE_LABELS = {
   "gateway-binding": "registered gateway binding",
   "sandbox-inventory": "live sandbox inventory",
   "sandbox-identity": "live sandbox identity",
+  "sandbox-settings": "settings in the sandbox container",
   "inference-route": "live gateway inference route",
   "provider-metadata": "live inference provider metadata",
   "web-search-provider": "live web-search provider metadata",

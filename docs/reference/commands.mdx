@@ -386,10 +386,10 @@ If either identity cannot be verified, do not remove files by name alone.
 Do not remove the requested output file to clean up a temporary link.
 
 Version 1 exports Docker-managed OpenClaw sandboxes and canonical managed Hermes or LangChain Deep Agents Code sandboxes in the default workspace.
-Supported sandboxes use an immutable managed image, a NemoClaw-owned gateway, and an explicit representable policy.
-If the sandbox uses an image that was built on the machine, for example by an older NemoClaw version, the command asks you to rebuild it.
-Run `$$nemoclaw <name> rebuild` to move the sandbox to the published image, then export again.
-A rebuild keeps a custom image, so a sandbox created with `--from` or `--from-image` remains unsupported.
+Supported sandboxes use a NemoClaw image, a NemoClaw-owned gateway, and an explicit representable policy.
+The exported configuration uses v1's own image, so the source sandbox's image is never exported.
+A sandbox whose image was built on the machine, for example by an older NemoClaw version, exports without a rebuild.
+A sandbox created with `--from` or `--from-image` isn't supported, because v1 would not run what your image adds.
 Their inference is hosted external inference, the native NVIDIA hosted provider with its default endpoint, attached Ollama, or, for OpenClaw and Hermes, verified managed vLLM, as described below.
 When the source sandbox has a GPU, the export writes `gpus: 1`, which gives the agent's own tools one GPU.
 This is separate from the GPU that a model service uses.

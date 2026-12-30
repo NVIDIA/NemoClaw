@@ -1272,7 +1272,7 @@ describe("live export snapshot reader", () => {
       attempts: 1,
       source: {
         inference: { endpoint },
-        runtime: { imageRef },
+        runtime: { provider: "docker" },
         sandboxName: "alpha",
       },
     });

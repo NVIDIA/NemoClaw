@@ -6,8 +6,7 @@ import type { SandboxEntry } from "../../state/registry/types";
 import { type ExportConfigBuildIdentity, buildExportConfig } from "./export-document";
 import { exportMessaging } from "./export-messaging-document";
 import { exportOmissions } from "./export-omissions";
-import { braveSnapshot, entry, snapshot, verify } from "./export-source-test-fixture";
-import { classifyExportRegistry } from "./verify-export-source";
+import { braveSnapshot, snapshot, verify } from "./export-source-test-fixture";
 
 const identity = {
   documentName: "alpha",
@@ -68,26 +67,5 @@ describe("sandbox GPU export (#15307)", () => {
     const { spec, report } = exported(snapshot(), { sandboxGpuEnabled: false });
     expect(spec.sandboxes.alpha).not.toHaveProperty("gpus");
     expect(report).toEqual([]);
-  });
-});
-
-describe("sandbox image export (#15307)", () => {
-  const local = {
-    kind: "legacy-dockerfile",
-    schemaVersion: 1,
-    reference: "local:1",
-    shared: false,
-  };
-
-  it.each([
-    ["was built on this machine", { workload: local }, true],
-    ["has no image record", { workload: undefined }, true],
-    ["is a custom image", { workload: local, fromDockerfile: "/tmp/Dockerfile" }, false],
-  ])("offers a rebuild only when it can help: the image %s", (_case, overrides, rebuild) => {
-    const image = classifyExportRegistry(entry(overrides as Partial<SandboxEntry>)).filter(
-      ({ field }) => field === "spec.sandboxes[].runtime.image",
-    );
-    expect(image).toHaveLength(1);
-    expect(image[0]!.diagnostic.includes("Rebuild the sandbox")).toBe(rebuild);
   });
 });

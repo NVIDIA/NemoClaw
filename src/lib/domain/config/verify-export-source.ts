@@ -49,6 +49,7 @@ import {
   exportHostMountDeclarations,
   exportWebSearchBinding,
   exportNativeInferenceReceipt,
+  hasLocallyBuiltImage,
   normalizedHermesToolGateways,
 } from "./export-evidence";
 import {
@@ -61,8 +62,9 @@ import {
   verifiedMessagingChannels,
 } from "./export-messaging";
 import { policyRepresentationFindings } from "./export-policy-representation";
-import { inspectAgentInterfaces } from "./verify-agent-interfaces";
+import { inspectAgentInterfaces, registeredDashboard } from "./verify-agent-interfaces";
 import type {
+  BuiltSandboxSettings,
   CanonicalExportPolicy,
   ExportFinding,
   ExportSourceFailureCategory,
@@ -484,28 +486,15 @@ function classifyRegistryProvenance(entry: ObservedExportRegistry): ExportFindin
   return findings;
 }
 
-const REBUILD_FOR_PUBLISHED_IMAGE =
-  "Rebuild the sandbox to use the published NemoClaw image, then export again.";
-
 function classifyWorkload(entry: ObservedExportRegistry): ExportFinding[] {
+  // The export writes v1's own image, so a locally built Classic image needs no check.
+  if (hasLocallyBuiltImage(entry)) return [];
   if (!entry.workload) {
     return [
       finding(
         "spec.sandboxes[].runtime.image",
         "missing-provenance",
-        entry.fromDockerfile
-          ? "A managed immutable workload receipt is required."
-          : `NemoClaw has no image record for this sandbox. ${REBUILD_FOR_PUBLISHED_IMAGE}`,
-      ),
-    ];
-  }
-  // A rebuild keeps a custom image, so only a stock image that was built locally can move.
-  if (entry.workload.kind === "legacy-dockerfile" && !entry.fromDockerfile) {
-    return [
-      finding(
-        "spec.sandboxes[].runtime.image",
-        "unsupported",
-        `This sandbox uses an image that was built on this machine. ${REBUILD_FOR_PUBLISHED_IMAGE}`,
+        "A managed immutable workload receipt is required.",
       ),
     ];
   }
@@ -514,7 +503,7 @@ function classifyWorkload(entry: ObservedExportRegistry): ExportFinding[] {
       finding(
         "spec.sandboxes[].runtime.image",
         "unsupported",
-        "V1 export requires a managed immutable release image.",
+        "This sandbox uses a custom image. V1 runs its own image, so the export would lose what the custom image adds.",
       ),
     ];
   }
@@ -631,6 +620,7 @@ function exportRouteEndpoint(entry: ObservedExportRegistry): string | undefined 
 function expectedManagedStartupProfile(
   entry: ObservedExportRegistry,
   messagingPlan: SandboxMessagingPlan | null,
+  environment: BuiltSandboxSettings = {},
 ): ManagedStartupProfile {
   if (!isSupportedExportAgent(entry.agent)) {
     throw new Error("The agent is unsupported.");
@@ -674,9 +664,22 @@ function expectedManagedStartupProfile(
     messagingPlan,
     dcodeAutoApprovalMode: deepAgentsApprovalMode(agent),
     observabilityEnabled: deepAgentsObservability(agent),
-    environment: {},
+    environment: { ...environment },
     corporateCa: null,
   }).profile;
+}
+
+/** The startup profile that a published image would record for a sandbox built on this machine. */
+function locallyBuiltProfile(
+  entry: ObservedExportRegistry,
+  settings: BuiltSandboxSettings,
+): ManagedStartupProfile {
+  const base = expectedManagedStartupProfile(entry, null, settings);
+  const plan = readMessagingPlan(entry, messagingHydrationEnvironment(base));
+  return {
+    ...(plan ? expectedManagedStartupProfile(entry, plan, settings) : base),
+    dashboard: registeredDashboard(entry, base.dashboard),
+  };
 }
 
 function exportedObservability(
@@ -1672,42 +1675,60 @@ function validateAgreement(
   ];
 }
 
-function inspectWorkload(
-  entry: ObservedExportRegistry,
-  serving: ManagedVllmExportServing | undefined,
-) {
-  let authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null = null;
-  const findings: ExportFinding[] = [];
-  if (entry.workload?.kind === "managed-image") {
-    try {
-      authority = readManagedWorkloadAuthority(entry);
-      if (authority) {
-        if (
-          authority.profile.agentConfig.agent === "openclaw" &&
-          authority.profile.agentConfig.extraAgents.agents.length > 0
-        ) {
-          findings.push(
-            finding(
-              "spec.sandboxes[].agent",
-              "unsupported",
-              "V1alpha1 export does not support an OpenClaw sandbox with secondary agents.",
-            ),
-          );
-        } else {
-          findings.push(...classifyManagedStartupProfile(entry, authority.profile, serving));
-        }
-      }
-    } catch {
-      findings.push(
+interface SandboxSettings {
+  readonly profile: ManagedStartupProfile;
+  readonly corporateCa: boolean;
+}
+
+function readSandboxSettings(snapshot: QualifiedExportSnapshot): SandboxSettings | null {
+  const { registry: entry, builtSettings } = snapshot;
+  const authority = readManagedWorkloadAuthority(entry);
+  if (authority) return { profile: authority.profile, corporateCa: authority.corporateCa !== null };
+  if (!hasLocallyBuiltImage(entry)) return null;
+  if (!builtSettings) throw new Error("The settings of the locally built sandbox are missing.");
+  return { profile: locallyBuiltProfile(entry, builtSettings), corporateCa: false };
+}
+
+function classifySandboxSettings(
+  { registry: entry, inference }: QualifiedExportSnapshot,
+  profile: ManagedStartupProfile,
+): ExportFinding[] {
+  const { agentConfig } = profile;
+  if (agentConfig.agent === "openclaw" && agentConfig.extraAgents.agents.length > 0) {
+    return [
+      finding(
+        "spec.sandboxes[].agent",
+        "unsupported",
+        "V1alpha1 export does not support an OpenClaw sandbox with secondary agents.",
+      ),
+    ];
+  }
+  const serving = inference.managedServing?.serving;
+  return classifyManagedStartupProfile(entry, profile, serving);
+}
+
+function inspectSandboxSettings(snapshot: QualifiedExportSnapshot): {
+  readonly settings: SandboxSettings | null;
+  readonly findings: ExportFinding[];
+} {
+  try {
+    const settings = readSandboxSettings(snapshot);
+    return {
+      settings,
+      findings: settings ? classifySandboxSettings(snapshot, settings.profile) : [],
+    };
+  } catch {
+    return {
+      settings: null,
+      findings: [
         finding(
           "source.workload",
           "missing-provenance",
-          "The managed workload authority could not be verified.",
+          "The sandbox's recorded settings could not be verified.",
         ),
-      );
-    }
+      ],
+    };
   }
-  return { authority, findings };
 }
 
 function projectVerifiedInference(
@@ -1749,24 +1770,16 @@ function projectVerifiedWebSearch(entry: ObservedExportRegistry) {
   };
 }
 
-function projectVerifiedMessaging(
-  entry: ObservedExportRegistry,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
-) {
-  if (!authority) return {};
-  const plan = readMessagingPlan(entry, messagingHydrationEnvironment(authority.profile));
+function projectVerifiedMessaging(entry: ObservedExportRegistry, profile: ManagedStartupProfile) {
+  const plan = readMessagingPlan(entry, messagingHydrationEnvironment(profile));
   return plan ? { messaging: { channels: verifiedMessagingChannels(plan) } } : {};
 }
 
-function projectVerifiedTools(
-  _entry: ObservedExportRegistry,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
-) {
-  if (authority === null) return {};
-  const enabledGateways = authority.profile.tools.enabledGateways;
+function projectVerifiedTools({ tools }: ManagedStartupProfile) {
+  const { disclosure, enabledGateways } = tools;
   return {
     tools: {
-      disclosure: authority.profile.tools.disclosure,
+      disclosure,
       ...(enabledGateways.length > 0 ? { enabledGateways } : {}),
     },
   };
@@ -1783,13 +1796,9 @@ function verifiedHermesAuth(entry: ObservedExportRegistry) {
     : {};
 }
 
-function projectHostSettings(
-  entry: ObservedExportRegistry,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
-) {
-  if (!authority) return {};
-  const interfaces = inspectAgentInterfaces(entry, authority.profile).interfaces;
-  const proxy = authority.profile.proxy;
+function projectHostSettings(entry: ObservedExportRegistry, profile: ManagedStartupProfile) {
+  const interfaces = inspectAgentInterfaces(entry, profile).interfaces;
+  const { proxy } = profile;
   return {
     ...(interfaces ? { interfaces } : {}),
     ...(!hasEqualJsonStructure(proxy, expectedManagedStartupProfile(entry, null).proxy)
@@ -1806,14 +1815,14 @@ function projectVerifiedSandboxGpu(entry: ObservedExportRegistry) {
 function completeVerifiedSource(
   requestedSandboxName: string,
   snapshot: QualifiedExportSnapshot,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
+  { profile, corporateCa }: SandboxSettings,
   policy: CanonicalExportPolicy,
   agentTooling: VerifiedExportSource["agentTooling"],
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
-  const observability = authority ? exportedObservability(authority.profile) : undefined;
+  const observability = exportedObservability(profile);
   const selected = normalizeInferenceSelection(entry);
-  const settings = authority ? projectAgentSettings(authority.profile) : {};
+  const settings = projectAgentSettings(profile);
   const values = {
     ...(observability ? { observability } : {}),
     ...(agentTooling ? { agentTooling } : {}),
@@ -1821,12 +1830,12 @@ function completeVerifiedSource(
     agent: entry.agent,
     ...projectVerifiedExecution(settings),
     ...projectVerifiedWebSearch(entry),
-    ...projectVerifiedMessaging(entry, authority),
+    ...projectVerifiedMessaging(entry, profile),
     ...verifiedHermesAuth(entry),
-    runtime: { provider: entry.openshellDriver, imageRef: authority?.receipt.reference },
+    runtime: { provider: entry.openshellDriver },
     gateway: { name: snapshot.gateway.name, port: snapshot.gateway.port },
-    ...projectVerifiedTools(entry, authority),
-    ...projectHostSettings(entry, authority),
+    ...projectVerifiedTools(profile),
+    ...projectHostSettings(entry, profile),
     ...projectVerifiedHostMounts(entry),
     ...projectVerifiedSandboxGpu(entry),
     inference: projectVerifiedInference(snapshot, selected, settings),
@@ -1843,7 +1852,7 @@ function completeVerifiedSource(
   return {
     kind: "verified",
     source,
-    ...(authority?.corporateCa ? { corporateCaOmitted: true as const } : {}),
+    ...(corporateCa ? { corporateCaOmitted: true as const } : {}),
   };
 }
 
@@ -1859,11 +1868,8 @@ export function verifyExportSource(
     snapshot,
     tooling.expectedExtraProviders,
   );
-  const { authority, findings: workloadFindings } = inspectWorkload(
-    entry,
-    snapshot.inference.managedServing?.serving,
-  );
-  findings.push(...workloadFindings);
+  const { settings, findings: settingsFindings } = inspectSandboxSettings(snapshot);
+  findings.push(...settingsFindings);
   for (const toolingFinding of tooling.findings) {
     const duplicate = findings.some(
       (existing) =>
@@ -1884,13 +1890,8 @@ export function verifyExportSource(
     );
   }
   if (policy) findings.push(...policyRepresentationFindings(policy, entry));
-  if (findings.length > 0 || !policy) return { kind: "rejected", findings: nonEmpty(findings) };
+  if (findings.length > 0 || !policy || !settings)
+    return { kind: "rejected", findings: nonEmpty(findings) };
 
-  return completeVerifiedSource(
-    requestedSandboxName,
-    snapshot,
-    authority,
-    policy,
-    tooling.verified,
-  );
+  return completeVerifiedSource(requestedSandboxName, snapshot, settings, policy, tooling.verified);
 }

@@ -8,6 +8,9 @@ import type {
   VerifiedExportSource,
 } from "./export-evidence";
 import { HERMES_INTERFACE_DEFAULTS } from "../../config/model";
+import { HERMES_DASHBOARD_DEFAULT_INTERNAL_PORT } from "../../hermes-dashboard";
+
+const DEFAULT_DASHBOARD_PORT = 18_789;
 
 type InterfaceInspection = Readonly<{
   findings: readonly ExportFinding[];
@@ -31,7 +34,8 @@ function openClawDashboardFindings(
 ): ExportFinding[] {
   const { port, bindAddress } = dashboard;
   const remote = bindAddress === "0.0.0.0";
-  const legacyDefault = entry.dashboardPort === undefined && port === 18_789 && !remote;
+  const legacyDefault =
+    entry.dashboardPort === undefined && port === DEFAULT_DASHBOARD_PORT && !remote;
   if (entry.dashboardPort !== port && !legacyDefault) {
     return [
       mismatch(
@@ -91,7 +95,8 @@ function isAllocatedLoopbackDashboard(
   const port = allocatedLoopbackDashboardPort(dashboard);
   return (
     port !== null &&
-    (entry.dashboardPort === port || (entry.dashboardPort === undefined && port === 18_789)) &&
+    (entry.dashboardPort === port ||
+      (entry.dashboardPort === undefined && port === DEFAULT_DASHBOARD_PORT)) &&
     [undefined, dashboard.url].includes(dashboard.browserUrl)
   );
 }
@@ -209,6 +214,36 @@ function inspectHermesDashboard(
       tuiEnabled: dashboard.tuiEnabled,
     },
     interfaces: { dashboard: projectHermesDashboard(dashboard), ...api },
+  };
+}
+
+/** The dashboard that the registry records, for a sandbox without a recorded startup profile. */
+export function registeredDashboard(
+  entry: ObservedExportRegistry,
+  fallback: ManagedStartupProfile["dashboard"],
+): ManagedStartupProfile["dashboard"] {
+  const port = entry.dashboardPort ?? DEFAULT_DASHBOARD_PORT;
+  const url = `http://127.0.0.1:${port}`;
+  if (fallback.agent === "openclaw") {
+    const remote = entry.dashboardRemoteBindPrepared === true;
+    return {
+      ...fallback,
+      mode: remote ? "remote" : "loopback",
+      url,
+      port,
+      bindAddress: remote ? "0.0.0.0" : "127.0.0.1",
+    };
+  }
+  if (fallback.agent !== "hermes") return fallback;
+  if (!entry.hermesDashboardEnabled) return { ...fallback, url, browserUrl: url };
+  return {
+    agent: "hermes",
+    mode: "loopback-forwarded",
+    url,
+    browserUrl: url,
+    publicPort: port,
+    internalPort: entry.hermesDashboardInternalPort ?? HERMES_DASHBOARD_DEFAULT_INTERNAL_PORT,
+    tuiEnabled: entry.hermesDashboardTui === true,
   };
 }
 

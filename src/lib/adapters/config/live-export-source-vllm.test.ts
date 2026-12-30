@@ -36,6 +36,7 @@ import { getSandboxEntryInference } from "../../state/registry-entry-view";
 import { load as loadRegistry } from "../../state/registry/persistence";
 import type { SandboxEntry } from "../../state/registry/types";
 import { observeStableExportSource } from "../../actions/config/observe-export-source";
+import { dockerContainerInspectFormat, inspectDockerSandboxIdentities } from "../docker/inspect";
 import { captureSanitizedResolvedOpenshell } from "../openshell/sanitized-capture";
 import { createLiveExportSnapshotReader } from "./live-export-source";
 import { lookupV1ImagePins } from "./v1-release-pins";
@@ -48,6 +49,12 @@ import {
 } from "./live-export-source-test-fixture";
 import { hermesImageRef, hermesProfileInput } from "../../domain/config/export-source-test-fixture";
 import { managedBraveProfile } from "../../../../test/fixtures/openshell-provider-profile";
+
+vi.mock("../docker/inspect", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../docker/inspect")>()),
+  dockerContainerInspectFormat: vi.fn(),
+  inspectDockerSandboxIdentities: vi.fn(),
+}));
 
 const latestV1Release = async () => latestRelease.release;
 
@@ -417,6 +424,40 @@ describe("managed vLLM export pipeline", () => {
       gpus: 1,
       harness: { kind: "nvidia.fabric.hermes" },
     });
+  });
+
+  it("exports the same YAML when Classic built the Station sandbox image locally (#15307)", async () => {
+    const context = { NEMOCLAW_CONTEXT_WINDOW: "262144" };
+    const { source } = mockManagedVllmSource(context, null, "progressive", true, "hermes");
+    const published = await exportLiveSource();
+    const reference = "nemoclaw-sandbox-local:alpha-1798604054365";
+    const { sandbox } = inventory();
+    Object.assign(source, {
+      imageTag: reference,
+      workload: { schemaVersion: 1, kind: "legacy-dockerfile", reference, shared: false },
+    });
+    Object.assign(sandbox.spec, { providers: ["vllm-local"], template: { image: reference } });
+    raw.getSandbox.mockResolvedValue({ sandbox });
+    vi.mocked(inspectDockerSandboxIdentities).mockReturnValue({
+      status: "observed",
+      rows: [
+        {
+          id: "d".repeat(64),
+          managedBy: "openshell",
+          workspace: "default",
+          sandboxId: sandbox.metadata.id,
+        },
+      ],
+      malformedRows: 0,
+    });
+    vi.mocked(dockerContainerInspectFormat).mockReturnValue('"NEMOCLAW_CONTEXT_WINDOW=262144"\n');
+    const local = await exportLiveSource();
+    expect(local.result).toMatchObject({ ok: true });
+    const spec = (exported: typeof local) =>
+      asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0])).spec;
+    expect(spec(local)).toEqual(spec(published));
+    expect(spec(local).services?.vllm).toMatchObject({ hardware: { profile: "dgx-station" } });
+    expect(local.writeStdout.mock.calls[0]![0]).not.toContain(reference);
   });
 
   it.each([
