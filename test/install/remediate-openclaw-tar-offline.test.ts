@@ -37,8 +37,8 @@ const lock = JSON.stringify({
   packages: {
     "node_modules/npm": { version: "12.2.1" },
     "node_modules/npm/node_modules/undici": { version: "6.29.1" },
-    "node_modules/npm/node_modules/tar": { version: "8.1.0" },
-    "node_modules/tar": { version: "8.1.0" },
+    "node_modules/npm/node_modules/tar": { version: "8.1.6" },
+    "node_modules/tar": { version: "8.1.6" },
   },
 });
 
@@ -69,7 +69,7 @@ beforeEach(() => {
   );
   fs.writeFileSync(
     path.join(source, "package.json"),
-    JSON.stringify({ name: "tar", version: "8.1.0" }),
+    JSON.stringify({ name: "tar", version: "8.1.6" }),
   );
   fs.writeFileSync(path.join(source, "payload"), "reviewed package");
 });
@@ -82,7 +82,7 @@ describe("offline OpenClaw npm tar remediation", () => {
     expect(verifyManagedTar8Package).toHaveBeenCalledWith(source);
     expect(fs.readFileSync(path.join(installed, "payload"), "utf8")).toBe("reviewed package");
     expect(JSON.parse(fs.readFileSync(path.join(installed, "package.json"), "utf8")).version).toBe(
-      "8.1.0",
+      "8.1.6",
     );
     expect(fs.readFileSync(path.join(root, "package-lock.json"), "utf8")).toBe(lock);
     expect(spawnSync).not.toHaveBeenCalled();
@@ -104,7 +104,7 @@ describe("offline OpenClaw npm tar remediation", () => {
   it("rejects an unverified existing tar 8 tree before migrating callers", () => {
     fs.writeFileSync(
       path.join(installed, "package.json"),
-      JSON.stringify({ name: "tar", version: "8.1.0" }),
+      JSON.stringify({ name: "tar", version: "8.1.6" }),
     );
     vi.mocked(verifyManagedTar8Package)
       .mockImplementationOnce(() => {})

@@ -53,7 +53,7 @@ function schemaFixture() {
     registryOrigin: "https://registry.npmjs.org/",
     severityThreshold: "high",
     archiveGraphId: "fixture-archive",
-    archiveTarVersion: "8.1.0",
+    archiveTarVersion: "8.1.6",
     archivePackages: [],
     exceptionFile: "ci/fixture-exceptions.json",
     sourceNestedShrinkwrapPackages: [],
@@ -205,7 +205,7 @@ describe("reviewed replacement audit policy", () => {
     fs.mkdirSync(tar, { recursive: true });
     fs.writeFileSync(
       path.join(tar, "package.json"),
-      JSON.stringify({ name: "tar", version: "8.1.0" }),
+      JSON.stringify({ name: "tar", version: "8.1.6" }),
     );
     const identity = selectReviewedLockedGraphIdentity(lockfile, reviewed);
     const selected = readAuditExceptionRegistry(
@@ -240,7 +240,7 @@ describe("reviewed replacement audit policy", () => {
       {
         advisory: "GHSA-aaaa-bbbb-cccc",
         package: "tar",
-        installedVersion: "8.1.0",
+        installedVersion: "8.1.6",
         severity: "high",
       },
     ]);

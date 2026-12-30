@@ -50,7 +50,7 @@ COPY agents/hermes/managed-startup-image-runtime.bundle /out/managed-startup-ima
 FROM scratch AS hermes-npm-patch-payload
 
 COPY --from=reviewed-npm-archive /npm-12.0.2.tgz /scripts/npm-12.0.2.tgz
-ADD --checksum=sha256:025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba https://registry.npmjs.org/tar/-/tar-8.1.0.tgz /scripts/nemoclaw-bundled-npm-tar.tgz
+ADD --checksum=sha256:684f44082b4f9d2b49298816dcbc6440a26acf7fbe7bead5c47ae0b780023c1d https://registry.npmjs.org/tar/-/tar-8.1.6.tgz /scripts/nemoclaw-bundled-npm-tar.tgz
 COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts
 COPY scripts/lib/bundled-npm-package.mts /scripts/lib/bundled-npm-package.mts
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts

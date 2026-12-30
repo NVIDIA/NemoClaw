@@ -6,12 +6,12 @@ import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-export const MANAGED_TAR_VERSION = "8.1.0";
+export const MANAGED_TAR_VERSION = "8.1.6";
 export const MANAGED_TAR_INTEGRITY =
-  "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==";
-export const MANAGED_TAR_TARBALL = "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz";
+  "sha512-OVLuLW96E2xmF6Ch6ej2wp8l0weK3i/fqilEyzsk59B3lCIOEXo4UvM4nTJ/Im2n9f+7MnJTzDY3BItdNkt/+Q==";
+export const MANAGED_TAR_TARBALL = "https://registry.npmjs.org/tar/-/tar-8.1.6.tgz";
 export const MANAGED_TAR_ARCHIVE_SHA256 =
-  "025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba";
+  "684f44082b4f9d2b49298816dcbc6440a26acf7fbe7bead5c47ae0b780023c1d";
 
 function verifiedFile(filename: string, digest: string): Buffer {
   const bytes = readFileSync(filename);
@@ -27,7 +27,7 @@ export function managedTar8ModuleUrl(packageRoot: string): string {
   const manifest = JSON.parse(
     verifiedFile(
       path.join(packageRoot, "package.json"),
-      "086bb1f1b06b1f0f35b2ff86151cd889b2abfa03a4a7ef8728e2240ec31dabad",
+      "bdf82649b27c64081528512a2907c6935ffee553628536aa8ad5abc5fedba842",
     ).toString("utf8"),
   );
   if (
@@ -38,11 +38,11 @@ export function managedTar8ModuleUrl(packageRoot: string): string {
     throw new Error(`Expected reviewed tar@${MANAGED_TAR_VERSION}`);
   verifiedFile(
     path.join(packageRoot, "dist/commonjs/server/index.min.js"),
-    "fcd43d9d92a149a9c1ac2d9f239d748db627f483c289d1867136944533107e3c",
+    "1534bcc0351da8e1061f1cbc52a1476bed14f629d976b9c8dfc409d2c828c79d",
   );
   const source = verifiedFile(
     path.join(packageRoot, "dist/esm/server/index.min.js"),
-    "710a0263c37ab886e2e2f9683a799a150b059fd75a70ae52375603b42f3c2d20",
+    "a835b846a1808f0670dd665292390336eb6972f3b0913d2183799c0c14ea64f4",
   );
   const license = verifiedFile(
     path.join(packageRoot, "LICENSE.md"),

@@ -51,16 +51,16 @@ const CONFIG = JSON.parse(
 
 describe("reviewed archive graph materialization", () => {
   it("selects patched npm and domutils for the aggregate archive audit", () => {
-    expect(reviewedArchiveGraphManifest("8.1.0").overrides.npm).toEqual({
+    expect(reviewedArchiveGraphManifest("8.1.6").overrides.npm).toEqual({
       ".": "12.2.1",
       undici: "6.29.1",
     });
-    expect(reviewedArchiveGraphManifest("8.1.0").overrides.domutils).toBe("4.1.0");
+    expect(reviewedArchiveGraphManifest("8.1.6").overrides.domutils).toBe("4.1.0");
   });
 
   it("rejects an affected tar release", () => {
     expect(() => reviewedArchiveGraphManifest("7.5.20")).toThrow(
-      "reviewed archive graph tar version must be exactly 8.1.0",
+      "reviewed archive graph tar version must be exactly 8.1.6",
     );
   });
 
@@ -229,7 +229,7 @@ describe("npm audit gate", () => {
       }),
     ) as { version: string }[];
     expect(copies.length).toBeGreaterThan(0);
-    expect(copies.map(({ version }) => version)).toEqual(Array(copies.length).fill("8.1.0"));
+    expect(copies.map(({ version }) => version)).toEqual(Array(copies.length).fill("8.1.6"));
   });
 
   it("fails at high or critical findings while retaining lower severities", () => {
