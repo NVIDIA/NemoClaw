@@ -294,11 +294,12 @@ impl JourneyState {
         {
             self.authored.put_sdk_field("/spec/services", None)?;
         }
-        // Another route may have made the restored provider a managed service.
+        self.reopen_changed(&before, INFERENCE_PRESET);
+        // Another route may have made the restored provider a managed service,
+        // whose model is decided, so join it after reopening what changed.
         if let Some(route) = route {
             self.join_managed_service(route)?;
         }
-        self.reopen_changed(&before, INFERENCE_PRESET);
         Ok(())
     }
 

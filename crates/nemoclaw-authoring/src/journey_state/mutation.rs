@@ -77,6 +77,11 @@ impl JourneyState {
             .and_then(|tokens| u32::try_from(tokens).ok());
         let wrote_max_tokens =
             self.write_managed_overrides(&routes_base, route, &model, max_tokens)?;
+        for setting in ["model", "maxTokens"] {
+            self.decisions
+                .reopened_by
+                .remove(&format!("{routes_base}/{route}/overrides/{setting}"));
+        }
         self.decisions.managed_routes.insert(
             route,
             ManagedRoute {

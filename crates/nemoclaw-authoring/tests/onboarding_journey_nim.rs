@@ -1053,6 +1053,13 @@ fn leaving_local_nim_joins_a_managed_service_that_took_over_its_provider() {
         routes[0]["overrides"]["model"],
         routes[1]["overrides"]["model"]
     );
+    // The service's model is decided; it isn't asked again as free text.
+    let model = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model";
+    let max_tokens = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/maxTokens";
+    let resolution = state.resolve(&capabilities).unwrap();
+    assert!(resolution.question(model).is_none());
+    assert!(resolution.question(max_tokens).is_none());
+    assert_eq!(state.decision_status(model), DecisionStatus::Accepted);
     finish_route(&mut state);
     state
         .answer(&capabilities, "route:selection", Some(json!("primary")))
