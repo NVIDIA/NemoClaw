@@ -1339,8 +1339,20 @@ export function runOpenClawInterruptedBackupRecoveryCheck() {
       [
         "-c",
         buildBackupOpenClawConfigScript(cfgPath, concurrentBackup, backupDir, {
-          recoverAbandoned: false,
           runId: "concurrent-2",
+          sandboxName: "alpha",
+        }),
+      ],
+      { encoding: "utf8" },
+    );
+    // A stale local host lock from a different owner must also fail to reclaim Run 1's lock.
+    const mismatchedStaleOwner = spawnSync(
+      "bash",
+      [
+        "-c",
+        buildBackupOpenClawConfigScript(cfgPath, concurrentBackup, backupDir, {
+          expectedAbandonedOwnerRunId: "different-local-stale-run",
+          runId: "concurrent-3",
           sandboxName: "alpha",
         }),
       ],
@@ -1359,21 +1371,23 @@ export function runOpenClawInterruptedBackupRecoveryCheck() {
     const overlapPreservedRun1 =
       overlapping.status === 3 &&
       overlapping.stderr.includes("alpha") &&
+      mismatchedStaleOwner.status === 3 &&
+      mismatchedStaleOwner.stderr.includes("alpha") &&
       overlappingRestore.status === 0 &&
       fs.existsSync(run1Backup) &&
       fs.existsSync(lockPath) &&
       fs.readFileSync(markerPath, "utf8").trim() === run1Backup &&
       fs.readFileSync(cfgPath, "utf8") === staged;
 
-    // After Run 1 is confirmed dead/abandoned, Run 2 recovers the incomplete owned backup
-    // on startup, restores the original openclaw.json before creating its own unique backup,
-    // then restores cleanly and releases both marker and lock.
+    // Only when the matching abandoned owner run ID is proved dead does Run 2 recover the
+    // incomplete owned backup on startup, restore original openclaw.json before backing up,
+    // and then restore cleanly and release both marker and lock.
     execFileSync(
       "bash",
       [
         "-c",
         buildBackupOpenClawConfigScript(cfgPath, run2Backup, backupDir, {
-          recoverAbandoned: true,
+          expectedAbandonedOwnerRunId: "run-1",
           runId: "run-2",
           sandboxName: "alpha",
         }),
@@ -1594,4 +1608,104 @@ export async function runMockedRegistryTargetDeepAgentsConfigExport(options: {
     sandboxShellCalls,
     writtenJson,
   };
+}
+
+export async function runOpenClawDefaultHostPolicyEnvForwardingCheck() {
+  const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-policy-env-"));
+  const customBin = path.join(home, ".local", "bin");
+  const customEnv = { HOME: home, PATH: `${customBin}:/usr/bin:/bin` };
+  const disposables: Array<() => void> = [];
+  const openshellCalls: Array<{ bin: string; args: string[]; envPath?: string; envHome?: string }> =
+    [];
+  const bridgePolicyDoc = mcpBridgePolicyDocument({
+    sandboxName: "alpha",
+    server: OPENCLAW_TOOLING_MCP_SERVER,
+    url: OPENCLAW_TOOLING_MCP_URL,
+    restRepresentable: false,
+  });
+
+  try {
+    fs.mkdirSync(path.join(home, ".nemoclaw"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, ".nemoclaw", "sandboxes.json"),
+      JSON.stringify({
+        sandboxes: {
+          alpha: {
+            name: "alpha",
+            agent: "openclaw",
+            credentialEnv: "COMPATIBLE_API_KEY",
+            endpointUrl: "https://inference.example/v1",
+            gatewayName: "nemoclaw",
+            gatewayPort: 8080,
+            workload: { kind: "managed-image", reference: V1_IMAGE_REF_PLACEHOLDER },
+          },
+        },
+      }),
+    );
+
+    const publishedRaw = await renderOpenClawLiveFixtureExport();
+    let exportCalls = 0;
+    const outcome = await verifyOpenClawToolingConfigExportLive({
+      artifacts: { writeJson: async () => {}, writeText: async () => {} } as never,
+      cleanup: {
+        trackDisposable: (_label: string, fn: () => void) => {
+          disposables.push(fn);
+        },
+      } as never,
+      env: customEnv,
+      expectedSkillPath: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture/SKILL.md",
+      host: {
+        command: async (bin: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+          if (bin === "openshell") {
+            openshellCalls.push({
+              bin,
+              args,
+              envPath: opts?.env?.PATH,
+              envHome: opts?.env?.HOME,
+            });
+            if (args.includes("get")) {
+              return { exitCode: 0, stdout: `---\n${bridgePolicyDoc}`, stderr: "" };
+            }
+            return { exitCode: 0, stdout: "Policy applied", stderr: "" };
+          }
+          if (args[1] === "config" && args[2] === "export") {
+            exportCalls += 1;
+            const outPath = args[args.indexOf("--output") + 1]!;
+            if (exportCalls === 1) {
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr:
+                  "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): protocol: mcp restrictions cannot be exported.",
+              };
+            }
+            fs.writeFileSync(outPath, publishedRaw);
+            const skillsDir = path.join(path.dirname(outPath), "openclaw-tooling-skills");
+            const copied = path.join(skillsDir, "openclaw-skill-cli-fixture", "SKILL.md");
+            fs.mkdirSync(path.dirname(copied), { recursive: true });
+            fs.writeFileSync(copied, "---\nname: openclaw-skill-cli-fixture\n---\n");
+            return { exitCode: 0, stdout: "", stderr: "" };
+          }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      } as never,
+      redactionValues: ["nvapi-testHostedInferenceKey999"],
+      releasePins: MOCK_RELEASE_PINS,
+      sandbox: {
+        execShell: async () => ({ exitCode: 0, stdout: "absent\n", stderr: "" }),
+      } as never,
+      sandboxName: "alpha",
+    });
+
+    return {
+      passed: outcome.passed,
+      openshellCallCount: openshellCalls.length,
+      allForwardedCustomEnv:
+        openshellCalls.length === 3 &&
+        openshellCalls.every((call) => call.envHome === home && call.envPath === customEnv.PATH),
+    };
+  } finally {
+    for (const dispose of disposables) dispose();
+    fs.rmSync(home, { force: true, recursive: true });
+  }
 }

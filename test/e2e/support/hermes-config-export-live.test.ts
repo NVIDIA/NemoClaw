@@ -39,11 +39,17 @@ vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
   save: mocks.save,
 }));
 
-vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
-  namedOpenShellGateway: (name: string) => ({ kind: "named", name }),
-  cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
-  cliOpenShellSandboxPolicyWriter: { setSandboxPolicy: mocks.setSandboxPolicy },
-}));
+vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts")
+    >();
+  return {
+    ...actual,
+    cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
+    cliOpenShellSandboxPolicyWriter: { setSandboxPolicy: mocks.setSandboxPolicy },
+  };
+});
 
 import {
   type HermesConfigExportLiveEvidence,

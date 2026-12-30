@@ -20,10 +20,12 @@ import {
   runMockedHermesToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
   runMockedRegistryTargetDeepAgentsConfigExport,
+  runOpenClawDefaultHostPolicyEnvForwardingCheck,
   runOpenClawInterruptedBackupRecoveryCheck,
   runPreexistingFixtureSkillOwnershipCheck,
   toolingSnapshot,
 } from "./config-export-tooling-fixture.ts";
+import { validateMcpCredentialEnvName } from "../../../src/lib/actions/sandbox/mcp-bridge-validation.ts";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(),
@@ -41,15 +43,22 @@ vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
   save: mocks.save,
 }));
 
-vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
-  namedOpenShellGateway: (name: string) => ({ kind: "named", name }),
-  cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
-  cliOpenShellSandboxPolicyWriter: { setSandboxPolicy: mocks.setSandboxPolicy },
-}));
+vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts")
+    >();
+  return {
+    ...actual,
+    cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
+    cliOpenShellSandboxPolicyWriter: { setSandboxPolicy: mocks.setSandboxPolicy },
+  };
+});
 
 import { verifyHermesConfigExportLive } from "../live/config-export/config-export-hermes.ts";
 import {
   HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_MCP_ENV,
   HERMES_TOOLING_MCP_SECRET,
   HERMES_TOOLING_REMOTE_MCP_POLICY_KEY,
   HERMES_TOOLING_SKILL_SECRET_CANARY,
@@ -760,5 +769,28 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(skippedOtherTarget.errorMessage).toBeNull();
     expect(skippedOtherTarget.hostCalls).toHaveLength(0);
     expect(skippedOtherTarget.sandboxShellCalls).toHaveLength(0);
+  });
+
+  it("uses non-reserved MCP credential env names and forwards isolated HOME/PATH to openshell policy IO", async () => {
+    mocks.load.mockReturnValue({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "https://inference.example/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    });
+    expect(() => validateMcpCredentialEnvName(OPENCLAW_TOOLING_MCP_ENV)).not.toThrow();
+    expect(() => validateMcpCredentialEnvName(HERMES_TOOLING_MCP_ENV)).not.toThrow();
+
+    expect(await runOpenClawDefaultHostPolicyEnvForwardingCheck()).toEqual({
+      passed: true,
+      openshellCallCount: 3,
+      allForwardedCustomEnv: true,
+    });
   });
 });

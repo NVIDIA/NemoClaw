@@ -7,8 +7,8 @@ import path from "node:path";
 import YAML from "yaml";
 
 import {
-  cliOpenShellSandboxPolicyReader,
-  cliOpenShellSandboxPolicyWriter,
+  createCliOpenShellSandboxPolicyReader,
+  createCliOpenShellSandboxPolicyWriter,
   namedOpenShellGateway,
   type OpenShellSandboxPolicyReader,
   type OpenShellSandboxPolicyWriter,
@@ -35,7 +35,7 @@ export const HERMES_TOOLING_SKILL_NAME = "e2e-export-skill";
 export const HERMES_TOOLING_SKILL_PATH = `/sandbox/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
 export const HERMES_TOOLING_MCP_SERVER = "bookings";
 export const HERMES_TOOLING_MCP_URL = "https://api.githubcopilot.com/mcp";
-export const HERMES_TOOLING_MCP_ENV = "HERMES_BOOKINGS_MCP_TOKEN";
+export const HERMES_TOOLING_MCP_ENV = "BOOKINGS_MCP_TOKEN";
 export const HERMES_TOOLING_MCP_SECRET = "test-fake-hermes-bookings-mcp-bridge-secret-canary";
 export const HERMES_TOOLING_REMOTE_MCP_SERVER = "e2e-docs";
 export const HERMES_TOOLING_REMOTE_MCP_POLICY_KEY = "e2e_hermes_mcp_docs";
@@ -349,16 +349,42 @@ export async function assertHermesToolingAndConfigExport(
 
   const mcpUrl = (mcpServerUrl ?? HERMES_TOOLING_MCP_URL).replace(/\/+$/u, "");
   const remoteUrl = (remoteMcpServerUrl ?? HERMES_TOOLING_REMOTE_MCP_URL).replace(/\/+$/u, "");
-  const policyReader = providedPolicyReader ?? cliOpenShellSandboxPolicyReader;
-  const policyWriter = providedPolicyWriter ?? cliOpenShellSandboxPolicyWriter;
-  const gatewayTarget = namedOpenShellGateway(
-    entry?.gatewayName ?? baseInput.env.OPENSHELL_GATEWAY ?? "nemoclaw",
-  );
   const allSecrets = [
     ...baseInput.redactionValues,
     HERMES_TOOLING_MCP_SECRET,
     HERMES_TOOLING_SKILL_SECRET_CANARY,
   ];
+  let policyCallIndex = 0;
+  const hostPolicyCapture = async (
+    args: string[],
+    options: { readonly timeout?: number; readonly outputLimitBytes: number },
+  ) => {
+    policyCallIndex += 1;
+    const openshellBin = baseInput.env.NEMOCLAW_OPENSHELL_BIN?.trim() || "openshell";
+    const result = await baseInput.host.command(openshellBin, args, {
+      artifactName: `phase-6-hermes-tooling-openshell-policy-${String(policyCallIndex)}`,
+      cwd: REPO_ROOT,
+      env: baseInput.env,
+      redactionValues: [...allSecrets],
+      timeoutMs: options.timeout ?? COMMAND_TIMEOUT_MS,
+    });
+    return {
+      status: result.exitCode,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      output: [result.stdout, result.stderr].filter(Boolean).join("\n"),
+      ...(result.timedOut
+        ? { error: Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" }) }
+        : {}),
+    };
+  };
+  const policyReader =
+    providedPolicyReader ?? createCliOpenShellSandboxPolicyReader({ capture: hostPolicyCapture });
+  const policyWriter =
+    providedPolicyWriter ?? createCliOpenShellSandboxPolicyWriter({ capture: hostPolicyCapture });
+  const gatewayTarget = namedOpenShellGateway(
+    entry?.gatewayName ?? baseInput.env.OPENSHELL_GATEWAY ?? "nemoclaw",
+  );
   const refusalDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-tooling-refusal-"));
   baseInput.cleanup.trackDisposable("remove private Hermes MCP refusal directory", () => {
     fs.rmSync(refusalDir, { force: true, recursive: true });

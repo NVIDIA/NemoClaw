@@ -9,8 +9,8 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import {
-  cliOpenShellSandboxPolicyReader,
-  cliOpenShellSandboxPolicyWriter,
+  createCliOpenShellSandboxPolicyReader,
+  createCliOpenShellSandboxPolicyWriter,
   namedOpenShellGateway,
   type OpenShellSandboxPolicyReader,
   type OpenShellSandboxPolicyWriter,
@@ -62,11 +62,43 @@ function isHostPidAlive(pid: number): boolean {
   }
 }
 
+function createHostEnvPolicyCapture(
+  host: HostCliClient,
+  env: NodeJS.ProcessEnv,
+  redactionValues: readonly string[],
+  artifactPrefix: string,
+) {
+  let callIndex = 0;
+  return async (
+    args: string[],
+    options: { readonly timeout?: number; readonly outputLimitBytes: number },
+  ) => {
+    callIndex += 1;
+    const openshellBin = env.NEMOCLAW_OPENSHELL_BIN?.trim() || "openshell";
+    const result = await host.command(openshellBin, args, {
+      artifactName: `${artifactPrefix}-openshell-policy-${String(callIndex)}`,
+      cwd: REPO_ROOT,
+      env,
+      redactionValues: [...redactionValues],
+      timeoutMs: options.timeout ?? COMMAND_TIMEOUT_MS,
+    });
+    return {
+      status: result.exitCode,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      output: [result.stdout, result.stderr].filter(Boolean).join("\n"),
+      ...(result.timedOut
+        ? { error: Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" }) }
+        : {}),
+    };
+  };
+}
+
 function acquireHostStagingLock(
   lockDir: string,
   sandboxName: string,
   runId: string,
-): { readonly lockFilePath: string; readonly recoveredStaleLock: boolean } {
+): { readonly lockFilePath: string; readonly staleOwnerRunId?: string } {
   fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
   const key = `${path.resolve(lockDir)}::${sandboxName}`;
   const safeName = sandboxName.replace(/[^A-Za-z0-9._-]/gu, "_");
@@ -76,18 +108,25 @@ function acquireHostStagingLock(
       `OpenClaw tooling export staging is already owned by another active run for sandbox '${sandboxName}'`,
     );
   }
-  let recoveredStaleLock = false;
+  let staleOwnerRunId: string | undefined;
   const payload = JSON.stringify({ pid: process.pid, runId, sandboxName });
   try {
     fs.writeFileSync(lockFilePath, payload, { flag: "wx", mode: 0o600 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
     let existingPid: number | undefined;
+    let existingRunId: string | undefined;
     try {
-      const parsed = JSON.parse(fs.readFileSync(lockFilePath, "utf8")) as { pid?: unknown };
+      const parsed = JSON.parse(fs.readFileSync(lockFilePath, "utf8")) as {
+        pid?: unknown;
+        runId?: unknown;
+      };
       existingPid = typeof parsed.pid === "number" ? parsed.pid : undefined;
+      existingRunId =
+        typeof parsed.runId === "string" && parsed.runId.length > 0 ? parsed.runId : undefined;
     } catch {
       existingPid = undefined;
+      existingRunId = undefined;
     }
     if (existingPid !== undefined && isHostPidAlive(existingPid)) {
       throw new Error(
@@ -96,10 +135,10 @@ function acquireHostStagingLock(
     }
     fs.rmSync(lockFilePath, { force: true });
     fs.writeFileSync(lockFilePath, payload, { flag: "wx", mode: 0o600 });
-    recoveredStaleLock = true;
+    staleOwnerRunId = existingRunId;
   }
   activeOpenClawStagingLocks.add(key);
-  return { lockFilePath, recoveredStaleLock };
+  return { lockFilePath, ...(staleOwnerRunId ? { staleOwnerRunId } : {}) };
 }
 
 function releaseHostStagingLock(
@@ -142,7 +181,7 @@ export function buildOpenClawStagingLockPath(backupDir = "/tmp"): string {
 }
 
 export interface OpenClawBackupScriptOptions {
-  readonly recoverAbandoned?: boolean;
+  readonly expectedAbandonedOwnerRunId?: string;
   readonly runId?: string;
   readonly sandboxName?: string;
 }
@@ -154,8 +193,9 @@ function deriveRunIdFromBackupPath(backupPath: string): string {
 
 /**
  * Acquire exclusive sandbox staging ownership before recovering an abandoned
- * backup or mutating `openclaw.json`. Concurrent runs fail with the sandbox
- * identity without touching the active owner's backup or recovery record.
+ * backup or mutating `openclaw.json`. Reclaiming an existing sandbox lock
+ * requires proving its owner matches `expectedAbandonedOwnerRunId`, so a stale
+ * local host lock cannot disturb an active remote runner's staging state.
  */
 export function buildBackupOpenClawConfigScript(
   configPath = OPENCLAW_CONFIG_PATH,
@@ -168,7 +208,7 @@ export function buildBackupOpenClawConfigScript(
   const ownedPrefix = `${backupDir}/${OPENCLAW_BACKUP_PREFIX}`;
   const runId = options.runId ?? deriveRunIdFromBackupPath(backupPath);
   const sandboxName = options.sandboxName ?? "openclaw";
-  const recoverAbandoned = options.recoverAbandoned === true ? "1" : "0";
+  const expectedAbandonedOwner = options.expectedAbandonedOwnerRunId ?? "";
   const restoreOwnedMarkerBlock = [
     'if [ -f "$marker" ] && [ ! -L "$marker" ]; then',
     '  prior="$(cat "$marker")"',
@@ -198,9 +238,13 @@ export function buildBackupOpenClawConfigScript(
     'owner_file="${lock_dir}/owner"',
     `run_id=${shellQuote(runId)}`,
     `owned_prefix=${shellQuote(ownedPrefix)}`,
-    `recover_abandoned=${shellQuote(recoverAbandoned)}`,
+    `expected_abandoned=${shellQuote(expectedAbandonedOwner)}`,
     'if ! mkdir "$lock_dir" 2>/dev/null; then',
-    '  if [ "$recover_abandoned" != "1" ]; then',
+    '  current_owner=""',
+    '  if [ -f "$owner_file" ] && [ ! -L "$owner_file" ]; then',
+    '    current_owner="$(cat "$owner_file")"',
+    "  fi",
+    '  if [ -z "$expected_abandoned" ] || [ "$current_owner" != "$expected_abandoned" ]; then',
     `    echo ${shellQuote(`OpenClaw tooling export staging is already owned for sandbox '${sandboxName}'`)} >&2`,
     "    exit 3",
     "  fi",
@@ -432,9 +476,15 @@ export async function verifyOpenClawToolingConfigExportLive(
     /\/+$/u,
     "",
   );
-  const policyReader = input.policyReader ?? cliOpenShellSandboxPolicyReader;
-  const policyWriter = input.policyWriter ?? cliOpenShellSandboxPolicyWriter;
   const allSecrets = [...input.redactionValues, OPENCLAW_TOOLING_MCP_SECRET];
+  const policyCapture =
+    input.policyReader && input.policyWriter
+      ? null
+      : createHostEnvPolicyCapture(input.host, input.env, allSecrets, "openclaw-tooling");
+  const policyReader =
+    input.policyReader ?? createCliOpenShellSandboxPolicyReader({ capture: policyCapture! });
+  const policyWriter =
+    input.policyWriter ?? createCliOpenShellSandboxPolicyWriter({ capture: policyCapture! });
   const expectedSkillName = path.posix.basename(path.posix.dirname(input.expectedSkillPath));
   const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-tooling-export-"));
   input.cleanup.trackDisposable("remove private OpenClaw tooling export directory", () => {
@@ -491,8 +541,7 @@ export async function verifyOpenClawToolingConfigExportLive(
   const hostLockDir =
     input.lockDir ??
     path.join(input.env.HOME ?? os.tmpdir(), ".nemoclaw", "e2e-openclaw-tooling-locks");
-  let hostLock: { readonly lockFilePath: string; readonly recoveredStaleLock: boolean } | null =
-    null;
+  let hostLock: { readonly lockFilePath: string; readonly staleOwnerRunId?: string } | null = null;
   let mcpAdded = false;
   let bridgePolicyRewritten = false;
   let originalBridgePolicyYaml: string | null = null;
@@ -510,7 +559,9 @@ export async function verifyOpenClawToolingConfigExportLive(
       input.sandboxName,
       trustedSandboxShellScript(
         buildBackupOpenClawConfigScript(OPENCLAW_CONFIG_PATH, backupPath, "/tmp", {
-          recoverAbandoned: hostLock.recoveredStaleLock,
+          ...(hostLock.staleOwnerRunId
+            ? { expectedAbandonedOwnerRunId: hostLock.staleOwnerRunId }
+            : {}),
           runId,
           sandboxName: input.sandboxName,
         }),
