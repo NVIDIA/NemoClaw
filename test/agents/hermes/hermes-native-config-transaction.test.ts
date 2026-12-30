@@ -216,6 +216,13 @@ mcp_servers: {}
 custom: retained
 `;
 const reboundLocal = restoredLocal.replaceAll(":v1_", ":v2_");
+const asNvidia = (source: string) =>
+  source
+    .replaceAll("vllm-local", "nvidia-prod")
+    .replaceAll("http://host.openshell.internal:8000/v1", "https://integrate.api.nvidia.com/v1")
+    .replaceAll("NEMOCLAW_LOCAL_INFERENCE_TOKEN", "NVIDIA_INFERENCE_API_KEY");
+const stripped = (source: string) =>
+  source.replace(/openshell:resolve:env:\w+/gu, '"[STRIPPED_BY_MIGRATION]"');
 
 describe("native Hermes deferred configuration", () => {
   it("commits initial configuration without reloading before the restart owner", () => {
@@ -269,6 +276,17 @@ describe("native Hermes deferred configuration", () => {
       expect(actual.reloads).toBe("");
     },
   );
+
+  it.each([
+    { provider: "NVIDIA", source: asNvidia(restoredLocal), accepted: true },
+    { provider: "local", source: restoredLocal, accepted: false },
+  ])("limits stripped credential recovery to NVIDIA: $provider", ({ source, accepted }) => {
+    const damaged = stripped(source);
+    const candidate = source.replaceAll(":v1_", ":v2_");
+    const actual = transaction("stale-archive-hash", "restore-native-local", damaged, candidate);
+    expect(actual.result.status === 0, actual.result.stderr).toBe(accepted);
+    expect(actual.config).toBe(accepted ? candidate : damaged);
+  });
 
   it.each([
     {

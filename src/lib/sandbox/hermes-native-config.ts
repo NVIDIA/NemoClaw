@@ -35,7 +35,7 @@ def update():
         hashes = {path: guard._read_text(path) for path in helper._managed_hash_paths(False)}
         if mode == "restore-native-local":
             source, source_snapshot, _env, env_snapshot = guard._validate_restored_native_local_source(
-                helper.HERMES_DIR, expected, candidate,
+                helper.HERMES_DIR, expected, candidate, recover_stripped_nvidia=True,
             )
             if source != original or source_snapshot != original_snapshot:
                 raise RuntimeError("Restored Hermes configuration changed during validation")
