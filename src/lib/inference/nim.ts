@@ -353,26 +353,38 @@ export function detectNvidiaPlatform(options: DetectNvidiaPlatformOptions = {}):
   return "linux";
 }
 
-// Return the indices of NVIDIA GPUs whose name matches `pattern`. Returns
-// [] if nvidia-smi is unavailable or no GPU matches. Used to pin a Docker
-// container to a specific GPU on hosts with mixed configurations (e.g.
-// DGX Station's GB300 alongside other GPUs).
-export function getGpuIndicesByName(pattern: RegExp): number[] {
+export interface HostGpu {
+  readonly index: number;
+  readonly name: string;
+}
+
+// List the NVIDIA GPUs on this host. Returns [] if nvidia-smi is unavailable.
+export function listGpus(): HostGpu[] {
   const out = captureNvidiaSmi(["--query-gpu=index,name", "--format=csv,noheader,nounits"], {
     runCaptureImpl: runCapture,
   });
   if (!out) return [];
-  const indices: number[] = [];
+  const gpus: HostGpu[] = [];
   for (const line of out.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const idx = trimmed.indexOf(",");
     if (idx === -1) continue;
-    const i = Number(trimmed.slice(0, idx).trim());
+    const index = Number(trimmed.slice(0, idx).trim());
     const name = trimmed.slice(idx + 1).trim();
-    if (!Number.isNaN(i) && pattern.test(name)) indices.push(i);
+    if (!Number.isNaN(index)) gpus.push({ index, name });
   }
-  return indices;
+  return gpus;
+}
+
+// Return the indices of NVIDIA GPUs whose name matches `pattern`. Returns
+// [] if nvidia-smi is unavailable or no GPU matches. Used to pin a Docker
+// container to a specific GPU on hosts with mixed configurations (e.g.
+// DGX Station's GB300 alongside other GPUs).
+export function getGpuIndicesByName(pattern: RegExp): number[] {
+  return listGpus()
+    .filter(({ name }) => pattern.test(name))
+    .map(({ index }) => index);
 }
 
 export interface NimStatus {

@@ -10,11 +10,12 @@ import { dockerCapture } from "../../adapters/docker/local-model-runtime";
 import { isImmutableImageReference } from "../../config/model";
 import {
   ManagedVllmExportServingSchema,
-  type ManagedVllmExportServing,
+  UnsupportedExportSourceError,
   type ObservedManagedVllmRuntime,
 } from "../../domain/config/export-evidence";
 import { buildVllmServeCommand } from "../vllm-models";
-import { getGpuIndicesByName } from "../nim";
+import { listGpus, type HostGpu } from "../nim";
+import { inspectVllmContainerOwnershipInDockerEnv } from "../vllm";
 import { buildLocalManagedVllmDockerEnv } from "../vllm-docker-env";
 import {
   getManagedInferenceVllmInstallPolicy,
@@ -25,11 +26,7 @@ import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loade
 import { materializeHostLocalVllmModel } from "./host-local-vllm-selection";
 import { parseServingProfileProvenance, servingProfileProvenance } from "./profile-provenance";
 import { hostLocalVllmGpuMemoryUtilization } from "./host-local-vllm-materialization";
-import type {
-  HostLocalInferenceServingRecipe,
-  ServingPreset,
-  ServingProfileProvenance,
-} from "./types";
+import type { ServingProfileProvenance } from "./types";
 import {
   HOST_LOCAL_VLLM_AUTH_LABEL,
   HOST_LOCAL_VLLM_CATALOG_LABEL,
@@ -48,6 +45,17 @@ const { Type } = require("typebox") as typeof TypeBoxModule;
 const { Check } = require("typebox/value") as typeof TypeBoxValueModule;
 const MAX_INSPECTION_BYTES = 64 * 1024;
 const INSPECTION_TIMEOUT_MS = 5_000;
+/** Why v1 cannot run a Classic vLLM deployment. The CLI shows these messages. */
+const UNSUPPORTED = {
+  notManaged:
+    "NemoClaw does not manage the vLLM server behind this sandbox. The export supports only vLLM that NemoClaw started.",
+  twoMachines: "This vLLM model runs across two machines. v1 runs vLLM on one machine only.",
+  cpuOffload:
+    "This vLLM model keeps part of its weights in CPU memory. v1 has no setting for that.",
+  noKey: "This vLLM model runs without an API key. The export does not support that yet.",
+  mixedGpus:
+    "This machine has different GPU models, and the export cannot tell which one vLLM uses.",
+} as const;
 const Id = Type.String({ pattern: "^[a-f0-9]{64}$" });
 const ImageId = Type.String({ pattern: "^sha256:[a-f0-9]{64}$" });
 const Text = Type.String({ maxLength: 8192 });
@@ -98,13 +106,18 @@ const ContainerSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const UnsupportedContainerSchema = Type.Object(
+  { HasKey: Type.Boolean(), CpuOffload: Type.Boolean() },
+  { additionalProperties: false },
+);
 
 export interface VllmExportRuntimeOptions {
   readonly capture?: typeof dockerCapture;
   readonly platform?: string;
   readonly architecture?: string;
   readonly homeDirectory?: string;
-  readonly stationGpuIndices?: () => readonly number[];
+  readonly gpus?: () => readonly HostGpu[];
+  readonly ownership?: typeof inspectVllmContainerOwnershipInDockerEnv;
   /** Test seam; production authentication remains inside the existing lifecycle owner. */
   readonly authentication?: Pick<RecoverHostLocalManagedVllmOptions, "stateDir" | "loadApiKey">;
 }
@@ -158,7 +171,10 @@ function expectedRuntime(
   const recipe = loadManagedInferenceCatalog().recipes.find(
     ({ metadata }) => metadata.id === current.recipe.id,
   );
-  if (!preset || !recipe || !isHostLocalInferenceServingRecipe(recipe)) fail();
+  if (!preset || !recipe) fail();
+  if (!isHostLocalInferenceServingRecipe(recipe)) {
+    throw new UnsupportedExportSourceError(UNSUPPORTED.twoMachines);
+  }
   const imageRef = current.runtimeImage;
   const installPolicy = preset.spec.plan.installPolicyRef;
   const directInstall = installPolicy
@@ -192,38 +208,6 @@ function expectedRuntime(
     runtimeRecipeDigest: managedInferenceDigest(recipe),
     command: buildVllmServeCommand(model, {}),
     contextTokens: model.maxModelLen,
-  };
-}
-
-function exportHardware(
-  preset: ServingPreset,
-  recipe: HostLocalInferenceServingRecipe,
-): ManagedVllmExportServing["hardware"] {
-  const { runtime } = recipe.spec;
-  const platform = preset.spec.plan.platform;
-  if (runtime.architecture === "arm64") {
-    if (platform === "station") return { profile: "dgx-station" };
-    if (platform === "spark") return { profile: "dgx-spark" };
-    if (platform === "n1x") return { profile: "rtx-spark" };
-    fail();
-  }
-  const driver = preset.spec.requirements?.all.find(
-    (requirement) =>
-      "readiness" in requirement && requirement.readiness.id === "host.gpu.driver_version",
-  );
-  if (
-    !driver ||
-    !("readiness" in driver) ||
-    !("comparison" in driver.readiness) ||
-    driver.readiness.comparison.operator !== "version-at-least" ||
-    !runtime.minimumGpuMemoryBytes
-  )
-    fail();
-  return {
-    architecture: "amd64",
-    minComputeCapability: runtime.minimumComputeCapability,
-    minGpuMemoryBytes: runtime.minimumGpuMemoryBytes,
-    minDriverMajor: Number(driver.readiness.comparison.value.split(".")[0]),
   };
 }
 
@@ -357,22 +341,55 @@ function containerFormat(
   return `{{$environment := true}}{{$ulimits := true}}${environmentCheck}${allowedEnvironmentCheck}${ulimitCheck}{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"StartedAt":{{json .State.StartedAt}},"Matches":{{and ${conditions.join(" ")}}},"State":{"Running":{{json .State.Running}}},"Config":{"Labels":{${labels}},"Env":[{{range .Config.Env}}{{if eq (index (split . "=") 0) "VLLM_API_KEY"}}{{json .}}{{end}}{{end}}]},"NetworkSettings":{"Ports":{{json .NetworkSettings.Ports}}}}`;
 }
 
-function stationGpuDevices(
-  preset: ServingPreset,
-  readIndices: () => readonly number[] = () => getGpuIndicesByName(/GB300/i),
-): string[] | undefined {
-  if (preset.spec.plan.platform !== "station") return undefined;
-  const indices = readIndices();
-  const index = indices[0];
-  if (
-    indices.length !== 1 ||
-    index === undefined ||
-    !Number.isInteger(index) ||
-    index < 0 ||
-    index > 999
-  )
-    fail();
-  return [String(index)];
+/** The GPU that serves the model. Classic recipes use one GPU, and vLLM takes the first one. */
+function servingGpu(platform: string, gpus: readonly HostGpu[]): HostGpu | undefined {
+  if (platform === "spark") return undefined;
+  const candidates =
+    platform === "station" ? gpus.filter(({ name }) => /GB300/iu.test(name)) : gpus;
+  const [gpu] = candidates;
+  if (!gpu || (platform === "station" && candidates.length > 1)) fail();
+  if (candidates.some(({ name }) => name !== gpu.name)) {
+    throw new UnsupportedExportSourceError(UNSUPPORTED.mixedGpus);
+  }
+  return gpu;
+}
+
+function dockerInspector(options: VllmExportRuntimeOptions) {
+  const capture = options.capture ?? dockerCapture;
+  const env = buildLocalManagedVllmDockerEnv();
+  return (kind: string, name: string, format: string) =>
+    capture([kind, "inspect", "--format", format, name], {
+      env,
+      timeout: INSPECTION_TIMEOUT_MS,
+      maxBuffer: MAX_INSPECTION_BYTES,
+    });
+}
+
+/** Explain a failed verification when the container shows a setup that v1 cannot run. */
+function unsupportedReason(
+  recorded: ServingProfileProvenance | undefined,
+  options: VllmExportRuntimeOptions,
+): string | undefined {
+  const { kind } = (options.ownership ?? inspectVllmContainerOwnershipInDockerEnv)(
+    HOST_LOCAL_VLLM_CONTAINER_NAME,
+    buildLocalManagedVllmDockerEnv(),
+  );
+  if (kind === "dual-managed") return UNSUPPORTED.twoMachines;
+  // Recorded provenance means that NemoClaw started a container that is now missing.
+  if (kind === "foreign" || (kind === "absent" && recorded === undefined)) {
+    return UNSUPPORTED.notManaged;
+  }
+  if (kind !== "managed") return undefined;
+  const container = parse(
+    dockerInspector(options)(
+      "container",
+      HOST_LOCAL_VLLM_CONTAINER_NAME,
+      `{{$offload := false}}{{range .Config.Cmd}}{{if gt (len (split . "--cpu-offload-gb")) 1}}{{$offload = true}}{{end}}{{end}}{"HasKey":{{if index .Config.Labels ${JSON.stringify(HOST_LOCAL_VLLM_AUTH_LABEL)}}}true{{else}}false{{end}},"CpuOffload":{{$offload}}}`,
+    ),
+    UnsupportedContainerSchema,
+  );
+  if (container.CpuOffload) return UNSUPPORTED.cpuOffload;
+  return container.HasKey ? undefined : UNSUPPORTED.noKey;
 }
 
 /** Read the managed runtime; authentication stays inside existing private lifecycle verification. */
@@ -385,14 +402,7 @@ export function observeManagedVllmForExport(
     if ((options.platform ?? process.platform) !== "linux" || !["x64", "arm64"].includes(hostArch))
       fail();
     const architecture = hostArch === "x64" ? "amd64" : "arm64";
-    const capture = options.capture ?? dockerCapture;
-    const env = buildLocalManagedVllmDockerEnv();
-    const inspect = (kind: string, name: string, format: string) =>
-      capture([kind, "inspect", "--format", format, name], {
-        env,
-        timeout: INSPECTION_TIMEOUT_MS,
-        maxBuffer: MAX_INSPECTION_BYTES,
-      });
+    const inspect = dockerInspector(options);
     // A label only selects a catalog entry. The second inspection must match the full
     // launch contract, the private receipt, and the authenticated container identity.
     const presetId =
@@ -406,7 +416,12 @@ export function observeManagedVllmForExport(
         Type.String({ pattern: "^[a-z][a-z0-9.-]{0,199}$" }),
       );
     const expected = expectedRuntime(recorded, presetId, architecture);
-    const gpuDevices = stationGpuDevices(expected.preset, options.stationGpuIndices);
+    const platform = expected.preset.spec.plan.platform ?? "linux";
+    const gpus = platform === "spark" ? [] : (options.gpus ?? listGpus)();
+    const gpu = servingGpu(platform, gpus);
+    const gpuDevices = gpu && [String(gpu.index)];
+    // Classic pins the container to one GPU on DGX Station only. v1 needs one GPU everywhere.
+    const launchDevices = platform === "station" ? gpuDevices : undefined;
     const image = parse(
       inspect(
         "image",
@@ -434,7 +449,7 @@ export function observeManagedVllmForExport(
       inspect(
         "container",
         HOST_LOCAL_VLLM_CONTAINER_NAME,
-        containerFormat(expected, image, options.homeDirectory ?? os.homedir(), gpuDevices),
+        containerFormat(expected, image, options.homeDirectory ?? os.homedir(), launchDevices),
       ),
       ContainerSchema,
     );
@@ -455,7 +470,8 @@ export function observeManagedVllmForExport(
     )
       fail();
     const hostPort = Number(new URL(recovered.baseUrl).port);
-    const sharedMemoryGiB = expected.recipe.spec.runtime.sharedMemoryBytes / 2 ** 30;
+    const { sharedMemoryBytes, minimumGpuMemoryBytes } = expected.recipe.spec.runtime;
+    const sharedMemoryGiB = sharedMemoryBytes / 2 ** 30;
     const serving = {
       backend: "vllm",
       catalogDigest: launch.catalogDigest,
@@ -464,12 +480,18 @@ export function observeManagedVllmForExport(
       model: { ...expected.current.model, servedName: expected.recipe.spec.model.servedName },
       runtime: { image: { ref: expected.imageRef } },
       hostPort,
-      hardware: exportHardware(expected.preset, expected.recipe),
+      hardware: {
+        platform,
+        architecture,
+        ...(platform === "linux" && gpu ? { gpuName: gpu.name } : {}),
+        ...(minimumGpuMemoryBytes ? { minGpuMemoryBytes: minimumGpuMemoryBytes } : {}),
+      },
       container: {
         ipc: "host",
         ...(sharedMemoryGiB >= 1 ? { sharedMemoryGiB } : {}),
-        ...(gpuDevices ? { gpuDevices } : {}),
+        ...(launchDevices || gpus.length > 1 ? { gpuDevices } : {}),
       },
+      modelBytes: expected.recipe.spec.model.downloadSizeBytes,
       ...exportSettings(expected),
     };
     if (
@@ -487,7 +509,15 @@ export function observeManagedVllmForExport(
       networkId: network.Id,
       startedAt: row.StartedAt,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof UnsupportedExportSourceError) throw error;
+    let reason: string | undefined;
+    try {
+      reason = unsupportedReason(recorded, options);
+    } catch {
+      // Without an explanation, the failure below stays generic and holds no Docker output.
+    }
+    if (reason) throw new UnsupportedExportSourceError(reason);
     fail();
   }
 }

@@ -17,12 +17,14 @@ import type {
   ObservedExportSnapshot,
   QualifiedExportPolicy,
   QualifiedExportSnapshot,
+  RawExportSnapshot,
   VerifiedExportSource,
 } from "../../domain/config/export-evidence";
 import {
   parseOpenShellPolicy,
   stripProviderComposedPolicies,
 } from "../../adapters/openshell/policy-boundary";
+import { v1VllmHardware } from "../../domain/config/export-vllm-hardware";
 import { verifyAgentTooling } from "../../domain/config/verify-agent-tooling";
 import { verifyExportSource } from "../../domain/config/verify-export-source";
 import {
@@ -106,15 +108,20 @@ const LIVE_READ_SOURCE_LABELS = {
   "effective-policy": "effective OpenShell policy",
 } satisfies Readonly<Record<ExportSnapshotReadStage, string>>;
 
-function failedLiveRead(stage: ExportSnapshotReadStage): ObservationAttempt {
+function failedLiveRead({
+  stage,
+  unsupported,
+}: Omit<Extract<RawExportSnapshot, { kind: "read-failed" }>, "kind">): ObservationAttempt {
   return {
     kind: "rejected",
     findings: [
-      finding(
-        "source.live",
-        "live-verification-failed",
-        `The ${LIVE_READ_SOURCE_LABELS[stage]} could not be read or verified.`,
-      ),
+      unsupported === undefined
+        ? finding(
+            "source.live",
+            "live-verification-failed",
+            `The ${LIVE_READ_SOURCE_LABELS[stage]} could not be read or verified.`,
+          )
+        : finding("source.live", "unsupported", unsupported),
     ],
   };
 }
@@ -124,9 +131,9 @@ async function observeAttempt(
   reader: ExportSnapshotReader,
 ): Promise<ObservationAttempt> {
   const observed = cloneAndDeepFreeze(await reader.read(sandboxName));
-  if (observed.kind === "read-failed") return failedLiveRead(observed.stage);
+  if (observed.kind === "read-failed") return failedLiveRead(observed);
   const confirmed = cloneAndDeepFreeze(await reader.read(sandboxName));
-  if (confirmed.kind === "read-failed") return failedLiveRead(confirmed.stage);
+  if (confirmed.kind === "read-failed") return failedLiveRead(confirmed);
   if (!isDeepStrictEqual(observed, confirmed)) return { kind: "changed" };
   if (observed.kind === "not-found") {
     if (observed.sandboxName !== sandboxName) {
@@ -145,6 +152,11 @@ async function observeAttempt(
       kind: "rejected",
       findings: [finding("source.registry", "not-found", "The source sandbox is not registered.")],
     };
+  }
+  const { managedServing } = observed.inference;
+  const machine = managedServing && v1VllmHardware(managedServing.serving);
+  if (machine && "unsupported" in machine) {
+    return failedLiveRead({ stage: "managed-serving", unsupported: machine.unsupported });
   }
   const qualified = qualifySnapshot(observed);
   return verifyExportSource(sandboxName, qualified, verifyAgentTooling(qualified));

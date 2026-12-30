@@ -487,10 +487,10 @@ const VllmServiceSchema = Type.Object(
     authentication: Type.Literal("bearer"),
     hardware: Type.Object(
       {
+        // The live job runs on an RTX PRO 6000 runner.
+        profile: Type.Literal("rtx-pro-6000-blackwell"),
         architecture: Type.Literal("amd64"),
-        minComputeCapability: Type.Literal(90),
         minGpuMemoryBytes: Type.Literal(96_000_000_000),
-        minDriverMajor: Type.Literal(580),
       },
       { additionalProperties: false },
     ),

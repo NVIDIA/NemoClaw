@@ -613,10 +613,10 @@ describe("export config builder", () => {
             runtime: { image: { ref: `vllm/vllm-openai@${digest}` } },
             hostPort: 18_000,
             hardware: {
+              platform: "linux",
               architecture: "amd64",
-              minComputeCapability: 90,
+              gpuName: "NVIDIA RTX PRO 6000 Blackwell Server Edition",
               minGpuMemoryBytes: 96_000_000_000,
-              minDriverMajor: 580,
             },
             container: { ipc: "host", sharedMemoryGiB: 32 },
             settings: {
@@ -631,6 +631,7 @@ describe("export config builder", () => {
               reasoningParser: "nemotron_v3",
               gpuMemoryUtilization: 0.75,
             },
+            modelBytes: 21_561_882_284,
             unmappedArguments: [],
           },
         },
@@ -646,10 +647,9 @@ describe("export config builder", () => {
         kind: "vllm",
         authentication: "bearer",
         hardware: {
+          profile: "rtx-pro-6000-blackwell",
           architecture: "amd64",
-          minComputeCapability: 90,
           minGpuMemoryBytes: 96_000_000_000,
-          minDriverMajor: 580,
         },
         container: { ipc: "host", sharedMemoryGiB: 32 },
         image: `REPLACE-ME@sha256:${"0".repeat(64)}`,

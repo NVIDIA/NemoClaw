@@ -191,13 +191,18 @@ export async function startVllmExportFormatFixture() {
     if (result.status !== 0) throw new Error("Docker format inspection failed");
     return result.stdout;
   };
-  const run = () => {
+  const run = (ownership: "managed" | "unknown" = "unknown") => {
     fs.writeFileSync(objectsPath, JSON.stringify(fixture.objects));
     return observeManagedVllmForExport(fixture.provenance, {
       capture,
       platform: "linux",
       architecture: "x64",
       homeDirectory: "/home/fixture",
+      gpus: () => [{ index: 0, name: "NVIDIA RTX PRO 6000 Blackwell Server Edition" }],
+      ownership: () =>
+        ownership === "managed"
+          ? { kind: "managed", containerId: fixture.objects.container.Id, running: true }
+          : { kind: "unknown" },
       authentication: { stateDir: directory, loadApiKey: () => fixture.key },
     });
   };

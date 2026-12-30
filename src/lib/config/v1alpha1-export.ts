@@ -39,14 +39,34 @@ export interface V1Alpha1OllamaProxyService {
   }>;
 }
 
+/** The GPU product name behind each v1 GPU profile, at the pinned v1 consumer revision. */
+export const V1_GPU_PROFILES = {
+  gb200: "GB200",
+  gb300: "GB300",
+  gh200: "GH200",
+  h100: "H100",
+  h200: "H200",
+  a100: "A100",
+  a10: "A10",
+  a10g: "A10G",
+  a40: "A40",
+  l4: "L4",
+  l40: "L40",
+  l40s: "L40S",
+  t4: "T4",
+  "rtx-6000-ada": "RTX 6000 Ada",
+  "rtx-pro-6000-blackwell": "RTX PRO 6000 Blackwell",
+  "rtx-3090": "GeForce RTX 3090",
+  "rtx-4090": "GeForce RTX 4090",
+  "rtx-5090": "GeForce RTX 5090",
+} as const;
+
+export type V1GpuProfile = keyof typeof V1_GPU_PROFILES;
+
 export type V1Alpha1VllmHardware = Readonly<
-  | { profile: "dgx-station" | "dgx-spark" | "rtx-spark" }
-  | {
-      architecture: "amd64";
-      minComputeCapability: number;
-      minGpuMemoryBytes: number;
-      minDriverMajor: number;
-    }
+  | { profile: "dgx-spark" }
+  | { profile: "dgx-station"; minGpuMemoryBytes: number }
+  | { profile: V1GpuProfile; architecture: "amd64" | "arm64"; minGpuMemoryBytes: number }
 >;
 
 // Authored-input limits at the pinned v1 consumer revision.
@@ -55,6 +75,16 @@ export const V1_VLLM_SERVING_MAX = {
   maxSequences: 2,
   batchTokens: 4096,
   startupTimeoutSeconds: 3600,
+} as const;
+
+/** Memory rules v1 applies when it starts a vLLM service, at the pinned v1 consumer revision. */
+export const V1_VLLM_MEMORY = {
+  /** v1's default KV cache size inside a fixed budget. */
+  kvCacheGiB: 8,
+  /** What v1 requires beyond the weights and the KV cache. */
+  runtimeGiB: 2,
+  /** The host memory v1's `dgx-spark` profile requires, and the least it keeps free. */
+  spark: { hostMemoryGiB: 118, hostReserveGiB: 28 },
 } as const;
 
 export interface V1Alpha1VllmService {
@@ -82,7 +112,10 @@ export interface V1Alpha1VllmService {
     speculativeTokens: 0;
     startupTimeoutSeconds: number;
   }>;
-  readonly memory?: Readonly<{ gpuMemoryUtilization: number }>;
+  readonly memory: Readonly<
+    | { gpuMemoryUtilization: number }
+    | { gpuMemoryGiB: number; kvCacheGiB: number; hostReserveGiB: number }
+  >;
 }
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;

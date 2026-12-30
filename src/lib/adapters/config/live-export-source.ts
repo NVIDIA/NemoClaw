@@ -21,6 +21,7 @@ import { namedOpenShellGateway } from "../openshell/sandbox-observer";
 import {
   EXPORT_REGISTRY_EVIDENCE_KEYS,
   exportWebSearchBinding,
+  UnsupportedExportSourceError,
 } from "../../domain/config/export-evidence";
 import { deriveHermesToolGatewayProviderName } from "../../domain/mcp-credential-target";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
@@ -434,6 +435,12 @@ async function readToolingEvidence(
   return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
 }
 
+function failedRead(stage: ExportSnapshotReadStage, error: unknown): RawExportSnapshot {
+  return error instanceof UnsupportedExportSourceError
+    ? { kind: "read-failed", stage, unsupported: error.message }
+    : { kind: "read-failed", stage };
+}
+
 async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
   let stage: ExportSnapshotReadStage = "registry";
   const setStage = (nextStage: ExportSnapshotReadStage): void => {
@@ -490,8 +497,8 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
       policy,
       configuration,
     };
-  } catch {
-    return { kind: "read-failed", stage };
+  } catch (error) {
+    return failedRead(stage, error);
   }
 }
 

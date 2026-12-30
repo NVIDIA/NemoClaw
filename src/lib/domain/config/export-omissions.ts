@@ -17,6 +17,7 @@ import {
   VLLM_SERVICE_NAME,
 } from "./export-document";
 import { mapExportInterfaces } from "./export-interfaces";
+import { v1VllmHardware } from "./export-vllm-hardware";
 
 /** A JSON value from the V0 source that is safe to repeat in the export report. */
 export type ExportOmissionValue =
@@ -79,8 +80,25 @@ type VerifiedVllmServing = Extract<
   { backend: "vllm" }
 >;
 
+function vllmMemoryChanges(serving: VerifiedVllmServing): ExportOmission[] {
+  const machine = v1VllmHardware(serving);
+  if ("unsupported" in machine || !("gpuMemoryGiB" in machine.memory)) return [];
+  const { memory } = machine;
+  return [
+    {
+      field: `services.${VLLM_SERVICE_NAME}.memory.gpuMemoryUtilization`,
+      kind: "changed",
+      before: String(serving.settings.gpuMemoryUtilization),
+      after: null,
+      message:
+        "v1 does not accept a GPU memory percentage on this machine. The export sets " +
+        `gpuMemoryGiB to ${memory.gpuMemoryGiB}, which includes a ${memory.kvCacheGiB} GiB KV cache.`,
+    },
+  ];
+}
+
 function vllmOmissions(serving: VerifiedVllmServing): ExportOmission[] {
-  const { settings, hardware, unmappedArguments, mediaLimits } = serving;
+  const { settings, unmappedArguments, mediaLimits } = serving;
   const service = `services.${VLLM_SERVICE_NAME}`;
   const found: ExportOmission[] = [];
   if (settings.speculativeTokens > 0) {
@@ -106,15 +124,7 @@ function vllmOmissions(serving: VerifiedVllmServing): ExportOmission[] {
       });
     }
   }
-  if (!("minGpuMemoryBytes" in hardware)) {
-    found.push(
-      omitted(
-        `${service}.memory.gpuMemoryUtilization`,
-        "v1 uses its hardware profile memory policy.",
-        settings.gpuMemoryUtilization,
-      ),
-    );
-  }
+  found.push(...vllmMemoryChanges(serving));
   if (serving.container.gpuDevices) {
     found.push({
       field: `${service}.container.gpuDevices`,

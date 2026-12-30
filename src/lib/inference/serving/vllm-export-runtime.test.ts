@@ -28,6 +28,7 @@ const key = "e".repeat(64);
 const containerId = "a".repeat(64);
 const imageId = `sha256:${"b".repeat(64)}`;
 const stationPreset = "vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4";
+const rtxPro6000 = "NVIDIA RTX PRO 6000 Blackwell Server Edition";
 const musePreset = "vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4";
 
 afterEach(() => {
@@ -118,7 +119,10 @@ function fixture(
     capture,
     platform: "linux",
     architecture: architecture === "amd64" ? "x64" : "arm64",
-    stationGpuIndices: () => [0],
+    gpus: () => [{ index: 0, name: presetId === stationPreset ? "NVIDIA GB300" : rtxPro6000 }],
+    ownership: vi.fn<NonNullable<VllmExportRuntimeOptions["ownership"]>>(() => ({
+      kind: "unknown",
+    })),
     authentication: { stateDir: directory, loadApiKey },
   };
   return { provenance, directory, image, network, container, capture, loadApiKey, options };
@@ -201,8 +205,101 @@ describe("managed vLLM export observation", () => {
       '(eq (json (index .HostConfig.DeviceRequests 0).DeviceIDs) "[\\"0\\"]")',
     );
     expect(() =>
-      observeManagedVllmForExport(f.provenance, { ...f.options, stationGpuIndices: () => [0, 1] }),
+      observeManagedVllmForExport(f.provenance, {
+        ...f.options,
+        gpus: () => [0, 1].map((index) => ({ index, name: "NVIDIA GB300" })),
+      }),
     ).toThrow("could not be verified");
+  });
+
+  it.each([
+    { count: 1, container: {} },
+    { count: 2, container: { gpuDevices: ["0"] } },
+  ])("selects the first of $count identical AMD64 GPUs", ({ count, container }) => {
+    const f = fixture();
+    const gpus = () => Array.from({ length: count }, (_, index) => ({ index, name: rtxPro6000 }));
+    const { serving } = observeManagedVllmForExport(f.provenance, { ...f.options, gpus });
+    expect(serving.hardware).toEqual({
+      platform: "linux",
+      architecture: "amd64",
+      gpuName: rtxPro6000,
+      minGpuMemoryBytes: 96_000_000_000,
+    });
+    expect(serving.container).toEqual({ ipc: "host", sharedMemoryGiB: 32, ...container });
+    // Classic passes every GPU to this container, so the launch check still expects all of them.
+    const format = f.capture.mock.calls.find(([args]) => args[0] === "container")?.[0][3];
+    expect(format).toContain('(eq (json (index .HostConfig.DeviceRequests 0).Count) "-1")');
+  });
+
+  it("refuses a host with different GPU models", () => {
+    const f = fixture();
+    const gpus = () => [
+      { index: 0, name: rtxPro6000 },
+      { index: 1, name: "NVIDIA T400 4GB" },
+    ];
+    expect(() => observeManagedVllmForExport(f.provenance, { ...f.options, gpus })).toThrow(
+      /different GPU models/u,
+    );
+  });
+
+  const keyless = { HasKey: false, CpuOffload: false };
+  it.each([
+    { label: "a two-machine model", kind: "dual-managed", message: /two machines/u },
+    { label: "a user-started container", kind: "foreign", message: /does not manage/u },
+    { label: "a model without a key", kind: "managed", container: keyless, message: /API key/u },
+    {
+      label: "a model with weights in CPU memory",
+      kind: "managed",
+      container: { ...keyless, CpuOffload: true },
+      message: /CPU memory/u,
+    },
+    {
+      label: "an unexplained mismatch",
+      kind: "managed",
+      container: { HasKey: true, CpuOffload: false },
+      message: /could not be verified/u,
+    },
+    {
+      label: "an unreadable container",
+      kind: "managed",
+      container: { secret: "private-value" },
+      message: /could not be verified/u,
+    },
+  ] as const)("explains the refusal of $label", ({ kind, message, ...row }) => {
+    const f = fixture();
+    f.container.Matches = false;
+    f.options.ownership.mockReturnValue({ kind, containerId, running: true });
+    f.capture.mockImplementation((args) => {
+      const inspected = { image: f.image, network: f.network, container: f.container };
+      return JSON.stringify(
+        args[3]!.includes("CpuOffload") && "container" in row
+          ? row.container
+          : inspected[args[0] as keyof typeof inspected],
+      );
+    });
+    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(message);
+  });
+
+  it("explains a missing container only when NemoClaw never recorded one", () => {
+    const f = fixture();
+    f.capture.mockReturnValue("");
+    f.options.ownership.mockReturnValue({ kind: "absent" });
+    expect(() => observeManagedVllmForExport(undefined, f.options)).toThrow(/does not manage/u);
+    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
+      /could not be verified/u,
+    );
+  });
+
+  it("refuses a recorded two-machine DGX Spark profile before Docker access", () => {
+    const f = fixture();
+    const dual = servingProfileProvenance(
+      loadServingCatalog(),
+      "vllm.dgx-spark-gb10.dual.deepseek-v4-flash-0731",
+    );
+    expect(() =>
+      observeManagedVllmForExport(dual, { ...f.options, architecture: "arm64" }),
+    ).toThrow(/two machines/u);
+    expect(f.capture).not.toHaveBeenCalled();
   });
 
   it("retains the earlier launch catalog for a Station runtime after a CLI upgrade", () => {
@@ -214,7 +311,8 @@ describe("managed vLLM export observation", () => {
       catalogDigest: previous.catalogDigest,
       profile: { id: stationPreset },
       model: f.provenance.model,
-      hardware: { profile: "dgx-station" },
+      modelBytes: 75_063_319_581,
+      hardware: { platform: "station", architecture: "arm64" },
     });
   });
 

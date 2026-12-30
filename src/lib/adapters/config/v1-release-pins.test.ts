@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { V1_RELEASE_PINS as olderRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
-import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.1-image-pins";
+import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.2-image-pins";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import type { ImmutableImageReference } from "../../config/model";
 import type { V1Alpha1Export } from "../../config/v1alpha1-export";
@@ -16,8 +16,7 @@ import {
 } from "../../domain/config/export-source-test-fixture";
 import { lookupV1ImagePins } from "./v1-release-pins";
 
-const release = "v0.1.2";
-const exportPins = { ...V1_RELEASE_PINS, release };
+const { release } = V1_RELEASE_PINS;
 const latestV1Release = async () => release;
 const adapter = "nvidia.fabric.hermes";
 const { reference } = V1_RELEASE_PINS.agentImages[0]!;
@@ -100,7 +99,7 @@ describe("Classic export release image pins", () => {
       const fetchPins = vi
         .fn()
         .mockResolvedValueOnce(Response.redirect(asset, 302))
-        .mockResolvedValueOnce(Response.json(exportPins));
+        .mockResolvedValueOnce(Response.json(V1_RELEASE_PINS));
       vi.stubGlobal("fetch", fetchPins);
       const exported = await exportSnapshots([source()], undefined, undefined, {
         v1Release,
@@ -128,7 +127,7 @@ describe("Classic export release image pins", () => {
     {
       kind: "no-suitable-pin",
       response: () =>
-        Response.json({ ...exportPins, agentImages: V1_RELEASE_PINS.agentImages.slice(1) }),
+        Response.json({ ...V1_RELEASE_PINS, agentImages: V1_RELEASE_PINS.agentImages.slice(1) }),
     },
   ])(
     "keeps the placeholder on default lookup failure and refuses explicit lookup with $kind",
@@ -206,7 +205,7 @@ describe("Classic export release image pins", () => {
     ["mutable image", { version: release, image: "ghcr.io/nvidia/nemoclaw/v1/vllm:latest" }],
     ["different image", { version: release, image: reference }],
   ])("refuses a vLLM pin with %s", async (_label, vllm) => {
-    const pins = { ...exportPins, components: { vllm } };
+    const pins = { ...V1_RELEASE_PINS, components: { vllm } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
     await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
       agent: { kind: "pinned", reference },
@@ -221,7 +220,7 @@ describe("Classic export release image pins", () => {
     ["a foreign registry", ollamaProxy.replace("ghcr.io", "example.com"), {}],
     ["another image", ollamaProxy.replace("/ollama-proxy@", "/ollama@"), {}],
   ])("reads the ollama-proxy pin only from %s", async (_label, image, expected) => {
-    const pins = { ...exportPins, components: { "ollama-proxy": { image } } };
+    const pins = { ...V1_RELEASE_PINS, components: { "ollama-proxy": { image } } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
     await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
       agent: { kind: "pinned", reference, ...expected },

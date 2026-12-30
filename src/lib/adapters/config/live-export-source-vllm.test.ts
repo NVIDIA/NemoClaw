@@ -26,7 +26,10 @@ import { loadServingCatalog } from "../../inference/serving/catalog-loader";
 import { servingProfileProvenance } from "../../inference/serving/profile-provenance";
 import { applyVllmRuntimeContextWindow } from "../../inference/vllm-runtime-context";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
-import type { ObservedManagedVllmRuntime } from "../../domain/config/export-evidence";
+import {
+  UnsupportedExportSourceError,
+  type ObservedManagedVllmRuntime,
+} from "../../domain/config/export-evidence";
 import { buildManagedStartupProfile } from "../../onboard/managed-startup/profile-builder";
 import type { ManagedStartupProfileBuilderInput } from "../../onboard/managed-startup/profile-builder";
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
@@ -124,12 +127,12 @@ function mockManagedVllmSource(
       runtime: { image: { ref: runtimeImage } },
       hostPort: 18000,
       hardware: station
-        ? { profile: "dgx-station" }
+        ? { platform: "station", architecture: "arm64" }
         : {
+            platform: "linux",
             architecture: "amd64",
-            minComputeCapability: 90,
+            gpuName: "NVIDIA RTX PRO 6000 Blackwell Server Edition",
             minGpuMemoryBytes: 96_000_000_000,
-            minDriverMajor: 580,
           },
       container: { ipc: "host", sharedMemoryGiB: 32, ...(station ? { gpuDevices: ["0"] } : {}) },
       settings: {
@@ -144,6 +147,7 @@ function mockManagedVllmSource(
         reasoningParser: "nemotron_v3",
         gpuMemoryUtilization: station ? 0.85 : 0.75,
       },
+      modelBytes: station ? 75_063_319_581 : 21_561_882_284,
       unmappedArguments: station
         ? ["--limit-mm-per-prompt", "--chat-template", "--allowed-media-domains"]
         : [],
@@ -376,7 +380,8 @@ describe("managed vLLM export pipeline", () => {
     const document = asExportedConfig(YAML.parse(yaml));
     expect(document.spec.services?.vllm).toMatchObject({
       kind: "vllm",
-      hardware: { profile: "dgx-station" },
+      hardware: { profile: "dgx-station", minGpuMemoryBytes: 85 * 2 ** 30 },
+      memory: { gpuMemoryUtilization: 0.85 },
       container: { gpuDevices: ["0"] },
       model: {
         repository: source.servingProfileProvenance?.model.id,
@@ -627,6 +632,45 @@ describe("managed vLLM export pipeline", () => {
       findings: [expect.objectContaining({ category: "unstable-source" })],
     });
     expect(raw.getProviderProfile).not.toHaveBeenCalled();
+  });
+
+  it("refuses a GPU that v1 has no hardware profile for", async () => {
+    const f = mockManagedVllmSource();
+    const { serving } = f.observed;
+    vi.mocked(observeManagedVllmForExport).mockReturnValue({
+      ...f.observed,
+      serving: { ...serving, hardware: { ...serving.hardware, gpuName: "NVIDIA B200" } },
+    });
+    const exported = await exportLiveSource();
+    expect(exported.result).toMatchObject({
+      ok: false,
+      failure: {
+        findings: [
+          {
+            category: "unsupported",
+            diagnostic: "v1 has no hardware profile for this GPU: NVIDIA B200.",
+          },
+        ],
+      },
+    });
+    expect(exported.writeStdout).not.toHaveBeenCalled();
+  });
+
+  it("shows why v1 cannot run the vLLM deployment", async () => {
+    mockManagedVllmSource();
+    vi.mocked(observeManagedVllmForExport).mockImplementation(() => {
+      throw new UnsupportedExportSourceError("This vLLM model runs across two machines.");
+    });
+    const exported = await exportLiveSource();
+    expect(exported.result).toMatchObject({
+      ok: false,
+      failure: {
+        findings: [
+          { category: "unsupported", diagnostic: "This vLLM model runs across two machines." },
+        ],
+      },
+    });
+    expect(exported.writeStdout).not.toHaveBeenCalled();
   });
 
   it("contains runtime failures before provider metadata or publication", async () => {

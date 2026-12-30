@@ -27,10 +27,9 @@ function liveAmd64VllmExport() {
     kind: "vllm",
     authentication: "bearer",
     hardware: {
+      profile: "rtx-pro-6000-blackwell",
       architecture: "amd64",
-      minComputeCapability: 90,
       minGpuMemoryBytes: 96_000_000_000,
-      minDriverMajor: 580,
     },
     container: { ipc: "host", sharedMemoryGiB: 32 },
     image: latestRelease.components.vllm.image,

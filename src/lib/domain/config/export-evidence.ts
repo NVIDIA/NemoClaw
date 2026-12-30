@@ -256,21 +256,18 @@ export const ManagedVllmExportServingSchema = Type.Object(
       },
       { additionalProperties: false },
     ),
-    hardware: Type.Union([
-      Type.Object(
-        { profile: Type.Enum(["dgx-station", "dgx-spark", "rtx-spark"]) },
-        { additionalProperties: false },
-      ),
-      Type.Object(
-        {
-          architecture: Type.Literal("amd64"),
-          minComputeCapability: Type.Integer({ minimum: 10, maximum: 999 }),
-          minGpuMemoryBytes: Type.Integer({ minimum: 4 * 2 ** 30, maximum: 4 * 2 ** 40 }),
-          minDriverMajor: Type.Integer({ minimum: 1, maximum: 9999 }),
-        },
-        { additionalProperties: false },
-      ),
-    ]),
+    hardware: Type.Object(
+      {
+        platform: Type.Enum(["linux", "spark", "station"]),
+        architecture: Type.Enum(["amd64", "arm64"]),
+        /** The GPU name that `nvidia-smi` reports. Only a `linux` host needs it. */
+        gpuName: Type.Optional(Type.String({ pattern: "^[ -~]{1,128}$" })),
+        minGpuMemoryBytes: Type.Optional(
+          Type.Integer({ minimum: 4 * 2 ** 30, maximum: 4 * 2 ** 40 }),
+        ),
+      },
+      { additionalProperties: false },
+    ),
     container: Type.Object(
       {
         ipc: Type.Literal("host"),
@@ -299,6 +296,8 @@ export const ManagedVllmExportServingSchema = Type.Object(
       },
       { additionalProperties: false },
     ),
+    /** Catalog download size of the pinned model revision. */
+    modelBytes: Type.Integer({ minimum: 1 }),
     unmappedArguments: Type.Array(Type.String({ pattern: "^--[a-z][a-z0-9-]{0,79}$" }), {
       maxItems: 128,
     }),
@@ -365,9 +364,12 @@ export type ExportSnapshotReadStage =
   | "ollama-serving"
   | "effective-policy";
 
+/** A source that v1 cannot run. The message is shown to the user, so it must hold no private data. */
+export class UnsupportedExportSourceError extends Error {}
+
 /** One complete, untrusted read from all export evidence owners. */
 export type RawExportSnapshot =
-  | Readonly<{ kind: "read-failed"; stage: ExportSnapshotReadStage }>
+  | Readonly<{ kind: "read-failed"; stage: ExportSnapshotReadStage; unsupported?: string }>
   | Readonly<{
       kind: "not-found";
       sandboxName: string;

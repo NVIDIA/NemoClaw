@@ -20,6 +20,7 @@ import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import { mapExportInterfaces } from "./export-interfaces";
 import type { MessagingExport } from "./export-messaging-document";
 import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
+import { v1VllmHardware } from "./export-vllm-hardware";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -130,11 +131,13 @@ function vllmService(
   if (!("serving" in source.inference) || source.inference.serving.backend !== "vllm") {
     throw new Error("Only verified managed vLLM inference can create a vLLM service.");
   }
-  const { model, hostPort, hardware, container, settings } = source.inference.serving;
+  const { model, hostPort, container, settings } = source.inference.serving;
+  const machine = v1VllmHardware(source.inference.serving);
+  if ("unsupported" in machine) throw new Error(machine.unsupported);
   return {
     kind: "vllm",
     authentication: "bearer",
-    hardware,
+    hardware: machine.hardware,
     container,
     image: imageRef ?? V1_IMAGE_REF_PLACEHOLDER,
     model: { repository: model.id, revision: model.revision },
@@ -158,9 +161,7 @@ function vllmService(
         V1_VLLM_SERVING_MAX.startupTimeoutSeconds,
       ),
     },
-    ...("minGpuMemoryBytes" in hardware
-      ? { memory: { gpuMemoryUtilization: settings.gpuMemoryUtilization } }
-      : {}),
+    memory: machine.memory,
   };
 }
 

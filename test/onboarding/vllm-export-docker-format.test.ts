@@ -96,7 +96,33 @@ describe.skipIf(!dockerClientAvailable)("managed vLLM Docker format boundary", (
     ],
   ])("rejects changed %s at the Docker format boundary", (_name, change) => {
     change(fixture);
-    expect(fixture.run).toThrow("The managed vLLM runtime could not be verified for export.");
+    expect(() => fixture.run()).toThrow(
+      "The managed vLLM runtime could not be verified for export.",
+    );
+  });
+
+  it.each([
+    {
+      label: "a model without a key",
+      labels: {},
+      command: "vllm serve model",
+      message: /without an API key/u,
+    },
+    {
+      label: "a model with weights in CPU memory",
+      labels: {},
+      command: "vllm serve model --cpu-offload-gb 150",
+      message: /CPU memory/u,
+    },
+  ])("explains the refusal of $label", ({ labels, command, message }) => {
+    Object.assign(fixture.objects.container.Config, { Labels: labels, Cmd: ["-lc", command] });
+    expect(() => fixture.run("managed")).toThrow(message);
+  });
+
+  it("keeps a changed container with a key unexplained", () => {
+    fixture.objects.container.Config.Cmd.push("--unrepresented");
+    expect(() => fixture.run("managed")).toThrow("could not be verified");
+    expect(JSON.stringify(fixture.calls)).not.toContain(fixture.key);
   });
 
   it("keeps quoted image defaults literal and private authentication out of observations", () => {
