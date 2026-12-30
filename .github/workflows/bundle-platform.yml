@@ -189,7 +189,6 @@ jobs:
         run: cargo ci test --partition "slice:1/$SHARDS"
       - name: Upload test timings
         if: always() && inputs.unit
-        # As above: a timing report must not fail its job.
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -329,7 +328,6 @@ jobs:
         run: cargo ci test --partition "slice:$SHARD/$SHARDS"
       - name: Upload test timings
         if: always()
-        # As in the build job: a timing report must not fail its job.
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -396,7 +394,6 @@ jobs:
         run: cargo build --locked --package nemoclaw-build
       - name: Upload release build timings
         if: always() && steps.timings.outcome == 'success'
-        # As in the build job: a timing report must not fail its job.
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -490,7 +487,6 @@ jobs:
         run: target/debug/nemoclaw-build check-glibc --minimum "$GLIBC" "dist/${TEST_PLATFORM}"
       - name: Upload release bundle build timings
         if: always() && steps.timings.outcome == 'success'
-        # As in the build job: a timing report must not fail its job.
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
