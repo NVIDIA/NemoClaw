@@ -419,6 +419,22 @@ describe("managed vLLM export pipeline", () => {
     });
   });
 
+  it.each([
+    ["openclaw", "131072"],
+    ["hermes", undefined],
+  ] as const)(
+    "takes the context from the vLLM server when a rebuilt %s sandbox recorded %s (#15307)",
+    async (agent, contextWindow) => {
+      // A rebuild from a locally built image does not record the server's context again.
+      const recorded = { NEMOCLAW_CONTEXT_WINDOW: contextWindow };
+      mockManagedVllmSource(recorded, null, "progressive", false, agent);
+      const { result, writeStdout } = await exportLiveSource();
+      expect(result).toMatchObject({ ok: true });
+      const { spec } = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
+      expect(spec.services?.vllm).toMatchObject({ serving: { contextTokens: 65536 } });
+    },
+  );
+
   it("exports receipt-bound ARM64 vLLM settings and reports changed serving options", async () => {
     const { source } = mockManagedVllmSource({}, null, "progressive", true);
     const { result, writeStdout } = await exportLiveSource();
@@ -552,7 +568,6 @@ describe("managed vLLM export pipeline", () => {
     ["agentConfig", { heartbeatEvery: "5m\n" }],
     ["agentConfig", { heartbeatEvery: "1".repeat(256) + "m" }],
     ["agentConfig", { minimalBootstrap: true }],
-    ["tuning", { contextWindow: 32768 }],
     ["tuning", { maxTokens: 0 }],
     ["tuning", { maxTokens: 1_000_000_001 }],
     ["tuning", { reasoning: null }],

@@ -631,7 +631,6 @@ function exportRouteEndpoint(entry: ObservedExportRegistry): string | undefined 
 function expectedManagedStartupProfile(
   entry: ObservedExportRegistry,
   messagingPlan: SandboxMessagingPlan | null,
-  serving?: ManagedVllmExportServing,
 ): ManagedStartupProfile {
   if (!isSupportedExportAgent(entry.agent)) {
     throw new Error("The agent is unsupported.");
@@ -675,11 +674,7 @@ function expectedManagedStartupProfile(
     messagingPlan,
     dcodeAutoApprovalMode: deepAgentsApprovalMode(agent),
     observabilityEnabled: deepAgentsObservability(agent),
-    environment: serving
-      ? {
-          NEMOCLAW_CONTEXT_WINDOW: String(serving.settings.contextTokens),
-        }
-      : {},
+    environment: {},
     corporateCa: null,
   }).profile;
 }
@@ -765,18 +760,22 @@ function classifyToolDisclosureAgreement(
 }
 
 /**
- * Classic Ollama onboarding records the daemon context it raised to Hermes's minimum.
- * Accept that recorded window; any other Hermes tuning remains outside the supported profile.
+ * Classic Ollama onboarding records the daemon context it raised to Hermes's minimum. vLLM
+ * onboarding records the server's context, but a rebuild from a locally built image records none.
+ * The vLLM service takes its context from the running server, so accept what the build recorded.
+ * Any other Hermes tuning remains outside the supported profile.
  */
-function hermesOllamaContextProfile(
+function hermesContextProfile(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
 ): ManagedStartupProfile {
   const { contextWindow } = profile.tuning;
+  const provider = expected.inference?.upstreamProvider;
   if (
-    contextWindow === null ||
-    contextWindow < MIN_HERMES_OLLAMA_CONTEXT_WINDOW ||
-    expected.inference?.upstreamProvider !== "ollama-local"
+    provider !== "vllm-local" &&
+    (contextWindow === null ||
+      contextWindow < MIN_HERMES_OLLAMA_CONTEXT_WINDOW ||
+      provider !== "ollama-local")
   ) {
     return expected;
   }
@@ -792,7 +791,7 @@ function supportedAgentSettingsProfile(
     agent === expected.agentConfig.agent &&
     (agent === "hermes" || agent === "langchain-deepagents-code")
   ) {
-    return agent === "hermes" ? hermesOllamaContextProfile(profile, expected) : expected;
+    return agent === "hermes" ? hermesContextProfile(profile, expected) : expected;
   }
   const settings = projectAgentSettings(profile);
   if (
@@ -922,7 +921,7 @@ function expectedProfileWithObservedHostSettings(
   try {
     let expected = supportedHostProfile(
       profile,
-      expectedManagedStartupProfile(entry, builtMessagingPlan(entry, profile), serving),
+      expectedManagedStartupProfile(entry, builtMessagingPlan(entry, profile)),
     );
     const servingPreset = profile.inference?.servingPreset;
     if (
@@ -967,7 +966,7 @@ function classifyManagedStartupProfile(
     ...classifyToolDisclosureAgreement(entry, profile, expected),
   ];
   const supported = supportedAgentSettingsProfile(profile, expected);
-  if (!supported || (serving && profile.tuning.contextWindow !== serving.settings.contextTokens)) {
+  if (!supported) {
     return [
       ...findings,
       finding(
