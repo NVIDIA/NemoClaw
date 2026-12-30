@@ -16,7 +16,12 @@ import type {
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
-import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
+import {
+  V1_LLAMA_CPP_SERVING_MAX,
+  V1_VLLM_SERVING_MAX,
+  v1ContainerMemoryLimitGiB,
+  v1LlamaCppGpuBudgetGiB,
+} from "../../config/v1alpha1-export";
 import { mapExportInterfaces } from "./export-interfaces";
 import type { MessagingExport } from "./export-messaging-document";
 import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
@@ -54,6 +59,24 @@ export const IMAGE_POLICY_SECTIONS = ["filesystem_policy", "process", "landlock"
 
 export const OLLAMA_SERVICE_NAME = "ollama-auth";
 export const VLLM_SERVICE_NAME = "vllm";
+export const LLAMA_CPP_SERVICE_NAME = "llama-cpp";
+
+type VerifiedServingBackend = Extract<
+  VerifiedExportSource["inference"],
+  { serving: unknown }
+>["serving"]["backend"];
+
+const SERVICE_NAME: Readonly<Record<VerifiedServingBackend, string>> = {
+  ollama: OLLAMA_SERVICE_NAME,
+  vllm: VLLM_SERVICE_NAME,
+  llamaCpp: LLAMA_CPP_SERVICE_NAME,
+};
+
+const PROVIDER_NAME: Readonly<Record<VerifiedServingBackend, string>> = {
+  ollama: "local",
+  vllm: "managed-vllm",
+  llamaCpp: "managed-llama-cpp",
+};
 
 function targetBridgeAddress(documentUid: NemoClawConfigDocumentUid): string {
   const subnet = createHash("sha256").update(documentUid).digest()[0]!;
@@ -69,14 +92,13 @@ function providerLocalName(provider: string): string {
 }
 
 function exportedProviderName(inference: VerifiedExportSource["inference"]): string {
-  if ("serving" in inference)
-    return inference.serving.backend === "vllm" ? "managed-vllm" : "local";
+  if ("serving" in inference) return PROVIDER_NAME[inference.serving.backend];
   return providerLocalName(inference.provider);
 }
 
 function bareSha256Digest(digest: string): string {
   const match = /^sha256:([a-f0-9]{64})$/u.exec(digest);
-  if (!match) throw new Error("Verified Ollama model digest is invalid.");
+  if (!match) throw new Error("Verified model digest is invalid.");
   return match[1];
 }
 
@@ -87,8 +109,7 @@ function inferenceProvider(
     return {
       provider: "openai",
       api: "openai-completions",
-      serviceRef:
-        source.inference.serving.backend === "ollama" ? OLLAMA_SERVICE_NAME : VLLM_SERVICE_NAME,
+      serviceRef: SERVICE_NAME[source.inference.serving.backend],
     };
   }
   const driver: "anthropic" | "openai" =
@@ -164,17 +185,68 @@ function vllmService(
   };
 }
 
+function llamaCppService(
+  source: VerifiedExportSource,
+  imageRef: string | undefined,
+): NonNullable<V1Alpha1Export["spec"]["services"]>[string] {
+  if (!("serving" in source.inference) || source.inference.serving.backend !== "llamaCpp") {
+    throw new Error("Only verified managed llama.cpp inference can create a llama.cpp service.");
+  }
+  const { model, hostPort, hardware, gpuDevices, settings, resources } = source.inference.serving;
+  return {
+    kind: "llamaCpp",
+    authentication: "bearer",
+    hardware,
+    container: {
+      memoryLimitGiB: v1ContainerMemoryLimitGiB(resources.memoryBytes),
+      ...(gpuDevices ? { gpuDevices } : {}),
+    },
+    image: imageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+    model: {
+      repository: model.id,
+      revision: model.revision,
+      file: model.file,
+      sha256: bareSha256Digest(model.sha256),
+      sizeBytes: model.sizeBytes,
+    },
+    serving: {
+      modelName: model.servedName,
+      port: hostPort,
+      contextTokens: Math.min(settings.contextTokens, V1_LLAMA_CPP_SERVING_MAX.contextTokens),
+      batchTokens: Math.min(settings.batchTokens, V1_LLAMA_CPP_SERVING_MAX.batchTokens),
+      microBatchTokens: Math.min(
+        settings.microBatchTokens,
+        V1_LLAMA_CPP_SERVING_MAX.microBatchTokens,
+      ),
+      startupTimeoutSeconds: Math.min(
+        settings.startupTimeoutSeconds,
+        V1_LLAMA_CPP_SERVING_MAX.startupTimeoutSeconds,
+      ),
+    },
+    memory: { gpuMemoryGiB: v1LlamaCppGpuBudgetGiB(model.sizeBytes) },
+  };
+}
+
 function exportServices(
   source: VerifiedExportSource,
   bridgeAddress: string,
-  ollamaProxyImageRef: string,
-  vllmImageRef: string | undefined,
+  identity: ExportConfigBuildIdentity,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
-  if (source.inference.serving.backend === "ollama") {
-    return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress, ollamaProxyImageRef) };
+  const { backend } = source.inference.serving;
+  if (backend === "ollama") {
+    return {
+      [OLLAMA_SERVICE_NAME]: ollamaService(
+        source,
+        bridgeAddress,
+        identity.ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+      ),
+    };
   }
-  return { [VLLM_SERVICE_NAME]: vllmService(source, vllmImageRef) };
+  if (backend === "llamaCpp") {
+    return { [LLAMA_CPP_SERVICE_NAME]: llamaCppService(source, identity.llamaCppImageRef) };
+  }
+  return { [VLLM_SERVICE_NAME]: vllmService(source, identity.vllmImageRef) };
 }
 
 const FABRIC_HARNESS_KIND: Readonly<
@@ -555,6 +627,7 @@ export interface ExportConfigBuildIdentity {
   readonly agentImageRef?: string;
   readonly ollamaProxyImageRef?: string;
   readonly vllmImageRef?: string;
+  readonly llamaCppImageRef?: string;
 }
 
 /**
@@ -567,12 +640,7 @@ export function buildExportConfig(
   messaging: MessagingExport,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
-  const services = exportServices(
-    source,
-    targetBridgeAddress(identity.documentUid),
-    identity.ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
-    identity.vllmImageRef,
-  );
+  const services = exportServices(source, targetBridgeAddress(identity.documentUid), identity);
   const integrations = exportIntegrations(source, messaging);
   const sandbox = exportSandbox(
     source,

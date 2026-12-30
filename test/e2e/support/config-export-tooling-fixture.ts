@@ -103,6 +103,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       lookupV1ImagePins: async () => ({
         agent: { kind: "pinned", reference: OPENCLAW_RELEASE_IMAGE as ImmutableImageReference },
         vllm: { kind: "no-suitable-pin" },
+        llamaCpp: { kind: "no-suitable-pin" },
       }),
       latestV1Release: async () => MINIMUM_V1_RELEASE,
     });

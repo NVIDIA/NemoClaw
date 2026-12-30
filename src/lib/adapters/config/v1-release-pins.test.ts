@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { V1_RELEASE_PINS as olderRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
 import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.1-image-pins";
+import { V1_RELEASE_PINS as latestRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.2-image-pins";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import type { ImmutableImageReference } from "../../config/model";
 import type { V1Alpha1Export } from "../../config/v1alpha1-export";
@@ -24,6 +25,7 @@ const { reference } = V1_RELEASE_PINS.agentImages[0]!;
 const pinnedAgent = {
   agent: { kind: "pinned", reference: reference as ImmutableImageReference },
   vllm: { kind: "no-suitable-pin" },
+  llamaCpp: { kind: "no-suitable-pin" },
 } as const;
 const snapshot = hermesSnapshot();
 const pinsUrl = `https://github.com/NVIDIA/NemoClaw/releases/download/${release}/version-pins.json`;
@@ -211,6 +213,26 @@ describe("Classic export release image pins", () => {
     await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
       agent: { kind: "pinned", reference },
       vllm: { kind: "no-suitable-pin" },
+      llamaCpp: { kind: "no-suitable-pin" },
+    });
+  });
+
+  it("reads the published llama.cpp image from the release components", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(latestRelease)));
+    await expect(lookupV1ImagePins(release, adapter)).resolves.toMatchObject({
+      llamaCpp: { kind: "pinned", reference: latestRelease.components["llama-cpp"].image },
+    });
+  });
+
+  it.each([
+    ["mismatched version", { ...latestRelease.components["llama-cpp"], version: "v0.1.0" }],
+    ["mutable image", { version: release, image: "ghcr.io/nvidia/nemoclaw/v1/llama-cpp:latest" }],
+    ["the vLLM image", latestRelease.components.vllm],
+  ])("refuses a llama.cpp pin with %s", async (_label, llamaCpp) => {
+    const pins = { ...latestRelease, components: { "llama-cpp": llamaCpp } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
+    await expect(lookupV1ImagePins(release, adapter)).resolves.toMatchObject({
+      llamaCpp: { kind: "no-suitable-pin" },
     });
   });
 
@@ -226,6 +248,7 @@ describe("Classic export release image pins", () => {
     await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
       agent: { kind: "pinned", reference, ...expected },
       vllm: { kind: "no-suitable-pin" },
+      llamaCpp: { kind: "no-suitable-pin" },
     });
   });
 
@@ -235,6 +258,7 @@ describe("Classic export release image pins", () => {
     await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
       agent: { kind: "asset-unavailable" },
       vllm: { kind: "asset-unavailable" },
+      llamaCpp: { kind: "asset-unavailable" },
     });
     expect(fetchPins).toHaveBeenCalledTimes(1);
   });
@@ -244,6 +268,7 @@ describe("Classic export release image pins", () => {
     await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
       agent: { kind: "asset-unavailable" },
       vllm: { kind: "asset-unavailable" },
+      llamaCpp: { kind: "asset-unavailable" },
     });
   });
 });

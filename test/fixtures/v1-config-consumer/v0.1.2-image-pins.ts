@@ -22,6 +22,11 @@ export const V1_RELEASE_PINS = {
     },
   ],
   components: {
+    "llama-cpp": {
+      image:
+        "ghcr.io/nvidia/nemoclaw/v1/llama-cpp@sha256:4d754a711bf0d6d3a69f08bb8272a86694ff539cf68fb259fdf759cd67c85d82",
+      version: "v0.1.2",
+    },
     vllm: {
       image:
         "ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:89734837c045d550ba81249c869a6bcce5330147bb33137f488d2f9687d3be15",

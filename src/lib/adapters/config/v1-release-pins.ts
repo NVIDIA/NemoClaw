@@ -29,11 +29,13 @@ const AgentPinsSchema = Type.Object({
   ),
 });
 
-const VllmPinSchema = Type.Object({
-  components: Type.Object({
-    vllm: Type.Object({ version: Type.String(), image: Type.String() }),
-  }),
+const ComponentPinSchema = Type.Object({ version: Type.String(), image: Type.String() });
+const ComponentPinsSchema = Type.Object({
+  components: Type.Record(Type.String(), Type.Unknown()),
 });
+
+/** Release components that back a managed v1 model service. */
+type ServiceComponent = "vllm" | "llama-cpp";
 
 /** The release's `ollama-proxy` component: the proxy v1 runs in front of an existing Ollama. */
 const OLLAMA_PROXY_IMAGE_PREFIX = `${RELEASE_IMAGE_PREFIX}ollama-proxy@`;
@@ -52,6 +54,11 @@ const assetUnavailable = { kind: "asset-unavailable" } as const;
 export interface V1ImagePins {
   readonly agent: V1ImagePin;
   readonly vllm: V1ImagePin;
+  readonly llamaCpp: V1ImagePin;
+}
+
+function uniformPins(pin: V1ImagePin): V1ImagePins {
+  return { agent: pin, vllm: pin, llamaCpp: pin };
 }
 
 async function downloadPins(release: string): Promise<unknown> {
@@ -139,12 +146,14 @@ function ollamaProxyPin(pins: TypeBoxModule.Static<typeof AgentPinsSchema>): {
     : {};
 }
 
-function vllmImagePin(pins: unknown, release: string): V1ImagePin {
-  if (!Check(VllmPinSchema, pins)) return noSuitablePin;
-  const { image, version } = pins.components.vllm;
+function serviceImagePin(pins: unknown, release: string, component: ServiceComponent): V1ImagePin {
+  if (!Check(ComponentPinsSchema, pins)) return noSuitablePin;
+  const pin = pins.components[component];
+  if (!Check(ComponentPinSchema, pin)) return noSuitablePin;
+  const { image, version } = pin;
   return version === release &&
     isImmutableImageReference(image) &&
-    image.startsWith(`${RELEASE_IMAGE_PREFIX}vllm@sha256:`)
+    image.startsWith(`${RELEASE_IMAGE_PREFIX}${component}@sha256:`)
     ? { kind: "pinned", reference: image }
     : noSuitablePin;
 }
@@ -154,16 +163,20 @@ export async function lookupV1ImagePins(
   adapter: V1Alpha1FabricHarnessKind,
 ): Promise<V1ImagePins> {
   // Never build a request URL from a value that isn't a release tag.
-  if (!isV1ReleaseTag(release)) return { agent: assetUnavailable, vllm: assetUnavailable };
+  if (!isV1ReleaseTag(release)) return uniformPins(assetUnavailable);
   let pins: unknown;
   try {
     pins = await downloadPins(release);
   } catch {
-    return { agent: assetUnavailable, vllm: assetUnavailable };
+    return uniformPins(assetUnavailable);
   }
-  if (pins === undefined) return { agent: assetUnavailable, vllm: assetUnavailable };
+  if (pins === undefined) return uniformPins(assetUnavailable);
   if (!Check(ReleasePinsSchema, pins) || pins.release !== release) {
-    return { agent: noSuitablePin, vllm: noSuitablePin };
+    return uniformPins(noSuitablePin);
   }
-  return { agent: agentImagePin(pins, adapter), vllm: vllmImagePin(pins, release) };
+  return {
+    agent: agentImagePin(pins, adapter),
+    vllm: serviceImagePin(pins, release, "vllm"),
+    llamaCpp: serviceImagePin(pins, release, "llama-cpp"),
+  };
 }

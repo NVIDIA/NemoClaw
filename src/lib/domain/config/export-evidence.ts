@@ -3,6 +3,11 @@
 
 import { NATIVE_LOCAL_CREDENTIAL_ENV } from "../../inference/native-local/agent-config";
 import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
+import {
+  LLAMA_CPP_CREDENTIAL_ENV,
+  LLAMA_CPP_MANAGED_ROUTE_URL,
+  LLAMA_CPP_PROVIDER_NAME,
+} from "../../inference/llama-cpp/contract";
 import { normalizeNativeLocalProviderAttachment } from "../../inference/native-local/profile";
 import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import" };
 import {
@@ -322,6 +327,103 @@ export interface ObservedManagedVllmRuntime {
   readonly startedAt: string;
 }
 
+/**
+ * The managed llama.cpp profile with verified export evidence (#15307). Other Classic llama.cpp
+ * presets and recipes have no v1 qualification yet, and export refuses them.
+ */
+export const EXPORTED_LLAMA_CPP_PROFILE_ID =
+  "llama-cpp.linux-amd64-nvidia.single.nemotron-3-nano-30b-a3b" as const;
+export const EXPORTED_LLAMA_CPP_RECIPE_ID =
+  "llama-cpp.nemotron-3-nano-30b-a3b.spark-single.v1" as const;
+
+/** The route a managed llama.cpp sandbox records: provider, credential, and sandbox endpoint. */
+export const MANAGED_LLAMA_CPP_ROUTE = {
+  provider: LLAMA_CPP_PROVIDER_NAME,
+  credentialEnv: LLAMA_CPP_CREDENTIAL_ENV,
+  endpoint: LLAMA_CPP_MANAGED_ROUTE_URL,
+} as const;
+
+const LlamaCppDigestSchema = NemoClawManagedVllmServingSchema.properties.catalogDigest;
+
+/** Receipt-bound managed llama.cpp source fields, read from the catalog and the live runtime. */
+export const ManagedLlamaCppExportServingSchema = Type.Object(
+  {
+    backend: Type.Literal("llamaCpp"),
+    catalogDigest: LlamaCppDigestSchema,
+    profile: Type.Object(
+      { id: Type.Literal(EXPORTED_LLAMA_CPP_PROFILE_ID), digest: LlamaCppDigestSchema },
+      { additionalProperties: false },
+    ),
+    recipe: Type.Object(
+      { id: Type.Literal(EXPORTED_LLAMA_CPP_RECIPE_ID), digest: LlamaCppDigestSchema },
+      { additionalProperties: false },
+    ),
+    model: Type.Object(
+      {
+        id: Type.String({
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+          maxLength: 200,
+        }),
+        revision: Type.String({ pattern: "^[a-f0-9]{40}$" }),
+        servedName: Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$" }),
+        file: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\\.gguf$" }),
+        sha256: LlamaCppDigestSchema,
+        sizeBytes: Type.Integer({ minimum: 1 }),
+      },
+      { additionalProperties: false },
+    ),
+    runtime: NemoClawManagedVllmServingSchema.properties.runtime,
+    hostPort: NemoClawManagedVllmServingSchema.properties.hostPort,
+    hardware: Type.Object(
+      {
+        architecture: Type.Literal("amd64"),
+        minComputeCapability: Type.Integer({ minimum: 10, maximum: 999 }),
+        minGpuMemoryBytes: Type.Integer({ minimum: 4 * 2 ** 30, maximum: 4 * 2 ** 40 }),
+        minDriverMajor: Type.Integer({ minimum: 1, maximum: 9999 }),
+      },
+      { additionalProperties: false },
+    ),
+    /** The GPU index the runtime uses, present only on a host with several GPUs. */
+    gpuDevices: Type.Optional(
+      Type.Array(Type.String({ pattern: "^(0|[1-9][0-9]{0,2})$" }), { minItems: 1, maxItems: 1 }),
+    ),
+    settings: Type.Object(
+      {
+        contextTokens: Type.Integer({ minimum: 8192 }),
+        batchTokens: Type.Integer({ minimum: 1 }),
+        microBatchTokens: Type.Integer({ minimum: 1 }),
+        startupTimeoutSeconds: Type.Integer({ minimum: 60 }),
+      },
+      { additionalProperties: false },
+    ),
+    resources: Type.Object(
+      {
+        memoryBytes: Type.Integer({ minimum: 1 }),
+        writableStorageBytes: Type.Integer({ minimum: 1 }),
+        pidsLimit: Type.Integer({ minimum: 1 }),
+      },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+export type ManagedLlamaCppExportServing = TypeBoxModule.Type.Static<
+  typeof ManagedLlamaCppExportServingSchema
+>;
+
+export interface ObservedManagedLlamaCppRuntime {
+  readonly serving: ManagedLlamaCppExportServing;
+  /** The exact container; both export snapshots must name the same one. */
+  readonly containerId: string;
+  /** SHA-256 of the runtime receipt that the owner's private state publishes. */
+  readonly receiptSha256: string;
+}
+
+/** Live evidence for a managed model service that the export maps to a v1 service. */
+export type ObservedManagedServingRuntime =
+  | ObservedManagedVllmRuntime
+  | ObservedManagedLlamaCppRuntime;
+
 export interface ObservedExportInference {
   readonly topology: "hosted" | "managed" | "local" | "unknown";
   readonly provider: string;
@@ -331,7 +433,7 @@ export interface ObservedExportInference {
   readonly endpoint: string;
   readonly endpointEvidence: ObservedExportEndpointEvidence | null;
   readonly credentialEnv: string | null;
-  readonly managedServing?: ObservedManagedVllmRuntime;
+  readonly managedServing?: ObservedManagedServingRuntime;
   readonly ollamaServing?: ObservedOllamaProxy;
 }
 
@@ -421,7 +523,8 @@ const HostedExportInferenceSchema = Type.Object({
   overrides: Type.Optional(NemoClawInferenceTuningSchema),
   provider: Type.Refine(
     BoundedTextSchema,
-    (value) => isValidNemoClawBoundedText(value) && value !== "vllm-local",
+    (value) =>
+      isValidNemoClawBoundedText(value) && value !== "vllm-local" && value !== "llama-cpp-local",
   ),
   model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
   api: NemoClawInferenceApiSchema,
@@ -449,6 +552,16 @@ const ExportInferenceSchema = Type.Union([
       model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
       api: Type.Literal("openai-completions"),
       serving: ManagedVllmExportServingSchema,
+      overrides: Type.Optional(NemoClawInferenceTuningSchema),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      provider: Type.Literal("llama-cpp-local"),
+      model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
+      api: Type.Literal("openai-completions"),
+      serving: ManagedLlamaCppExportServingSchema,
       overrides: Type.Optional(NemoClawInferenceTuningSchema),
     },
     { additionalProperties: false },

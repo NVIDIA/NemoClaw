@@ -150,6 +150,7 @@ beforeEach(() => {
   mocks.lookupV1ImagePins.mockResolvedValue({
     agent: { kind: "asset-unavailable" },
     vllm: { kind: "asset-unavailable" },
+    llamaCpp: { kind: "asset-unavailable" },
   });
 });
 

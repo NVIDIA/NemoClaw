@@ -16,6 +16,7 @@ import {
 } from "./export-document";
 import type { VerifiedExportSource } from "./export-evidence";
 import { exportMessaging } from "./export-messaging-document";
+import { llamaCppInference } from "./export-llama-cpp-test-fixture";
 
 /** Build the document with the source's own channel mapping, as the export action does. */
 function buildExportConfig(
@@ -672,6 +673,84 @@ describe("export config builder", () => {
         },
         memory: { gpuMemoryUtilization: 0.75 },
       },
+    });
+  });
+
+  it("maps managed llama.cpp into a v1 llamaCpp service with the release image (#15307)", () => {
+    const imageRef = `ghcr.io/nvidia/nemoclaw/v1/llama-cpp@sha256:${"c".repeat(64)}`;
+    const result = buildExportConfig(
+      { ...source, inference: llamaCppInference() } as unknown as VerifiedExportSource,
+      { documentName: alphaDocumentName, documentUid: firstUid, llamaCppImageRef: imageRef },
+    );
+
+    expect(result.spec.inferenceProviders).toEqual({
+      "managed-llama-cpp": {
+        provider: "openai",
+        api: "openai-completions",
+        serviceRef: "llama-cpp",
+      },
+    });
+    expect(result.spec.services).toEqual({
+      "llama-cpp": {
+        kind: "llamaCpp",
+        authentication: "bearer",
+        hardware: {
+          architecture: "amd64",
+          minComputeCapability: 120,
+          minGpuMemoryBytes: 102_642_810_880,
+          minDriverMajor: 580,
+        },
+        // Classic limits the container to 48 GiB of memory.
+        container: { memoryLimitGiB: 48 },
+        image: imageRef,
+        model: {
+          repository: "unsloth/Nemotron-3-Nano-30B-A3B-GGUF",
+          revision: "9ad8b366c308f931b2a96b9306f0b41aef9cd405",
+          file: "Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf",
+          sha256: "b".repeat(64),
+          sizeBytes: 22_833_947_424,
+        },
+        serving: {
+          modelName: "nvidia-nemotron-3-nano-30b-a3b",
+          port: 8081,
+          contextTokens: 131_072,
+          batchTokens: 2048,
+          microBatchTokens: 512,
+          startupTimeoutSeconds: 1800,
+        },
+        // v1's smallest budget for this GGUF: 22,833,947,424 bytes plus 2 GiB, in whole GiB.
+        memory: { gpuMemoryGiB: 24 },
+      },
+    });
+    expect(result.spec.sandboxes.alpha!.agent.inference.routes[0]).toMatchObject({
+      providerRef: "managed-llama-cpp",
+    });
+  });
+
+  it("writes the GPU device that the verified source selects", () => {
+    const result = buildExportConfig(
+      {
+        ...source,
+        inference: llamaCppInference({}, { gpuDevices: ["0"] }),
+      } as unknown as VerifiedExportSource,
+      { documentName: alphaDocumentName, documentUid: firstUid },
+    );
+    expect(result.spec.services?.["llama-cpp"]).toMatchObject({
+      container: { memoryLimitGiB: 48, gpuDevices: ["0"] },
+    });
+  });
+
+  it("keeps a llama.cpp context within the v1 limit unchanged", () => {
+    const result = buildExportConfig(
+      {
+        ...source,
+        inference: llamaCppInference({ contextTokens: 32_768 }),
+      } as unknown as VerifiedExportSource,
+      { documentName: alphaDocumentName, documentUid: firstUid },
+    );
+    expect(result.spec.services?.["llama-cpp"]).toMatchObject({
+      image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
+      serving: { contextTokens: 32_768 },
     });
   });
 });

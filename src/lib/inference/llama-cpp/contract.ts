@@ -12,6 +12,8 @@ export const LLAMA_CPP_PORT = 8081;
 export const LLAMA_CPP_HOST_BASE_URL = `http://127.0.0.1:${LLAMA_CPP_PORT}`;
 export const LLAMA_CPP_HOST_OPENAI_BASE_URL = `${LLAMA_CPP_HOST_BASE_URL}/v1`;
 export const LLAMA_CPP_GATEWAY_BASE_URL = `http://host.openshell.internal:${LLAMA_CPP_PORT}/v1`;
+/** The OpenShell inference route that a managed llama.cpp sandbox records as its endpoint. */
+export const LLAMA_CPP_MANAGED_ROUTE_URL = "https://inference.local/v1";
 
 const MAX_LLAMA_CPP_SERVED_MODEL_ALIAS_BYTES = 256;
 
