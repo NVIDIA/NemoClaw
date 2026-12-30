@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SandboxEntry } from "../state/registry/types";
 import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-selection";
+import { managedImageRuntimeIdentity } from "../onboard/managed-image/agents";
 import {
   prepareHermesSnapshotIntegrity as prepareIntegrity,
   type SnapshotTargetResolver,
@@ -12,6 +13,7 @@ import {
 const mocks = vi.hoisted(() => ({
   resolveTarget: vi.fn(),
   execute: vi.fn(),
+  executeAsSandboxUser: vi.fn(),
   requireProvider: vi.fn(),
   startSandbox: vi.fn(),
   stopSandbox: vi.fn(),
@@ -41,6 +43,7 @@ const probeResponse = (stdout = '{"status":"ok"}', exitCode = 0) => ({
   stdout,
   stderr: "",
 });
+const owner = managedImageRuntimeIdentity("hermes");
 const fingerprint = "f".repeat(64);
 const archive = "c".repeat(64);
 const sandbox = {
@@ -86,10 +89,11 @@ describe("Hermes snapshot target authority", () => {
         action(command) === "--help"
           ? "--restore-snapshot-env-sha256 ENV_SHA256\n"
           : action(command) === "capability"
-            ? "hermes-snapshot-maintenance-v1\n"
+            ? "hermes-snapshot-maintenance-v2\n"
             : "",
       ),
     );
+    mocks.executeAsSandboxUser.mockReturnValue(result("updated=1\n"));
     mocks.lifecycle.mockReturnValue(mocks);
     mocks.stopSandbox.mockResolvedValue({ kind: "accepted" });
     mocks.startSandbox.mockResolvedValue({ kind: "accepted" });
@@ -126,8 +130,9 @@ describe("Hermes snapshot target authority", () => {
     ]);
     await prepared.publish(inputs);
     expect(actions()).not.toContain("release");
-    expect(mocks.execute).toHaveBeenCalledWith(
+    expect(mocks.executeAsSandboxUser).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
+        sandboxUser: `${owner.uid}:${owner.gid}`,
         sandbox,
         sandboxName: "alpha",
         expectedResourceHandle: "replacement-1",
@@ -138,13 +143,19 @@ describe("Hermes snapshot target authority", () => {
           "/usr/bin/python3",
           "-I",
           "/usr/local/lib/nemoclaw/hermes-snapshot-maintenance.py",
-          "publish",
+          "restore",
           armed.command[4],
           archive,
-          inputs.configSha256,
-          inputs.envSha256,
+          "exec /opt/hermes/.venv/bin/python -I /usr/local/lib/nemoclaw/hermes-runtime-config-guard.py" +
+            " write-config --hermes-dir /sandbox/.hermes" +
+            ` --expected-config-sha256 ${inputs.configSha256}` +
+            ` --restore-snapshot-env-sha256 ${inputs.envSha256}`,
         ],
       }),
+    );
+    const published = actions().indexOf("publish");
+    expect(mocks.executeAsSandboxUser.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.execute.mock.invocationCallOrder[published]!,
     );
     await prepared.release();
     expect(actions().at(-1)).toBe("release");
@@ -287,14 +298,22 @@ describe("Hermes snapshot target authority", () => {
     await expect(begin()).resolves.toHaveProperty("release");
   });
 
-  it("retains the hold when publication fails and keeps private output out of errors", async () => {
+  it("retains the hold when the owner write fails and keeps private output out of errors", async () => {
+    const prepared = await begin();
+    mocks.executeAsSandboxUser.mockReturnValue(result("", 1));
+    await expect(prepared.publish(inputs)).rejects.toThrow(
+      /^Hermes snapshot integrity publication failed; (?!.*private diagnostics)/,
+    );
+    expect(actions()).not.toContain("publish");
+    expect(actions()).not.toContain("release");
+  });
+
+  it("retains the hold when root cannot record the publication", async () => {
     const prepared = await begin();
     mocks.execute.mockImplementation(({ command }) =>
       result("", action(command) === "publish" ? 1 : 0),
     );
-    await expect(prepared.publish(inputs)).rejects.toThrow(
-      "Hermes snapshot integrity publication failed",
-    );
+    await expect(prepared.publish(inputs)).rejects.toThrow("maintenance publish failed");
     expect(actions()).not.toContain("release");
   });
 

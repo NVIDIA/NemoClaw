@@ -212,16 +212,10 @@ process.exit(result.status ?? 1);
     });
   });
 
-  it("restores the verified archive and passes the next ordinary same-value config write without route projection", async () => {
-    await withArchive(async ({ root, target, backup, config, env }) => {
+  it("restores the verified archive and passes the integrity check of the next native config write", async () => {
+    await withArchive(async ({ target, backup, config, env }) => {
       // The replacement image already owns this mutable directory; restore preserves its mode.
       fs.mkdirSync(path.join(target, ".hermes"), { mode: 0o700 });
-      const strict = path.join(root, "strict");
-      fs.writeFileSync(
-        strict,
-        `${sha("fresh config")}  ${target}/.hermes/config.yaml\n${sha("fresh env")}  ${target}/.hermes/.env\n`,
-        { mode: 0o444 },
-      );
       mocks.publish.mockImplementation(async (inputs: HermesSnapshotIntegrityInputs) => {
         expect(inputs).toEqual({
           config: Buffer.from(config),
@@ -241,7 +235,6 @@ process.exit(result.status ?? 1);
               ...inputs,
               config: inputs.config.toString("base64"),
               root: target,
-              strict,
             }),
             encoding: "utf8",
             timeout: 15_000,
@@ -262,8 +255,8 @@ process.exit(result.status ?? 1);
       expect(mocks.publish).toHaveBeenCalledOnce();
       expect(fs.readFileSync(path.join(target, "workspace/marker"), "utf8")).toBe("keep me");
       expect(fs.readFileSync(path.join(target, ".hermes/config.yaml"), "utf8")).toBe(config);
-      expect(fs.readFileSync(path.join(target, ".hermes/.config-hash"))).toEqual(
-        fs.readFileSync(strict),
+      expect(fs.readFileSync(path.join(target, ".hermes/.config-hash"), "utf8")).toBe(
+        `${sha(config)}  ${target}/.hermes/config.yaml\n${sha(env)}  ${target}/.hermes/.env\n`,
       );
     });
   });

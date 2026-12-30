@@ -7,6 +7,7 @@ import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-se
 import { createSdkOpenShellSandboxStateLifecycle } from "../adapters/openshell/sandbox-lifecycle-sdk";
 import { executeOrdinarySandboxArgvCommand } from "../adapters/sandbox/ordinary-command";
 import type { AgentHealthProbe } from "../agent/definition-types";
+import { managedImageRuntimeIdentity } from "../onboard/managed-image/agents";
 import { waitUntilAsync } from "../onboard/readiness-wait";
 import {
   resolveSandboxHermesApiPort,
@@ -122,7 +123,7 @@ export async function prepareHermesSnapshotIntegrity(
     maintenance.status !== 0 ||
     maintenance.signal ||
     maintenance.error ||
-    maintenance.stdout.toString("utf8").trim() !== "hermes-snapshot-maintenance-v1"
+    maintenance.stdout.toString("utf8").trim() !== "hermes-snapshot-maintenance-v2"
   ) {
     throw new Error(
       "Hermes target image does not support offline snapshot restore; rebuild with an updated image before restoring",
@@ -148,7 +149,7 @@ export async function prepareHermesSnapshotIntegrity(
   let startupReady = false;
   let restoreEnvironment: NodeJS.ProcessEnv | undefined;
   const command = async (
-    action: "arm" | "wait" | "check" | "release" | "verify-release",
+    action: "arm" | "wait" | "check" | "publish" | "release" | "verify-release",
     deadline?: number,
   ) => {
     const { control, input } = await assertCurrent();
@@ -279,8 +280,15 @@ export async function prepareHermesSnapshotIntegrity(
     publish: async (inputs: HermesSnapshotIntegrityInputs) => {
       await assertHeld();
       const { control, input } = await assertCurrent();
-      const result = control.execute({
+      if (!control.executeAsSandboxUser) {
+        throw new Error("Hermes snapshot target cannot execute as the native state owner");
+      }
+      const owner = managedImageRuntimeIdentity("hermes");
+      // Capability-free root cannot read or replace the owner's private files.
+      // The restore action rechecks the held token before running the guard.
+      const result = control.executeAsSandboxUser({
         ...input,
+        sandboxUser: `${owner.uid}:${owner.gid}`,
         expectedResourceHandle: pinned.resourceHandle,
         sanitizeEnvironment: true,
         timeoutMs: 150_000,
@@ -288,11 +296,13 @@ export async function prepareHermesSnapshotIntegrity(
         input: inputs.config,
         command: [
           ...maintenanceCommand,
-          "publish",
+          "restore",
           token,
           archive!,
-          inputs.configSha256,
-          inputs.envSha256,
+          "exec /opt/hermes/.venv/bin/python -I /usr/local/lib/nemoclaw/hermes-runtime-config-guard.py" +
+            " write-config --hermes-dir /sandbox/.hermes" +
+            ` --expected-config-sha256 ${inputs.configSha256}` +
+            ` --restore-snapshot-env-sha256 ${inputs.envSha256}`,
         ],
       });
       if (result.status !== 0 || result.signal || result.error) {
@@ -301,6 +311,7 @@ export async function prepareHermesSnapshotIntegrity(
           "Hermes snapshot integrity publication failed; retain the snapshot and retry after checking runtime diagnostics",
         );
       }
+      await command("publish");
       await assertHeld();
     },
     release: async () => {

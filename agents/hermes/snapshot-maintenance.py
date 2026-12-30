@@ -4,7 +4,7 @@
 
 The host arms this root-owned gate before an identity-bound OpenShell stop/start.
 The restarted entrypoint waits before touching the native home. Only the host
-can release it, after archive copy and privileged integrity publication. Failure
+can release it, after archive copy and owner integrity publication. Failure
 never releases the gate, including a later ordinary container restart.
 """
 
@@ -16,7 +16,6 @@ import os
 from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
 import tempfile
 import time
@@ -166,20 +165,7 @@ def restore(token: str, archive: str, command: str) -> None:
     os.execv("/bin/bash", ["/bin/bash", "-c", command])
 
 
-def publish(config_sha: str, env_sha: str) -> None:
-    require(all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in (config_sha, env_sha)),
-            "Hermes snapshot integrity digest is invalid")
-    result = subprocess.run([
-        "/opt/hermes/.venv/bin/python", "-I",
-        "/usr/local/lib/nemoclaw/hermes-runtime-config-guard.py", "write-config",
-        "--hermes-dir", "/sandbox/.hermes", "--hash-file", "/etc/nemoclaw/hermes.config-hash",
-        "--state-file", "/run/nemoclaw/hermes-restart-seal.json",
-        "--expected-config-sha256", config_sha, "--restore-snapshot-env-sha256", env_sha,
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=150)
-    require(result.returncode == 0, "Hermes snapshot integrity publication failed")
-
-
-def control(action: str, token: str, archive: str, *digests: str) -> None:
+def control(action: str, token: str, archive: str) -> None:
     require(os.geteuid() == ROOT_UID and os.getegid() == ROOT_GID, "Hermes snapshot control requires root")
     require(bool(re.fullmatch(r"[a-f0-9]{64}", token)) and bool(re.fullmatch(r"[a-f0-9]{64}", archive)),
             "Hermes snapshot control identity is invalid")
@@ -215,8 +201,6 @@ def control(action: str, token: str, archive: str, *digests: str) -> None:
                 time.sleep(0.1)
         if action == "publish":
             require(value["phase"] == "held", "Hermes snapshot was already published")
-            publish(*digests)
-            held_process(value)
             write_state({**value, "phase": "published", "restored_init": init_identity()})
         elif action == "release":
             require(value["phase"] == "published", "Hermes snapshot integrity is not published")
@@ -232,16 +216,16 @@ def main() -> None:
         secure(Path(SCRIPT).lstat())
         secure(Path(START).lstat())
         init_identity()
-        print("hermes-snapshot-maintenance-v1")
+        print("hermes-snapshot-maintenance-v2")
     elif args == ["startup"]:
         startup()
     elif len(args) == 3 and args[0] == "hold":
         hold(args[1], args[2])
     elif len(args) == 4 and args[0] == "restore":
         restore(*args[1:])
-    elif len(args) == 5 and args[0] == "publish":
-        control(*args)
-    elif len(args) == 3 and args[0] in ("arm", "wait", "check", "release", "verify-release"):
+    elif len(args) == 3 and args[0] in (
+        "arm", "wait", "check", "publish", "release", "verify-release"
+    ):
         control(*args)
     else:
         raise RuntimeError("Invalid Hermes snapshot maintenance command")
@@ -250,6 +234,6 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, RuntimeError):
         # Neither configuration nor private process arguments belong in logs.
         sys.exit("Hermes snapshot maintenance failed; retain the backup and held target for recovery")
