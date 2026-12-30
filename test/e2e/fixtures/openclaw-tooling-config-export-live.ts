@@ -326,6 +326,7 @@ export async function verifyOpenClawToolingConfigExportLive(
         mcpUrl,
         "--env",
         OPENCLAW_TOOLING_MCP_ENV,
+        "--no-probe",
       ],
       {
         artifactName: "openclaw-tooling-mcp-add",

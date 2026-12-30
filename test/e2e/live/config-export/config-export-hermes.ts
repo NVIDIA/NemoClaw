@@ -58,6 +58,7 @@ export interface HermesPublishedToolingExpectations {
     exclude?: readonly string[];
   }>;
   readonly mcpServers?: readonly string[];
+  readonly mcpServerSpecs?: Readonly<Record<string, unknown>>;
   readonly mcpIntegrations?: Readonly<Record<string, HermesExpectedMcpIntegration>>;
   readonly reportSubstrings?: readonly string[];
 }
@@ -224,6 +225,20 @@ function expectedHermesIntegrations(
 }
 
 /** Compare the integration fields in both launchers' YAML with those the source calls for. */
+function mcpIntegrationsMatchDocument(
+  document: ConfigExportDocument,
+  mcpIntegrations: Readonly<Record<string, HermesExpectedMcpIntegration>>,
+): boolean {
+  return Object.entries(mcpIntegrations).every(([name, expected]) =>
+    isDeepStrictEqual(document.spec.integrations?.[name], {
+      kind: "api",
+      endpoints: [...expected.endpoints],
+      credential: { env: expected.credentialReference },
+      ...(expected.sandboxEnv !== undefined ? { sandboxEnv: expected.sandboxEnv } : {}),
+    }),
+  );
+}
+
 function checkHermesIntegrations(
   input: HermesConfigExportLiveInput,
   documents: Record<"nemoclaw" | "nemohermes", ConfigExportDocument>,
@@ -235,13 +250,16 @@ function checkHermesIntegrations(
     nemohermes: publishedIntegrationFields(documents.nemohermes),
   };
   const published = input.publishedChannels ?? Object.keys(integrations);
+  const expectedMcpIntegrations = input.publishedTooling?.mcpIntegrations ?? {};
   return {
     expected,
     actual,
     passed:
       isDeepStrictEqual(Object.keys(integrations), [...published]) &&
       isDeepStrictEqual(actual.nemoclaw, expected) &&
-      isDeepStrictEqual(actual.nemohermes, expected),
+      isDeepStrictEqual(actual.nemohermes, expected) &&
+      mcpIntegrationsMatchDocument(documents.nemoclaw, expectedMcpIntegrations) &&
+      mcpIntegrationsMatchDocument(documents.nemohermes, expectedMcpIntegrations),
   };
 }
 
@@ -566,11 +584,16 @@ export async function verifyHermesConfigExportLive(
     isDeepStrictEqual(sandbox.agent.skills?.bundled, expectedBundled);
   const observedMcpServers = Object.keys(sandbox.agent.mcp?.servers ?? {}).sort();
   const expectedMcpServers = [...(input.publishedTooling?.mcpServers ?? [])].sort();
+  const expectedMcpServerSpecs = input.publishedTooling?.mcpServerSpecs;
+  const mcpServersMatch =
+    isDeepStrictEqual(observedMcpServers, expectedMcpServers) &&
+    (expectedMcpServerSpecs === undefined ||
+      isDeepStrictEqual(sandbox.agent.mcp?.servers, expectedMcpServerSpecs));
   const toolingMatches =
     isDeepStrictEqual(observedSkills, expectedSkills) &&
     bundledMatches &&
     exportedSkillsPresent &&
-    isDeepStrictEqual(observedMcpServers, expectedMcpServers) &&
+    mcpServersMatch &&
     expectedReportSubstrings.every(
       (line) => nemoclawRaw.includes(line) && nemohermesRaw.includes(line),
     );

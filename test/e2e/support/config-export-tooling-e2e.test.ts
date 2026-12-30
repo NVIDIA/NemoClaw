@@ -16,6 +16,7 @@ import {
   runInterruptedStagingReconciliationCheck,
   runLiveShellStagingRoundtrip,
   runMockedDeepAgentsToolingLiveFixture,
+  runMockedHermesToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
   runPreexistingFixtureSkillOwnershipCheck,
   toolingSnapshot,
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   command: vi.fn(),
   load: vi.fn(),
   readSandboxPolicy: vi.fn(),
+  setSandboxPolicy: vi.fn(),
   save: vi.fn(),
   writeJson: vi.fn(),
   writeText: vi.fn(),
@@ -39,13 +41,15 @@ vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
 vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
   namedOpenShellGateway: (name: string) => ({ kind: "named", name }),
   cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
+  cliOpenShellSandboxPolicyWriter: { setSandboxPolicy: mocks.setSandboxPolicy },
 }));
 
 import { verifyHermesConfigExportLive } from "../live/config-export/config-export-hermes.ts";
 import {
   HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_MCP_SECRET,
+  HERMES_TOOLING_REMOTE_MCP_POLICY_KEY,
   HERMES_TOOLING_SKILL_SECRET_CANARY,
-  assertHermesToolingAndConfigExport,
 } from "../fixtures/hermes-tooling-config-export-live.ts";
 import {
   OPENCLAW_TOOLING_MCP_ENV,
@@ -508,7 +512,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     ).toBe(false);
   });
 
-  it("stages Hermes tooling expectations for assertHermesConfigExport and restores sandbox state", async () => {
+  it("stages Hermes managed MCP bridge, policy cutover, and tooling expectations and restores sandbox state", async () => {
     mocks.load.mockReturnValue({
       sandboxes: {
         alpha: {
@@ -522,29 +526,33 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
         },
       },
     });
-    const execShell = vi.fn().mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
-    const verifyExport = vi.fn().mockResolvedValue(true);
+    const run = await runMockedHermesToolingLiveFixture();
 
-    const checked = await assertHermesToolingAndConfigExport({
-      artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
-      cleanup: { trackDisposable: vi.fn() } as never,
-      enabled: true,
-      sandbox: { execShell } as never,
-      env: {},
-      host: { command: mocks.command } as never,
-      redactionValues: ["existing-secret"],
-      sandboxName: "alpha",
-      verifyExport,
+    expect(run.errorMessage).toBeNull();
+    expect(run.checked).toBe(true);
+    expect(run.hostCalls.map((args) => args.slice(1, 4))).toEqual([
+      ["alpha", "mcp", "add"],
+      ["config", "export", "alpha"],
+      ["alpha", "mcp", "remove"],
+    ]);
+    expect(run.sandboxShellCalls).toEqual([
+      "phase-6-hermes-tooling-verify-placeholder",
+      "phase-6-stage-hermes-tooling-export",
+      "phase-6-restore-hermes-tooling-export",
+    ]);
+    expect(run.policyWrites).toHaveLength(3);
+    expect(run.policyWrites[0]).toContain(HERMES_TOOLING_REMOTE_MCP_POLICY_KEY);
+    expect(run.policyWrites[0]).toContain("mcp_bridge_bookings");
+    expect(run.policyWrites[1]).toBe(run.bridgePolicyDoc);
+    expect(run.policyWrites[2]).toBe(run.basePolicyDoc);
+    expect(run.verifyInput).toMatchObject({
+      publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
+      redactionValues: [
+        "existing-secret",
+        HERMES_TOOLING_MCP_SECRET,
+        HERMES_TOOLING_SKILL_SECRET_CANARY,
+      ],
     });
-
-    expect(checked).toBe(true);
-    expect(execShell).toHaveBeenCalledTimes(2);
-    expect(verifyExport).toHaveBeenCalledWith(
-      expect.objectContaining({
-        publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
-        redactionValues: ["existing-secret", HERMES_TOOLING_SKILL_SECRET_CANARY],
-      }),
-    );
   });
 
   it("reports both verification and restoration diagnostics when both fail on the Hermes fixture", async () => {
@@ -561,29 +569,16 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
         },
       },
     });
-    const execShell = vi
-      .fn()
-      .mockResolvedValueOnce({ exitCode: 0, stdout: "", stderr: "" })
-      .mockResolvedValueOnce({ exitCode: 1, stdout: "", stderr: "cp: disk full" });
-    const verifyExport = vi
-      .fn()
-      .mockRejectedValue(new Error("hermes export check failed: existing-secret"));
+    const run = await runMockedHermesToolingLiveFixture({
+      restoreConfigFails: true,
+      verifyRejects: "hermes export check failed: existing-secret",
+    });
 
-    await expect(
-      assertHermesToolingAndConfigExport({
-        artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
-        cleanup: { trackDisposable: vi.fn() } as never,
-        enabled: true,
-        sandbox: { execShell } as never,
-        env: {},
-        host: { command: mocks.command } as never,
-        redactionValues: ["existing-secret"],
-        sandboxName: "alpha",
-        verifyExport,
-      }),
-    ).rejects.toThrow(
+    expect(run.errorMessage).toMatch(
       /hermes export check failed: \[REDACTED\].*\/sandbox\/\.hermes\/config\.yaml may remain modified and must be restored before retrying.*cp: disk full/u,
     );
+    expect(run.policyWrites).toHaveLength(3);
+    expect(run.policyWrites[2]).toBe(run.basePolicyDoc);
   });
 
   it("verifies Deep Agents Code live skill and MCP export, conflict refusal, and restoration", async () => {
@@ -631,7 +626,11 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       dcodeSecretRedacted: true,
       dcodeRestored: true,
       hermesChecked: outcome.hermesChecked,
+      hermesPlaceholderVerified: outcome.hermesChecked,
+      hermesRestrictedRefused: outcome.hermesChecked,
       hermesReportMatches: outcome.hermesChecked,
+      hermesIntegrationMatches: outcome.hermesChecked,
+      hermesOmittedWithoutPolicy: outcome.hermesChecked,
       hermesSecretRedacted: outcome.hermesChecked,
       hermesConfigRestored: outcome.hermesChecked,
       hermesSkillRemoved: outcome.hermesChecked,
@@ -669,7 +668,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       dcodeCalls: 2,
       dcodeError: "dcode stage transport interrupted",
       dcodeDirAbsent: true,
-      hermesCalls: 2,
+      hermesCalls: 3,
       hermesError: "hermes stage transport interrupted",
       hermesDirAbsent: true,
     });

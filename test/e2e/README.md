@@ -1070,9 +1070,9 @@ When export is expected to refuse (on Podman, with messaging state that it can't
 Unit tests own the refusals for secondary agents (`verify-additional-agents.test.ts`) and identity drift (`verify-export-source.test.ts`).
 
 The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 and #15306 in the `security-posture-hermes` target.
-After canonical hosted-inference onboarding, its `hermes-tooling-config-export-live` helper backs up `/sandbox/.hermes/config.yaml`, stages a representative Hermes skill (`e2e-export-skill`) and policy-authorized remote MCP server (`nous-docs`), invokes `config export` through both the `nemoclaw`
-and `nemohermes` launchers with `publishedTooling` expectations, and restores the pre-export Hermes configuration before returning. It requires the validated documents to have identical specs and checks
-the Hermes agent type, latest stable release header and its pinned image digest, hosted route, effective policy, exported `{ folder: /sandbox/skills }` and `bundled: { enabled: true }` fields, copied `<skills-dir>/e2e-export-skill/SKILL.md` files for both launchers, MCP server, tool disclosure, review report entries, and omission
+After canonical hosted-inference onboarding and the managed config-drift check, its `hermes-tooling-config-export-live` helper registers a Classic managed MCP bridge via `nemoclaw <sandbox> mcp add bookings --url https://api.githubcopilot.com/mcp --env HERMES_BOOKINGS_MCP_TOKEN --no-probe`, verifies that `/sandbox/.hermes/config.yaml` retains the `openshell:resolve:env:` placeholder with no raw secret, and first requires `config export` to refuse the unrepresentable `protocol: mcp` bridge without publishing a file. It then rewrites the live base policy to replace `mcp_bridge_bookings` with a representable subtree REST rule bound to the attached OpenShell provider while adding a unique representable REST rule (`e2e_hermes_mcp_docs`) for a staged uncredentialed remote MCP server (`e2e-docs`, `https://mcp-export-fixture.example.com/mcp`), backs up `/sandbox/.hermes/config.yaml`, stages `e2e-docs` and the representative Hermes skill (`e2e-export-skill`), invokes `config export` through both the `nemoclaw`
+and `nemohermes` launchers with `publishedTooling` expectations, and restores the pre-export Hermes configuration, owned skill directory, managed MCP bridge (`mcp remove`), and original OpenShell base policy before returning. It requires the validated documents to have identical specs and checks
+the Hermes agent type, latest stable release header and its pinned image digest, hosted route, effective policy (dropping migrated `mcp_bridge_bookings` while retaining staged `e2e_hermes_mcp_docs`), `spec.integrations["mcp-bookings"]` (`kind: api`, endpoint, credential env reference, `sandboxEnv`), `agent.integrationRefs`, exported `{ folder: /sandbox/skills }` and `bundled: { enabled: true }` fields, copied `<skills-dir>/e2e-export-skill/SKILL.md` files for both launchers, exact `agent.mcp.servers` transport/URL/header placeholder definitions, tool disclosure, review report entries, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
@@ -1127,12 +1127,16 @@ validates the published `v1alpha1` YAML (`agent.skills.directories: [{ folder: /
 the copied `<skills-dir>/<skill>/SKILL.md` file, report entries linking `Carrying Workspace Files Forward`,
 secret omission, and the agent image reference, and finally restores the pre-rewrite bridge policy before
 verifying that both `mcp remove` and `openclaw.json` restoration succeed.
-Domain, action (`src/lib/actions/config/export-skills.test.ts`), CLI integration
+Domain MCP (`src/lib/domain/config/export-mcp.test.ts`), live tooling adapter
+(`src/lib/adapters/config/live-export-agent-tooling.test.ts`), CLI integration
 (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
-(`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic transport/header/skill
-mapping, duplicate-name refusal, download transfer safety, subtree `kind: api` cutover, MCP restriction
-refusal, ungranted remote MCP omission, schema boundaries, and cleanup-failure rejection across OpenClaw,
-Hermes, and Deep Agents. The target retires its redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because
+(`test/e2e/support/config-export-tooling-e2e.test.ts`,
+`test/e2e/support/hermes-config-export-live.test.ts`) suites own deterministic MCP
+transport/header mapping, agent-native tooling inspection, unsafe MCP input rejection, subtree
+`kind: api` cutover, MCP restriction refusal, ungranted remote MCP omission, schema boundaries,
+and cleanup-failure rejection across OpenClaw, Hermes, and Deep Agents, while
+`src/lib/domain/config/export-skills.test.ts` and `src/lib/actions/config/export-skills.test.ts`
+own skill-document projection, duplicate-name refusal, and skill download transfer safety. The target retires its redundant `fs.existsSync(CLI_ENTRYPOINT)` pre-check because
 subsequent live commands invoke `CLI_ENTRYPOINT` directly and package-contract tests own CLI entrypoint
 presence; no live assertion count increases.
 

@@ -44,12 +44,19 @@ import {
 } from "../fixtures/deepagents-tooling-config-export-live.ts";
 import {
   HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_MCP_ENV,
+  HERMES_TOOLING_MCP_SECRET,
   HERMES_TOOLING_MCP_SERVER,
+  HERMES_TOOLING_MCP_URL,
+  HERMES_TOOLING_REMOTE_MCP_POLICY_KEY,
+  HERMES_TOOLING_REMOTE_MCP_SERVER,
   HERMES_TOOLING_SKILL_NAME,
   HERMES_TOOLING_SKILL_SECRET_CANARY,
   assertHermesToolingAndConfigExport,
   buildRestoreHermesToolingScript,
   buildStageHermesToolingScript,
+  buildVerifyHermesManagedPlaceholderScript,
+  renderHermesToolingExportPolicy,
 } from "../fixtures/hermes-tooling-config-export-live.ts";
 import {
   OPENCLAW_TOOLING_MCP_ENV,
@@ -675,19 +682,39 @@ export async function runLiveShellStagingRoundtrip() {
       encoding: "utf8",
     });
 
-    // 2. Hermes real bash + python staging, inspect, export report check, and restore.
+    // 2. Hermes real bash + python staging, policy cutover, omission/refusal, and restore.
     const hermesConfigPath = path.join(sandboxRoot, ".hermes", "config.yaml");
     fs.mkdirSync(path.dirname(hermesConfigPath), { recursive: true });
-    const originalHermesConfig = "tools:\n  tool_search:\n    enabled: 'on'\n";
+    const originalHermesConfig = [
+      "tools:",
+      "  tool_search:",
+      "    enabled: 'on'",
+      "mcp_servers:",
+      `  ${HERMES_TOOLING_MCP_SERVER}:`,
+      `    url: ${HERMES_TOOLING_MCP_URL}`,
+      "    enabled: true",
+      "    headers:",
+      `      Authorization: Bearer openshell:resolve:env:v3_${HERMES_TOOLING_MCP_ENV}`,
+      "",
+    ].join("\n");
     fs.writeFileSync(hermesConfigPath, originalHermesConfig);
 
     let hermesChecked = false;
+    let hermesPlaceholderVerified = false;
+    let hermesRestrictedRefused = false;
     let hermesReportMatches = false;
+    let hermesIntegrationMatches = false;
+    let hermesOmittedWithoutPolicy = false;
     let hermesSecretRedacted = false;
     let hermesConfigRestored = false;
     let hermesSkillRemoved = false;
     if (hasUv || hasSystemPyYaml) {
       hermesChecked = true;
+      execFileSync("bash", ["-c", buildVerifyHermesManagedPlaceholderScript(sandboxRoot)], {
+        env,
+        encoding: "utf8",
+      });
+      hermesPlaceholderVerified = true;
       execFileSync("bash", ["-c", buildStageHermesToolingScript(sandboxRoot, backupRoot)], {
         env,
         encoding: "utf8",
@@ -700,33 +727,64 @@ export async function runLiveShellStagingRoundtrip() {
       );
       const hermesTooling = parseAgentToolingInspectOutput("hermes", hermesStdout);
       const baseHermes = hermesSnapshot();
-      const parsedPolicy = YAML.parse(baseHermes.policy.document) as {
-        network_policies: Record<string, unknown>;
+      const providerName = `alpha-mcp-${HERMES_TOOLING_MCP_SERVER}`;
+      const restrictedBridgePolicy = mcpBridgePolicyDocument({
+        sandboxName: "alpha",
+        server: HERMES_TOOLING_MCP_SERVER,
+        url: HERMES_TOOLING_MCP_URL,
+        restRepresentable: false,
+      });
+      const stagedHermesPolicy = renderHermesToolingExportPolicy(
+        restrictedBridgePolicy,
+        "alpha",
+        HERMES_TOOLING_MCP_URL,
+      );
+      const hermesSandbox = {
+        ...baseHermes.sandbox,
+        providerNames: [...baseHermes.sandbox.providerNames, providerName],
       };
-      parsedPolicy.network_policies.nous_research = {
-        name: "nous_research",
-        endpoints: [
+      const hermesMcpProviders = [
+        {
+          gatewayName: "nemoclaw",
+          workspace: "default",
+          name: providerName,
+          id: "mcp-provider-live-hermes",
+          resourceVersion: "1",
+          type: "nemoclaw-mcp-v1",
+          credentialKeys: [HERMES_TOOLING_MCP_ENV],
+          configKeys: [],
+        },
+      ];
+      const restrictedExport = await exportSnapshots(
+        [
           {
-            host: "hermes-agent.nousresearch.com",
-            port: 443,
-            protocol: "rest",
-            enforcement: "enforce",
-            rules: [
-              { allow: { method: "GET", path: "/**" } },
-              { allow: { method: "POST", path: "/**" } },
-            ],
+            ...baseHermes,
+            sandbox: hermesSandbox,
+            mcpProviders: hermesMcpProviders,
+            policy: { ...baseHermes.policy, document: restrictedBridgePolicy },
+            agentTooling: hermesTooling,
           },
         ],
-        binaries: [{ path: "/usr/bin/python3" }],
-      };
+        { kind: "stdout" },
+        undefined,
+        undefined,
+        { skillsDir: path.join(root, "exported-skills-restricted") },
+      );
+      const restrictedDiag = restrictedExport.outcome.ok
+        ? ""
+        : formatConfigExportFailure(restrictedExport.outcome.failure);
+      hermesRestrictedRefused =
+        !restrictedExport.outcome.ok &&
+        restrictedDiag.includes("unsupported") &&
+        restrictedDiag.includes("spec.sandboxes[].agent.mcp.servers");
+
       const hermesExport = await exportSnapshots(
         [
           {
             ...baseHermes,
-            policy: {
-              ...baseHermes.policy,
-              document: YAML.stringify(parsedPolicy),
-            },
+            sandbox: hermesSandbox,
+            mcpProviders: hermesMcpProviders,
+            policy: { ...baseHermes.policy, document: stagedHermesPolicy },
             agentTooling: hermesTooling,
           },
         ],
@@ -740,11 +798,49 @@ export async function runLiveShellStagingRoundtrip() {
       hermesReportMatches =
         hermesReportSubstrings.length > 0 &&
         hermesReportSubstrings.every((sub) => hermesYaml.includes(sub));
+      hermesIntegrationMatches =
+        hermesYaml.includes(`mcp-${HERMES_TOOLING_MCP_SERVER}:`) &&
+        hermesYaml.includes(`env: ${HERMES_TOOLING_MCP_ENV}`) &&
+        hermesYaml.includes(`sandboxEnv: ${HERMES_TOOLING_MCP_ENV}`) &&
+        hermesYaml.includes(`Bearer \${${HERMES_TOOLING_MCP_ENV}}`) &&
+        hermesYaml.includes(`${HERMES_TOOLING_REMOTE_MCP_POLICY_KEY}:`);
       hermesSecretRedacted =
         hermesExport.outcome.ok &&
         !hermesYaml.includes(HERMES_TOOLING_SKILL_SECRET_CANARY) &&
+        !hermesYaml.includes(HERMES_TOOLING_MCP_SECRET) &&
+        !hermesYaml.includes("openshell:resolve:env:") &&
         hermesYaml.includes(HERMES_TOOLING_MCP_SERVER) &&
+        hermesYaml.includes(HERMES_TOOLING_REMOTE_MCP_SERVER) &&
         hermesYaml.includes("/sandbox/skills");
+
+      // Removing the staged policy rule must omit the uncredentialed remote MCP server.
+      const policyWithoutRemoteRule = YAML.parse(stagedHermesPolicy) as {
+        network_policies: Record<string, unknown>;
+      };
+      delete policyWithoutRemoteRule.network_policies[HERMES_TOOLING_REMOTE_MCP_POLICY_KEY];
+      const omittedExport = await exportSnapshots(
+        [
+          {
+            ...baseHermes,
+            sandbox: hermesSandbox,
+            mcpProviders: hermesMcpProviders,
+            policy: { ...baseHermes.policy, document: YAML.stringify(policyWithoutRemoteRule) },
+            agentTooling: hermesTooling,
+          },
+        ],
+        { kind: "stdout" },
+        undefined,
+        undefined,
+        { skillsDir: path.join(root, "exported-skills-omitted") },
+      );
+      const omittedYaml = omittedExport.outcome.ok
+        ? omittedExport.writeStdout.mock.calls[0]![0]
+        : "";
+      hermesOmittedWithoutPolicy =
+        omittedExport.outcome.ok &&
+        omittedYaml.includes(`# omitted mcp_servers.${HERMES_TOOLING_REMOTE_MCP_SERVER}`) &&
+        !omittedYaml.includes(`${HERMES_TOOLING_REMOTE_MCP_SERVER}:`);
+
       execFileSync("bash", ["-c", buildRestoreHermesToolingScript(sandboxRoot, backupRoot)], {
         env,
         encoding: "utf8",
@@ -774,7 +870,11 @@ export async function runLiveShellStagingRoundtrip() {
           path.join(sandboxRoot, ".deepagents", "agent", "skills", DEEPAGENTS_TOOLING_SKILL_NAME),
         ),
       hermesChecked,
+      hermesPlaceholderVerified,
+      hermesRestrictedRefused,
       hermesReportMatches,
+      hermesIntegrationMatches,
+      hermesOmittedWithoutPolicy,
       hermesSecretRedacted,
       hermesConfigRestored,
       hermesSkillRemoved,
@@ -927,18 +1027,57 @@ export async function runInterruptedStagingReconciliationCheck() {
 
     let hermesCalls = 0;
     let hermesError = "";
+    const basePolicyDoc = YAML.stringify({ version: 1, network_policies: {} });
+    const bridgePolicyDoc = mcpBridgePolicyDocument({
+      sandboxName: "alpha",
+      server: HERMES_TOOLING_MCP_SERVER,
+      url: HERMES_TOOLING_MCP_URL,
+      restRepresentable: false,
+    });
+    let hermesPolicyReads = 0;
     try {
       await assertHermesToolingAndConfigExport({
         artifacts: { writeJson: async () => {}, writeText: async () => {} } as never,
-        cleanup: { trackDisposable: () => {} } as never,
+        cleanup: {
+          trackDisposable: (_label: string, fn: () => void) => {
+            disposables.push(fn);
+          },
+        } as never,
         enabled: true,
         env: {},
-        host: { command: async () => ({ exitCode: 0, stdout: "", stderr: "" }) } as never,
+        host: {
+          command: async (_cmd: string, args: string[]) => {
+            if (args[1] === "config" && args[2] === "export") {
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr:
+                  "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): protocol: mcp restrictions cannot be exported.",
+              };
+            }
+            return { exitCode: 0, stdout: "", stderr: "" };
+          },
+        } as never,
+        policyReader: {
+          readSandboxPolicy: async () => {
+            hermesPolicyReads += 1;
+            return {
+              ok: true,
+              value: { document: hermesPolicyReads === 1 ? basePolicyDoc : bridgePolicyDoc },
+            };
+          },
+        } as never,
+        policyWriter: {
+          setSandboxPolicy: async () => ({ outcome: { kind: "applied" } }),
+        } as never,
         redactionValues: [],
         sandbox: {
           execShell: async () => {
             hermesCalls += 1;
             if (hermesCalls === 1) {
+              return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+            }
+            if (hermesCalls === 2) {
               execFileSync("bash", ["-c", buildStageHermesToolingScript(sandboxRoot, backupRoot)], {
                 env,
                 encoding: "utf8",
@@ -978,4 +1117,160 @@ export async function runInterruptedStagingReconciliationCheck() {
     for (const dispose of disposables) dispose();
     fs.rmSync(root, { force: true, recursive: true });
   }
+}
+
+export interface MockedHermesToolingLiveOptions {
+  readonly refusalSucceeds?: boolean;
+  readonly restoreConfigFails?: boolean;
+  readonly verifyRejects?: string;
+}
+
+export async function runMockedHermesToolingLiveFixture(
+  options: MockedHermesToolingLiveOptions = {},
+) {
+  const basePolicyDoc = YAML.stringify({ version: 1, network_policies: {} });
+  const bridgePolicyDoc = mcpBridgePolicyDocument({
+    sandboxName: "alpha",
+    server: HERMES_TOOLING_MCP_SERVER,
+    url: HERMES_TOOLING_MCP_URL,
+    restRepresentable: false,
+  });
+  let policyReads = 0;
+  const policyWrites: string[] = [];
+  const hostCalls: string[][] = [];
+  const sandboxShellCalls: string[] = [];
+  const disposables: Array<() => void> = [];
+  let verifyInput:
+    | Parameters<Parameters<typeof assertHermesToolingAndConfigExport>[0]["verifyExport"]>[0]
+    | null = null;
+
+  let checked: boolean | null = null;
+  let errorMessage: string | null = null;
+  try {
+    checked = await assertHermesToolingAndConfigExport({
+      artifacts: { writeJson: async () => {}, writeText: async () => {} } as never,
+      cleanup: {
+        trackDisposable: (_label: string, fn: () => void) => {
+          disposables.push(fn);
+        },
+      } as never,
+      enabled: true,
+      env: {},
+      host: {
+        command: async (_cmd: string, args: string[]) => {
+          hostCalls.push(args);
+          if (args[1] === "config" && args[2] === "export") {
+            if (options.refusalSucceeds) {
+              const outIdx = args.indexOf("--output");
+              if (outIdx >= 0 && args[outIdx + 1])
+                fs.writeFileSync(args[outIdx + 1]!, "leaked: true\n");
+              return { exitCode: 0, stdout: "", stderr: "" };
+            }
+            return {
+              exitCode: 2,
+              stdout: "",
+              stderr:
+                "Config export failed (unsupported).\nspec.sandboxes[].agent.mcp.servers (unsupported): protocol: mcp restrictions cannot be exported.",
+            };
+          }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      } as never,
+      policyReader: {
+        readSandboxPolicy: async () => {
+          policyReads += 1;
+          return {
+            ok: true,
+            value: { document: policyReads === 1 ? basePolicyDoc : bridgePolicyDoc },
+          };
+        },
+      } as never,
+      policyWriter: {
+        setSandboxPolicy: async (req: { document: string }) => {
+          policyWrites.push(req.document);
+          return { outcome: { kind: "applied" } };
+        },
+      } as never,
+      redactionValues: ["existing-secret"],
+      sandbox: {
+        execShell: async (_name: string, _script: unknown, opts: { artifactName?: string }) => {
+          const artifact = opts.artifactName ?? "";
+          sandboxShellCalls.push(artifact);
+          if (options.restoreConfigFails && artifact === "phase-6-restore-hermes-tooling-export") {
+            return { exitCode: 1, stdout: "", stderr: "cp: disk full" };
+          }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      } as never,
+      sandboxName: "alpha",
+      verifyExport: async (input) => {
+        verifyInput = input;
+        if (options.verifyRejects) throw new Error(options.verifyRejects);
+        return true;
+      },
+    });
+  } catch (error) {
+    errorMessage = error instanceof Error ? error.message : String(error);
+  } finally {
+    for (const dispose of disposables) dispose();
+  }
+
+  return {
+    checked,
+    errorMessage,
+    hostCalls,
+    policyWrites,
+    basePolicyDoc,
+    bridgePolicyDoc,
+    sandboxShellCalls,
+    verifyInput,
+  };
+}
+
+export function buildHermesMcpExpectationFixture(
+  baseDoc: {
+    spec: { integrations?: unknown; sandboxes: { hermes: { agent: Record<string, unknown> } } };
+  },
+  overrides: { integrationEndpoint?: string; authHeader?: string } = {},
+) {
+  const integrationName = `mcp-${HERMES_TOOLING_MCP_SERVER}`;
+  const expectedServerSpec = {
+    transport: "streamable-http",
+    url: HERMES_TOOLING_MCP_URL,
+    exposure: "harness_native",
+    custom_headers: { Authorization: `Bearer \${${HERMES_TOOLING_MCP_ENV}}` },
+  };
+  baseDoc.spec.integrations = {
+    [integrationName]: {
+      kind: "api",
+      endpoints: [overrides.integrationEndpoint ?? HERMES_TOOLING_MCP_URL],
+      credential: { env: HERMES_TOOLING_MCP_ENV },
+      sandboxEnv: HERMES_TOOLING_MCP_ENV,
+    },
+  };
+  baseDoc.spec.sandboxes.hermes.agent.integrationRefs = [integrationName];
+  baseDoc.spec.sandboxes.hermes.agent.mcp = {
+    servers: {
+      [HERMES_TOOLING_MCP_SERVER]: {
+        ...expectedServerSpec,
+        custom_headers: {
+          Authorization: overrides.authHeader ?? `Bearer \${${HERMES_TOOLING_MCP_ENV}}`,
+        },
+      },
+    },
+  };
+  return {
+    document: baseDoc,
+    publishedTooling: {
+      mcpServers: [HERMES_TOOLING_MCP_SERVER],
+      mcpServerSpecs: { [HERMES_TOOLING_MCP_SERVER]: expectedServerSpec },
+      mcpIntegrations: {
+        [integrationName]: {
+          endpoints: [HERMES_TOOLING_MCP_URL],
+          credentialReference: HERMES_TOOLING_MCP_ENV,
+          sandboxEnv: HERMES_TOOLING_MCP_ENV,
+        },
+      },
+    },
+  };
 }
