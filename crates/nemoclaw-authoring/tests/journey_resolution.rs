@@ -2501,7 +2501,8 @@ fn delegation_is_refused_for_a_route_backed_by_a_managed_service() {
         .unwrap_err();
     assert_eq!(
         refusal.to_string(),
-        "delegation: The selected route has no external model catalog to verify."
+        "delegation: A model the deployment serves itself has no catalog to confirm \
+         defaults against, so answer the remaining questions."
     );
 }
 

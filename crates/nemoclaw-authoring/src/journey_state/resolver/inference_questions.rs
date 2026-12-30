@@ -94,6 +94,14 @@ impl QuestionResolver<'_> {
             }
         }
 
+        let nim_models = crate::journey_state::local_nim::offered_nim_models(
+            &self.authored.values,
+            self.local_nim,
+        );
+        let route_nim = self.route_nim();
+        // The route the provider choice put a local NIM on, if it's this one.
+        let chose_nim_here = self.decisions.before_local_nim.is_some()
+            && route_nim.as_ref().map(|(route, _, _)| *route) == self.decisions.local_nim_route;
         if policy.preset_pending() {
             let mut choices: Vec<Value> = ProviderPreset::ALL
                 .into_iter()
@@ -102,21 +110,40 @@ impl QuestionResolver<'_> {
             for kind in self.qualifying_managed_kinds() {
                 choices.push(Value::String(kind.preset_id().into()));
             }
-            let suggestion = self
-                .current_preset_choice()
-                .filter(|choice| {
-                    choices
-                        .iter()
-                        .any(|candidate| candidate.as_str() == Some(choice.as_str()))
-                })
-                .map(Value::String);
+            let runs_nim = self.decisions.before_local_nim.is_none()
+                && crate::journey_state::local_nim::runs_nim(&self.authored.values);
+            if chose_nim_here
+                || (!nim_models.is_empty()
+                    && self.decisions.before_local_nim.is_none()
+                    && !runs_nim)
+            {
+                choices.push(Value::String(crate::local_nim::LOCAL_NIM.into()));
+            }
+            let suggestion = if route_nim.is_some() {
+                Some(Value::String(crate::local_nim::LOCAL_NIM.into()))
+            } else {
+                self.current_preset_choice()
+                    .filter(|choice| {
+                        choices
+                            .iter()
+                            .any(|candidate| candidate.as_str() == Some(choice.as_str()))
+                    })
+                    .map(Value::String)
+            };
             questions.push(JourneyQuestion {
                 target: QuestionTarget::InferencePreset {
                     route: self.position.selected_route.expect("selected route"),
                 },
                 kind: JourneyQuestionKind::Field,
                 reopened_because: None,
-                note: None,
+                note: if runs_nim && !nim_models.is_empty() {
+                    Some(crate::journey_state::local_nim::RUNS_NIM.to_owned())
+                } else {
+                    crate::journey_state::local_nim::local_nim_note(
+                        &self.authored.values,
+                        self.local_nim,
+                    )
+                },
                 id: INFERENCE_PRESET.into(),
                 reason: if suggestion.is_some() {
                     JourneyQuestionReason::ExplicitAsk
@@ -226,6 +253,18 @@ impl QuestionResolver<'_> {
             });
         }
 
+        // A local NIM the provider choice wrote serves only the qualified
+        // models this machine runs; a template's NIM keeps its own.
+        if chose_nim_here
+            && let Some(path) = self.route_model_path()
+            && let Some(question) = questions.iter_mut().find(|question| question.id == path)
+        {
+            question.kind = JourneyQuestionKind::Field;
+            question.choices = nim_models
+                .iter()
+                .map(|model| Value::String(model.name.into()))
+                .collect();
+        }
         if let Some(preset) = self.catalog_preset()
             && let Some(path) = self.route_model_path()
             && let Some(question) = questions.iter_mut().find(|question| question.id == path)

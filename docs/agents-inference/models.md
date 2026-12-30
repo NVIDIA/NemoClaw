@@ -58,23 +58,30 @@ Delete retained data separately only when you no longer need it.
 ## Native NIM Candidate
 
 The `kind: nim` implementation under [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556) remains a candidate.
-The maintained configuration uses native NVIDIA NIM 2.1.7, a Llama 3.1 8B BF16 vLLM profile, `llama3_json`, a 32K context, and a 40 GiB GPU budget.
-The maintained NIM case selects a read/write file assistant, disables bundled skills and native tool search and Code Mode, and requests deterministic sampling with a 2,048-token output limit.
-The [qualification record in #14556](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) contains the source-specific results and investigation.
+Two configurations are maintained, each with a 32K context and a 40 GiB GPU budget on one GPU, in an AMD64 host, with compute capability 8.9 or later and driver 580 or later:
+
+| Model | NIM | Profile | Tool calls |
+|---|---|---|---|
+| Nemotron 3 Nano 30B (`nvidia/nemotron-3-nano`) | 2.1.8 | FP8 vLLM on one GPU, which needs 34 GB of GPU memory | The image's own `qwen3_coder` tool parser and `nano_v3` reasoning parser |
+| Llama 3.1 8B Instruct (`meta/llama-3.1-8b-instruct`) | 2.1.7 | BF16 vLLM | `llama3_json`, with tools in the system message |
+
+Both select a read/write file assistant, disable bundled skills and native tool search and Code Mode, and request deterministic sampling with a 2,048-token output limit.
+[Onboarding](../get-started/onboard.md#running-a-local-nvidia-nim) writes either configuration for OpenClaw when the machine's GPU runs it.
+The [qualification record in #14556](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) contains the Llama 3.1 8B results and investigation, and [the pull request that added Nemotron 3 Nano](https://github.com/NVIDIA/NemoClaw/pull/15504) contains Nemotron 3 Nano's.
 General task reliability, the full tool inventory, the default 8K context, other model and profile combinations, and cross-host restoration remain unqualified.
 Native tool-call acceptance and successful transport don't establish reliable agent tool use.
-The pinned FP8 and NVFP4 checkpoint formats are experimental and don't inherit BF16's recovery or tool qualification.
+Other FP8 and NVFP4 profiles are experimental and don't inherit these qualifications.
 The pinned OpenClaw might also request its default OpenAI utility model, which a single-model local endpoint doesn't serve.
 OpenClaw documents `utilityModel` for those auxiliary requests, but the pinned NVIDIA NeMo Fabric adapter's settings schema rejects it ([NVIDIA/NeMo-Fabric#679](https://github.com/NVIDIA/NeMo-Fabric/issues/679)).
 Don't patch the native image or substitute a model alias to hide that mismatch.
 Other NIM engines and distributed inference are unsupported.
 Distributed inference is outside the scope of parity with NemoClaw v0.
 
-Build the opt-in `nim` Bake target and select its resulting immutable image digest.
-It adds the supervisor to NIM 2.1.7 without modifying native scripts or nginx.
+Build the opt-in Bake target for the model, `nim-nemotron-3-nano` or `nim-llama-3-1-8b`, and select its resulting immutable image digest, as [building a runtime image](../build-deploy/build.md#building-a-runtime-image) describes.
+It adds the supervisor to the pinned NIM image without modifying native scripts or nginx, and labels the image with the model it serves; a plan refuses an image built for another model, or one without the label, such as an image built before the per-model targets.
 NGC image access and model entitlement remain operator prerequisites.
-The [NIM integration case](../../crates/nemoclaw-e2e/cases/docker-openclaw-nim.yaml) describes the fields.
-Its placeholder image digests aren't deployable.
+The NIM integration cases for [Nemotron 3 Nano](../../crates/nemoclaw-e2e/cases/docker-openclaw-nim-nano.yaml) and [Llama 3.1 8B](../../crates/nemoclaw-e2e/cases/docker-openclaw-nim.yaml) describe the fields.
+Their placeholder image digests aren't deployable.
 
 Each service requires `backend: vllm`, an embedded `model.profile` identifier, profile memory and cache allowances, and a dedicated `backendNetworkCIDR` (canonical private IPv4 /24).
 The backend subnet must differ from gateway, publication, and other model networks on that engine, and must not contain a publication host address.
@@ -87,8 +94,8 @@ IPv4 and IPv6 forwarding are disabled inside the route-filter container.
 For agents that send tools with `tool_choice: auto`, select a native parser compatible with the model and pinned image using `model.toolParser`.
 A nonempty value forwards NIM's supported `--enable-auto-tool-choice --tool-call-parser <name>` options.
 Omission leaves native defaults.
-The candidate case selects `llama3_json`.
-Without those options, the pinned native server rejects auto-tool requests with HTTP 400.
+The Llama 3.1 8B case selects `llama3_json`; the Nemotron 3 Nano configuration leaves it unset, so the image's own parsers apply.
+Without those options, the pinned Llama 3.1 8B server rejects auto-tool requests with HTTP 400; the Nemotron 3 Nano image enables its own parsers.
 Parser acceptance doesn't establish reliable tool use or instruction following.
 
 `model.chatTemplateKwargs` supplies native vLLM default chat-template arguments through `--default-chat-template-kwargs`.

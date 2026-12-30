@@ -68,6 +68,8 @@ pub(super) struct QuestionResolver<'a> {
     pub(super) position: &'a JourneyPosition,
     /// This machine's engines that answered; `None` until it was asked.
     pub(super) answered_engines: Option<&'a [DiscoveryRequest]>,
+    /// Which qualified NIM models this machine runs.
+    pub(super) local_nim: &'a crate::local_nim::LocalNimHost,
     pub(super) local_hardware: Option<&'a HardwareObservation>,
     pub(super) local_ollama: Option<&'a LocalOllamaObservation>,
     capabilities: &'a Capabilities,
@@ -83,6 +85,7 @@ impl<'a> QuestionResolver<'a> {
             decisions: &state.decisions,
             position: &state.position,
             answered_engines: state.answered_engines.as_deref(),
+            local_nim: &state.local_nim,
             local_hardware: state.local_hardware.as_ref(),
             local_ollama: state.local_ollama.as_ref(),
             capabilities,

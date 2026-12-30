@@ -154,7 +154,7 @@ async fn read_capacity() -> Result<Capacity, String> {
 
 #[cfg(not(target_os = "linux"))]
 async fn read_capacity() -> Result<Capacity, String> {
-    Err("Express needs Linux".into())
+    Err("it runs on Linux with an NVIDIA GPU".into())
 }
 
 #[cfg(target_os = "linux")]

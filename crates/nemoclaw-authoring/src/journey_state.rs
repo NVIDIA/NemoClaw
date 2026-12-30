@@ -332,6 +332,8 @@ pub struct JourneyState {
     /// This machine's engines that answered, in the order they were asked;
     /// `None` until the machine has been asked.
     answered_engines: Option<Vec<DiscoveryRequest>>,
+    /// Which qualified NIM models this machine runs, once onboarding read it.
+    local_nim: crate::local_nim::LocalNimHost,
     /// Observed host hardware for qualifying managed local vLLM/Ollama choices.
     local_hardware: Option<HardwareObservation>,
     /// Discovered local loopback Ollama daemon models for `ollamaProxy` reuse.
@@ -355,9 +357,16 @@ impl JourneyState {
             decisions: DecisionRecord::default(),
             position: JourneyPosition::new(selected_route),
             answered_engines: None,
+            local_nim: Default::default(),
             local_hardware: None,
             local_ollama: None,
         })
+    }
+
+    /// Offer local NVIDIA NIM as a provider choice with the qualified models
+    /// `host` runs, or say why it isn't offered.
+    pub fn offer_local_nim(&mut self, host: crate::local_nim::LocalNimHost) {
+        self.local_nim = host;
     }
 
     /// Keep the `candidates` this machine has that `observations` show as
@@ -447,13 +456,21 @@ impl JourneyState {
         let authenticated = service
             .get("authentication")
             .is_some_and(|authentication| !authentication.is_null());
+        let mut labels =
+            nemoclaw_sdk::services::installers::runtime_image_labels(backend, authenticated);
+        // A NIM image serves only the model it was built from, as plans require.
+        if backend == "nim"
+            && let Some(model) = service.pointer("/model/name").and_then(Value::as_str)
+        {
+            labels.insert(
+                nemoclaw_sdk::services::installers::NIM_MODEL_LABEL.into(),
+                model.into(),
+            );
+        }
         (target == "docker" && !engine.is_empty()).then(|| RuntimeImagesRequest {
             engine: engine.to_owned(),
             backend: backend.to_owned(),
-            labels: nemoclaw_sdk::services::installers::runtime_image_labels(
-                backend,
-                authenticated,
-            ),
+            labels,
         })
     }
 
@@ -510,12 +527,14 @@ impl JourneyState {
             decisions,
             position,
             answered_engines,
+            local_nim,
             local_hardware,
             local_ollama,
         } = self;
         *decisions == other.decisions
             && *position == other.position
             && *answered_engines == other.answered_engines
+            && *local_nim == other.local_nim
             && *local_hardware == other.local_hardware
             && *local_ollama == other.local_ollama
             && *authored == other.authored
@@ -551,6 +570,7 @@ mod answer;
 mod authored_values;
 mod decision_record;
 mod journey_position;
+mod local_nim;
 mod mutation;
 mod network;
 mod observations;

@@ -16,7 +16,7 @@ impl JourneyState {
         }
     }
 
-    fn routes_for_provider(&self, provider: &str) -> Vec<usize> {
+    pub(super) fn routes_for_provider(&self, provider: &str) -> Vec<usize> {
         routes_path(&self.authored.values)
             .and_then(|path| self.authored.values.pointer(&path))
             .and_then(Value::as_array)
@@ -28,6 +28,68 @@ impl JourneyState {
                     .then_some(index)
             })
             .collect()
+    }
+
+    /// Serve `route` from the managed service another route on its provider
+    /// uses, with that route's model, when the provider now refers to one.
+    pub(super) fn join_managed_service(&mut self, route: usize) -> Result<(), Diagnostics> {
+        let Some(routes_base) = routes_path(&self.authored.values) else {
+            return Ok(());
+        };
+        let Some(provider) = self
+            .authored
+            .values
+            .pointer(&format!("{routes_base}/{route}/providerRef"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return Ok(());
+        };
+        let Some((sibling, managed)) = self
+            .routes_for_provider(&provider)
+            .into_iter()
+            .filter(|&sibling| sibling != route)
+            .find_map(|sibling| {
+                Some((
+                    sibling,
+                    self.decisions.managed_routes.get(&sibling)?.clone(),
+                ))
+            })
+        else {
+            return Ok(());
+        };
+        let overrides = self
+            .authored
+            .values
+            .pointer(&format!("{routes_base}/{sibling}/overrides"));
+        let Some(model) = overrides
+            .and_then(|overrides| overrides.get("model"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return Ok(());
+        };
+        let max_tokens = managed
+            .wrote_max_tokens
+            .then(|| overrides.and_then(|overrides| overrides.get("maxTokens")))
+            .flatten()
+            .and_then(Value::as_u64)
+            .and_then(|tokens| u32::try_from(tokens).ok());
+        let wrote_max_tokens =
+            self.write_managed_overrides(&routes_base, route, &model, max_tokens)?;
+        for setting in ["model", "maxTokens"] {
+            self.decisions
+                .reopened_by
+                .remove(&format!("{routes_base}/{route}/overrides/{setting}"));
+        }
+        self.decisions.managed_routes.insert(
+            route,
+            ManagedRoute {
+                wrote_max_tokens,
+                ..managed
+            },
+        );
+        Ok(())
     }
 
     fn unique_service_name(&self, base: &str) -> String {

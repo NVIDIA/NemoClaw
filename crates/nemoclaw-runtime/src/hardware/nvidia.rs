@@ -24,16 +24,19 @@ pub async fn query(query: &str) -> Result<String, Error> {
 }
 
 /// Decode the output of [`GPU_QUERY`] and [`PROCESS_QUERY`]: every GPU, and
-/// the number of processes that hold GPU memory.
+/// the number of processes that hold GPU memory. `nvidia-smi` lists a process
+/// once per GPU it uses, so a process may appear up to once per GPU.
 pub fn inventory(gpus: &str, processes: &str) -> Result<(Vec<Gpu>, usize), Error> {
     let gpus = self::gpus(gpus)?;
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeMap::<u32, usize>::new();
     for line in processes.trim().lines() {
         let pid = line
             .trim()
             .parse::<u32>()
             .map_err(|_| Error::State("GPU process inventory is incomplete"))?;
-        if pid == 0 || !seen.insert(pid) {
+        let rows = seen.entry(pid).or_default();
+        *rows += 1;
+        if pid == 0 || *rows > gpus.len() {
             return Err(Error::State("GPU process inventory is ambiguous"));
         }
     }
@@ -383,5 +386,15 @@ mod tests {
         ] {
             assert!(inventory(gpu, processes).is_err());
         }
+    }
+
+    #[test]
+    fn a_process_on_several_gpus_counts_once() {
+        let two = "0, GPU-c0, NVIDIA L40S, 8.9, 46068, 40000, 580.65.06, N/A\n\
+                   1, GPU-c1, NVIDIA L40S, 8.9, 46068, 40000, 580.65.06, N/A";
+        let (gpus, processes) = inventory(two, "1234\n1234\n56\n").unwrap();
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(processes, 2);
+        assert!(inventory(two, "1234\n1234\n1234\n").is_err());
     }
 }

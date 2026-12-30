@@ -124,6 +124,10 @@ output "declare" {
             service.authenticated ? {
               "org.nemoclaw.inference.authentication" = "bearer-v1"
               "org.nemoclaw.inference.routes"         = "openai-v2"
+            } : {},
+            # A NIM image names the one model it serves.
+            service.service.kind == "nim" ? {
+              "org.nemoclaw.nim.model" = service.service.model.name
             } : {}
           )
         }],

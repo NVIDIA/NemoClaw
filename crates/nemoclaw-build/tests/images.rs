@@ -115,6 +115,15 @@ fn ci_lists_the_runtime_images_each_live_case_runs() {
         "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-llama-cpp.tftest.hcl",
         "\n",
     );
+    // A NIM image serves one model, so each model has its own target.
+    write(
+        "crates/nemoclaw-e2e/cases/docker-nim.yaml",
+        "kind: NemoClawConfig\nspec:\n  services:\n    model:\n      kind: nim\n      model:\n        name: nvidia/nemotron-3-nano\n",
+    );
+    write(
+        "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-nim.tftest.hcl",
+        "\n",
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
         .args(["images", "runtimes"])
         .current_dir(root.path())
@@ -128,7 +137,12 @@ fn ci_lists_the_runtime_images_each_live_case_runs() {
     let runtimes: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         runtimes,
-        json!({"docker-hosted": [], "docker-vllm": ["vllm"], "docker-llama-cpp": ["llama-cpp"]})
+        json!({
+            "docker-hosted": [],
+            "docker-vllm": ["vllm"],
+            "docker-llama-cpp": ["llama-cpp"],
+            "docker-nim": ["nim-nemotron-3-nano"],
+        })
     );
 }
 

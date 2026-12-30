@@ -1353,6 +1353,27 @@ fn runtime_image_inputs_select_only_the_cases_that_run_the_image() {
 }
 
 #[test]
+fn nim_image_inputs_select_the_cases_that_run_a_nim_model() {
+    let repo = Repo::new();
+    let base = repo.commit(&[
+        ("image/nim/Dockerfile", Some("FROM scratch\n")),
+        (
+            "crates/nemoclaw-e2e/cases/docker-nim.yaml",
+            Some(
+                "kind: NemoClawConfig\nspec:\n  services:\n    model:\n      kind: nim\n      model:\n        name: nvidia/nemotron-3-nano\n",
+            ),
+        ),
+        (
+            "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-nim.tftest.hcl",
+            Some("\n"),
+        ),
+    ]);
+    repo.commit(&[("image/nim/Dockerfile", Some("# changed\n"))]);
+    let (selected, selection) = repo.selected(&base, &[]);
+    assert_eq!(selected, ["docker-nim"], "{selection}");
+}
+
+#[test]
 fn the_selection_names_where_each_selected_case_runs() {
     let repo = Repo::new();
     let base = repo.base();

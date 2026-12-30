@@ -34,6 +34,8 @@ mod journey_tree_preview;
 mod managed_inference_journey;
 #[path = "network_tiers.rs"]
 mod network_tiers;
+#[path = "onboarding_journey_nim.rs"]
+mod onboarding_journey_nim;
 #[path = "onboarding_journey_presets.rs"]
 mod onboarding_journey_presets;
 #[path = "partial_documents.rs"]
