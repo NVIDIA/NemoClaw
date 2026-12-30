@@ -70,6 +70,9 @@ async fn run_owned(
         (Some(_), Some(key)) => Some(key),
         (Some(_), None) => Some(authentication::load(Path::new("/credentials"))?),
     };
+    // Don't download a model this host can't serve. A download can take hours,
+    // so `before_start` checks again.
+    hardware::check(spec, cancel).await?;
     let prepared = recipe::prepare(spec, Path::new(ROOT), cancel).await?;
     if trip.is_cancelled() {
         return Err(Error::Conflict(
@@ -131,4 +134,59 @@ async fn run_owned(
         trip,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_gpu_outside_the_hardware_profile_is_refused_before_the_model_download() {
+        // The observation runs `nvidia-smi` from PATH; isolate the fake one from other tests.
+        const CHILD: &str = "NEMOCLAW_TEST_VLLM_HARDWARE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let bin = tempfile::tempdir().unwrap();
+            crate::executable::write_executable(
+                &bin.path().join("nvidia-smi"),
+                "#!/bin/sh\ncase \"$1\" in --query-gpu=*) echo '0, GPU-test, NVIDIA RTX Spark N1X, 12.1, 98304, 90112, 580.142, N/A' ;; esac\n",
+            );
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "vllm::runtime::tests::a_gpu_outside_the_hardware_profile_is_refused_before_the_model_download", "--nocapture"])
+                .env(CHILD, "1")
+                .env("PATH", bin.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let mut service = crate::fixture();
+        service.recipe = None;
+        let architecture = match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            _ => "amd64",
+        };
+        service.hardware = Some(
+            serde_json::from_value(
+                serde_json::json!({"profile": "h100", "architecture": architecture}),
+            )
+            .unwrap(),
+        );
+        let error = run_owned(
+            &service,
+            None,
+            &CancellationToken::new(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "GPU 0: hardware.profile requires H100; observed different GPU family"
+        );
+    }
 }

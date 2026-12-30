@@ -69,3 +69,27 @@ fn dgx_spark_admits_a_single_placeholder_with_spark_firmware() {
         }
     }
 }
+
+#[test]
+fn an_rtx_spark_with_less_memory_is_refused_for_its_gpu_family() {
+    let mut input: serde_json::Value =
+        serde_saphyr::from_str(include_str!("fixtures/vllm.yaml")).unwrap();
+    input.as_object_mut().unwrap().remove("recipe");
+    input["hardware"] = json!({"profile": "dgx-spark"});
+    let RuntimeSpec::Vllm(service) = RuntimeSpec::decode(&input.to_string()).unwrap() else {
+        panic!("vLLM fixture")
+    };
+    let mut rtx_spark = capacity();
+    rtx_spark.firmware = FirmwareIdentity::Unknown;
+    rtx_spark.wsl2 = true;
+    rtx_spark.total = 31 * GIB;
+    rtx_spark.available = 30 * GIB;
+    rtx_spark.gpus[0].name = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)".into();
+    assert_eq!(
+        service
+            .check_capacity(&rtx_spark, true, 0, 0)
+            .unwrap_err()
+            .to_string(),
+        "GPU 0: hardware.profile requires NVIDIA GB10; observed different GPU family"
+    );
+}
