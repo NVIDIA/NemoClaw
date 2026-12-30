@@ -34,7 +34,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            binutils ca-certificates docker.io git python3
+            binutils ca-certificates curl docker.io git python3
           rm -rf /var/lib/apt/lists/*
 
       - name: Checkout

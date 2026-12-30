@@ -384,9 +384,9 @@ function parseDockerfileSources(
       const isReviewedNpmArchive =
         source === reviewedNpm.source && checksum === reviewedNpm.checksum;
       const isReviewedTarArchive =
-        source === "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz" &&
+        source === "https://registry.npmjs.org/tar/-/tar-8.1.6.tgz" &&
         checksum ===
-          "--checksum=sha256:025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba";
+          "--checksum=sha256:684f44082b4f9d2b49298816dcbc6440a26acf7fbe7bead5c47ae0b780023c1d";
       const isReviewedSwitchyardArchive =
         source !== undefined &&
         Object.hasOwn(SWITCHYARD_ARCHIVES, source) &&

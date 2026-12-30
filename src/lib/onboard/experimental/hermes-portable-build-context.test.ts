@@ -566,11 +566,11 @@ print(json.dumps(module.project(event, ("capable", "efficient", "capable"))))
   });
 
   it.each([
-    ["unreviewed tar release", "tar-8.1.0.tgz", "tar-8.1.1.tgz"],
+    ["unreviewed tar release", "tar-8.1.6.tgz", "tar-8.1.1.tgz"],
     ["foreign tar registry", "https://registry.npmjs.org/tar/", "https://unreviewed.example/tar/"],
     [
       "wrong tar digest",
-      "025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba",
+      "684f44082b4f9d2b49298816dcbc6440a26acf7fbe7bead5c47ae0b780023c1d",
       "0".repeat(64),
     ],
     ["unreviewed release", "switchyard-plugin-0.3.0", "switchyard-plugin-0.3.1"],

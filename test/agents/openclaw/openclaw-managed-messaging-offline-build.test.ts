@@ -101,7 +101,7 @@ describe("OpenClaw managed messaging offline image build", () => {
       axios: "1.21.0",
       "proxy-addr": "2.0.8",
       hono: "4.13.11",
-      tar: "8.1.0",
+      tar: "8.1.6",
       ws: "8.23.0",
       "fast-uri": "3.1.9",
       undici: "8.12.3",

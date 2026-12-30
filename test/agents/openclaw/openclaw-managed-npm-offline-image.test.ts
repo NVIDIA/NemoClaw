@@ -37,7 +37,7 @@ try {
   fs.rmSync(tamper, { recursive: true, force: true });
 }
 remediateOpenClawRuntimeDependencies(root);
-assert.equal(version(root), "8.1.0");
+assert.equal(version(root), "8.1.6");
 for (const target of ["dist/commonjs/server/index.min.js", "package.json"]) {
   fs.cpSync(root, tamper, { recursive: true });
   try {
@@ -57,7 +57,7 @@ for (const target of ["dist/commonjs/server/index.min.js", "package.json"]) {
 }
 remediateOpenClawRuntimeDependencies(root);
 assert.equal(fs.readFileSync(root + "/package-lock.json", "utf8"), lock);
-assert.equal(JSON.parse(fs.readFileSync(npm + "/package.json", "utf8")).dependencies.tar, "8.1.0");
+assert.equal(JSON.parse(fs.readFileSync(npm + "/package.json", "utf8")).dependencies.tar, "8.1.6");
 for (const bin of ["npm", "npx"]) {
   assert.equal(execFileSync(process.execPath, [npm + "/bin/" + bin + "-cli.js", "--version"], {
     encoding: "utf8", timeout: 10000,
