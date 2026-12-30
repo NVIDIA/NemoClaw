@@ -46,6 +46,7 @@ module "fixtures" {
   compute_driver          = var.compute_driver
   sandbox_create_delay_ms = var.sandbox_create_delay_ms
   sandbox_delete_delay_ms = var.sandbox_delete_delay_ms
+  sandbox_images          = var.sandbox_images
 }
 
 # A first run targets this data source, so the fixtures are declared before

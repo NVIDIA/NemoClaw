@@ -34,6 +34,12 @@ variable "sandbox_delete_delay_ms" {
   default     = 0
 }
 
+variable "sandbox_images" {
+  description = "Images that replace sandboxes' document images, by sandbox name, which the engine also holds."
+  type        = map(string)
+  default     = {}
+}
+
 locals {
   spec   = yamldecode(file(var.document)).spec
   owner  = yamldecode(file(var.document)).metadata.uid
@@ -43,7 +49,7 @@ locals {
   driver = coalesce(var.compute_driver, contains(["docker", "podman"], keys(local.target)[0]) ? keys(local.target)[0] : "kubernetes")
   # A managed Podman gateway's engine reports itself as Podman.
   podman         = keys(local.target)[0] == "podman" && local.docker
-  sandbox_images = distinct([for sandbox in values(local.spec.sandboxes) : sandbox.image.ref])
+  sandbox_images = distinct(concat([for sandbox in values(local.spec.sandboxes) : sandbox.image.ref], values(var.sandbox_images)))
   services = {
     for name in sort(keys(try(local.spec.services, {}))) : name => {
       service      = local.spec.services[name]

@@ -853,15 +853,31 @@ fn check(
 /// `var.permit_destroy`, which a scenario's last run sets as the SDK's teardown
 /// graph does, and the fixture provider is declared beside the SDK's providers.
 /// A run can give a sandbox another image through `var.sandbox_images`, as a
-/// changed `image.ref` would.
+/// changed `image.ref` would: every value that names the sandbox's image,
+/// such as its pull and its harness reads, names the variable's instead.
 fn for_tofu_test(graph: &mut Value) {
-    if let Some(sandboxes) = graph["resource"]["openshell_sandbox"].as_object_mut() {
-        for (name, sandbox) in sandboxes {
-            if let Some(image) = sandbox["image"].as_str() {
-                sandbox["image"] = json!(format!(
-                    "${{lookup(var.sandbox_images, \"{name}\", \"{image}\")}}"
-                ));
-            }
+    fn substitute(value: &mut Value, image: &str, expression: &str) {
+        match value {
+            Value::String(text) if text == image => *text = expression.to_owned(),
+            Value::Array(items) => items
+                .iter_mut()
+                .for_each(|item| substitute(item, image, expression)),
+            Value::Object(fields) => fields
+                .values_mut()
+                .for_each(|field| substitute(field, image, expression)),
+            _ => {}
+        }
+    }
+    let images: Vec<(String, String)> = graph["resource"]["openshell_sandbox"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, sandbox)| Some((name.clone(), sandbox["image"].as_str()?.to_owned())))
+        .collect();
+    for (name, image) in images {
+        let expression = format!("${{lookup(var.sandbox_images, \"{name}\", \"{image}\")}}");
+        for section in ["resource", "data"] {
+            substitute(&mut graph[section], &image, &expression);
         }
     }
     for resource in graph["resource"]
