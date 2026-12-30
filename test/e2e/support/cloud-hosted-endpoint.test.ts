@@ -8,21 +8,27 @@ import { describe, expect, it } from "vitest";
 import { runHeadlessCheckHelper } from "../../helpers/langchain-deepagents-code-headless.ts";
 
 const repo = process.cwd();
+const printHostedEndpoint = "printf '%s' \"$HOSTED_ENDPOINT\"";
 const checks = [
-  ["03-deepagents-code-nemotron-ultra-profile.sh", "fail"],
-  ["04-deepagents-code-fresh-reonboard.sh", "fail"],
-  ["07-deepagents-code-headless-inference.sh", "ok"],
+  ["03-deepagents-code-nemotron-ultra-profile.sh", "\nfail() {", printHostedEndpoint],
+  ["04-deepagents-code-fresh-reonboard.sh", "\nfail() {", printHostedEndpoint],
+  ["07-deepagents-code-headless-inference.sh", "\nok() {", printHostedEndpoint],
+  [
+    "12-deepagents-code-thread-auto-approval.sh",
+    '\nif [[ "${BASH_SOURCE[0]}" == "$0" ]]; then',
+    "openshell() { printf '%s' \"${@: -1}\"; }\nassert_saved_identity test-digest",
+  ],
 ] as const;
 
-describe.each(checks)("%s hosted endpoint", (file, firstFunction) => {
+describe.each(checks)("%s hosted endpoint", (file, setupBoundary, invocation) => {
   const script = readFileSync(
     path.join(repo, "test/e2e/e2e-cloud-experimental/checks", file),
     "utf8",
   );
-  // Execute initialization only; the remaining script owns live sandbox operations.
-  const initialization = script.slice(0, script.indexOf(`\n${firstFunction}() {`));
+  // C12 normalizes only during identity validation; its sink captures argv without sandbox effects.
+  const initialization = script.slice(0, script.indexOf(setupBoundary));
   function run(endpoint?: string) {
-    return spawnSync("/bin/bash", ["-c", `${initialization}\nprintf '%s' "$HOSTED_ENDPOINT"`], {
+    return spawnSync("/bin/bash", ["-c", `${initialization}\n${invocation}`], {
       encoding: "utf8",
       env: {
         PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
@@ -82,6 +88,20 @@ it.each([
       NEMOCLAW_ENDPOINT_URL: endpoint,
     }),
   ).toThrow();
+});
+
+it("binds custom OpenRouter to its native table and compatible credential", () => {
+  const endpoint = "https://openrouter.ai/api/v1";
+  function classify(table: string, key: string, baseUrl = endpoint) {
+    return runHeadlessCheckHelper("inference-route-contract", {
+      CONFIG: `[models.providers.${table}]\nbase_url = "${baseUrl}"\napi_key_env = "${key}"\n`,
+      NEMOCLAW_ENDPOINT_URL: endpoint,
+    });
+  }
+  expect(classify("openrouter", "COMPATIBLE_API_KEY")).toBe("native-compatible\n");
+  expect(() => classify("openai", "COMPATIBLE_API_KEY")).toThrow();
+  expect(() => classify("openrouter", "OPENROUTER_API_KEY")).toThrow();
+  expect(() => classify("openrouter", "COMPATIBLE_API_KEY", "https://other.example/v1")).toThrow();
 });
 
 it.each(["native-compatible", "native-nvidia", "managed"])(

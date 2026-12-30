@@ -125,4 +125,52 @@ describe("OpenClaw ownership failure evidence", () => {
       );
     },
   );
+
+  test("preserves a failed switch when supervisor logs are unavailable without passing provider credentials", async () => {
+    const command = vi
+      .fn<HostCliClient["command"]>()
+      .mockResolvedValue(SUCCESS)
+      .mockRejectedValueOnce(new Error("supervisor logs unavailable"));
+    const failure = { exitCode: 1, timedOut: false };
+    await expect(
+      captureSandboxFailureDiagnostics(
+        { command, openshellCommandPath: "/reviewed/openshell" },
+        failure,
+        {
+          sandboxName: "selected-openclaw",
+          artifactPrefix: "inference-switch-failure",
+          redactionValues: ["fixture-secret"],
+          env: {
+            HOME: "/fixture/home",
+            NEMOCLAW_GATEWAY_RUNTIME: "docker",
+            OPENSHELL_GATEWAY: "selected-gateway",
+            NVIDIA_API_KEY: "fixture-secret",
+          },
+        },
+      ),
+    ).resolves.toBeUndefined();
+    expect(failure).toEqual({ exitCode: 1, timedOut: false });
+    const [binary, args, options] = command.mock.calls[0]!;
+    expect(binary).toBe("/reviewed/openshell");
+    expect(args).toEqual([
+      "logs",
+      "selected-openclaw",
+      "-n",
+      "200",
+      "--source",
+      "all",
+      "--since",
+      "2m",
+    ]);
+    expect(options).toMatchObject({
+      captureLimitBytes: 32_768,
+      timeoutMs: 30_000,
+      redactionValues: ["fixture-secret"],
+      env: { HOME: "/fixture/home", OPENSHELL_GATEWAY: "selected-gateway" },
+    });
+    expect(options?.env).not.toHaveProperty("NVIDIA_API_KEY");
+    expect(command.mock.calls.map(([, , entry]) => entry?.artifactName)).toContain(
+      "inference-switch-failure-container-logs",
+    );
+  });
 });

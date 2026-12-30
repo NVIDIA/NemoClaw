@@ -8,8 +8,10 @@ import { catalogueTargetsForChangedFiles } from "../../../tools/e2e/target-catal
 import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../../src/lib/domain/config/export-document.ts";
 import { document } from "./config-export-consumer-evidence-fixture.ts";
 import {
+  MOCK_RELEASE_PINS,
   passingDeepAgentsToolingEvidence,
   passingOpenClawToolingEvidence,
+  pinnedReleaseLookupFor,
   renderToolingExport,
   runInterruptedStagingReconciliationCheck,
   runLiveShellStagingRoundtrip,
@@ -207,7 +209,11 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     },
   ])("verifies Hermes live export evidence when caller $label", async ({ mcpServers, passed }) => {
     const source = toolingSnapshot("hermes");
-    const raw = await renderToolingExport("hermes");
+    const raw = await renderToolingExport(
+      "hermes",
+      undefined,
+      pinnedReleaseLookupFor("nvidia.fabric.hermes"),
+    );
     mocks.load.mockReturnValue({ sandboxes: { alpha: source.registry } });
     mocks.readSandboxPolicy.mockReturnValue({
       ok: true,
@@ -255,10 +261,7 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       },
       redactionValues: [OPENCLAW_TOOLING_MCP_SECRET],
       sandboxName: "alpha",
-      releasePins: {
-        latestStableRelease: async () => "v0.1.0",
-        releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
-      },
+      releasePins: MOCK_RELEASE_PINS,
     });
     disposables.map((fn) => fn());
 

@@ -327,7 +327,7 @@ describe("OpenClaw managed plugin security overrides", () => {
       failure.mockRestore();
       patchOpenClawManagedPluginOverrides(owner);
       expect(createHash("sha256").update(readFileSync(workspace)).digest("hex")).toBe(
-        "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+        "72130165bf9f578f8a02f4719751cdd535a160a30f24be823fb2345a597d4983",
       );
       expect(readWorkspaceSnapshot(workspace).mode).toBe(original.mode);
     },
@@ -392,7 +392,7 @@ describe("OpenClaw managed plugin security overrides", () => {
       failure.mockRestore();
       remediateOpenClawRuntimeDependencies(root, { updateLock: true });
       expect(createHash("sha256").update(readFileSync(workspace)).digest("hex")).toBe(
-        "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+        "72130165bf9f578f8a02f4719751cdd535a160a30f24be823fb2345a597d4983",
       );
       expect(JSON.parse(readFileSync(manifest, "utf8")).dependencies).toEqual({
         undici: "8.12.3",
@@ -413,7 +413,7 @@ describe("OpenClaw managed plugin security overrides", () => {
     const failure = failMetadataDirectorySync();
     expect(() => patchOpenClawManagedPluginOverrides(owner)).toThrow("directory sync failed");
     expect(createHash("sha256").update(readFileSync(workspace)).digest("hex")).toBe(
-      "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+      "72130165bf9f578f8a02f4719751cdd535a160a30f24be823fb2345a597d4983",
     );
     expect(fs.readdirSync(owner).sort()).toEqual(entries);
     // Already patched bytes must not hide an incomplete directory publication on retry.
@@ -421,7 +421,7 @@ describe("OpenClaw managed plugin security overrides", () => {
     failure.mockRestore();
     patchOpenClawManagedPluginOverrides(owner);
     expect(createHash("sha256").update(readFileSync(workspace)).digest("hex")).toBe(
-      "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+      "72130165bf9f578f8a02f4719751cdd535a160a30f24be823fb2345a597d4983",
     );
     expect(fs.readdirSync(owner).sort()).toEqual(entries);
   });
@@ -431,7 +431,7 @@ describe("OpenClaw managed plugin security overrides", () => {
     patchOpenClawManagedPluginOverrides(owner);
     const patched = readWorkspaceSnapshot(workspace);
     expect(createHash("sha256").update(patched.contents).digest("hex")).toBe(
-      "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+      "72130165bf9f578f8a02f4719751cdd535a160a30f24be823fb2345a597d4983",
     );
     expect(patched.mode).toBe(0o600);
     patchOpenClawManagedPluginOverrides(owner);
@@ -470,7 +470,7 @@ describe("OpenClaw managed plugin security overrides", () => {
     );
     patchOpenClawManagedPluginOverrides(owner);
     expect(createHash("sha256").update(readFileSync(workspace)).digest("hex")).toBe(
-      "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+      "72130165bf9f578f8a02f4719751cdd535a160a30f24be823fb2345a597d4983",
     );
   });
 
@@ -532,7 +532,7 @@ describe("OpenClaw managed plugin security overrides", () => {
     });
     expect(readFileSync(lockfile)).toEqual(originalLock);
     expect(createHash("sha256").update(readFileSync(workspace)).digest("hex")).toBe(
-      "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+      "72130165bf9f578f8a02f4719751cdd535a160a30f24be823fb2345a597d4983",
     );
   });
 
@@ -576,7 +576,10 @@ describe("managed plugin domutils repair", () => {
       patchOpenClawManagedPluginOverrides(owner);
       const patched = readFileSync(workspace, "utf8");
       expect(patched).toContain("  domutils: 4.1.0\n");
-      const previous = patched.replace("  domutils: 4.1.0\n", "");
+      const previous = patched
+        .replace("  domutils: 4.1.0\n", "")
+        .replace("  axios: 1.21.0\n", "  axios: 1.20.0\n")
+        .replace("  follow-redirects: 1.16.2\n", "  follow-redirects: 1.16.1\n");
       expect(createHash("sha256").update(previous).digest("hex")).toBe(previousDigest);
       writeFileSync(workspace, previous);
       patchOpenClawManagedPluginOverrides(owner);
@@ -590,10 +593,58 @@ describe("managed plugin domutils repair", () => {
   );
 });
 
+describe("managed plugin HTTP dependency repair", () => {
+  it.each([
+    [
+      "2026.9.2",
+      OPENCLAW_LEGACY_SECURITY_WORKSPACES["2026.9.2"],
+      "596388ea92bd7bb6f12f5098d7b567eb227956ec3e7a1ba3219e8e80f892f76f",
+    ],
+    [
+      "2026.9.5",
+      OPENCLAW_LEGACY_SECURITY_WORKSPACES["2026.9.5"],
+      "d4011d8f3535559639043e8b49dd07164b3b95e70672acdf2a73244c3de5e837",
+    ],
+    [
+      "2026.9.7",
+      OPENCLAW_97_WORKSPACE,
+      "7cd588c6723c513c326bdb03380eae42b211a662734f512935d25779e76df3d2",
+    ],
+    [
+      "2026.10.5",
+      OPENCLAW_MANAGED_PLUGIN_WORKSPACE,
+      "28b978d515a8ca88d68d0b0ec1c27794ddc1b52abf7f8e9ba3dcf2ba3a7e1318",
+    ],
+  ])(
+    "migrates the authenticated %s workspace without duplicating earlier repairs",
+    (version, original, previousDigest) => {
+      const { owner, workspace } = workspaceFixture();
+      writeFileSync(join(owner, "package.json"), JSON.stringify({ name: "openclaw", version }));
+      writeFileSync(workspace, original);
+      patchOpenClawManagedPluginOverrides(owner);
+      const patched = readFileSync(workspace, "utf8");
+      expect(patched).toContain("  axios: 1.21.0\n");
+      expect(patched).toContain("  follow-redirects: 1.16.2\n");
+      const previous = patched
+        .replace("  axios: 1.21.0\n", "  axios: 1.20.0\n")
+        .replace("  follow-redirects: 1.16.2\n", "  follow-redirects: 1.16.1\n");
+      expect(createHash("sha256").update(previous).digest("hex")).toBe(previousDigest);
+      writeFileSync(workspace, previous);
+      patchOpenClawManagedPluginOverrides(owner);
+      expect(readFileSync(workspace, "utf8")).toBe(patched);
+      patchOpenClawManagedPluginOverrides(owner);
+      expect(readFileSync(workspace, "utf8")).toBe(patched);
+      writeFileSync(workspace, previous + "# unreviewed HTTP override\n");
+      expect(() => patchOpenClawManagedPluginOverrides(owner)).toThrow("source integrity mismatch");
+      expect(readFileSync(workspace, "utf8")).toBe(previous + "# unreviewed HTTP override\n");
+    },
+  );
+});
+
 describe("legacy OpenClaw managed override remediation", () => {
   it.each([
-    ["2026.9.2", "596388ea92bd7bb6f12f5098d7b567eb227956ec3e7a1ba3219e8e80f892f76f"],
-    ["2026.9.5", "d4011d8f3535559639043e8b49dd07164b3b95e70672acdf2a73244c3de5e837"],
+    ["2026.9.2", "689ba2b4e6947047f2aa64d0114d4c45a3503ee0a1727ed85be154cb68bbc533"],
+    ["2026.9.5", "887a4f613d81dd826118bfe8a2ebd9bac116be79cf90dcead3369a1b58cbcb20"],
   ])("remediates and safely retries the reviewed %s workspace", (version, digest) => {
     const root = mkdtempSync(join(tmpdir(), "nemoclaw-legacy-overrides-"));
     directories.push(root);

@@ -479,6 +479,8 @@ MCP restoration performs an acknowledged gateway reload, so NemoClaw finishes by
 The gateway starts during recreation and reads its durable state before the restore replaces it, which is why the first post-restore restart must happen before managed MCP restoration.
 `rebuild` exits nonzero instead of reporting success when it cannot verify final gateway health or managed MCP state.
 Follow the printed recovery guidance.
+If state restoration is incomplete, follow [Continue an Interrupted Replacement](#continue-an-interrupted-replacement) to retry the original archive.
+After state restoration succeeds, use the following commands for gateway or managed MCP failures.
 Run `$$nemoclaw <sandbox-name> gateway restart` first to request a native gateway restart.
 After gateway health returns, run `$$nemoclaw <sandbox-name> recover` only to reconcile host-side forwards or cron restore state.
 If gateway health does not return, run `$$nemoclaw <sandbox-name> stop`, then `$$nemoclaw <sandbox-name> start`.
@@ -680,11 +682,17 @@ A mount-free journal written before NemoClaw bound host-mount identity remains r
 An accepted replacement is not deleted again.
 
 <AgentOnly variant="hermes">
-A rerun that accepts a journaled Hermes replacement checks for any retained NemoClaw gate before it retires the replacement journal.
-When the gate exists, the rerun validates the restored cron tree and releases the gate first.
-If validation or gate release fails, NemoClaw preserves the accepted replacement, state backup, and replacement journal.
+If state restoration is incomplete, preserve the backup, onboarding session, and accepted replacement.
+Correct the reported restore error, then rerun the original `rebuild` command with the same replacement settings.
+The retry restores the original archive on that replacement and releases its snapshot startup hold after integrity publication succeeds.
+This also recovers an interruption between integrity publication and hold release.
+The `recover` command does not complete snapshot restoration or release its startup hold.
+
+After state restoration succeeds, the rerun checks for a retained NemoClaw cron gate before it retires the replacement journal.
+When a cron gate exists, the rerun validates the restored cron tree and releases that gate first.
+If cron validation or gate release fails, NemoClaw preserves the accepted replacement, state backup, and replacement journal.
 New Hermes turns and cron dispatch remain blocked.
-Correct the reported restore problem, then run `$$nemoclaw <name> recover`.
+Correct the reported cron recovery problem, then run `$$nemoclaw <name> recover`.
 After recovery succeeds, rerun `rebuild` with the same replacement settings so NemoClaw can retire the journal.
 </AgentOnly>
 The command reports `Sandbox '<name>' already holds the replacement from the interrupted rebuild.` and preserves the state backup path when one exists.
@@ -694,7 +702,15 @@ After the sandbox registry proves the journaled replacement identity and generat
 
 NemoClaw fails closed when the selected gateway, replacement settings, durable source registry fields, or live source or target identity no longer matches the journal. The error names the sandbox and the mismatch that stopped recovery. Do not delete a same-name sandbox to bypass this check. Inspect the named OpenShell gateway and sandbox, correct the reported drift, and rerun the original command. Visible settings cannot correct the legacy host-mount journal case described above.
 
-A same-name recreation started by `$$nemoclaw onboard` uses the same replacement journal. If that recreation is interrupted after the `Journaled replacement` message, rerun the original onboarding command with the same target settings. The active replacement can continue without adding `--resume`. Use `--resume` for interrupted onboarding steps that occur before a replacement journal exists.
+A same-name recreation started by `$$nemoclaw onboard` uses the same replacement journal.
+After the `Journaled replacement` message, ordinary journal continuation uses the original onboarding command with the same target settings and does not require `--resume`.
+Use `--resume` for interrupted onboarding steps before a journal exists and for the snapshot-restore failure described below.
+If onboarding reports `State restoration for '<name>' is incomplete.` and confirms that the original snapshot and verified replacement were preserved, keep that snapshot, replacement, and original onboarding session.
+Correct the reported restore cause, then rerun onboarding with `--resume` to retry the original snapshot on that replacement.
+Use the original target settings, environment selections, and any original `--from <Dockerfile>` or `--from-image <image>` input with the same value.
+If the original command included `--fresh`, replace it with `--resume`; the two flags are mutually exclusive.
+Do not discard the session, recreate the replacement, or back up its partially restored state.
+The retry refuses a changed session, snapshot, replacement identity, or target settings and keeps the recovery state.
 
 If the complete native home/workspace cannot be archived, NemoClaw reports the transfer failure and stops before deleting the original sandbox.
 This fail-closed behavior also applies to `rebuild --force`; NemoClaw never publishes a partial native-home archive as a restore source.

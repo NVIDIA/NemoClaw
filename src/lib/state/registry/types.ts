@@ -18,6 +18,13 @@ import type { NativeArtifactWorkloadReceiptV1 } from "../../onboard/workload/nat
 import type { ToolDisclosure } from "../../tool-disclosure";
 import type { SandboxMessagingState } from "../registry-messaging";
 
+/** Original native archive selected before an incomplete create restores state. */
+export interface PendingSandboxRestoreSnapshot {
+  readonly backupPath: string;
+  /** Digest of the validated manifest, including its sandbox and archive identity. */
+  readonly manifestSha256: string;
+}
+
 /** Bounded identity checkpoint for one incomplete sandbox create. */
 export interface PendingSandboxCreateIdentity {
   readonly schemaVersion: 1;
@@ -39,6 +46,13 @@ export interface PendingSandboxCreateIdentity {
   readonly exactFinalHandoffRuntimeId?: string;
   /** OpenShell acknowledged the exact replacement handoff for this identity. */
   readonly exactFinalHandoffAcknowledged?: true;
+  readonly restoreSnapshot?: PendingSandboxRestoreSnapshot;
+  /** Selected cleanup inputs captured only after verifying the created sandbox. */
+  readonly cleanupAuthority?: {
+    readonly openshellDriver: string;
+    readonly agent: string;
+    readonly hostMounts: SandboxHostMount[];
+  };
 }
 
 // Outcome of the last live sandbox GPU proof run during onboarding/recovery.

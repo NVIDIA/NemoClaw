@@ -14,6 +14,7 @@ import { runCandidateOpenShellCli } from "../../support/candidate-openshell-vers
 import evidence from "../fixtures/openshell-runtime-provenance-v0.1.7.json" with { type: "json" };
 import evidence0111 from "../fixtures/openshell-runtime-provenance-v0.1.11.json" with { type: "json" };
 import evidence0113 from "../fixtures/openshell-runtime-provenance-v0.1.13.json" with { type: "json" };
+import evidence0114 from "../fixtures/openshell-runtime-provenance-v0.1.14.json" with { type: "json" };
 import evidence0112 from "../fixtures/openshell-runtime-provenance-v0.1.12.json" with { type: "json" };
 import evidence0110 from "../fixtures/openshell-runtime-provenance-v0.1.10.json" with { type: "json" };
 import evidence019 from "../fixtures/openshell-runtime-provenance-v0.1.9.json" with { type: "json" };
@@ -39,7 +40,8 @@ function expectedRuntimeFromEvidence(
     | typeof evidence0110
     | typeof evidence0111
     | typeof evidence0112
-    | typeof evidence0113,
+    | typeof evidence0113
+    | typeof evidence0114,
 ) {
   return {
     supervisorImage: release.supervisor.image,
@@ -317,6 +319,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
     ["0.1.11", evidence0111],
     ["0.1.12", evidence0112],
     ["0.1.13", evidence0113],
+    ["0.1.14", evidence0114],
   ] as const)(
     "binds OpenShell %s to the reviewed upstream release evidence",
     (version, release) => {
@@ -358,6 +361,12 @@ describe("reviewed candidate MCP runtime evidence", () => {
       ["0.1.13", "mcp-bridge", "mcp-bridge-deepagents"],
       [
         "0.1.13",
+        "openshell-credential-generation-window",
+        "openshell-credential-generation-window",
+      ],
+      ["0.1.14", "mcp-bridge", "mcp-bridge-deepagents"],
+      [
+        "0.1.14",
         "openshell-credential-generation-window",
         "openshell-credential-generation-window",
       ],
@@ -414,6 +423,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
       [binary, job, artifact, "0.1.10", role],
       [binary, job, artifact, "0.1.11", role],
       [binary, job, artifact, "0.1.13", role],
+      [binary, job, artifact, "0.1.14", role],
     ]),
   )(
     "rejects an altered %s binary in %s before writing %s provenance for OpenShell %s (%s)",

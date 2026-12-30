@@ -173,10 +173,10 @@
     "p-retry"
   ],
   "overrides": {
-    "axios": "1.20.0",
+    "axios": "1.21.0",
     "cross-spawn": "7.1.1",
     "fast-uri": "3.1.9",
-    "follow-redirects": "1.16.1",
+    "follow-redirects": "1.16.2",
     "undici": "$undici",
     "zod": "4.6.6"
   },

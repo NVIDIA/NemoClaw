@@ -23,6 +23,7 @@ import { type SandboxClient, trustedSandboxShellScript } from "../fixtures/clien
 import { test as e2eTest, expect } from "../fixtures/e2e-test.ts";
 import { MCP_BRIDGE_TEST_CREDENTIALS } from "../fixtures/mcp-bridge-credentials.ts";
 import { redactString } from "../fixtures/redaction.ts";
+import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
 import {
   type McpBridgeShard,
   resolveMcpBridgeE2eScope,
@@ -925,7 +926,7 @@ test(
           `body='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
           "rm -f /tmp/nemoclaw-mcp-denied.out /tmp/nemoclaw-mcp-denied.err",
           "set +e",
-          `code="$(curl -sS -o /tmp/nemoclaw-mcp-denied.out -w '%{http_code}' -X POST ${JSON.stringify(mcpUrl)} -H 'content-type: application/json' -H 'authorization: Bearer openshell:resolve:env:FAKE_MCP_SECRET' --data "$body" 2>/tmp/nemoclaw-mcp-denied.err)"`,
+          `code="$(curl -sS --user-agent ${shellQuote(PUBLIC_FIXTURE_USER_AGENT)} -o /tmp/nemoclaw-mcp-denied.out -w '%{http_code}' -X POST ${JSON.stringify(mcpUrl)} -H 'content-type: application/json' -H 'authorization: Bearer openshell:resolve:env:FAKE_MCP_SECRET' --data "$body" 2>/tmp/nemoclaw-mcp-denied.err)"`,
           "curl_rc=$?",
           "set -e",
           "cat /tmp/nemoclaw-mcp-denied.out 2>/dev/null || true",

@@ -25,6 +25,8 @@ import {
   toolingSnapshot,
   type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
+import { MINIMUM_V1_RELEASE } from "../../../src/lib/domain/config/v1-release.ts";
+import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import {
   DEEPAGENTS_LIVE_EXPORT_TARGET_ID,
   DEEPAGENTS_TOOLING_MCP_SERVER,
@@ -63,12 +65,32 @@ import {
 
 export { toolingSnapshot, type ToolingAgent };
 
+const RELEASE_PINS = { ...V1_RELEASE_PINS, release: MINIMUM_V1_RELEASE };
+
+export const MOCK_RELEASE_PINS = {
+  latestStableRelease: async () => MINIMUM_V1_RELEASE,
+  releasePins: async () => RELEASE_PINS,
+};
+
+export function pinnedReleaseLookupFor(
+  adapter: "nvidia.fabric.openclaw" | "nvidia.fabric.hermes" | "nvidia.fabric.langchain.deepagents",
+): Parameters<typeof exportSnapshots>[3] {
+  const reference = RELEASE_PINS.agentImages.find(({ adapters }) =>
+    adapters.includes(adapter),
+  )!.reference;
+  return {
+    lookupV1ImagePin: async () => ({ kind: "pinned", reference }),
+    latestV1Release: async () => MINIMUM_V1_RELEASE,
+  };
+}
+
 export async function renderToolingExport(
   agent: ToolingAgent,
   skillsDir = "/tmp/e2e-exported-skills",
+  releaseLookup?: Parameters<typeof exportSnapshots>[3],
 ): Promise<string> {
   const source = toolingSnapshot(agent);
-  const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, undefined, {
+  const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, releaseLookup, {
     skillsDir,
   });
   if (!exported.outcome.ok) {
@@ -179,9 +201,13 @@ export async function renderOpenClawLiveFixtureExport(): Promise<string> {
       },
     }),
   };
-  const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, undefined, {
-    skillsDir: "/tmp/openclaw-live-skills",
-  });
+  const exported = await exportSnapshots(
+    [source],
+    { kind: "stdout" },
+    undefined,
+    pinnedReleaseLookupFor("nvidia.fabric.openclaw"),
+    { skillsDir: "/tmp/openclaw-live-skills" },
+  );
   if (!exported.outcome.ok) {
     throw new Error("expected OpenClaw live fixture export to succeed");
   }
@@ -402,10 +428,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
           },
         } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["sandbox"],
         sandboxName: "alpha",
-        releasePins: {
-          latestStableRelease: async () => "v0.1.0",
-          releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
-        },
+        releasePins: MOCK_RELEASE_PINS,
       });
     } catch (caught) {
       error = caught instanceof Error ? caught : new Error(String(caught));
@@ -478,7 +501,12 @@ export async function renderDeepAgentsLiveFixtureExport(): Promise<string> {
       ],
     }),
   };
-  const exported = await exportSnapshots([source]);
+  const exported = await exportSnapshots(
+    [source],
+    { kind: "stdout" },
+    undefined,
+    pinnedReleaseLookupFor("nvidia.fabric.langchain.deepagents"),
+  );
   if (!exported.outcome.ok) {
     throw new Error("expected Deep Agents live fixture export to succeed");
   }
@@ -538,10 +566,7 @@ export async function runMockedDeepAgentsToolingLiveFixture(options: {
         },
       } as unknown as Parameters<typeof verifyDeepAgentsToolingConfigExportLive>[0]["host"],
       redactionValues: ["nvapi-testHostedInferenceKey999"],
-      releasePins: {
-        latestStableRelease: async () => "v0.1.0",
-        releasePins: async () => ({ release: "v0.1.0", agentImages: [] }),
-      },
+      releasePins: MOCK_RELEASE_PINS,
       sandbox: {
         execShell: async (_sandboxName: string, script: unknown) => {
           shellCount += 1;
