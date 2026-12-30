@@ -10,6 +10,7 @@ import { parse as parseToml } from "smol-toml";
 import { prepareDockerDriverGatewayConfigEnv } from "./docker-driver-gateway-config";
 
 import {
+  baseGatewayEnv,
   jwtBundlePaths,
   mintOpenShellStyleSandboxJwt,
   parseTomlString,
@@ -31,6 +32,31 @@ describe("docker-driver-gateway auth contract", () => {
       // No override: pinned OpenShell keeps admission enabled with its required labels.
       expect(driver.resource_admission).toBeUndefined();
       expect(env.NEMOCLAW_DOCKER_ENABLE_BIND_MOUNTS).toBeUndefined();
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+  it("turns off resource admission only while host mounts are requested", () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-gateway-admission-"));
+    const driverFor = (extraEnv: Record<string, string>) => {
+      const env = prepareDockerDriverGatewayConfigEnv(
+        { ...baseGatewayEnv(stateDir), ...extraEnv },
+        stateDir,
+        "/usr/bin/openshell-sandbox",
+      );
+      const parsed = parseToml(fs.readFileSync(env.OPENSHELL_GATEWAY_CONFIG, "utf8")) as {
+        openshell: { drivers: { docker: Record<string, unknown> } };
+      };
+      return parsed.openshell.drivers.docker;
+    };
+    try {
+      const mounted = { NEMOCLAW_DOCKER_ENABLE_BIND_MOUNTS: "1" };
+      driverFor(mounted);
+      // The second write must first recognize the mounted config as NemoClaw's own.
+      const driver = driverFor(mounted);
+      expect(driver.enable_bind_mounts).toBe(true);
+      expect(driver.resource_admission).toEqual({ enabled: false });
+      expect(driverFor({}).resource_admission).toBeUndefined();
     } finally {
       fs.rmSync(stateDir, { recursive: true, force: true });
     }

@@ -940,11 +940,12 @@ function buildDockerDriverGatewayConfigTomlForIdentity(
           : []),
       ]
     : [];
+  const enableBindMounts = gatewayEnv.NEMOCLAW_DOCKER_ENABLE_BIND_MOUNTS === "1";
   const dockerEntries: [string, string | boolean | undefined][] = [
     // NemoClaw create plans use driver JSON for managed state, tmpfs and GPU selection.
-    // Opt in on our gateway only; upstream resource admission and bind-mount gates remain.
+    // Opt in on our gateway only; upstream gates remain unless host mounts are requested.
     ["allow_driver_config", schemaVersion === 2 ? true : undefined],
-    ["enable_bind_mounts", gatewayEnv.NEMOCLAW_DOCKER_ENABLE_BIND_MOUNTS === "1" || undefined],
+    ["enable_bind_mounts", enableBindMounts || undefined],
     [
       schemaVersion === 2 ? "sandbox_label" : "sandbox_namespace",
       runtime.gatewayConfig.sandboxNamespace === "scoped"
@@ -1076,6 +1077,10 @@ function buildDockerDriverGatewayConfigTomlForIdentity(
   if (dockerConfig) sections.push(dockerConfig);
   if (schemaVersion === 1) sections.push(...guestTlsConfig);
   sections.push("");
+  if (schemaVersion === 2 && enableBindMounts) {
+    // Host paths have no labels to check, so OpenShell refuses them while admission is on.
+    sections.push(`[openshell.drivers.${driver}.resource_admission]`, "enabled = false", "");
+  }
 
   return sections.join("\n");
 }

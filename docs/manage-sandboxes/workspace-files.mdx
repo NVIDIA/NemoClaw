@@ -68,6 +68,8 @@ The sandbox reads the live host directory instead of a copied snapshot.
 Host-side file changes remain visible inside the sandbox while the mount exists.
 
 Onboarding enables the OpenShell Docker bind-mount capability only when a requested or registered host mount requires it.
+OpenShell cannot check host directories for approval labels, so onboarding also turns off its resource-admission check on that gateway.
+While the check is off, it does not apply to any sandbox on the same gateway.
 NemoClaw stores accepted mount declarations in the sandbox registry and reuses them during `$$nemoclaw <name> rebuild`.
 If onboarding stops before sandbox creation, `$$nemoclaw onboard --resume` reuses the recorded declarations.
 Destroying the sandbox removes its registry entry and the corresponding mount declaration, but it does not delete host files.
