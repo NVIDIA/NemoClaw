@@ -233,6 +233,7 @@ Files elsewhere in the sandbox are deleted.
 
 Plan and apply refuse a new image for a sandbox unless its current configuration keeps both `/sandbox/workspace` and `/sandbox/artifacts` on Docker or Podman `volume` or `bind` mounts, or Kubernetes volume mounts, and they change nothing.
 A `tmpfs` or `image` mount is deleted with the sandbox.
+Only mounts under the `driverConfig` key for the gateway's driver count: `docker`, `podman`, or `kubernetes` for Kubernetes and OpenShift; OpenShell ignores the other keys.
 The error names each such sandbox.
 To keep its files through later upgrades, copy the files you need out through [native access](../agents-inference/interfaces.md), add the [mounts](#keeping-agent-files-on-mounted-volumes), which also replaces the sandbox, and then change the image.
 To replace it anyway, deleting its files and conversations, run plan and apply with `--discard-sandbox-files`.

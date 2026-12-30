@@ -451,10 +451,14 @@ impl Deployment {
             .saved_plan(&bundle, &store, &environment, "apply.plan", cancel)
             .await?;
         runtime::preserve_docker_models(&document, &plan)?;
-        // A plan with a placeholder image reports it as a deferral instead;
+        // A sandbox with a placeholder image reports it as a deferral instead;
         // apply refuses it before planning.
-        if !self.discard_sandbox_files && document.placeholder_images().is_none() {
-            plan::keep_sandbox_files(&plan)?;
+        if !self.discard_sandbox_files {
+            plan::keep_sandbox_files(
+                &plan,
+                document.spec.gateway.compute_driver(),
+                &document.placeholder_image_sandboxes().collect(),
+            )?;
         }
         let changes = check_plan(
             &plan,

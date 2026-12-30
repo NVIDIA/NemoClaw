@@ -3,7 +3,9 @@
 
 # A Hermes agent behind a managed Docker gateway whose sandbox mounts a volume
 # on /sandbox/artifacts, where Fabric keeps the agent's state across
-# runtimes, and one on /sandbox/skills, where the agent reads its skills.
+# runtimes, one on /sandbox/workspace, where the agent keeps its files, and
+# one on /sandbox/skills, where the agent reads its skills. With the first
+# two on volumes, a new image keeps the agent's files and conversations.
 apiVersion: nemoclaw.nvidia.com/v1alpha1
 kind: NemoClawConfig
 metadata:
@@ -39,6 +41,10 @@ spec:
             - type: volume
               source: hermes-artifacts
               target: /sandbox/artifacts
+              read_only: false
+            - type: volume
+              source: hermes-workspace
+              target: /sandbox/workspace
               read_only: false
             - type: volume
               source: hermes-skills

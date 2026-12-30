@@ -53,7 +53,7 @@ When a later release refuses a deployment's state, keep the release that created
 | A deployment | A later CLI release that reads its intent record version, whose providers read its resource schema versions, and, for a Docker or Podman gateway, that pins the same gateway image | In place, with the later release's agent images | The same as above |
 | A deployment | A later CLI release with another intent record version, resource schema version, or gateway image pin | No; the release refuses the state before changing anything | Everything, until you destroy the deployment with the release that created it; copy files out first, because destroy deletes the sandboxes |
 
-Plan and apply refuse a new image that would replace a sandbox without both paths on volume or bind mounts, or Kubernetes volume mounts, before changing anything, unless run with `--discard-sandbox-files`.
+Plan and apply refuse a new image that would replace a sandbox without both paths on volume or bind mounts, or Kubernetes volume mounts, under the `driverConfig` key for the gateway's driver, before changing anything, unless run with `--discard-sandbox-files`.
 No release so far has kept a previous release's intent record version, so the second row applies from the first release that does.
 Which conversations a harness resumes from its kept state is listed in [Choosing What to Retain for Each Harness](../build-deploy/state.md#choosing-what-to-retain-for-each-harness).
 

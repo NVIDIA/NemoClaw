@@ -351,33 +351,41 @@ const KEPT_PATHS: [&str; 2] = ["/sandbox/workspace", "/sandbox/artifacts"];
 /// Whether OpenShell driver configuration keeps `path` on storage that
 /// outlives the sandbox: a Docker or Podman `volume` or `bind` mount, or a
 /// Kubernetes volume mount, which OpenShell allows only for claims. A `tmpfs`
-/// or `image` mount goes with the sandbox.
-fn keeps(driver_config: &Value, path: &str) -> bool {
+/// or `image` mount goes with the sandbox. OpenShell passes a sandbox only the
+/// configuration under its gateway driver's key, so only that key counts.
+fn keeps(driver_config: &Value, driver: crate::config::ComputeDriver, path: &str) -> bool {
     let at =
         |target: &Value| target.as_str().map(|target| target.trim_end_matches('/')) == Some(path);
-    let engine = ["docker", "podman"].iter().any(|driver| {
-        driver_config[driver]["mounts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|mount| {
-                matches!(mount["type"].as_str(), Some("volume" | "bind")) && at(&mount["target"])
-            })
-    });
-    let kubernetes = driver_config["kubernetes"]["containers"]
+    let key = driver.openshell_driver().as_str();
+    let engine = driver_config[key]["mounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|mount| {
+            matches!(mount["type"].as_str(), Some("volume" | "bind")) && at(&mount["target"])
+        });
+    let kubernetes = driver_config[key]["containers"]
         .as_object()
         .into_iter()
         .flatten()
         .flat_map(|(_, container)| container["volume_mounts"].as_array().into_iter().flatten())
         .any(|mount| at(&mount["mount_path"]));
-    engine || kubernetes
+    match key {
+        "docker" | "podman" => engine,
+        _ => kubernetes,
+    }
 }
 
 /// Refuse a new image that replaces a sandbox whose files and conversations
 /// aren't on mounted volumes, since the replacement deletes them. A sandbox
 /// replaced for another reason, such as an agent configuration change, is
-/// left to the plan's review.
-pub(super) fn keep_sandbox_files(plan: &Plan) -> Result<(), Error> {
+/// left to the plan's review, and one in `deferred`, whose placeholder image
+/// plan reports instead, is skipped.
+pub(super) fn keep_sandbox_files(
+    plan: &Plan,
+    driver: crate::config::ComputeDriver,
+    deferred: &BTreeSet<&str>,
+) -> Result<(), Error> {
     let sandboxes: Vec<String> = plan
         .resource_changes
         .iter()
@@ -395,6 +403,7 @@ pub(super) fn keep_sandbox_files(plan: &Plan) -> Result<(), Error> {
                     .any(|planned| planned == action)
             });
             if change.deposed.is_some()
+                || deferred.contains(name)
                 || !replaced
                 || before.is_null()
                 || before["image"] == after["image"]
@@ -405,7 +414,10 @@ pub(super) fn keep_sandbox_files(plan: &Plan) -> Result<(), Error> {
                 .as_str()
                 .and_then(|config| serde_json::from_str(config).ok())
                 .unwrap_or(Value::Null);
-            (!KEPT_PATHS.iter().all(|path| keeps(&driver_config, path))).then(|| name.to_owned())
+            (!KEPT_PATHS
+                .iter()
+                .all(|path| keeps(&driver_config, driver, path)))
+            .then(|| name.to_owned())
         })
         .collect();
     if sandboxes.is_empty() {
@@ -1193,16 +1205,29 @@ mod nested_discovery_tests {
 #[cfg(test)]
 mod sandbox_file_tests {
     use super::*;
+    use crate::config::ComputeDriver;
 
     const OLD: &str = "registry.example/agent@sha256:1111111111111111111111111111111111111111111111111111111111111111";
     const NEW: &str = "registry.example/agent@sha256:2222222222222222222222222222222222222222222222222222222222222222";
 
-    fn docker_mounts(targets: &[&str]) -> String {
+    fn engine_mounts(driver: &str, kind: &str, targets: &[&str]) -> String {
         let mounts: Vec<Value> = targets
             .iter()
-            .map(|target| json!({"type":"volume", "source":"data", "target":target, "read_only":false}))
+            .map(|target| json!({"type":kind, "source":"data", "target":target, "read_only":false}))
             .collect();
-        json!({"docker": {"mounts": mounts}}).to_string()
+        json!({driver: {"mounts": mounts}}).to_string()
+    }
+
+    fn docker_mounts(targets: &[&str]) -> String {
+        engine_mounts("docker", "volume", targets)
+    }
+
+    fn kubernetes_mounts() -> String {
+        json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
+            {"name":"data", "mount_path":"/sandbox/workspace", "sub_path":"workspace"},
+            {"name":"data", "mount_path":"/sandbox/artifacts", "sub_path":"artifacts"}
+        ]}}}})
+        .to_string()
     }
 
     fn sandbox(actions: &[&str], before: Option<(&str, &str)>, image: &str) -> Plan {
@@ -1217,35 +1242,81 @@ mod sandbox_file_tests {
         .unwrap()
     }
 
+    fn check(plan: &Plan, driver: ComputeDriver) -> Result<(), Error> {
+        keep_sandbox_files(plan, driver, &BTreeSet::new())
+    }
+
+    fn refused(result: Result<(), Error>) {
+        let error = result.unwrap_err();
+        assert!(
+            matches!(&error, Error::SandboxFilesNotKept { sandboxes } if sandboxes == &["assistant"]),
+            "{error}"
+        );
+    }
+
     #[test]
     fn a_new_image_cant_replace_a_sandbox_whose_files_arent_on_mounted_volumes() {
-        let replace = ["delete", "create"];
         let tmpfs = json!({"docker": {"mounts": [
             {"type":"tmpfs", "target":"/sandbox/workspace"},
             {"type":"volume", "source":"data", "target":"/sandbox/artifacts"}
         ]}})
         .to_string();
         for driver_config in ["", &docker_mounts(&["/sandbox/workspace"]), &tmpfs] {
-            let error = keep_sandbox_files(&sandbox(&replace, Some((OLD, driver_config)), NEW))
-                .unwrap_err();
-            assert!(
-                matches!(&error, Error::SandboxFilesNotKept { sandboxes } if sandboxes == &["assistant"]),
-                "{error}"
-            );
+            // Create-before-destroy replaces the sandbox as surely as
+            // destroy-before-create.
+            for replace in [["delete", "create"], ["create", "delete"]] {
+                refused(check(
+                    &sandbox(&replace, Some((OLD, driver_config)), NEW),
+                    ComputeDriver::Docker,
+                ));
+            }
         }
     }
 
     #[test]
     fn a_new_image_replaces_a_sandbox_that_keeps_its_files_on_mounted_volumes() {
         let replace = ["delete", "create"];
-        let docker = docker_mounts(&["/sandbox/workspace/", "/sandbox/artifacts"]);
-        let kubernetes = json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
-            {"name":"data", "mount_path":"/sandbox/workspace", "sub_path":"workspace"},
-            {"name":"data", "mount_path":"/sandbox/artifacts", "sub_path":"artifacts"}
-        ]}}}})
-        .to_string();
-        for driver_config in [docker, kubernetes] {
-            keep_sandbox_files(&sandbox(&replace, Some((OLD, &driver_config)), NEW)).unwrap();
+        let both = ["/sandbox/workspace/", "/sandbox/artifacts"];
+        for (driver, driver_config) in [
+            (ComputeDriver::Docker, docker_mounts(&both)),
+            (
+                ComputeDriver::Docker,
+                engine_mounts("docker", "bind", &both),
+            ),
+            (
+                ComputeDriver::Podman,
+                engine_mounts("podman", "volume", &both),
+            ),
+            (
+                ComputeDriver::Podman,
+                engine_mounts("podman", "bind", &both),
+            ),
+            (ComputeDriver::Kubernetes, kubernetes_mounts()),
+            (ComputeDriver::OpenShift, kubernetes_mounts()),
+        ] {
+            check(&sandbox(&replace, Some((OLD, &driver_config)), NEW), driver).unwrap();
+        }
+    }
+
+    #[test]
+    fn mounts_for_another_driver_dont_keep_a_sandboxs_files() {
+        // OpenShell passes a sandbox only the driver configuration for its
+        // gateway's driver, so mounts under another driver's key never exist.
+        let replace = ["delete", "create"];
+        let both = ["/sandbox/workspace", "/sandbox/artifacts"];
+        for (driver, driver_config) in [
+            (ComputeDriver::Podman, docker_mounts(&both)),
+            (
+                ComputeDriver::Docker,
+                engine_mounts("podman", "volume", &both),
+            ),
+            (ComputeDriver::Docker, kubernetes_mounts()),
+            (ComputeDriver::Kubernetes, docker_mounts(&both)),
+        ] {
+            refused(check(
+                &sandbox(&replace, Some((OLD, &driver_config)), NEW),
+                driver,
+            ));
         }
     }
 
@@ -1253,8 +1324,41 @@ mod sandbox_file_tests {
     fn only_a_new_image_on_an_existing_sandbox_is_refused() {
         // The same image replaced for another reason, a new sandbox, and an
         // in-place update aren't upgrades of the sandbox's image.
-        keep_sandbox_files(&sandbox(&["delete", "create"], Some((OLD, "")), OLD)).unwrap();
-        keep_sandbox_files(&sandbox(&["create"], None, NEW)).unwrap();
-        keep_sandbox_files(&sandbox(&["update"], Some((OLD, "")), OLD)).unwrap();
+        let docker = ComputeDriver::Docker;
+        check(
+            &sandbox(&["delete", "create"], Some((OLD, "")), OLD),
+            docker,
+        )
+        .unwrap();
+        check(&sandbox(&["create"], None, NEW), docker).unwrap();
+        check(&sandbox(&["update"], Some((OLD, "")), OLD), docker).unwrap();
+        // A deposed object left by an earlier replacement and a data source
+        // aren't the sandbox being replaced.
+        let mut deposed = sandbox(&["delete", "create"], Some((OLD, "")), NEW);
+        deposed.resource_changes[0].deposed = Some("00000001".into());
+        check(&deposed, docker).unwrap();
+        let mut data = sandbox(&["delete", "create"], Some((OLD, "")), NEW);
+        data.resource_changes[0].mode = Some("data".into());
+        check(&data, docker).unwrap();
+    }
+
+    #[test]
+    fn a_sandbox_whose_image_is_deferred_doesnt_hide_another_ones_loss() {
+        // A placeholder sandbox reports its own deferral; another sandbox's
+        // new image is still refused.
+        let replaced = |name: &str| {
+            json!({"mode":"managed", "address":format!("openshell_sandbox.{name}"),
+                "change":{"actions":["delete", "create"],
+                    "before":{"image":OLD, "driver_config_json":""}, "after":{"image":NEW}}})
+        };
+        let plan: Plan = serde_json::from_value(
+            json!({"resource_changes":[replaced("assistant"), replaced("helper")]}),
+        )
+        .unwrap();
+        refused(keep_sandbox_files(
+            &plan,
+            ComputeDriver::Docker,
+            &BTreeSet::from(["helper"]),
+        ));
     }
 }

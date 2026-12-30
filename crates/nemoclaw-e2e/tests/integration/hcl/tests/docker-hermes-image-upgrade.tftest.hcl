@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Upgrading a Hermes agent's image, whose sandbox keeps /sandbox/artifacts on a
-# volume: the new image replaces the sandbox, the new sandbox mounts the same
-# volume, and the agent starts again with kept state under the same name, so
-# Fabric hands it the folder the old runtime used and its sessions stay there.
+# Upgrading a Hermes agent's image, whose sandbox keeps /sandbox/artifacts and
+# /sandbox/workspace on volumes, the supported path that nemoclaw apply
+# doesn't refuse: the new image replaces the sandbox, the new sandbox mounts
+# the same volumes, and the agent starts again with kept state under the same
+# name, so Fabric hands it the folder the old runtime used and its sessions
+# stay there.
 # That Hermes lists those sessions needs real Hermes; the live suite owns it.
 # docker-hermes-kept-state.tftest.hcl covers the same replacement forced
 # without an image change.
@@ -112,6 +114,19 @@ run "teardown" {
       })
     ])
     error_message = "A Hermes sandbox does not mount the artifacts volume on /sandbox/artifacts."
+  }
+
+  assert {
+    condition = alltrue([
+      for sandbox in module.observed.openshell.created_sandboxes :
+      contains(sandbox.driver_config.docker.mounts, {
+        type      = "volume"
+        source    = "hermes-workspace"
+        target    = "/sandbox/workspace"
+        read_only = false
+      })
+    ])
+    error_message = "A Hermes sandbox does not mount the workspace volume on /sandbox/workspace."
   }
 
   assert {
