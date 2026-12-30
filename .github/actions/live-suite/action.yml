@@ -97,6 +97,9 @@ runs:
       run: docker logout ghcr.io || true
     - name: Upload live test results
       if: always()
+      # The suite checks its budget when it ends and no job reads this report,
+      # so a failed upload must not fail the job.
+      continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.suite }}-${{ inputs.platform }}${{ inputs.artifact-suffix }}-${{ github.run_attempt }}
