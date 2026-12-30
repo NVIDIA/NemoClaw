@@ -122,51 +122,20 @@ function ollamaService(
   };
 }
 
-function vllmService(
-  source: VerifiedExportSource,
-): NonNullable<V1Alpha1Export["spec"]["services"]>[string] {
-  if (!("serving" in source.inference) || source.inference.serving.backend !== "vllm") {
-    throw new Error("Only verified managed vLLM inference can create a vLLM service.");
-  }
-  const { model, hostPort } = source.inference.serving;
-  return {
-    kind: "vllm",
-    authentication: "bearer",
-    hardware: {
-      architecture: "amd64",
-      minComputeCapability: 90,
-      minGpuMemoryBytes: 96_000_000_000,
-      minDriverMajor: 580,
-    },
-    container: { ipc: "host", sharedMemoryGiB: 32 },
-    image: V1_IMAGE_REF_PLACEHOLDER,
-    model: { repository: model.id, revision: model.revision },
-    serving: {
-      modelName: model.servedName,
-      mambaBackend: "flashinfer",
-      enforceEager: false,
-      toolParser: "qwen3_coder",
-      reasoningParser: "nemotron_v3",
-      port: hostPort,
-      contextTokens: 65_536,
-      maxSequences: 1,
-      batchTokens: 4096,
-      startupTimeoutSeconds: 1800,
-    },
-    memory: { gpuMemoryUtilization: 0.75 },
-  };
-}
-
 function exportServices(
   source: VerifiedExportSource,
-  bridgeAddress: string,
-  ollamaProxyImageRef: string,
+  { documentUid, ollamaProxyImageRef, vllmImageRef }: ExportConfigBuildIdentity,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
-  if (source.inference.serving.backend === "ollama") {
-    return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress, ollamaProxyImageRef) };
+  const { serving } = source.inference;
+  if (serving.backend === "vllm") {
+    const image = vllmImageRef ?? V1_IMAGE_REF_PLACEHOLDER;
+    return { [VLLM_SERVICE_NAME]: { ...serving.service, image } };
   }
-  return { [VLLM_SERVICE_NAME]: vllmService(source) };
+  const image = ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER;
+  return {
+    [OLLAMA_SERVICE_NAME]: ollamaService(source, targetBridgeAddress(documentUid), image),
+  };
 }
 
 const FABRIC_HARNESS_KIND: Readonly<
@@ -514,6 +483,7 @@ function exportSandbox(
       },
     },
     image: { ref: agentImageRef },
+    ...(source.sandboxGpu ? { gpus: 1 } : {}),
     ...(mounts.length > 0 ? { driverConfig: { docker: { mounts } } } : {}),
     ...(Object.keys(messaging.serviceExposures).length > 0
       ? { serviceExposures: messaging.serviceExposures }
@@ -544,6 +514,9 @@ function exportIntegrations(
 export interface ExportConfigBuildIdentity {
   readonly documentName: NemoClawConfigDocumentName;
   readonly documentUid: NemoClawConfigDocumentUid;
+  readonly agentImageRef?: string;
+  readonly ollamaProxyImageRef?: string;
+  readonly vllmImageRef?: string;
 }
 
 /**
@@ -552,18 +525,11 @@ export interface ExportConfigBuildIdentity {
  */
 export function buildExportConfig(
   source: VerifiedExportSource,
-  identity: ExportConfigBuildIdentity & {
-    readonly agentImageRef?: string;
-    readonly ollamaProxyImageRef?: string;
-  },
+  identity: ExportConfigBuildIdentity,
   messaging: MessagingExport,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
-  const services = exportServices(
-    source,
-    targetBridgeAddress(identity.documentUid),
-    identity.ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
-  );
+  const services = exportServices(source, identity);
   const integrations = exportIntegrations(source, messaging);
   const sandbox = exportSandbox(
     source,

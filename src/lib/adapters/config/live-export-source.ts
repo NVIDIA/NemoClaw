@@ -458,9 +458,9 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
     const sandbox = sandboxIdentity(row);
     stage = "managed-serving";
     const managedServing =
-      entry.provider === "vllm-local"
-        ? observeManagedVllmForExport(entry.servingProfileProvenance)
-        : undefined;
+      entry.provider === "vllm-local" ? observeManagedVllmForExport() : undefined;
+    if (managedServing && "unsupported" in managedServing)
+      return { kind: "read-failed", stage, ...managedServing };
     stage = "inference-route";
     const inference = await inferenceFor(entry, setStage, signal, sandbox, managedServing);
     const webSearchProvider = await optionalWebSearchProvider(

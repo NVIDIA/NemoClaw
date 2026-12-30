@@ -43,28 +43,35 @@ export interface V1Alpha1VllmService {
   readonly kind: "vllm";
   readonly authentication: "bearer";
   readonly hardware: Readonly<{
-    architecture: "amd64";
-    minComputeCapability: 90;
-    minGpuMemoryBytes: 96_000_000_000;
-    minDriverMajor: 580;
+    profile: string;
+    architecture?: string;
+    minGpuMemoryBytes?: number;
   }>;
-  readonly container: Readonly<{ ipc: "host"; sharedMemoryGiB: 32 }>;
-  /** A digest-pinned placeholder: v0 has no v1 service image. */
+  readonly container: Readonly<{
+    ipc: "host";
+    sharedMemoryGiB?: number;
+    gpuDevices?: readonly string[];
+  }>;
+  /** The vLLM image of the selected v1 release, or a digest-pinned placeholder. */
   readonly image: string;
   readonly model: Readonly<{ repository: string; revision: string }>;
   readonly serving: Readonly<{
     modelName: string;
-    mambaBackend: "flashinfer";
-    enforceEager: false;
-    toolParser: "qwen3_coder";
-    reasoningParser: "nemotron_v3";
+    mambaBackend?: string;
+    enforceEager: boolean;
+    toolParser?: string;
+    reasoningParser?: string;
     port: number;
-    contextTokens: 65_536;
-    maxSequences: 1;
-    batchTokens: 4096;
-    startupTimeoutSeconds: 1800;
+    contextTokens?: number;
+    maxSequences?: number;
+    batchTokens?: number;
+    speculativeTokens: 0;
+    startupTimeoutSeconds?: number;
   }>;
-  readonly memory: Readonly<{ gpuMemoryUtilization: 0.75 }>;
+  readonly memory: Readonly<
+    | { gpuMemoryUtilization: number }
+    | { gpuMemoryGiB: number; kvCacheGiB: number; hostReserveGiB: number }
+  >;
 }
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
@@ -199,6 +206,8 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
   Readonly<{
     harness: V1Alpha1ExportHarness;
     image: Readonly<{ ref: string }>;
+    /** GPUs for the agent's own tools. A model service requests its GPU separately. */
+    gpus?: 1;
     driverConfig?: Readonly<{ docker: Readonly<{ mounts: readonly V1Alpha1ExportVolumeMount[] }> }>;
     serviceExposures?: Readonly<Record<string, V1Alpha1ExportServiceExposure>>;
     agent: Readonly<V1Alpha1ExportAgent>;

@@ -486,10 +486,10 @@ const VllmServiceSchema = Type.Object(
     authentication: Type.Literal("bearer"),
     hardware: Type.Object(
       {
+        // The live job runs on an RTX PRO 6000 machine.
+        profile: Type.Literal("rtx-pro-6000-blackwell"),
         architecture: Type.Literal("amd64"),
-        minComputeCapability: Type.Literal(90),
         minGpuMemoryBytes: Type.Literal(96_000_000_000),
-        minDriverMajor: Type.Literal(580),
       },
       { additionalProperties: false },
     ),
@@ -497,7 +497,7 @@ const VllmServiceSchema = Type.Object(
       { ipc: Type.Literal("host"), sharedMemoryGiB: Type.Literal(32) },
       { additionalProperties: false },
     ),
-    image: Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+    image: Type.String({ pattern: "^ghcr\\.io/nvidia/nemoclaw/v1/vllm@sha256:[a-f0-9]{64}$" }),
     model: Type.Object(
       {
         repository: Type.Literal("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"),
@@ -516,6 +516,7 @@ const VllmServiceSchema = Type.Object(
         contextTokens: Type.Literal(65_536),
         maxSequences: Type.Literal(1),
         batchTokens: Type.Literal(4096),
+        speculativeTokens: Type.Literal(0),
         startupTimeoutSeconds: Type.Literal(1800),
       },
       { additionalProperties: false },

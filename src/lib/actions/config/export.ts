@@ -125,10 +125,12 @@ function releaseImages(image: PinnedReleaseImages | undefined) {
       ...(image?.ollamaProxyReference === undefined
         ? {}
         : { ollamaProxyImageRef: image.ollamaProxyReference }),
+      ...(image?.vllmReference === undefined ? {} : { vllmImageRef: image.vllmReference }),
     },
     pins: {
       agentImage: image !== undefined,
       ollamaProxyImage: image?.ollamaProxyReference !== undefined,
+      vllmImage: image?.vllmReference !== undefined,
     },
   };
 }

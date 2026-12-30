@@ -18,15 +18,19 @@ import {
   parseNemoClawConfigDocumentName,
   EXPORTED_VLLM_PROFILE_ID,
   EXPORTED_VLLM_RECIPE_ID,
-  type ImmutableImageReference,
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
 import { observeManagedVllmForExport } from "../../inference/serving/vllm-export-runtime";
-import { loadServingCatalog } from "../../inference/serving/catalog-loader";
+import { isHostLocalInferenceServingRecipe } from "../../inference/serving/adapter-registry";
+import {
+  loadManagedInferenceCatalog,
+  loadServingCatalog,
+} from "../../inference/serving/catalog-loader";
 import { servingProfileProvenance } from "../../inference/serving/profile-provenance";
 import { applyVllmRuntimeContextWindow } from "../../inference/vllm-runtime-context";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import type { ObservedManagedVllmRuntime } from "../../domain/config/export-evidence";
+import { mapVllmService, type VllmServiceExport } from "../../domain/config/export-vllm-service";
 import { buildManagedStartupProfile } from "../../onboard/managed-startup/profile-builder";
 import type { ManagedStartupProfileBuilderInput } from "../../onboard/managed-startup/profile-builder";
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
@@ -51,9 +55,10 @@ function mockManagedVllmSource(
 ) {
   const catalog = loadServingCatalog();
   const provenance = servingProfileProvenance(catalog, EXPORTED_VLLM_PROFILE_ID);
-  const recipe = catalog.recipes.find(({ metadata }) => metadata.id === EXPORTED_VLLM_RECIPE_ID)!;
-  const model = recipe.spec.model.servedName!;
-  const runtimeImage = provenance.runtimeImage as ImmutableImageReference;
+  const recipe = loadManagedInferenceCatalog()
+    .recipes.filter(isHostLocalInferenceServingRecipe)
+    .find(({ metadata }) => metadata.id === EXPORTED_VLLM_RECIPE_ID)!;
+  const model = recipe.spec.model.servedName;
   const inference = resolveManagedStartupInferenceRoute(
     "openclaw",
     "vllm-local",
@@ -102,18 +107,16 @@ function mockManagedVllmSource(
   };
   const observed: ObservedManagedVllmRuntime = {
     containerId: "a".repeat(64),
-    imageId: `sha256:${"b".repeat(64)}`,
-    networkId: "c".repeat(64),
     startedAt: "2026-09-10T12:00:00Z",
-    serving: {
-      backend: "vllm",
-      catalogDigest: provenance.catalogDigest,
-      profile: { id: EXPORTED_VLLM_PROFILE_ID, digest: provenance.preset.digest },
-      recipe: { id: EXPORTED_VLLM_RECIPE_ID, digest: provenance.recipe.digest },
-      model: { ...provenance.model, servedName: model },
-      runtime: { image: { ref: runtimeImage } },
-      hostPort: 18000,
-    },
+    ...(mapVllmService({
+      recipe,
+      keyless: false,
+      platform: "linux",
+      gpuNames: ["NVIDIA RTX PRO 6000 Blackwell"],
+      gpuMemoryUtilization: 0.75,
+      trustRemoteCode: false,
+      port: 18_000,
+    }) as VllmServiceExport),
   };
   mockSupportedLiveSource(3, 3, source);
   vi.mocked(observeManagedVllmForExport).mockReturnValue(observed);
@@ -315,6 +318,64 @@ describe("managed vLLM export pipeline", () => {
     },
   );
 
+  it.each([
+    { label: "a recorded local image", workload: { kind: "legacy-dockerfile" } as const },
+    { label: "no recorded image", workload: undefined },
+  ])("exports a sandbox that was built on this machine with $label (#15307)", async (built) => {
+    const { source } = mockManagedVllmSource();
+    vi.mocked(loadRegistry).mockReturnValue({
+      sandboxes: {
+        alpha: {
+          ...source,
+          imageTag: "nemoclaw-sandbox-local:alpha-1798604054365",
+          workload: built.workload as SandboxEntry["workload"],
+          dashboardPort: 18_790,
+          sandboxGpuEnabled: true,
+          sandboxGpuDevice: "nvidia.com/gpu=1",
+        },
+      },
+      defaultSandbox: null,
+    });
+    const vllmReference = `ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:${"d".repeat(64)}`;
+    const { result, writeStdout } = await exportLiveSource({
+      latestV1Release: async () => "v0.1.2",
+      lookupV1ImagePin: async () => ({
+        kind: "pinned",
+        reference: `ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:${"c".repeat(64)}`,
+        vllmReference,
+      }),
+    });
+    expect(result).toMatchObject({ ok: true });
+    const yaml = writeStdout.mock.calls[0]![0];
+    const { spec } = asExportedConfig(YAML.parse(yaml));
+    expect(spec.services?.vllm?.image).toBe(vllmReference);
+    // The registry does not hold the agent settings, so the export writes no guess for them.
+    expect(spec.sandboxes.alpha).toMatchObject({
+      gpus: 1,
+      image: { ref: expect.stringContaining("/v1/openclaw@") },
+      harness: { settings: { interfaces: { dashboard: { port: 18_790 } } } },
+    });
+    expect(spec.sandboxes.alpha!.harness).not.toHaveProperty("runtime");
+    expect(spec.sandboxes.alpha!.agent.inference.routes[0]!.overrides).toEqual({
+      model: source.model,
+    });
+    expect(yaml).toContain("\n# review source.image: ");
+    expect(yaml).toContain('\n# review gpus value="nvidia.com/gpu=1": ');
+    expect(yaml).not.toContain("placeholder");
+  });
+
+  it("shows why v1 cannot run the vLLM server", async () => {
+    mockManagedVllmSource();
+    const unsupported = "v1 has no hardware profile for this GPU: NVIDIA RTX A6000.";
+    vi.mocked(observeManagedVllmForExport).mockReturnValue({ unsupported });
+    const { result, writeStdout } = await exportLiveSource();
+    expect(result).toMatchObject({
+      failure: { findings: [{ category: "unsupported", diagnostic: unsupported }] },
+    });
+    expect(writeStdout).not.toHaveBeenCalled();
+    expect(raw.getProvider).not.toHaveBeenCalled();
+  });
+
   it("qualifies the fixed vLLM runtime when the registry omits profile provenance", async () => {
     const fixture = mockManagedVllmSource();
     const source: SandboxEntry = { ...fixture.source };
@@ -335,7 +396,6 @@ describe("managed vLLM export pipeline", () => {
         },
       },
     });
-    expect(observeManagedVllmForExport).toHaveBeenCalledWith(undefined);
     expect(raw.getProviderProfile).not.toHaveBeenCalled();
   });
 
@@ -345,7 +405,6 @@ describe("managed vLLM export pipeline", () => {
     ["agentConfig", { heartbeatEvery: "5m\n" }],
     ["agentConfig", { heartbeatEvery: "1".repeat(256) + "m" }],
     ["agentConfig", { minimalBootstrap: true }],
-    ["tuning", { contextWindow: 32768 }],
     ["tuning", { maxTokens: 0 }],
     ["tuning", { maxTokens: 1_000_000_001 }],
     ["tuning", { reasoning: null }],
