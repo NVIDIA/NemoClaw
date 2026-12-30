@@ -15,6 +15,7 @@ import type {
   V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
+import { normalizeSandboxGpuDeviceForCdi } from "../../onboard/sandbox-gpu-create";
 import type { VerifiedExportSource } from "./export-evidence";
 import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import { mapExportInterfaces } from "./export-interfaces";
@@ -503,6 +504,12 @@ export function exportedExplicitPolicy(
   return policy;
 }
 
+/** The CDI name of the GPU that Classic pinned for the agent's tools, or none. */
+export function sandboxGpuDevices(source: VerifiedExportSource): readonly string[] {
+  const device = normalizeSandboxGpuDeviceForCdi(source.sandboxGpu?.device);
+  return device === null ? [] : [device];
+}
+
 function exportSandbox(
   source: VerifiedExportSource,
   providerName: string,
@@ -512,6 +519,11 @@ function exportSandbox(
   integrations: V1Alpha1Export["spec"]["integrations"],
 ): V1Alpha1ExportSandbox {
   const mounts = pluginMounts(source, messaging, documentUid);
+  const gpuDevices = sandboxGpuDevices(source);
+  const docker = {
+    ...(mounts.length > 0 ? { mounts } : {}),
+    ...(gpuDevices.length > 0 ? { cdi_devices: gpuDevices } : {}),
+  };
   return {
     network: {
       policy: {
@@ -523,7 +535,9 @@ function exportSandbox(
       },
     },
     image: { ref: agentImageRef },
-    ...(mounts.length > 0 ? { driverConfig: { docker: { mounts } } } : {}),
+    // Classic asks OpenShell for a GPU without a count, which OpenShell reads as one.
+    ...(source.sandboxGpu ? { gpus: 1 } : {}),
+    ...(Object.keys(docker).length > 0 ? { driverConfig: { docker } } : {}),
     ...(Object.keys(messaging.serviceExposures).length > 0
       ? { serviceExposures: messaging.serviceExposures }
       : {}),

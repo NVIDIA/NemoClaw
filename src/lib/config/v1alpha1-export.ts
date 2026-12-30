@@ -250,7 +250,15 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
   Readonly<{
     harness: V1Alpha1ExportHarness;
     image: Readonly<{ ref: string }>;
-    driverConfig?: Readonly<{ docker: Readonly<{ mounts: readonly V1Alpha1ExportVolumeMount[] }> }>;
+    /** GPUs for the agent's own tools; a model service requests its GPU separately. */
+    gpus?: number;
+    driverConfig?: Readonly<{
+      docker: Readonly<{
+        mounts?: readonly V1Alpha1ExportVolumeMount[];
+        /** CDI names of the GPUs that `gpus` counts. OpenShell picks them when this is omitted. */
+        cdi_devices?: readonly string[];
+      }>;
+    }>;
     serviceExposures?: Readonly<Record<string, V1Alpha1ExportServiceExposure>>;
     agent: Readonly<V1Alpha1ExportAgent>;
   }>;

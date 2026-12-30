@@ -491,6 +491,12 @@ const ExportHostMountSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** The GPU that Classic gave the agent's tools: one that OpenShell picks, or the named device. */
+const ExportSandboxGpuSchema = Type.Object(
+  { device: Type.Optional(Type.String({ pattern: "^(nvidia\\.com/gpu=)?[A-Za-z0-9:._-]+$" })) },
+  { additionalProperties: false },
+);
+
 /**
  * One channel of the verified messaging plan: what the sandbox build wrote for the agent, the
  * names of its credential variables, and no credential value or hash.
@@ -542,6 +548,7 @@ const exportSourceFields = {
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
   hostMounts: Type.Optional(Type.Array(ExportHostMountSchema, { minItems: 1 })),
+  sandboxGpu: Type.Optional(ExportSandboxGpuSchema),
   messaging: Type.Optional(ExportMessagingSchema),
 };
 

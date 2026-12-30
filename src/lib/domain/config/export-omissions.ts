@@ -14,6 +14,7 @@ import {
   OLLAMA_SERVICE_NAME,
   OPENCLAW_PLUGIN_MOUNT,
   openClawPluginVolume,
+  sandboxGpuDevices,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 import { mapExportInterfaces } from "./export-interfaces";
@@ -525,6 +526,31 @@ function agentToolingOmissions(
   ];
 }
 
+function sandboxGpuReview(source: VerifiedExportSource): ExportOmission[] {
+  if (!source.sandboxGpu) return [];
+  const devices = sandboxGpuDevices(source);
+  return [
+    {
+      field: "gpus",
+      kind: "review",
+      message:
+        "gpus gives the agent's own tools one GPU, as in Classic. Inference does not need it. v1 gives access to the GPU but not the CUDA libraries, and Docker on the destination host needs CDI enabled. Remove gpus if the agent's tools do not use a GPU.",
+      value: 1,
+    },
+    ...(devices.length > 0
+      ? [
+          {
+            field: "driverConfig.docker.cdi_devices",
+            kind: "review" as const,
+            message:
+              "Verify the GPU name on the destination host. `nvidia-ctk cdi list` prints the names.",
+            value: devices,
+          },
+        ]
+      : []),
+  ];
+}
+
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
@@ -542,6 +568,7 @@ export function exportOmissions(
     ...harnessOmissions(source),
     ...agentToolingOmissions(source, exportedSkillsDir),
     ...hostMountOmissions(source),
+    ...sandboxGpuReview(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),

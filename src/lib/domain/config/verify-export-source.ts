@@ -403,11 +403,6 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
       entry.fromDockerfile,
       "custom images and build contexts",
     ],
-    [
-      "spec.sandboxes[].runtime.gpu",
-      entry.sandboxGpuEnabled || entry.sandboxGpuDevice,
-      "direct sandbox GPU",
-    ],
     ["spec.sandboxes[].observability", entry.observabilityEnabled, "observability"],
     [
       "source.webSearch",
@@ -489,13 +484,28 @@ function classifyRegistryProvenance(entry: ObservedExportRegistry): ExportFindin
   return findings;
 }
 
+const REBUILD_FOR_PUBLISHED_IMAGE =
+  "Rebuild the sandbox to use the published NemoClaw image, then export again.";
+
 function classifyWorkload(entry: ObservedExportRegistry): ExportFinding[] {
   if (!entry.workload) {
     return [
       finding(
         "spec.sandboxes[].runtime.image",
         "missing-provenance",
-        "A managed immutable workload receipt is required.",
+        entry.fromDockerfile
+          ? "A managed immutable workload receipt is required."
+          : `NemoClaw has no image record for this sandbox. ${REBUILD_FOR_PUBLISHED_IMAGE}`,
+      ),
+    ];
+  }
+  // A rebuild keeps a custom image, so only a stock image that was built locally can move.
+  if (entry.workload.kind === "legacy-dockerfile" && !entry.fromDockerfile) {
+    return [
+      finding(
+        "spec.sandboxes[].runtime.image",
+        "unsupported",
+        `This sandbox uses an image that was built on this machine. ${REBUILD_FOR_PUBLISHED_IMAGE}`,
       ),
     ];
   }
@@ -1789,6 +1799,11 @@ function projectHostSettings(
   };
 }
 
+function projectVerifiedSandboxGpu(entry: ObservedExportRegistry) {
+  if (!entry.sandboxGpuEnabled) return {};
+  return { sandboxGpu: entry.sandboxGpuDevice ? { device: entry.sandboxGpuDevice } : {} };
+}
+
 function completeVerifiedSource(
   requestedSandboxName: string,
   snapshot: QualifiedExportSnapshot,
@@ -1814,6 +1829,7 @@ function completeVerifiedSource(
     ...projectVerifiedTools(entry, authority),
     ...projectHostSettings(entry, authority),
     ...projectVerifiedHostMounts(entry),
+    ...projectVerifiedSandboxGpu(entry),
     inference: projectVerifiedInference(snapshot, selected, settings),
   };
   if (!Check(ExportSourceValuesSchema, values)) {

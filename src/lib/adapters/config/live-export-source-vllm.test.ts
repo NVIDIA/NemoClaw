@@ -46,6 +46,7 @@ import {
   entry,
   inventory,
 } from "./live-export-source-test-fixture";
+import { hermesImageRef, hermesProfileInput } from "../../domain/config/export-source-test-fixture";
 import { managedBraveProfile } from "../../../../test/fixtures/openshell-provider-profile";
 
 const latestV1Release = async () => latestRelease.release;
@@ -57,7 +58,10 @@ function mockManagedVllmSource(
   webSearch: ManagedStartupProfileBuilderInput["webSearch"] = null,
   toolDisclosure: ManagedStartupProfileBuilderInput["toolDisclosure"] = "progressive",
   station = false,
+  agent: "openclaw" | "hermes" = "openclaw",
 ) {
+  const hermes = agent === "hermes";
+  const sandboxImageRef = hermes ? hermesImageRef : entry.imageTag;
   const catalog = loadServingCatalog();
   const provenance = servingProfileProvenance(
     catalog,
@@ -67,7 +71,7 @@ function mockManagedVllmSource(
   const model = recipe.spec.model.servedName!;
   const runtimeImage = provenance.runtimeImage as ImmutableImageReference;
   const inference = resolveManagedStartupInferenceRoute(
-    "openclaw",
+    agent,
     "vllm-local",
     model,
     "openai-completions",
@@ -82,6 +86,8 @@ function mockManagedVllmSource(
   Object.assign(environment, environmentOverrides);
   const built = buildManagedStartupProfile({
     ...startupInput,
+    agent,
+    dashboard: hermes ? hermesProfileInput().dashboard : startupInput.dashboard,
     inference: {
       routeProvider: inference.providerKey,
       upstreamProvider: "vllm-local",
@@ -89,8 +95,8 @@ function mockManagedVllmSource(
       routedBaseUrl: inference.inferenceBaseUrl,
       upstreamEndpointUrl: null,
       api: "openai-completions",
-      primaryModelRef: inference.primaryModelRef,
-      compatibility: inference.inferenceCompat ?? {},
+      primaryModelRef: hermes ? null : inference.primaryModelRef,
+      compatibility: hermes ? null : (inference.inferenceCompat ?? {}),
     },
     webSearch,
     toolDisclosure,
@@ -98,7 +104,10 @@ function mockManagedVllmSource(
   });
   const source: SandboxEntry = {
     ...entry,
-    messaging: { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(entry.name) },
+    agent,
+    imageTag: sandboxImageRef,
+    ...(hermes ? { hermesApiPort: 8642 } : {}),
+    messaging: { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(entry.name, agent) },
     provider: "vllm-local",
     model,
     endpointUrl: "http://host.openshell.internal:18000/v1",
@@ -109,6 +118,7 @@ function mockManagedVllmSource(
     webSearchProvider: webSearch?.provider ?? null,
     workload: {
       ...entry.workload!,
+      reference: sandboxImageRef,
       encodedProfile: built.encodedProfile,
       startupProfileSha256: built.startupProfileSha256,
     } as SandboxEntry["workload"],
@@ -167,7 +177,10 @@ function mockManagedVllmSource(
     output: `Gateway inference:\n  Provider: vllm-local\n  Model: ${model}\n`,
   });
   const liveSandbox = inventory();
-  Object.assign(liveSandbox.sandbox.spec, { providers: ["vllm-local"] });
+  Object.assign(liveSandbox.sandbox.spec, {
+    providers: ["vllm-local"],
+    template: { image: sandboxImageRef },
+  });
   raw.getSandbox.mockResolvedValue(liveSandbox);
   const credentials = { NEMOCLAW_VLLM_LOCAL_TOKEN: readFailureCanary };
   const localProvider = {
@@ -390,6 +403,20 @@ describe("managed vLLM export pipeline", () => {
     });
     expect(yaml).toContain('# changed services.vllm.authentication before="none" after="bearer":');
     expect(yaml).not.toContain(readFailureCanary);
+  });
+
+  it("exports the vLLM deployment and default sandbox GPU of a Hermes sandbox (#15307)", async () => {
+    const { source } = mockManagedVllmSource({}, null, "progressive", false, "hermes");
+    // Onboarding turns the sandbox GPU on by default when the host has an NVIDIA GPU.
+    Object.assign(source, { sandboxGpuEnabled: true, sandboxGpuDevice: null });
+    const { result, writeStdout } = await exportLiveSource();
+    expect(result).toMatchObject({ ok: true });
+    const { spec } = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
+    expect(spec.services?.vllm).toMatchObject({ kind: "vllm", authentication: "bearer" });
+    expect(spec.sandboxes.alpha).toMatchObject({
+      gpus: 1,
+      harness: { kind: "nvidia.fabric.hermes" },
+    });
   });
 
   it("exports receipt-bound ARM64 vLLM settings and reports changed serving options", async () => {
