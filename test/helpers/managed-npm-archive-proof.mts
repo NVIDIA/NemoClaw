@@ -50,9 +50,9 @@ for (const caller of [
   // npm loads the require export. Its ESM counterpart has its own prototype.
   const entry = path.join(path.dirname(manifest), pkg.exports["."].require.default);
   const { Unpack } = (await import(pathToFileURL(entry).href)).default;
-  const method = pkg.version === "8.1.0" ? "reservedPaths" : "reserve";
+  const method = pkg.version === "8.1.6" ? "reservedPaths" : "reserve";
   const prototype =
-    pkg.version === "8.1.0" ? Unpack.prototype : Object.getPrototypeOf(new Unpack().reservations);
+    pkg.version === "8.1.6" ? Unpack.prototype : Object.getPrototypeOf(new Unpack().reservations);
   const reserve = prototype[method];
   assert.equal(typeof reserve, "function", "Missing tar reservation boundary");
   prototype[method] = function (...args: unknown[]) {
@@ -237,7 +237,7 @@ try {
   const installedDiff = await readTarballs([{ item: installedPackage, prefix: "installed/" }]);
   assert.equal(installedDiff.refs.get("installed/bin.js").content, "#!/usr/bin/env node\n");
   // Strict creation options are introduced by the tar 8 caller migration.
-  if (nativeTarManifest.version === "8.1.0") {
+  if (nativeTarManifest.version === "8.1.6") {
     await assert.rejects(async () => {
       const missing = nativeTar.create(pacote.DirFetcher.tarCreateOptions({ _resolved: project }), [
         "missing-file",

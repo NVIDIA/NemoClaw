@@ -17,7 +17,7 @@ import { MANAGED_TAR_VERSION } from "./managed-tar8.mts";
 
 type Edit = readonly [string, string];
 const MARKER = "// nemoclaw: validate complete archive before node-tar\n";
-const TAR8_MARKER = "// nemoclaw: tar 8.1.0 API migration\n";
+const TAR8_MARKER = "// nemoclaw: tar 8.1.6 API migration\n";
 const PACOTE_EXTRACT = `  async extract (dest) {
     await this.#mkdir(dest)
     return this.tarballStream((tarball) => this.#extract(dest, tarball))

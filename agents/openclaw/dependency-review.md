@@ -34,17 +34,18 @@ Update it and `agents/openclaw/mcporter-runtime/package*.json` together whenever
 Both image paths install the committed graph with `npm ci --ignore-scripts --omit=dev` because the published package declares no install-time lifecycle script and NemoClaw needs only its already-built CLI.
 The reviewed audit wrapper reports lower-severity production findings and blocks unaccepted high or critical advisories. Each entry in `ci/npm-audit-exceptions.json` must match one advisory, graph, package, installed version and severity. Entries identify an owner and a NemoClaw tracking issue, explain the decision and expire within 30 days. Temporary risk acceptances also record compensating controls. Missing, malformed, expired, overlong, mismatched, or unused exceptions fail closed. The repository-wide audit also rejects exceptions for unknown graph IDs. Registry signature verification remains a separate control.
 
-Managed installed consumers use exact-pinned upstream tar 8.1.0; their tar 7 exception entries are removed from the candidate policy.
+Managed installed consumers use exact-pinned upstream tar 8.1.6; their tar 7 exception entries are removed from the candidate policy.
+Version 8.1.6 is the first release outside the affected ranges of `GHSA-q6pp-gp3x-fc7h`, `GHSA-qxp6-2fh7-hvwj`, `GHSA-5vw7-xqq4-x9hg`, and `GHSA-2h56-6pjq-xv8m`.
 The trusted audit controller selects the empty replacement policy only after independently admitting each replacement lock digest.
 Other audit inputs retain their independently reviewed policy; a candidate cannot authorize its own locks or exceptions.
 Reassess the extraction paths when the callers or archive recipe change. [Tar advisory follow-up](https://github.com/NVIDIA/NemoClaw/issues/14974)
 
 ## Managed tar archive validation
 
-The managed archive recipes temporarily port reviewed callers to tar 8.1.0 while retaining independent archive admission checks.
+The managed archive recipes temporarily port reviewed callers to tar 8.1.6 while retaining independent archive admission checks.
 It covers OpenClaw 2026.10.5 and the retained 2026.9.5 and 2026.9.7 migration runtimes, including compiled worker and recovery copies.
 It also covers the npm 12.0.2 base installation used by all managed agent images and OpenClaw's private npm 12.2.1 installation.
-The NemoClaw plugin also pins tar 8.1.0; its source has no tar API callers.
+The NemoClaw plugin also pins tar 8.1.6; its source has no tar API callers.
 `managed-tar8.mts` verifies the upstream package manifest, CommonJS and ESM entrypoints, and license before accepting an installed replacement.
 The replacement preserves the BlueOak-1.0.0 license and requires Node.js 22 or newer, within NemoClaw's supported Node.js floor.
 No exception expiry is renewed and no advisory is waived.

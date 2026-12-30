@@ -81,10 +81,10 @@ describe("npm bundled node-tar remediation", () => {
   it.each(["copy", "archive", "registry", "verify"] as const)(
     "rejects an unverified existing managed tar tree through %s",
     (entrypoint) => {
-      const target = fixture("12.0.2", "8.1.0");
+      const target = fixture("12.0.2", "8.1.6");
       writeJson(path.join(target.replacementRoot, "package.json"), {
         name: "tar",
-        version: "8.1.0",
+        version: "8.1.6",
       });
       const commandRunner = vi.fn();
       const invoke = () => {
