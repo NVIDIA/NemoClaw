@@ -734,8 +734,8 @@ def _preview_dotenv_environ(*, start_path=None):
     return {"UNSAFE": "loaded"}
 
 
-def _load_dotenv(*, start_path=None, refresh_loaded=False):
-    del start_path, refresh_loaded
+def _load_dotenv(*, start_path=None, refresh_loaded=False, capture_user_langsmith=False):
+    del start_path, refresh_loaded, capture_user_langsmith
     os.environ["PROJECT_API_KEY"] = "loaded-from-dotenv"
     return True
 

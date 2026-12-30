@@ -43,6 +43,7 @@ import { ensureOllamaLoopbackSystemdOverride } from "../../src/lib/onboard/ollam
 import type { InferenceProviderHostState } from "../../src/lib/onboard/provider-host-state.js";
 import { buildInferenceProviderMenu } from "../../src/lib/onboard/provider-menu.js";
 import { resolveRequestedProviderSelection } from "../../src/lib/onboard/provider-selection.js";
+import * as providersNs from "../../src/lib/onboard/providers.js";
 import { createSetupNim, type SetupNimFlowDeps } from "../../src/lib/onboard/setup-nim-flow.js";
 import { createSetupNimOllamaHandlers } from "../../src/lib/onboard/setup-nim-ollama.js";
 import {
@@ -64,7 +65,10 @@ import {
   restoreProcessEnvValue,
   runOllamaPullScenario,
 } from "../support/onboard-selection-test-helpers.js";
-
+const providers = (providersNs as { default?: unknown }).default ?? providersNs;
+const { REMOTE_PROVIDER_CONFIG } = providers as {
+  REMOTE_PROVIDER_CONFIG: SetupNimFlowDeps["remoteProviderConfig"];
+};
 const CREDENTIAL_RETRY_PROMPT = "  Options: retry, back, exit [retry]: ";
 const CREDENTIAL_RETRY_PROMPT_RE = /Options: retry, back, exit \[retry\]: /;
 const OLLAMA_CHAT_COMPLETIONS_TOOL_CALL_RESPONSE =
@@ -100,46 +104,49 @@ const TEST_REMOTE_PROVIDER_CONFIG = {
   },
   gemini: { label: "Google Gemini", providerName: "gemini-api" },
 };
-
 function onboardProcessWorkspace(prefix: string): OnboardProcessWorkspace {
   const workspace = createOnboardSelectionWorkspace(prefix);
   onTestFinished(() => workspace.remove());
   return workspace;
 }
-
 const TEST_SETUP_NIM_REMOTE_PROVIDER_CONFIG: SetupNimFlowDeps["remoteProviderConfig"] = {
   build: {
     ...TEST_REMOTE_PROVIDER_CONFIG.build,
+    defaultModel: REMOTE_PROVIDER_CONFIG.build.defaultModel,
     endpointUrl: "https://integrate.api.nvidia.com/v1",
     credentialEnv: "NVIDIA_INFERENCE_API_KEY",
   },
   openai: {
     ...TEST_REMOTE_PROVIDER_CONFIG.openai,
+    defaultModel: REMOTE_PROVIDER_CONFIG.openai.defaultModel,
     endpointUrl: "https://api.openai.com/v1",
     credentialEnv: "OPENAI_API_KEY",
   },
   custom: {
     ...TEST_REMOTE_PROVIDER_CONFIG.custom,
+    defaultModel: REMOTE_PROVIDER_CONFIG.custom.defaultModel,
     endpointUrl: "",
     credentialEnv: "COMPATIBLE_API_KEY",
   },
   anthropic: {
     ...TEST_REMOTE_PROVIDER_CONFIG.anthropic,
+    defaultModel: REMOTE_PROVIDER_CONFIG.anthropic.defaultModel,
     endpointUrl: "https://api.anthropic.com",
     credentialEnv: "ANTHROPIC_API_KEY",
   },
   anthropicCompatible: {
     ...TEST_REMOTE_PROVIDER_CONFIG.anthropicCompatible,
+    defaultModel: REMOTE_PROVIDER_CONFIG.anthropicCompatible.defaultModel,
     endpointUrl: "",
     credentialEnv: "COMPATIBLE_ANTHROPIC_API_KEY",
   },
   gemini: {
     ...TEST_REMOTE_PROVIDER_CONFIG.gemini,
+    defaultModel: REMOTE_PROVIDER_CONFIG.gemini.defaultModel,
     endpointUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     credentialEnv: "GEMINI_API_KEY",
   },
 };
-
 type WindowsRequirement = ReturnType<typeof getWindowsHostOllamaDockerRequirement>;
 type ProviderMenuOverrides = Partial<Parameters<typeof buildInferenceProviderMenu>[0]>;
 type SetupNimOllamaDeps = Parameters<typeof createSetupNimOllamaHandlers>[0];
@@ -187,7 +194,6 @@ function makeSetupNimFlowDeps(overrides: Partial<SetupNimFlowDeps> = {}): SetupN
     }),
     detectInferenceProviderHostState: () => makeSetupNimHostState(),
     getAgentInferenceProviderOptions: () => [],
-
     readRecordedProvider: () => null,
     readRecordedNimContainer: () => null,
     readRecordedModel: () => null,
@@ -210,7 +216,6 @@ function makeSetupNimFlowDeps(overrides: Partial<SetupNimFlowDeps> = {}): SetupN
     handleInstallOllamaSelection: async () => unexpected("Ollama install selection"),
     installVllm: async () => unexpected("vLLM install"),
     handleVllmSelection: async () => unexpected("vLLM selection"),
-
     coerceAgentInferenceApi: (_agent, preferredInferenceApi) => preferredInferenceApi,
     resolveAgentInferenceApi: (_agentName, _provider, preferredInferenceApi) =>
       preferredInferenceApi,
@@ -257,7 +262,6 @@ function successfulRunShellResult(): ReturnType<
     signal: null,
   };
 }
-
 const TEST_OPENAI_ENDPOINT_URL = "https://api.openai.com/v1";
 const TEST_ANTHROPIC_ENDPOINT_URL = "https://api.anthropic.com";
 const TEST_CUSTOM_OPENAI_CONFIG = {
@@ -300,7 +304,6 @@ const TEST_NVIDIA_FEATURED_MODELS = parseNvidiaFeaturedModels(
     ],
   }),
 );
-
 function makeRemoteSelectionState(
   overrides: Partial<SetupNimSelectionState> = {},
 ): SetupNimSelectionState {
@@ -318,7 +321,6 @@ function makeRemoteSelectionState(
     ...overrides,
   };
 }
-
 function makeRemoteModelValidatorDeps(
   overrides: Partial<RemoteModelValidatorDeps> = {},
 ): RemoteModelValidatorDeps {
@@ -349,7 +351,6 @@ function makeRemoteModelValidatorDeps(
     ...overrides,
   };
 }
-
 function makeInteractiveValidationRecovery() {
   return createValidationRecoveryPromptHelpers({
     isNonInteractive: () => false,
@@ -455,7 +456,6 @@ function makeOllamaSelectionState(): SetupNimSelectionState {
     skipHostInferenceSmoke: false,
   };
 }
-
 function makeSetupNimOllamaDeps(overrides: Partial<SetupNimOllamaDeps> = {}): SetupNimOllamaDeps {
   const processStub = {
     platform: "linux",

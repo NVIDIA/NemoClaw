@@ -145,6 +145,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -251,6 +252,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -413,6 +415,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -509,6 +512,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -601,6 +605,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -778,6 +783,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -935,6 +941,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -1012,6 +1019,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts

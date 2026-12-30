@@ -828,6 +828,7 @@ class SandboxStateFlow<
     const registryEntry = state.sandboxName
       ? this.deps.getSandboxRegistryEntry(state.sandboxName)
       : null;
+    const resumePendingCreate = this.isPendingCreateResume(state, registryEntry);
     const messagingAuthority = state.sandboxName
       ? this.resolveSandboxMessagingAuthority(state.sandboxName, state.session)
       : { source: "none" as const, plan: null };
@@ -856,9 +857,11 @@ class SandboxStateFlow<
     const decision = decideSandboxResume({
       resume: this.options.resume,
       resumeAgentChanged: this.options.resumeAgentChanged,
-      sandboxStepComplete: state.session?.checkpoint
-        ? checkpointProvesSandboxStepComplete(state.session)
-        : state.session?.steps?.sandbox?.status === "complete",
+      sandboxStepComplete:
+        !resumePendingCreate &&
+        (state.session?.checkpoint
+          ? checkpointProvesSandboxStepComplete(state.session)
+          : state.session?.steps?.sandbox?.status === "complete"),
       sandboxReuseState,
       inferenceRouteConfigChanged: hasHermesCompatibleAnthropicInferenceRouteDrift({
         agentName: (this.options.agent as { name?: string } | null)?.name,
@@ -920,16 +923,44 @@ class SandboxStateFlow<
       this.options,
       credentialValidatedDecision,
     );
-    return this.resolveCheckpointCrashRecovery(managedDcodeDecision, state, sandboxReuseState);
+    return this.resolveCheckpointCrashRecovery(
+      managedDcodeDecision,
+      state,
+      sandboxReuseState,
+      resumePendingCreate,
+    );
+  }
+
+  private isPendingCreateResume(
+    state: SandboxStepState<WebSearchConfig>,
+    entry: SandboxEntry | null,
+  ): boolean {
+    if (!this.options.resume || !entry?.pendingCreateIdentity) return false;
+    if (
+      entry.pendingRouteReservation !== true ||
+      !state.session ||
+      entry.reservationSessionId !== state.session.sessionId
+    ) {
+      throw new Error(
+        `Cannot resume sandbox '${state.sandboxName}': its pending create belongs to a different onboarding session.`,
+      );
+    }
+    return true;
   }
 
   private async resolveCheckpointCrashRecovery(
     decision: SandboxResumeDecision,
     state: SandboxStepState<WebSearchConfig>,
     sandboxReuseState: string,
+    resumePendingCreate: boolean,
   ): Promise<SandboxResumeDecision> {
     // A fresh run records the requested name before checking the existing sandbox's selection.
-    if (!this.options.resume || this.options.recreateSandbox(false)) return decision;
+    // Ready only describes the container. A pending create still needs
+    // identity-bound finalization (including the original snapshot restore),
+    // so retain the create decision and its journal/intent checks.
+    if (!this.options.resume || this.options.recreateSandbox(false) || resumePendingCreate) {
+      return decision;
+    }
     return this.applyCheckpointCrashRecovery(decision, state, sandboxReuseState);
   }
 

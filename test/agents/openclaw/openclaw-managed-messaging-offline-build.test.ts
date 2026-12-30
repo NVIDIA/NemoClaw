@@ -98,7 +98,7 @@ describe("OpenClaw managed messaging offline image build", () => {
     expect(runtimeManifest.overrides).toEqual({
       "@modelcontextprotocol/sdk": "1.32.0",
       "cross-spawn": "7.1.1",
-      axios: "1.20.0",
+      axios: "1.21.0",
       "proxy-addr": "2.0.8",
       hono: "4.13.11",
       tar: "8.1.0",
@@ -111,7 +111,7 @@ describe("OpenClaw managed messaging offline image build", () => {
       domutils: "4.1.0",
       qs: "6.16.1",
       zod: "4.6.6",
-      "follow-redirects": "1.16.1",
+      "follow-redirects": "1.16.2",
       "@openclaw/googlechat@2026.10.5": {
         "google-auth-library@11.1.0": {
           "fetch-blob@3.2.0": {

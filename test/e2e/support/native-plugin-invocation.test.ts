@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { classifySearchTurn } from "../../../nemoclaw/src/runtime-context.ts";
 import {
   nativePluginResultMatches,
   nativePluginInvocationPrompt,
+  parseNativePluginTranscriptRow,
   type NativePluginExpectation,
 } from "../fixtures/openclaw-agent-output.ts";
 
@@ -142,5 +144,103 @@ describe("native plugin execution evidence", () => {
         survival,
       ),
     ).toBe(true);
+  });
+
+  it.each(["survival_probe", "openclaw:e2e-survival-plugin:survival_probe"])(
+    "accepts omitted arguments for the empty-input wrapper tool %s",
+    (target) => {
+      const survival = {
+        plugin: "e2e-survival-plugin",
+        tool: "survival_probe",
+        args: {},
+        details: { survived: true },
+      };
+      const response = {
+        ...wrapperResult(),
+        details: {
+          tool: { id: "openclaw:e2e-survival-plugin:survival_probe", name: "survival_probe" },
+          result: { details: survival.details },
+        },
+      };
+      expect(
+        nativePluginResultMatches(
+          [call("wrapper", "tool_call", { id: target }), response],
+          survival,
+        ),
+      ).toBe(true);
+      expect(
+        nativePluginResultMatches(
+          [call("wrapper", "tool_call", { id: target, input: { unexpected: true } }), response],
+          survival,
+        ),
+      ).toBe(false);
+      expect(
+        nativePluginResultMatches(
+          [call("wrapper", "tool_call", { id: target, unexpected: true }), response],
+          survival,
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("rejects missing wrapper arguments when the tool requires an input", () => {
+    expect(
+      nativePluginResultMatches(
+        [call("wrapper", "tool_call", { id: weather.tool }), wrapperResult()],
+        weather,
+      ),
+    ).toBe(false);
+  });
+
+  it.each(["plain", "compressed", "mixed"])(
+    "verifies paired tool evidence from %s transcript storage",
+    (storage) => {
+      const messages = [call("native"), result("native")];
+      const rows = messages.map((message, index) => {
+        const event = JSON.stringify(message);
+        return storage === "plain" || (storage === "mixed" && index === 0)
+          ? { event_json: event }
+          : {
+              event_json: null,
+              event_zstd: zstdCompressSync(event),
+              event_utf8_bytes: Buffer.byteLength(event),
+            };
+      });
+      const decoded = rows.map((row) => parseNativePluginTranscriptRow(row, zstdDecompressSync));
+      expect(decoded).toEqual(messages);
+      expect(nativePluginResultMatches(decoded, weather)).toBe(true);
+      expect(nativePluginResultMatches(decoded.slice(1), weather)).toBe(false);
+    },
+  );
+
+  it.each([
+    { label: "missing payload", row: { event_json: null } },
+    { label: "missing JSON field", row: { event_json: undefined } },
+    { label: "non-text JSON", row: { event_json: 1 } },
+    { label: "invalid JSON", row: { event_json: "{" } },
+    ...[0, -1, 1.5, 4 * 1024 * 1024 + 1, "2"].map((size) => ({
+      label: `invalid recorded size ${size}`,
+      row: { event_json: null, event_zstd: zstdCompressSync("{}"), event_utf8_bytes: size },
+    })),
+    ...[1, 3].map((size) => ({
+      label: `mismatched recorded size ${size}`,
+      row: { event_json: null, event_zstd: zstdCompressSync("{}"), event_utf8_bytes: size },
+    })),
+    ...[new Uint8Array(), new Uint8Array(4 * 1024 * 1024 + 1), Buffer.from("corrupt")].map(
+      (payload) => ({
+        label: `invalid compressed payload of ${payload.byteLength} bytes`,
+        row: { event_json: null, event_zstd: payload, event_utf8_bytes: 2 },
+      }),
+    ),
+    {
+      label: "invalid UTF-8",
+      row: {
+        event_json: null,
+        event_zstd: zstdCompressSync(Buffer.from([0xff])),
+        event_utf8_bytes: 1,
+      },
+    },
+  ])("rejects a transcript row with $label", ({ row }) => {
+    expect(() => parseNativePluginTranscriptRow(row, zstdDecompressSync)).toThrow();
   });
 });

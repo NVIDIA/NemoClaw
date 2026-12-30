@@ -83,7 +83,7 @@ const migrationLifecycleCommand =
 const optionalPluginDockerBlock = between(
   dockerfile,
   "# Install non-messaging OpenClaw plugins that need to match the runtime.",
-  "# Lock down npm for the next RUN",
+  "\nUSER sandbox\n",
 );
 const optionalPluginBlock = optionalPluginDockerBlock.includes(". /scripts/lib/install-openclaw-optional-plugins.sh")
   ? fs.readFileSync("scripts/lib/install-openclaw-optional-plugins.sh", "utf8") : "";

@@ -70,6 +70,10 @@ function expectExplicitCatalogueCoverage(): void {
   }
 }
 
+const AUTOMATIC_TARGET_COUNT = E2E_TARGET_CATALOGUE.filter(
+  (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+).length;
+
 describe("E2E workflow plan", () => {
   it("defaults to every release-required target and tagged credential-free test", () => {
     const plan = buildE2eWorkflowPlan();
@@ -78,17 +82,14 @@ describe("E2E workflow plan", () => {
     expect(plan.testMatrix).toEqual(
       credentialFreeTestMatrix(discoverCredentialFreeTests(), ["docker"]),
     );
-    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
-    );
+    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(AUTOMATIC_TARGET_COUNT);
     expect(
       plan.coverageMatrix.reduce<Record<string, number>>((counts, row) => {
         counts[row.source] = (counts[row.source] ?? 0) + 1;
         return counts;
       }, {}),
     ).toEqual({
-      catalogue: E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference")
-        .length,
+      catalogue: AUTOMATIC_TARGET_COUNT,
       "typed-registry": 3,
       "shared-e2e": 1,
       "retained-workflow": 14,
@@ -136,6 +137,10 @@ describe("E2E workflow plan", () => {
     ).toEqual([
       ["deferred-onboarding-hermes", "docker"],
       ["deferred-onboarding-hermes", "podman"],
+    ]);
+    expect(
+      plan.catalogueMatrices["nvidia-inference"].map((row) => [row.id, row.runtime_provider]),
+    ).toEqual([
       ["deferred-onboarding-langchain-deepagents-code", "docker"],
       ["deferred-onboarding-langchain-deepagents-code", "podman"],
     ]);
@@ -994,9 +999,7 @@ describe("E2E workflow plan", () => {
       { changedFiles: [".github/workflows/e2e-standard-profile.yaml"] },
     );
 
-    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
-      E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
-    );
+    expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(AUTOMATIC_TARGET_COUNT);
     expect(plan.selectedJobs).toEqual([]);
     expect(plan.matrix).toEqual([]);
     expect(plan.testMatrix).toEqual([]);
@@ -1414,7 +1417,7 @@ describe("E2E workflow plan", () => {
     );
     expect(complete.stdout).toContain("### Repeated outcomes with distinct evidence");
     expect(complete.stdout).toContain(
-      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime |",
+      "| Repository install onboarding and hosted inference succeed | `ubuntu-repo-cloud-langchain-deepagents-code / docker`, `ubuntu-repo-cloud-openclaw / docker` | agent runtime and environment or inference endpoint |",
     );
     expect(complete.stdout).toContain("### Intentional exclusions");
     expect(complete.stdout).toContain("llama-cpp-dgx-spark-qualification");

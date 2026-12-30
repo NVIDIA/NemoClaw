@@ -39,7 +39,8 @@ const TEST_TIMEOUT_MS = testTimeout(
 );
 const ONBOARD_TIMEOUT_MS = execTimeout(30 * 60_000);
 const COMMAND_TIMEOUT_MS = 60_000;
-const TUNNEL_URL_PATTERN = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b[\w./?%&=-]*/i;
+const TUNNEL_URL_PATTERN =
+  /https:\/\/(?:[a-z0-9-]+\.)+trycloudflare\.com(?=$|[\s"'\\/?#])[\w./?%&=-]*/i;
 const DASHBOARD_MARKER_PATTERN = /<title>OpenClaw Control<\/title>|<openclaw-app/i;
 
 validateSandboxName(SANDBOX_NAME);

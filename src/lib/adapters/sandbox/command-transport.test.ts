@@ -13,6 +13,7 @@ import type {
 import { namedOpenShellGateway } from "../openshell/sandbox-observer";
 import {
   executeSandboxExecCommand,
+  executeSandboxArgvCommand,
   wrapOrdinarySandboxCommand,
   executeSandboxExecCommandTransport,
 } from "./command-transport";
@@ -175,6 +176,37 @@ describe("wrapOrdinarySandboxCommand", () => {
 });
 
 describe("ordinary sandbox command facade", () => {
+  it("preserves argument boundaries, stdout framing and remote exit for argv commands", async () => {
+    const payload = "spaces ' quotes $(printf injected) ; newline\nend";
+    const runBuffered = vi.fn<OpenShellSandboxBufferedCommandExecutor["runBuffered"]>(
+      async (request) => {
+        const result = spawnSync(request.command[0]!, request.command.slice(1), {
+          encoding: "utf8",
+          timeout: 5_000,
+        });
+        return {
+          outcome: { kind: "completed", exitCode: result.status ?? 1 },
+          stdout: result.stdout,
+          stderr: result.stderr,
+        };
+      },
+    );
+    const result = await executeSandboxArgvCommand(
+      "alpha",
+      [
+        process.execPath,
+        "-e",
+        "process.stdout.write(JSON.stringify(process.argv.slice(1))); process.exit(7)",
+        payload,
+      ],
+      5_000,
+      { commandExecutor: { runBuffered }, honorCallerTimeout: true },
+    );
+    expect(result.status, result.stderr).toBe(7);
+    expect(JSON.parse(result.stdout)).toEqual([payload]);
+    expect(runBuffered).toHaveBeenCalledOnce();
+  });
+
   it("selects the recorded runtime and wraps one execution without sourcing runtime state", async () => {
     const runBuffered = vi.fn(async () => ({
       outcome: { kind: "completed" as const, exitCode: 7 },

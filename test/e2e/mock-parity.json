@@ -225,6 +225,8 @@
       "live": "test/e2e/live/inference-routing.test.ts",
       "liveSources": [
         "test/e2e/live/inference-routing-helpers.ts",
+        "test/e2e/live/https-pin-compatible-server.ts",
+        "test/e2e/live/runtime-identity-oauth-server.ts",
         "test/e2e/live/openclaw-admin-scope.ts",
         "test/e2e/fixtures/admin-approval-connect.ts",
         "test/e2e/fixtures/admin-approval-connect.sh"
@@ -241,6 +243,7 @@
         "nemoclaw/src/blueprint/runtime-identity.test.ts",
         "src/lib/onboard/inference-providers/compatible-endpoint-gateway-route.test.ts",
         "test/onboarding/blueprint-runtime-identity-lifecycle.test.ts",
+        "test/e2e/support/mcp-bridge-https-diagnostics.test.ts",
         "test/e2e/support/hosted-inference.test.ts",
         "test/e2e/support/onboard-timeout-contract.test.ts",
         "test/onboarding/onboard-inference-gateway-scope.test.ts",
@@ -845,7 +848,6 @@
     {
       "live": "test/e2e/live/mcp-bridge.test.ts",
       "liveSources": [
-        "test/e2e/fixtures/brev-public-tunnel.ts",
         "test/e2e/fixtures/owned-sandbox-cleanup.ts",
         "test/e2e/fixtures/routed-private-relay.ts",
         "test/e2e/live/dns-rebinding-hosts-fixture.ts",
@@ -888,7 +890,7 @@
         "test/e2e/support/mcp-bridge-hermes-http.test.ts",
         "test/e2e/support/mcp-bridge-onboard-env.test.ts",
         "test/e2e/support/mcp-bridge-reliability.test.ts",
-        "test/e2e/support/brev-public-tunnel.test.ts",
+        "test/e2e/support/cloudflared-public-tunnel.test.ts",
         "test/e2e/support/retry-policy.test.ts",
         "test/e2e/support/mcp-bridge-sandbox.test.ts",
         "test/e2e/support/mcp-bridge-tool-discovery.test.ts",
@@ -1005,6 +1007,7 @@
         "test/e2e/support/inference-switch-workflow-boundary.test.ts",
         "test/e2e/support/managed-image-receipt.test.ts",
         "test/e2e/support/openclaw-inference-switch-baseline.test.ts",
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
         "test/e2e/support/openclaw-inference-switch-helpers.test.ts",
         "test/e2e/support/public-nvidia-switch-provider.test.ts",
         "test/security/admin-approval-helper.test.ts",

@@ -2,8 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { candidateQualificationEnvironment } from "../../src/lib/agent/candidate-test-fixture.js";
 import type { SetupInference, SetupInferenceDeps } from "../../src/lib/onboard/setup-inference.js";
+import {
+  createOnboardProcessWorkspace,
+  minimalSpawnEnv,
+} from "../helpers/onboard-child-process-harness.js";
+import { execTimeout, testTimeout } from "../helpers/timeouts.js";
 import {
   createDirectSetupInferenceHarnessFactory,
   withProcessEnv,
@@ -19,6 +25,151 @@ const openrouterRuntimeOnboard =
 const createDirectSetupInferenceHarness = createDirectSetupInferenceHarnessFactory(
   onboard.createSetupInference,
 );
+
+describe("OpenRouter non-interactive model selection", () => {
+  it.each([
+    {
+      scenario: "Deep Agents' declared default when the model is omitted",
+      agent: "langchain-deepagents-code",
+      env: {},
+      expectedModel: "nvidia/nemotron-3-ultra-550b-a55b",
+    },
+    {
+      scenario: "OpenClaw's shared default when the model is omitted",
+      agent: "openclaw",
+      env: {},
+      expectedModel: "nvidia/nemotron-3.5-super-vl",
+    },
+    {
+      scenario: "Hermes' shared default when the model is omitted",
+      agent: "hermes",
+      env: {},
+      expectedModel: "nvidia/nemotron-3.5-super-vl",
+    },
+    {
+      scenario: "Pi's declared default when the model is omitted",
+      agent: "pi",
+      env: {},
+      expectedModel: "nvidia/nemotron-3-super-120b-a12b",
+    },
+    {
+      scenario: "NemoCUA's declared default when the model is omitted",
+      agent: "nemocua",
+      env: { NEMOCLAW_CUA_ENABLED: "1" },
+      expectedModel: "nvidia/nemotron-3-super-120b-a12b",
+    },
+    {
+      scenario: "an explicit Deep Agents model",
+      agent: "langchain-deepagents-code",
+      env: { NEMOCLAW_MODEL: "example/explicit-model" },
+      expectedModel: "example/explicit-model",
+    },
+    {
+      scenario: "a legacy explicit Deep Agents model",
+      agent: "langchain-deepagents-code",
+      env: { NEMOCLAW_PROVIDER_MODEL: "example/legacy-model" },
+      expectedModel: "example/legacy-model",
+    },
+    {
+      scenario: "the preferred model override ahead of its legacy fallback",
+      agent: "langchain-deepagents-code",
+      env: {
+        NEMOCLAW_MODEL: "example/explicit-model",
+        NEMOCLAW_PROVIDER_MODEL: "example/legacy-model",
+      },
+      expectedModel: "example/explicit-model",
+    },
+    {
+      scenario: "a same-gateway model constraint ahead of the Deep Agents default",
+      agent: "langchain-deepagents-code",
+      env: { TEST_CONSTRAINED_MODEL: "example/locked-model" },
+      expectedModel: "example/locked-model",
+    },
+    {
+      scenario: "a recovered model ahead of the Deep Agents default",
+      agent: "langchain-deepagents-code",
+      env: { NEMOCLAW_PROVIDER: "", TEST_RECOVERED_MODEL: "example/recovered-model" },
+      expectedModel: "example/recovered-model",
+    },
+    {
+      scenario: "rejection of an explicit unavailable model without substituting the default",
+      agent: "langchain-deepagents-code",
+      env: { NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl", TEST_REJECT_MODEL: "1" },
+      expectedModel: "nvidia/nemotron-3.5-super-vl",
+    },
+  ])("preserves $scenario", { timeout: testTimeout(30_000) }, ({ agent, env, expectedModel }) => {
+    const workspace = createOnboardProcessWorkspace("onboard-openrouter-default-");
+    onTestFinished(workspace.remove);
+    const qualification = agent === "pi" ? candidateQualificationEnvironment() : null;
+    onTestFinished(() => qualification?.cleanup());
+    const script = `
+        const assert = require("node:assert/strict");
+        const path = require("node:path");
+        const load = (name) => require(path.join(process.cwd(), "src/lib", name));
+        if (${JSON.stringify(qualification?.receiptDigest ?? null)}) {
+          load("agent/candidate-authority.ts").acceptedCandidateReceiptDigests = () =>
+            [${JSON.stringify(qualification?.receiptDigest ?? null)}];
+        }
+        const unexpected = () => { throw new Error("Unexpected external command"); };
+        Object.assign(load("runner.ts"), { run: unexpected, runCapture: unexpected, runCaptureAsync: unexpected });
+        load("onboard/provider-host-state.ts").detectInferenceProviderHostState = () => ({
+          hasOllama: false, ollamaRunning: false, ollamaHost: null, isWindowsHostOllama: false,
+          isWsl: false, hasWindowsOllama: false, windowsHostOllamaReachable: false,
+          windowsHostOllamaDockerRequirement: { supported: false },
+          vllmRunning: false, vllmEntries: [], ollamaInstallMenu: {}, gpuNimCapable: false,
+        });
+        const probedModels = [];
+        const rejectModel = process.env.TEST_REJECT_MODEL === "1";
+        let teardownCalls = 0;
+        load("onboard/gateway-destroy.ts").teardownOrphanManagedGatewayOnAbort = async () => {
+          teardownCalls++;
+          return true;
+        };
+        load("inference/onboard-probes.ts").probeOpenAiLikeEndpointOptimized = async (url, model) => {
+          assert.equal(url, "https://openrouter.ai/api/v1");
+          probedModels.push(model);
+          if (rejectModel) return { ok: false, failures: [{ name: "Chat Completions", httpStatus: 404 }] };
+          return { ok: true, api: "openai-completions" };
+        };
+        const { setupNim } = load("onboard.ts");
+        const agent = load("agent/defs.ts").loadAgent(${JSON.stringify(agent)});
+        const constraint = process.env.TEST_CONSTRAINED_MODEL;
+        const guard = constraint ? () => ({ requiredModel: constraint, requiredEndpointUrl: null,
+          requiredInferenceApi: null }) : undefined;
+        const recoveredModel = process.env.TEST_RECOVERED_MODEL;
+        const handoff = recoveredModel ? load("onboard/rebuild-route-handoff.ts").createRebuildRouteHandoff(
+          "default-model-test", { provider: "openrouter-api", model: recoveredModel,
+            endpointUrl: "https://openrouter.ai/api/v1", preferredInferenceApi: "openai-completions", source: "registry" }) : null;
+        setupNim(null, "default-model-test", agent, !!recoveredModel, handoff, "nemoclaw", guard).then((result) => {
+          assert.equal(rejectModel, false, "an unavailable model unexpectedly passed validation");
+          assert.equal(result.model, ${JSON.stringify(expectedModel)});
+          assert.equal(result.provider, "openrouter-api");
+          assert.equal(teardownCalls, 0);
+        }, (error) => {
+          assert.equal(rejectModel, true);
+          assert.ok(error instanceof load("onboard/session-bootstrap.ts").OnboardDeferredExitError);
+          assert.equal(process.exitCode, 1);
+          assert.equal(teardownCalls, 1);
+        }).then(() => {
+          assert.deepEqual(probedModels, [${JSON.stringify(expectedModel)}]);
+          console.log("provider model outcome verified");
+        });
+      `;
+    const result = workspace.runNodeSource(script, {
+      timeout: execTimeout(20_000),
+      env: minimalSpawnEnv(workspace.homeDir, {
+        NODE_OPTIONS: process.env.NODE_OPTIONS,
+        NEMOCLAW_NON_INTERACTIVE: "1",
+        NEMOCLAW_PROVIDER: "openrouter",
+        OPENROUTER_API_KEY: "sk-or-TEST-NOT-A-REAL-VALUE",
+        ...qualification?.env,
+        ...env,
+      }),
+    });
+    expect(result.status, result.output).toBe("TEST_REJECT_MODEL" in env ? 1 : 0);
+    expect(result.output).toContain("provider model outcome verified");
+  });
+});
 
 describe("OpenRouter onboarding inference setup", () => {
   it("creates native OpenRouter access without starting the host header adapter (#12589)", () => {

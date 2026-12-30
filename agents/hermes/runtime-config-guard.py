@@ -2480,6 +2480,8 @@ def seal_restart(
     mutation_lock_token: str | None = None,
     expected_config_sha256: str | None = None,
     restored_native_local_candidate: bytes | None = None,
+    restored_snapshot_candidate: bytes | None = None,
+    restored_snapshot_env_sha256: str | None = None,
 ) -> bool:
     if purpose not in {"restart-seal", "config-write"}:
         raise UnsafePathError("refusing unsupported Hermes config transaction purpose")
@@ -2603,6 +2605,12 @@ def seal_restart(
             _adopt_restored_native_local_source(
                 hermes_dir, hash_file, state_file, expected_config_sha256,
                 restored_native_local_candidate, hermes_meta, file_states,
+            )
+        if restored_snapshot_candidate is not None:
+            _adopt_restored_native_local_source(
+                hermes_dir, hash_file, state_file, expected_config_sha256,
+                restored_snapshot_candidate, hermes_meta, file_states,
+                snapshot_env_sha256=restored_snapshot_env_sha256,
             )
         try:
             _verify_strict_hash(hermes_dir, hash_file)
@@ -2995,12 +3003,15 @@ def _adopt_restored_native_local_source(
     hermes_dir: str, hash_file: str, state_file: str,
     expected_config_sha256: str | None, candidate_bytes: bytes,
     hermes_meta: dict[str, int], file_states: dict[str, dict[str, object]],
+    *, snapshot_env_sha256: str | None = None,
 ) -> None:
-    """Accept only a restored mutable source for an exact local-reference update.
+    """Accept a restored source bound to a credential update or verified archive.
 
     The namespace is already frozen by seal_restart. General config writes keep
     their strict-anchor requirement; this operation cannot change route or user
-    settings and must validate the restored environment before adopting it.
+    settings. Snapshot adoption instead requires byte-identical candidate config
+    and the environment digest supplied by the host's verified private archive.
+    Both paths validate the restored environment before adopting it.
     """
     config_path = os.path.join(hermes_dir, "config.yaml")
     env_path = os.path.join(hermes_dir, ".env")
@@ -3010,8 +3021,15 @@ def _adopt_restored_native_local_source(
     _validate_hermes_config_candidate(source_text.encode("utf-8"))
     # Only restored-write adoption admits stripped NVIDIA slots. Read-only
     # health verification retains the validator's strict default.
-    _validate_restored_native_credential(source_text, candidate_bytes, recover_stripped_nvidia=True)
+    if snapshot_env_sha256 is None:
+        _validate_restored_native_credential(source_text, candidate_bytes, recover_stripped_nvidia=True)
+    elif not secrets.compare_digest(source_text.encode("utf-8"), candidate_bytes):
+        raise UnsafePathError("restored Hermes config differs from the verified snapshot")
     env_text, env_snapshot = _read_text(env_path, MAX_ENV_BYTES)
+    if snapshot_env_sha256 is not None and not secrets.compare_digest(
+        hashlib.sha256(env_text.encode("utf-8")).hexdigest(), snapshot_env_sha256,
+    ):
+        raise UnsafePathError("restored Hermes environment differs from the verified snapshot")
     validator = "/usr/local/lib/nemoclaw/validate-hermes-env-secret-boundary.py"
     if os.path.abspath(__file__) != INSTALLED_RUNTIME_CONFIG_GUARD:
         validator = os.path.join(os.path.dirname(os.path.abspath(__file__)), "validate-env-secret-boundary.py")
@@ -3033,7 +3051,7 @@ def _adopt_restored_native_local_source(
     # topologies. Only the existing sandbox-owned mutable file posture may adopt
     # restored bytes; matching anchors above need no special topology exception.
     if not _mutable_nonroot_reconciliation_posture_is_allowed(hermes_meta, file_states):
-        raise UnsafePathError("restored local credential write requires mutable Hermes inputs")
+        raise UnsafePathError("restored source adoption requires mutable Hermes inputs")
     state = _load_restart_state(state_file)
     state["phase"] = "restored-native-local-adopting"
     state["restored_native_local_source_hash"] = (
@@ -3051,11 +3069,19 @@ def write_config_transaction(
     expected_config_sha256: str,
     config_bytes: bytes,
     restore_native_local_credential: bool = False,
+    restore_snapshot_env_sha256: str | None = None,
 ) -> None:
     if not re.fullmatch(r"[0-9a-f]{64}", expected_config_sha256):
         raise UnsafePathError("write-config requires a valid expected config SHA-256")
     if len(config_bytes) > MAX_CONFIG_INPUT_BYTES:
         raise UnsafePathError("refusing oversized Hermes config input")
+    if restore_snapshot_env_sha256 is not None:
+        if restore_native_local_credential:
+            raise UnsafePathError("snapshot and native credential restore modes are mutually exclusive")
+        if not re.fullmatch(r"[0-9a-f]{64}", restore_snapshot_env_sha256):
+            raise UnsafePathError("snapshot restore requires a valid environment SHA-256")
+        if not secrets.compare_digest(hashlib.sha256(config_bytes).hexdigest(), expected_config_sha256):
+            raise UnsafePathError("snapshot restore requires byte-identical config input")
 
     # Validate before `seal_restart` writes the restart state or opens mutable
     # inputs. A rejected candidate must leave config, env, and both hash anchors
@@ -3072,6 +3098,8 @@ def write_config_transaction(
         purpose="config-write",
         expected_config_sha256=expected_config_sha256,
         restored_native_local_candidate=config_bytes if restore_native_local_credential else None,
+        restored_snapshot_candidate=config_bytes if restore_snapshot_env_sha256 is not None else None,
+        restored_snapshot_env_sha256=restore_snapshot_env_sha256,
     )
     committed = False
     try:
@@ -3863,6 +3891,7 @@ def main() -> int:
     parser.add_argument("--startup-owner", action="store_true")
     parser.add_argument("--refresh-native-local", action="store_true")
     parser.add_argument("--restore-native-local-credential", action="store_true")
+    parser.add_argument("--restore-snapshot-env-sha256", default=None)
     parser.add_argument("--mcp-state-exit-code", action="store_true")
     args = parser.parse_args()
 
@@ -3871,6 +3900,8 @@ def main() -> int:
     try:
         if args.restore_native_local_credential and args.action != "write-config":
             raise UnsafePathError("--restore-native-local-credential requires write-config")
+        if args.restore_snapshot_env_sha256 is not None and args.action != "write-config":
+            raise UnsafePathError("--restore-snapshot-env-sha256 requires write-config")
         if args.refresh_native_local and args.action != "provider-placeholders":
             raise UnsafePathError("--refresh-native-local requires provider-placeholders")
         if args.mcp_state_exit_code and args.action != "inspect-mcp-integrity":
@@ -3981,6 +4012,7 @@ def main() -> int:
                 args.expected_config_sha256,
                 config_bytes,
                 restore_native_local_credential=args.restore_native_local_credential,
+                restore_snapshot_env_sha256=args.restore_snapshot_env_sha256,
             )
             print("updated=1")
         elif args.action == "recover-prestate-lock":
