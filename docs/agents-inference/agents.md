@@ -210,6 +210,14 @@ NemoClaw passes both sections to Fabric without interpreting them, and Relay own
 Set `manifest` to `/opt/nemo-relay/plugins/switchyard/relay-plugin.toml` and provide either `config.switchyard_config` or `config.switchyard_config_path`.
 Don't infer native API availability from a tracing setting.
 
+## Pi Relay Tracing
+
+The Pi image bundles the Switchyard Relay plugin 0.3.2 at `/opt/nemo-relay/plugins/switchyard`.
+On the harness, enable `telemetry.providers.relay` and add Switchyard under `relay.plugins.dynamic`.
+NemoClaw passes both sections to Fabric without interpreting them, and Relay owns validation and activation.
+Set `manifest` to `/opt/nemo-relay/plugins/switchyard/relay-plugin.toml` and provide either `config.switchyard_config` or `config.switchyard_config_path`.
+Don't infer native API availability from a tracing setting.
+
 ## Native Messaging Channels
 
 Fabric 0.8.0 adds native messaging for managed Hermes and OpenClaw agents.
