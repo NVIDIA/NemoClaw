@@ -198,8 +198,14 @@ require_tools() {
     || say "Downloading releases from $release_url (NEMOCLAW_RELEASE_URL) instead of GitHub"
 }
 
+# With --retry, curl 8.14.1, which macOS 27 ships, exits 0 after a failure that
+# it doesn't retry, such as a 404, so only a 200 response counts as success.
+# curl 8.15 fixes that: https://github.com/curl/curl/issues/17554
 fetch() {
-  curl -fsSL --proto "$protocols" --proto-redir "$protocols" --retry 3 "$@"
+  response=$(curl -fsSL --proto "$protocols" --proto-redir "$protocols" --retry 3 \
+    -w '%{http_code} %{url_effective}' "$@") || return 1
+  fetched_url=${response#* }
+  [ "${response%% *}" = 200 ]
 }
 
 # The archive takes a while, so a terminal shows curl's progress bar.
@@ -217,11 +223,11 @@ resolve_tag() {
     latest=
     return
   fi
-  if ! page=$(fetch -I -o /dev/null -w '%{url_effective}' "$release_url/latest"); then
+  if ! fetch -I -o /dev/null "$release_url/latest"; then
     fail "couldn't find the latest release at $release_url/latest." \
       "Check access to github.com, or choose a release with --version."
   fi
-  tag=${page##*/}
+  tag=${fetched_url##*/}
   latest=" (latest)"
 }
 
