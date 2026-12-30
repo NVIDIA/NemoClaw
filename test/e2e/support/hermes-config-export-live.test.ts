@@ -8,7 +8,6 @@ import { redactString } from "../fixtures/redaction.ts";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReleasePinSource } from "../fixtures/config-export-image-evidence.ts";
-import type { ImmutableImageReference } from "../../../src/lib/config/model.ts";
 import { MINIMUM_V1_RELEASE } from "../../../src/lib/domain/config/v1-release.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
@@ -249,10 +248,7 @@ describe("Hermes config export live evidence", () => {
       const source = messagingSnapshot("hermes", [{ id: "discord" }]);
       const release = MINIMUM_V1_RELEASE;
       const exported = await exportSnapshots([source], undefined, undefined, {
-        lookupV1ImagePins: async () => ({
-          agent: { kind: "pinned", reference: HERMES_RELEASE_IMAGE as ImmutableImageReference },
-          vllm: { kind: "no-suitable-pin" },
-        }),
+        lookupV1ImagePin: async () => ({ kind: "pinned", reference: HERMES_RELEASE_IMAGE }),
         latestV1Release: async () => release,
       });
       const raw = rewrite(exported.writeStdout.mock.calls[0]![0]);

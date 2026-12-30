@@ -55,7 +55,6 @@ describe("stable config export source observation (#10938)", () => {
     const observed = {
       kind: "observed",
       sandboxName: "alpha",
-      inference: {},
       policy: { sandboxId: "sandbox-id", revision: "3", document: policy },
     } as unknown as RawExportSnapshot;
     const source = { sandboxName: "alpha" } as never;

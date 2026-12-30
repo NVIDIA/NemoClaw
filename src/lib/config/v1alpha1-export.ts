@@ -39,78 +39,34 @@ export interface V1Alpha1OllamaProxyService {
   }>;
 }
 
-/** The GPU product name behind each v1 GPU profile, at the pinned v1 consumer revision. */
-export const V1_GPU_PROFILES = {
-  gb200: "GB200",
-  gb300: "GB300",
-  gh200: "GH200",
-  h100: "H100",
-  h200: "H200",
-  a100: "A100",
-  a10: "A10",
-  a10g: "A10G",
-  a40: "A40",
-  l4: "L4",
-  l40: "L40",
-  l40s: "L40S",
-  t4: "T4",
-  "rtx-6000-ada": "RTX 6000 Ada",
-  "rtx-pro-6000-blackwell": "RTX PRO 6000 Blackwell",
-  "rtx-3090": "GeForce RTX 3090",
-  "rtx-4090": "GeForce RTX 4090",
-  "rtx-5090": "GeForce RTX 5090",
-} as const;
-
-export type V1GpuProfile = keyof typeof V1_GPU_PROFILES;
-
-export type V1Alpha1VllmHardware = Readonly<
-  | { profile: "dgx-spark" }
-  | { profile: "dgx-station"; minGpuMemoryBytes: number }
-  | { profile: V1GpuProfile; architecture: "amd64" | "arm64"; minGpuMemoryBytes: number }
->;
-
-// Authored-input limits at the pinned v1 consumer revision.
-export const V1_VLLM_SERVING_MAX = {
-  contextTokens: 65_536,
-  maxSequences: 2,
-  batchTokens: 4096,
-  startupTimeoutSeconds: 3600,
-} as const;
-
-/** Memory rules v1 applies when it starts a vLLM service, at the pinned v1 consumer revision. */
-export const V1_VLLM_MEMORY = {
-  /** v1's default KV cache size inside a fixed budget. */
-  kvCacheGiB: 8,
-  /** What v1 requires beyond the weights and the KV cache. */
-  runtimeGiB: 2,
-  /** The host memory v1's `dgx-spark` profile requires, and the least it keeps free. */
-  spark: { hostMemoryGiB: 118, hostReserveGiB: 28 },
-} as const;
-
 export interface V1Alpha1VllmService {
   readonly kind: "vllm";
   readonly authentication: "bearer";
-  readonly hardware: V1Alpha1VllmHardware;
+  readonly hardware: Readonly<{
+    profile: string;
+    architecture?: string;
+    minGpuMemoryBytes?: number;
+  }>;
   readonly container: Readonly<{
     ipc: "host";
     sharedMemoryGiB?: number;
     gpuDevices?: readonly string[];
   }>;
-  /** A digest-pinned placeholder: v0 has no v1 service image. */
+  /** The vLLM image of the selected v1 release, or a digest-pinned placeholder. */
   readonly image: string;
   readonly model: Readonly<{ repository: string; revision: string }>;
   readonly serving: Readonly<{
     modelName: string;
-    mambaBackend?: "flashinfer";
+    mambaBackend?: string;
     enforceEager: boolean;
     toolParser?: string;
     reasoningParser?: string;
     port: number;
-    contextTokens: number;
+    contextTokens?: number;
     maxSequences?: number;
     batchTokens?: number;
     speculativeTokens: 0;
-    startupTimeoutSeconds: number;
+    startupTimeoutSeconds?: number;
   }>;
   readonly memory: Readonly<
     | { gpuMemoryUtilization: number }
@@ -250,15 +206,9 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
   Readonly<{
     harness: V1Alpha1ExportHarness;
     image: Readonly<{ ref: string }>;
-    /** GPUs for the agent's own tools; a model service requests its GPU separately. */
-    gpus?: number;
-    driverConfig?: Readonly<{
-      docker: Readonly<{
-        mounts?: readonly V1Alpha1ExportVolumeMount[];
-        /** CDI names of the GPUs that `gpus` counts. OpenShell picks them when this is omitted. */
-        cdi_devices?: readonly string[];
-      }>;
-    }>;
+    /** GPUs for the agent's own tools. A model service requests its GPU separately. */
+    gpus?: 1;
+    driverConfig?: Readonly<{ docker: Readonly<{ mounts: readonly V1Alpha1ExportVolumeMount[] }> }>;
     serviceExposures?: Readonly<Record<string, V1Alpha1ExportServiceExposure>>;
     agent: Readonly<V1Alpha1ExportAgent>;
   }>;

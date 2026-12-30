@@ -7,7 +7,6 @@ import { normalizeNativeLocalProviderAttachment } from "../../inference/native-l
 import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import" };
 import {
   BoundedTextSchema,
-  NemoClawManagedVllmServingSchema,
   NemoClawOllamaServingSchema,
   CredentialEnvironmentReferenceNameSchema,
   InferenceEndpointSchema,
@@ -45,6 +44,7 @@ import {
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,
 } from "./export-tooling-evidence";
+import type { VllmServiceExport } from "./export-vllm-service";
 import { retainedReadOnlyHostMountDeclarations } from "../../state/registry/host-mount";
 
 export {
@@ -115,48 +115,15 @@ type ObservedExportRegistryKey = (typeof EXPORT_REGISTRY_EVIDENCE_KEYS)[number];
 export type ObservedExportRegistry = DeepReadonly<Pick<SandboxEntry, ObservedExportRegistryKey>>;
 
 /**
- * True for a NemoClaw sandbox whose image was built on the user's machine. Older releases built
- * every image there and recorded no workload. A published image always has a digest.
+ * True for a sandbox whose image NemoClaw built on this machine, as older releases always did.
+ * The export writes v1's own image, so it needs nothing from the local one.
  */
-export function hasLocallyBuiltImage(
-  entry: Pick<ObservedExportRegistry, "fromDockerfile" | "imageTag" | "workload">,
-): boolean {
+export function hasLocallyBuiltImage(entry: ObservedExportRegistry): boolean {
   if (entry.fromDockerfile) return false;
-  return entry.workload === undefined
-    ? !isImmutableImageReference(entry.imageTag)
-    : entry.workload.kind === "legacy-dockerfile";
+  return entry.workload
+    ? entry.workload.kind === "legacy-dockerfile"
+    : !isImmutableImageReference(entry.imageTag);
 }
-
-const PROXY_SETTINGS = ["NEMOCLAW_PROXY_HOST", "NEMOCLAW_PROXY_PORT"];
-/**
- * The settings that a locally built image holds as environment variables, by agent. A published
- * image keeps the same settings in its recorded startup profile instead.
- */
-const BUILT_SANDBOX_SETTINGS: Readonly<Record<string, readonly string[]>> = {
-  openclaw: [
-    ...PROXY_SETTINGS,
-    "NEMOCLAW_AGENT_HEARTBEAT_EVERY",
-    "NEMOCLAW_AGENT_TIMEOUT",
-    "NEMOCLAW_CONTEXT_WINDOW",
-    "NEMOCLAW_EXTRA_AGENTS_JSON_B64",
-    "NEMOCLAW_INFERENCE_INPUTS",
-    "NEMOCLAW_MAX_TOKENS",
-    "NEMOCLAW_OPENCLAW_OTEL",
-    "NEMOCLAW_OPENCLAW_OTEL_ENDPOINT",
-    "NEMOCLAW_OPENCLAW_OTEL_SAMPLE_RATE",
-    "NEMOCLAW_OPENCLAW_OTEL_SERVICE_NAME",
-    "NEMOCLAW_REASONING",
-    "NEMOCLAW_REASONING_EFFORT",
-  ],
-  hermes: [...PROXY_SETTINGS, "NEMOCLAW_CONTEXT_WINDOW"],
-  "langchain-deepagents-code": [...PROXY_SETTINGS, "NEMOCLAW_REASONING_EFFORT"],
-};
-
-export function builtSandboxSettingNames(agent: string | null | undefined): readonly string[] {
-  return BUILT_SANDBOX_SETTINGS[agent ?? ""] ?? [];
-}
-
-export type BuiltSandboxSettings = Readonly<Record<string, string>>;
 
 function hasNativeLocalExportCredential(
   entry: ObservedExportRegistry,
@@ -274,98 +241,13 @@ export interface ObservedExportWebSearchProvider {
   };
 }
 
-const VllmServingIdentitySchema = Type.Object(
-  {
-    id: Type.String({ pattern: "^[a-z][a-z0-9.-]{0,199}$" }),
-    digest: NemoClawManagedVllmServingSchema.properties.catalogDigest,
-  },
-  { additionalProperties: false },
-);
-const VllmParserSchema = Type.String({ pattern: "^[a-z0-9_]+$", maxLength: 80 });
-
-/** Receipt-bound source fields. The ordinary Classic configuration schema is independent. */
-export const ManagedVllmExportServingSchema = Type.Object(
-  {
-    ...NemoClawManagedVllmServingSchema.properties,
-    /** Whether Classic protects the server with a key. The export never includes the key. */
-    authentication: Type.Enum(["none", "bearer"]),
-    profile: VllmServingIdentitySchema,
-    recipe: VllmServingIdentitySchema,
-    model: Type.Object(
-      {
-        id: Type.String({
-          pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$",
-          maxLength: 200,
-        }),
-        revision: NemoClawManagedVllmServingSchema.properties.model.properties.revision,
-        servedName: Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$" }),
-      },
-      { additionalProperties: false },
-    ),
-    hardware: Type.Object(
-      {
-        platform: Type.Enum(["linux", "spark", "station"]),
-        architecture: Type.Enum(["amd64", "arm64"]),
-        /** The GPU name that `nvidia-smi` reports. Only a `linux` host needs it. */
-        gpuName: Type.Optional(Type.String({ pattern: "^[ -~]{1,128}$" })),
-        minGpuMemoryBytes: Type.Optional(
-          Type.Integer({ minimum: 4 * 2 ** 30, maximum: 4 * 2 ** 40 }),
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    container: Type.Object(
-      {
-        ipc: Type.Literal("host"),
-        sharedMemoryGiB: Type.Optional(Type.Integer({ minimum: 1, maximum: 64 })),
-        gpuDevices: Type.Optional(
-          Type.Array(Type.String({ pattern: "^(0|[1-9][0-9]{0,2})$" }), {
-            minItems: 1,
-            maxItems: 1,
-          }),
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    settings: Type.Object(
-      {
-        contextTokens: Type.Integer({ minimum: 8192 }),
-        maxSequences: Type.Optional(Type.Integer({ minimum: 1 })),
-        batchTokens: Type.Optional(Type.Integer({ minimum: 512 })),
-        startupTimeoutSeconds: Type.Integer({ minimum: 60 }),
-        speculativeTokens: Type.Integer({ minimum: 0 }),
-        mambaBackend: Type.Optional(Type.Literal("flashinfer")),
-        toolParser: Type.Optional(VllmParserSchema),
-        reasoningParser: Type.Optional(VllmParserSchema),
-        enforceEager: Type.Boolean(),
-        gpuMemoryUtilization: Type.Number({ minimum: 0.05, maximum: 0.95 }),
-      },
-      { additionalProperties: false },
-    ),
-    /** Catalog download size of the pinned model revision. */
-    modelBytes: Type.Integer({ minimum: 1 }),
-    unmappedArguments: Type.Array(Type.String({ pattern: "^--[a-z][a-z0-9._-]{0,79}$" }), {
-      maxItems: 128,
-    }),
-    mediaLimits: Type.Optional(
-      Type.Record(Type.String({ pattern: "^[a-z]{1,20}$" }), Type.Integer({ minimum: 0 }), {
-        additionalProperties: false,
-      }),
-    ),
-  },
-  { additionalProperties: false },
-);
-export type ManagedVllmExportServing = TypeBoxModule.Type.Static<
-  typeof ManagedVllmExportServingSchema
->;
-
-export interface ObservedManagedVllmRuntime {
-  readonly serving: ManagedVllmExportServing;
+export type ObservedManagedVllmRuntime = VllmServiceExport & {
   readonly containerId: string;
-  readonly imageId: string;
-  readonly networkId: string;
   readonly startedAt: string;
-}
+};
+
+/** The managed vLLM server, or the reason that v1 cannot run it. The command shows the reason. */
+export type ObservedManagedVllm = ObservedManagedVllmRuntime | { readonly unsupported: string };
 
 export interface ObservedExportInference {
   readonly topology: "hosted" | "managed" | "local" | "unknown";
@@ -401,7 +283,6 @@ export type ExportSnapshotReadStage =
   | "gateway-binding"
   | "sandbox-inventory"
   | "sandbox-identity"
-  | "sandbox-settings"
   | "inference-route"
   | "provider-metadata"
   | "web-search-provider"
@@ -410,9 +291,6 @@ export type ExportSnapshotReadStage =
   | "managed-serving"
   | "ollama-serving"
   | "effective-policy";
-
-/** A source that v1 cannot run. The message is shown to the user, so it must hold no private data. */
-export class UnsupportedExportSourceError extends Error {}
 
 /** One complete, untrusted read from all export evidence owners. */
 export type RawExportSnapshot =
@@ -426,8 +304,6 @@ export type RawExportSnapshot =
       sandboxName: string;
       registry: ObservedExportRegistry;
       sandbox: ObservedExportSandboxIdentity;
-      /** Present only when the sandbox image was built on this machine. */
-      builtSettings?: BuiltSandboxSettings;
       gateway: ObservedExportGateway;
       inference: ObservedExportInference;
       webSearchProvider?: ObservedExportWebSearchProvider;
@@ -499,7 +375,11 @@ const ExportInferenceSchema = Type.Union([
       provider: Type.Literal("vllm-local"),
       model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
       api: Type.Literal("openai-completions"),
-      serving: ManagedVllmExportServingSchema,
+      serving: Type.Object({
+        backend: Type.Literal("vllm"),
+        service: Type.Unsafe<VllmServiceExport["service"]>(Type.Object({})),
+        changes: Type.Unsafe<VllmServiceExport["changes"]>(Type.Array(Type.Object({}))),
+      }),
       overrides: Type.Optional(NemoClawInferenceTuningSchema),
     },
     { additionalProperties: false },
@@ -535,12 +415,6 @@ const ExportHostMountSchema = Type.Object(
     target: Type.String({ pattern: "^/sandbox/" }),
     readOnly: Type.Literal(true),
   },
-  { additionalProperties: false },
-);
-
-/** The GPU that Classic gave the agent's tools: one that OpenShell picks, or the named device. */
-const ExportSandboxGpuSchema = Type.Object(
-  { device: Type.Optional(Type.String({ pattern: "^(nvidia\\.com/gpu=)?[A-Za-z0-9:._-]+$" })) },
   { additionalProperties: false },
 );
 
@@ -586,13 +460,16 @@ const exportSourceFields = {
   agentTooling: Type.Optional(VerifiedExportAgentToolingSchema),
   auth: Type.Optional(Type.Object({ method: Type.Literal("api-key") })),
   runtime: Type.Object({ provider: RuntimeProviderSchema }),
+  /** The registry does not hold the agent settings of a sandbox that was built locally. */
+  locallyBuilt: Type.Optional(Type.Literal(true)),
+  /** Classic gave the agent's own tools a GPU: the named device, or one that OpenShell picked. */
+  sandboxGpu: Type.Optional(Type.Object({ device: Type.Optional(Type.String()) })),
   gateway: Type.Object({ name: LocalResourceNameSchema, port: TcpPortSchema }),
   proxy: Type.Optional(NemoClawManagedProxyConfigSchema),
   inference: ExportInferenceSchema,
   observability: Type.Optional(NemoClawOpenClawObservabilitySchema),
   webSearch: Type.Optional(ExportWebSearchSchema),
   hostMounts: Type.Optional(Type.Array(ExportHostMountSchema, { minItems: 1 })),
-  sandboxGpu: Type.Optional(ExportSandboxGpuSchema),
   messaging: Type.Optional(ExportMessagingSchema),
 };
 

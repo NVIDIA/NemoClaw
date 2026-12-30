@@ -3,7 +3,6 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
-import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import {
@@ -14,11 +13,9 @@ import {
   OLLAMA_SERVICE_NAME,
   OPENCLAW_PLUGIN_MOUNT,
   openClawPluginVolume,
-  sandboxGpuDevices,
   VLLM_SERVICE_NAME,
 } from "./export-document";
 import { mapExportInterfaces } from "./export-interfaces";
-import { v1VllmHardware } from "./export-vllm-hardware";
 
 /** A JSON value from the V0 source that is safe to repeat in the export report. */
 export type ExportOmissionValue =
@@ -67,91 +64,32 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
       ),
     );
   }
-  if ("serving" in source.inference && source.inference.serving.backend === "vllm") {
-    found.push(...vllmOmissions(source.inference.serving));
-  }
   if (hasOllamaServing(source)) {
     found.push(...ollamaOmissions(source));
+  } else if ("serving" in source.inference && source.inference.serving.backend === "vllm") {
+    found.push(...source.inference.serving.changes);
   }
   return found;
 }
 
-type VerifiedVllmServing = Extract<
-  Extract<VerifiedExportSource["inference"], { provider: "vllm-local" }>["serving"],
-  { backend: "vllm" }
->;
-
-function vllmMemoryChanges(serving: VerifiedVllmServing): ExportOmission[] {
-  const machine = v1VllmHardware(serving);
-  if ("unsupported" in machine || !("gpuMemoryGiB" in machine.memory)) return [];
-  const { memory } = machine;
-  return [
-    {
-      field: `services.${VLLM_SERVICE_NAME}.memory.gpuMemoryUtilization`,
-      kind: "changed",
-      before: String(serving.settings.gpuMemoryUtilization),
-      after: null,
-      message:
-        "v1 does not accept a GPU memory percentage on this machine. The export sets " +
-        `gpuMemoryGiB to ${memory.gpuMemoryGiB}, which includes a ${memory.kvCacheGiB} GiB KV cache.`,
-    },
-  ];
-}
-
-function vllmOmissions(serving: VerifiedVllmServing): ExportOmission[] {
-  const { settings, unmappedArguments, mediaLimits } = serving;
-  const service = `services.${VLLM_SERVICE_NAME}`;
+function sandboxReview(source: VerifiedExportSource): ExportOmission[] {
   const found: ExportOmission[] = [];
-  if (serving.authentication === "none") {
+  if (source.locallyBuilt) {
     found.push({
-      field: `${service}.authentication`,
-      kind: "changed",
-      before: "none",
-      after: "bearer",
-      message:
-        "Classic runs this model without an API key. The v1 service uses a key that v1 creates.",
-    });
-  }
-  if (settings.speculativeTokens > 0) {
-    found.push({
-      field: `${service}.serving.speculativeTokens`,
-      kind: "changed",
-      before: String(settings.speculativeTokens),
-      after: "0",
-      message:
-        "The v1 export turns off MTP. Enabling MTP requires a compatible v1 recipe and runtime image.",
-    });
-  }
-  for (const name of Object.keys(V1_VLLM_SERVING_MAX) as (keyof typeof V1_VLLM_SERVING_MAX)[]) {
-    const value = settings[name];
-    const limit = V1_VLLM_SERVING_MAX[name];
-    if (value !== undefined && value > limit) {
-      found.push({
-        field: `${service}.serving.${name}`,
-        kind: "changed",
-        before: String(value),
-        after: String(limit),
-        message: `The v1 export caps ${name} at ${limit}.`,
-      });
-    }
-  }
-  found.push(...vllmMemoryChanges(serving));
-  if (serving.container.gpuDevices) {
-    found.push({
-      field: `${service}.container.gpuDevices`,
+      field: "source.image",
       kind: "review",
-      message: "Verify the GPU index on the destination host.",
-      value: serving.container.gpuDevices,
+      message:
+        "NemoClaw built this sandbox's image on this machine, so the export cannot see all of its settings. If you set a proxy, token limit, timeout, OpenTelemetry, or secondary agents when you created it, set them again in v1.",
     });
   }
-  for (const flag of unmappedArguments) {
-    found.push(
-      omitted(
-        `${service}.serving.${flag}`,
-        "v1 has no equivalent setting in this service form.",
-        flag === "--limit-mm-per-prompt" ? mediaLimits : undefined,
-      ),
-    );
+  if (source.sandboxGpu) {
+    const { device } = source.sandboxGpu;
+    found.push({
+      field: "gpus",
+      kind: "review",
+      message: `gpus gives the agent's own tools one GPU, as in Classic. The model does not need it. v1 needs CDI enabled in Docker for this. Remove gpus if the tools do not use a GPU.${device ? " Classic used the GPU named here. To select one in v1, set driverConfig.docker.cdi_devices." : ""}`,
+      ...(device ? { value: device } : {}),
+    });
   }
   return found;
 }
@@ -274,7 +212,7 @@ function serviceImageOmission(backend: "ollama" | "vllm", pins: ExportImagePins)
       {
         field,
         kind: "placeholder",
-        message: `${field} is a placeholder: automatic lookup found no published vLLM image pin. Replace it with the full reference from the release's version-pins.json.`,
+        message: `${field} is a placeholder: automatic lookup found no Agent Configs vllm image pin. Replace it with the vllm image reference and digest from the release's version-pins.json.`,
       },
     ];
   }
@@ -526,31 +464,6 @@ function agentToolingOmissions(
   ];
 }
 
-function sandboxGpuReview(source: VerifiedExportSource): ExportOmission[] {
-  if (!source.sandboxGpu) return [];
-  const devices = sandboxGpuDevices(source);
-  return [
-    {
-      field: "gpus",
-      kind: "review",
-      message:
-        "gpus gives the agent's own tools one GPU, as in Classic. Inference does not need it. v1 gives access to the GPU but not the CUDA libraries, and Docker on the destination host needs CDI enabled. Remove gpus if the agent's tools do not use a GPU.",
-      value: 1,
-    },
-    ...(devices.length > 0
-      ? [
-          {
-            field: "driverConfig.docker.cdi_devices",
-            kind: "review" as const,
-            message:
-              "Verify the GPU name on the destination host. `nvidia-ctk cdi list` prints the names.",
-            value: devices,
-          },
-        ]
-      : []),
-  ];
-}
-
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
@@ -568,7 +481,7 @@ export function exportOmissions(
     ...harnessOmissions(source),
     ...agentToolingOmissions(source, exportedSkillsDir),
     ...hostMountOmissions(source),
-    ...sandboxGpuReview(source),
+    ...sandboxReview(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),

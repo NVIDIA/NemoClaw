@@ -15,13 +15,10 @@ import type {
   V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
-import { normalizeSandboxGpuDeviceForCdi } from "../../onboard/sandbox-gpu-create";
 import type { VerifiedExportSource } from "./export-evidence";
-import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import { mapExportInterfaces } from "./export-interfaces";
 import type { MessagingExport } from "./export-messaging-document";
 import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
-import { v1VllmHardware } from "./export-vllm-hardware";
 
 /** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
@@ -125,58 +122,20 @@ function ollamaService(
   };
 }
 
-function vllmService(
-  source: VerifiedExportSource,
-  imageRef: string | undefined,
-): NonNullable<V1Alpha1Export["spec"]["services"]>[string] {
-  if (!("serving" in source.inference) || source.inference.serving.backend !== "vllm") {
-    throw new Error("Only verified managed vLLM inference can create a vLLM service.");
-  }
-  const { model, hostPort, container, settings } = source.inference.serving;
-  const machine = v1VllmHardware(source.inference.serving);
-  if ("unsupported" in machine) throw new Error(machine.unsupported);
-  return {
-    kind: "vllm",
-    authentication: "bearer",
-    hardware: machine.hardware,
-    container,
-    image: imageRef ?? V1_IMAGE_REF_PLACEHOLDER,
-    model: { repository: model.id, revision: model.revision },
-    serving: {
-      modelName: model.servedName,
-      mambaBackend: settings.mambaBackend,
-      enforceEager: settings.enforceEager,
-      toolParser: settings.toolParser,
-      reasoningParser: settings.reasoningParser,
-      port: hostPort,
-      contextTokens: Math.min(settings.contextTokens, V1_VLLM_SERVING_MAX.contextTokens),
-      ...(settings.maxSequences === undefined
-        ? {}
-        : { maxSequences: Math.min(settings.maxSequences, V1_VLLM_SERVING_MAX.maxSequences) }),
-      ...(settings.batchTokens === undefined
-        ? {}
-        : { batchTokens: Math.min(settings.batchTokens, V1_VLLM_SERVING_MAX.batchTokens) }),
-      speculativeTokens: 0,
-      startupTimeoutSeconds: Math.min(
-        settings.startupTimeoutSeconds,
-        V1_VLLM_SERVING_MAX.startupTimeoutSeconds,
-      ),
-    },
-    memory: machine.memory,
-  };
-}
-
 function exportServices(
   source: VerifiedExportSource,
-  bridgeAddress: string,
-  ollamaProxyImageRef: string,
-  vllmImageRef: string | undefined,
+  { documentUid, ollamaProxyImageRef, vllmImageRef }: ExportConfigBuildIdentity,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
-  if (source.inference.serving.backend === "ollama") {
-    return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress, ollamaProxyImageRef) };
+  const { serving } = source.inference;
+  if (serving.backend === "vllm") {
+    const image = vllmImageRef ?? V1_IMAGE_REF_PLACEHOLDER;
+    return { [VLLM_SERVICE_NAME]: { ...serving.service, image } };
   }
-  return { [VLLM_SERVICE_NAME]: vllmService(source, vllmImageRef) };
+  const image = ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER;
+  return {
+    [OLLAMA_SERVICE_NAME]: ollamaService(source, targetBridgeAddress(documentUid), image),
+  };
 }
 
 const FABRIC_HARNESS_KIND: Readonly<
@@ -504,12 +463,6 @@ export function exportedExplicitPolicy(
   return policy;
 }
 
-/** The CDI name of the GPU that Classic pinned for the agent's tools, or none. */
-export function sandboxGpuDevices(source: VerifiedExportSource): readonly string[] {
-  const device = normalizeSandboxGpuDeviceForCdi(source.sandboxGpu?.device);
-  return device === null ? [] : [device];
-}
-
 function exportSandbox(
   source: VerifiedExportSource,
   providerName: string,
@@ -519,11 +472,6 @@ function exportSandbox(
   integrations: V1Alpha1Export["spec"]["integrations"],
 ): V1Alpha1ExportSandbox {
   const mounts = pluginMounts(source, messaging, documentUid);
-  const gpuDevices = sandboxGpuDevices(source);
-  const docker = {
-    ...(mounts.length > 0 ? { mounts } : {}),
-    ...(gpuDevices.length > 0 ? { cdi_devices: gpuDevices } : {}),
-  };
   return {
     network: {
       policy: {
@@ -535,9 +483,8 @@ function exportSandbox(
       },
     },
     image: { ref: agentImageRef },
-    // Classic asks OpenShell for a GPU without a count, which OpenShell reads as one.
     ...(source.sandboxGpu ? { gpus: 1 } : {}),
-    ...(Object.keys(docker).length > 0 ? { driverConfig: { docker } } : {}),
+    ...(mounts.length > 0 ? { driverConfig: { docker: { mounts } } } : {}),
     ...(Object.keys(messaging.serviceExposures).length > 0
       ? { serviceExposures: messaging.serviceExposures }
       : {}),
@@ -582,12 +529,7 @@ export function buildExportConfig(
   messaging: MessagingExport,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
-  const services = exportServices(
-    source,
-    targetBridgeAddress(identity.documentUid),
-    identity.ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
-    identity.vllmImageRef,
-  );
+  const services = exportServices(source, identity);
   const integrations = exportIntegrations(source, messaging);
   const sandbox = exportSandbox(
     source,

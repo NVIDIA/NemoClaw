@@ -1,0 +1,214 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import type { V1Alpha1VllmService } from "../../config/v1alpha1-export";
+import type { NvidiaPlatform } from "../../inference/nim";
+import type { HostLocalInferenceServingRecipe } from "../../inference/serving/types";
+import type { ExportOmission } from "./export-omissions";
+
+const GIB = 2 ** 30;
+
+/** The highest values that v1 accepts, from v1's configuration schema at v0.1.2. */
+const V1_MAX = {
+  contextTokens: 65_536,
+  maxSequences: 2,
+  batchTokens: 4096,
+  startupTimeoutSeconds: 3600,
+} as const;
+
+/** Memory that v1 needs on the GPU besides the weights, and v1's fixed DGX Spark sizes. */
+const RUNTIME_GIB = 2;
+const KV_CACHE_GIB = 8;
+const SPARK = { hostGiB: 118, hostReserveGiB: 28 } as const;
+
+/** v1's GPU hardware profiles and the product name that each one matches, at v0.1.2. */
+const GPU_PROFILES: Readonly<Record<string, string>> = {
+  gb200: "GB200",
+  gb300: "GB300",
+  gh200: "GH200",
+  h100: "H100",
+  h200: "H200",
+  a100: "A100",
+  a10: "A10",
+  a10g: "A10G",
+  a40: "A40",
+  l4: "L4",
+  l40: "L40",
+  l40s: "L40S",
+  t4: "T4",
+  "rtx-6000-ada": "RTX 6000 Ada",
+  "rtx-pro-6000-blackwell": "RTX PRO 6000 Blackwell",
+  "rtx-3090": "GeForce RTX 3090",
+  "rtx-4090": "GeForce RTX 4090",
+  "rtx-5090": "GeForce RTX 5090",
+};
+
+/** The vLLM server that Classic runs: its catalog recipe and the machine it runs on. */
+export interface ClassicVllm {
+  readonly recipe: HostLocalInferenceServingRecipe;
+  readonly keyless: boolean;
+  readonly platform: NvidiaPlatform;
+  readonly gpuNames: readonly string[];
+  readonly gpuDevices?: readonly string[];
+  readonly gpuMemoryUtilization: number;
+  readonly trustRemoteCode: boolean;
+  readonly port: number;
+}
+
+type Unsupported = { readonly unsupported: string };
+type Machine = Pick<V1Alpha1VllmService, "hardware" | "memory">;
+export type VllmServiceExport = {
+  readonly service: Omit<V1Alpha1VllmService, "image">;
+  readonly changes: readonly ExportOmission[];
+};
+
+function sparkMachine(modelBytes: number, utilization: number): Machine | Unsupported {
+  const { hostGiB, hostReserveGiB } = SPARK;
+  const gpuMemoryGiB = Math.min(Math.floor(hostGiB * utilization), hostGiB - hostReserveGiB);
+  if (modelBytes / GIB + KV_CACHE_GIB + RUNTIME_GIB > gpuMemoryGiB) {
+    return {
+      unsupported: "This vLLM model does not fit the GPU memory that v1 allows on DGX Spark.",
+    };
+  }
+  return {
+    hardware: { profile: "dgx-spark" },
+    memory: { gpuMemoryGiB, kvCacheGiB: KV_CACHE_GIB, hostReserveGiB },
+  };
+}
+
+/**
+ * The machine in v1's terms. `memory` is always set: without it, v1 assumes a 16 GiB budget and
+ * refuses to start a larger model. A percentage also needs a minimum GPU size that fits the model.
+ */
+function v1Machine(vllm: ClassicVllm): Machine | Unsupported {
+  const { recipe, platform, gpuNames, gpuMemoryUtilization } = vllm;
+  const { downloadSizeBytes } = recipe.spec.model;
+  const { architecture, minimumGpuMemoryBytes = 0 } = recipe.spec.runtime;
+  if (platform === "spark") return sparkMachine(downloadSizeBytes, gpuMemoryUtilization);
+  const minGpuMemoryBytes = Math.max(
+    minimumGpuMemoryBytes,
+    Math.ceil((downloadSizeBytes / GIB + RUNTIME_GIB) / gpuMemoryUtilization) * GIB,
+  );
+  const memory = { gpuMemoryUtilization };
+  if (platform === "station") {
+    return { hardware: { profile: "dgx-station", minGpuMemoryBytes }, memory };
+  }
+  const names = [...new Set(gpuNames)];
+  if (names.length > 1) {
+    return {
+      unsupported: `This machine has different GPU models, and the export cannot tell which one vLLM uses: ${names.join(", ")}.`,
+    };
+  }
+  // v1 matches a product name followed by nothing, a space, or a hyphen.
+  const product = `${names[0]?.replace(/^(?:NVIDIA|Tesla) /u, "") ?? ""} `.replaceAll("-", " ");
+  const profile = Object.keys(GPU_PROFILES).find((id) =>
+    product.startsWith(`${GPU_PROFILES[id]} `),
+  );
+  if (!profile) {
+    return { unsupported: `v1 has no hardware profile for this GPU: ${names[0] ?? "unknown"}.` };
+  }
+  return { hardware: { profile, architecture, minGpuMemoryBytes }, memory };
+}
+
+function changed(field: string, before: unknown, after: unknown, message: string): ExportOmission {
+  return {
+    field: `services.vllm.${field}`,
+    kind: "changed",
+    before: String(before),
+    after: String(after),
+    message,
+  };
+}
+
+/** Map the vLLM arguments. The report lists each value above v1's limit and each dropped one. */
+function mapServing(vllm: ClassicVllm) {
+  const { model, serve, readiness } = vllm.recipe.spec;
+  const changes: ExportOmission[] = [];
+  const args = new Map(serve.arguments.map(({ name, value }) => [name, value]));
+  const take = (name: string) => {
+    const value = args.get(name);
+    args.delete(name);
+    return value === undefined ? undefined : String(value);
+  };
+  const capped = (name: keyof typeof V1_MAX, value: string | number | undefined) => {
+    if (value === undefined) return undefined;
+    const max = V1_MAX[name];
+    if (Number(value) > max) {
+      changes.push(changed(`serving.${name}`, value, max, `v1 accepts at most ${max}.`));
+    }
+    return Math.min(Number(value), max);
+  };
+  const serving = {
+    modelName: model.servedName,
+    port: vllm.port,
+    contextTokens: capped("contextTokens", take("--max-model-len")),
+    maxSequences: capped("maxSequences", take("--max-num-seqs")),
+    batchTokens: capped("batchTokens", take("--max-num-batched-tokens")),
+    startupTimeoutSeconds: capped("startupTimeoutSeconds", readiness.timeoutSeconds),
+    speculativeTokens: 0,
+    enforceEager: args.delete("--enforce-eager"),
+    mambaBackend: take("--mamba-backend"),
+    toolParser: take("--tool-call-parser"),
+    reasoningParser: take("--reasoning-parser"),
+  } as const;
+  args.delete("--gpu-memory-utilization");
+  args.delete("--enable-auto-tool-choice");
+  const dropped = [...args].map(([name, value]) =>
+    value === undefined ? name : `${name} ${value}`,
+  );
+  if (vllm.trustRemoteCode) dropped.push("--trust-remote-code");
+  if (dropped.length > 0) {
+    changes.push({
+      field: "services.vllm.serving",
+      kind: "omitted",
+      message: "v1 has no setting for these vLLM arguments in a service that uses hardware.",
+      value: dropped,
+    });
+  }
+  return { serving, changes };
+}
+
+/** Map a Classic vLLM server to a v1 service, and list each setting that v1 changes or drops. */
+export function mapVllmService(vllm: ClassicVllm): VllmServiceExport | Unsupported {
+  const { model, runtime, serve } = vllm.recipe.spec;
+  if (serve.arguments.some(({ name }) => name === "--cpu-offload-gb")) {
+    return {
+      unsupported:
+        "This vLLM model keeps part of its weights in CPU memory. v1 has no setting for that.",
+    };
+  }
+  const machine = v1Machine(vllm);
+  if ("unsupported" in machine) return machine;
+  const { serving, changes } = mapServing(vllm);
+  if (vllm.keyless) {
+    const message = "Classic uses no API key for this model. v1 creates one.";
+    changes.push(changed("authentication", "none", "bearer", message));
+  }
+  if ("gpuMemoryGiB" in machine.memory) {
+    const after = `${machine.memory.gpuMemoryGiB} GiB`;
+    const message = "On DGX Spark, v1 accepts a fixed size and not a percentage.";
+    changes.push(changed("memory", vllm.gpuMemoryUtilization, after, message));
+  }
+  if (vllm.gpuDevices) {
+    changes.push({
+      field: "services.vllm.container.gpuDevices",
+      kind: "review",
+      message: "Check the GPU index on the destination machine.",
+      value: vllm.gpuDevices,
+    });
+  }
+  const sharedMemoryGiB = Math.floor(runtime.sharedMemoryBytes / GIB);
+  const service = {
+    kind: "vllm",
+    authentication: "bearer",
+    ...machine,
+    container: {
+      ipc: "host",
+      ...(sharedMemoryGiB > 0 ? { sharedMemoryGiB } : {}),
+      ...(vllm.gpuDevices ? { gpuDevices: vllm.gpuDevices } : {}),
+    },
+    model: { repository: model.id, revision: model.revision },
+    serving,
+  } as const;
+  return { service, changes };
+}

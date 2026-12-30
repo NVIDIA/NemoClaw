@@ -353,28 +353,14 @@ export function detectNvidiaPlatform(options: DetectNvidiaPlatformOptions = {}):
   return "linux";
 }
 
-export interface HostGpu {
-  readonly index: number;
-  readonly name: string;
-}
-
-// List the NVIDIA GPUs on this host. Returns [] if nvidia-smi is unavailable.
-export function listGpus(): HostGpu[] {
-  const out = captureNvidiaSmi(["--query-gpu=index,name", "--format=csv,noheader,nounits"], {
-    runCaptureImpl: runCapture,
-  });
-  if (!out) return [];
-  const gpus: HostGpu[] = [];
-  for (const line of out.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const idx = trimmed.indexOf(",");
-    if (idx === -1) continue;
-    const index = Number(trimmed.slice(0, idx).trim());
-    const name = trimmed.slice(idx + 1).trim();
-    if (!Number.isNaN(index)) gpus.push({ index, name });
-  }
-  return gpus;
+/** Return the name of each NVIDIA GPU, or [] if nvidia-smi is unavailable. */
+export function listGpuNames(): string[] {
+  const options = { runCaptureImpl: runCapture };
+  const out = captureNvidiaSmi(["--query-gpu=name", "--format=csv,noheader"], options);
+  return out
+    .split("\n")
+    .map((name) => name.trim())
+    .filter(Boolean);
 }
 
 // Return the indices of NVIDIA GPUs whose name matches `pattern`. Returns
@@ -382,9 +368,21 @@ export function listGpus(): HostGpu[] {
 // container to a specific GPU on hosts with mixed configurations (e.g.
 // DGX Station's GB300 alongside other GPUs).
 export function getGpuIndicesByName(pattern: RegExp): number[] {
-  return listGpus()
-    .filter(({ name }) => pattern.test(name))
-    .map(({ index }) => index);
+  const out = captureNvidiaSmi(["--query-gpu=index,name", "--format=csv,noheader,nounits"], {
+    runCaptureImpl: runCapture,
+  });
+  if (!out) return [];
+  const indices: number[] = [];
+  for (const line of out.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const idx = trimmed.indexOf(",");
+    if (idx === -1) continue;
+    const i = Number(trimmed.slice(0, idx).trim());
+    const name = trimmed.slice(idx + 1).trim();
+    if (!Number.isNaN(i) && pattern.test(name)) indices.push(i);
+  }
+  return indices;
 }
 
 export interface NimStatus {

@@ -20,7 +20,7 @@ import { exportMessaging } from "../../domain/config/export-messaging-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
 import { MINIMUM_V1_RELEASE, meetsMinimumV1Release } from "../../domain/config/v1-release";
-import type { V1ImagePin, V1ImagePins } from "../../adapters/config/v1-release-pins";
+import type { V1ImagePin } from "../../adapters/config/v1-release-pins";
 import type {
   YamlExportFailure,
   YamlExportPublication,
@@ -68,10 +68,10 @@ export type ConfigExportResult = Readonly<
 
 export interface ConfigExportDependencies {
   readonly observe: (sandboxName: string) => Promise<ExportObservationResult>;
-  readonly lookupV1ImagePins?: (
+  readonly lookupV1ImagePin?: (
     release: string,
     adapter: V1Alpha1FabricHarnessKind,
-  ) => Promise<V1ImagePins>;
+  ) => Promise<V1ImagePin>;
   readonly latestV1Release?: () => Promise<string | undefined>;
   readonly createDocumentUid: () => NemoClawConfigDocumentUid;
   readonly publish: (path: string, contents: string, force: boolean) => YamlExportPublication;
@@ -97,11 +97,6 @@ export type ConfigExportFailure =
       readonly adapter: V1Alpha1FabricHarnessKind;
       readonly category: Exclude<V1ImagePin["kind"], "pinned">;
     }
-  | {
-      readonly kind: "release-vllm-image";
-      readonly release: string;
-      readonly category: Exclude<V1ImagePin["kind"], "pinned">;
-    }
   | { readonly kind: "release-version"; readonly release: string; readonly minimumRelease: string }
   | {
       readonly kind: "skills-export";
@@ -120,52 +115,22 @@ export type ConfigExportOutcome =
     }
   | { readonly ok: false; readonly failure: ConfigExportFailure };
 
-type ExportImageRefs = {
-  readonly agentImageRef?: string;
-  readonly ollamaProxyImageRef?: string;
-  readonly vllmImageRef?: string;
-};
+type PinnedReleaseImages = Extract<V1ImagePin, { kind: "pinned" }> & { readonly release: string };
 
-type ReleaseImageFailure = Extract<
-  ConfigExportFailure,
-  { kind: "release-image" | "release-vllm-image" }
->;
-
-type ResolvedReleaseImages = {
-  readonly kind: "resolved";
-  readonly release?: string;
-  readonly images: ExportImageRefs;
-};
-
-function missingReleaseImage(
-  release: string,
-  adapter: V1Alpha1FabricHarnessKind,
-  pins: V1ImagePins,
-  includeVllm: boolean,
-): ReleaseImageFailure | undefined {
-  if (pins.agent.kind !== "pinned") {
-    return { kind: "release-image", release, adapter, category: pins.agent.kind };
-  }
-  if (includeVllm && pins.vllm.kind !== "pinned") {
-    return { kind: "release-vllm-image", release, category: pins.vllm.kind };
-  }
-  return undefined;
-}
-
-function selectedReleaseImages(
-  release: string,
-  pins: V1ImagePins,
-  includeVllm: boolean,
-): ResolvedReleaseImages {
-  const agent = pins.agent.kind === "pinned" ? pins.agent : undefined;
-  const vllmImageRef = includeVllm && pins.vllm.kind === "pinned" ? pins.vllm.reference : undefined;
+/** The image references for the document, and which ones the report no longer lists. */
+function releaseImages(image: PinnedReleaseImages | undefined) {
   return {
-    kind: "resolved",
-    release: agent || vllmImageRef ? release : undefined,
-    images: {
-      agentImageRef: agent?.reference,
-      ollamaProxyImageRef: agent?.ollamaProxyReference,
-      vllmImageRef,
+    refs: {
+      ...(image === undefined ? {} : { agentImageRef: image.reference }),
+      ...(image?.ollamaProxyReference === undefined
+        ? {}
+        : { ollamaProxyImageRef: image.ollamaProxyReference }),
+      ...(image?.vllmReference === undefined ? {} : { vllmImageRef: image.vllmReference }),
+    },
+    pins: {
+      agentImage: image !== undefined,
+      ollamaProxyImage: image?.ollamaProxyReference !== undefined,
+      vllmImage: image?.vllmReference !== undefined,
     },
   };
 }
@@ -175,29 +140,26 @@ async function targetV1Release(
   requestedRelease: string | undefined,
   dependencies: ConfigExportDependencies,
 ): Promise<string | undefined> {
-  if (requestedRelease !== undefined || dependencies.lookupV1ImagePins === undefined) {
+  if (requestedRelease !== undefined || dependencies.lookupV1ImagePin === undefined) {
     return requestedRelease;
   }
   return dependencies.latestV1Release?.();
 }
 
-async function resolveV1ExportImages(
-  source: VerifiedExportSource,
+async function resolveV1ExportImage(
+  agent: VerifiedExportSource["agent"],
   requestedRelease: string | undefined,
   release: string | undefined,
-  lookup: ConfigExportDependencies["lookupV1ImagePins"],
-): Promise<ResolvedReleaseImages | ReleaseImageFailure> {
-  if (release === undefined) return { kind: "resolved", images: {} };
-
-  const adapter = exportFabricAdapter(source.agent);
-  const unavailable = { kind: "asset-unavailable" } as const;
-  const pins = (await lookup?.(release, adapter)) ?? { agent: unavailable, vllm: unavailable };
-  const includeVllm = "serving" in source.inference && source.inference.serving.backend === "vllm";
-  const failure =
-    requestedRelease === undefined
-      ? undefined
-      : missingReleaseImage(release, adapter, pins, includeVllm);
-  return failure ?? selectedReleaseImages(release, pins, includeVllm);
+  lookup: ConfigExportDependencies["lookupV1ImagePin"],
+): Promise<
+  PinnedReleaseImages | Extract<ConfigExportFailure, { kind: "release-image" }> | undefined
+> {
+  if (release === undefined) return undefined;
+  const adapter = exportFabricAdapter(agent);
+  const pin = (await lookup?.(release, adapter)) ?? { kind: "asset-unavailable" as const };
+  if (pin.kind === "pinned") return { ...pin, release };
+  if (requestedRelease === undefined) return undefined;
+  return { kind: "release-image", release, adapter, category: pin.kind };
 }
 
 type SkillsExportStepResult =
@@ -288,36 +250,27 @@ async function writeExport(
   };
 }
 
-/** Which release images the document carries, so the report lists only the missing ones. */
-function exportImagePins(images: ExportImageRefs) {
-  return {
-    agentImage: images.agentImageRef !== undefined,
-    ollamaProxyImage: images.ollamaProxyImageRef !== undefined,
-    vllmImage: images.vllmImageRef !== undefined,
-  };
-}
-
 function renderExportPayload(
   request: ConfigExportRequest,
   source: VerifiedExportSource,
-  image: ResolvedReleaseImages,
+  image: PinnedReleaseImages | undefined,
   dependencies: ConfigExportDependencies,
   skillsDir: string | undefined,
 ) {
   const documentUid = dependencies.createDocumentUid();
+  const images = releaseImages(image);
   // The YAML and the report read this one mapping of the channels.
   const messaging = exportMessaging(source);
   const config = buildExportConfig(
     source,
-    { documentName: request.documentName, documentUid, ...image.images },
+    { documentName: request.documentName, documentUid, ...images.refs },
     messaging,
   );
   const rendered = renderCanonicalNemoClawConfig(config);
-  const pins = exportImagePins(image.images);
-  const omissions = exportOmissions(source, documentUid, messaging, pins, skillsDir);
+  const omissions = exportOmissions(source, documentUid, messaging, images.pins, skillsDir);
   // Only documentDigest covers the report comments. specDigest covers the configuration.
   const yaml =
-    renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image.release) +
+    renderExportReportHeader(omissions, config.spec.gateway.target.docker.port, image?.release) +
     rendered.yaml;
   return { yaml, specDigest: rendered.specDigest, omissions };
 }
@@ -344,13 +297,13 @@ export async function runConfigExport(
       },
     };
   }
-  const image = await resolveV1ExportImages(
-    observation.source,
+  const image = await resolveV1ExportImage(
+    observation.source.agent,
     request.v1Release,
     release,
-    dependencies.lookupV1ImagePins,
+    dependencies.lookupV1ImagePin,
   );
-  if (image.kind !== "resolved") return { ok: false, failure: image };
+  if (image?.kind === "release-image") return { ok: false, failure: image };
   const skillsStep = await exportVerifiedSkills(request, observation.source, dependencies);
   if (!skillsStep.ok) return { ok: false, failure: skillsStep.failure };
   const payload = renderExportPayload(

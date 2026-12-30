@@ -101,8 +101,8 @@ export function mockSupportedLiveSource(
 export async function exportLiveSource(
   releaseLookup: Pick<
     ConfigExportDependencies,
-    "lookupV1ImagePins" | "latestV1Release" | "exportSkills"
-  > & { readonly v1Release?: string } = {},
+    "lookupV1ImagePin" | "latestV1Release" | "exportSkills"
+  > = {},
   options: { readonly skillsDir?: string } = {},
 ) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
@@ -116,7 +116,6 @@ export async function exportLiveSource(
       sandboxName: "alpha",
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target: { kind: "stdout" },
-      v1Release: releaseLookup.v1Release,
       skillsDir: options.skillsDir,
     },
     {
@@ -125,8 +124,7 @@ export async function exportLiveSource(
         parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174001"),
       writeStdout,
       publish,
-      lookupV1ImagePins: releaseLookup.lookupV1ImagePins,
-      latestV1Release: releaseLookup.latestV1Release,
+      ...releaseLookup,
       exportSkills,
     },
   );

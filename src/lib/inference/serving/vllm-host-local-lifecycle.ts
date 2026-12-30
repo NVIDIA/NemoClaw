@@ -296,26 +296,6 @@ export class ManagedVllmInspectionError extends Error {
   }
 }
 
-/** Whether a container listens only on loopback and the private bridge, on one host port. */
-export function hasPrivateVllmBindings(
-  bindings: unknown,
-  servingPort: number,
-  bridge: string,
-): boolean {
-  const expectedHosts = new Set(["127.0.0.1", bridge]);
-  return (
-    Array.isArray(bindings) &&
-    bindings.length === 2 &&
-    bindings.every(
-      (binding) =>
-        binding &&
-        typeof binding === "object" &&
-        binding.HostPort === String(servingPort) &&
-        expectedHosts.delete(binding.HostIp),
-    )
-  );
-}
-
 /** Reject unsafe owned bearerless bindings and select their private probe address. */
 export function getLegacyHostLocalManagedVllmBridgeHost(
   servingPort: number,
@@ -419,7 +399,18 @@ export function getLegacyHostLocalManagedVllmBridgeHost(
       ? (ports as Record<string, unknown>)[`${String(HOST_LOCAL_VLLM_CONTAINER_PORT)}/tcp`]
       : null;
   const bridge = resolveManagedVllmBridgeHost(capture, dockerEnv);
-  if (!hasPrivateVllmBindings(bindings, servingPort, bridge)) {
+  const expectedHosts = new Set(["127.0.0.1", bridge]);
+  if (
+    !Array.isArray(bindings) ||
+    bindings.length !== 2 ||
+    !bindings.every(
+      (binding) =>
+        binding &&
+        typeof binding === "object" &&
+        binding.HostPort === String(servingPort) &&
+        expectedHosts.delete(binding.HostIp),
+    )
+  ) {
     throw new UnsafeLegacyVllmBindingsError();
   }
   return bridge;

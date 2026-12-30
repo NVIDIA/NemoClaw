@@ -10,7 +10,6 @@ import {
   buildAgentToolingInspectCommand,
   parseAgentToolingInspectOutput,
 } from "../../../src/lib/adapters/config/live-export-agent-tooling-scripts.ts";
-import type { ImmutableImageReference } from "../../../src/lib/config/model.ts";
 import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
 import {
@@ -100,10 +99,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
     );
 
     const baseRaw = await renderToolingExport("openclaw", undefined, {
-      lookupV1ImagePins: async () => ({
-        agent: { kind: "pinned", reference: OPENCLAW_RELEASE_IMAGE as ImmutableImageReference },
-        vllm: { kind: "no-suitable-pin" },
-      }),
+      lookupV1ImagePin: async () => ({ kind: "pinned", reference: OPENCLAW_RELEASE_IMAGE }),
       latestV1Release: async () => MINIMUM_V1_RELEASE,
     });
     const publishedRaw = options.mutatePublishedRaw ? options.mutatePublishedRaw(baseRaw) : baseRaw;

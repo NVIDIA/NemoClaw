@@ -40,7 +40,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     }),
     version: Flags.string({
       description:
-        "Use the published agent and vLLM images from this Agent Configs release. Defaults to the latest published release.",
+        "Use the published agent image from this Agent Configs release. Defaults to the latest published release.",
     }),
     force: Flags.boolean({
       description: "Replace an existing regular file; refuse symlinks and other file types",
@@ -84,7 +84,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       { exportSandboxSkills },
       { observeStableExportSource },
       { createLiveExportSnapshotReader },
-      { lookupV1ImagePins, latestV1Release },
+      { lookupV1ImagePin, latestV1Release },
       { publishExportFile },
     ] = await Promise.all([
       import("../../lib/actions/config/export"),
@@ -99,7 +99,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       exportSandboxSkills,
       observeStableExportSource,
       createLiveExportSnapshotReader,
-      lookupV1ImagePins,
+      lookupV1ImagePin,
       latestV1Release,
       publishExportFile,
     };
@@ -134,7 +134,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       },
       {
         observe: (sandboxName) => runtime.observeStableExportSource(sandboxName, snapshotReader),
-        lookupV1ImagePins: runtime.lookupV1ImagePins,
+        lookupV1ImagePin: runtime.lookupV1ImagePin,
         latestV1Release: runtime.latestV1Release,
         createDocumentUid: () => parseNemoClawConfigDocumentUid(randomUUID()),
         publish: runtime.publishExportFile,

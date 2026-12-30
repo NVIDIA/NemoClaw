@@ -13,33 +13,32 @@ import { describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { runConfigExport } from "../../actions/config/export";
-import { V1_RELEASE_PINS as latestRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.2-image-pins";
 import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import {
   parseNemoClawConfigDocumentName,
   EXPORTED_VLLM_PROFILE_ID,
-  type ImmutableImageReference,
+  EXPORTED_VLLM_RECIPE_ID,
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
 import { observeManagedVllmForExport } from "../../inference/serving/vllm-export-runtime";
-import { loadServingCatalog } from "../../inference/serving/catalog-loader";
+import { isHostLocalInferenceServingRecipe } from "../../inference/serving/adapter-registry";
+import {
+  loadManagedInferenceCatalog,
+  loadServingCatalog,
+} from "../../inference/serving/catalog-loader";
 import { servingProfileProvenance } from "../../inference/serving/profile-provenance";
 import { applyVllmRuntimeContextWindow } from "../../inference/vllm-runtime-context";
 import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
-import {
-  UnsupportedExportSourceError,
-  type ObservedManagedVllmRuntime,
-} from "../../domain/config/export-evidence";
+import type { ObservedManagedVllmRuntime } from "../../domain/config/export-evidence";
+import { mapVllmService, type VllmServiceExport } from "../../domain/config/export-vllm-service";
 import { buildManagedStartupProfile } from "../../onboard/managed-startup/profile-builder";
 import type { ManagedStartupProfileBuilderInput } from "../../onboard/managed-startup/profile-builder";
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
 import { load as loadRegistry } from "../../state/registry/persistence";
 import type { SandboxEntry } from "../../state/registry/types";
 import { observeStableExportSource } from "../../actions/config/observe-export-source";
-import { dockerContainerInspectFormat, inspectDockerSandboxIdentities } from "../docker/inspect";
 import { captureSanitizedResolvedOpenshell } from "../openshell/sanitized-capture";
 import { createLiveExportSnapshotReader } from "./live-export-source";
-import { lookupV1ImagePins } from "./v1-release-pins";
 import {
   braveProvider,
   readFailureCanary,
@@ -47,54 +46,34 @@ import {
   entry,
   inventory,
 } from "./live-export-source-test-fixture";
-import { hermesImageRef, hermesProfileInput } from "../../domain/config/export-source-test-fixture";
 import { managedBraveProfile } from "../../../../test/fixtures/openshell-provider-profile";
-
-vi.mock("../docker/inspect", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../docker/inspect")>()),
-  dockerContainerInspectFormat: vi.fn(),
-  inspectDockerSandboxIdentities: vi.fn(),
-}));
-
-const latestV1Release = async () => latestRelease.release;
-
-const STATION_PRESET = "vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4";
 
 function mockManagedVllmSource(
   environmentOverrides: NodeJS.ProcessEnv = {},
   webSearch: ManagedStartupProfileBuilderInput["webSearch"] = null,
   toolDisclosure: ManagedStartupProfileBuilderInput["toolDisclosure"] = "progressive",
-  station = false,
-  agent: "openclaw" | "hermes" = "openclaw",
 ) {
-  const hermes = agent === "hermes";
-  const sandboxImageRef = hermes ? hermesImageRef : entry.imageTag;
   const catalog = loadServingCatalog();
-  const provenance = servingProfileProvenance(
-    catalog,
-    station ? STATION_PRESET : EXPORTED_VLLM_PROFILE_ID,
-  );
-  const recipe = catalog.recipes.find(({ metadata }) => metadata.id === provenance.recipe.id)!;
-  const model = recipe.spec.model.servedName!;
-  const runtimeImage = provenance.runtimeImage as ImmutableImageReference;
+  const provenance = servingProfileProvenance(catalog, EXPORTED_VLLM_PROFILE_ID);
+  const recipe = loadManagedInferenceCatalog()
+    .recipes.filter(isHostLocalInferenceServingRecipe)
+    .find(({ metadata }) => metadata.id === EXPORTED_VLLM_RECIPE_ID)!;
+  const model = recipe.spec.model.servedName;
   const inference = resolveManagedStartupInferenceRoute(
-    agent,
+    "openclaw",
     "vllm-local",
     model,
     "openai-completions",
   );
   const environment: NodeJS.ProcessEnv = {};
-  const contextTokens = station ? 49152 : 65536;
-  // This is the onboarding projection of the managed server's /v1/models response.
-  applyVllmRuntimeContextWindow({ data: [{ id: model, max_model_len: contextTokens }] }, model, {
+  // This is the actual onboarding projection of the fixed server's /v1/models response.
+  applyVllmRuntimeContextWindow({ data: [{ id: model, max_model_len: 65536 }] }, model, {
     env: environment,
     logger: { log: vi.fn(), warn: vi.fn() },
   });
   Object.assign(environment, environmentOverrides);
   const built = buildManagedStartupProfile({
     ...startupInput,
-    agent,
-    dashboard: hermes ? hermesProfileInput().dashboard : startupInput.dashboard,
     inference: {
       routeProvider: inference.providerKey,
       upstreamProvider: "vllm-local",
@@ -102,8 +81,8 @@ function mockManagedVllmSource(
       routedBaseUrl: inference.inferenceBaseUrl,
       upstreamEndpointUrl: null,
       api: "openai-completions",
-      primaryModelRef: hermes ? null : inference.primaryModelRef,
-      compatibility: hermes ? null : (inference.inferenceCompat ?? {}),
+      primaryModelRef: inference.primaryModelRef,
+      compatibility: inference.inferenceCompat ?? {},
     },
     webSearch,
     toolDisclosure,
@@ -111,10 +90,7 @@ function mockManagedVllmSource(
   });
   const source: SandboxEntry = {
     ...entry,
-    agent,
-    imageTag: sandboxImageRef,
-    ...(hermes ? { hermesApiPort: 8642 } : {}),
-    messaging: { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(entry.name, agent) },
+    messaging: { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(entry.name) },
     provider: "vllm-local",
     model,
     endpointUrl: "http://host.openshell.internal:18000/v1",
@@ -125,52 +101,22 @@ function mockManagedVllmSource(
     webSearchProvider: webSearch?.provider ?? null,
     workload: {
       ...entry.workload!,
-      reference: sandboxImageRef,
       encodedProfile: built.encodedProfile,
       startupProfileSha256: built.startupProfileSha256,
     } as SandboxEntry["workload"],
   };
   const observed: ObservedManagedVllmRuntime = {
     containerId: "a".repeat(64),
-    imageId: `sha256:${"b".repeat(64)}`,
-    networkId: "c".repeat(64),
     startedAt: "2026-09-10T12:00:00Z",
-    serving: {
-      backend: "vllm",
-      authentication: "bearer",
-      catalogDigest: provenance.catalogDigest,
-      profile: { id: provenance.preset.id, digest: provenance.preset.digest },
-      recipe: { id: provenance.recipe.id, digest: provenance.recipe.digest },
-      model: { ...provenance.model, servedName: model },
-      runtime: { image: { ref: runtimeImage } },
-      hostPort: 18000,
-      hardware: station
-        ? { platform: "station", architecture: "arm64" }
-        : {
-            platform: "linux",
-            architecture: "amd64",
-            gpuName: "NVIDIA RTX PRO 6000 Blackwell Server Edition",
-            minGpuMemoryBytes: 96_000_000_000,
-          },
-      container: { ipc: "host", sharedMemoryGiB: 32, ...(station ? { gpuDevices: ["0"] } : {}) },
-      settings: {
-        contextTokens,
-        maxSequences: 1,
-        batchTokens: station ? 8192 : 4096,
-        startupTimeoutSeconds: station ? 3600 : 1800,
-        speculativeTokens: station ? 3 : 0,
-        mambaBackend: "flashinfer",
-        enforceEager: false,
-        toolParser: station ? "hermes" : "qwen3_coder",
-        reasoningParser: "nemotron_v3",
-        gpuMemoryUtilization: station ? 0.85 : 0.75,
-      },
-      modelBytes: station ? 75_063_319_581 : 21_561_882_284,
-      unmappedArguments: station
-        ? ["--limit-mm-per-prompt", "--chat-template", "--allowed-media-domains"]
-        : [],
-      ...(station ? { mediaLimits: { image: 8, video: 0 } } : {}),
-    },
+    ...(mapVllmService({
+      recipe,
+      keyless: false,
+      platform: "linux",
+      gpuNames: ["NVIDIA RTX PRO 6000 Blackwell"],
+      gpuMemoryUtilization: 0.75,
+      trustRemoteCode: false,
+      port: 18_000,
+    }) as VllmServiceExport),
   };
   mockSupportedLiveSource(3, 3, source);
   vi.mocked(observeManagedVllmForExport).mockReturnValue(observed);
@@ -184,10 +130,7 @@ function mockManagedVllmSource(
     output: `Gateway inference:\n  Provider: vllm-local\n  Model: ${model}\n`,
   });
   const liveSandbox = inventory();
-  Object.assign(liveSandbox.sandbox.spec, {
-    providers: ["vllm-local"],
-    template: { image: sandboxImageRef },
-  });
+  Object.assign(liveSandbox.sandbox.spec, { providers: ["vllm-local"] });
   raw.getSandbox.mockResolvedValue(liveSandbox);
   const credentials = { NEMOCLAW_VLLM_LOCAL_TOKEN: readFailureCanary };
   const localProvider = {
@@ -291,7 +234,6 @@ describe("managed vLLM export pipeline", () => {
     expect(document.spec.services?.vllm).toMatchObject({
       kind: "vllm",
       image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
-      serving: { speculativeTokens: 0 },
     });
     expect(writeStdout.mock.calls[0]![0]).toContain("\n# placeholder services.vllm.image: ");
     expect(document.spec.integrations).toEqual({
@@ -309,209 +251,6 @@ describe("managed vLLM export pipeline", () => {
     });
     expect(search.readCredential).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { hardware: "ARM64 Station", station: true, pins: latestRelease, v1Release: undefined },
-    {
-      hardware: "AMD64 Docker",
-      station: false,
-      pins: latestRelease,
-      v1Release: latestRelease.release,
-    },
-  ])(
-    "exports the selected release's vLLM image on $hardware",
-    async ({ station, pins, v1Release }) => {
-      mockManagedVllmSource({}, null, "progressive", station);
-      const fetchPins = vi.fn(async () => Response.json(pins));
-      vi.stubGlobal("fetch", fetchPins);
-      try {
-        const { result, writeStdout } = await exportLiveSource({
-          v1Release,
-          lookupV1ImagePins,
-          latestV1Release,
-        });
-        expect(result).toMatchObject({ ok: true });
-        const yaml = writeStdout.mock.calls[0]![0];
-        const document = asExportedConfig(YAML.parse(yaml));
-        expect(document.spec.services?.vllm).toMatchObject({ image: pins.components.vllm.image });
-        expect(document.spec.sandboxes.alpha?.image.ref).toBe(
-          pins.agentImages.find(({ adapters }) => adapters.includes("nvidia.fabric.openclaw"))
-            ?.reference,
-        );
-        expect(yaml).toContain(`# release tag="${pins.release}"`);
-        expect(yaml).not.toContain("# placeholder services.vllm.image");
-        expect(fetchPins).toHaveBeenCalledExactlyOnceWith(
-          `https://github.com/NVIDIA/NemoClaw/releases/download/${pins.release}/version-pins.json`,
-          expect.objectContaining({ credentials: "omit" }),
-        );
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    },
-  );
-
-  it.each([
-    {
-      label: "default",
-      v1Release: undefined,
-      outcome: { ok: true },
-      writes: [[expect.stringContaining("# placeholder services.vllm.image:")]],
-    },
-    {
-      label: "explicit",
-      v1Release: latestRelease.release,
-      outcome: {
-        ok: false,
-        failure: {
-          kind: "release-vllm-image",
-          release: latestRelease.release,
-          category: "no-suitable-pin",
-        },
-      },
-      writes: [],
-    },
-  ])(
-    "handles a missing vLLM image pin for the $label release",
-    async ({ v1Release, outcome, writes }) => {
-      mockManagedVllmSource();
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => Response.json({ ...latestRelease, components: {} })),
-      );
-      try {
-        const { result, writeStdout } = await exportLiveSource({
-          v1Release,
-          lookupV1ImagePins,
-          latestV1Release,
-        });
-        expect(result).toMatchObject(outcome);
-        expect(writeStdout.mock.calls).toEqual(writes);
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    },
-  );
-
-  it("lets v1 create the key of a model that Classic runs without one (#15307)", async () => {
-    const { source, observed } = mockManagedVllmSource({}, null, "progressive", true);
-    // Classic records a serving profile only when the user selects one.
-    delete source.servingProfileProvenance;
-    vi.mocked(observeManagedVllmForExport).mockReturnValue({
-      ...observed,
-      serving: { ...observed.serving, authentication: "none" },
-    });
-    const { result, writeStdout } = await exportLiveSource();
-    expect(result).toMatchObject({ ok: true });
-    const yaml = writeStdout.mock.calls[0]![0];
-    expect(asExportedConfig(YAML.parse(yaml)).spec.services?.vllm).toMatchObject({
-      authentication: "bearer",
-      hardware: { profile: "dgx-station" },
-    });
-    expect(yaml).toContain('# changed services.vllm.authentication before="none" after="bearer":');
-    expect(yaml).not.toContain(readFailureCanary);
-  });
-
-  it("exports the vLLM deployment and default sandbox GPU of a Hermes sandbox (#15307)", async () => {
-    const { source } = mockManagedVllmSource({}, null, "progressive", false, "hermes");
-    // Onboarding turns the sandbox GPU on by default when the host has an NVIDIA GPU.
-    Object.assign(source, { sandboxGpuEnabled: true, sandboxGpuDevice: null });
-    const { result, writeStdout } = await exportLiveSource();
-    expect(result).toMatchObject({ ok: true });
-    const { spec } = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
-    expect(spec.services?.vllm).toMatchObject({ kind: "vllm", authentication: "bearer" });
-    expect(spec.sandboxes.alpha).toMatchObject({
-      gpus: 1,
-      harness: { kind: "nvidia.fabric.hermes" },
-    });
-  });
-
-  it("exports the same YAML when Classic built the Station sandbox image locally (#15307)", async () => {
-    const context = { NEMOCLAW_CONTEXT_WINDOW: "262144" };
-    const { source } = mockManagedVllmSource(context, null, "progressive", true, "hermes");
-    const published = await exportLiveSource();
-    const reference = "nemoclaw-sandbox-local:alpha-1798604054365";
-    const { sandbox } = inventory();
-    Object.assign(source, {
-      imageTag: reference,
-      workload: { schemaVersion: 1, kind: "legacy-dockerfile", reference, shared: false },
-    });
-    Object.assign(sandbox.spec, { providers: ["vllm-local"], template: { image: reference } });
-    raw.getSandbox.mockResolvedValue({ sandbox });
-    vi.mocked(inspectDockerSandboxIdentities).mockReturnValue({
-      status: "observed",
-      rows: [
-        {
-          id: "d".repeat(64),
-          managedBy: "openshell",
-          workspace: "default",
-          sandboxId: sandbox.metadata.id,
-        },
-      ],
-      malformedRows: 0,
-    });
-    vi.mocked(dockerContainerInspectFormat).mockReturnValue('"NEMOCLAW_CONTEXT_WINDOW=262144"\n');
-    const local = await exportLiveSource();
-    expect(local.result).toMatchObject({ ok: true });
-    const spec = (exported: typeof local) =>
-      asExportedConfig(YAML.parse(exported.writeStdout.mock.calls[0]![0])).spec;
-    expect(spec(local)).toEqual(spec(published));
-    expect(spec(local).services?.vllm).toMatchObject({ hardware: { profile: "dgx-station" } });
-    expect(local.writeStdout.mock.calls[0]![0]).not.toContain(reference);
-  });
-
-  it.each([
-    ["openclaw", "131072"],
-    ["hermes", undefined],
-  ] as const)(
-    "takes the context from the vLLM server when a rebuilt %s sandbox recorded %s (#15307)",
-    async (agent, contextWindow) => {
-      // A rebuild from a locally built image does not record the server's context again.
-      const recorded = { NEMOCLAW_CONTEXT_WINDOW: contextWindow };
-      mockManagedVllmSource(recorded, null, "progressive", false, agent);
-      const { result, writeStdout } = await exportLiveSource();
-      expect(result).toMatchObject({ ok: true });
-      const { spec } = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
-      expect(spec.services?.vllm).toMatchObject({ serving: { contextTokens: 65536 } });
-    },
-  );
-
-  it("exports receipt-bound ARM64 vLLM settings and reports changed serving options", async () => {
-    const { source } = mockManagedVllmSource({}, null, "progressive", true);
-    const { result, writeStdout } = await exportLiveSource();
-    expect(result).toMatchObject({ ok: true });
-    const yaml = writeStdout.mock.calls[0]![0];
-    const document = asExportedConfig(YAML.parse(yaml));
-    expect(document.spec.services?.vllm).toMatchObject({
-      kind: "vllm",
-      hardware: { profile: "dgx-station", minGpuMemoryBytes: 85 * 2 ** 30 },
-      memory: { gpuMemoryUtilization: 0.85 },
-      container: { gpuDevices: ["0"] },
-      model: {
-        repository: source.servingProfileProvenance?.model.id,
-        revision: source.servingProfileProvenance?.model.revision,
-      },
-      serving: {
-        modelName: source.model,
-        port: 18000,
-        contextTokens: 49152,
-        batchTokens: 4096,
-        speculativeTokens: 0,
-        toolParser: "hermes",
-      },
-    });
-    expect(document.spec.inferenceProviders["managed-vllm"]).toMatchObject({ serviceRef: "vllm" });
-    expect(yaml).toContain(
-      '# changed services.vllm.serving.batchTokens before="8192" after="4096":',
-    );
-    expect(yaml).toContain(
-      '# changed services.vllm.serving.speculativeTokens before="3" after="0":',
-    );
-    expect(yaml).toContain("# omitted services.vllm.serving.--chat-template:");
-    expect(yaml).toContain(
-      '# omitted services.vllm.serving.--limit-mm-per-prompt value={"image":8,"video":0}:',
-    );
-    expect(yaml).not.toContain(readFailureCanary);
   });
 
   it.each([
@@ -579,6 +318,64 @@ describe("managed vLLM export pipeline", () => {
     },
   );
 
+  it.each([
+    { label: "a recorded local image", workload: { kind: "legacy-dockerfile" } as const },
+    { label: "no recorded image", workload: undefined },
+  ])("exports a sandbox that was built on this machine with $label (#15307)", async (built) => {
+    const { source } = mockManagedVllmSource();
+    vi.mocked(loadRegistry).mockReturnValue({
+      sandboxes: {
+        alpha: {
+          ...source,
+          imageTag: "nemoclaw-sandbox-local:alpha-1798604054365",
+          workload: built.workload as SandboxEntry["workload"],
+          dashboardPort: 18_790,
+          sandboxGpuEnabled: true,
+          sandboxGpuDevice: "nvidia.com/gpu=1",
+        },
+      },
+      defaultSandbox: null,
+    });
+    const vllmReference = `ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:${"d".repeat(64)}`;
+    const { result, writeStdout } = await exportLiveSource({
+      latestV1Release: async () => "v0.1.2",
+      lookupV1ImagePin: async () => ({
+        kind: "pinned",
+        reference: `ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:${"c".repeat(64)}`,
+        vllmReference,
+      }),
+    });
+    expect(result).toMatchObject({ ok: true });
+    const yaml = writeStdout.mock.calls[0]![0];
+    const { spec } = asExportedConfig(YAML.parse(yaml));
+    expect(spec.services?.vllm?.image).toBe(vllmReference);
+    // The registry does not hold the agent settings, so the export writes no guess for them.
+    expect(spec.sandboxes.alpha).toMatchObject({
+      gpus: 1,
+      image: { ref: expect.stringContaining("/v1/openclaw@") },
+      harness: { settings: { interfaces: { dashboard: { port: 18_790 } } } },
+    });
+    expect(spec.sandboxes.alpha!.harness).not.toHaveProperty("runtime");
+    expect(spec.sandboxes.alpha!.agent.inference.routes[0]!.overrides).toEqual({
+      model: source.model,
+    });
+    expect(yaml).toContain("\n# review source.image: ");
+    expect(yaml).toContain('\n# review gpus value="nvidia.com/gpu=1": ');
+    expect(yaml).not.toContain("placeholder");
+  });
+
+  it("shows why v1 cannot run the vLLM server", async () => {
+    mockManagedVllmSource();
+    const unsupported = "v1 has no hardware profile for this GPU: NVIDIA RTX A6000.";
+    vi.mocked(observeManagedVllmForExport).mockReturnValue({ unsupported });
+    const { result, writeStdout } = await exportLiveSource();
+    expect(result).toMatchObject({
+      failure: { findings: [{ category: "unsupported", diagnostic: unsupported }] },
+    });
+    expect(writeStdout).not.toHaveBeenCalled();
+    expect(raw.getProvider).not.toHaveBeenCalled();
+  });
+
   it("qualifies the fixed vLLM runtime when the registry omits profile provenance", async () => {
     const fixture = mockManagedVllmSource();
     const source: SandboxEntry = { ...fixture.source };
@@ -599,7 +396,6 @@ describe("managed vLLM export pipeline", () => {
         },
       },
     });
-    expect(observeManagedVllmForExport).toHaveBeenCalledWith(undefined);
     expect(raw.getProviderProfile).not.toHaveBeenCalled();
   });
 
@@ -735,45 +531,6 @@ describe("managed vLLM export pipeline", () => {
       findings: [expect.objectContaining({ category: "unstable-source" })],
     });
     expect(raw.getProviderProfile).not.toHaveBeenCalled();
-  });
-
-  it("refuses a GPU that v1 has no hardware profile for", async () => {
-    const f = mockManagedVllmSource();
-    const { serving } = f.observed;
-    vi.mocked(observeManagedVllmForExport).mockReturnValue({
-      ...f.observed,
-      serving: { ...serving, hardware: { ...serving.hardware, gpuName: "NVIDIA B200" } },
-    });
-    const exported = await exportLiveSource();
-    expect(exported.result).toMatchObject({
-      ok: false,
-      failure: {
-        findings: [
-          {
-            category: "unsupported",
-            diagnostic: "v1 has no hardware profile for this GPU: NVIDIA B200.",
-          },
-        ],
-      },
-    });
-    expect(exported.writeStdout).not.toHaveBeenCalled();
-  });
-
-  it("shows why v1 cannot run the vLLM deployment", async () => {
-    mockManagedVllmSource();
-    vi.mocked(observeManagedVllmForExport).mockImplementation(() => {
-      throw new UnsupportedExportSourceError("This vLLM model runs across two machines.");
-    });
-    const exported = await exportLiveSource();
-    expect(exported.result).toMatchObject({
-      ok: false,
-      failure: {
-        findings: [
-          { category: "unsupported", diagnostic: "This vLLM model runs across two machines." },
-        ],
-      },
-    });
-    expect(exported.writeStdout).not.toHaveBeenCalled();
   });
 
   it("contains runtime failures before provider metadata or publication", async () => {

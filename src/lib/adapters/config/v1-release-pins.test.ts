@@ -3,10 +3,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
-import { V1_RELEASE_PINS as olderRelease } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
-import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.2-image-pins";
+import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
-import type { ImmutableImageReference } from "../../config/model";
 import type { V1Alpha1Export } from "../../config/v1alpha1-export";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../domain/config/export-document";
 import {
@@ -14,16 +12,13 @@ import {
   hermesSnapshot,
   snapshot as openclawSnapshot,
 } from "../../domain/config/export-source-test-fixture";
-import { lookupV1ImagePins } from "./v1-release-pins";
+import { lookupV1ImagePin } from "./v1-release-pins";
 
-const { release } = V1_RELEASE_PINS;
+const release = "v0.1.2";
+const exportPins = { ...V1_RELEASE_PINS, release };
 const latestV1Release = async () => release;
 const adapter = "nvidia.fabric.hermes";
 const { reference } = V1_RELEASE_PINS.agentImages[0]!;
-const pinnedAgent = {
-  agent: { kind: "pinned", reference: reference as ImmutableImageReference },
-  vllm: { kind: "no-suitable-pin" },
-} as const;
 const snapshot = hermesSnapshot();
 const pinsUrl = `https://github.com/NVIDIA/NemoClaw/releases/download/${release}/version-pins.json`;
 const exportCases = [
@@ -39,10 +34,10 @@ describe("minimum Agent Configs version for Classic exports", () => {
       ["default", "explicit"].map((selection) => ({ target, selection })),
     ),
   )("refuses older $selection target $target", async ({ target, selection }) => {
-    const lookup = vi.fn(async () => pinnedAgent);
+    const lookup = vi.fn(async () => ({ kind: "pinned", reference }) as const);
     const exported = await exportSnapshots([braveSnapshot()], undefined, undefined, {
       v1Release: selection === "explicit" ? target : undefined,
-      lookupV1ImagePins: lookup,
+      lookupV1ImagePin: lookup,
       latestV1Release: async () => target,
     });
 
@@ -62,7 +57,7 @@ describe("minimum Agent Configs version for Classic exports", () => {
   )("exports web search for $selection target $target", async ({ target, selection }) => {
     const exported = await exportSnapshots([braveSnapshot()], undefined, undefined, {
       v1Release: selection === "explicit" ? target : undefined,
-      lookupV1ImagePins: async () => pinnedAgent,
+      lookupV1ImagePin: async () => ({ kind: "pinned", reference }),
       latestV1Release: async () => target,
     });
 
@@ -75,7 +70,7 @@ describe("minimum Agent Configs version for Classic exports", () => {
       [braveSnapshot()],
       { kind: "file", outputPath: "/tmp/alpha.yaml", force: true },
       undefined,
-      { v1Release: "v0.1.1", lookupV1ImagePins: vi.fn() },
+      { v1Release: "v0.1.1", lookupV1ImagePin: vi.fn() },
     );
 
     expect(exported.outcome).toEqual({
@@ -99,11 +94,11 @@ describe("Classic export release image pins", () => {
       const fetchPins = vi
         .fn()
         .mockResolvedValueOnce(Response.redirect(asset, 302))
-        .mockResolvedValueOnce(Response.json(V1_RELEASE_PINS));
+        .mockResolvedValueOnce(Response.json(exportPins));
       vi.stubGlobal("fetch", fetchPins);
       const exported = await exportSnapshots([source()], undefined, undefined, {
         v1Release,
-        lookupV1ImagePins,
+        lookupV1ImagePin,
         latestV1Release,
       });
       expect(exported.outcome.ok).toBe(true);
@@ -127,7 +122,7 @@ describe("Classic export release image pins", () => {
     {
       kind: "no-suitable-pin",
       response: () =>
-        Response.json({ ...V1_RELEASE_PINS, agentImages: V1_RELEASE_PINS.agentImages.slice(1) }),
+        Response.json({ ...exportPins, agentImages: V1_RELEASE_PINS.agentImages.slice(1) }),
     },
   ])(
     "keeps the placeholder on default lookup failure and refuses explicit lookup with $kind",
@@ -137,7 +132,7 @@ describe("Classic export release image pins", () => {
         vi.fn(async () => response()),
       );
       const fallback = await exportSnapshots([snapshot], undefined, undefined, {
-        lookupV1ImagePins,
+        lookupV1ImagePin,
         latestV1Release,
       });
       const raw = fallback.writeStdout.mock.calls[0]![0];
@@ -152,7 +147,7 @@ describe("Classic export release image pins", () => {
         [snapshot],
         { kind: "file", outputPath: "/tmp/alpha.yaml", force: true },
         undefined,
-        { v1Release: release, lookupV1ImagePins },
+        { v1Release: release, lookupV1ImagePin },
       );
       expect(refused.outcome).toEqual({
         ok: false,
@@ -164,7 +159,7 @@ describe("Classic export release image pins", () => {
   );
 
   it.each([
-    ["wrong release", { ...V1_RELEASE_PINS, release: "v0.1.0" }],
+    ["wrong release", { ...V1_RELEASE_PINS, release: "v0.1.1" }],
     [
       "mutable image",
       {
@@ -195,54 +190,45 @@ describe("Classic export release image pins", () => {
     ],
   ])("rejects pins with %s", async (_label, pins) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
-    await expect(lookupV1ImagePins(release, adapter)).resolves.toMatchObject({
-      agent: { kind: "no-suitable-pin" },
-    });
+    await expect(lookupV1ImagePin(release, adapter)).resolves.toEqual({ kind: "no-suitable-pin" });
   });
 
-  it.each([
-    ["mismatched version", { ...V1_RELEASE_PINS.components.vllm, version: "v0.1.0" }],
-    ["mutable image", { version: release, image: "ghcr.io/nvidia/nemoclaw/v1/vllm:latest" }],
-    ["different image", { version: release, image: reference }],
-  ])("refuses a vLLM pin with %s", async (_label, vllm) => {
-    const pins = { ...V1_RELEASE_PINS, components: { vllm } };
+  it("reads the vllm pin beside the agent pin", async () => {
+    const vllmReference = `ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:${"d".repeat(64)}`;
+    const pins = { ...exportPins, components: { vllm: { image: vllmReference } } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
-    await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
-      agent: { kind: "pinned", reference },
-      vllm: { kind: "no-suitable-pin" },
-    });
+    await expect(lookupV1ImagePin(release, adapter)).resolves.toMatchObject({ vllmReference });
   });
 
-  const ollamaProxy = olderRelease.components["ollama-proxy"].image;
+  const ollamaProxy = V1_RELEASE_PINS.components["ollama-proxy"].image;
   it.each([
     ["the published image", ollamaProxy, { ollamaProxyReference: ollamaProxy }],
     ["a mutable image", "ghcr.io/nvidia/nemoclaw/v1/ollama-proxy:latest", {}],
     ["a foreign registry", ollamaProxy.replace("ghcr.io", "example.com"), {}],
     ["another image", ollamaProxy.replace("/ollama-proxy@", "/ollama@"), {}],
   ])("reads the ollama-proxy pin only from %s", async (_label, image, expected) => {
-    const pins = { ...V1_RELEASE_PINS, components: { "ollama-proxy": { image } } };
+    const pins = { ...exportPins, components: { "ollama-proxy": { image } } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
-    await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
-      agent: { kind: "pinned", reference, ...expected },
-      vllm: { kind: "no-suitable-pin" },
+    await expect(lookupV1ImagePin(release, adapter)).resolves.toEqual({
+      kind: "pinned",
+      reference,
+      ...expected,
     });
   });
 
   it("does not follow redirects to other origins", async () => {
     const fetchPins = vi.fn().mockResolvedValue(Response.redirect("https://example.com/pins", 302));
     vi.stubGlobal("fetch", fetchPins);
-    await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
-      agent: { kind: "asset-unavailable" },
-      vllm: { kind: "asset-unavailable" },
+    await expect(lookupV1ImagePin(release, adapter)).resolves.toEqual({
+      kind: "asset-unavailable",
     });
     expect(fetchPins).toHaveBeenCalledTimes(1);
   });
 
   it("rejects release pins above the byte limit", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("a".repeat(1024 * 1024 + 1))));
-    await expect(lookupV1ImagePins(release, adapter)).resolves.toEqual({
-      agent: { kind: "asset-unavailable" },
-      vllm: { kind: "asset-unavailable" },
+    await expect(lookupV1ImagePin(release, adapter)).resolves.toEqual({
+      kind: "asset-unavailable",
     });
   });
 });

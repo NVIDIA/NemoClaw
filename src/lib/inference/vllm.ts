@@ -1006,14 +1006,14 @@ export function assertVllmRegistryDigestRef(image: string): void {
   }
 }
 
-export type VllmContainerOwnership =
+type VllmContainerOwnership =
   | { kind: "absent" }
   | { kind: "dual-managed"; containerId: string; running: boolean }
   | { kind: "foreign" }
   | { kind: "managed"; containerId: string; running: boolean }
   | { kind: "unknown" };
 
-export function inspectVllmContainerOwnershipInDockerEnv(
+function inspectVllmContainerOwnershipInDockerEnv(
   containerName: string,
   env: Record<string, string>,
 ): VllmContainerOwnership {

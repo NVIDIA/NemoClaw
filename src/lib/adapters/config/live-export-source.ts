@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import os from "node:os";
 import {
   normalizeNativeLocalProviderAttachment,
   providerContract,
@@ -8,6 +9,7 @@ import {
   resolveExportInferenceSelection,
   type NativeInferenceReceipt,
 } from "./live-export-inference-contract";
+import { isValidNemoClawPort } from "../../config/model";
 
 import { createProviders, type Provider } from "../openshell/providers";
 import { createSynchronousCliOpenShellInferenceRouteObserver } from "../openshell/inference-route-cli";
@@ -19,12 +21,9 @@ import { namedOpenShellGateway } from "../openshell/sandbox-observer";
 import {
   EXPORT_REGISTRY_EVIDENCE_KEYS,
   exportWebSearchBinding,
-  UnsupportedExportSourceError,
 } from "../../domain/config/export-evidence";
 import { deriveHermesToolGatewayProviderName } from "../../domain/mcp-credential-target";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
-import { exportGatewayFor, resolveGatewayBinding } from "./live-export-gateway";
-import { readBuiltSandboxSettings } from "./live-export-sandbox-settings";
 import type {
   ExportSnapshotReadStage,
   ExportSnapshotReader,
@@ -43,6 +42,11 @@ import { observeManagedVllmForExport } from "../../inference/serving/vllm-export
 import { createOllamaExportProbe } from "../../inference/ollama/proxy";
 import { observeOllamaProxy } from "../../inference/ollama/proxy-observation";
 import type { normalizeInferenceSelection } from "../../inference/selection";
+import { resolveGatewayName } from "../../onboard/gateway-binding/identity";
+import {
+  managedGatewayStateRootOwnershipFailure,
+  resolveGatewayStateDirForPort,
+} from "../../onboard/gateway/state-dir";
 import { isSandboxPolicyCredentialFree } from "../../policy/sandbox-policy-validation";
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
 import { load as loadRegistry } from "../../state/registry/persistence";
@@ -55,6 +59,39 @@ function registryEvidence(entry: Readonly<SandboxEntry>): ObservedExportRegistry
     name: entry.name,
     ...Object.fromEntries(EXPORT_REGISTRY_EVIDENCE_KEYS.map((key) => [key, entry[key]])),
   } as ObservedExportRegistry;
+}
+
+function resolveGatewayBinding(entry: Readonly<SandboxEntry>): { name: string; port: number } {
+  const port = entry.gatewayPort;
+  if (!isValidNemoClawPort(port)) {
+    throw new Error("The persisted gateway port is incomplete or invalid.");
+  }
+  const name = resolveGatewayName(port);
+  if (entry.gatewayName !== name) {
+    throw new Error("The persisted gateway name and port disagree.");
+  }
+  return { name, port };
+}
+
+function gatewayFor(entry: Readonly<SandboxEntry>): ObservedExportGateway {
+  const { name, port } = resolveGatewayBinding(entry);
+  const configuredStateDir = process.env.NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR?.trim();
+  const stateDir = resolveGatewayStateDirForPort({
+    configured: configuredStateDir,
+    home: os.homedir(),
+    port,
+  });
+  const stateRootOwned =
+    managedGatewayStateRootOwnershipFailure(
+      { gatewayName: name, gatewayPort: port, stateDir },
+      { allowLegacyManagedState: !configuredStateDir },
+    ) === null;
+  return {
+    name,
+    port,
+    management: stateRootOwned ? "nemoclaw" : "unknown",
+    stateRootOwned,
+  };
 }
 
 function sandboxIdentity(row: Sandbox): ObservedExportSandboxIdentity {
@@ -397,18 +434,6 @@ async function readToolingEvidence(
   return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
 }
 
-function failedRead(stage: ExportSnapshotReadStage, error: unknown): RawExportSnapshot {
-  return error instanceof UnsupportedExportSourceError
-    ? { kind: "read-failed", stage, unsupported: error.message }
-    : { kind: "read-failed", stage };
-}
-
-function managedServingFor(entry: Readonly<SandboxEntry>): ObservedManagedVllmRuntime | undefined {
-  return entry.provider === "vllm-local"
-    ? observeManagedVllmForExport(entry.servingProfileProvenance)
-    : undefined;
-}
-
 async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
   let stage: ExportSnapshotReadStage = "registry";
   const setStage = (nextStage: ExportSnapshotReadStage): void => {
@@ -418,7 +443,7 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
     const entry = loadRegistry().sandboxes[sandboxName] ?? null;
     if (!entry) return { kind: "not-found", sandboxName };
     stage = "gateway-binding";
-    const gateway = exportGatewayFor(entry);
+    const gateway = gatewayFor(entry);
     stage = "sandbox-inventory";
     const budget = createSnapshotBudget();
     const { signal } = budget;
@@ -431,10 +456,11 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
     if (!row) throw new Error("The live sandbox is missing.");
     stage = "sandbox-identity";
     const sandbox = sandboxIdentity(row);
-    stage = "sandbox-settings";
-    const settings = readBuiltSandboxSettings(entry, row.id, budget.deadlineMs);
     stage = "managed-serving";
-    const managedServing = managedServingFor(entry);
+    const managedServing =
+      entry.provider === "vllm-local" ? observeManagedVllmForExport() : undefined;
+    if (managedServing && "unsupported" in managedServing)
+      return { kind: "read-failed", stage, ...managedServing };
     stage = "inference-route";
     const inference = await inferenceFor(entry, setStage, signal, sandbox, managedServing);
     const webSearchProvider = await optionalWebSearchProvider(
@@ -458,15 +484,14 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
       registry: registryEvidence(entry),
       gateway,
       sandbox,
-      ...settings,
       inference,
       ...(webSearchProvider === undefined ? {} : { webSearchProvider }),
       ...toolingEvidence,
       policy,
       configuration,
     };
-  } catch (error) {
-    return failedRead(stage, error);
+  } catch {
+    return { kind: "read-failed", stage };
   }
 }
 
