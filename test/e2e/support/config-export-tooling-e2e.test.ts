@@ -13,6 +13,7 @@ import {
   passingOpenClawToolingEvidence,
   pinnedReleaseLookupFor,
   renderToolingExport,
+  runConcurrentOpenClawStagingOwnershipCheck,
   runInterruptedStagingReconciliationCheck,
   runLiveShellStagingRoundtrip,
   runMockedDeepAgentsToolingLiveFixture,
@@ -701,12 +702,21 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
     expect(runOpenClawInterruptedBackupRecoveryCheck()).toEqual({
       uniquePaths: true,
       run1MarkerRecorded: true,
+      overlapPreservedRun1: true,
       run1BackupConsumed: true,
       run2BackedUpOriginal: true,
       run2MarkerUpdated: true,
       restoredOriginal: true,
       markerRemovedAfterRestore: true,
+      lockRemovedAfterRestore: true,
       run2BackupRemovedAfterRestore: true,
+    });
+
+    expect(await runConcurrentOpenClawStagingOwnershipCheck()).toEqual({
+      secondErrorMentionsSandbox: true,
+      secondMadeNoSandboxCalls: true,
+      lockHeldDuringOverlap: true,
+      lockReleasedAfterFirstRestore: true,
     });
   });
 

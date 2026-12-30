@@ -48,6 +48,83 @@ const COMMAND_TIMEOUT_MS = 120_000;
 const OPENCLAW_CONFIG_PATH = "/sandbox/.openclaw/openclaw.json";
 const OPENCLAW_BACKUP_PREFIX = "nemoclaw-e2e-openclaw-before-tooling-export-";
 const OPENCLAW_RECOVERY_MARKER_NAME = "nemoclaw-e2e-openclaw-tooling-recovery.path";
+const OPENCLAW_STAGING_LOCK_DIR_NAME = "nemoclaw-e2e-openclaw-tooling.lock";
+
+const activeOpenClawStagingLocks = new Set<string>();
+
+function isHostPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+function acquireHostStagingLock(
+  lockDir: string,
+  sandboxName: string,
+  runId: string,
+): { readonly lockFilePath: string; readonly recoveredStaleLock: boolean } {
+  fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+  const key = `${path.resolve(lockDir)}::${sandboxName}`;
+  const safeName = sandboxName.replace(/[^A-Za-z0-9._-]/gu, "_");
+  const lockFilePath = path.join(lockDir, `${safeName}.lock`);
+  if (activeOpenClawStagingLocks.has(key)) {
+    throw new Error(
+      `OpenClaw tooling export staging is already owned by another active run for sandbox '${sandboxName}'`,
+    );
+  }
+  let recoveredStaleLock = false;
+  const payload = JSON.stringify({ pid: process.pid, runId, sandboxName });
+  try {
+    fs.writeFileSync(lockFilePath, payload, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+    let existingPid: number | undefined;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(lockFilePath, "utf8")) as { pid?: unknown };
+      existingPid = typeof parsed.pid === "number" ? parsed.pid : undefined;
+    } catch {
+      existingPid = undefined;
+    }
+    if (existingPid !== undefined && isHostPidAlive(existingPid)) {
+      throw new Error(
+        `OpenClaw tooling export staging is already owned by process ${String(existingPid)} for sandbox '${sandboxName}'`,
+      );
+    }
+    fs.rmSync(lockFilePath, { force: true });
+    fs.writeFileSync(lockFilePath, payload, { flag: "wx", mode: 0o600 });
+    recoveredStaleLock = true;
+  }
+  activeOpenClawStagingLocks.add(key);
+  return { lockFilePath, recoveredStaleLock };
+}
+
+function releaseHostStagingLock(
+  lockDir: string,
+  sandboxName: string,
+  lockFilePath: string,
+  runId: string,
+  restoreSucceeded: boolean,
+): void {
+  const key = `${path.resolve(lockDir)}::${sandboxName}`;
+  activeOpenClawStagingLocks.delete(key);
+  if (restoreSucceeded) {
+    fs.rmSync(lockFilePath, { force: true });
+  } else {
+    try {
+      fs.writeFileSync(
+        lockFilePath,
+        JSON.stringify({ pid: 0, runId, sandboxName, restoreFailed: true }),
+        { mode: 0o600 },
+      );
+    } catch {
+      // Preserve existing lockfile state if rewriting failed.
+    }
+  }
+}
 
 export function buildOpenClawConfigBackupPath(
   backupDir = "/tmp",
@@ -60,24 +137,39 @@ export function buildOpenClawRecoveryMarkerPath(backupDir = "/tmp"): string {
   return `${backupDir}/${OPENCLAW_RECOVERY_MARKER_NAME}`;
 }
 
+export function buildOpenClawStagingLockPath(backupDir = "/tmp"): string {
+  return `${backupDir}/${OPENCLAW_STAGING_LOCK_DIR_NAME}`;
+}
+
+export interface OpenClawBackupScriptOptions {
+  readonly recoverAbandoned?: boolean;
+  readonly runId?: string;
+  readonly sandboxName?: string;
+}
+
+function deriveRunIdFromBackupPath(backupPath: string): string {
+  const base = path.posix.basename(backupPath, ".json");
+  return base.startsWith(OPENCLAW_BACKUP_PREFIX) ? base.slice(OPENCLAW_BACKUP_PREFIX.length) : base;
+}
+
 /**
- * Restore any owned incomplete staging backup recorded by an earlier interrupted
- * run, then create a run-unique backup of `openclaw.json` and atomically record
- * its path in the recovery marker before any mutation begins.
+ * Acquire exclusive sandbox staging ownership before recovering an abandoned
+ * backup or mutating `openclaw.json`. Concurrent runs fail with the sandbox
+ * identity without touching the active owner's backup or recovery record.
  */
 export function buildBackupOpenClawConfigScript(
   configPath = OPENCLAW_CONFIG_PATH,
   backupPath = buildOpenClawConfigBackupPath(),
   backupDir = "/tmp",
+  options: OpenClawBackupScriptOptions = {},
 ): string {
   const markerPath = buildOpenClawRecoveryMarkerPath(backupDir);
+  const lockDirPath = buildOpenClawStagingLockPath(backupDir);
   const ownedPrefix = `${backupDir}/${OPENCLAW_BACKUP_PREFIX}`;
-  return [
-    "set -eu",
-    `cfg=${shellQuote(configPath)}`,
-    `bak=${shellQuote(backupPath)}`,
-    `marker=${shellQuote(markerPath)}`,
-    `owned_prefix=${shellQuote(ownedPrefix)}`,
+  const runId = options.runId ?? deriveRunIdFromBackupPath(backupPath);
+  const sandboxName = options.sandboxName ?? "openclaw";
+  const recoverAbandoned = options.recoverAbandoned === true ? "1" : "0";
+  const restoreOwnedMarkerBlock = [
     'if [ -f "$marker" ] && [ ! -L "$marker" ]; then',
     '  prior="$(cat "$marker")"',
     '  case "$prior" in',
@@ -96,6 +188,28 @@ export function buildBackupOpenClawConfigScript(
     "      ;;",
     "  esac",
     "fi",
+  ];
+  return [
+    "set -eu",
+    `cfg=${shellQuote(configPath)}`,
+    `bak=${shellQuote(backupPath)}`,
+    `marker=${shellQuote(markerPath)}`,
+    `lock_dir=${shellQuote(lockDirPath)}`,
+    'owner_file="${lock_dir}/owner"',
+    `run_id=${shellQuote(runId)}`,
+    `owned_prefix=${shellQuote(ownedPrefix)}`,
+    `recover_abandoned=${shellQuote(recoverAbandoned)}`,
+    'if ! mkdir "$lock_dir" 2>/dev/null; then',
+    '  if [ "$recover_abandoned" != "1" ]; then',
+    `    echo ${shellQuote(`OpenClaw tooling export staging is already owned for sandbox '${sandboxName}'`)} >&2`,
+    "    exit 3",
+    "  fi",
+    ...restoreOwnedMarkerBlock.map((line) => `  ${line}`),
+    '  rm -rf "$lock_dir"',
+    '  mkdir "$lock_dir"',
+    "fi",
+    'printf "%s\\n" "$run_id" > "$owner_file"',
+    ...restoreOwnedMarkerBlock,
     'tmp_bak="${bak}.tmp.$$"',
     'cp -p "$cfg" "$tmp_bak"',
     'mv -f "$tmp_bak" "$bak"',
@@ -106,43 +220,46 @@ export function buildBackupOpenClawConfigScript(
 }
 
 /**
- * Restore `openclaw.json` from the run-unique backup (or an owned recovery
- * record if the backup path was interrupted) and remove the recovery marker
- * only after restoration succeeds.
+ * Restore `openclaw.json` from this owner's run-unique backup and release the
+ * recovery marker and sandbox staging lock only after restoration succeeds.
  */
 export function buildRestoreOpenClawConfigScript(
   configPath = OPENCLAW_CONFIG_PATH,
   backupPath = buildOpenClawConfigBackupPath(),
   backupDir = "/tmp",
+  options: Pick<OpenClawBackupScriptOptions, "runId"> = {},
 ): string {
   const markerPath = buildOpenClawRecoveryMarkerPath(backupDir);
-  const ownedPrefix = `${backupDir}/${OPENCLAW_BACKUP_PREFIX}`;
+  const lockDirPath = buildOpenClawStagingLockPath(backupDir);
+  const runId = options.runId ?? deriveRunIdFromBackupPath(backupPath);
   return [
     "set -eu",
     `cfg=${shellQuote(configPath)}`,
     `bak=${shellQuote(backupPath)}`,
     `marker=${shellQuote(markerPath)}`,
-    `owned_prefix=${shellQuote(ownedPrefix)}`,
+    `lock_dir=${shellQuote(lockDirPath)}`,
+    'owner_file="${lock_dir}/owner"',
+    `run_id=${shellQuote(runId)}`,
+    'if [ -d "$lock_dir" ] && [ ! -L "$lock_dir" ]; then',
+    '  current_owner=""',
+    '  if [ -f "$owner_file" ] && [ ! -L "$owner_file" ]; then',
+    '    current_owner="$(cat "$owner_file")"',
+    "  fi",
+    '  if [ -n "$current_owner" ] && [ "$current_owner" != "$run_id" ]; then',
+    "    exit 0",
+    "  fi",
+    "fi",
     'if [ -f "$bak" ] && [ ! -L "$bak" ]; then',
     '  mv -f "$bak" "$cfg"',
     '  rm -f "$marker"',
     'elif [ -f "$marker" ] && [ ! -L "$marker" ]; then',
     '  recorded="$(cat "$marker")"',
-    '  case "$recorded" in',
-    '    "${owned_prefix}"*.json)',
-    '      recorded_base="${recorded#"$owned_prefix"}"',
-    '      case "$recorded_base" in',
-    '        */*|*..*) echo "refusing invalid OpenClaw recovery backup path" >&2; exit 1 ;;',
-    "      esac",
-    '      if [ -f "$recorded" ] && [ ! -L "$recorded" ]; then',
-    '        mv -f "$recorded" "$cfg"',
-    "      fi",
-    '      rm -f "$marker"',
-    "      ;;",
-    "    *)",
-    '      echo "refusing unowned OpenClaw recovery backup path" >&2; exit 1',
-    "      ;;",
-    "  esac",
+    '  if [ "$recorded" = "$bak" ]; then',
+    '    rm -f "$marker"',
+    "  fi",
+    "fi",
+    'if [ -d "$lock_dir" ] && [ ! -L "$lock_dir" ]; then',
+    '  rm -rf "$lock_dir"',
     "fi",
   ].join("\n");
 }
@@ -153,6 +270,7 @@ export interface OpenClawToolingConfigExportLiveInput {
   readonly env: NodeJS.ProcessEnv;
   readonly expectedSkillPath: string;
   readonly host: HostCliClient;
+  readonly lockDir?: string;
   readonly mcpServerUrl?: string;
   readonly policyReader?: OpenShellSandboxPolicyReader;
   readonly policyWriter?: OpenShellSandboxPolicyWriter;
@@ -368,11 +486,16 @@ export async function verifyOpenClawToolingConfigExportLive(
   const gatewayTarget = namedOpenShellGateway(
     entry?.gatewayName ?? input.env.OPENSHELL_GATEWAY ?? "nemoclaw",
   );
-  const backupPath = buildOpenClawConfigBackupPath("/tmp", randomUUID());
+  const runId = randomUUID();
+  const backupPath = buildOpenClawConfigBackupPath("/tmp", runId);
+  const hostLockDir =
+    input.lockDir ??
+    path.join(input.env.HOME ?? os.tmpdir(), ".nemoclaw", "e2e-openclaw-tooling-locks");
+  let hostLock: { readonly lockFilePath: string; readonly recoveredStaleLock: boolean } | null =
+    null;
   let mcpAdded = false;
   let bridgePolicyRewritten = false;
   let originalBridgePolicyYaml: string | null = null;
-  let configBackedUp = false;
   let raw = "";
   let partialEvidence: Omit<
     OpenClawToolingConfigExportPublishedEvidence,
@@ -382,13 +505,15 @@ export async function verifyOpenClawToolingConfigExportLive(
   const cleanupDiagnostics: string[] = [];
 
   try {
-    // Record backup reconciliation before the remote command so transport
-    // interruption after the remote copy still triggers cleanup restoration.
-    configBackedUp = true;
+    hostLock = acquireHostStagingLock(hostLockDir, input.sandboxName, runId);
     const backupConfig = await input.sandbox.execShell(
       input.sandboxName,
       trustedSandboxShellScript(
-        buildBackupOpenClawConfigScript(OPENCLAW_CONFIG_PATH, backupPath, "/tmp"),
+        buildBackupOpenClawConfigScript(OPENCLAW_CONFIG_PATH, backupPath, "/tmp", {
+          recoverAbandoned: hostLock.recoveredStaleLock,
+          runId,
+          sandboxName: input.sandboxName,
+        }),
       ),
       {
         artifactName: "openclaw-tooling-backup-openclaw-json",
@@ -651,12 +776,13 @@ export async function verifyOpenClawToolingConfigExportLive(
         );
       }
     }
-    if (configBackedUp) {
+    if (hostLock !== null) {
+      let configRestored = false;
       try {
         const restored = await input.sandbox.execShell(
           input.sandboxName,
           trustedSandboxShellScript(
-            buildRestoreOpenClawConfigScript(OPENCLAW_CONFIG_PATH, backupPath, "/tmp"),
+            buildRestoreOpenClawConfigScript(OPENCLAW_CONFIG_PATH, backupPath, "/tmp", { runId }),
           ),
           {
             artifactName: "openclaw-tooling-restore-openclaw-json",
@@ -668,10 +794,20 @@ export async function verifyOpenClawToolingConfigExportLive(
           cleanupDiagnostics.push(
             `restore openclaw.json exited ${String(restored.exitCode)}: ${sanitizeDiagnostic(resultText(restored), allSecrets)}`,
           );
+        } else {
+          configRestored = true;
         }
       } catch (error) {
         cleanupDiagnostics.push(
           `restore openclaw.json failed: ${sanitizeDiagnostic(error instanceof Error ? error.message : String(error), allSecrets)}`,
+        );
+      } finally {
+        releaseHostStagingLock(
+          hostLockDir,
+          input.sandboxName,
+          hostLock.lockFilePath,
+          runId,
+          configRestored,
         );
       }
     }

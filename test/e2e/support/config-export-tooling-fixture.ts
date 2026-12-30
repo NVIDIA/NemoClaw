@@ -71,6 +71,7 @@ import {
   buildBackupOpenClawConfigScript,
   buildOpenClawConfigBackupPath,
   buildOpenClawRecoveryMarkerPath,
+  buildOpenClawStagingLockPath,
   buildRestoreOpenClawConfigScript,
   verifyOpenClawToolingConfigExportLive,
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
@@ -1310,43 +1311,207 @@ export function runOpenClawInterruptedBackupRecoveryCheck() {
 
   try {
     const markerPath = buildOpenClawRecoveryMarkerPath(backupDir);
+    const lockPath = buildOpenClawStagingLockPath(backupDir);
     const run1Backup = buildOpenClawConfigBackupPath(backupDir, "run-1");
     const run2Backup = buildOpenClawConfigBackupPath(backupDir, "run-2");
+    const concurrentBackup = buildOpenClawConfigBackupPath(backupDir, "concurrent-2");
 
-    // Run 1 creates its unique backup and recovery marker, stages openclaw.json,
-    // and then dies abruptly before its finally restore can execute.
-    execFileSync("bash", ["-c", buildBackupOpenClawConfigScript(cfgPath, run1Backup, backupDir)], {
-      encoding: "utf8",
-    });
+    // Run 1 acquires the sandbox lock, creates its unique backup and recovery marker,
+    // and stages openclaw.json.
+    execFileSync(
+      "bash",
+      [
+        "-c",
+        buildBackupOpenClawConfigScript(cfgPath, run1Backup, backupDir, {
+          runId: "run-1",
+          sandboxName: "alpha",
+        }),
+      ],
+      { encoding: "utf8" },
+    );
     const run1MarkerRecorded = fs.readFileSync(markerPath, "utf8").trim() === run1Backup;
     fs.writeFileSync(cfgPath, staged, "utf8");
 
-    // Run 2 detects the incomplete owned backup on startup, restores the original
-    // openclaw.json before creating its own unique backup, then restores cleanly.
-    execFileSync("bash", ["-c", buildBackupOpenClawConfigScript(cfgPath, run2Backup, backupDir)], {
-      encoding: "utf8",
-    });
+    // A concurrent overlapping staging attempt without abandoned-owner recovery must fail
+    // naming the sandbox without restoring or deleting Run 1's backup, marker, or lock.
+    const overlapping = spawnSync(
+      "bash",
+      [
+        "-c",
+        buildBackupOpenClawConfigScript(cfgPath, concurrentBackup, backupDir, {
+          recoverAbandoned: false,
+          runId: "concurrent-2",
+          sandboxName: "alpha",
+        }),
+      ],
+      { encoding: "utf8" },
+    );
+    const overlappingRestore = spawnSync(
+      "bash",
+      [
+        "-c",
+        buildRestoreOpenClawConfigScript(cfgPath, concurrentBackup, backupDir, {
+          runId: "concurrent-2",
+        }),
+      ],
+      { encoding: "utf8" },
+    );
+    const overlapPreservedRun1 =
+      overlapping.status === 3 &&
+      overlapping.stderr.includes("alpha") &&
+      overlappingRestore.status === 0 &&
+      fs.existsSync(run1Backup) &&
+      fs.existsSync(lockPath) &&
+      fs.readFileSync(markerPath, "utf8").trim() === run1Backup &&
+      fs.readFileSync(cfgPath, "utf8") === staged;
+
+    // After Run 1 is confirmed dead/abandoned, Run 2 recovers the incomplete owned backup
+    // on startup, restores the original openclaw.json before creating its own unique backup,
+    // then restores cleanly and releases both marker and lock.
+    execFileSync(
+      "bash",
+      [
+        "-c",
+        buildBackupOpenClawConfigScript(cfgPath, run2Backup, backupDir, {
+          recoverAbandoned: true,
+          runId: "run-2",
+          sandboxName: "alpha",
+        }),
+      ],
+      { encoding: "utf8" },
+    );
     const run2BackedUpOriginal = fs.readFileSync(run2Backup, "utf8") === original;
     const run2MarkerUpdated = fs.readFileSync(markerPath, "utf8").trim() === run2Backup;
     const run1BackupConsumed = !fs.existsSync(run1Backup);
 
     fs.writeFileSync(cfgPath, staged, "utf8");
-    execFileSync("bash", ["-c", buildRestoreOpenClawConfigScript(cfgPath, run2Backup, backupDir)], {
-      encoding: "utf8",
-    });
+    execFileSync(
+      "bash",
+      ["-c", buildRestoreOpenClawConfigScript(cfgPath, run2Backup, backupDir, { runId: "run-2" })],
+      { encoding: "utf8" },
+    );
 
     return {
       uniquePaths: run1Backup !== run2Backup,
       run1MarkerRecorded,
+      overlapPreservedRun1,
       run1BackupConsumed,
       run2BackedUpOriginal,
       run2MarkerUpdated,
       restoredOriginal: fs.readFileSync(cfgPath, "utf8") === original,
       markerRemovedAfterRestore: !fs.existsSync(markerPath),
+      lockRemovedAfterRestore: !fs.existsSync(lockPath),
       run2BackupRemovedAfterRestore: !fs.existsSync(run2Backup),
     };
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
+  }
+}
+
+export async function runConcurrentOpenClawStagingOwnershipCheck() {
+  const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "nemoclaw-oc-lock-home-"));
+  const lockDir = path.join(home, "locks");
+  const disposables: Array<() => void> = [];
+  let releaseFirst!: () => void;
+  const firstPaused = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let notifyFirstEntered!: () => void;
+  const firstEntered = new Promise<void>((resolve) => {
+    notifyFirstEntered = resolve;
+  });
+  const secondShellCalls: string[] = [];
+
+  try {
+    fs.mkdirSync(path.join(home, ".nemoclaw"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, ".nemoclaw", "sandboxes.json"),
+      JSON.stringify({
+        sandboxes: {
+          alpha: {
+            name: "alpha",
+            agent: "openclaw",
+            credentialEnv: "COMPATIBLE_API_KEY",
+            endpointUrl: "https://inference.example/v1",
+            gatewayName: "nemoclaw",
+            gatewayPort: 8080,
+            workload: { kind: "managed-image", reference: V1_IMAGE_REF_PLACEHOLDER },
+          },
+        },
+      }),
+    );
+
+    const firstPromise = verifyOpenClawToolingConfigExportLive({
+      artifacts: { writeJson: async () => {}, writeText: async () => {} } as never,
+      cleanup: {
+        trackDisposable: (_label: string, fn: () => void) => {
+          disposables.push(fn);
+        },
+      } as never,
+      env: { HOME: home },
+      expectedSkillPath: "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture/SKILL.md",
+      host: { command: async () => ({ exitCode: 0, stdout: "", stderr: "" }) } as never,
+      lockDir,
+      redactionValues: [],
+      releasePins: MOCK_RELEASE_PINS,
+      sandbox: {
+        execShell: async (_name: string, _script: unknown, opts?: { artifactName?: string }) => {
+          if (opts?.artifactName === "openclaw-tooling-backup-openclaw-json") {
+            notifyFirstEntered();
+            await firstPaused;
+            return { exitCode: 1, stdout: "", stderr: "controlled pause exit" };
+          }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      } as never,
+      sandboxName: "alpha",
+    }).catch((error) => (error instanceof Error ? error.message : String(error)));
+
+    await firstEntered;
+
+    let secondError = "";
+    try {
+      await verifyOpenClawToolingConfigExportLive({
+        artifacts: { writeJson: async () => {}, writeText: async () => {} } as never,
+        cleanup: {
+          trackDisposable: (_label: string, fn: () => void) => {
+            disposables.push(fn);
+          },
+        } as never,
+        env: { HOME: home },
+        expectedSkillPath:
+          "/sandbox/.openclaw/workspace/skills/openclaw-skill-cli-fixture/SKILL.md",
+        host: { command: async () => ({ exitCode: 0, stdout: "", stderr: "" }) } as never,
+        lockDir,
+        redactionValues: [],
+        releasePins: MOCK_RELEASE_PINS,
+        sandbox: {
+          execShell: async (_name: string, _script: unknown, opts?: { artifactName?: string }) => {
+            secondShellCalls.push(opts?.artifactName ?? "");
+            return { exitCode: 0, stdout: "", stderr: "" };
+          },
+        } as never,
+        sandboxName: "alpha",
+      });
+    } catch (error) {
+      secondError = error instanceof Error ? error.message : String(error);
+    }
+
+    const lockHeldDuringOverlap = fs.existsSync(path.join(lockDir, "alpha.lock"));
+    releaseFirst();
+    await firstPromise;
+    const lockReleasedAfterFirstRestore = !fs.existsSync(path.join(lockDir, "alpha.lock"));
+
+    return {
+      secondErrorMentionsSandbox:
+        secondError.includes("already owned") && secondError.includes("alpha"),
+      secondMadeNoSandboxCalls: secondShellCalls.length === 0,
+      lockHeldDuringOverlap,
+      lockReleasedAfterFirstRestore,
+    };
+  } finally {
+    for (const dispose of disposables) dispose();
+    fs.rmSync(home, { force: true, recursive: true });
   }
 }
 
