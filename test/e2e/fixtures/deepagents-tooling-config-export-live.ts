@@ -7,6 +7,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import type { ArtifactSink } from "./artifacts.ts";
+import { buildAvailabilityProbeEnv } from "./availability-env.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
 import { resultText, shellQuote } from "./clients/command.ts";
 import type { HostCliClient } from "./clients/host.ts";
@@ -388,4 +389,49 @@ export async function verifyDeepAgentsToolingConfigExportIfSelected(
       `Deep Agents Code live tooling config export verification failed for '${input.targetId}'`,
     );
   }
+}
+
+export interface RegistryTargetConfigExportInput<
+  TTarget extends { readonly id: string },
+  TInstance extends { readonly sandboxName: string },
+  TEvidence extends { readonly classification: ConfigExportClassification },
+> {
+  readonly artifacts: ArtifactSink;
+  readonly cleanup: CleanupRegistry;
+  readonly configExportValidation: {
+    readonly from: (target: TTarget, instance: TInstance) => Promise<TEvidence>;
+  };
+  readonly env?: NodeJS.ProcessEnv;
+  readonly host: HostCliClient;
+  readonly instance: TInstance;
+  readonly sandbox: SandboxClient;
+  readonly secrets: { readonly redactionValues: () => readonly string[] };
+  readonly target: TTarget;
+  readonly verifyDeepAgentsTooling?: typeof verifyDeepAgentsToolingConfigExportIfSelected;
+}
+
+/**
+ * Target-path owner for registry-selected config export validation: runs the
+ * base automatic config export validator and, when the Deep Agents Code target
+ * publishes a successful export, runs the live Deep Agents tooling/MCP export
+ * verifier and fails the target if it does not pass.
+ */
+export async function validateRegistryTargetConfigExport<
+  TTarget extends { readonly id: string },
+  TInstance extends { readonly sandboxName: string },
+  TEvidence extends { readonly classification: ConfigExportClassification },
+>(input: RegistryTargetConfigExportInput<TTarget, TInstance, TEvidence>): Promise<TEvidence> {
+  const configExport = await input.configExportValidation.from(input.target, input.instance);
+  await (input.verifyDeepAgentsTooling ?? verifyDeepAgentsToolingConfigExportIfSelected)({
+    artifacts: input.artifacts,
+    cleanup: input.cleanup,
+    configExportClassification: configExport.classification,
+    env: input.env ?? buildAvailabilityProbeEnv(),
+    host: input.host,
+    redactionValues: input.secrets.redactionValues(),
+    sandbox: input.sandbox,
+    sandboxName: input.instance.sandboxName,
+    targetId: input.target.id,
+  });
+  return configExport;
 }

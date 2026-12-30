@@ -39,6 +39,7 @@ import {
   buildBackupAndStageConflictScript,
   buildRemoveLegacyConflictScript,
   buildRestoreDeepAgentsToolingScript,
+  validateRegistryTargetConfigExport,
   verifyDeepAgentsToolingConfigExportIfSelected,
   verifyDeepAgentsToolingConfigExportLive,
 } from "../fixtures/deepagents-tooling-config-export-live.ts";
@@ -67,6 +68,10 @@ import {
   OPENCLAW_TOOLING_REMOTE_URL,
   OPENCLAW_TOOLING_STDIO_SERVER,
   type OpenClawToolingConfigExportPublishedEvidence,
+  buildBackupOpenClawConfigScript,
+  buildOpenClawConfigBackupPath,
+  buildOpenClawRecoveryMarkerPath,
+  buildRestoreOpenClawConfigScript,
   verifyOpenClawToolingConfigExportLive,
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
 
@@ -243,6 +248,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   readonly endpointUrl?: string;
   readonly mutatePublishedRaw?: (raw: string) => string;
   readonly driftedSucceeds?: boolean;
+  readonly backupInterruptsAfterCopy?: boolean;
   readonly stageToolingFails?: boolean;
   readonly restoreFails?: boolean;
   readonly mcpRemoveFails?: boolean;
@@ -258,6 +264,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
   const writtenText: Array<{ name: string; content: string }> = [];
   const hostCalls: string[][] = [];
   const sandboxShellCalls: string[] = [];
+  const sandboxShellArtifacts: string[] = [];
   const policyWriteDocuments: string[] = [];
 
   try {
@@ -400,10 +407,19 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
         } as unknown as Parameters<typeof verifyOpenClawToolingConfigExportLive>[0]["policyWriter"],
         redactionValues: ["nvapi-testHostedInferenceKey999"],
         sandbox: {
-          execShell: async (_sandboxName: string, script: unknown) => {
+          execShell: async (
+            _sandboxName: string,
+            script: unknown,
+            opts?: { artifactName?: string },
+          ) => {
             shellCount += 1;
             const text = String(script);
+            const artifact = opts?.artifactName ?? "";
             sandboxShellCalls.push(text);
+            sandboxShellArtifacts.push(artifact);
+            if (shellCount === 1 && options.backupInterruptsAfterCopy) {
+              throw new Error("backup transport dropped after remote copy");
+            }
             if (shellCount === 2 && options.stageToolingFails) {
               return {
                 exitCode: 1,
@@ -413,7 +429,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
                 stderr: "stage failed after backup",
               };
             }
-            if (text.includes("mv -f") && options.restoreFails) {
+            if (artifact === "openclaw-tooling-restore-openclaw-json" && options.restoreFails) {
               return {
                 exitCode: 1,
                 signal: null,
@@ -448,6 +464,7 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       writtenText,
       hostCalls,
       sandboxShellCalls,
+      sandboxShellArtifacts,
       policyWriteDocuments,
     };
   } finally {
@@ -1272,5 +1289,144 @@ export function buildHermesMcpExpectationFixture(
         },
       },
     },
+  };
+}
+
+export function runOpenClawInterruptedBackupRecoveryCheck() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-backup-recovery-"));
+  const cfgPath = path.join(root, "openclaw.json");
+  const backupDir = path.join(root, "tmp");
+  fs.mkdirSync(backupDir, { recursive: true });
+  const original = JSON.stringify({ tools: { codeMode: false }, mcp: { servers: {} } }, null, 2);
+  const staged = JSON.stringify(
+    {
+      tools: { codeMode: true },
+      mcp: { servers: { "remote-docs": { url: OPENCLAW_TOOLING_REMOTE_URL } } },
+    },
+    null,
+    2,
+  );
+  fs.writeFileSync(cfgPath, original, "utf8");
+
+  try {
+    const markerPath = buildOpenClawRecoveryMarkerPath(backupDir);
+    const run1Backup = buildOpenClawConfigBackupPath(backupDir, "run-1");
+    const run2Backup = buildOpenClawConfigBackupPath(backupDir, "run-2");
+
+    // Run 1 creates its unique backup and recovery marker, stages openclaw.json,
+    // and then dies abruptly before its finally restore can execute.
+    execFileSync("bash", ["-c", buildBackupOpenClawConfigScript(cfgPath, run1Backup, backupDir)], {
+      encoding: "utf8",
+    });
+    const run1MarkerRecorded = fs.readFileSync(markerPath, "utf8").trim() === run1Backup;
+    fs.writeFileSync(cfgPath, staged, "utf8");
+
+    // Run 2 detects the incomplete owned backup on startup, restores the original
+    // openclaw.json before creating its own unique backup, then restores cleanly.
+    execFileSync("bash", ["-c", buildBackupOpenClawConfigScript(cfgPath, run2Backup, backupDir)], {
+      encoding: "utf8",
+    });
+    const run2BackedUpOriginal = fs.readFileSync(run2Backup, "utf8") === original;
+    const run2MarkerUpdated = fs.readFileSync(markerPath, "utf8").trim() === run2Backup;
+    const run1BackupConsumed = !fs.existsSync(run1Backup);
+
+    fs.writeFileSync(cfgPath, staged, "utf8");
+    execFileSync("bash", ["-c", buildRestoreOpenClawConfigScript(cfgPath, run2Backup, backupDir)], {
+      encoding: "utf8",
+    });
+
+    return {
+      uniquePaths: run1Backup !== run2Backup,
+      run1MarkerRecorded,
+      run1BackupConsumed,
+      run2BackedUpOriginal,
+      run2MarkerUpdated,
+      restoredOriginal: fs.readFileSync(cfgPath, "utf8") === original,
+      markerRemovedAfterRestore: !fs.existsSync(markerPath),
+      run2BackupRemovedAfterRestore: !fs.existsSync(run2Backup),
+    };
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+}
+
+export async function runMockedRegistryTargetDeepAgentsConfigExport(options: {
+  readonly targetId: string;
+  readonly classification: "success" | "expected-refusal" | "no-usable-sandbox";
+  readonly conflictPublishes?: boolean;
+}) {
+  const disposables: Array<() => void> = [];
+  const writtenJson: Array<{ name: string; payload: unknown }> = [];
+  const hostCalls: string[][] = [];
+  const sandboxShellCalls: string[] = [];
+  const publishedRaw = await renderDeepAgentsLiveFixtureExport();
+  let exportCount = 0;
+
+  let returnedClassification: string | null = null;
+  let errorMessage: string | null = null;
+  try {
+    const result = await validateRegistryTargetConfigExport({
+      artifacts: {
+        writeJson: async (name: string, payload: unknown) => {
+          writtenJson.push({ name, payload });
+        },
+        writeText: async () => {},
+      } as never,
+      cleanup: {
+        trackDisposable: (_label: string, fn: () => void) => {
+          disposables.push(fn);
+        },
+      } as never,
+      configExportValidation: {
+        from: async () => ({ classification: options.classification }),
+      },
+      env: {},
+      host: {
+        command: async (_bin: string, args: string[]) => {
+          hostCalls.push(args);
+          exportCount += 1;
+          const outPath = args[args.indexOf("--output") + 1]!;
+          if (exportCount === 1 && !options.conflictPublishes) {
+            return {
+              exitCode: 2,
+              signal: null,
+              timedOut: false,
+              stdout: "",
+              stderr:
+                "Config export failed (drifted).\nspec.sandboxes[].agent.mcp.servers (drifted): duplicate server names.",
+            };
+          }
+          fs.writeFileSync(outPath, publishedRaw);
+          return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+        },
+      } as never,
+      instance: { sandboxName: "alpha" },
+      sandbox: {
+        execShell: async (_name: string, _script: unknown, opts?: { artifactName?: string }) => {
+          sandboxShellCalls.push(opts?.artifactName ?? "");
+          return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+        },
+      } as never,
+      secrets: { redactionValues: () => ["nvapi-testHostedInferenceKey999"] },
+      target: { id: options.targetId },
+      verifyDeepAgentsTooling: async (verifierInput) =>
+        verifyDeepAgentsToolingConfigExportIfSelected({
+          ...verifierInput,
+          releasePins: MOCK_RELEASE_PINS,
+        }),
+    });
+    returnedClassification = result.classification;
+  } catch (error) {
+    errorMessage = error instanceof Error ? error.message : String(error);
+  } finally {
+    for (const dispose of disposables) dispose();
+  }
+
+  return {
+    returnedClassification,
+    errorMessage,
+    hostCalls,
+    sandboxShellCalls,
+    writtenJson,
   };
 }

@@ -18,6 +18,8 @@ import {
   runMockedDeepAgentsToolingLiveFixture,
   runMockedHermesToolingLiveFixture,
   runMockedOpenClawToolingLiveFixture,
+  runMockedRegistryTargetDeepAgentsConfigExport,
+  runOpenClawInterruptedBackupRecoveryCheck,
   runPreexistingFixtureSkillOwnershipCheck,
   toolingSnapshot,
 } from "./config-export-tooling-fixture.ts";
@@ -672,5 +674,81 @@ describe("E2E config export tooling schema and live fixture contracts (#15306)",
       hermesError: "hermes stage transport interrupted",
       hermesDirAbsent: true,
     });
+  });
+
+  it("restores original OpenClaw config after interruption immediately following remote backup", async () => {
+    mocks.load.mockReturnValue({
+      sandboxes: {
+        alpha: {
+          name: "alpha",
+          agent: "openclaw",
+          credentialEnv: "COMPATIBLE_API_KEY",
+          endpointUrl: "https://inference.example/v1",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+        },
+      },
+    });
+    const interrupted = await runMockedOpenClawToolingLiveFixture({
+      backupInterruptsAfterCopy: true,
+    });
+    expect(interrupted.error?.message).toContain("backup transport dropped after remote copy");
+    expect(interrupted.sandboxShellArtifacts).toEqual([
+      "openclaw-tooling-backup-openclaw-json",
+      "openclaw-tooling-restore-openclaw-json",
+    ]);
+
+    expect(runOpenClawInterruptedBackupRecoveryCheck()).toEqual({
+      uniquePaths: true,
+      run1MarkerRecorded: true,
+      run1BackupConsumed: true,
+      run2BackedUpOriginal: true,
+      run2MarkerUpdated: true,
+      restoredOriginal: true,
+      markerRemovedAfterRestore: true,
+      run2BackupRemovedAfterRestore: true,
+    });
+  });
+
+  it("invokes Deep Agents live tooling verification from the registry target path and propagates failures", async () => {
+    const passed = await runMockedRegistryTargetDeepAgentsConfigExport({
+      targetId: "ubuntu-repo-cloud-langchain-deepagents-code",
+      classification: "success",
+    });
+    expect(passed.errorMessage).toBeNull();
+    expect(passed.returnedClassification).toBe("success");
+    expect(passed.hostCalls).toHaveLength(2);
+    expect(passed.sandboxShellCalls).toEqual([
+      "deepagents-tooling-backup-and-stage",
+      "deepagents-tooling-clear-legacy-conflict",
+      "deepagents-tooling-restore",
+    ]);
+    expect(passed.writtenJson[0]?.name).toBe("deepagents-tooling-config-export-live-evidence.json");
+
+    const failed = await runMockedRegistryTargetDeepAgentsConfigExport({
+      targetId: "ubuntu-repo-cloud-langchain-deepagents-code",
+      classification: "success",
+      conflictPublishes: true,
+    });
+    expect(failed.errorMessage).toContain(
+      "Deep Agents Code live tooling config export verification failed for 'ubuntu-repo-cloud-langchain-deepagents-code'",
+    );
+    expect(failed.returnedClassification).toBeNull();
+
+    const skippedRefusal = await runMockedRegistryTargetDeepAgentsConfigExport({
+      targetId: "ubuntu-repo-cloud-langchain-deepagents-code",
+      classification: "expected-refusal",
+    });
+    expect(skippedRefusal.errorMessage).toBeNull();
+    expect(skippedRefusal.hostCalls).toHaveLength(0);
+    expect(skippedRefusal.sandboxShellCalls).toHaveLength(0);
+
+    const skippedOtherTarget = await runMockedRegistryTargetDeepAgentsConfigExport({
+      targetId: "ubuntu-repo-cloud-openclaw",
+      classification: "success",
+    });
+    expect(skippedOtherTarget.errorMessage).toBeNull();
+    expect(skippedOtherTarget.hostCalls).toHaveLength(0);
+    expect(skippedOtherTarget.sandboxShellCalls).toHaveLength(0);
   });
 });

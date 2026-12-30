@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,7 +24,7 @@ import {
 import { load } from "../../../src/lib/state/registry/persistence.ts";
 import type { ArtifactSink } from "./artifacts.ts";
 import type { CleanupRegistry } from "./cleanup.ts";
-import { resultText } from "./clients/command.ts";
+import { resultText, shellQuote } from "./clients/command.ts";
 import type { HostCliClient } from "./clients/host.ts";
 import { type SandboxClient, trustedSandboxShellScript } from "./clients/sandbox.ts";
 import { expectedExportImageRef, type ReleasePinSource } from "./config-export-image-evidence.ts";
@@ -45,7 +46,106 @@ export const OPENCLAW_TOOLING_MISSING_STDIO_SCRIPT = "/sandbox/missing-notes.mjs
 
 const COMMAND_TIMEOUT_MS = 120_000;
 const OPENCLAW_CONFIG_PATH = "/sandbox/.openclaw/openclaw.json";
-const OPENCLAW_CONFIG_BACKUP_PATH = "/tmp/nemoclaw-e2e-openclaw-before-tooling-export.json";
+const OPENCLAW_BACKUP_PREFIX = "nemoclaw-e2e-openclaw-before-tooling-export-";
+const OPENCLAW_RECOVERY_MARKER_NAME = "nemoclaw-e2e-openclaw-tooling-recovery.path";
+
+export function buildOpenClawConfigBackupPath(
+  backupDir = "/tmp",
+  runId: string = randomUUID(),
+): string {
+  return `${backupDir}/${OPENCLAW_BACKUP_PREFIX}${runId}.json`;
+}
+
+export function buildOpenClawRecoveryMarkerPath(backupDir = "/tmp"): string {
+  return `${backupDir}/${OPENCLAW_RECOVERY_MARKER_NAME}`;
+}
+
+/**
+ * Restore any owned incomplete staging backup recorded by an earlier interrupted
+ * run, then create a run-unique backup of `openclaw.json` and atomically record
+ * its path in the recovery marker before any mutation begins.
+ */
+export function buildBackupOpenClawConfigScript(
+  configPath = OPENCLAW_CONFIG_PATH,
+  backupPath = buildOpenClawConfigBackupPath(),
+  backupDir = "/tmp",
+): string {
+  const markerPath = buildOpenClawRecoveryMarkerPath(backupDir);
+  const ownedPrefix = `${backupDir}/${OPENCLAW_BACKUP_PREFIX}`;
+  return [
+    "set -eu",
+    `cfg=${shellQuote(configPath)}`,
+    `bak=${shellQuote(backupPath)}`,
+    `marker=${shellQuote(markerPath)}`,
+    `owned_prefix=${shellQuote(ownedPrefix)}`,
+    'if [ -f "$marker" ] && [ ! -L "$marker" ]; then',
+    '  prior="$(cat "$marker")"',
+    '  case "$prior" in',
+    '    "${owned_prefix}"*.json)',
+    '      prior_base="${prior#"$owned_prefix"}"',
+    '      case "$prior_base" in',
+    '        */*|*..*) echo "refusing invalid OpenClaw recovery backup path" >&2; exit 1 ;;',
+    "      esac",
+    '      if [ -f "$prior" ] && [ ! -L "$prior" ]; then',
+    '        mv -f "$prior" "$cfg"',
+    "      fi",
+    '      rm -f "$marker"',
+    "      ;;",
+    "    *)",
+    '      echo "refusing unowned OpenClaw recovery backup path" >&2; exit 1',
+    "      ;;",
+    "  esac",
+    "fi",
+    'tmp_bak="${bak}.tmp.$$"',
+    'cp -p "$cfg" "$tmp_bak"',
+    'mv -f "$tmp_bak" "$bak"',
+    'tmp_marker="${marker}.tmp.$$"',
+    'printf "%s\\n" "$bak" > "$tmp_marker"',
+    'mv -f "$tmp_marker" "$marker"',
+  ].join("\n");
+}
+
+/**
+ * Restore `openclaw.json` from the run-unique backup (or an owned recovery
+ * record if the backup path was interrupted) and remove the recovery marker
+ * only after restoration succeeds.
+ */
+export function buildRestoreOpenClawConfigScript(
+  configPath = OPENCLAW_CONFIG_PATH,
+  backupPath = buildOpenClawConfigBackupPath(),
+  backupDir = "/tmp",
+): string {
+  const markerPath = buildOpenClawRecoveryMarkerPath(backupDir);
+  const ownedPrefix = `${backupDir}/${OPENCLAW_BACKUP_PREFIX}`;
+  return [
+    "set -eu",
+    `cfg=${shellQuote(configPath)}`,
+    `bak=${shellQuote(backupPath)}`,
+    `marker=${shellQuote(markerPath)}`,
+    `owned_prefix=${shellQuote(ownedPrefix)}`,
+    'if [ -f "$bak" ] && [ ! -L "$bak" ]; then',
+    '  mv -f "$bak" "$cfg"',
+    '  rm -f "$marker"',
+    'elif [ -f "$marker" ] && [ ! -L "$marker" ]; then',
+    '  recorded="$(cat "$marker")"',
+    '  case "$recorded" in',
+    '    "${owned_prefix}"*.json)',
+    '      recorded_base="${recorded#"$owned_prefix"}"',
+    '      case "$recorded_base" in',
+    '        */*|*..*) echo "refusing invalid OpenClaw recovery backup path" >&2; exit 1 ;;',
+    "      esac",
+    '      if [ -f "$recorded" ] && [ ! -L "$recorded" ]; then',
+    '        mv -f "$recorded" "$cfg"',
+    "      fi",
+    '      rm -f "$marker"',
+    "      ;;",
+    "    *)",
+    '      echo "refusing unowned OpenClaw recovery backup path" >&2; exit 1',
+    "      ;;",
+    "  esac",
+    "fi",
+  ].join("\n");
+}
 
 export interface OpenClawToolingConfigExportLiveInput {
   readonly artifacts: ArtifactSink;
@@ -268,6 +368,7 @@ export async function verifyOpenClawToolingConfigExportLive(
   const gatewayTarget = namedOpenShellGateway(
     entry?.gatewayName ?? input.env.OPENSHELL_GATEWAY ?? "nemoclaw",
   );
+  const backupPath = buildOpenClawConfigBackupPath("/tmp", randomUUID());
   let mcpAdded = false;
   let bridgePolicyRewritten = false;
   let originalBridgePolicyYaml: string | null = null;
@@ -281,10 +382,13 @@ export async function verifyOpenClawToolingConfigExportLive(
   const cleanupDiagnostics: string[] = [];
 
   try {
+    // Record backup reconciliation before the remote command so transport
+    // interruption after the remote copy still triggers cleanup restoration.
+    configBackedUp = true;
     const backupConfig = await input.sandbox.execShell(
       input.sandboxName,
       trustedSandboxShellScript(
-        `set -eu; cp ${OPENCLAW_CONFIG_PATH} ${OPENCLAW_CONFIG_BACKUP_PATH}`,
+        buildBackupOpenClawConfigScript(OPENCLAW_CONFIG_PATH, backupPath, "/tmp"),
       ),
       {
         artifactName: "openclaw-tooling-backup-openclaw-json",
@@ -297,7 +401,6 @@ export async function verifyOpenClawToolingConfigExportLive(
         `backing up OpenClaw config failed: ${sanitizeDiagnostic(resultText(backupConfig), allSecrets)}`,
       );
     }
-    configBackedUp = true;
 
     const stageTooling = await input.sandbox.execShell(
       input.sandboxName,
@@ -553,7 +656,7 @@ export async function verifyOpenClawToolingConfigExportLive(
         const restored = await input.sandbox.execShell(
           input.sandboxName,
           trustedSandboxShellScript(
-            `set -eu; mv -f ${OPENCLAW_CONFIG_BACKUP_PATH} ${OPENCLAW_CONFIG_PATH}`,
+            buildRestoreOpenClawConfigScript(OPENCLAW_CONFIG_PATH, backupPath, "/tmp"),
           ),
           {
             artifactName: "openclaw-tooling-restore-openclaw-json",
