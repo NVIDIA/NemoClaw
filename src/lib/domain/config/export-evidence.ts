@@ -243,6 +243,8 @@ const VllmParserSchema = Type.String({ pattern: "^[a-z0-9_]+$", maxLength: 80 })
 export const ManagedVllmExportServingSchema = Type.Object(
   {
     ...NemoClawManagedVllmServingSchema.properties,
+    /** Whether Classic protects the server with a key. The export never includes the key. */
+    authentication: Type.Enum(["none", "bearer"]),
     profile: VllmServingIdentitySchema,
     recipe: VllmServingIdentitySchema,
     model: Type.Object(
@@ -298,7 +300,7 @@ export const ManagedVllmExportServingSchema = Type.Object(
     ),
     /** Catalog download size of the pinned model revision. */
     modelBytes: Type.Integer({ minimum: 1 }),
-    unmappedArguments: Type.Array(Type.String({ pattern: "^--[a-z][a-z0-9-]{0,79}$" }), {
+    unmappedArguments: Type.Array(Type.String({ pattern: "^--[a-z][a-z0-9._-]{0,79}$" }), {
       maxItems: 128,
     }),
     mediaLimits: Type.Optional(

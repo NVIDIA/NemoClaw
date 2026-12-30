@@ -10,6 +10,7 @@ import { servingCatalogDigest } from "./catalog";
 import { managedInferenceDigest } from "./catalog-integrity";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loader";
 import { servingProfileProvenance } from "./profile-provenance";
+import { hostLocalVllmPreset } from "../../../../test/helpers/host-local-vllm-command";
 import { runtimeAuthFingerprint } from "./runtime-auth-fingerprint";
 import {
   HOST_LOCAL_VLLM_AUTH_LABEL,
@@ -30,6 +31,9 @@ const imageId = `sha256:${"b".repeat(64)}`;
 const stationPreset = "vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4";
 const rtxPro6000 = "NVIDIA RTX PRO 6000 Blackwell Server Edition";
 const musePreset = "vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4";
+const stationQwen = "vllm.dgx-station-gb300.single.qwen3-6-27b-fp8";
+const sparkQwen = "vllm.dgx-spark-gb10.single.qwen3-6-27b-fp8";
+const nanoPreset = "vllm.linux-amd64-nvidia.single.nemotron-3-nano-4b-fp8";
 
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0))
@@ -119,13 +123,26 @@ function fixture(
     capture,
     platform: "linux",
     architecture: architecture === "amd64" ? "x64" : "arm64",
-    gpus: () => [{ index: 0, name: presetId === stationPreset ? "NVIDIA GB300" : rtxPro6000 }],
+    gpus: () => [{ index: 0, name: presetId.includes("gb300") ? "NVIDIA GB300" : rtxPro6000 }],
+    nvidiaPlatform: vi.fn<NonNullable<VllmExportRuntimeOptions["nvidiaPlatform"]>>(() => "linux"),
     ownership: vi.fn<NonNullable<VllmExportRuntimeOptions["ownership"]>>(() => ({
       kind: "unknown",
     })),
     authentication: { stateDir: directory, loadApiKey },
   };
   return { provenance, directory, image, network, container, capture, loadApiKey, options };
+}
+
+/** Classic starts a model without a key with the ownership label only, and writes no receipt. */
+function keylessFixture(...args: Parameters<typeof fixture>) {
+  const f = fixture(...args);
+  fs.unlinkSync(path.join(f.directory, "host-local-vllm-runtime.json"));
+  f.container.Config.Env = [];
+  const labels: Record<string, string> = f.container.Config.Labels;
+  for (const label of Object.keys(labels)) {
+    labels[label] = label === HOST_LOCAL_VLLM_MANAGED_LABEL ? "true" : "";
+  }
+  return f;
 }
 
 describe("managed vLLM export observation", () => {
@@ -242,27 +259,20 @@ describe("managed vLLM export observation", () => {
     );
   });
 
-  const keyless = { HasKey: false, CpuOffload: false };
   it.each([
     { label: "a two-machine model", kind: "dual-managed", message: /two machines/u },
     { label: "a user-started container", kind: "foreign", message: /does not manage/u },
-    { label: "a model without a key", kind: "managed", container: keyless, message: /API key/u },
-    {
-      label: "a model with weights in CPU memory",
-      kind: "managed",
-      container: { ...keyless, CpuOffload: true },
-      message: /CPU memory/u,
-    },
+    { label: "custom settings", kind: "managed", preset: "", message: /custom or older settings/u },
     {
       label: "an unexplained mismatch",
       kind: "managed",
-      container: { HasKey: true, CpuOffload: false },
+      preset: EXPORTED_VLLM_PROFILE_ID,
       message: /could not be verified/u,
     },
     {
       label: "an unreadable container",
       kind: "managed",
-      container: { secret: "private-value" },
+      preset: { secret: "private-value" },
       message: /could not be verified/u,
     },
   ] as const)("explains the refusal of $label", ({ kind, message, ...row }) => {
@@ -272,8 +282,8 @@ describe("managed vLLM export observation", () => {
     f.capture.mockImplementation((args) => {
       const inspected = { image: f.image, network: f.network, container: f.container };
       return JSON.stringify(
-        args[3]!.includes("CpuOffload") && "container" in row
-          ? row.container
+        args[3]!.startsWith("{{$preset") && "preset" in row
+          ? row.preset
           : inspected[args[0] as keyof typeof inspected],
       );
     });
@@ -499,6 +509,109 @@ describe("managed vLLM export observation", () => {
     ).toThrow();
     expect(f.capture).not.toHaveBeenCalled();
     expect(f.loadApiKey).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { preset: nanoPreset, arch: "amd64", platform: "linux", contextTokens: 262_144 },
+    { preset: stationQwen, arch: "arm64", platform: "station", contextTokens: 262_144 },
+    { preset: sparkQwen, arch: "arm64", platform: "spark", contextTokens: 262_144 },
+  ] as const)(
+    "reads $preset, which Classic runs without a key",
+    ({ preset, arch, platform, contextTokens }) => {
+      const f = keylessFixture(preset, arch);
+      f.options.nvidiaPlatform.mockReturnValue(platform);
+      f.capture.mockReturnValueOnce(JSON.stringify(preset));
+      const { serving } = observeManagedVllmForExport(undefined, f.options);
+      expect(serving).toMatchObject({
+        authentication: "none",
+        catalogDigest: f.provenance.catalogDigest,
+        profile: { id: preset, digest: f.provenance.preset.digest },
+        model: f.provenance.model,
+        hostPort: 18000,
+        hardware: { platform, architecture: arch },
+        settings: { contextTokens },
+      });
+      expect(serving.unmappedArguments).toEqual(
+        expect.arrayContaining(["--load-format", "--trust-remote-code"]),
+      );
+      expect(f.loadApiKey).not.toHaveBeenCalled();
+      // DGX Spark and DGX Station run the same command, so only the host's presets are compared.
+      const format = f.capture.mock.calls[0]?.[0][3];
+      expect(format).toContain(
+        `{{if eq . ${JSON.stringify(hostLocalVllmPreset(preset).command)}}}{{$preset = ${JSON.stringify(preset)}}}{{end}}`,
+      );
+      expect(format?.includes(stationQwen)).toBe(platform === "station");
+      expect(format?.includes(sparkQwen)).toBe(platform === "spark");
+    },
+  );
+
+  it("keeps the recorded catalog of a keyless model", () => {
+    const previous = earlierBuildCatalog();
+    const f = keylessFixture(nanoPreset, "amd64", previous);
+    expect(observeManagedVllmForExport(f.provenance, f.options).serving).toMatchObject({
+      authentication: "none",
+      catalogDigest: previous.catalogDigest,
+    });
+  });
+
+  it.each([
+    [
+      "vllm.dgx-station-gb300.single.nemotron-3-ultra-550b-a55b-nvfp4",
+      "station",
+      /keeps part of its weights in CPU memory/u,
+    ],
+    ["vllm.n1x.single.qwen3-6-35b-a3b-nvfp4", "n1x", /RTX Spark \(N1X\)/u],
+  ] as const)("refuses the keyless model %s with a reason", (preset, platform, message) => {
+    const f = keylessFixture(preset, "arm64");
+    f.options.nvidiaPlatform.mockReturnValue(platform);
+    f.capture.mockReturnValueOnce(JSON.stringify(preset));
+    expect(() => observeManagedVllmForExport(undefined, f.options)).toThrow(message);
+    expect(f.capture).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      "a key",
+      (f: ReturnType<typeof fixture>) => {
+        f.container.Config.Env = [`VLLM_API_KEY=${key}`];
+      },
+    ],
+    [
+      "a key fingerprint",
+      (f: ReturnType<typeof fixture>) => {
+        f.container.Config.Labels[HOST_LOCAL_VLLM_AUTH_LABEL] = runtimeAuthFingerprint(key);
+      },
+    ],
+    [
+      "no ownership label",
+      (f: ReturnType<typeof fixture>) => {
+        f.container.Config.Labels[HOST_LOCAL_VLLM_MANAGED_LABEL] = "";
+      },
+    ],
+    [
+      "a public listener",
+      (f: ReturnType<typeof fixture>) => {
+        f.container.NetworkSettings.Ports["8000/tcp"][0]!.HostIp = "0.0.0.0";
+      },
+    ],
+    [
+      "two host ports",
+      (f: ReturnType<typeof fixture>) => {
+        f.container.NetworkSettings.Ports["8000/tcp"][1]!.HostPort = "18001";
+      },
+    ],
+    [
+      "a changed launch",
+      (f: ReturnType<typeof fixture>) => {
+        f.container.Matches = false;
+      },
+    ],
+  ])("rejects a keyless model whose container has %s", (_label, change) => {
+    const f = keylessFixture(nanoPreset);
+    change(f);
+    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
+      "The managed vLLM runtime could not be verified for export.",
+    );
   });
 
   it("rejects an unqualified host before runtime inspection", () => {

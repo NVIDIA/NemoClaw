@@ -10,34 +10,24 @@ import {
   observeManagedVllmForExport,
   type VllmExportRuntimeOptions,
 } from "../../src/lib/inference/serving/vllm-export-runtime";
-import { EXPORTED_VLLM_PROFILE_ID, EXPORTED_VLLM_RECIPE_ID } from "../../src/lib/config/model";
-import {
-  loadManagedInferenceCatalog,
-  loadServingCatalog,
-} from "../../src/lib/inference/serving/catalog-loader";
-import { isHostLocalInferenceServingRecipe } from "../../src/lib/inference/serving/adapter-registry";
+import { EXPORTED_VLLM_PROFILE_ID } from "../../src/lib/config/model";
+import { loadServingCatalog } from "../../src/lib/inference/serving/catalog-loader";
 import { managedInferenceDigest } from "../../src/lib/inference/serving/catalog-integrity";
 import { servingProfileProvenance } from "../../src/lib/inference/serving/profile-provenance";
-import { materializeHostLocalVllmModel } from "../../src/lib/inference/serving/host-local-vllm-selection";
-import { buildVllmServeCommand } from "../../src/lib/inference/vllm-models";
 import * as lifecycle from "../../src/lib/inference/serving/vllm-host-local-lifecycle";
 import { runtimeAuthFingerprint } from "../../src/lib/inference/serving/runtime-auth-fingerprint";
+import { hostLocalVllmPreset } from "../helpers/host-local-vllm-command";
 
-export function vllmExportFormatFixture(directory: string) {
-  const provenance = servingProfileProvenance(loadServingCatalog(), EXPORTED_VLLM_PROFILE_ID);
-  const recipe = loadManagedInferenceCatalog().recipes.find(
-    ({ metadata }) => metadata.id === EXPORTED_VLLM_RECIPE_ID,
-  );
-  if (!recipe || !isHostLocalInferenceServingRecipe(recipe) || !recipe.spec.serve.directInstall)
-    throw new Error("Fixture requires the fixed host-local recipe");
+export function vllmExportFormatFixture(directory: string, presetId: string) {
+  const provenance = servingProfileProvenance(loadServingCatalog(), presetId);
+  const { recipe, command } = hostLocalVllmPreset(presetId);
   const runtimeRecipeDigest = managedInferenceDigest(recipe);
-  const model = materializeHostLocalVllmModel(recipe, recipe.spec.serve.directInstall, "linux");
   const { runtime } = recipe.spec;
   const key = "e".repeat(64);
   const fingerprint = runtimeAuthFingerprint(key);
   const containerId = "a".repeat(64);
   const imageId = `sha256:${"b".repeat(64)}`;
-  const labels = {
+  const labels: Record<string, string> = {
     [lifecycle.HOST_LOCAL_VLLM_AUTH_LABEL]: fingerprint,
     [lifecycle.HOST_LOCAL_VLLM_MANAGED_LABEL]: "true",
     [lifecycle.HOST_LOCAL_VLLM_CATALOG_LABEL]: provenance.catalogDigest,
@@ -84,7 +74,7 @@ export function vllmExportFormatFixture(directory: string) {
         State: { Running: true, StartedAt: "2026-09-10T10:00:00Z" },
         Config: {
           Image: provenance.runtimeImage,
-          Cmd: ["-lc", buildVllmServeCommand(model, {})],
+          Cmd: ["-lc", command],
           Entrypoint: ["/bin/bash"],
           Env: ["PATH=/usr/bin", `VLLM_API_KEY=${key}`],
           Labels: labels,
@@ -149,11 +139,11 @@ const server = http.createServer((request, response) => {
 server.listen(workerData.socket, () => parentPort.postMessage("ready"));
 `;
 
-export async function startVllmExportFormatFixture() {
+export async function startVllmExportFormatFixture(presetId: string = EXPORTED_VLLM_PROFILE_ID) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-vllm-format-"));
   const socket = path.join(directory, "docker.sock");
   const objectsPath = path.join(directory, "objects.json");
-  const fixture = vllmExportFormatFixture(directory);
+  const fixture = vllmExportFormatFixture(directory, presetId);
   const daemon = new Worker(daemonSource, {
     eval: true,
     workerData: { socket, objects: objectsPath },
@@ -191,14 +181,18 @@ export async function startVllmExportFormatFixture() {
     if (result.status !== 0) throw new Error("Docker format inspection failed");
     return result.stdout;
   };
-  const run = (ownership: "managed" | "unknown" = "unknown") => {
+  const run = (
+    ownership: "managed" | "unknown" = "unknown",
+    recorded: typeof fixture.provenance | null = fixture.provenance,
+  ) => {
     fs.writeFileSync(objectsPath, JSON.stringify(fixture.objects));
-    return observeManagedVllmForExport(fixture.provenance, {
+    return observeManagedVllmForExport(recorded ?? undefined, {
       capture,
       platform: "linux",
       architecture: "x64",
       homeDirectory: "/home/fixture",
       gpus: () => [{ index: 0, name: "NVIDIA RTX PRO 6000 Blackwell Server Edition" }],
+      nvidiaPlatform: () => "linux",
       ownership: () =>
         ownership === "managed"
           ? { kind: "managed", containerId: fixture.objects.container.Id, running: true }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HOST_LOCAL_VLLM_MANAGED_LABEL } from "../../src/lib/inference/serving/vllm-host-local-lifecycle";
 import { dockerClientAvailable, startVllmExportFormatFixture } from "./vllm-export-format-fixture";
 
 type Fixture = Awaited<ReturnType<typeof startVllmExportFormatFixture>>;
@@ -101,24 +102,6 @@ describe.skipIf(!dockerClientAvailable)("managed vLLM Docker format boundary", (
     );
   });
 
-  it.each([
-    {
-      label: "a model without a key",
-      labels: {},
-      command: "vllm serve model",
-      message: /without an API key/u,
-    },
-    {
-      label: "a model with weights in CPU memory",
-      labels: {},
-      command: "vllm serve model --cpu-offload-gb 150",
-      message: /CPU memory/u,
-    },
-  ])("explains the refusal of $label", ({ labels, command, message }) => {
-    Object.assign(fixture.objects.container.Config, { Labels: labels, Cmd: ["-lc", command] });
-    expect(() => fixture.run("managed")).toThrow(message);
-  });
-
   it("keeps a changed container with a key unexplained", () => {
     fixture.objects.container.Config.Cmd.push("--unrepresented");
     expect(() => fixture.run("managed")).toThrow("could not be verified");
@@ -136,5 +119,40 @@ describe.skipIf(!dockerClientAvailable)("managed vLLM Docker format boundary", (
     expect(observation).not.toContain(literal);
     expect(observation).not.toContain("VLLM_API_KEY");
     expect(JSON.stringify(fixture.calls)).not.toContain(fixture.key);
+  });
+});
+
+describe.skipIf(!dockerClientAvailable)("keyless vLLM Docker format boundary", () => {
+  const presetId = "vllm.linux-amd64-nvidia.single.qwen3-6-27b-fp8";
+  let fixture: Fixture;
+  /** Observe the container the way the export does when the sandbox recorded no profile. */
+  const observe = () => fixture.run("managed", null);
+  beforeEach(async () => {
+    fixture = await startVllmExportFormatFixture(presetId);
+    const { Config } = fixture.objects.container;
+    Config.Env = Config.Env.filter((value) => !value.startsWith("VLLM_API_KEY="));
+    Config.Labels = { [HOST_LOCAL_VLLM_MANAGED_LABEL]: "true" };
+  });
+  afterEach(async () => {
+    await fixture?.close();
+  });
+
+  it("finds the model by its launch command", () => {
+    fixture.objects.container.Config.Labels["com.nvidia.vllm.version"] = "0.21.0";
+    expect(observe().serving).toMatchObject({
+      authentication: "none",
+      profile: { id: presetId },
+      model: { id: "Qwen/Qwen3.6-27B-FP8" },
+    });
+  });
+
+  it("refuses custom arguments with a reason", () => {
+    fixture.objects.container.Config.Cmd[1] += " --max-num-seqs 8";
+    expect(observe).toThrow(/custom or older settings/u);
+  });
+
+  it("refuses an image that Classic does not use for this model", () => {
+    fixture.objects.container.Config.Image = "vllm/vllm-openai:latest";
+    expect(observe).toThrow("could not be verified");
   });
 });

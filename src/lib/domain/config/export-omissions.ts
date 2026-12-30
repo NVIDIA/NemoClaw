@@ -101,6 +101,16 @@ function vllmOmissions(serving: VerifiedVllmServing): ExportOmission[] {
   const { settings, unmappedArguments, mediaLimits } = serving;
   const service = `services.${VLLM_SERVICE_NAME}`;
   const found: ExportOmission[] = [];
+  if (serving.authentication === "none") {
+    found.push({
+      field: `${service}.authentication`,
+      kind: "changed",
+      before: "none",
+      after: "bearer",
+      message:
+        "Classic runs this model without an API key. The v1 service uses a key that v1 creates.",
+    });
+  }
   if (settings.speculativeTokens > 0) {
     found.push({
       field: `${service}.serving.speculativeTokens`,

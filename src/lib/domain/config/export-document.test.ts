@@ -596,6 +596,7 @@ describe("export config builder", () => {
           api: "openai-completions",
           serving: {
             backend: "vllm",
+            authentication: "bearer",
             catalogDigest: digest,
             profile: {
               id: "vllm.linux-amd64-nvidia.single.nemotron-3.5-lightning-30b-a3b-nvfp4",

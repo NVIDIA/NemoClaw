@@ -120,6 +120,7 @@ function mockManagedVllmSource(
     startedAt: "2026-09-10T12:00:00Z",
     serving: {
       backend: "vllm",
+      authentication: "bearer",
       catalogDigest: provenance.catalogDigest,
       profile: { id: provenance.preset.id, digest: provenance.preset.digest },
       recipe: { id: provenance.recipe.id, digest: provenance.recipe.digest },
@@ -371,6 +372,25 @@ describe("managed vLLM export pipeline", () => {
       }
     },
   );
+
+  it("lets v1 create the key of a model that Classic runs without one (#15307)", async () => {
+    const { source, observed } = mockManagedVllmSource({}, null, "progressive", true);
+    // Classic records a serving profile only when the user selects one.
+    delete source.servingProfileProvenance;
+    vi.mocked(observeManagedVllmForExport).mockReturnValue({
+      ...observed,
+      serving: { ...observed.serving, authentication: "none" },
+    });
+    const { result, writeStdout } = await exportLiveSource();
+    expect(result).toMatchObject({ ok: true });
+    const yaml = writeStdout.mock.calls[0]![0];
+    expect(asExportedConfig(YAML.parse(yaml)).spec.services?.vllm).toMatchObject({
+      authentication: "bearer",
+      hardware: { profile: "dgx-station" },
+    });
+    expect(yaml).toContain('# changed services.vllm.authentication before="none" after="bearer":');
+    expect(yaml).not.toContain(readFailureCanary);
+  });
 
   it("exports receipt-bound ARM64 vLLM settings and reports changed serving options", async () => {
     const { source } = mockManagedVllmSource({}, null, "progressive", true);

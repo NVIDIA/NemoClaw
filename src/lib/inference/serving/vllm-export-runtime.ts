@@ -14,7 +14,7 @@ import {
   type ObservedManagedVllmRuntime,
 } from "../../domain/config/export-evidence";
 import { buildVllmServeCommand } from "../vllm-models";
-import { listGpus, type HostGpu } from "../nim";
+import { detectNvidiaPlatform, listGpus, type HostGpu, type NvidiaPlatform } from "../nim";
 import { inspectVllmContainerOwnershipInDockerEnv } from "../vllm";
 import { buildLocalManagedVllmDockerEnv } from "../vllm-docker-env";
 import {
@@ -26,7 +26,7 @@ import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loade
 import { materializeHostLocalVllmModel } from "./host-local-vllm-selection";
 import { parseServingProfileProvenance, servingProfileProvenance } from "./profile-provenance";
 import { hostLocalVllmGpuMemoryUtilization } from "./host-local-vllm-materialization";
-import type { ServingProfileProvenance } from "./types";
+import type { ServingPreset, ServingProfileProvenance } from "./types";
 import {
   HOST_LOCAL_VLLM_AUTH_LABEL,
   HOST_LOCAL_VLLM_CATALOG_LABEL,
@@ -36,6 +36,7 @@ import {
   HOST_LOCAL_VLLM_PRESET_LABEL,
   HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL,
   HOST_LOCAL_VLLM_RECIPE_LABEL,
+  hasPrivateVllmBindings,
   recoverHostLocalManagedVllmEndpoint,
   type RecoverHostLocalManagedVllmOptions,
 } from "./vllm-host-local-lifecycle";
@@ -52,13 +53,16 @@ const UNSUPPORTED = {
   twoMachines: "This vLLM model runs across two machines. v1 runs vLLM on one machine only.",
   cpuOffload:
     "This vLLM model keeps part of its weights in CPU memory. v1 has no setting for that.",
-  noKey: "This vLLM model runs without an API key. The export does not support that yet.",
+  customLaunch:
+    "NemoClaw started this vLLM server with custom or older settings. The export supports only the settings in this version's model list.",
+  n1x: "This machine is an RTX Spark (N1X). The export does not support it yet.",
   mixedGpus:
     "This machine has different GPU models, and the export cannot tell which one vLLM uses.",
 } as const;
 const Id = Type.String({ pattern: "^[a-f0-9]{64}$" });
 const ImageId = Type.String({ pattern: "^sha256:[a-f0-9]{64}$" });
 const Text = Type.String({ maxLength: 8192 });
+const PresetSchema = Type.String({ pattern: "^([a-z][a-z0-9.-]{0,199})?$" });
 const ImageSchema = Type.Object(
   {
     Id: ImageId,
@@ -86,10 +90,8 @@ const ContainerSchema = Type.Object(
     Matches: Type.Literal(true),
     State: Type.Object({ Running: Type.Literal(true) }),
     Config: Type.Object({
-      Env: Type.Array(Type.String({ pattern: "^VLLM_API_KEY=[a-f0-9]{64}$" }), {
-        minItems: 1,
-        maxItems: 1,
-      }),
+      // The managed key. Classic runs many models without one.
+      Env: Type.Array(Type.String({ pattern: "^VLLM_API_KEY=[a-f0-9]{64}$" }), { maxItems: 1 }),
       Labels: Type.Record(Type.String(), Type.String({ maxLength: 512 })),
     }),
     NetworkSettings: Type.Object({
@@ -106,10 +108,6 @@ const ContainerSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-const UnsupportedContainerSchema = Type.Object(
-  { HasKey: Type.Boolean(), CpuOffload: Type.Boolean() },
-  { additionalProperties: false },
-);
 
 export interface VllmExportRuntimeOptions {
   readonly capture?: typeof dockerCapture;
@@ -117,6 +115,7 @@ export interface VllmExportRuntimeOptions {
   readonly architecture?: string;
   readonly homeDirectory?: string;
   readonly gpus?: () => readonly HostGpu[];
+  readonly nvidiaPlatform?: () => NvidiaPlatform;
   readonly ownership?: typeof inspectVllmContainerOwnershipInDockerEnv;
   /** Test seam; production authentication remains inside the existing lifecycle owner. */
   readonly authentication?: Pick<RecoverHostLocalManagedVllmOptions, "stateDir" | "loadApiKey">;
@@ -159,6 +158,44 @@ function recordedLaunchCatalog(
   return parsed.catalogDigest;
 }
 
+/** What Classic runs for a catalog preset on one machine, or `undefined` for two machines. */
+function catalogLaunch(preset: ServingPreset) {
+  const recipe = loadManagedInferenceCatalog().recipes.find(
+    ({ metadata }) => metadata.id === preset.spec.plan.recipeRef,
+  );
+  if (!recipe) fail();
+  if (!isHostLocalInferenceServingRecipe(recipe)) return undefined;
+  const installPolicy = preset.spec.plan.installPolicyRef;
+  const directInstall = installPolicy
+    ? getManagedInferenceVllmInstallPolicy(installPolicy)
+    : recipe.spec.serve.directInstall;
+  if (!directInstall) fail();
+  const platform = preset.spec.plan.platform ?? "linux";
+  const model = materializeHostLocalVllmModel(recipe, directInstall, platform);
+  return { recipe, directInstall, platform, model, command: buildVllmServeCommand(model, {}) };
+}
+
+/**
+ * A Docker format that prints the catalog preset of the container, or an empty string.
+ *
+ * Classic labels a container only when it uses a key. Without the label, the exact launch
+ * command selects the preset. DGX Spark and DGX Station share commands, so the host decides.
+ */
+function presetFormat(platform: NvidiaPlatform, architecture: string): string {
+  const matches = loadServingCatalog().presets.flatMap((preset) => {
+    if ((preset.spec.plan.platform ?? "linux") !== platform) return [];
+    const launch = catalogLaunch(preset);
+    if (
+      launch?.directInstall.authentication !== "none" ||
+      launch.recipe.spec.runtime.architecture !== architecture
+    ) {
+      return [];
+    }
+    return `{{if eq . ${JSON.stringify(launch.command)}}}{{$preset = ${JSON.stringify(preset.metadata.id)}}}{{end}}`;
+  });
+  return `{{$preset := or (index .Config.Labels ${JSON.stringify(HOST_LOCAL_VLLM_PRESET_LABEL)}) ""}}{{if not $preset}}{{range .Config.Cmd}}${matches.join("")}{{end}}{{end}}{{json $preset}}`;
+}
+
 function expectedRuntime(
   recorded: ServingProfileProvenance | undefined,
   presetId: string,
@@ -168,46 +205,39 @@ function expectedRuntime(
   const current = servingProfileProvenance(catalog, presetId);
   const recordedCatalogDigest = recordedLaunchCatalog(recorded, current);
   const preset = catalog.presets.find(({ metadata }) => metadata.id === current.preset.id);
-  const recipe = loadManagedInferenceCatalog().recipes.find(
-    ({ metadata }) => metadata.id === current.recipe.id,
-  );
-  if (!preset || !recipe) fail();
-  if (!isHostLocalInferenceServingRecipe(recipe)) {
-    throw new UnsupportedExportSourceError(UNSUPPORTED.twoMachines);
+  if (!preset) fail();
+  const launch = catalogLaunch(preset);
+  if (!launch) throw new UnsupportedExportSourceError(UNSUPPORTED.twoMachines);
+  const { recipe, directInstall, platform, model } = launch;
+  if (platform === "n1x") throw new UnsupportedExportSourceError(UNSUPPORTED.n1x);
+  if (recipe.spec.serve.arguments.some(({ name }) => name === "--cpu-offload-gb")) {
+    throw new UnsupportedExportSourceError(UNSUPPORTED.cpuOffload);
   }
   const imageRef = current.runtimeImage;
-  const installPolicy = preset.spec.plan.installPolicyRef;
-  const directInstall = installPolicy
-    ? getManagedInferenceVllmInstallPolicy(installPolicy)
-    : recipe.spec.serve.directInstall;
+  const keyless = directInstall.authentication === "none";
   if (
     current.preset.supportState === "disabled" ||
     recipe.spec.runtime.architecture !== architecture ||
     recipe.spec.runtime.ipcMode !== "host" ||
-    !directInstall ||
-    directInstall.authentication !== "bearer" ||
-    !directInstall.fixedArguments ||
-    !directInstall.catalogReceipt ||
+    (!keyless && !(directInstall.fixedArguments && directInstall.catalogReceipt)) ||
     recipe.spec.runtime.temporaryFilesystems.length !== 0 ||
     recipe.spec.runtime.devices.length !== 0 ||
     recipe.spec.runtime.gpuRequest !== "all" ||
     !isImmutableImageReference(imageRef)
   )
     fail();
-  const model = materializeHostLocalVllmModel(
-    recipe,
-    directInstall,
-    preset.spec.plan.platform ?? "linux",
-  );
   return {
     current,
     recordedCatalogDigest,
-    preset,
+    platform,
     recipe,
     imageRef,
+    keyless,
     runtimeRecipeDigest: managedInferenceDigest(recipe),
-    command: buildVllmServeCommand(model, {}),
+    command: launch.command,
     contextTokens: model.maxModelLen,
+    // Classic adds this flag to every command that it does not fix.
+    trustRemoteCode: !model.fixedServeCommand && model.trustRemoteCode !== false,
   };
 }
 
@@ -258,7 +288,7 @@ function exportSettings(expected: ReturnType<typeof expectedRuntime>) {
       enforceEager,
       gpuMemoryUtilization: hostLocalVllmGpuMemoryUtilization(recipe),
     },
-    unmappedArguments: [...omitted],
+    unmappedArguments: [...omitted, ...(expected.trustRemoteCode ? ["--trust-remote-code"] : [])],
     ...(typeof mediaLimits === "string" ? { mediaLimits: JSON.parse(mediaLimits) as unknown } : {}),
   };
 }
@@ -354,6 +384,56 @@ function servingGpu(platform: string, gpus: readonly HostGpu[]): HostGpu | undef
   return gpu;
 }
 
+type ObservedContainer = TypeBoxModule.Type.Static<typeof ContainerSchema>;
+
+/** Check the container's private receipt and key through the lifecycle owner. */
+function authenticatedLaunch(
+  expected: ReturnType<typeof expectedRuntime>,
+  row: ObservedContainer,
+  bridge: string,
+  authentication: VllmExportRuntimeOptions["authentication"],
+): { catalogDigest: string; hostPort: number } {
+  const recovered = recoverHostLocalManagedVllmEndpoint({
+    ...authentication,
+    dockerInspect: () => JSON.stringify([row]),
+    resolveBridgeHost: () => bridge,
+  });
+  if (!recovered?.serving || recovered.containerId !== row.Id) fail();
+  const launch = recovered.serving;
+  if (
+    (expected.recordedCatalogDigest !== undefined &&
+      launch.catalogDigest !== expected.recordedCatalogDigest) ||
+    launch.presetId !== expected.current.preset.id ||
+    launch.presetDigest !== expected.current.preset.digest ||
+    launch.recipeId !== expected.current.recipe.id ||
+    launch.recipeDigest !== expected.runtimeRecipeDigest
+  )
+    fail();
+  return { catalogDigest: launch.catalogDigest, hostPort: Number(new URL(recovered.baseUrl).port) };
+}
+
+/** Classic writes no receipt without a key. The launch checks above identify the container. */
+function keylessLaunch(
+  expected: ReturnType<typeof expectedRuntime>,
+  row: ObservedContainer,
+  bridge: string,
+): { catalogDigest: string; hostPort: number } {
+  const bindings = row.NetworkSettings.Ports["8000/tcp"];
+  const hostPort = Number(bindings[0]!.HostPort);
+  if (
+    row.Config.Env.length !== 0 ||
+    !Object.entries(row.Config.Labels).every(
+      ([label, value]) => value === (label === HOST_LOCAL_VLLM_MANAGED_LABEL ? "true" : ""),
+    ) ||
+    !hasPrivateVllmBindings(bindings, hostPort, bridge)
+  )
+    fail();
+  return {
+    catalogDigest: expected.recordedCatalogDigest ?? expected.current.catalogDigest,
+    hostPort,
+  };
+}
+
 function dockerInspector(options: VllmExportRuntimeOptions) {
   const capture = options.capture ?? dockerCapture;
   const env = buildLocalManagedVllmDockerEnv();
@@ -363,6 +443,26 @@ function dockerInspector(options: VllmExportRuntimeOptions) {
       timeout: INSPECTION_TIMEOUT_MS,
       maxBuffer: MAX_INSPECTION_BYTES,
     });
+}
+
+/** The catalog preset that the container runs, or an empty string. */
+function containerPreset(options: VllmExportRuntimeOptions, architecture: string): string {
+  const platform = (options.nvidiaPlatform ?? detectNvidiaPlatform)();
+  return parse(
+    dockerInspector(options)(
+      "container",
+      HOST_LOCAL_VLLM_CONTAINER_NAME,
+      presetFormat(platform, architecture),
+    ),
+    PresetSchema,
+  );
+}
+
+function hostArchitecture(options: VllmExportRuntimeOptions): "amd64" | "arm64" {
+  const architecture = options.architecture ?? process.arch;
+  if ((options.platform ?? process.platform) !== "linux") fail();
+  if (architecture === "x64") return "amd64";
+  return architecture === "arm64" ? "arm64" : fail();
 }
 
 /** Explain a failed verification when the container shows a setup that v1 cannot run. */
@@ -380,16 +480,7 @@ function unsupportedReason(
     return UNSUPPORTED.notManaged;
   }
   if (kind !== "managed") return undefined;
-  const container = parse(
-    dockerInspector(options)(
-      "container",
-      HOST_LOCAL_VLLM_CONTAINER_NAME,
-      `{{$offload := false}}{{range .Config.Cmd}}{{if gt (len (split . "--cpu-offload-gb")) 1}}{{$offload = true}}{{end}}{{end}}{"HasKey":{{if index .Config.Labels ${JSON.stringify(HOST_LOCAL_VLLM_AUTH_LABEL)}}}true{{else}}false{{end}},"CpuOffload":{{$offload}}}`,
-    ),
-    UnsupportedContainerSchema,
-  );
-  if (container.CpuOffload) return UNSUPPORTED.cpuOffload;
-  return container.HasKey ? undefined : UNSUPPORTED.noKey;
+  return containerPreset(options, hostArchitecture(options)) ? undefined : UNSUPPORTED.customLaunch;
 }
 
 /** Read the managed runtime; authentication stays inside existing private lifecycle verification. */
@@ -398,25 +489,14 @@ export function observeManagedVllmForExport(
   options: VllmExportRuntimeOptions = {},
 ): ObservedManagedVllmRuntime {
   try {
-    const hostArch = options.architecture ?? process.arch;
-    if ((options.platform ?? process.platform) !== "linux" || !["x64", "arm64"].includes(hostArch))
-      fail();
-    const architecture = hostArch === "x64" ? "amd64" : "arm64";
+    const architecture = hostArchitecture(options);
     const inspect = dockerInspector(options);
-    // A label only selects a catalog entry. The second inspection must match the full
-    // launch contract, the private receipt, and the authenticated container identity.
-    const presetId =
-      recorded?.preset.id ??
-      parse(
-        inspect(
-          "container",
-          HOST_LOCAL_VLLM_CONTAINER_NAME,
-          `{{json (index .Config.Labels ${JSON.stringify(HOST_LOCAL_VLLM_PRESET_LABEL)})}}`,
-        ),
-        Type.String({ pattern: "^[a-z][a-z0-9.-]{0,199}$" }),
-      );
+    // This only selects a catalog entry. The second inspection must match the full launch
+    // contract and, for a container with a key, the private receipt and its authentication.
+    const presetId = recorded?.preset.id ?? containerPreset(options, architecture);
+    if (!presetId) fail();
     const expected = expectedRuntime(recorded, presetId, architecture);
-    const platform = expected.preset.spec.plan.platform ?? "linux";
+    const { platform } = expected;
     const gpus = platform === "spark" ? [] : (options.gpus ?? listGpus)();
     const gpu = servingGpu(platform, gpus);
     const gpuDevices = gpu && [String(gpu.index)];
@@ -453,28 +533,16 @@ export function observeManagedVllmForExport(
       ),
       ContainerSchema,
     );
-    const recovered = recoverHostLocalManagedVllmEndpoint({
-      ...options.authentication,
-      dockerInspect: () => JSON.stringify([row]),
-      resolveBridgeHost: () => bridge,
-    });
-    if (!recovered?.serving || recovered.containerId !== row.Id || row.Image !== image.Id) fail();
-    const launch = recovered.serving;
-    if (
-      (expected.recordedCatalogDigest !== undefined &&
-        launch.catalogDigest !== expected.recordedCatalogDigest) ||
-      launch.presetId !== expected.current.preset.id ||
-      launch.presetDigest !== expected.current.preset.digest ||
-      launch.recipeId !== expected.current.recipe.id ||
-      launch.recipeDigest !== expected.runtimeRecipeDigest
-    )
-      fail();
-    const hostPort = Number(new URL(recovered.baseUrl).port);
+    if (row.Image !== image.Id) fail();
+    const { catalogDigest, hostPort } = expected.keyless
+      ? keylessLaunch(expected, row, bridge)
+      : authenticatedLaunch(expected, row, bridge, options.authentication);
     const { sharedMemoryBytes, minimumGpuMemoryBytes } = expected.recipe.spec.runtime;
     const sharedMemoryGiB = sharedMemoryBytes / 2 ** 30;
     const serving = {
       backend: "vllm",
-      catalogDigest: launch.catalogDigest,
+      authentication: expected.keyless ? "none" : "bearer",
+      catalogDigest,
       profile: { id: expected.current.preset.id, digest: expected.current.preset.digest },
       recipe: { id: expected.current.recipe.id, digest: expected.current.recipe.digest },
       model: { ...expected.current.model, servedName: expected.recipe.spec.model.servedName },
