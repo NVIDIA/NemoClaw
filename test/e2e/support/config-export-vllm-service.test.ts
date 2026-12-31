@@ -24,6 +24,7 @@ function parseLiveExport(image: string) {
     recipe,
     keyless: false,
     platform: "linux",
+    hostMemoryBytes: 2 ** 37,
     gpuNames: ["NVIDIA RTX PRO 6000 Blackwell Server Edition"],
     gpuMemoryUtilization: hostLocalVllmGpuMemoryUtilization(recipe),
     trustRemoteCode: false,

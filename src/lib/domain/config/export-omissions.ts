@@ -79,7 +79,7 @@ function sandboxReview(source: VerifiedExportSource): ExportOmission[] {
       field: "source.image",
       kind: "review",
       message:
-        "NemoClaw built this sandbox's image on this machine, so the export cannot see all of its settings. If you set a proxy, token limit, timeout, OpenTelemetry, or secondary agents when you created it, set them again in v1.",
+        "The YAML uses the image from the v1 release, not the one that NemoClaw built on this machine. The export cannot read the settings inside the old image. If you changed the token limit or timeout, set them again in v1. The export does not support image input, a corporate CA, a proxy, OpenTelemetry, or secondary agents, so v1 runs without them.",
     });
   }
   if (source.sandboxGpu) {

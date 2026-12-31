@@ -40,7 +40,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     }),
     version: Flags.string({
       description:
-        "Use the published agent image from this Agent Configs release. Defaults to the latest published release.",
+        "Use the published agent and service images from this Agent Configs release. Defaults to the latest published release.",
     }),
     force: Flags.boolean({
       description: "Replace an existing regular file; refuse symlinks and other file types",

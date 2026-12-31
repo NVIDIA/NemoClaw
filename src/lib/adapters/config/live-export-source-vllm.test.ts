@@ -113,6 +113,7 @@ function mockManagedVllmSource(
       recipe,
       keyless: false,
       platform: "linux",
+      hostMemoryBytes: 2 ** 37,
       gpuNames: ["NVIDIA RTX PRO 6000 Blackwell"],
       gpuMemoryUtilization: 0.75,
       trustRemoteCode: false,

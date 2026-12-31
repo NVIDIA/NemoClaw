@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import os from "node:os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { dockerCapture } from "../../adapters/docker/local-model-runtime";
 import type { ObservedManagedVllmRuntime } from "../../domain/config/export-evidence";
@@ -22,6 +23,7 @@ vi.mock("../nim", async (original) => ({
 }));
 
 const RTX_PRO_6000 = "NVIDIA RTX PRO 6000 Blackwell Server Edition";
+const GIB = 2 ** 30;
 const QWEN_STATION = "vllm.dgx-station-gb300.single.qwen3-6-27b-fp8";
 const NEMOTRON_LINUX = "vllm.linux-amd64-nvidia.single.nemotron-3.5-lightning-30b-a3b-nvfp4";
 
@@ -47,15 +49,26 @@ function runPreset(presetId: string, gpus: readonly string[] = [], change: objec
     gpus: [{ DeviceIDs: platform === "station" ? ["0"] : null }],
     ...change,
   };
-  vi.mocked(dockerCapture).mockReturnValue(JSON.stringify(container));
+  mockDocker(["nemoclaw-vllm"], container);
   vi.mocked(detectNvidiaPlatform).mockReturnValue(platform as NvidiaPlatform);
-  vi.mocked(listGpuNames).mockReturnValue([...gpus]);
+  vi.mocked(listGpuNames).mockImplementation((device) =>
+    device === undefined ? [...gpus] : gpus.slice(Number(device), Number(device) + 1),
+  );
+}
+
+function mockDocker(names: readonly string[], container: object = {}) {
+  vi.mocked(dockerCapture).mockImplementation(([, command]) =>
+    command === "ls" ? names.join("\n") : JSON.stringify(container),
+  );
 }
 
 const observed = () => observeManagedVllmForExport() as ObservedManagedVllmRuntime;
 
 describe("managed vLLM config export", () => {
-  beforeEach(() => vi.stubEnv("NEMOCLAW_VLLM_EXTRA_ARGS_JSON", ""));
+  beforeEach(() => {
+    vi.stubEnv("NEMOCLAW_VLLM_EXTRA_ARGS_JSON", "");
+    vi.spyOn(os, "totalmem").mockReturnValue(119 * GIB);
+  });
 
   it("maps a DGX Station model that Classic runs without a key (#15307)", () => {
     runPreset(QWEN_STATION);
@@ -74,6 +87,7 @@ describe("managed vLLM config export", () => {
         port: 8000,
         contextTokens: 65_536,
         maxSequences: 2,
+        batchTokens: 4096,
         startupTimeoutSeconds: 1800,
         speculativeTokens: 0,
         enforceEager: false,
@@ -87,6 +101,7 @@ describe("managed vLLM config export", () => {
     ).toEqual([
       ["services.vllm.serving.contextTokens", ["262144", "65536"]],
       ["services.vllm.serving.maxSequences", ["4", "2"]],
+      ["services.vllm.serving.batchTokens", ["vLLM default", "4096"]],
       [
         "services.vllm.serving",
         ["--load-format fastsafetensors", "--enable-prefix-caching", "--trust-remote-code"],
@@ -134,16 +149,63 @@ describe("managed vLLM config export", () => {
     expect(changes.map(({ field }) => field)).toContain("services.vllm.memory");
   });
 
+  it("uses the model's own tool-call format, because v1 cannot set a chat template", () => {
+    runPreset("vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4");
+    const { service, changes } = observed();
+    expect(service.serving).toMatchObject({ toolParser: "qwen3_coder", batchTokens: 4096 });
+    expect(changes).toContainEqual(
+      expect.objectContaining({
+        field: "services.vllm.serving.toolParser",
+        before: "hermes",
+        after: "qwen3_coder",
+      }),
+    );
+    expect(JSON.stringify(changes)).not.toContain("--chat-template");
+  });
+
   it.each([
-    ["NVIDIA H100 80GB HBM3", "h100"],
-    ["Tesla A100-SXM4-80GB", "a100"],
-    ["NVIDIA A10G", "a10g"],
-    ["NVIDIA GeForce RTX 5090", "rtx-5090"],
-    ["NVIDIA GH200 480GB", "gh200"],
-  ])("names v1's hardware profile for %s", (gpu, profile) => {
-    runPreset("vllm.linux-amd64-nvidia.single.qwen3-6-27b-fp8", [gpu, gpu]);
+    ["deepseek-v4-flash", 164],
+    ["deepseek-r1-distill-llama-70b", 191],
+  ])("asks for a GPU that fits the weights of %s", (model, gib) => {
+    runPreset(`vllm.dgx-station-gb300.single.${model}`);
+    expect(observed().service.hardware).toEqual({
+      profile: "dgx-station",
+      minGpuMemoryBytes: gib * GIB,
+    });
+  });
+
+  it("reports a model's environment setting that v1 drops", () => {
+    runPreset("vllm.dgx-spark-gb10.single.nemotron-3.5-lightning-30b-a3b-nvfp4");
+    expect(observed().changes).toContainEqual(
+      expect.objectContaining({
+        kind: "omitted",
+        value: expect.arrayContaining(["VLLM_USE_RUST_FRONTEND=0"]),
+      }),
+    );
+  });
+
+  it("uses the GPU that Classic pinned on a machine with different GPUs", () => {
+    runPreset(NEMOTRON_LINUX, ["NVIDIA T4", RTX_PRO_6000], { gpus: [{ DeviceIDs: ["1"] }] });
     const { service } = observed();
-    expect(service.hardware).toMatchObject({ profile, architecture: "amd64" });
+    expect(service.hardware).toMatchObject({ profile: "rtx-pro-6000-blackwell" });
+    expect(service.container.gpuDevices).toEqual(["1"]);
+  });
+
+  it("leaves out an empty GPU list", () => {
+    runPreset(NEMOTRON_LINUX, [RTX_PRO_6000], { gpus: [{ DeviceIDs: [] }] });
+    expect(observed().service.container).not.toHaveProperty("gpuDevices");
+  });
+
+  it.each([
+    ["NVIDIA H100 80GB HBM3", "h100", "amd64"],
+    ["Tesla A100-SXM4-80GB", "a100", "amd64"],
+    ["NVIDIA A10G", "a10g", "amd64"],
+    ["NVIDIA GeForce RTX 5090", "rtx-5090", "amd64"],
+    ["NVIDIA GH200 480GB", "gh200", "arm64"],
+  ])("names v1's hardware profile for %s", (gpu, profile, architecture) => {
+    runPreset(`vllm.linux-${architecture}-nvidia.single.qwen3-6-27b-fp8`, [gpu, gpu]);
+    const { service } = observed();
+    expect(service.hardware).toMatchObject({ profile, architecture });
     // vLLM uses the first of two equal GPUs, and v1 needs its index.
     expect(service.container.gpuDevices).toEqual(["0"]);
   });
@@ -156,6 +218,20 @@ describe("managed vLLM config export", () => {
     ["custom arguments", QWEN_STATION, [], { command: ["-lc", "vllm serve x"] }, /model list/u],
     ["another image", QWEN_STATION, [], { image: "vllm:latest" }, /model list/u],
     [
+      "RTX Spark",
+      "vllm.n1x.single.qwen3-6-35b-a3b-nvfp4",
+      ["NVIDIA RTX Spark N1X"],
+      {},
+      /does not support this GPU yet: NVIDIA RTX Spark N1X/u,
+    ],
+    [
+      "a model that is too large for DGX Spark",
+      "vllm.dgx-spark-gb10.single.deepseek-r1-distill-llama-70b",
+      ["NVIDIA GB10"],
+      {},
+      /does not fit the GPU memory/u,
+    ],
+    [
       "CPU offload",
       "vllm.dgx-station-gb300.single.nemotron-3-ultra-550b-a55b-nvfp4",
       [],
@@ -167,10 +243,34 @@ describe("managed vLLM config export", () => {
     expect(observeManagedVllmForExport()).toEqual({ unsupported: expect.stringMatching(reason) });
   });
 
-  it("stops with the reason when there is no vLLM container", () => {
-    vi.mocked(dockerCapture).mockReturnValue("");
+  it("stops on a 64 GB DGX Spark, because v1 needs a larger one", () => {
+    runPreset("vllm.dgx-spark-gb10.single-64gb.qwen3-6-35b-a3b-nvfp4", ["NVIDIA GB10"]);
+    vi.mocked(os.totalmem).mockReturnValue(61.5 * GIB);
     expect(observeManagedVllmForExport()).toEqual({
-      unsupported: expect.stringMatching(/did not start the vLLM/u),
+      unsupported: "v1 needs a DGX Spark with at least 118 GiB of memory. This one has 61 GiB.",
     });
+  });
+
+  it.each([
+    ["there is no vLLM container", [""], undefined, /did not start the vLLM/u],
+    [
+      "the model runs on two machines",
+      ["nemoclaw-vllm-cluster-rank-0"],
+      undefined,
+      /two machines/u,
+    ],
+    ["the sandbox uses local NIM", [""], "nemoclaw-nim-alpha", /local NIM/u],
+  ])("stops with the reason when %s", (_label, names, nimContainer, reason) => {
+    mockDocker(names);
+    expect(observeManagedVllmForExport(nimContainer)).toEqual({
+      unsupported: expect.stringMatching(reason),
+    });
+  });
+
+  it("does not take a Docker failure for a missing container", () => {
+    vi.mocked(dockerCapture).mockImplementation(() => {
+      throw new Error("Cannot connect to the Docker daemon");
+    });
+    expect(() => observeManagedVllmForExport()).toThrow("Docker daemon");
   });
 });
