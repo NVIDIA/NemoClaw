@@ -34,6 +34,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
       Cargo.lock .cargo vendor upstream-notices | gzip -n > /out/uv-cargo-source.tar.gz
 
 FROM vllm/vllm-openai@sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2
+ARG TARGETARCH
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
         apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 \
@@ -46,6 +47,16 @@ RUN apt-get update \
         gnupg=2.4.4-2ubuntu17.7 \
         login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 \
     && rm -rf /var/lib/apt/lists/*
+# Bring amd64 Python wheels into parity with the v0.36.0 arm64 image
+# (fixes pyasn1, dnspython, fsspec, and ffmpeg 8.0.1 advisories).
+RUN --mount=type=bind,from=sources,source=/,target=/mnt/sources \
+    if [ "$TARGETARCH" = "amd64" ]; then \
+        uv pip install --system --no-deps --no-cache --no-index --reinstall \
+            /mnt/sources/dnspython-2.9.2-py3-none-any.whl \
+            /mnt/sources/fsspec-2026.9.0-py3-none-any.whl \
+            /mnt/sources/pyasn1-0.6.5-py3-none-any.whl \
+            /mnt/sources/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl; \
+    fi
 COPY --from=uv-source --chmod=u=rwX,go=rX /out/uv-source.tar.gz /out/uv-cargo-source.tar.gz /opt/nemoclaw/source/
 COPY --from=sources --chmod=u=rwX,go=rX /tokenizers-source.tar.gz /opt/nemoclaw/source/tokenizers/
 COPY --from=sources --chmod=u=rwX,go=rX /orjson-source.tar.gz /opt/nemoclaw/source/orjson/
