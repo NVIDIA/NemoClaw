@@ -806,7 +806,13 @@ fn collect_setup_failure_after_exit_without_creating_deployment_state() {
         "apiKey: secret-sentinel\n[invalid",
     )
     .unwrap();
-    let failed = run(&["apply", "bad.yaml", "--non-interactive"]);
+    let failed = run(&[
+        "apply",
+        "bad.yaml",
+        "--state-dir",
+        ".nemoclaw/",
+        "--non-interactive",
+    ]);
     assert_eq!(failed.status.code(), Some(1));
     let collected = run(&["diagnostics", "--output", "setup.tar"]);
     assert!(collected.status.success(), "{:?}", collected);
@@ -839,6 +845,52 @@ fn collect_setup_failure_after_exit_without_creating_deployment_state() {
     let missing = run(&["diagnostics", "--state-dir", "other", "-o", "other.tar"]);
     assert!(!missing.status.success());
     assert!(!dir.path().join("other.tar").exists());
+    let failed = run(&["plan", "bad.yaml", "--non-interactive"]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert_eq!(
+        fs::read_dir(dir.path().join("nemoclaw-setup"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn diagnostics_collects_the_latest_setup_failure_across_separator_spellings() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().canonicalize().unwrap().join("state");
+    let root = dir.path().join("nemoclaw-setup");
+    fs::create_dir(&root).unwrap();
+    let seed = |path: &std::path::Path, time, operation| {
+        use std::fmt::Write;
+        let mut key = String::new();
+        for byte in Sha256::digest(path.as_os_str().as_encoded_bytes()) {
+            write!(key, "{byte:02x}").unwrap();
+        }
+        let record = serde_json::json!({"deployment": key, "time": time, "operation": operation});
+        fs::write(root.join(format!("{key}.json")), record.to_string()).unwrap();
+    };
+    let collect = |path: &std::path::Path, name: &str| {
+        let output = dir.path().join(name);
+        let result = crate::nemoclaw()
+            .env("XDG_STATE_HOME", dir.path())
+            .args(["diagnostics", "--state-dir"])
+            .arg(path)
+            .arg("--output")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8_lossy(&fs::read(output).unwrap()).into_owned()
+    };
+    seed(&state.join(""), 2, "apply");
+    assert!(collect(&state, "legacy.tar").contains("apply"));
+    seed(&state, 1, "plan");
+    assert!(collect(&state, "both.tar").contains("apply"));
+    seed(&state, 3, "plan");
+    assert!(collect(&state.join(""), "new.tar").contains("plan"));
 }
 
 #[cfg(unix)]

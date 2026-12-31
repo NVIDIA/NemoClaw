@@ -25,6 +25,12 @@ pub(crate) struct Capture {
 
 fn location(state: &Path) -> io::Result<(String, PathBuf)> {
     let state = std::path::absolute(state)?;
+    // Setup can fail before the directory exists. Strip trailing separators
+    // without resolving symlinks or requiring a directory on disk.
+    keyed_location(state.components().as_path())
+}
+
+fn keyed_location(state: &Path) -> io::Result<(String, PathBuf)> {
     let key = Sha256::digest(state.as_os_str().as_encoded_bytes())
         .iter()
         .fold(String::new(), |mut out, b| {
@@ -175,14 +181,27 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn archive(state: &Path, output: &Path) -> io::Result<()> {
-    let (key, file) = location(state)?;
-    let bytes = read(&file)
-        .map_err(|_| io::Error::other("no saved setup failure for this state directory"))?;
+fn saved(key: String, file: PathBuf) -> io::Result<(i64, Vec<u8>)> {
+    let bytes = read(&file)?;
     let record: Value = serde_json::from_slice(&bytes)?;
     if record["deployment"] != key {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    let time = record["time"].as_i64().ok_or(io::ErrorKind::InvalidData)?;
+    Ok((time, bytes))
+}
+
+pub(crate) fn archive(state: &Path, output: &Path) -> io::Result<()> {
+    // Older clients could save failures under both spellings. Prefer the
+    // normalized record if both failures occurred in the same second.
+    let absolute = std::path::absolute(state)?;
+    let current = location(&absolute)?;
+    let legacy = keyed_location(&absolute.join(""))?;
+    let (_, bytes) = [legacy, current]
+        .into_iter()
+        .filter_map(|(key, path)| saved(key, path).ok())
+        .max_by_key(|(time, _)| *time)
+        .ok_or_else(|| io::Error::other("no saved setup failure for this state directory"))?;
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
