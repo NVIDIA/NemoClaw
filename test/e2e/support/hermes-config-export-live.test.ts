@@ -25,7 +25,6 @@ const mocks = vi.hoisted(() => ({
   command: vi.fn(),
   load: vi.fn(),
   readSandboxPolicy: vi.fn(),
-  setSandboxPolicy: vi.fn(),
   save: vi.fn(),
   exec: vi.fn(),
   execShell: vi.fn(),
@@ -39,31 +38,16 @@ vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
   save: mocks.save,
 }));
 
-vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts")
-    >();
-  return {
-    ...actual,
-    cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
-    cliOpenShellSandboxPolicyWriter: { setSandboxPolicy: mocks.setSandboxPolicy },
-  };
-});
+vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
+  namedOpenShellGateway: (name: string) => ({ kind: "named", name }),
+  cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
+}));
 
 import {
   type HermesConfigExportLiveEvidence,
   passesHermesConfigExportLiveEvidence,
   verifyHermesConfigExportLive,
 } from "../live/config-export/config-export-hermes.ts";
-import {
-  HERMES_TOOLING_REMOTE_MCP_POLICY_KEY,
-  renderHermesToolingExportPolicy,
-} from "../fixtures/hermes-tooling-config-export-live.ts";
-import {
-  buildHermesMcpExpectationFixture,
-  runMockedHermesToolingLiveFixture,
-} from "./config-export-tooling-fixture.ts";
 
 const IMAGE_REF = "nvcr.io/nvidia/nemoclaw@sha256:" + "a".repeat(64);
 const EMPTY_MESSAGING_PLAN = MessagingSetupApplier.emptyPlan("hermes", "hermes");
@@ -1346,116 +1330,5 @@ describe("Hermes interface runtime evidence", () => {
       .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
 
     await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
-  });
-
-  it("rejects Hermes live evidence when an expected published MCP server is absent (#15306)", async () => {
-    const raw = RELEASE_HEADER + JSON.stringify(exportedHermesDocument());
-    const writeExport = async (_command: string, args: string[]) => {
-      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
-      return { exitCode: 0, stderr: "", stdout: "" };
-    };
-    mocks.command
-      .mockImplementationOnce(writeExport)
-      .mockImplementationOnce(writeExport)
-      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-
-    await expect(
-      verifyHermesConfigExportLive({
-        artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
-        cleanup: { trackDisposable: vi.fn() } as never,
-        enabled: true,
-        env: {},
-        host: { command: mocks.command } as never,
-        publishedTooling: { mcpServers: ["e2e-docs"] },
-        redactionValues: [],
-        releasePins: {
-          latestStableRelease: async () => V1_RELEASE_PINS.release,
-          releasePins: async () => V1_RELEASE_PINS,
-        },
-        sandboxName: "hermes",
-      }),
-    ).resolves.toEqual({ checked: true, passed: false });
-  });
-
-  it("writes and restores staged Hermes MCP policies and rejects leaked restricted-bridge publication (#15306)", async () => {
-    mocks.load.mockReturnValue({
-      sandboxes: {
-        alpha: {
-          name: "alpha",
-          agent: "hermes",
-          openshellDriver: "docker",
-          credentialEnv: "NVIDIA_API_KEY",
-          endpointUrl: "https://integrate.api.nvidia.com/v1",
-          gatewayName: "nemoclaw",
-          gatewayPort: 8080,
-        },
-      },
-    });
-    const ok = await runMockedHermesToolingLiveFixture();
-    expect(ok.errorMessage).toBeNull();
-    expect(ok.policyWrites).toEqual([
-      renderHermesToolingExportPolicy(ok.bridgePolicyDoc, "alpha"),
-      ok.bridgePolicyDoc,
-      ok.basePolicyDoc,
-    ]);
-    expect(ok.policyWrites[0]).toContain(HERMES_TOOLING_REMOTE_MCP_POLICY_KEY);
-    expect(ok.policyWrites[2]).not.toContain(HERMES_TOOLING_REMOTE_MCP_POLICY_KEY);
-
-    const leaked = await runMockedHermesToolingLiveFixture({ refusalSucceeds: true });
-    expect(leaked.errorMessage).toContain("expected Hermes restricted MCP bridge export refusal");
-    expect(leaked.policyWrites).toHaveLength(0);
-    expect(leaked.hostCalls.map((args) => args.slice(1, 4))).toEqual([
-      ["alpha", "mcp", "add"],
-      ["config", "export", "alpha"],
-      ["alpha", "mcp", "remove"],
-    ]);
-  });
-
-  it.each([
-    {
-      label: "mismatched MCP integration endpoint",
-      overrides: { integrationEndpoint: "https://wrong.example.com/mcp" },
-      expected: { integrations: expect.objectContaining({ passed: false }) },
-    },
-    {
-      label: "mismatched MCP server Authorization header placeholder",
-      overrides: { authHeader: "Bearer ${WRONG_ENV}" },
-      expected: { toolingMatches: false },
-    },
-  ])("rejects Hermes live evidence on $label (#15306)", async ({ overrides, expected }) => {
-    const { document: candidate, publishedTooling } = buildHermesMcpExpectationFixture(
-      exportedHermesDocument(),
-      overrides,
-    );
-    const raw = RELEASE_HEADER + JSON.stringify(candidate);
-    const writeExport = async (_command: string, args: string[]) => {
-      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
-      return { exitCode: 0, stderr: "", stdout: "" };
-    };
-    mocks.command
-      .mockImplementationOnce(writeExport)
-      .mockImplementationOnce(writeExport)
-      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-
-    await expect(
-      verifyHermesConfigExportLive({
-        artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
-        cleanup: { trackDisposable: vi.fn() } as never,
-        enabled: true,
-        env: {},
-        host: { command: mocks.command } as never,
-        publishedTooling,
-        redactionValues: [],
-        releasePins: {
-          latestStableRelease: async () => V1_RELEASE_PINS.release,
-          releasePins: async () => V1_RELEASE_PINS,
-        },
-        sandboxName: "hermes",
-      }),
-    ).resolves.toEqual({ checked: true, passed: false });
-    expect(mocks.writeJson).toHaveBeenCalledWith(
-      "hermes-config-export-live-evidence.json",
-      expect.objectContaining(expected),
-    );
   });
 });

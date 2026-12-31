@@ -69,18 +69,9 @@ export interface V1Alpha1VllmService {
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
 
-export interface V1Alpha1ExportMcpServer {
-  readonly transport: "streamable-http" | "sse" | "stdio";
-  readonly url: string;
-  readonly args?: readonly string[];
-  readonly env?: Readonly<Record<string, string>>;
-  readonly exposure: "harness_native";
-  readonly custom_headers?: Readonly<Record<string, string>>;
-}
-
 export type V1Alpha1SkillDirectoryEntry =
-  | Readonly<{ folder: string; skill?: never }>
-  | Readonly<{ skill: string; folder?: never }>;
+  | Readonly<{ folder: string }>
+  | Readonly<{ skill: string }>;
 
 export interface V1Alpha1ExportSkills {
   readonly directories?: readonly V1Alpha1SkillDirectoryEntry[];
@@ -95,6 +86,13 @@ export interface V1Alpha1ExportSkills {
 export interface V1Alpha1ExportTools {
   readonly enabled?: readonly string[];
   readonly blocked?: readonly string[];
+}
+
+export interface V1Alpha1ExportMcpServer {
+  readonly transport: "streamable-http";
+  readonly url: string;
+  readonly exposure: "harness_native";
+  readonly custom_headers: Readonly<Record<string, string>>;
 }
 
 export interface V1Alpha1ExportAgent {
@@ -217,29 +215,26 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
 /** An OpenShell allow rule: the method and path glob the key is sent with. */
 export type V1Alpha1ExportApiRule = Readonly<{ allow: Readonly<{ method: string; path: string }> }>;
 
-/**
- * A key-authenticated HTTP API (`crates/nemoclaw-openshell/src/api.rs`).
- * When `rules` is omitted (`Rules::Subtree`), v1 compiles each URL in `endpoints` to
- * `{ host, port, path: "${pathname}/**", protocol: "rest", access: "full" }`, scoping credential
- * injection strictly to that URL's path subtree (and never sibling paths on the same host).
- * When `rules` is set (`Rules::Rest`), `endpoints` must be a single pathless origin URL.
- */
-export type V1Alpha1ApiIntegration = Readonly<{
+/** An OpenShell MCP allow rule: the MCP method allowed on an integration's exact endpoint path. */
+export type V1Alpha1ExportMcpRule = Readonly<{ allow: Readonly<{ method: string }> }>;
+
+/** A key-authenticated HTTP API whose key OpenShell holds and sends only with the allowed requests. */
+export type V1Alpha1ExportIntegration = Readonly<{
   kind: "api";
   endpoints: readonly string[];
   credential: Readonly<{ env: string }>;
   /** The variable the harness's client reads; it holds a placeholder, never the key. */
   sandboxEnv: string;
   /** Omitted for bearer, v1's default. `pathSubtree` sends the key in paths under `pathTemplate`. */
-  authStyle?: "bearer" | "header" | "pathSubtree";
+  authStyle?: "header" | "pathSubtree";
   headerName?: string;
   /** An absolute path with `{credential}` once, such as Telegram's `/bot{credential}`. */
   pathTemplate?: string;
-  /** Omitted when an endpoint is a WebSocket or subtree MCP API: v1 then grants each endpoint's path subtree. */
+  /** Omitted when an endpoint is a WebSocket or MCP API: v1 then uses the subtree or `mcp.rules`. */
   rules?: readonly V1Alpha1ExportApiRule[];
+  /** Enforced MCP method allowlist compiled to `{ path: <exact>, protocol: mcp, enforcement: enforce, rules }`. */
+  mcp?: Readonly<{ rules: readonly V1Alpha1ExportMcpRule[] }>;
 }>;
-
-export type V1Alpha1ExportIntegration = V1Alpha1ApiIntegration;
 
 /** Producer-owned pre-release v1 shape emitted by v0. */
 export interface V1Alpha1Export {

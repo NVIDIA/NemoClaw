@@ -32,9 +32,7 @@ import {
   parseConfigExport,
 } from "../e2e/live/config-export/config-export-validation.ts";
 import {
-  CLI_EMBEDDED_URL_SECRET_CANARY,
   CLI_SKILL_SECRET_CANARY,
-  CLI_STDIO_SECRET_CANARY,
   runConfigExportCliRoundtrip,
 } from "../support/config-export-tooling-cli-harness.ts";
 
@@ -43,217 +41,48 @@ beforeEach(() => {
   mocks.lookupV1ImagePin.mockResolvedValue({ kind: "asset-unavailable" });
 });
 
-describe("CLI config export end-to-end with real sandbox filesystem inspection (#15306)", () => {
-  it("exports OpenClaw skills, remote/SSE/stdio MCP, and tool settings end-to-end without leaking secrets", async () => {
-    const outcome = await runConfigExportCliRoundtrip(
-      (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
-      (download) => mocks.downloadFromSandbox.mockImplementation(download),
-      { agent: "openclaw", extraArgs: ["--json"] },
-    );
-
-    expect(outcome.exitError).toBeNull();
-    expect(outcome.outputExists).toBe(true);
-    expect(outcome.outputMode).toBe(0o600);
-    expect(outcome.skillsDirExists).toBe(true);
-    expect(outcome.exportedSkillFiles).toEqual([
-      "triage-helper/SKILL.md",
-      "triage-helper/scripts/run.sh",
-    ]);
-    expect(outcome.readCount).toBe(2);
-
-    const parsed = parseConfigExport(outcome.publishedYaml);
-    const safety = inspectConfigExportArtifactSafety(
-      `${outcome.stdout}\n${outcome.stderr}\n${outcome.publishedYaml}`,
-      [CLI_SKILL_SECRET_CANARY, CLI_STDIO_SECRET_CANARY],
-      parsed,
-    );
-    expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
-
-    const sandbox = parsed.spec.sandboxes.alpha!;
-    expect(sandbox.agent.skills).toEqual({
-      directories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
-      duplicates: "reject",
-      bundled: { include: ["github"] },
-    });
-    expect(sandbox.agent.tools).toEqual({ blocked: ["web_fetch"] });
-    expect(sandbox.harness.settings).toEqual({
-      interfaces: { dashboard: { port: 18789 } },
-      tools: {
-        toolSearch: true,
-        codeMode: true,
-        exec: { notifyOnExit: false },
-      },
-      plugins: {
-        bundled: {
-          entries: {
-            "memory-core": { config: { dreaming: { enabled: true } } },
-          },
-        },
-      },
-    });
-    expect(sandbox.agent.integrationRefs).toEqual(["mcp-bookings", "mcp-zephyr"]);
-    expect(parsed.spec.integrations).toEqual({
-      "mcp-bookings": {
-        kind: "api",
-        endpoints: ["https://api.githubcopilot.com/mcp"],
-        credential: { env: "BOOKINGS_API_KEY" },
-        sandboxEnv: "BOOKINGS_API_KEY",
-      },
-      "mcp-zephyr": {
-        kind: "api",
-        endpoints: ["https://alerts.example.com/sse"],
-        credential: { env: "BOOKINGS_API_KEY" },
-        sandboxEnv: "MCP_ZEPHYR_KEY",
-        authStyle: "header",
-        headerName: "X-Api-Key",
-      },
-    });
-    expect(sandbox.agent.mcp?.servers).toEqual({
-      bookings: {
-        transport: "streamable-http",
-        url: "https://api.githubcopilot.com/mcp",
-        exposure: "harness_native",
-        custom_headers: {
-          Authorization: "Bearer ${BOOKINGS_API_KEY}",
-        },
-      },
-      "local-notes": {
-        transport: "stdio",
-        url: "node",
-        args: ["/sandbox/missing-notes.mjs"],
-        env: { LOG_LEVEL: "info" },
-        exposure: "harness_native",
-      },
-      zephyr: {
-        transport: "sse",
-        url: "https://alerts.example.com/sse",
-        exposure: "harness_native",
-        custom_headers: {
-          "X-Api-Key": "${MCP_ZEPHYR_KEY}",
-          "X-Client": "nemoclaw",
-        },
-      },
-    });
-    expect(outcome.publishedYaml).toContain("# review skills.directories");
-    expect(outcome.publishedYaml).toContain(V1_MIGRATION_WORKSPACE_FILES_URL);
-    expect(outcome.publishedYaml).toContain("# review mcp.servers.bookings");
-    expect(outcome.publishedYaml).toContain("# review mcp.servers.local-notes");
-    expect(outcome.publishedYaml).toContain("# omitted mcp.servers.local-notes.env");
-    expect(outcome.publishedYaml).toContain("# omitted plugins.entries.custom-ext");
-  });
-
-  it("exports Hermes user skills while filtering .bundled_manifest skills and preserves plugin/tool settings", async () => {
-    const outcome = await runConfigExportCliRoundtrip(
-      (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
-      (download) => mocks.downloadFromSandbox.mockImplementation(download),
-      { agent: "hermes" },
-    );
-
-    expect(outcome.exitError).toBeNull();
-    expect(outcome.outputExists).toBe(true);
-    expect(outcome.skillsDirExists).toBe(true);
-    expect(outcome.exportedSkillFiles).toEqual(["user-audit/SKILL.md"]);
-    const parsed = parseConfigExport(outcome.publishedYaml);
-    const safety = inspectConfigExportArtifactSafety(
-      outcome.publishedYaml,
-      [CLI_SKILL_SECRET_CANARY],
-      parsed,
-    );
-    expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
-
-    const sandbox = parsed.spec.sandboxes.alpha!;
-    expect(sandbox.agent.skills).toEqual({
-      directories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
-      duplicates: "reject",
-      bundled: { exclude: ["bundled-core"] },
-    });
-    expect(sandbox.agent.tools).toEqual({ blocked: ["terminal"] });
-    expect(sandbox.harness.settings).toEqual({
-      interfaces: { terminal: { port: 9119 } },
-      tools: { tool_search: { enabled: false } },
-      plugins: { auto_apply: false },
-    });
-    expect(outcome.publishedYaml).toContain("# omitted tools.enabledGateways");
-  });
-
-  it("exports Deep Agents MCP bridge without exporting skills while reporting omitted progressive tool disclosure", async () => {
-    const outcome = await runConfigExportCliRoundtrip(
-      (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
-      (download) => mocks.downloadFromSandbox.mockImplementation(download),
-      { agent: "langchain-deepagents-code" },
-    );
-
-    expect(outcome.exitError).toBeNull();
-    expect(outcome.outputExists).toBe(true);
-    expect(outcome.skillsDirExists).toBe(false);
-    const parsed = parseConfigExport(outcome.publishedYaml);
-    const safety = inspectConfigExportArtifactSafety(
-      outcome.publishedYaml,
-      [CLI_SKILL_SECRET_CANARY],
-      parsed,
-    );
-    expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
-
-    const sandbox = parsed.spec.sandboxes.alpha!;
-    expect(sandbox.agent.skills).toBeUndefined();
-    expect(sandbox.agent.mcp?.servers.bookings).toEqual({
-      transport: "streamable-http",
-      url: "https://api.githubcopilot.com/mcp",
-      exposure: "harness_native",
-      custom_headers: { Authorization: "Bearer ${BOOKINGS_API_KEY}" },
-    });
-    expect(sandbox.harness).toEqual({ kind: "nvidia.fabric.langchain.deepagents" });
-    expect(outcome.publishedYaml).toContain('# omitted tools.disclosure value="progressive"');
-  });
-
+describe("nemoclaw config export CLI skills end-to-end (#15306)", () => {
   it.each([
     {
-      scenario: "mcp-restricted-bridge" as const,
-      expectedCategory: "unsupported",
-      expectedField: "spec.sandboxes[].agent.mcp.servers",
+      agent: "openclaw" as const,
+      expectedFiles: ["triage-helper/SKILL.md", "triage-helper/scripts/run.sh"],
+      expectedBundled: { include: ["github"] },
     },
     {
-      scenario: "deny-tools-bridge" as const,
-      expectedCategory: "unsupported",
-      expectedField: "spec.sandboxes[].agent.mcp.servers",
-    },
-    {
-      scenario: "drifted-mcp-url" as const,
-      expectedCategory: "drifted",
-      expectedField: "spec.sandboxes[].agent.mcp.servers",
-    },
-    {
-      scenario: "embedded-url-secret" as const,
-      expectedCategory: "unsupported",
-      expectedField: "spec.sandboxes[].agent.mcp.servers",
-    },
-    {
-      scenario: "orphan-mcp-provider" as const,
-      expectedCategory: "drifted",
-      expectedField: "source.sandbox.providers",
+      agent: "hermes" as const,
+      expectedFiles: ["ops-notes/SKILL.md"],
+      expectedBundled: { enabled: true },
     },
   ])(
-    "refuses CLI export on $scenario without writing an output file or leaking secrets",
-    async ({ scenario, expectedCategory, expectedField }) => {
+    "exports real sandbox skills for $agent to <skills-dir>/<name>/ and writes /sandbox/skills in YAML",
+    async ({ agent, expectedFiles, expectedBundled }) => {
       const outcome = await runConfigExportCliRoundtrip(
         (reader) => mocks.createLiveExportSnapshotReader.mockReturnValue(reader),
         (download) => mocks.downloadFromSandbox.mockImplementation(download),
-        { agent: "openclaw", scenario },
+        { agent },
       );
-
-      expect(outcome.exitError).not.toBeNull();
-      expect(outcome.outputExists).toBe(false);
-      expect(outcome.skillsDirExists).toBe(false);
-      const diagnostic = `${outcome.stdout}\n${outcome.stderr}\n${outcome.exitError?.message ?? ""}`;
-      expect(diagnostic).toContain(expectedCategory);
-      expect(diagnostic).toContain(expectedField);
-      expect(
-        inspectConfigExportArtifactSafety(
-          diagnostic,
-          [CLI_SKILL_SECRET_CANARY, CLI_STDIO_SECRET_CANARY, CLI_EMBEDDED_URL_SECRET_CANARY],
-          diagnostic,
-        ),
-      ).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
+      expect(outcome.exitError).toBeNull();
+      expect(outcome.outputExists).toBe(true);
+      expect(outcome.outputMode).toBe(0o600);
+      expect(outcome.skillsDirExists).toBe(true);
+      expect(outcome.exportedSkillFiles).toEqual(expectedFiles);
+      expect(outcome.publishedYaml).toContain("# nemoclaw-export-report: 1");
+      expect(outcome.publishedYaml).toContain("# review skills.directories ");
+      expect(outcome.publishedYaml).toContain(V1_MIGRATION_WORKSPACE_FILES_URL);
+      expect(outcome.publishedYaml).not.toContain(CLI_SKILL_SECRET_CANARY);
+      expect(outcome.stderr).not.toContain(CLI_SKILL_SECRET_CANARY);
+      const parsed = parseConfigExport(outcome.publishedYaml);
+      const safety = inspectConfigExportArtifactSafety(
+        outcome.publishedYaml,
+        [CLI_SKILL_SECRET_CANARY],
+        parsed,
+      );
+      expect(safety).toEqual({ internalTransportsAbsent: true, knownSecretsAbsent: true });
+      expect(parsed.spec.sandboxes.alpha?.agent.skills).toEqual({
+        directories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
+        duplicates: "reject",
+        bundled: expectedBundled,
+      });
     },
   );
 

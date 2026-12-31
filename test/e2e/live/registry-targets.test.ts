@@ -6,7 +6,6 @@ import path from "node:path";
 
 import { liveTargetTimeoutContract } from "../../../tools/e2e/onboard-timeout-contract.mts";
 import { testTimeout } from "../../helpers/timeouts.ts";
-import { validateRegistryTargetConfigExport } from "../fixtures/deepagents-tooling-config-export-live.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { HOSTED_INFERENCE_SECRET } from "../fixtures/hosted-inference.ts";
 import { CLI_DIST_ENTRYPOINT, CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
@@ -81,7 +80,6 @@ for (const [targetIndex, target] of listTargets().entries()) {
       lifecycle,
       onboard,
       progress,
-      sandbox,
       secrets,
       stateValidation,
     }) => {
@@ -164,16 +162,7 @@ for (const [targetIndex, target] of listTargets().entries()) {
       };
       const validateConfigExport = async () => {
         progress.phase("validate the exported sandbox configuration");
-        configExport = await validateRegistryTargetConfigExport({
-          artifacts,
-          cleanup,
-          configExportValidation,
-          host,
-          instance,
-          sandbox,
-          secrets,
-          target,
-        });
+        configExport = await configExportValidation.from(target, instance);
       };
       const runCloudChecks = async () => {
         progress.phase("run target-specific cloud checks");

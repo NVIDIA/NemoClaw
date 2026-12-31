@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { isValidNemoClawBoundedText } from "../../config/model";
+import { isV1Alpha1ExportName } from "../../config/v1alpha1-export";
 import {
-  isCredentialEnvironmentReferenceName,
-  isValidNemoClawBoundedText,
-  isValidNemoClawInferenceEndpoint,
-} from "../../config/model";
+  HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
+  HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
+  deriveHermesToolGatewayProviderName,
+  type HermesToolGatewayPreset,
+} from "../mcp-credential-target";
 import {
   exportWebSearchBinding,
   normalizedHermesToolGateways,
@@ -15,41 +18,17 @@ import {
   type ExportSourceFailureCategory,
   type QualifiedExportSnapshot,
 } from "./export-evidence";
-import { isOpenShellProviderRule } from "./export-document";
+import { messagingChannelIds } from "./export-messaging";
 import {
-  HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
-  HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
-  apiIntegrationEndpointUrl,
-  deriveHermesToolGatewayProviderName,
-  deriveMcpBridgePolicyKey,
-  deriveMcpBridgePolicyName,
-  deriveMcpBridgeProviderName,
-  findDerivedMcpResourceCollision,
-  hasCredentialBearingMcpUrl,
-  hasMcpHeaderTemplateSyntax,
-  isAllowedMcpCredentialHeaderName,
-  isMcpBridgeProviderCandidate,
-  isProvenSafeMcpLiteralHeader,
-  isProvenSafeMcpStdioArg,
-  isProvenSafeMcpStdioCommand,
-  isProvenSafeMcpStdioEnv,
-  isValidMcpServerName,
-  type HermesToolGatewayPreset,
-} from "../mcp-credential-target";
-import {
-  MCP_BRIDGE_PROVIDER_PROFILE_ID,
-  mcpIntegrationSlug,
+  V1_CONFIGURING_MCP_SERVERS_URL,
   type ObservedExportAgentTooling,
+  type ObservedExportMcpBridge,
   type ObservedExportMcpProvider,
-  type ObservedMcpServer,
-  type ObservedRemoteMcpServer,
-  type ObservedStdioMcpServer,
   type VerifiedExportAgentTooling,
-  type VerifiedRemoteMcpServer,
-  type VerifiedStdioMcpServer,
 } from "./export-tooling-evidence";
 
 const SAFE_EXPORT_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const MCP_BRIDGE_PROVIDER_PROFILE_TYPE = "nemoclaw-mcp-v1" as const;
 
 function finding(
   field: string,
@@ -57,858 +36,6 @@ function finding(
   diagnostic: string,
 ): ExportFinding {
   return { field, category, diagnostic };
-}
-
-interface PolicyMcpBridgeSummary {
-  readonly host: string;
-  readonly port: number;
-  readonly path: string;
-  readonly providerName?: string;
-  readonly singleEndpoint: boolean;
-  readonly representable: boolean;
-}
-
-const ALLOWED_BRIDGE_PROTOCOLS = new Set(["mcp", "rest", undefined]);
-
-function asObjectRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-const REPRESENTABLE_BRIDGE_RULE_KEYS = new Set(["name", "endpoints", "binaries"]);
-const REPRESENTABLE_BRIDGE_ENDPOINT_KEYS = new Set([
-  "host",
-  "port",
-  "path",
-  "protocol",
-  "access",
-  "credential_binding",
-  "provider_credentialed",
-  "tls",
-]);
-
-function normalizeSubtreePath(rawPath: string): string {
-  if (rawPath === "/**" || rawPath === "/") return "/";
-  return (rawPath.endsWith("/**") ? rawPath.slice(0, -3) : rawPath).replace(/\/+$/gu, "") || "/";
-}
-
-/**
- * Return the normalized subtree base (`"/"` or `"/mcp"`) only when the OpenShell policy endpoint
- * grants a full path subtree (`undefined`, `"/**"`, or `"${base}/**"`). Exact paths such as `"/"`
- * or `"/mcp"` without `"/**"` return `null` so export never widens an exact path into a v1
- * `Rules::Subtree` (`"${pathname}/**"`) API integration.
- */
-function parseSubtreeGrantBasePath(rawEndpointPath: unknown): string | null {
-  if (rawEndpointPath === undefined || rawEndpointPath === "/**") return "/";
-  if (typeof rawEndpointPath !== "string" || !rawEndpointPath.endsWith("/**")) return null;
-  return rawEndpointPath.slice(0, -3).replace(/\/+$/gu, "") || "/";
-}
-
-function isRepresentableCredentialBinding(raw: unknown): boolean {
-  if (raw === undefined) return true;
-  const record = asObjectRecord(raw);
-  return Boolean(record && Object.keys(record).every((key) => key === "provider"));
-}
-
-function isRepresentableBridgeEndpointSurface(endpoint: Record<string, unknown>): boolean {
-  if (!Object.keys(endpoint).every((key) => REPRESENTABLE_BRIDGE_ENDPOINT_KEYS.has(key))) {
-    return false;
-  }
-  if (parseSubtreeGrantBasePath(endpoint.path) === null) return false;
-  if (endpoint.protocol !== undefined && endpoint.protocol !== "rest") return false;
-  if (endpoint.access !== undefined && endpoint.access !== "full") return false;
-  if (endpoint.tls !== undefined && endpoint.tls !== "terminate") return false;
-  return isRepresentableCredentialBinding(endpoint.credential_binding);
-}
-
-function isUnrestrictedBinaryAllowlist(raw: unknown): boolean {
-  if (!Array.isArray(raw) || raw.length === 0) return false;
-  return raw.some((item) => {
-    const record = asObjectRecord(item);
-    return Boolean(record && Object.keys(record).length === 1 && record.path === "/**");
-  });
-}
-
-function isRepresentableBridgeRuleContainer(rule: Record<string, unknown>): boolean {
-  if (!Object.keys(rule).every((key) => REPRESENTABLE_BRIDGE_RULE_KEYS.has(key))) return false;
-  return isUnrestrictedBinaryAllowlist(rule.binaries);
-}
-
-function extractBindingProvider(endpoint: Record<string, unknown>): string | undefined {
-  const provider = asObjectRecord(endpoint.credential_binding)?.provider;
-  return typeof provider === "string" ? provider : undefined;
-}
-
-function parsePolicyEndpointSummary(
-  endpoint: Record<string, unknown>,
-): PolicyMcpBridgeSummary | null {
-  if (!ALLOWED_BRIDGE_PROTOCOLS.has(endpoint.protocol as string | undefined)) return null;
-  if (typeof endpoint.host !== "string") return null;
-  const port = typeof endpoint.port === "number" ? endpoint.port : 443;
-  const path = typeof endpoint.path === "string" ? endpoint.path : "/**";
-  const providerName = extractBindingProvider(endpoint);
-  return {
-    host: endpoint.host.toLowerCase(),
-    port,
-    path,
-    ...(providerName ? { providerName } : {}),
-    singleEndpoint: true,
-    representable: isRepresentableBridgeEndpointSurface(endpoint),
-  };
-}
-
-function invalidPolicyBridgeSummary(providerName?: string): PolicyMcpBridgeSummary {
-  return {
-    host: "",
-    port: 0,
-    path: "/",
-    ...(providerName ? { providerName } : {}),
-    singleEndpoint: false,
-    representable: false,
-  };
-}
-
-function summarizeMultiEndpointBridge(endpoints: readonly unknown[]): PolicyMcpBridgeSummary {
-  const first = asObjectRecord(endpoints[0]);
-  const parsedFirst = first ? parsePolicyEndpointSummary(first) : null;
-  if (parsedFirst) return { ...parsedFirst, singleEndpoint: false };
-  return invalidPolicyBridgeSummary(first ? extractBindingProvider(first) : undefined);
-}
-
-function summarizePolicyMcpBridge(rule: Record<string, unknown> | null): PolicyMcpBridgeSummary {
-  const endpoints = rule?.endpoints;
-  if (!rule || !Array.isArray(endpoints)) return invalidPolicyBridgeSummary();
-  if (endpoints.length !== 1) return summarizeMultiEndpointBridge(endpoints);
-  const single = asObjectRecord(endpoints[0]);
-  const parsed = single ? parsePolicyEndpointSummary(single) : null;
-  if (!parsed) return invalidPolicyBridgeSummary();
-  return isRepresentableBridgeRuleContainer(rule) ? parsed : { ...parsed, representable: false };
-}
-
-function readPolicyMcpBridges(
-  policy: CanonicalExportPolicy | undefined,
-): ReadonlyMap<string, PolicyMcpBridgeSummary> {
-  const result = new Map<string, PolicyMcpBridgeSummary>();
-  const networks = (policy as { network_policies?: Record<string, unknown> } | undefined)
-    ?.network_policies;
-  for (const [key, rule] of Object.entries(networks ?? {})) {
-    if (!key.startsWith("mcp_bridge_")) continue;
-    result.set(key, summarizePolicyMcpBridge(asObjectRecord(rule)));
-  }
-  return result;
-}
-
-function hostMatchesPattern(hostname: string, pattern: string): boolean {
-  const normalizedPattern = pattern.toLowerCase();
-  if (normalizedPattern === hostname) return true;
-  if (!normalizedPattern.startsWith("*.")) return false;
-  const suffix = normalizedPattern.slice(1);
-  return hostname.endsWith(suffix) && hostname.length > suffix.length;
-}
-
-function endpointCoversHostPort(
-  endpoint: Record<string, unknown>,
-  hostname: string,
-  port: number,
-): boolean {
-  if (typeof endpoint.host !== "string" || !hostMatchesPattern(hostname, endpoint.host)) {
-    return false;
-  }
-  if (typeof endpoint.port === "number") return endpoint.port === port;
-  return Array.isArray(endpoint.ports) && endpoint.ports.includes(port);
-}
-
-type PolicyUrlAuthorization = "unauthorized" | "authorized" | "unrepresentable";
-
-function filterMatchingRuleEndpoints(
-  endpoints: unknown,
-  hostname: string,
-  port: number,
-): Array<Record<string, unknown>> {
-  if (!Array.isArray(endpoints)) return [];
-  return endpoints
-    .map(asObjectRecord)
-    .filter(
-      (ep): ep is Record<string, unknown> =>
-        ep !== null && endpointCoversHostPort(ep, hostname, port),
-    );
-}
-
-function collectMatchingPolicyEndpoints(
-  policy: CanonicalExportPolicy | undefined,
-  hostname: string,
-  port: number,
-): Array<Record<string, unknown>> {
-  const networks = (
-    policy as { network_policies?: Record<string, { endpoints?: unknown }> } | undefined
-  )?.network_policies;
-  const matched: Array<Record<string, unknown>> = [];
-  for (const [name, rule] of Object.entries(networks ?? {})) {
-    if (isOpenShellProviderRule(name) || name.startsWith("mcp_bridge_")) continue;
-    matched.push(...filterMatchingRuleEndpoints(rule.endpoints, hostname, port));
-  }
-  return matched;
-}
-
-function defaultUrlPort(parsedUrl: URL): number {
-  if (parsedUrl.port) return Number.parseInt(parsedUrl.port, 10);
-  return parsedUrl.protocol === "https:" ? 443 : 80;
-}
-
-function isCompatibleGeneralHttpEndpoint(endpoint: Record<string, unknown>): boolean {
-  const hasDeny = Array.isArray(endpoint.deny_rules) && endpoint.deny_rules.length > 0;
-  if (hasDeny || endpoint.mcp !== undefined || endpoint.allowed_ips !== undefined) return false;
-  return endpoint.protocol === undefined || endpoint.protocol === "rest";
-}
-
-function coversSubtreePath(rawEndpointPath: unknown, targetPath: string): boolean {
-  const base = parseSubtreeGrantBasePath(rawEndpointPath);
-  if (base === null) return false;
-  const normalizedTarget = targetPath.replace(/\/+$/gu, "") || "/";
-  return base === "/" || normalizedTarget === base || normalizedTarget.startsWith(`${base}/`);
-}
-
-function isUnrestrictedSubtreePolicyEndpoint(
-  endpoint: Record<string, unknown>,
-  targetPath: string,
-): boolean {
-  if (!isCompatibleGeneralHttpEndpoint(endpoint)) return false;
-  if (endpoint.rules !== undefined) return false;
-  if (endpoint.access !== undefined && endpoint.access !== "full") return false;
-  return coversSubtreePath(endpoint.path, targetPath);
-}
-
-function inspectPolicyUrlAuthorization(
-  policy: CanonicalExportPolicy | undefined,
-  parsedUrl: URL,
-  requiresSubtreeApi: boolean,
-): PolicyUrlAuthorization {
-  const endpoints = collectMatchingPolicyEndpoints(
-    policy,
-    parsedUrl.hostname.toLowerCase(),
-    defaultUrlPort(parsedUrl),
-  );
-  if (endpoints.length === 0) return "unauthorized";
-  const compatible = endpoints.filter(isCompatibleGeneralHttpEndpoint);
-  if (compatible.length === 0) return "unrepresentable";
-  if (!requiresSubtreeApi) return "authorized";
-  const targetPath = parsedUrl.pathname || "/";
-  return compatible.some((ep) => isUnrestrictedSubtreePolicyEndpoint(ep, targetPath))
-    ? "authorized"
-    : "unrepresentable";
-}
-
-const STREAMABLE_HTTP_ALIASES = new Set([
-  "",
-  "http",
-  "streamable-http",
-  "streamable_http",
-  "streamablehttp",
-]);
-
-function normalizeRemoteTransport(raw: string): "streamable-http" | "sse" | null {
-  const lower = raw.trim().toLowerCase();
-  if (lower === "sse") return "sse";
-  return STREAMABLE_HTTP_ALIASES.has(lower) ? "streamable-http" : null;
-}
-
-function matchesMcpBridgeUrl(url: URL, bridge: PolicyMcpBridgeSummary): boolean {
-  const port = Number.parseInt(url.port || (url.protocol === "https:" ? 443 : 80).toString(), 10);
-  const path = url.pathname.replace(/\/+$/gu, "") || "/";
-  return (
-    url.hostname.toLowerCase() === bridge.host &&
-    port === bridge.port &&
-    path === normalizeSubtreePath(bridge.path)
-  );
-}
-
-function verifyManagedMcpProvider(
-  snapshot: QualifiedExportSnapshot,
-  providerName: string,
-  expectedEnv: string,
-  providersByName: ReadonlyMap<string, ObservedExportMcpProvider>,
-): ExportFinding | null {
-  if (!snapshot.sandbox.providerNames.includes(providerName)) {
-    return finding(
-      "spec.sandboxes[].agent.mcp.servers",
-      "drifted",
-      "Managed MCP server credential provider is not attached to the live sandbox.",
-    );
-  }
-  const live = providersByName.get(providerName);
-  if (!live) {
-    return finding(
-      "spec.sandboxes[].agent.mcp.servers",
-      "missing-provenance",
-      "Live OpenShell MCP provider metadata is required.",
-    );
-  }
-  const valid =
-    isValidNemoClawBoundedText(live.id) &&
-    /^[1-9][0-9]*$/u.test(live.resourceVersion) &&
-    isDeepStrictEqual(
-      [live.gatewayName, live.workspace, live.type, live.credentialKeys, live.configKeys],
-      [
-        snapshot.gateway.name,
-        snapshot.sandbox.workspace,
-        MCP_BRIDGE_PROVIDER_PROFILE_ID,
-        [expectedEnv],
-        [],
-      ],
-    );
-  return valid
-    ? null
-    : finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "drifted",
-        "Live OpenShell MCP provider metadata does not match the agent MCP binding.",
-      );
-}
-
-function allocateSandboxEnv(
-  preferredEnv: string,
-  serverName: string,
-  claimedSandboxEnvs: Set<string>,
-): string {
-  if (!claimedSandboxEnvs.has(preferredEnv)) {
-    claimedSandboxEnvs.add(preferredEnv);
-    return preferredEnv;
-  }
-  const slug = serverName
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/gu, "_")
-    .replace(/^_+|_+$/gu, "")
-    .slice(0, 32);
-  let candidate = `MCP_${slug || "SERVER"}_KEY`;
-  let suffix = 2;
-  while (claimedSandboxEnvs.has(candidate)) {
-    candidate = `MCP_${slug || "SERVER"}_${String(suffix)}_KEY`;
-    suffix += 1;
-  }
-  claimedSandboxEnvs.add(candidate);
-  return candidate;
-}
-
-interface RemoteMcpContext {
-  readonly snapshot: QualifiedExportSnapshot;
-  readonly policy: CanonicalExportPolicy | undefined;
-  readonly bridges: ReadonlyMap<string, PolicyMcpBridgeSummary>;
-  readonly providersByName: ReadonlyMap<string, ObservedExportMcpProvider>;
-  readonly takenIntegrationNames: Set<string>;
-  readonly claimedSandboxEnvs: Set<string>;
-  readonly matchedProviders: Set<string>;
-  readonly matchedBridges: Set<string>;
-}
-
-type ServerVerificationOutcome =
-  | { readonly kind: "verified"; readonly server: VerifiedRemoteMcpServer | VerifiedStdioMcpServer }
-  | {
-      readonly kind: "omitted";
-      readonly omitted: VerifiedExportAgentTooling["mcp"]["omittedServers"][number];
-    }
-  | { readonly kind: "rejected"; readonly finding: ExportFinding };
-
-function isSafeHttpsIntegrationUrl(rawUrl: string): boolean {
-  if (!rawUrl.toLowerCase().startsWith("https://")) return false;
-  try {
-    return isValidNemoClawInferenceEndpoint(apiIntegrationEndpointUrl(rawUrl));
-  } catch {
-    return false;
-  }
-}
-
-function checkCredentialHeaderPrecondition(
-  server: ObservedRemoteMcpServer,
-  managed: boolean,
-): { readonly error?: ExportFinding; readonly omitReason?: string } | null {
-  const headerName = server.headerName ?? "Authorization";
-  const authStyle = server.authStyle ?? "bearer";
-  if (isAllowedMcpCredentialHeaderName(headerName, authStyle)) return null;
-  return managed
-    ? {
-        error: finding(
-          "spec.sandboxes[].agent.mcp.servers",
-          "unsupported",
-          "Managed MCP server credential header name is not supported by v1 API integrations.",
-        ),
-      }
-    : {
-        omitReason:
-          "credential header name is not supported by v1 API integrations; use Authorization or an allowed API-key header",
-      };
-}
-
-function checkCredentialPreconditions(
-  server: ObservedRemoteMcpServer,
-  credentialEnv: string,
-): { readonly error?: ExportFinding; readonly omitReason?: string } | null {
-  const managed = server.credentialOrigin === "openshell-placeholder";
-  const headerErr = checkCredentialHeaderPrecondition(server, managed);
-  if (headerErr) return headerErr;
-  if (!isCredentialEnvironmentReferenceName(credentialEnv)) {
-    return managed
-      ? {
-          error: finding(
-            "spec.sandboxes[].agent.mcp.servers",
-            "unsupported",
-            "The MCP credential environment identifier is invalid or reserved for internal use.",
-          ),
-        }
-      : {
-          omitReason:
-            "credential environment reference must be an uppercase variable name without reserved prefixes; configure an api integration manually",
-        };
-  }
-  if (isSafeHttpsIntegrationUrl(server.url)) return null;
-  return managed
-    ? {
-        error: finding(
-          "spec.sandboxes[].agent.mcp.servers",
-          "unsupported",
-          "V1alpha1 requires a safe HTTPS endpoint when an MCP server declares a credential.",
-        ),
-      }
-    : {
-        omitReason:
-          "credential-authenticated MCP servers in v1 require an HTTPS endpoint with an api integration",
-      };
-}
-
-function buildCredentialBinding(
-  server: ObservedRemoteMcpServer,
-  context: RemoteMcpContext,
-  bridge: PolicyMcpBridgeSummary | undefined,
-): {
-  readonly credential?: VerifiedRemoteMcpServer["credential"];
-  readonly error?: ExportFinding;
-  readonly omitReason?: string;
-} {
-  if (!server.credentialEnv) return {};
-  const precondition = checkCredentialPreconditions(server, server.credentialEnv);
-  if (precondition) return precondition;
-  if (server.credentialOrigin === "openshell-placeholder") {
-    const providerName =
-      bridge?.providerName ??
-      deriveMcpBridgeProviderName(context.snapshot.sandboxName, server.name);
-    const providerError = verifyManagedMcpProvider(
-      context.snapshot,
-      providerName,
-      server.credentialEnv,
-      context.providersByName,
-    );
-    if (providerError) return { error: providerError };
-    context.matchedProviders.add(providerName);
-  }
-  const integrationName = mcpIntegrationSlug(server.name, context.takenIntegrationNames);
-  context.takenIntegrationNames.add(integrationName);
-  const sandboxEnv = allocateSandboxEnv(
-    server.credentialEnv,
-    server.name,
-    context.claimedSandboxEnvs,
-  );
-  return {
-    credential: {
-      env: server.credentialEnv,
-      integrationName,
-      sandboxEnv,
-      authStyle: server.authStyle ?? "bearer",
-      headerName: server.headerName ?? "Authorization",
-    },
-  };
-}
-
-function omittedRemoteOutcome(
-  server: ObservedRemoteMcpServer,
-  transport: string,
-  reason: string,
-): ServerVerificationOutcome {
-  return {
-    kind: "omitted",
-    omitted: {
-      name: server.name,
-      sourceField: server.sourceField,
-      transport,
-      endpoint: server.url,
-      reason,
-    },
-  };
-}
-
-function parseRemoteServerUrl(
-  server: ObservedRemoteMcpServer,
-  bridge: PolicyMcpBridgeSummary | undefined,
-): { readonly parsedUrl?: URL; readonly error?: ExportFinding } {
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(server.url);
-  } catch {
-    const label = isValidMcpServerName(server.name) ? ` (${server.sourceField})` : "";
-    return {
-      error: finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "unsupported",
-        `MCP server URL is invalid${label}.`,
-      ),
-    };
-  }
-  if (bridge && bridge.singleEndpoint && !matchesMcpBridgeUrl(parsedUrl, bridge)) {
-    return {
-      error: finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "drifted",
-        "Agent MCP URL and live OpenShell MCP policy endpoint differ.",
-      ),
-    };
-  }
-  return { parsedUrl };
-}
-
-function composeRemoteHeaders(
-  server: ObservedRemoteMcpServer,
-  credential: VerifiedRemoteMcpServer["credential"],
-): Record<string, string> {
-  const customHeaders: Record<string, string> = {};
-  for (const [key, value] of Object.entries(server.safeCustomHeaders)) {
-    if (isProvenSafeMcpLiteralHeader(key, value)) customHeaders[key] = value;
-  }
-  if (!credential) return customHeaders;
-  customHeaders[credential.headerName] =
-    credential.authStyle === "bearer"
-      ? `Bearer \${${credential.sandboxEnv}}`
-      : `\${${credential.sandboxEnv}}`;
-  return customHeaders;
-}
-
-function admitRemoteMcpTransport(
-  server: ObservedRemoteMcpServer,
-  bridge: PolicyMcpBridgeSummary | undefined,
-): {
-  readonly transport?: "streamable-http" | "sse";
-  readonly outcome?: ServerVerificationOutcome;
-} {
-  if (!server.enabled) {
-    return {
-      outcome: omittedRemoteOutcome(
-        server,
-        server.transport || "streamable-http",
-        "disabled in the V0 agent configuration.",
-      ),
-    };
-  }
-  const { parsedUrl, error } = parseRemoteServerUrl(server, bridge);
-  if (error || !parsedUrl) return { outcome: { kind: "rejected", finding: error! } };
-  const transport = normalizeRemoteTransport(server.transport);
-  const httpScheme = parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:";
-  if (!transport || !httpScheme) {
-    return {
-      outcome: omittedRemoteOutcome(
-        server,
-        server.transport || parsedUrl.protocol.replace(/:$/u, ""),
-        "transport is not supported by Fabric's MCP schema (supported: stdio, sse, streamable-http).",
-      ),
-    };
-  }
-  return { transport };
-}
-
-function buildVerifiedRemoteServer(
-  server: ObservedRemoteMcpServer,
-  transport: "streamable-http" | "sse",
-  credential: VerifiedRemoteMcpServer["credential"],
-  migratedBridgePolicyKey: string | undefined,
-): VerifiedRemoteMcpServer {
-  return {
-    kind: "remote",
-    name: server.name,
-    sourceField: server.sourceField,
-    transport,
-    url: server.url,
-    ...(credential ? { credential } : {}),
-    ...(migratedBridgePolicyKey ? { migratedBridgePolicyKey } : {}),
-    customHeaders: composeRemoteHeaders(server, credential),
-    networkGranted: true,
-    omittedHeadersCount: server.literalSecretHeaderCount,
-    oauthOmitted: server.oauthConfigured,
-  };
-}
-
-function authorizeBridgePolicy(bridge: PolicyMcpBridgeSummary): ExportFinding | undefined {
-  if (!bridge.singleEndpoint) {
-    return finding(
-      "spec.sandboxes[].agent.mcp.servers",
-      "unsupported",
-      "Managed MCP server policy must declare a single representable endpoint for v1 cutover.",
-    );
-  }
-  if (!bridge.representable) {
-    return finding(
-      "spec.sandboxes[].agent.mcp.servers",
-      "unsupported",
-      "Managed MCP server policy declares DNS pins, binary restrictions, enforcement mode, HTTP method/path rules, or OpenShell MCP controls that published v1 releases cannot enforce on kind: api integrations.",
-    );
-  }
-  return undefined;
-}
-
-function authorizeGeneralRemotePolicy(
-  server: ObservedRemoteMcpServer,
-  transport: "streamable-http" | "sse",
-  parsedUrl: URL,
-  context: RemoteMcpContext,
-): ServerVerificationOutcome | undefined {
-  if (server.credentialOrigin === "openshell-placeholder") {
-    return {
-      kind: "rejected",
-      finding: finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "drifted",
-        "Live OpenShell MCP policy rule is missing for the managed MCP server.",
-      ),
-    };
-  }
-  const authz = inspectPolicyUrlAuthorization(
-    context.policy,
-    parsedUrl,
-    Boolean(server.credentialEnv),
-  );
-  if (authz === "unauthorized") {
-    return omittedRemoteOutcome(
-      server,
-      transport,
-      "host and port are not authorized by the source sandbox's network_policies; add an explicit policy rule or api integration on v1.",
-    );
-  }
-  if (authz === "unrepresentable") {
-    return server.credentialEnv
-      ? {
-          kind: "rejected",
-          finding: finding(
-            "spec.sandboxes[].agent.mcp.servers",
-            "unsupported",
-            "Source network policy restrictions on this credentialed MCP endpoint cannot be represented in published v1 releases.",
-          ),
-        }
-      : omittedRemoteOutcome(
-          server,
-          transport,
-          "source network_policies restrictions on this MCP endpoint require manual policy review on v1.",
-        );
-  }
-  return undefined;
-}
-
-function resolveRemoteMcpPolicyRules(
-  server: ObservedRemoteMcpServer,
-  transport: "streamable-http" | "sse",
-  parsedUrl: URL,
-  context: RemoteMcpContext,
-  bridge: PolicyMcpBridgeSummary | undefined,
-): ServerVerificationOutcome | undefined {
-  if (!bridge) return authorizeGeneralRemotePolicy(server, transport, parsedUrl, context);
-  const bridgeError = authorizeBridgePolicy(bridge);
-  return bridgeError ? { kind: "rejected", finding: bridgeError } : undefined;
-}
-
-function finalizeRemoteCredential(
-  server: ObservedRemoteMcpServer,
-  transport: "streamable-http" | "sse",
-  context: RemoteMcpContext,
-  bridge: PolicyMcpBridgeSummary | undefined,
-): {
-  readonly outcome?: ServerVerificationOutcome;
-  readonly credential?: VerifiedRemoteMcpServer["credential"];
-} {
-  const binding = buildCredentialBinding(server, context, bridge);
-  if (binding.error) return { outcome: { kind: "rejected", finding: binding.error } };
-  if (binding.omitReason) {
-    return { outcome: omittedRemoteOutcome(server, transport, binding.omitReason) };
-  }
-  if (bridge && !binding.credential) {
-    return {
-      outcome: {
-        kind: "rejected",
-        finding: finding(
-          "spec.sandboxes[].agent.mcp.servers",
-          "drifted",
-          "OpenShell MCP bridge policy exists without a matching MCP credential binding.",
-        ),
-      },
-    };
-  }
-  return { credential: binding.credential };
-}
-
-function hasUnapprovedLiteralHeaders(server: ObservedRemoteMcpServer): boolean {
-  if (server.literalSecretHeaderCount > 0) return true;
-  return Object.entries(server.safeCustomHeaders).some(
-    ([key, value]) => !isProvenSafeMcpLiteralHeader(key, value),
-  );
-}
-
-function rejectOrOmitRemoteHeaderIssue(
-  server: ObservedRemoteMcpServer,
-  bridge: PolicyMcpBridgeSummary | undefined,
-  managedMessage: string,
-  omittedMessage: string,
-): ServerVerificationOutcome {
-  if (bridge || server.credentialOrigin === "openshell-placeholder") {
-    return {
-      kind: "rejected",
-      finding: finding("spec.sandboxes[].agent.mcp.servers", "unsupported", managedMessage),
-    };
-  }
-  return omittedRemoteOutcome(
-    server,
-    normalizeRemoteTransport(server.transport) ?? (server.transport || "streamable-http"),
-    omittedMessage,
-  );
-}
-
-function checkRemoteHeaderSafety(
-  server: ObservedRemoteMcpServer,
-  bridge: PolicyMcpBridgeSummary | undefined,
-): ServerVerificationOutcome | null {
-  const hasTemplate =
-    server.unverifiedTemplateHeader === true ||
-    Object.values(server.safeCustomHeaders).some((value) => hasMcpHeaderTemplateSyntax(value));
-  if (hasTemplate) {
-    return rejectOrOmitRemoteHeaderIssue(
-      server,
-      bridge,
-      "Managed MCP server headers contain multiple or unverified credential or environment templates.",
-      "headers contain multiple or unverified environment-variable or credential templates.",
-    );
-  }
-  if (hasUnapprovedLiteralHeaders(server)) {
-    return rejectOrOmitRemoteHeaderIssue(
-      server,
-      bridge,
-      "Managed MCP server declares literal or unapproved custom headers that cannot be exported safely.",
-      "declares literal or unapproved custom headers; replace literal header values with an api integration and environment-variable placeholder.",
-    );
-  }
-  return null;
-}
-
-function lookupMatchedMcpBridge(
-  serverName: string,
-  context: RemoteMcpContext,
-): { readonly bridgeKey?: string; readonly bridge?: PolicyMcpBridgeSummary } {
-  if (!isValidMcpServerName(serverName)) return {};
-  const bridgeKey = deriveMcpBridgePolicyKey(serverName);
-  const bridge = context.bridges.get(bridgeKey);
-  if (!bridge) return {};
-  context.matchedBridges.add(bridgeKey);
-  return { bridgeKey, bridge };
-}
-
-function verifyRemoteMcpServer(
-  server: ObservedRemoteMcpServer,
-  context: RemoteMcpContext,
-): ServerVerificationOutcome {
-  if (server.embeddedCredentials || hasCredentialBearingMcpUrl(server.url)) {
-    return {
-      kind: "rejected",
-      finding: finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "unsupported",
-        "MCP server URLs with embedded credentials cannot be exported.",
-      ),
-    };
-  }
-  const { bridgeKey, bridge } = lookupMatchedMcpBridge(server.name, context);
-  const headerError = checkRemoteHeaderSafety(server, bridge);
-  if (headerError) return headerError;
-  const admission = admitRemoteMcpTransport(server, bridge);
-  if (admission.outcome || !admission.transport) return admission.outcome!;
-  const parsedUrl = new URL(server.url);
-  const policyOutcome = resolveRemoteMcpPolicyRules(
-    server,
-    admission.transport,
-    parsedUrl,
-    context,
-    bridge,
-  );
-  if (policyOutcome) return policyOutcome;
-  const credResult = finalizeRemoteCredential(server, admission.transport, context, bridge);
-  if (credResult.outcome) return credResult.outcome;
-  return {
-    kind: "verified",
-    server: buildVerifiedRemoteServer(
-      server,
-      admission.transport,
-      credResult.credential,
-      credResult.credential ? bridgeKey : undefined,
-    ),
-  };
-}
-
-function filterSafeStdioEnv(rawEnv: Readonly<Record<string, string>>): {
-  readonly env: Record<string, string>;
-  readonly droppedCount: number;
-} {
-  const env: Record<string, string> = {};
-  let droppedCount = 0;
-  for (const [key, value] of Object.entries(rawEnv)) {
-    if (isProvenSafeMcpStdioEnv(key, value)) env[key] = value;
-    else droppedCount += 1;
-  }
-  return { env, droppedCount };
-}
-
-function verifyStdioMcpServer(server: ObservedStdioMcpServer): ServerVerificationOutcome {
-  const command = server.command.trim();
-  if (
-    server.embeddedSecretArg ||
-    server.args.some((arg) => !isProvenSafeMcpStdioArg(arg)) ||
-    (command.length > 0 && !isProvenSafeMcpStdioCommand(command))
-  ) {
-    return {
-      kind: "rejected",
-      finding: finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "unsupported",
-        "Local stdio MCP server arguments contain credential material.",
-      ),
-    };
-  }
-  if (!server.enabled) {
-    return {
-      kind: "omitted",
-      omitted: {
-        name: server.name,
-        sourceField: server.sourceField,
-        transport: "stdio",
-        reason: "disabled in the V0 agent configuration.",
-      },
-    };
-  }
-  if (!command) {
-    return {
-      kind: "rejected",
-      finding: finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "unsupported",
-        "Local stdio MCP server must declare a non-empty command.",
-      ),
-    };
-  }
-  const envCheck = filterSafeStdioEnv(server.safeEnv);
-  return {
-    kind: "verified",
-    server: {
-      kind: "stdio",
-      name: server.name,
-      sourceField: server.sourceField,
-      command,
-      args: [...server.args],
-      env: envCheck.env,
-      omittedEnvCount: server.secretEnvCount + envCheck.droppedCount,
-      requiredFiles: [...server.requiredFiles],
-      missingFiles: [...server.missingFiles],
-    },
-  };
 }
 
 function hasNonEmptySkills(skills: VerifiedExportAgentTooling["skills"]): boolean {
@@ -936,19 +63,25 @@ function hasNonEmptyToolSettings(settings: VerifiedExportAgentTooling["toolSetti
   );
 }
 
+function hasNonEmptyMcp(mcp: VerifiedExportAgentTooling["mcp"]): boolean {
+  return Boolean(
+    mcp && (mcp.servers.length > 0 || mcp.omitted.length > 0 || mcp.droppedPolicyKeys.length > 0),
+  );
+}
+
 function hasNonEmptyTooling(tooling: VerifiedExportAgentTooling): boolean {
   return (
     hasNonEmptySkills(tooling.skills) ||
-    tooling.mcp.servers.length > 0 ||
-    tooling.mcp.omittedServers.length > 0 ||
-    hasNonEmptyToolSettings(tooling.toolSettings)
+    hasNonEmptyToolSettings(tooling.toolSettings) ||
+    hasNonEmptyMcp(tooling.mcp)
   );
 }
 
 export interface AgentToolingVerification {
-  readonly findings: ExportFinding[];
   readonly verified?: VerifiedExportAgentTooling;
+  readonly findings: readonly ExportFinding[];
   readonly expectedExtraProviders: readonly string[];
+  readonly droppedPolicyKeys?: readonly string[];
 }
 
 function matchesHermesGatewayProviderContract(
@@ -1019,48 +152,6 @@ function verifyHermesGatewayProviderAttachment(
   return { providerNames: [name], findings: [] };
 }
 
-function checkOrphanedMcpState(
-  snapshot: QualifiedExportSnapshot,
-  bridges: ReadonlyMap<string, PolicyMcpBridgeSummary>,
-  matchedBridges: ReadonlySet<string>,
-  matchedProviders: ReadonlySet<string>,
-): ExportFinding[] {
-  const unmatchedBridge = [...bridges.keys()].some((key) => !matchedBridges.has(key));
-  const candidateProviders = (snapshot.sandbox?.providerNames ?? []).filter((name) =>
-    isMcpBridgeProviderCandidate(snapshot.sandboxName, name),
-  );
-  const unmatchedProvider = candidateProviders.some((name) => !matchedProviders.has(name));
-  if (!unmatchedBridge && !unmatchedProvider) return [];
-  return [
-    finding(
-      "spec.sandboxes[].agent.mcp.servers",
-      "drifted",
-      "Live OpenShell MCP provider or policy state does not match the agent MCP configuration.",
-    ),
-  ];
-}
-
-function createRemoteContext(
-  snapshot: QualifiedExportSnapshot,
-  policy: CanonicalExportPolicy | undefined,
-  bridges: ReadonlyMap<string, PolicyMcpBridgeSummary>,
-  providersByName: ReadonlyMap<string, ObservedExportMcpProvider>,
-): RemoteMcpContext {
-  const search = snapshot.registry ? exportWebSearchBinding(snapshot.registry) : null;
-  const takenIntegrationNames = new Set<string>(search ? [`${search.provider}-search`] : []);
-  const claimedSandboxEnvs = new Set<string>(search ? [search.credentialEnv] : []);
-  return {
-    snapshot,
-    policy,
-    bridges,
-    providersByName,
-    takenIntegrationNames,
-    claimedSandboxEnvs,
-    matchedProviders: new Set<string>(),
-    matchedBridges: new Set<string>(),
-  };
-}
-
 function hasDuplicateValidSkillName(
   skills: ObservedExportAgentTooling["skills"]["enabledSkills"],
 ): boolean {
@@ -1097,36 +188,34 @@ function validateEnabledSkills(
 }
 
 function projectObservedSkills(
-  observed: ObservedExportAgentTooling["skills"],
+  skills: ObservedExportAgentTooling["skills"],
 ): VerifiedExportAgentTooling["skills"] {
   return {
-    enabledSkills: observed.enabledSkills
+    enabledSkills: skills.enabledSkills
       .map((entry) => ({
         name: entry.name,
         path: entry.path,
         files: [...entry.files].sort(),
       }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)),
-    configuredFolders: [...new Set(observed.configuredFolders)].sort(),
-    unresolvedDirectories: [...observed.unresolvedDirectories].sort((a, b) =>
+    configuredFolders: [...new Set(skills.configuredFolders)].sort(),
+    unresolvedDirectories: [...skills.unresolvedDirectories].sort((a, b) =>
       `${a.field}:${a.path}`.localeCompare(`${b.field}:${b.path}`),
     ),
-    disabledSkills: [...observed.disabledSkills].sort((a, b) =>
+    disabledSkills: [...skills.disabledSkills].sort((a, b) =>
       `${a.field}:${a.name}`.localeCompare(`${b.field}:${b.name}`),
     ),
-    ...(observed.bundled
+    ...(skills.bundled
       ? {
           bundled: {
-            ...(observed.bundled.enabled === undefined
-              ? {}
-              : { enabled: observed.bundled.enabled }),
-            ...(observed.bundled.include ? { include: [...observed.bundled.include].sort() } : {}),
-            ...(observed.bundled.exclude ? { exclude: [...observed.bundled.exclude].sort() } : {}),
+            ...(skills.bundled.enabled !== undefined ? { enabled: skills.bundled.enabled } : {}),
+            ...(skills.bundled.include ? { include: [...skills.bundled.include].sort() } : {}),
+            ...(skills.bundled.exclude ? { exclude: [...skills.bundled.exclude].sort() } : {}),
           },
         }
       : {}),
-    ...(observed.unsupportedBundledReason
-      ? { unsupportedBundledReason: observed.unsupportedBundledReason }
+    ...(skills.unsupportedBundledReason
+      ? { unsupportedBundledReason: skills.unsupportedBundledReason }
       : {}),
   };
 }
@@ -1164,94 +253,349 @@ function projectObservedToolSettings(
   };
 }
 
-function collectVerifiedMcpServers(
-  servers: readonly ObservedMcpServer[],
-  context: RemoteMcpContext,
-): {
-  readonly verifiedServers: Array<VerifiedRemoteMcpServer | VerifiedStdioMcpServer>;
-  readonly omittedServers: Array<VerifiedExportAgentTooling["mcp"]["omittedServers"][number]>;
-  readonly findings: ExportFinding[];
-} {
-  const verifiedServers: Array<VerifiedRemoteMcpServer | VerifiedStdioMcpServer> = [];
-  const omittedServers: Array<VerifiedExportAgentTooling["mcp"]["omittedServers"][number]> = [];
-  const findings: ExportFinding[] = [];
-  const seenNames = new Set<string>();
-  for (const server of servers) {
-    if (seenNames.has(server.name)) {
-      findings.push(
-        finding(
-          "spec.sandboxes[].agent.mcp.servers",
-          "drifted",
-          "Agent MCP configuration sources define duplicate server names.",
-        ),
-      );
-      continue;
-    }
-    seenNames.add(server.name);
-    const outcome =
-      server.kind === "remote"
-        ? verifyRemoteMcpServer(server, context)
-        : verifyStdioMcpServer(server);
-    if (outcome.kind === "rejected") findings.push(outcome.finding);
-    else if (outcome.kind === "omitted") omittedServers.push(outcome.omitted);
-    else verifiedServers.push(outcome.server);
-  }
-  return { verifiedServers, omittedServers, findings };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normalizedMcpServerCollisionFindings(
-  sandboxName: string,
-  observed: QualifiedExportSnapshot["agentTooling"],
-): ExportFinding[] {
-  const findings: ExportFinding[] = [];
-  if (observed?.legacyMcpConflict) {
-    findings.push(
-      finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "drifted",
-        "Agent MCP configuration sources define duplicate server names.",
-      ),
-    );
+function activeReservedIntegrationNames(snapshot: QualifiedExportSnapshot): Set<string> {
+  const names = new Set<string>();
+  const search = exportWebSearchBinding(snapshot.registry);
+  if (search) names.add(`${search.provider}-search`);
+  for (const channel of messagingChannelIds(snapshot.registry)) {
+    names.add(channel);
+    if (channel === "slack") names.add("slack-app");
   }
-  const collision = findDerivedMcpResourceCollision(
-    (observed?.mcpServers ?? [])
-      .filter((server) => isValidMcpServerName(server.name))
-      .map((server) => ({
-        server: server.name,
-        policyName: deriveMcpBridgePolicyName(server.name),
-        providerName: deriveMcpBridgeProviderName(sandboxName, server.name),
-      })),
+  return names;
+}
+
+function isValidV1McpEndpointUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
+  const written = rawUrl.split(/[?#]/u)[0] ?? rawUrl;
+  const hasControlByte = [...rawUrl].some(
+    (ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f,
   );
-  if (collision) {
-    findings.push(
-      finding(
-        "spec.sandboxes[].agent.mcp.servers",
-        "drifted",
-        "MCP server names collide after OpenShell resource-name normalization.",
-      ),
-    );
-  }
-  return findings;
+  return !(
+    /[*?{}]/u.test(parsed.hostname) ||
+    /[*?[\];|]/u.test(parsed.pathname) ||
+    parsed.pathname.includes("//") ||
+    written.includes("^") ||
+    hasControlByte
+  );
 }
 
-function verifyObservedSkills(
+function matchesMcpBridgeProviderContract(
+  snapshot: QualifiedExportSnapshot,
+  bridge: ObservedExportMcpBridge,
+  live: ObservedExportMcpProvider,
+): boolean {
+  return (
+    isValidNemoClawBoundedText(live.id) &&
+    /^[1-9][0-9]*$/u.test(live.resourceVersion) &&
+    isDeepStrictEqual(
+      [live.gatewayName, live.workspace, live.type, live.credentialKeys, live.configKeys],
+      [
+        snapshot.gateway.name,
+        snapshot.sandbox.workspace,
+        MCP_BRIDGE_PROVIDER_PROFILE_TYPE,
+        [bridge.credentialEnv],
+        [],
+      ],
+    )
+  );
+}
+
+function policyMatchesMcpBridge(
+  policy: CanonicalExportPolicy | undefined,
+  bridge: ObservedExportMcpBridge,
+): boolean {
+  const networks = policy?.network_policies;
+  if (!isRecord(networks)) return false;
+  const entry = networks[bridge.policyKey];
+  if (!isRecord(entry) || !Array.isArray(entry.endpoints)) return false;
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(bridge.url);
+  } catch {
+    return false;
+  }
+  const expectedPort = parsedUrl.port ? Number.parseInt(parsedUrl.port, 10) : 443;
+  const expectedPath = parsedUrl.pathname || "/";
+  return entry.endpoints.some(
+    (endpoint) =>
+      isRecord(endpoint) &&
+      endpoint.protocol === "mcp" &&
+      typeof endpoint.host === "string" &&
+      endpoint.host.toLowerCase() === parsedUrl.hostname.toLowerCase() &&
+      endpoint.port === expectedPort &&
+      endpoint.path === expectedPath &&
+      isRecord(endpoint.credential_binding) &&
+      endpoint.credential_binding.provider === bridge.providerName,
+  );
+}
+
+function policyHasNetworkRule(policy: CanonicalExportPolicy | undefined, key: string): boolean {
+  return Boolean(isRecord(policy?.network_policies) && key in policy.network_policies);
+}
+
+function mcpSourceField(agent: string | null | undefined, server: string): string {
+  return agent === "hermes" ? `mcp_servers.${server}` : `mcp.servers.${server}`;
+}
+
+type VerifiedMcpState = NonNullable<VerifiedExportAgentTooling["mcp"]>;
+type VerifiedMcpServer = VerifiedMcpState["servers"][number];
+type VerifiedOmittedMcp = VerifiedMcpState["omitted"][number];
+
+interface McpVerificationContext {
+  readonly snapshot: QualifiedExportSnapshot;
+  readonly policy: CanonicalExportPolicy | undefined;
+  readonly providersByName: ReadonlyMap<string, ObservedExportMcpProvider>;
+  readonly attachedProviders: ReadonlySet<string>;
+  readonly usedIntegrations: Set<string>;
+  readonly isDeepAgents: boolean;
+}
+
+interface McpVerificationAccumulator {
+  readonly findings: ExportFinding[];
+  readonly expectedExtraProviders: string[];
+  readonly droppedPolicyKeys: Set<string>;
+  readonly servers: VerifiedMcpServer[];
+  readonly omitted: VerifiedOmittedMcp[];
+  readonly seenServers: Set<string>;
+}
+
+function omittedBridgeReason(
+  bridge: ObservedExportMcpBridge,
+  isDeepAgents: boolean,
+): string | null {
+  if (isDeepAgents) {
+    return `Deep Agents MCP export is omitted; configure manually per ${V1_CONFIGURING_MCP_SERVERS_URL}.`;
+  }
+  if (bridge.denyTools.length > 0) {
+    return `uses --deny-tool; v1 mcp.rules can only allow methods or tools, so dropping the deny list would widen access; configure manually per ${V1_CONFIGURING_MCP_SERVERS_URL}.`;
+  }
+  if (bridge.trustedPrivateHost) {
+    return `uses --trusted-private-host; v1 does not carry trusted private host pinning; configure manually per ${V1_CONFIGURING_MCP_SERVERS_URL}.`;
+  }
+  return null;
+}
+
+function validateBridgeProvider(
+  ctx: McpVerificationContext,
+  bridge: ObservedExportMcpBridge,
+): ExportFinding | null {
+  if (!ctx.attachedProviders.has(bridge.providerName)) {
+    return finding(
+      "source.sandbox.providers",
+      "drifted",
+      `Managed MCP server '${bridge.server}' requires attached OpenShell provider '${bridge.providerName}'.`,
+    );
+  }
+  const liveProvider = ctx.providersByName.get(bridge.providerName);
+  if (!liveProvider) {
+    return finding(
+      "source.sandbox.providers",
+      "missing-provenance",
+      `Live OpenShell provider metadata for managed MCP server '${bridge.server}' is required.`,
+    );
+  }
+  if (!matchesMcpBridgeProviderContract(ctx.snapshot, bridge, liveProvider)) {
+    return finding(
+      "source.sandbox.providers",
+      "drifted",
+      `Live OpenShell provider '${bridge.providerName}' does not match managed MCP server '${bridge.server}'.`,
+    );
+  }
+  return null;
+}
+
+function validateBridgeContract(
+  ctx: McpVerificationContext,
+  bridge: ObservedExportMcpBridge,
+): ExportFinding | null {
+  if (bridge.policyConflict) {
+    return finding("spec.sandboxes[].agent.mcp.servers", "drifted", bridge.policyConflict);
+  }
+  const providerFinding = validateBridgeProvider(ctx, bridge);
+  if (providerFinding) return providerFinding;
+  if (ctx.policy && !policyMatchesMcpBridge(ctx.policy, bridge)) {
+    return finding(
+      "spec.sandboxes[].agent.mcp.servers",
+      "drifted",
+      `Live policy rule '${bridge.policyKey}' does not match managed MCP server '${bridge.server}'.`,
+    );
+  }
+  if (!isValidV1McpEndpointUrl(bridge.url) || bridge.allowedMethods.length === 0) {
+    return finding(
+      "spec.sandboxes[].agent.mcp.servers",
+      "unsupported",
+      `Managed MCP server '${bridge.server}' cannot be represented as a v1 mcp.rules API integration.`,
+    );
+  }
+  if (!isV1Alpha1ExportName(bridge.integrationName)) {
+    return finding(
+      "spec.integrations",
+      "unsupported",
+      `Managed MCP server '${bridge.server}' cannot be mapped to a valid v1 integration name.`,
+    );
+  }
+  if (ctx.usedIntegrations.has(bridge.integrationName)) {
+    return finding(
+      "spec.integrations",
+      "ambiguous",
+      `Managed MCP server '${bridge.server}' collides with existing v1 integration '${bridge.integrationName}'.`,
+    );
+  }
+  return null;
+}
+
+function processObservedBridge(
+  ctx: McpVerificationContext,
+  acc: McpVerificationAccumulator,
+  bridge: ObservedExportMcpBridge,
+): void {
+  acc.seenServers.add(bridge.server);
+  const omitReason = omittedBridgeReason(bridge, ctx.isDeepAgents);
+  if (omitReason !== null) {
+    acc.omitted.push({
+      server: bridge.server,
+      sourceField: mcpSourceField(ctx.snapshot.registry?.agent, bridge.server),
+      reason: omitReason,
+    });
+    if (ctx.attachedProviders.has(bridge.providerName)) {
+      acc.expectedExtraProviders.push(bridge.providerName);
+    }
+    if (policyHasNetworkRule(ctx.policy, bridge.policyKey)) {
+      acc.droppedPolicyKeys.add(bridge.policyKey);
+    }
+    return;
+  }
+  const bridgeFinding = validateBridgeContract(ctx, bridge);
+  if (bridgeFinding) {
+    acc.findings.push(bridgeFinding);
+    return;
+  }
+  ctx.usedIntegrations.add(bridge.integrationName);
+  acc.expectedExtraProviders.push(bridge.providerName);
+  acc.droppedPolicyKeys.add(bridge.policyKey);
+  acc.servers.push({
+    server: bridge.server,
+    integrationName: bridge.integrationName,
+    url: bridge.url,
+    credentialEnv: bridge.credentialEnv,
+    policyKey: bridge.policyKey,
+    allowedMethods: [...bridge.allowedMethods],
+    hasAllowedIps: bridge.hasAllowedIps,
+    hasMaxBodyBytes: bridge.hasMaxBodyBytes,
+  });
+}
+
+function collectOmittedResources(
+  ctx: McpVerificationContext,
+  acc: McpVerificationAccumulator,
+  observed: ObservedExportAgentTooling,
+): void {
+  for (const providerName of observed.mcp?.omittedProviderNames ?? []) {
+    if (ctx.attachedProviders.has(providerName)) acc.expectedExtraProviders.push(providerName);
+  }
+  for (const policyKey of observed.mcp?.omittedPolicyKeys ?? []) {
+    if (policyHasNetworkRule(ctx.policy, policyKey)) acc.droppedPolicyKeys.add(policyKey);
+  }
+}
+
+function collectRemainingOmittedMcp(
+  ctx: McpVerificationContext,
+  acc: McpVerificationAccumulator,
+  observed: ObservedExportAgentTooling,
+): void {
+  for (const item of observed.mcp?.omitted ?? []) {
+    acc.seenServers.add(item.server);
+    acc.omitted.push({ ...item });
+  }
+  for (const configured of observed.configuredMcpServers ?? []) {
+    if (acc.seenServers.has(configured.server)) continue;
+    acc.seenServers.add(configured.server);
+    acc.omitted.push({
+      server: configured.server,
+      sourceField: configured.sourceField,
+      reason: `not managed by \`nemoclaw <sandbox> mcp add\`; configure manually per ${V1_CONFIGURING_MCP_SERVERS_URL}.`,
+    });
+  }
+  collectOmittedResources(ctx, acc, observed);
+}
+
+function verifyObservedMcp(
   snapshot: QualifiedExportSnapshot,
   observed: ObservedExportAgentTooling,
-):
-  | Readonly<{ ok: true; skills: VerifiedExportAgentTooling["skills"] }>
-  | Readonly<{ ok: false; findings: ExportFinding[] }> {
-  if (snapshot.registry?.agent === "langchain-deepagents-code") {
-    return { ok: true, skills: EMPTY_VERIFIED_SKILLS };
-  }
-  const findings = validateEnabledSkills(observed.skills.enabledSkills);
-  return findings.length > 0
-    ? { ok: false, findings }
-    : { ok: true, skills: projectObservedSkills(observed.skills) };
+  providersByName: ReadonlyMap<string, ObservedExportMcpProvider>,
+  isDeepAgents: boolean,
+): {
+  readonly mcp?: VerifiedMcpState;
+  readonly findings: ExportFinding[];
+  readonly expectedExtraProviders: string[];
+  readonly droppedPolicyKeys: string[];
+} {
+  const ctx: McpVerificationContext = {
+    snapshot,
+    policy: snapshot.policy.kind === "verified" ? snapshot.policy.canonical : undefined,
+    providersByName,
+    attachedProviders: new Set(snapshot.sandbox?.providerNames ?? []),
+    usedIntegrations: activeReservedIntegrationNames(snapshot),
+    isDeepAgents,
+  };
+  const acc: McpVerificationAccumulator = {
+    findings: [],
+    expectedExtraProviders: [],
+    droppedPolicyKeys: new Set<string>(),
+    servers: [],
+    omitted: [],
+    seenServers: new Set<string>(),
+  };
+  const sortedBridges = [...(observed.mcp?.bridges ?? [])].sort((a, b) =>
+    a.server.localeCompare(b.server),
+  );
+  for (const bridge of sortedBridges) processObservedBridge(ctx, acc, bridge);
+  collectRemainingOmittedMcp(ctx, acc, observed);
+  acc.omitted.sort(
+    (a, b) => a.sourceField.localeCompare(b.sourceField) || a.server.localeCompare(b.server),
+  );
+  const droppedPolicyKeys = [...acc.droppedPolicyKeys].sort();
+  const hasMcp = acc.servers.length > 0 || acc.omitted.length > 0 || droppedPolicyKeys.length > 0;
+  return {
+    ...(hasMcp ? { mcp: { servers: acc.servers, omitted: acc.omitted, droppedPolicyKeys } } : {}),
+    findings: acc.findings,
+    expectedExtraProviders: [...new Set(acc.expectedExtraProviders)],
+    droppedPolicyKeys,
+  };
+}
+
+function finalizeToolingVerification(
+  observed: ObservedExportAgentTooling,
+  isDeepAgents: boolean,
+  findings: ExportFinding[],
+  expectedExtraProviders: string[],
+  mcp: VerifiedMcpState | undefined,
+  droppedPolicyKeys: readonly string[],
+): AgentToolingVerification {
+  const candidate: VerifiedExportAgentTooling = {
+    skills: isDeepAgents ? EMPTY_VERIFIED_SKILLS : projectObservedSkills(observed.skills),
+    toolSettings: projectObservedToolSettings(observed.toolSettings),
+    ...(mcp ? { mcp } : {}),
+  };
+  return {
+    findings,
+    ...(findings.length === 0 && hasNonEmptyTooling(candidate) ? { verified: candidate } : {}),
+    expectedExtraProviders: [...new Set(expectedExtraProviders)],
+    droppedPolicyKeys,
+  };
 }
 
 export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentToolingVerification {
-  const policy = snapshot.policy?.kind === "verified" ? snapshot.policy.canonical : undefined;
-  const bridges = readPolicyMcpBridges(policy);
   const providersByName = new Map(
     (snapshot.mcpProviders ?? []).map((provider) => [provider.name, provider]),
   );
@@ -1261,33 +605,28 @@ export function verifyAgentTooling(snapshot: QualifiedExportSnapshot): AgentTool
     gateways,
     providersByName,
   );
-  const context = createRemoteContext(snapshot, policy, bridges, providersByName);
+  const findings: ExportFinding[] = [...gatewayFindings, ...hermesAttachment.findings];
+  const expectedExtraProviders = [...hermesAttachment.providerNames];
   const observed = snapshot.agentTooling;
-  const mcpOutcome = collectVerifiedMcpServers(observed?.mcpServers ?? [], context);
-  const findings: ExportFinding[] = [
-    ...gatewayFindings,
-    ...hermesAttachment.findings,
-    ...normalizedMcpServerCollisionFindings(snapshot.sandboxName, observed),
-    ...mcpOutcome.findings,
-    ...checkOrphanedMcpState(snapshot, bridges, context.matchedBridges, context.matchedProviders),
-  ];
-  const expectedExtraProviders = [
-    ...hermesAttachment.providerNames,
-    ...[...context.matchedProviders].sort(),
-  ];
-  if (!observed || findings.length > 0) return { findings, expectedExtraProviders };
-  const verifiedSkills = verifyObservedSkills(snapshot, observed);
-  if (!verifiedSkills.ok) {
-    return { findings: verifiedSkills.findings, expectedExtraProviders };
+  if (!observed || findings.length > 0) {
+    return { findings, expectedExtraProviders, droppedPolicyKeys: [] };
   }
-  const candidate: VerifiedExportAgentTooling = {
-    skills: verifiedSkills.skills,
-    mcp: { servers: mcpOutcome.verifiedServers, omittedServers: mcpOutcome.omittedServers },
-    toolSettings: projectObservedToolSettings(observed.toolSettings),
-  };
-  return {
-    findings,
-    ...(hasNonEmptyTooling(candidate) ? { verified: candidate } : {}),
-    expectedExtraProviders,
-  };
+  const isDeepAgents = snapshot.registry?.agent === "langchain-deepagents-code";
+  const skillFindings = isDeepAgents ? [] : validateEnabledSkills(observed.skills.enabledSkills);
+  if (skillFindings.length > 0) {
+    return {
+      findings: [...findings, ...skillFindings],
+      expectedExtraProviders,
+      droppedPolicyKeys: [],
+    };
+  }
+  const mcpResult = verifyObservedMcp(snapshot, observed, providersByName, isDeepAgents);
+  return finalizeToolingVerification(
+    observed,
+    isDeepAgents,
+    [...findings, ...mcpResult.findings],
+    [...expectedExtraProviders, ...mcpResult.expectedExtraProviders],
+    mcpResult.mcp,
+    mcpResult.droppedPolicyKeys,
+  );
 }

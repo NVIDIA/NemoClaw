@@ -4,11 +4,9 @@
 import { createHash } from "node:crypto";
 import type { NemoClawConfigDocumentName, NemoClawConfigDocumentUid } from "../../config/model";
 import type {
-  V1Alpha1ApiIntegration,
   V1Alpha1Export,
   V1Alpha1ExportAgent,
   V1Alpha1ExportIntegration,
-  V1Alpha1ExportMcpServer,
   V1Alpha1ExportSandbox,
   V1Alpha1ExportSkills,
   V1Alpha1ExportTools,
@@ -16,10 +14,8 @@ import type {
   V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
 import type { WebSearchProvider } from "../../inference/web-search/provider";
-import { apiIntegrationEndpointUrl } from "../mcp-credential-target";
 import type { VerifiedExportSource } from "./export-evidence";
 import { mapExportInterfaces } from "./export-interfaces";
-import type { VerifiedRemoteMcpServer, VerifiedStdioMcpServer } from "./export-tooling-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
 
@@ -189,11 +185,9 @@ const READ_WRITE_METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"] as
 /**
  * The v1 search API for each v0 web-search provider profile in
  * `nemoclaw-blueprint/provider-profiles`, with the profile's endpoint, key placement, and allowed
- * requests. When `rules` is omitted (`nemoclaw_openshell::api::Rules::Subtree`), v1 sends an `api`
- * key with every method on each endpoint URL's `${pathname}/**` subtree—which is `/**` for a bare
- * host origin like `https://api.search.brave.com`—so Brave's `read-write` grant (excluding
- * `DELETE`) and Tavily's two exact paths are written as `rules`. `sandboxEnv` is the variable that
- * OpenClaw's plugin, or Hermes's Tavily client, reads.
+ * requests. v1 sends an `api` key with every method on every path when `rules` is omitted, so
+ * Brave's read-write grant is written as rules. `sandboxEnv` is the variable that OpenClaw's
+ * plugin, or Hermes's Tavily client, reads.
  */
 export const SEARCH_API_DEFINITIONS = {
   brave: {
@@ -371,18 +365,6 @@ function routeOverrides(source: VerifiedExportSource) {
   };
 }
 
-function exportAgentTools(source: VerifiedExportSource): V1Alpha1ExportTools | undefined {
-  const settings = source.agentTooling?.toolSettings;
-  if (!settings) return undefined;
-  const hasEnabled = settings.enabledTools !== undefined;
-  const hasBlocked = settings.blockedTools.length > 0;
-  if (!hasEnabled && !hasBlocked) return undefined;
-  return {
-    ...(hasEnabled ? { enabled: settings.enabledTools } : {}),
-    ...(hasBlocked ? { blocked: settings.blockedTools } : {}),
-  };
-}
-
 /** Mount target for the host-exported skills folder in v1 sandboxes. */
 export const EXPORTED_SKILLS_MOUNT_TARGET = "/sandbox/skills" as const;
 
@@ -409,33 +391,35 @@ function exportAgentSkills(source: VerifiedExportSource): V1Alpha1ExportSkills |
   };
 }
 
-function projectMcpServer(
-  server: VerifiedRemoteMcpServer | VerifiedStdioMcpServer,
-): V1Alpha1ExportMcpServer {
-  if (server.kind === "stdio") {
-    return {
-      transport: "stdio",
-      url: server.command,
-      ...(server.args.length > 0 ? { args: server.args } : {}),
-      ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
-      exposure: "harness_native",
-    };
-  }
+function exportAgentTools(source: VerifiedExportSource): V1Alpha1ExportTools | undefined {
+  const settings = source.agentTooling?.toolSettings;
+  if (!settings) return undefined;
+  const hasEnabled = settings.enabledTools !== undefined;
+  const hasBlocked = settings.blockedTools.length > 0;
+  if (!hasEnabled && !hasBlocked) return undefined;
   return {
-    transport: server.transport,
-    url: server.url,
-    exposure: "harness_native",
-    ...(Object.keys(server.customHeaders).length > 0
-      ? { custom_headers: server.customHeaders }
-      : {}),
+    ...(hasEnabled ? { enabled: settings.enabledTools } : {}),
+    ...(hasBlocked ? { blocked: settings.blockedTools } : {}),
   };
 }
 
 function exportAgentMcp(source: VerifiedExportSource): V1Alpha1ExportAgent["mcp"] | undefined {
-  const servers = source.agentTooling?.mcp.servers;
-  if (!servers || servers.length === 0) return undefined;
+  const servers = source.agentTooling?.mcp?.servers ?? [];
+  if (servers.length === 0) return undefined;
   return {
-    servers: Object.fromEntries(servers.map((server) => [server.name, projectMcpServer(server)])),
+    servers: Object.fromEntries(
+      servers.map((server) => [
+        server.server,
+        {
+          transport: "streamable-http" as const,
+          url: server.url,
+          exposure: "harness_native" as const,
+          custom_headers: {
+            Authorization: `Bearer \${${server.credentialEnv}}`,
+          },
+        },
+      ]),
+    ),
   };
 }
 
@@ -462,23 +446,11 @@ function exportAgent(
 
 function targetEndpoint(endpoint: Record<string, unknown>): void {
   delete endpoint.provider_credentialed;
-  // Classic MCP rules bind OpenShell providers inline; v1 binds endpoint credentials via kind: api.
-  delete endpoint.credential_binding;
   delete endpoint.advisor_proposed;
   // v1 names a raw TLS tunnel `skip`; OpenShell called the same behavior `passthrough`.
   if (endpoint.tls === "passthrough") endpoint.tls = "skip";
   // Omitting `tls` is v1's automatic TLS detection and termination, which `terminate` named.
   if (endpoint.tls === "terminate") delete endpoint.tls;
-}
-
-export function migratedMcpPolicyKeys(source: VerifiedExportSource): ReadonlySet<string> {
-  const dropped = new Set<string>();
-  for (const server of source.agentTooling?.mcp.servers ?? []) {
-    if (server.kind === "remote" && server.migratedBridgePolicyKey) {
-      dropped.add(server.migratedBridgePolicyKey);
-    }
-  }
-  return dropped;
 }
 
 type PolicyNetwork = { endpoints?: Record<string, unknown>[] };
@@ -552,7 +524,7 @@ function exportSandbox(
   const mounts = pluginMounts(source, messaging, documentUid);
   const droppedPolicies = new Set<string>([
     ...messaging.droppedPolicies,
-    ...migratedMcpPolicyKeys(source),
+    ...(source.agentTooling?.mcp?.droppedPolicyKeys ?? []),
   ]);
   return {
     network: {
@@ -570,33 +542,6 @@ function exportSandbox(
   };
 }
 
-/**
- * Project a verified subtree-authorized MCP credential into a v1 `kind: api` integration.
- *
- * In v1 (`crates/nemoclaw-openshell/src/api.rs`, `Rules::Subtree`), omitting `rules` compiles
- * `endpoints: [apiIntegrationEndpointUrl(server.url)]` to `{ host, port, path: "${pathname}/**",
- * protocol: "rest", access: "full" }`, restricting credential attachment to that exact path
- * subtree and never authorizing sibling paths on the same host (whereas setting `rules` selects
- * `Rules::Rest`, which rejects non-root URL paths in v1 and is unsupported by published releases
- * predating #15365 such as `v0.1.0`). `verify-agent-tooling.ts` admits this projection and drops
- * `mcp_bridge_*` only when the source policy already grants `access: full` on `${pathname}/**`.
- */
-function buildMcpApiIntegration(server: VerifiedRemoteMcpServer): V1Alpha1ApiIntegration {
-  const cred = server.credential!;
-  const customBearerHeader =
-    cred.authStyle === "bearer" && cred.headerName.toLowerCase() !== "authorization";
-  return {
-    kind: "api",
-    endpoints: [apiIntegrationEndpointUrl(server.url)],
-    credential: { env: cred.env },
-    sandboxEnv: cred.sandboxEnv,
-    ...(cred.authStyle === "header"
-      ? { authStyle: "header" as const, headerName: cred.headerName }
-      : {}),
-    ...(customBearerHeader ? { authStyle: "bearer" as const, headerName: cred.headerName } : {}),
-  };
-}
-
 function searchIntegration(source: VerifiedExportSource): V1Alpha1Export["spec"]["integrations"] {
   if (source.webSearch === undefined) return undefined;
   const { provider, credential } = source.webSearch;
@@ -607,14 +552,23 @@ function searchIntegration(source: VerifiedExportSource): V1Alpha1Export["spec"]
   return { [`${provider}-search`]: integration };
 }
 
-function mcpIntegrations(source: VerifiedExportSource): Record<string, V1Alpha1ExportIntegration> {
-  const integrations: Record<string, V1Alpha1ExportIntegration> = {};
-  for (const server of source.agentTooling?.mcp.servers ?? []) {
-    if (server.kind === "remote" && server.credential) {
-      integrations[server.credential.integrationName] = buildMcpApiIntegration(server);
-    }
-  }
-  return integrations;
+function mcpIntegrations(source: VerifiedExportSource): V1Alpha1Export["spec"]["integrations"] {
+  const servers = source.agentTooling?.mcp?.servers ?? [];
+  if (servers.length === 0) return undefined;
+  return Object.fromEntries(
+    servers.map((server) => [
+      server.integrationName,
+      {
+        kind: "api" as const,
+        endpoints: [server.url],
+        credential: { env: server.credentialEnv },
+        sandboxEnv: server.credentialEnv,
+        mcp: {
+          rules: server.allowedMethods.map((method) => ({ allow: { method } })),
+        },
+      },
+    ]),
+  );
 }
 
 function exportIntegrations(

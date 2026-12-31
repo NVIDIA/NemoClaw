@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { HERMES_INTERFACE_DEFAULTS } from "../../../../src/lib/config/model.ts";
-import { deriveMcpBridgePolicyKey } from "../../../../src/lib/domain/mcp-credential-target.ts";
+import { buildMcpBridgePolicyKey } from "../../../../src/lib/actions/sandbox/mcp-bridge-policy-render.ts";
 import { messagingChannelIds } from "../../../../src/lib/domain/config/export-messaging.ts";
 import {
   exportMessagingForEntry,
@@ -46,7 +46,8 @@ import {
 export interface HermesExpectedMcpIntegration {
   readonly endpoints: readonly string[];
   readonly credentialReference: string;
-  readonly sandboxEnv?: string;
+  readonly sandboxEnv: string;
+  readonly mcpMethods: readonly string[];
 }
 
 export interface HermesPublishedToolingExpectations {
@@ -224,7 +225,6 @@ function expectedHermesIntegrations(
   };
 }
 
-/** Compare the integration fields in both launchers' YAML with those the source calls for. */
 function mcpIntegrationsMatchDocument(
   document: ConfigExportDocument,
   mcpIntegrations: Readonly<Record<string, HermesExpectedMcpIntegration>>,
@@ -234,11 +234,15 @@ function mcpIntegrationsMatchDocument(
       kind: "api",
       endpoints: [...expected.endpoints],
       credential: { env: expected.credentialReference },
-      ...(expected.sandboxEnv !== undefined ? { sandboxEnv: expected.sandboxEnv } : {}),
+      sandboxEnv: expected.sandboxEnv,
+      mcp: {
+        rules: expected.mcpMethods.map((method) => ({ allow: { method } })),
+      },
     }),
   );
 }
 
+/** Compare the integration fields in both launchers' YAML with those the source calls for. */
 function checkHermesIntegrations(
   input: HermesConfigExportLiveInput,
   documents: Record<"nemoclaw" | "nemohermes", ConfigExportDocument>,
@@ -492,12 +496,12 @@ export async function verifyHermesConfigExportLive(
     sandboxName: input.sandboxName,
     scope: "base",
   });
-  // Compare in the export's own projection (TLS spellings, omitted sections, channel entries, and
-  // migrated MCP bridges), not a second copy.
+  // Compare in the export's own projection (TLS spellings, omitted sections, and the entries of
+  // messaging channels), not a second copy.
   const sourcePolicy = policy.ok ? YAML.parse(policy.value.document) : null;
   const messaging = exportMessagingForEntry(entry, sourcePolicy ?? {});
   const migratedMcpPolicies = new Set(
-    (input.publishedTooling?.mcpServers ?? []).map((server) => deriveMcpBridgePolicyKey(server)),
+    (input.publishedTooling?.mcpServers ?? []).map((server) => buildMcpBridgePolicyKey(server)),
   );
   const droppedPolicies = new Set<string>([...messaging.droppedPolicies, ...migratedMcpPolicies]);
   const expectedPolicy = sourcePolicy

@@ -3,18 +3,13 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
-import type {
-  VerifiedExportAgentTooling,
-  VerifiedRemoteMcpServer,
-  VerifiedStdioMcpServer,
-} from "./export-tooling-evidence";
+import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import {
   EXPORTED_SKILLS_MOUNT_TARGET,
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
-  migratedMcpPolicyKeys,
   OLLAMA_SERVICE_NAME,
   OPENCLAW_PLUGIN_MOUNT,
   openClawPluginVolume,
@@ -161,101 +156,6 @@ function harnessOmissions(source: VerifiedExportSource): ExportOmission[] {
   return found;
 }
 
-function remoteMcpServerMessage(server: VerifiedRemoteMcpServer): string {
-  if (server.credential) {
-    return `${server.sourceField} connects to an externally operated MCP service. Export the host variable referenced by spec.integrations.${server.credential.integrationName} and verify service reachability and adapter limits.`;
-  }
-  if (!server.networkGranted) {
-    return `${server.sourceField} connects to an externally operated MCP service with no matching rule in network_policies. Ensure the service is running and add a network grant or explicit policy rule for its host and port.`;
-  }
-  return `${server.sourceField} connects to an externally operated MCP service. Ensure the service is running and reachable from the destination deployment.`;
-}
-
-function remoteMcpEntries(server: VerifiedRemoteMcpServer): ExportOmission[] {
-  const found: ExportOmission[] = [
-    {
-      field: server.sourceField,
-      kind: "review",
-      message: remoteMcpServerMessage(server),
-      value: {
-        endpoint: server.url,
-        networkGranted: server.networkGranted,
-        transport: server.transport,
-        ...(server.credential ? { integration: server.credential.integrationName } : {}),
-      },
-    },
-  ];
-  if (server.migratedBridgePolicyKey && server.credential) {
-    found.push({
-      field: `network_policies.${server.migratedBridgePolicyKey}`,
-      kind: "changed",
-      before: "mcp_bridge",
-      after: `spec.integrations.${server.credential.integrationName}`,
-      message: `network_policies.${server.migratedBridgePolicyKey}: V0 OpenShell MCP bridge policy and provider binding are migrated to spec.integrations.${server.credential.integrationName} so v1 keeps a single authorization authority.`,
-    });
-  }
-  if (server.omittedHeadersCount > 0) {
-    found.push(
-      omitted(
-        `${server.sourceField}.headers`,
-        "literal authentication headers were left out; declare an api integration with a host environment reference and a custom_headers placeholder.",
-        { omittedCount: server.omittedHeadersCount },
-      ),
-    );
-  }
-  if (server.oauthOmitted) {
-    found.push(
-      omitted(
-        `${server.sourceField}.oauth`,
-        "V0 MCP OAuth state is not portable; configure supported Fabric MCP authentication or an OpenShell OAuth-refresh provider on v1.",
-      ),
-    );
-  }
-  return found;
-}
-
-function stdioMcpEntries(server: VerifiedStdioMcpServer): ExportOmission[] {
-  const found: ExportOmission[] = [
-    {
-      field: server.sourceField,
-      kind: "review",
-      message: `${server.sourceField} runs a local stdio MCP server. Package its executable, referenced files, and dependencies in a derived v1 image or mount them on a volume.`,
-      value: {
-        command: server.command,
-        files: server.requiredFiles,
-        ...(server.missingFiles.length > 0 ? { missingFiles: server.missingFiles } : {}),
-      },
-    },
-  ];
-  if (server.omittedEnvCount > 0) {
-    found.push(
-      omitted(
-        `${server.sourceField}.env`,
-        "sensitive stdio environment entries were left out; supply required runtime variables in the destination deployment.",
-        { omittedCount: server.omittedEnvCount },
-      ),
-    );
-  }
-  return found;
-}
-
-function mcpOmissions(mcp: VerifiedExportAgentTooling["mcp"]): ExportOmission[] {
-  const found: ExportOmission[] = [];
-  for (const server of mcp.servers) {
-    if (server.kind === "remote") found.push(...remoteMcpEntries(server));
-    else found.push(...stdioMcpEntries(server));
-  }
-  for (const server of mcp.omittedServers) {
-    found.push(
-      omitted(server.sourceField, server.reason, {
-        transport: server.transport,
-        ...(server.endpoint ? { endpoint: server.endpoint } : {}),
-      }),
-    );
-  }
-  return found;
-}
-
 function hostMountOmissions(source: VerifiedExportSource): ExportOmission[] {
   if (source.hostMounts === undefined) return [];
   return [
@@ -354,53 +254,23 @@ function channelPluginReview(
   };
 }
 
-/** Entries the export leaves out: provider-composed, channel-dropped, and migrated MCP bridges. */
-function isLeftOutPolicy(name: string, droppedPolicies: ReadonlySet<string>): boolean {
-  return isOpenShellProviderRule(name) || droppedPolicies.has(name);
+/** Entries the export leaves out: provider-composed ones and those of messaging channels. */
+function isLeftOutPolicy(name: string, channelPolicies: ReadonlySet<string>): boolean {
+  return isOpenShellProviderRule(name) || channelPolicies.has(name);
 }
 
-function droppedPolicyNames(
-  source: VerifiedExportSource,
-  channelPolicies: ReadonlySet<string>,
-): ReadonlySet<string> {
-  return new Set<string>([...channelPolicies, ...migratedMcpPolicyKeys(source)]);
-}
-
-function collectNetworkMarkers(
-  network: { endpoints?: unknown },
-  unboundChannel: boolean,
-  tls: Set<unknown>,
-): boolean {
-  let hasCredentialBinding = false;
-  for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
-    const record = endpoint as { tls?: unknown; credential_binding?: unknown };
-    if (unboundChannel && record.credential_binding !== undefined) continue;
-    tls.add(record.tls);
-    if (record.credential_binding !== undefined) hasCredentialBinding = true;
-  }
-  return hasCredentialBinding;
-}
-
-function endpointMarkers(
-  source: VerifiedExportSource,
-  messaging: MessagingExport,
-): {
-  readonly tls: Set<unknown>;
-  readonly hasCredentialBinding: boolean;
-} {
-  const dropped = droppedPolicyNames(source, messaging.droppedPolicies);
+function endpointTls(source: VerifiedExportSource, channelPolicies: ReadonlySet<string>) {
   const networks = (source.policy as { network_policies?: Record<string, { endpoints?: unknown }> })
     .network_policies;
-  const tls = new Set<unknown>();
-  let hasCredentialBinding = false;
+  const found = new Set<unknown>();
   for (const [name, network] of Object.entries(networks ?? {})) {
-    // Entries the export leaves out keep their markers, so no change is reported for them.
-    if (isLeftOutPolicy(name, dropped)) continue;
-    if (collectNetworkMarkers(network, messaging.unboundPolicies.has(name), tls)) {
-      hasCredentialBinding = true;
+    // Entries the export leaves out keep their TLS spelling, so no change is reported for them.
+    if (isLeftOutPolicy(name, channelPolicies)) continue;
+    for (const endpoint of Array.isArray(network.endpoints) ? network.endpoints : []) {
+      found.add((endpoint as { tls?: unknown }).tls);
     }
   }
-  return { tls, hasCredentialBinding };
+  return found;
 }
 
 function providerRuleOmissions(source: VerifiedExportSource): ExportOmission[] {
@@ -431,11 +301,11 @@ function binaryReview(
   source: VerifiedExportSource,
   channelPolicies: ReadonlySet<string>,
 ): ExportOmission[] {
-  // The exported entries: provider-composed, channel-dropped, and migrated MCP bridge entries are not written.
-  const networks = exportedExplicitPolicy(
-    source.policy,
-    droppedPolicyNames(source, channelPolicies),
-  ).network_policies as Record<string, { binaries?: unknown }> | undefined;
+  // The exported entries. Provider-composed entries and the channel entries that the export
+  // drops whole are not written.
+  const networks = exportedExplicitPolicy(source.policy, channelPolicies).network_policies as
+    | Record<string, { binaries?: unknown }>
+    | undefined;
   const paths = new Set<string>();
   for (const network of Object.values(networks ?? {})) {
     if (!Array.isArray(network.binaries)) continue;
@@ -456,46 +326,39 @@ function binaryReview(
   ];
 }
 
-function policyChanges(source: VerifiedExportSource, messaging: MessagingExport): ExportOmission[] {
-  const { tls, hasCredentialBinding } = endpointMarkers(source, messaging);
-  const tlsField = "network_policies[].endpoints[].tls";
+function policyChanges(
+  source: VerifiedExportSource,
+  channelPolicies: ReadonlySet<string>,
+): ExportOmission[] {
+  const tls = endpointTls(source, channelPolicies);
+  const field = "network_policies[].endpoints[].tls";
   return [
-    ...(hasCredentialBinding
-      ? [
-          {
-            field: "network_policies[].endpoints[].credential_binding",
-            kind: "changed" as const,
-            before: "provider",
-            after: null,
-            message:
-              "network_policies[].endpoints[].credential_binding: V0 static MCP provider bindings are omitted from explicit policy because v1 binds endpoint credentials through spec.integrations.",
-          },
-        ]
-      : []),
     ...(tls.has("passthrough")
       ? [
           {
-            field: tlsField,
+            field,
             kind: "changed" as const,
             before: "passthrough",
             after: "skip",
-            message: `${tlsField}: passthrough is written as skip, the v1 name for a raw TLS tunnel.`,
+            message: `${field}: passthrough is written as skip, the v1 name for a raw TLS tunnel.`,
           },
         ]
       : []),
     ...(tls.has("terminate")
       ? [
           {
-            field: tlsField,
+            field,
             kind: "changed" as const,
             before: "terminate",
             after: null,
-            message: `${tlsField}: terminate is written by omitting tls, which is v1's automatic TLS termination.`,
+            message: `${field}: terminate is written by omitting tls, which is v1's automatic TLS termination.`,
           },
         ]
       : []),
   ];
 }
+
+export { V1_CONFIGURING_MCP_SERVERS_URL } from "./export-tooling-evidence";
 
 export const V1_MIGRATION_WORKSPACE_FILES_URL =
   "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward";
@@ -560,6 +423,37 @@ function toolAndPluginOmissions(
   return found;
 }
 
+function mcpOmissions(mcp: VerifiedExportAgentTooling["mcp"]): ExportOmission[] {
+  if (!mcp) return [];
+  const found: ExportOmission[] = [];
+  for (const server of mcp.servers) {
+    if (server.hasAllowedIps) {
+      const field = `network_policies.${server.policyKey}.endpoints[0].allowed_ips`;
+      found.push({
+        field,
+        kind: "changed",
+        before: "allowed_ips",
+        after: null,
+        message: `${field}: v1 compiles integration '${server.integrationName}' mcp.rules without Classic's static allowed_ips pinning.`,
+      });
+    }
+    if (server.hasMaxBodyBytes) {
+      const field = `network_policies.${server.policyKey}.endpoints[0].mcp.max_body_bytes`;
+      found.push({
+        field,
+        kind: "changed",
+        before: "max_body_bytes",
+        after: null,
+        message: `${field}: v1 integration '${server.integrationName}' mcp.rules does not carry Classic's max_body_bytes limit.`,
+      });
+    }
+  }
+  for (const entry of mcp.omitted) {
+    found.push(omitted(entry.sourceField, entry.reason));
+  }
+  return found;
+}
+
 function agentToolingOmissions(
   source: VerifiedExportSource,
   exportedSkillsDir?: string,
@@ -569,10 +463,11 @@ function agentToolingOmissions(
     ...(source.agent === "langchain-deepagents-code"
       ? []
       : skillOmissions(source.agentTooling.skills, exportedSkillsDir)),
-    ...mcpOmissions(source.agentTooling.mcp),
     ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+    ...mcpOmissions(source.agentTooling.mcp),
   ];
 }
+
 /**
  * The single collection point for what the export does not carry over. The command prints one
  * warning per entry, and a structured report can read the same list. `changed` entries are
@@ -586,6 +481,10 @@ export function exportOmissions(
   pins: ExportImagePins = NO_IMAGE_PINS,
   exportedSkillsDir?: string,
 ): readonly ExportOmission[] {
+  const droppedPolicies = new Set<string>([
+    ...messaging.droppedPolicies,
+    ...(source.agentTooling?.mcp?.droppedPolicyKeys ?? []),
+  ]);
   return [
     ...harnessOmissions(source),
     ...agentToolingOmissions(source, exportedSkillsDir),
@@ -597,7 +496,7 @@ export function exportOmissions(
     ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
-    ...binaryReview(source, messaging.droppedPolicies),
-    ...policyChanges(source, messaging),
+    ...binaryReview(source, droppedPolicies),
+    ...policyChanges(source, droppedPolicies),
   ];
 }

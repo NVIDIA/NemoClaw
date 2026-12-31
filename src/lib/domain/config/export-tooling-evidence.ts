@@ -1,19 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
 import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import" };
-import {
-  BoundedTextSchema,
-  CredentialEnvironmentReferenceNameSchema,
-  isCredentialEnvironmentReferenceName,
-  isValidNemoClawBoundedText,
-} from "../../config/model";
-import { MCP_BRIDGE_PROVIDER_PROFILE_ID } from "../mcp-credential-target";
+import { BoundedTextSchema, isValidNemoClawBoundedText } from "../../config/model";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
-
-export { MCP_BRIDGE_PROVIDER_PROFILE_ID };
 
 const BoundedString = Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText);
 const BoundedProseString = Type.String({
@@ -21,10 +12,6 @@ const BoundedProseString = Type.String({
   maxLength: 512,
   pattern: "^[^\\r\\n\\u0000]+$",
 });
-const SafeEnvRefSchema = Type.Refine(
-  CredentialEnvironmentReferenceNameSchema,
-  isCredentialEnvironmentReferenceName,
-);
 
 export const VerifiedSkillEntrySchema = Type.Object(
   {
@@ -73,86 +60,22 @@ export const VerifiedExportSkillsSchema = Type.Object(
   { additionalProperties: false },
 );
 
-export const VerifiedRemoteMcpServerSchema = Type.Object(
-  {
-    kind: Type.Literal("remote"),
-    name: BoundedString,
-    sourceField: BoundedString,
-    transport: Type.Union([Type.Literal("streamable-http"), Type.Literal("sse")]),
-    url: Type.String({ minLength: 1, maxLength: 2048 }),
-    credential: Type.Optional(
-      Type.Object(
-        {
-          env: SafeEnvRefSchema,
-          integrationName: BoundedString,
-          sandboxEnv: SafeEnvRefSchema,
-          authStyle: Type.Union([Type.Literal("bearer"), Type.Literal("header")]),
-          headerName: BoundedString,
-        },
-        { additionalProperties: false },
-      ),
-    ),
-    migratedBridgePolicyKey: Type.Optional(BoundedString),
-    customHeaders: Type.Record(BoundedString, Type.String({ minLength: 1, maxLength: 512 })),
-    networkGranted: Type.Boolean(),
-    omittedHeadersCount: Type.Integer({ minimum: 0 }),
-    oauthOmitted: Type.Boolean(),
-  },
-  { additionalProperties: false },
-);
-
-export const VerifiedStdioMcpServerSchema = Type.Object(
-  {
-    kind: Type.Literal("stdio"),
-    name: BoundedString,
-    sourceField: BoundedString,
-    command: Type.String({ minLength: 1, maxLength: 1024 }),
-    args: Type.Array(Type.String({ minLength: 1, maxLength: 1024 }), { maxItems: 128 }),
-    env: Type.Record(BoundedString, Type.String({ maxLength: 1024 })),
-    omittedEnvCount: Type.Integer({ minimum: 0 }),
-    requiredFiles: Type.Array(BoundedProseString, { maxItems: 64 }),
-    missingFiles: Type.Array(BoundedProseString, { maxItems: 64 }),
-  },
-  { additionalProperties: false },
-);
-
-export const OmittedMcpServerSchema = Type.Object(
-  {
-    name: BoundedString,
-    sourceField: BoundedString,
-    transport: BoundedProseString,
-    endpoint: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
-    reason: BoundedProseString,
-  },
-  { additionalProperties: false },
-);
-
-export const VerifiedMcpConfigSchema = Type.Object(
-  {
-    servers: Type.Array(Type.Union([VerifiedRemoteMcpServerSchema, VerifiedStdioMcpServerSchema]), {
-      maxItems: 64,
-    }),
-    omittedServers: Type.Array(OmittedMcpServerSchema, { maxItems: 64 }),
-  },
-  { additionalProperties: false },
-);
-
 export const HermesPluginControlsSchema = Type.Object(
   {
     auto_apply: Type.Optional(Type.Boolean()),
-    auto_update_check_hours: Type.Optional(Type.Number({ minimum: 0 })),
-    clone_timeout_seconds: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 3600 })),
-    hook_callback_timeout: Type.Optional(Type.Number({ minimum: 0, maximum: 600 })),
+    auto_update_check_hours: Type.Optional(Type.Number()),
+    clone_timeout_seconds: Type.Optional(Type.Number()),
+    hook_callback_timeout: Type.Optional(Type.Number()),
     isolation: Type.Optional(Type.Union([Type.Literal("in_process"), Type.Literal("host")])),
-    load_timeout_seconds: Type.Optional(Type.Number({ minimum: 0, maximum: 600 })),
+    load_timeout_seconds: Type.Optional(Type.Number()),
   },
   { additionalProperties: false },
 );
 
 export const OmittedPluginEntrySchema = Type.Object(
   {
-    id: BoundedProseString,
-    sourceField: BoundedProseString,
+    id: BoundedString,
+    sourceField: BoundedString,
     path: Type.Optional(BoundedProseString),
     reason: BoundedProseString,
   },
@@ -175,7 +98,42 @@ export const VerifiedToolSettingsSchema = Type.Object(
       ),
       { maxItems: 64 },
     ),
-    omittedPlugins: Type.Array(OmittedPluginEntrySchema, { maxItems: 64 }),
+    omittedPlugins: Type.Array(OmittedPluginEntrySchema, { maxItems: 128 }),
+  },
+  { additionalProperties: false },
+);
+
+export const V1_CONFIGURING_MCP_SERVERS_URL =
+  "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/agents-inference/agents.md#configuring-mcp-servers";
+
+export const VerifiedExportMcpServerSchema = Type.Object(
+  {
+    server: BoundedString,
+    integrationName: BoundedString,
+    url: BoundedProseString,
+    credentialEnv: BoundedString,
+    policyKey: BoundedString,
+    allowedMethods: Type.Array(BoundedString, { minItems: 1, maxItems: 64 }),
+    hasAllowedIps: Type.Boolean(),
+    hasMaxBodyBytes: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+
+export const VerifiedOmittedMcpServerSchema = Type.Object(
+  {
+    server: BoundedString,
+    sourceField: BoundedString,
+    reason: BoundedProseString,
+  },
+  { additionalProperties: false },
+);
+
+export const VerifiedExportMcpStateSchema = Type.Object(
+  {
+    servers: Type.Array(VerifiedExportMcpServerSchema, { maxItems: 64 }),
+    omitted: Type.Array(VerifiedOmittedMcpServerSchema, { maxItems: 128 }),
+    droppedPolicyKeys: Type.Array(BoundedString, { maxItems: 64 }),
   },
   { additionalProperties: false },
 );
@@ -183,8 +141,8 @@ export const VerifiedToolSettingsSchema = Type.Object(
 export const VerifiedExportAgentToolingSchema = Type.Object(
   {
     skills: VerifiedExportSkillsSchema,
-    mcp: VerifiedMcpConfigSchema,
     toolSettings: VerifiedToolSettingsSchema,
+    mcp: Type.Optional(VerifiedExportMcpStateSchema),
   },
   { additionalProperties: false },
 );
@@ -201,12 +159,6 @@ type DeepReadonly<Value> = Value extends Primitive
 export type VerifiedExportAgentTooling = DeepReadonly<
   TypeBoxModule.Type.Static<typeof VerifiedExportAgentToolingSchema>
 >;
-export type VerifiedRemoteMcpServer = DeepReadonly<
-  TypeBoxModule.Type.Static<typeof VerifiedRemoteMcpServerSchema>
->;
-export type VerifiedStdioMcpServer = DeepReadonly<
-  TypeBoxModule.Type.Static<typeof VerifiedStdioMcpServerSchema>
->;
 
 export interface ObservedSkillEntry {
   readonly name: string;
@@ -214,47 +166,44 @@ export interface ObservedSkillEntry {
   readonly files: readonly string[];
 }
 
-export interface ObservedRemoteMcpServer {
-  readonly kind: "remote";
-  readonly name: string;
-  readonly sourceField: string;
-  readonly sourceKind: "native" | "legacy";
-  readonly enabled: boolean;
-  readonly transport: string;
+export interface ObservedExportMcpBridge {
+  readonly server: string;
+  readonly integrationName: string;
   readonly url: string;
-  readonly embeddedCredentials?: boolean;
-  readonly credentialEnv?: string;
-  readonly credentialOrigin?: "openshell-placeholder" | "env-template";
-  readonly authStyle?: "bearer" | "header";
-  readonly headerName?: string;
-  readonly safeCustomHeaders: Readonly<Record<string, string>>;
-  readonly unverifiedTemplateHeader?: boolean;
-  readonly literalSecretHeaderCount: number;
-  readonly oauthConfigured: boolean;
+  readonly credentialEnv: string;
+  readonly providerName: string;
+  readonly providerId?: string;
+  readonly policyKey: string;
+  readonly allowedMethods: readonly string[];
+  readonly hasAllowedIps: boolean;
+  readonly hasMaxBodyBytes: boolean;
+  readonly denyTools: readonly string[];
+  readonly trustedPrivateHost?: string;
+  readonly policyConflict?: string;
 }
 
-export interface ObservedStdioMcpServer {
-  readonly kind: "stdio";
-  readonly name: string;
+export interface ObservedOmittedMcpServer {
+  readonly server: string;
   readonly sourceField: string;
-  readonly sourceKind: "native" | "legacy";
-  readonly enabled: boolean;
-  readonly command: string;
-  readonly args: readonly string[];
-  readonly embeddedSecretArg?: boolean;
-  readonly safeEnv: Readonly<Record<string, string>>;
-  readonly secretEnvCount: number;
-  readonly requiredFiles: readonly string[];
-  readonly missingFiles: readonly string[];
+  readonly reason: string;
 }
 
-export type ObservedMcpServer = ObservedRemoteMcpServer | ObservedStdioMcpServer;
+export interface ObservedExportMcpState {
+  readonly bridges: readonly ObservedExportMcpBridge[];
+  readonly omitted: readonly ObservedOmittedMcpServer[];
+  readonly omittedProviderNames?: readonly string[];
+  readonly omittedPolicyKeys?: readonly string[];
+}
 
 export interface ObservedExportAgentTooling {
   readonly skills: Readonly<{
     enabledSkills: readonly ObservedSkillEntry[];
     configuredFolders: readonly string[];
-    unresolvedDirectories: readonly Readonly<{ field: string; path: string; reason: string }>[];
+    unresolvedDirectories: readonly Readonly<{
+      field: string;
+      path: string;
+      reason: string;
+    }>[];
     disabledSkills: readonly Readonly<{ field: string; name: string }>[];
     bundled?: Readonly<{
       enabled?: boolean;
@@ -263,8 +212,6 @@ export interface ObservedExportAgentTooling {
     }>;
     unsupportedBundledReason?: string;
   }>;
-  readonly mcpServers: readonly ObservedMcpServer[];
-  readonly legacyMcpConflict?: string;
   readonly toolSettings: Readonly<{
     enabledTools?: readonly string[];
     blockedTools: readonly string[];
@@ -272,7 +219,14 @@ export interface ObservedExportAgentTooling {
     openclawCodeMode?: boolean;
     openclawNotifyOnExit?: boolean;
     memoryCoreDreaming?: boolean;
-    hermesPluginControls?: Readonly<TypeBoxModule.Type.Static<typeof HermesPluginControlsSchema>>;
+    hermesPluginControls?: Readonly<{
+      auto_apply?: boolean;
+      auto_update_check_hours?: number;
+      clone_timeout_seconds?: number;
+      hook_callback_timeout?: number;
+      isolation?: "in_process" | "host";
+      load_timeout_seconds?: number;
+    }>;
     omittedToolSettings: readonly Readonly<{ field: string; reason: string }>[];
     omittedPlugins: readonly Readonly<{
       id: string;
@@ -281,6 +235,11 @@ export interface ObservedExportAgentTooling {
       reason: string;
     }>[];
   }>;
+  readonly configuredMcpServers?: readonly Readonly<{
+    server: string;
+    sourceField: string;
+  }>[];
+  readonly mcp?: ObservedExportMcpState;
 }
 
 export interface ObservedExportMcpProvider {
@@ -292,15 +251,4 @@ export interface ObservedExportMcpProvider {
   readonly type: string;
   readonly credentialKeys: readonly string[];
   readonly configKeys: readonly string[];
-}
-
-export function mcpIntegrationSlug(serverName: string, taken: ReadonlySet<string>): string {
-  const normalized = serverName
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/gu, "-")
-    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/gu, "");
-  const base = `mcp-${normalized || "server"}`.slice(0, 40).replace(/[^a-z0-9]+$/gu, "");
-  if (!taken.has(base)) return base;
-  const hash = createHash("sha256").update(serverName, "utf8").digest("hex").slice(0, 8);
-  return `${base.slice(0, 31).replace(/[^a-z0-9]+$/gu, "")}-${hash}`;
 }

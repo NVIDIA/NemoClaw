@@ -85,11 +85,16 @@ function approvedGrantFindings(policy: CanonicalExportPolicy): ExportFinding[] {
 export function policyRepresentationFindings(
   policy: CanonicalExportPolicy,
   registry?: ObservedExportRegistry,
+  extraDroppedPolicies: ReadonlySet<string> = new Set(),
 ): ExportFinding[] {
   const channels = registry ? exportMessagingForEntry(registry, policy) : undefined;
+  const droppedPolicies = new Set<string>([
+    ...(channels?.droppedPolicies ?? []),
+    ...extraDroppedPolicies,
+  ]);
   const networks = exportedExplicitPolicy(
     policy,
-    channels?.droppedPolicies,
+    droppedPolicies,
     channels?.unboundPolicies,
   ).network_policies;
   const fields = isMapping(networks)

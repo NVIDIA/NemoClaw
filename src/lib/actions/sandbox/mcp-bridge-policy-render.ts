@@ -5,10 +5,6 @@ import YAML from "yaml";
 
 import type { AgentMcpAdapter } from "../../agent/defs";
 import {
-  deriveMcpBridgePolicyKey,
-  deriveMcpBridgePolicyName,
-} from "../../domain/mcp-credential-target";
-import {
   type McpBridgeTargetValidation,
   parseMcpUrlWithValidatedTarget,
 } from "./mcp-bridge-url-validation";
@@ -45,12 +41,11 @@ export const MCP_BRIDGE_ALLOWED_METHODS = [
 
 export function buildMcpBridgePolicyName(server: string): string {
   validateMcpServerName(server);
-  return deriveMcpBridgePolicyName(server);
+  return `mcp-bridge-${server.toLowerCase().replace(/_/g, "-")}`;
 }
 
 export function buildMcpBridgePolicyKey(server: string): string {
-  validateMcpServerName(server);
-  return deriveMcpBridgePolicyKey(server);
+  return buildMcpBridgePolicyName(server).replace(/-/g, "_");
 }
 
 function endpointPort(url: URL): number {
