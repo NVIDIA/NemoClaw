@@ -152,7 +152,7 @@ describe("managed vLLM install storage", () => {
       expect(errors).toContain(profile.defaultModel.id);
       expect(errors).toContain("Available:");
       expect(errors).toContain("Required:");
-      expect(errors).toContain("393.68 GB");
+      expect(errors).toContain("200.929 GB");
       expect(errors).toContain("docker --context default system df");
       expect(errors).toContain("docker --context default info --format '{{.DockerRootDir}}'");
     },
@@ -510,7 +510,7 @@ describe("managed vLLM install storage", () => {
     mocks.probeHostStorage.mockReturnValue({
       ok: true,
       capacity: {
-        availableBytes: 357_000_000_000n,
+        availableBytes: 165_000_000_000n,
         filesystemId: "model-fs",
         path: "/models-enough-for-model",
         source: "model cache",
@@ -539,7 +539,7 @@ describe("managed vLLM install storage", () => {
     mocks.probeDockerStorage.mockReturnValue({
       ok: true,
       capacity: {
-        availableBytes: 390_000_000_000n,
+        availableBytes: 198_000_000_000n,
         filesystemId: "shared-fs",
         path: "/shared/docker",
         source: "containerd image store",
@@ -548,7 +548,7 @@ describe("managed vLLM install storage", () => {
     mocks.probeHostStorage.mockReturnValue({
       ok: true,
       capacity: {
-        availableBytes: 390_000_000_000n,
+        availableBytes: 198_000_000_000n,
         filesystemId: "shared-fs",
         path: "/shared/huggingface",
         source: "model cache",
@@ -570,7 +570,7 @@ describe("managed vLLM install storage", () => {
     const errors = errSpy.mock.calls.map((call: unknown[]) => String(call[0])).join("\n");
     expect(errors).toContain("Insufficient storage for managed vLLM cold install");
     expect(errors).toContain("Docker image storage + Model cache storage");
-    expect(errors).toContain("393.68 GB");
+    expect(errors).toContain("200.929 GB");
   });
 
   it("conservatively aggregates storage when filesystem identity is unavailable (#6858)", async () => {
@@ -580,7 +580,7 @@ describe("managed vLLM install storage", () => {
     mocks.probeDockerStorage.mockReturnValue({
       ok: true,
       capacity: {
-        availableBytes: 390_000_000_000n,
+        availableBytes: 198_000_000_000n,
         path: "/shared/docker",
         source: "containerd image store",
       },
@@ -588,7 +588,7 @@ describe("managed vLLM install storage", () => {
     mocks.probeHostStorage.mockReturnValue({
       ok: true,
       capacity: {
-        availableBytes: 390_000_000_000n,
+        availableBytes: 198_000_000_000n,
         path: "/shared/huggingface",
         source: "model cache",
       },
@@ -609,7 +609,7 @@ describe("managed vLLM install storage", () => {
     const errors = errSpy.mock.calls.map((call: unknown[]) => String(call[0])).join("\n");
     expect(errors).toContain("Insufficient storage for managed vLLM cold install");
     expect(errors).toContain("Docker image storage + Model cache storage");
-    expect(errors).toContain("393.68 GB");
+    expect(errors).toContain("200.929 GB");
   });
 
   it("does not let an unknown probe mask verified low model-cache capacity (#6858)", async () => {
@@ -752,7 +752,7 @@ describe("managed vLLM install storage", () => {
     expect(mocks.dockerSpawn).not.toHaveBeenCalled();
     const errors = errSpy.mock.calls.map((call: unknown[]) => String(call[0])).join("\n");
     expect(errors).toContain("Insufficient storage for managed vLLM model download");
-    expect(errors).toContain("Model files:       352.381 GB");
+    expect(errors).toContain("Model files:       159.63 GB");
     expect(errors).toContain("Required:");
     expect(errors).toContain('df -h "$HOME/.cache/huggingface"');
     expect(errors).toContain(

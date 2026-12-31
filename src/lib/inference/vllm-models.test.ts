@@ -182,7 +182,7 @@ describe("vllm model registry", () => {
       "qwen3.6-27b": 30_900_000_000,
       "deepseek-r1-distill-70b": 141_000_000_000,
       "nemotron-3-nano-4b": 5_280_000_000,
-      "deepseek-v4-flash": 352_381_000_000,
+      "deepseek-v4-flash": 159_630_041_626,
       "nemotron-3-ultra-550b-a55b": 352_381_245_521,
       "qwen3.6-35b-a3b-nvfp4": 23_500_000_000,
       "muse-glimmer-30b": 25_447_097_878,
