@@ -66,7 +66,7 @@ fn new_image(targets: &[Target], driver_config: &str) -> String {
         .find(|change| change["address"] == "openshell_sandbox.assistant")
         .expect("the deployment declares the assistant sandbox");
     sandbox["change"]["actions"] = json!(["delete", "create"]);
-    sandbox["change"]["before"]["driver_config_json"] = json!(driver_config);
+    sandbox["change"]["before"]["driver_config"] = json!(driver_config);
     let mut after = sandbox["change"]["before"].clone();
     after["image"] = json!(NEW);
     sandbox["change"]["after"] = after;

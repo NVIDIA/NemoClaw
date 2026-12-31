@@ -411,6 +411,13 @@ pub(super) fn keep_sandbox_files(
     driver: crate::config::ComputeDriver,
     deferred: &BTreeSet<&str>,
 ) -> Result<(), Error> {
+    // The sandbox resource attribute that holds the compiled
+    // `driver_config_json` input.
+    let attribute = nemoclaw_openshell::structured_inputs("sandbox")
+        .into_iter()
+        .find(|input| input.field == "driver_config_json")
+        .map(|input| input.attribute)
+        .expect("sandboxes take driver configuration");
     let sandboxes: Vec<String> = plan
         .resource_changes
         .iter()
@@ -438,7 +445,7 @@ pub(super) fn keep_sandbox_files(
             // The old sandbox must have kept its files on volumes, and the new
             // one must mount the same ones.
             let parse = |state: &Value| {
-                state["driver_config_json"]
+                state[attribute]
                     .as_str()
                     .and_then(|config| serde_json::from_str(config).ok())
                     .unwrap_or(Value::Null)
@@ -1279,12 +1286,12 @@ mod sandbox_file_tests {
     fn changed(actions: &[&str], before: Option<(&str, &str)>, after: (&str, &str)) -> Plan {
         let before = before.map_or(
             Value::Null,
-            |(image, driver_config)| json!({"image": image, "driver_config_json": driver_config}),
+            |(image, driver_config)| json!({"image": image, "driver_config": driver_config}),
         );
         serde_json::from_value(json!({"resource_changes":[{
             "mode":"managed", "address":"openshell_sandbox.assistant",
             "change":{"actions":actions, "before":before,
-                "after":{"image":after.0, "driver_config_json":after.1}}
+                "after":{"image":after.0, "driver_config":after.1}}
         }]}))
         .unwrap()
     }
@@ -1548,7 +1555,7 @@ mod sandbox_file_tests {
         let replaced = |name: &str| {
             json!({"mode":"managed", "address":format!("openshell_sandbox.{name}"),
                 "change":{"actions":["delete", "create"],
-                    "before":{"image":OLD, "driver_config_json":""}, "after":{"image":NEW}}})
+                    "before":{"image":OLD, "driver_config":""}, "after":{"image":NEW}}})
         };
         let plan: Plan = serde_json::from_value(
             json!({"resource_changes":[replaced("assistant"), replaced("helper")]}),
