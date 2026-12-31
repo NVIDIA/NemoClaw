@@ -40,6 +40,13 @@ describe("googlechat outbound-auth patch", () => {
     expect(isOpenClawGooglechatFile("/x/extensions/googlechat/dist/index.ts")).toBe(false);
   });
 
+  it("matches ESM and CommonJS chunks", () => {
+    const dir = "/sandbox/.openclaw/extensions/googlechat/dist/";
+    expect(isOpenClawGooglechatFile(`${dir}.setup/channel.adapters-A.mjs`)).toBe(true);
+    expect(isOpenClawGooglechatFile(`${dir}auth.cjs`)).toBe(true);
+    expect(isOpenClawGooglechatFile(`${dir}auth.json`)).toBe(false);
+  });
+
   it("rewrites the token producer when the anchor matches", () => {
     const patched = patchSource(PLUGIN_SRC, FILE);
     expect(patched).not.toBe(PLUGIN_SRC);

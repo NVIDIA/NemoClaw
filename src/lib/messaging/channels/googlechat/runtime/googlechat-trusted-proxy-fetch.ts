@@ -120,7 +120,7 @@ export const trustedProxyFetchPatchInternals = {} as TrustedProxyFetchPatchInter
 
   function isOpenClawGooglechatFile(filename: unknown): boolean {
     var normalized = String(filename || "").replace(/\\/g, "/");
-    if (!normalized.endsWith(".js")) return false;
+    if (!/\.[cm]?js$/.test(normalized)) return false;
     // The plugin loads either from a package path (/@openclaw/googlechat/) or, when
     // installed as an external extension (openclaw plugins install), flat from
     // ~/.openclaw/extensions/googlechat/dist/. Match both; the BUNDLE_MARKER gate in
