@@ -68,7 +68,7 @@ function fixture(name: "discord" | "whatsapp", version = "2026.10.5") {
   execFileSync("tar", ["-xzf", archiveFor(sourceWs), "--strip-components=1", "-C", ws]);
   const archives = path.join(root, "archives");
   mkdirSync(archives);
-  copyFileSync(archiveFor("8.23.0"), path.join(archives, "ws-8.23.0.tgz"));
+  copyFileSync(archiveFor("8.23.4"), path.join(archives, "ws-8.23.4.tgz"));
   return {
     root,
     plugin,
@@ -91,7 +91,7 @@ describe("OpenClaw bundled WebSocket repair", () => {
       patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
       const consumerRequire = createRequire(path.join(f.owner, "package.json"));
       expect(consumerRequire.resolve("ws/package.json")).toBe(path.join(f.ws, "package.json"));
-      expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+      expect(consumerRequire("ws/package.json").version).toBe("8.23.4");
       expect(typeof consumerRequire("ws").WebSocketServer).toBe("function");
       const repaired = hashPackageTree(f.plugin);
       patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
@@ -108,7 +108,7 @@ describe("OpenClaw bundled WebSocket repair", () => {
     const f = fixture(name, version);
     patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
     const consumerRequire = createRequire(path.join(f.owner, "package.json"));
-    expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+    expect(consumerRequire("ws/package.json").version).toBe("8.23.4");
     const repaired = hashPackageTree(f.plugin);
     patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
     expect(hashPackageTree(f.plugin)).toBe(repaired);
@@ -136,7 +136,7 @@ describe("OpenClaw bundled WebSocket repair", () => {
       const target =
         corruption === "source"
           ? path.join(f.ws, "index.js")
-          : path.join(f.archives, "ws-8.23.0.tgz");
+          : path.join(f.archives, "ws-8.23.4.tgz");
       writeFileSync(target, "unreviewed bytes");
       const before = hashPackageTree(f.plugin);
       expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
@@ -190,7 +190,7 @@ describe("OpenClaw bundled WebSocket repair", () => {
       renameSync(f.ws, path.join(recovery, "previous"));
       patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
       const consumerRequire = createRequire(path.join(f.owner, "package.json"));
-      expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+      expect(consumerRequire("ws/package.json").version).toBe("8.23.4");
       expect(existsSync(recovery)).toBe(false);
       const repaired = hashPackageTree(f.plugin);
       patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
@@ -227,7 +227,7 @@ describe("OpenClaw bundled WebSocket repair", () => {
     expect(existsSync(path.join(second, "previous/package.json"))).toBe(true);
     patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
     const consumerRequire = createRequire(path.join(f.owner, "package.json"));
-    expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+    expect(consumerRequire("ws/package.json").version).toBe("8.23.4");
     expect(existsSync(first)).toBe(false);
     expect(existsSync(second)).toBe(false);
   });
