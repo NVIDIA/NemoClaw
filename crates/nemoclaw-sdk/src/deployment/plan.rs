@@ -103,7 +103,57 @@ fn takes_credential(change: &ResourceChange) -> bool {
         && change.deposed.is_none()
         && change.change.after_unknown["credential_digest"] == true
 }
+/// Detect newly declared writable filesystem grants.
+/// This compares authored policies, not effective runtime permissions.
+fn filesystem_write_grants_expanded(change: &ResourceChange) -> bool {
+    use nemoclaw_openshell::runtime::{PolicyInput, path_is_granted};
 
+    if !change.address.starts_with("openshell_sandbox.")
+        || change.deposed.is_some()
+        || change.change.actions.iter().any(|action| action == "no-op")
+        || change.change.after_unknown == true
+        || change.change.after_unknown["policy_json"] == true
+        || change.change.after_unknown["policy_authority"] == true
+    {
+        return false;
+    }
+
+    let compare = || -> Option<bool> {
+        let before = &change.change.before;
+        let after = &change.change.after;
+
+        for state in [before, after] {
+            match state.get("policy_authority") {
+                None | Some(Value::Null) => {}
+                Some(Value::String(authority)) if authority.is_empty() => {}
+                _ => return None,
+            }
+        }
+
+        let prior: PolicyInput = serde_json::from_str(before["policy_json"].as_str()?).ok()?;
+        let proposed: PolicyInput = serde_json::from_str(after["policy_json"].as_str()?).ok()?;
+
+        let prior = prior.explicit?;
+        let proposed = proposed.explicit?;
+
+        prior.to_proto().ok()?;
+        proposed.to_proto().ok()?;
+
+        let prior = prior.filesystem_policy?;
+        let proposed = proposed.filesystem_policy?;
+
+        let old = prior.read_write.unwrap_or_default();
+        let new = proposed.read_write.unwrap_or_default();
+
+        Some(
+            new.iter().any(|path| !path_is_granted(path, &old))
+                || (!prior.include_workdir.unwrap_or(false)
+                    && proposed.include_workdir.unwrap_or(false)),
+        )
+    };
+
+    compare().unwrap_or(false)
+}
 /// Why a registration updates, or a sandbox is replaced, for a credential: the
 /// registration takes another value, and the sandbox attaches it, so its
 /// agent must start again to use it.
@@ -293,6 +343,15 @@ pub(super) fn check_plan(
                             .then(|| "agent runtime is not running".to_owned())
                     })
                     .or_else(|| credential_reason(plan, change));
+                let reason = if filesystem_write_grants_expanded(change) {
+                    let warning = "declared filesystem write grants expanded";
+                    Some(match reason {
+                        Some(existing) => format!("{existing}; {warning}"),
+                        None => warning.to_owned(),
+                    })
+                } else {
+                    reason
+                };
                 changes.push(Change {
                     resource,
                     actions: change.change.actions.clone(),
@@ -662,7 +721,219 @@ mod native_helm_tests {
             ]
         );
     }
+    fn filesystem_policy_fixture(
+        read_only: &[&str],
+        read_write: &[&str],
+        include_workdir: bool,
+    ) -> String {
+        json!({
+            "explicit": {
+                "version": 1,
+                "filesystem_policy": {
+                    "read_only": read_only,
+                    "read_write": read_write,
+                    "include_workdir": include_workdir
+                },
+                "network_policies": {}
+            },
+            "managed": []
+        })
+        .to_string()
+    }
+    #[test]
+    fn a_sandbox_replacement_reports_expanded_filesystem_write_grants() {
+        let address = "openshell_sandbox.assistant";
 
+        let plan: Plan = serde_json::from_value(json!({
+            "resource_changes": [{
+                "mode": "managed",
+                "address": address,
+                "change": {
+                    "actions": ["delete", "create"],
+                    "before": {
+                        "policy_json": filesystem_policy_fixture(&["/data"], &["/work"], false)
+                    },
+                    "after": {
+                        "policy_json": filesystem_policy_fixture(&[], &["/work", "/data"], false)
+                    }
+                }
+            }]
+        }))
+        .unwrap();
+
+        let allowed: BTreeMap<String, Row> = [(address.to_owned(), Row::new())].into();
+
+        let changes = check_plan(&plan, &allowed, &BTreeMap::new()).unwrap();
+
+        assert_eq!(
+            changes[0].reason.as_deref(),
+            Some("declared filesystem write grants expanded")
+        );
+    }
+    #[test]
+    fn filesystem_write_grants_handle_edge_cases() {
+        type GrantCase<'a> = (&'a str, &'a [&'a str], &'a [&'a str], bool, bool, bool);
+
+        let cases: &[GrantCase<'_>] = &[
+            ("unchanged", &["/data"], &["/data"], false, false, false),
+            (
+                "narrower",
+                &["/data"],
+                &["/data/reports"],
+                false,
+                false,
+                false,
+            ),
+            (
+                "broader",
+                &["/data/reports"],
+                &["/data"],
+                false,
+                false,
+                true,
+            ),
+            ("sibling", &["/data"], &["/data-backup"], false, false, true),
+            ("removed", &["/data"], &[], false, false, false),
+            ("added", &[], &["/data"], false, false, true),
+            ("workdir enabled", &[], &[], false, true, true),
+            ("workdir disabled", &[], &[], true, false, false),
+        ];
+
+        for &(name, old, new, old_workdir, new_workdir, expected) in cases {
+            let change: ResourceChange = serde_json::from_value(json!({
+                "mode": "managed",
+                "address": "openshell_sandbox.assistant",
+                "change": {
+                    "actions": ["delete", "create"],
+                    "before": {
+                        "policy_json": filesystem_policy_fixture(&[], old, old_workdir)
+                    },
+                    "after": {
+                        "policy_json": filesystem_policy_fixture(&[], new, new_workdir)
+                    }
+                }
+            }))
+            .unwrap();
+
+            assert_eq!(
+                filesystem_write_grants_expanded(&change),
+                expected,
+                "case: {name}"
+            );
+        }
+    }
+    #[test]
+    fn filesystem_write_grants_skip_uncomparable_policies() {
+        let baseline = json!({
+            "mode": "managed",
+            "address": "openshell_sandbox.assistant",
+            "change": {
+                "actions": ["delete", "create"],
+                "before": {"policy_json": filesystem_policy_fixture(&[], &["/work"], false)},
+                "after": {"policy_json": filesystem_policy_fixture(&[], &["/work", "/data"], false)}
+            }
+        });
+
+        let cases = [
+            (
+                "APF before",
+                "/change/before/policy_authority",
+                json!("apf"),
+            ),
+            ("APF after", "/change/after/policy_authority", json!("apf")),
+            (
+                "unknown policy",
+                "/change/after_unknown",
+                json!({"policy_json": true}),
+            ),
+            (
+                "unknown authority",
+                "/change/after_unknown",
+                json!({"policy_authority": true}),
+            ),
+            ("unknown state", "/change/after_unknown", json!(true)),
+            (
+                "malformed before",
+                "/change/before/policy_json",
+                json!("invalid"),
+            ),
+            (
+                "malformed after",
+                "/change/after/policy_json",
+                json!("invalid"),
+            ),
+            (
+                "implicit policy",
+                "/change/before/policy_json",
+                json!(json!({"explicit": null, "managed": []}).to_string()),
+            ),
+            (
+                "implicit filesystem",
+                "/change/before/policy_json",
+                json!(
+                    json!({
+                        "explicit": {"version": 1, "network_policies": {}},
+                        "managed": []
+                    })
+                    .to_string()
+                ),
+            ),
+            ("creation", "/change/before", Value::Null),
+            ("deletion", "/change/after", Value::Null),
+            ("no-op", "/change/actions", json!(["no-op"])),
+            ("deposed", "/deposed", json!("old")),
+        ];
+
+        let control: ResourceChange = serde_json::from_value(baseline.clone()).unwrap();
+
+        assert!(filesystem_write_grants_expanded(&control));
+
+        for (name, pointer, value) in cases {
+            let mut raw = baseline.clone();
+            let (parent, key) = pointer.rsplit_once('/').unwrap();
+
+            raw.pointer_mut(parent)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(key.to_owned(), value);
+
+            let change: ResourceChange = serde_json::from_value(raw).unwrap();
+
+            assert!(!filesystem_write_grants_expanded(&change), "case: {name}");
+        }
+    }
+    #[test]
+    fn filesystem_expansion_preserves_existing_replacement_reason() {
+        let address = "openshell_sandbox.assistant";
+
+        let plan: Plan = serde_json::from_value(json!({
+            "resource_changes": [{
+                "mode": "managed",
+                "address": address,
+                "change": {
+                    "actions": ["delete", "create"],
+                    "before": {
+                        "exited": "ContainerExited",
+                        "policy_json": filesystem_policy_fixture(&[], &["/work"], false)
+                    },
+                    "after": {
+                        "policy_json": filesystem_policy_fixture(&[], &["/work", "/data"], false)
+                    }
+                }
+            }]
+        }))
+        .unwrap();
+
+        let allowed: BTreeMap<String, Row> = [(address.to_owned(), Row::new())].into();
+
+        let changes = check_plan(&plan, &allowed, &BTreeMap::new()).unwrap();
+
+        assert_eq!(
+            changes[0].reason.as_deref(),
+            Some("sandbox exited: ContainerExited; declared filesystem write grants expanded")
+        );
+    }
     fn planned(actions: &[&str], before: Value, after: Value) -> Plan {
         serde_json::from_value(json!({"resource_changes":[{
             "mode":"managed", "address":ADDRESS,
