@@ -57,7 +57,7 @@ export type InitialSandboxPolicy = {
  */
 export function requireStrictLandlockEnforcement(policy: unknown): boolean {
   if (
-    SUPPORTED_OPENSHELL_FALLBACK_VERSION !== "0.0.116" &&
+    String(SUPPORTED_OPENSHELL_FALLBACK_VERSION) !== "0.0.116" &&
     !usesOpenShellNativeProjection(SUPPORTED_OPENSHELL_FALLBACK_VERSION)
   ) {
     return false;
