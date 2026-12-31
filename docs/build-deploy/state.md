@@ -231,7 +231,7 @@ A new image replaces the sandbox.
 The new sandbox mounts the same volumes, so files on them stay, and harnesses that keep state find their native home again, as [Choosing What to Retain for Each Harness](#choosing-what-to-retain-for-each-harness) lists.
 Files elsewhere in the sandbox are deleted.
 
-Plan and apply refuse a new image for a sandbox unless its current configuration keeps both `/sandbox/workspace` and `/sandbox/artifacts` on Docker or Podman `volume` or `bind` mounts, or Kubernetes volume mounts, and they change nothing.
+Plan and apply refuse a new image for a sandbox unless its current configuration keeps both `/sandbox/workspace` and `/sandbox/artifacts` on Docker or Podman `volume` or `bind` mounts, or Kubernetes volume mounts, and the new configuration mounts the same volumes there, and they change nothing.
 A `tmpfs` or `image` mount is deleted with the sandbox.
 Only mounts under the `driverConfig` key for the gateway's driver count: `docker`, `podman`, or `kubernetes` for Kubernetes and OpenShift; OpenShell ignores the other keys.
 The error names each such sandbox.

@@ -348,36 +348,44 @@ pub(super) fn check_plan(
 /// keep its files and conversations.
 const KEPT_PATHS: [&str; 2] = ["/sandbox/workspace", "/sandbox/artifacts"];
 
-/// Whether OpenShell driver configuration keeps `path` on storage that
-/// outlives the sandbox: a Docker or Podman `volume` or `bind` mount, or a
-/// Kubernetes volume mount, which OpenShell allows only for claims. A `tmpfs`
-/// or `image` mount goes with the sandbox. OpenShell passes a sandbox only the
-/// configuration under its gateway driver's key, so only that key counts.
-fn keeps(driver_config: &Value, driver: crate::config::ComputeDriver, path: &str) -> bool {
+/// The storage that keeps `path` beyond the sandbox, in OpenShell driver
+/// configuration: the type and source of a Docker or Podman `volume` or `bind`
+/// mount, or the volume and subpath of a Kubernetes volume mount, which
+/// OpenShell allows only for claims. A `tmpfs` or `image` mount goes with the
+/// sandbox. OpenShell passes a sandbox only the configuration under its
+/// gateway driver's key, so only that key counts.
+fn kept_by(
+    driver_config: &Value,
+    driver: crate::config::ComputeDriver,
+    path: &str,
+) -> Option<(String, String)> {
     let at =
         |target: &Value| target.as_str().map(|target| target.trim_end_matches('/')) == Some(path);
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let key = driver.openshell_driver().as_str();
-    let engine = driver_config[key]["mounts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|mount| {
-            matches!(mount["type"].as_str(), Some("volume" | "bind")) && at(&mount["target"])
-        });
-    let kubernetes = driver_config[key]["containers"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .flat_map(|(_, container)| container["volume_mounts"].as_array().into_iter().flatten())
-        .any(|mount| at(&mount["mount_path"]));
-    match key {
-        "docker" | "podman" => engine,
-        _ => kubernetes,
+    if matches!(key, "docker" | "podman") {
+        driver_config[key]["mounts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|mount| {
+                matches!(mount["type"].as_str(), Some("volume" | "bind")) && at(&mount["target"])
+            })
+            .map(|mount| (text(&mount["type"]), text(&mount["source"])))
+    } else {
+        driver_config[key]["containers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .flat_map(|(_, container)| container["volume_mounts"].as_array().into_iter().flatten())
+            .find(|mount| at(&mount["mount_path"]))
+            .map(|mount| (text(&mount["name"]), text(&mount["sub_path"])))
     }
 }
 
 /// Refuse a new image that replaces a sandbox whose files and conversations
-/// aren't on mounted volumes, since the replacement deletes them. A sandbox
+/// aren't on mounted volumes, or whose replacement doesn't mount the same ones,
+/// since the replacement deletes them or starts without them. A sandbox
 /// replaced for another reason, such as an agent configuration change, is
 /// left to the plan's review, and one in `deferred`, whose placeholder image
 /// plan reports instead, is skipped.
@@ -410,14 +418,20 @@ pub(super) fn keep_sandbox_files(
             {
                 return None;
             }
-            let driver_config = before["driver_config_json"]
-                .as_str()
-                .and_then(|config| serde_json::from_str(config).ok())
-                .unwrap_or(Value::Null);
-            (!KEPT_PATHS
-                .iter()
-                .all(|path| keeps(&driver_config, driver, path)))
-            .then(|| name.to_owned())
+            // The old sandbox must have kept its files on volumes, and the new
+            // one must mount the same ones.
+            let parse = |state: &Value| {
+                state["driver_config_json"]
+                    .as_str()
+                    .and_then(|config| serde_json::from_str(config).ok())
+                    .unwrap_or(Value::Null)
+            };
+            let (old, new) = (parse(before), parse(after));
+            let kept = KEPT_PATHS.iter().all(|path| {
+                let storage = kept_by(&old, driver, path);
+                storage.is_some() && storage == kept_by(&new, driver, path)
+            });
+            (!kept).then(|| name.to_owned())
         })
         .collect();
     if sandboxes.is_empty() {
@@ -1230,14 +1244,22 @@ mod sandbox_file_tests {
         .to_string()
     }
 
+    /// A change to the assistant sandbox whose new configuration keeps the
+    /// driver configuration it had.
     fn sandbox(actions: &[&str], before: Option<(&str, &str)>, image: &str) -> Plan {
+        let driver_config = before.map_or("", |(_, driver_config)| driver_config);
+        changed(actions, before, (image, driver_config))
+    }
+
+    fn changed(actions: &[&str], before: Option<(&str, &str)>, after: (&str, &str)) -> Plan {
         let before = before.map_or(
             Value::Null,
             |(image, driver_config)| json!({"image": image, "driver_config_json": driver_config}),
         );
         serde_json::from_value(json!({"resource_changes":[{
             "mode":"managed", "address":"openshell_sandbox.assistant",
-            "change":{"actions":actions, "before":before, "after":{"image":image}}
+            "change":{"actions":actions, "before":before,
+                "after":{"image":after.0, "driver_config_json":after.1}}
         }]}))
         .unwrap()
     }
@@ -1261,7 +1283,12 @@ mod sandbox_file_tests {
             {"type":"volume", "source":"data", "target":"/sandbox/artifacts"}
         ]}})
         .to_string();
-        for driver_config in ["", &docker_mounts(&["/sandbox/workspace"]), &tmpfs] {
+        let image = json!({"docker": {"mounts": [
+            {"type":"image", "source":"data", "target":"/sandbox/workspace"},
+            {"type":"volume", "source":"data", "target":"/sandbox/artifacts"}
+        ]}})
+        .to_string();
+        for driver_config in ["", &docker_mounts(&["/sandbox/workspace"]), &tmpfs, &image] {
             // Create-before-destroy replaces the sandbox as surely as
             // destroy-before-create.
             for replace in [["delete", "create"], ["create", "delete"]] {
@@ -1296,6 +1323,81 @@ mod sandbox_file_tests {
         ] {
             check(&sandbox(&replace, Some((OLD, &driver_config)), NEW), driver).unwrap();
         }
+    }
+
+    #[test]
+    fn one_kept_path_isnt_enough_on_any_driver() {
+        let replace = ["delete", "create"];
+        let kubernetes_workspace =
+            json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
+                {"name":"data", "mount_path":"/sandbox/workspace"}
+            ]}}}})
+            .to_string();
+        for (driver, driver_config) in [
+            (
+                ComputeDriver::Podman,
+                engine_mounts("podman", "volume", &["/sandbox/artifacts"]),
+            ),
+            (
+                ComputeDriver::Podman,
+                engine_mounts("podman", "bind", &["/sandbox/workspace"]),
+            ),
+            (ComputeDriver::Kubernetes, kubernetes_workspace.clone()),
+            (ComputeDriver::OpenShift, kubernetes_workspace),
+        ] {
+            refused(check(
+                &sandbox(&replace, Some((OLD, &driver_config)), NEW),
+                driver,
+            ));
+        }
+    }
+
+    #[test]
+    fn a_new_image_cant_also_move_the_files_off_their_volumes() {
+        // The old volumes outlive the sandbox, but a replacement that doesn't
+        // mount them again starts without the agent's files.
+        let replace = ["delete", "create"];
+        let kept = docker_mounts(&["/sandbox/workspace", "/sandbox/artifacts"]);
+        let elsewhere = docker_mounts(&["/sandbox/workspace", "/sandbox/other"]);
+        // The same paths on a new, empty volume.
+        let fresh = json!({"docker": {"mounts": [
+            {"type":"volume", "source":"data", "target":"/sandbox/workspace"},
+            {"type":"volume", "source":"empty", "target":"/sandbox/artifacts"}
+        ]}})
+        .to_string();
+        for after in ["", elsewhere.as_str(), fresh.as_str()] {
+            refused(check(
+                &changed(&replace, Some((OLD, &kept)), (NEW, after)),
+                ComputeDriver::Docker,
+            ));
+        }
+    }
+
+    #[test]
+    fn the_kept_state_case_is_a_supported_image_upgrade() {
+        // The configuration NemoClaw compiles for the case the
+        // docker-hermes-image-upgrade scenario upgrades keeps the files.
+        let document = crate::config::Document::parse(
+            include_bytes!("../../../nemoclaw-e2e/cases/docker-hermes-kept-state.yaml").as_slice(),
+        )
+        .unwrap();
+        let generations = crate::state::Record::new(document.clone())
+            .unwrap()
+            .generations;
+        let targets = crate::compile::targets(&document, &generations).unwrap();
+        let driver_config = targets
+            .iter()
+            .find(|target| target.address == "openshell_sandbox.hermes")
+            .and_then(|target| target.values.get("driver_config_json"))
+            .expect("the case's sandbox has a driver configuration");
+        let mut plan = sandbox(&["delete", "create"], Some((OLD, driver_config)), NEW);
+        plan.resource_changes[0].address = "openshell_sandbox.hermes".into();
+        keep_sandbox_files(
+            &plan,
+            document.spec.gateway.compute_driver(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
     }
 
     #[test]
