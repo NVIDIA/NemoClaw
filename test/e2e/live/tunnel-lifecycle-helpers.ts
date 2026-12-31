@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { parseLiveSandboxEntries } from "../../../src/lib/runtime-recovery.ts";
 import { resolveNemoclawStateDir } from "../../../src/lib/state/paths.ts";
 import { execTimeout, testTimeout } from "../../helpers/timeouts.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
@@ -38,7 +39,8 @@ const TEST_TIMEOUT_MS = testTimeout(
 );
 const ONBOARD_TIMEOUT_MS = execTimeout(30 * 60_000);
 const COMMAND_TIMEOUT_MS = 60_000;
-const TUNNEL_URL_PATTERN = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b[\w./?%&=-]*/i;
+const TUNNEL_URL_PATTERN =
+  /https:\/\/(?:[a-z0-9-]+\.)+trycloudflare\.com(?=$|[\s"'\\/?#])[\w./?%&=-]*/i;
 const DASHBOARD_MARKER_PATTERN = /<title>OpenClaw Control<\/title>|<openclaw-app/i;
 
 validateSandboxName(SANDBOX_NAME);
@@ -77,6 +79,18 @@ export function cloudflaredTargetsRegisteredPort(
   );
 }
 
+export function tunnelSandboxObservation(
+  inventory: Pick<ShellProbeResult, "exitCode" | "stdout">,
+  sandboxName: string,
+): { exitCode: number | null; phases: Array<string | null> } {
+  return {
+    exitCode: inventory.exitCode,
+    phases: parseLiveSandboxEntries(inventory.stdout)
+      .filter((sandbox) => sandbox.name === sandboxName)
+      .map((sandbox) => sandbox.phase),
+  };
+}
+
 function assertTestOwnedSandboxName(): void {
   if (!SANDBOX_NAME.startsWith(TEST_SANDBOX_PREFIX)) {
     throw new Error(
@@ -111,9 +125,13 @@ export function tunnelLifecycleCommandEnv(
 }
 
 function isCloudflareTransientText(text: string): boolean {
-  return /failed to unmarshal quick Tunnel|quick tunnels? (are )?(temporarily )?disabled|failed to (dial|register)|tunnel server.*error|i\/o timeout|EOF.*tunnel|couldn.?t start tunnel|tunnel creation failed|bad gateway|\b50[234]\b/i.test(
+  return /failed to unmarshal quick Tunnel|quick tunnels? (are )?(temporarily )?disabled|failed to (dial|register)|tunnel server.*error|i\/o timeout|EOF.*tunnel|couldn.?t start tunnel|tunnel creation failed|bad gateway|(?:http|status(?:_code)?|returned|code|error)\D{0,12}\b50[234]\b|\b50[234]\s+(?:bad gateway|service unavailable|gateway timeout)\b/i.test(
     text,
   );
+}
+
+function isCloudflaredRegistrationParseFailure(text: string): boolean {
+  return /failed to parse quick Tunnel ID\b/i.test(text);
 }
 
 function isCloudflareTransientHttpCode(code: string): boolean {
@@ -151,20 +169,16 @@ function readCloudflaredLog(): string {
   return fs.readFileSync(logPath, "utf8");
 }
 
-function cloudflaredLogTail(lines = 80): string {
-  const logPath = getCloudflaredLogPath();
-  if (!logPath) return "(no gateway-scoped cloudflared.log found in NemoClaw state)";
-  const text = fs.readFileSync(logPath, "utf8");
-  return [
-    `--- cloudflared.log (${logPath}, last ${lines} lines) ---`,
-    ...text.split(/\r?\n/).slice(-lines),
-  ].join("\n");
-}
-
 export function classifyCloudflaredLog(
   logRoot = resolveTunnelLifecycleStateDir(),
   sandboxName = SANDBOX_NAME,
-): "nemoclaw_no_spawn" | "nemoclaw_capture_bug" | "nemoclaw_local" | "cloudflare" | "unknown" {
+):
+  | "nemoclaw_no_spawn"
+  | "nemoclaw_capture_bug"
+  | "nemoclaw_local"
+  | "cloudflare"
+  | "cloudflared_registration"
+  | "unknown" {
   const logPath = getCloudflaredLogPath(logRoot, sandboxName);
   if (!logPath) return "nemoclaw_no_spawn";
   const log = fs.readFileSync(logPath, "utf8");
@@ -177,6 +191,7 @@ export function classifyCloudflaredLog(
     return "nemoclaw_local";
   }
   if (isCloudflareTransientText(log)) return "cloudflare";
+  if (isCloudflaredRegistrationParseFailure(log)) return "cloudflared_registration";
   return "unknown";
 }
 
@@ -275,6 +290,172 @@ export function registerTunnelLifecycleCleanup(
   });
 }
 
+export async function waitForTunnelLifecycleReady(
+  {
+    artifacts,
+    host,
+    skip,
+  }: {
+    artifacts: Pick<E2ETargetFixtures["artifacts"], "writeText" | "writeJson">;
+    host: Pick<E2ETargetFixtures["host"], "command" | "nemoclaw">;
+    skip: (note?: string) => never;
+  },
+  start: ShellProbeResult,
+  stage: "start" | "restart",
+  stateRoot = resolveTunnelLifecycleStateDir(),
+): Promise<{ tunnelUrl: string; pid: number; command: ShellProbeResult }> {
+  let pid = Number.NaN;
+  let pidFilePresent = false;
+  try {
+    const rawPid = fs.readFileSync(getCloudflaredPidPath(stateRoot), "utf8").trim();
+    pidFilePresent = true;
+    pid = Number(rawPid);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      pidFilePresent = true;
+    }
+    // Retain missing PID evidence through the same failure path as an exited child.
+  }
+  const validPid = Number.isSafeInteger(pid) && pid > 0;
+  const command = validPid
+    ? await host.command("ps", ["-ww", "-p", String(pid), "-o", "args="], {
+        artifactName: `cloudflared-command-line-for-${stage}`,
+        env: buildAvailabilityProbeEnv(),
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      })
+    : undefined;
+  const targetMatches =
+    command !== undefined && cloudflaredTargetsRegisteredPort(pid, command, LOCAL_DASHBOARD_PORT);
+  let status: ShellProbeResult | undefined;
+  for (let attempt = 1; attempt <= 15; attempt += 1) {
+    status = await host.nemoclaw(["tunnel", "status"], {
+      artifactName: `tunnel-status-after-${stage}-${attempt}`,
+      env: tunnelLifecycleCommandEnv(),
+      timeoutMs: COMMAND_TIMEOUT_MS,
+    });
+    const text = resultText(status);
+    const tunnelUrl = extractTunnelUrl(text);
+    if (
+      start.exitCode === 0 &&
+      command !== undefined &&
+      targetMatches &&
+      status.exitCode === 0 &&
+      extractTunnelPid(text) === pid &&
+      tunnelUrl
+    ) {
+      return { tunnelUrl, pid, command };
+    }
+    if (start.exitCode !== 0 || !targetMatches) break;
+    await sleep(1_000);
+  }
+
+  const startText = resultText(start);
+  const startCompletedNonZero =
+    start.exitCode !== null && start.exitCode !== 0 && !start.timedOut && start.signal === null;
+  const reportedStartPidRaw = startText.match(
+    /(?:cloudflared started|Quick cloudflared tunnel)\s+\(PID\s+(\d+)\)/i,
+  )?.[1];
+  const reportedStartPid = reportedStartPidRaw ? Number(reportedStartPidRaw) : Number.NaN;
+  const validReportedStartPid =
+    startCompletedNonZero &&
+    !pidFilePresent &&
+    Number.isSafeInteger(reportedStartPid) &&
+    reportedStartPid > 0;
+  const probePid = validPid ? pid : validReportedStartPid ? reportedStartPid : Number.NaN;
+  const finalCommand =
+    Number.isSafeInteger(probePid) && probePid > 0
+      ? await host.command("ps", ["-ww", "-p", String(probePid), "-o", "args="], {
+          artifactName: `cloudflared-command-line-after-${stage}-failure`,
+          env: buildAvailabilityProbeEnv(),
+          timeoutMs: COMMAND_TIMEOUT_MS,
+        })
+      : undefined;
+  // Capture the current invocation's log before recovery or fixture cleanup can remove evidence.
+  const logPath = getCloudflaredLogPath(stateRoot);
+  const log = logPath ? fs.readFileSync(logPath, "utf8") : "";
+  const classification = classifyCloudflaredLog(stateRoot);
+  await artifacts.writeText(
+    `cloudflared-log-after-${stage}-failure.txt`,
+    logPath
+      ? log.split(/\r?\n/).slice(-80).join("\n")
+      : "(no gateway-scoped cloudflared.log found)",
+  );
+  await artifacts.writeJson(`tunnel-${stage}-failure.json`, {
+    start,
+    pid: validPid ? pid : null,
+    command,
+    finalCommand,
+    status,
+    classification,
+  });
+
+  const inspectedProcess = command?.exitCode === 0 && command.stdout.trim().length > 0;
+  const wrongTarget = inspectedProcess && !targetMatches;
+  // Keep unavailable or contradictory observations as failures, rather than external skips.
+  const processExited =
+    finalCommand?.exitCode === 1 &&
+    !finalCommand.timedOut &&
+    finalCommand.signal === null &&
+    finalCommand.stdout.trim() === "" &&
+    finalCommand.stderr.trim() === "";
+  const statusStopped =
+    status?.exitCode === 0 &&
+    /cloudflared\s+\((?:stale PID(?: file| \d+)?|stopped)\)/i.test(resultText(status));
+  await bestEffortRecovery(() =>
+    host.nemoclaw(["tunnel", "stop"], {
+      artifactName: `tunnel-stop-after-${stage}-failure`,
+      env: tunnelLifecycleCommandEnv(),
+      timeoutMs: COMMAND_TIMEOUT_MS,
+    }),
+  );
+  const cleanRollbackWithoutPid = validReportedStartPid && processExited;
+  const cleanLocalFailureState =
+    startCompletedNonZero &&
+    !wrongTarget &&
+    statusStopped &&
+    ((validPid && processExited) || cleanRollbackWithoutPid);
+  const matchedCloudflareTransient =
+    classification === "cloudflare" ||
+    (classification === "unknown" && isCloudflareTransientText(startText));
+  const matchedRegistrationFailure =
+    classification === "cloudflared_registration" ||
+    (classification === "unknown" && isCloudflaredRegistrationParseFailure(startText));
+
+  if (cleanLocalFailureState && matchedCloudflareTransient) {
+    skip(`[Cloudflare fault] Quick-tunnel registration failed during tunnel ${stage}.`);
+  }
+  let label = "[NemoClaw fault]";
+  let reason: string;
+  if (cleanLocalFailureState && matchedRegistrationFailure) {
+    const detail =
+      startText ||
+      log
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .at(-1) ||
+      "no detail";
+    label = "[Cloudflared registration failure]";
+    reason = `Quick-tunnel registration failed during tunnel ${stage} (exit ${String(start.exitCode)}); upstream response, service, or cloudflared client parsing cause is unconfirmed: ${detail}`;
+  } else if (cleanLocalFailureState && classification === "unknown") {
+    const detail = startText || (status ? resultText(status) : "unavailable");
+    label = "[Unresolved tunnel failure]";
+    reason = `tunnel ${stage} failed with exit ${String(start.exitCode)} and an unclassified cloudflared failure; cause is unresolved: ${detail}`;
+  } else if (wrongTarget) {
+    reason = `cloudflared PID ${String(pid)} does not target the registered dashboard port ${LOCAL_DASHBOARD_PORT}`;
+  } else if (start.exitCode !== 0) {
+    reason = `tunnel ${stage} failed with exit ${start.exitCode ?? "unknown"}: ${startText}`;
+  } else if (classification === "nemoclaw_capture_bug" && targetMatches) {
+    reason =
+      "cloudflared.log has a trycloudflare URL but tunnel status did not confirm its PID and URL";
+  } else if (classification === "nemoclaw_local") {
+    reason = `cloudflared.log reports it cannot reach localhost:${LOCAL_DASHBOARD_PORT}`;
+  } else {
+    reason = `tunnel ${stage} did not confirm a live process and public URL; exit ${start.exitCode ?? "unknown"}; classification ${classification}; status: ${status ? resultText(status) : "unavailable"}`;
+  }
+  throw new Error(`${label} ${reason}`);
+}
+
 export async function runTunnelLifecycleContract({
   artifacts,
   cleanup,
@@ -300,6 +481,7 @@ export async function runTunnelLifecycleContract({
       "nemoclaw tunnel start/status/stop CLI commands",
       "local dashboard origin readiness before tunnel attribution",
       "public trycloudflare HTTP probe with dashboard marker assertion",
+      "tunnel stop preserves the Ready sandbox and its working OpenClaw gateway",
       "sandbox destroy preserves host cloudflared ownership and status",
       "cloudflared.log classification for NemoClaw-vs-Cloudflare failures",
     ],
@@ -392,90 +574,12 @@ export async function runTunnelLifecycleContract({
     env: tunnelLifecycleCommandEnv(),
     timeoutMs: 90_000,
   });
-  if (start.exitCode !== 0) {
-    await artifacts.writeText("cloudflared-log-after-start-failure.txt", cloudflaredLogTail());
-    if (isCloudflareTransientText(resultText(start)) || classifyCloudflaredLog() === "cloudflare") {
-      await bestEffortRecovery(() =>
-        host.nemoclaw(["tunnel", "stop"], {
-          artifactName: "tunnel-stop-after-cloudflare-start-failure",
-          env: tunnelLifecycleCommandEnv(),
-          timeoutMs: COMMAND_TIMEOUT_MS,
-        }),
-      );
-      skip(
-        `[Cloudflare fault] nemoclaw tunnel start exited ${start.exitCode ?? "unknown"} because quick-tunnel registration returned a transient external error.`,
-      );
-    }
-    throw new Error(
-      `[NemoClaw fault] nemoclaw tunnel start failed with exit ${start.exitCode ?? "unknown"}: ${resultText(start)}`,
-    );
-  }
-
   progress.phase("verify cloudflared targets the registered dashboard port");
-  const cloudflaredPidFile = getCloudflaredPidPath();
-  const cloudflaredPid = Number(fs.readFileSync(cloudflaredPidFile, "utf8").trim());
-  const cloudflaredCommand = await host.command(
-    "ps",
-    ["-ww", "-p", String(cloudflaredPid), "-o", "args="],
-    {
-      artifactName: "cloudflared-command-line-for-registered-port",
-      env: buildAvailabilityProbeEnv(),
-      timeoutMs: COMMAND_TIMEOUT_MS,
-    },
+  const { tunnelUrl, command: cloudflaredCommand } = await waitForTunnelLifecycleReady(
+    { artifacts, host, skip },
+    start,
+    "start",
   );
-  const cloudflaredTargetMatches = cloudflaredTargetsRegisteredPort(
-    cloudflaredPid,
-    cloudflaredCommand,
-    LOCAL_DASHBOARD_PORT,
-  );
-
-  let tunnelUrl: string | undefined;
-  let lastStatusText = "";
-  for (let attempt = 1; cloudflaredTargetMatches && attempt <= 15; attempt += 1) {
-    const status = await host.nemoclaw(["tunnel", "status"], {
-      artifactName: `status-with-tunnel-url-${attempt}`,
-      env: tunnelLifecycleCommandEnv(),
-      timeoutMs: COMMAND_TIMEOUT_MS,
-    });
-    lastStatusText = resultText(status);
-    tunnelUrl = extractTunnelUrl(lastStatusText);
-    if (tunnelUrl) break;
-    await sleep(1_000);
-  }
-
-  if (!tunnelUrl) {
-    await artifacts.writeText("cloudflared-log-without-status-url.txt", cloudflaredLogTail());
-    const cfClass = classifyCloudflaredLog();
-    await bestEffortRecovery(() =>
-      host.nemoclaw(["tunnel", "stop"], {
-        artifactName: "tunnel-stop-after-missing-url",
-        env: tunnelLifecycleCommandEnv(),
-        timeoutMs: COMMAND_TIMEOUT_MS,
-      }),
-    );
-    if (cloudflaredTargetMatches && cfClass === "cloudflare") {
-      skip("[Cloudflare fault] cloudflared failed to register a quick tunnel URL.");
-    }
-    let reason: string;
-    switch (cloudflaredTargetMatches ? cfClass : "wrong_dashboard_port") {
-      case "wrong_dashboard_port":
-        reason = `cloudflared PID ${String(cloudflaredPid)} does not target the registered dashboard port ${LOCAL_DASHBOARD_PORT}`;
-        break;
-      case "nemoclaw_no_spawn":
-        reason = "cloudflared.log missing — NemoClaw failed to spawn the cloudflared process";
-        break;
-      case "nemoclaw_capture_bug":
-        reason =
-          "cloudflared.log has a trycloudflare URL but nemoclaw tunnel status did not surface it";
-        break;
-      case "nemoclaw_local":
-        reason = `cloudflared.log reports it cannot reach localhost:${LOCAL_DASHBOARD_PORT}`;
-        break;
-      default:
-        reason = `tunnel URL did not surface and cloudflared.log did not match a known pattern; status was:\n${lastStatusText}`;
-    }
-    throw new Error(`[NemoClaw fault] ${reason}`);
-  }
 
   progress.phase("probe public tunnel reachability");
   let lastPublicProbe: CurlProbe | undefined;
@@ -539,29 +643,6 @@ export async function runTunnelLifecycleContract({
     `Public tunnel must serve OpenClaw; ps exit ${cloudflaredCommand.exitCode}: ${cloudflaredCommand.stdout.trim()} ${resultText(cloudflaredCommand)}`,
   ).toBe(true);
 
-  const tunnelPid = extractTunnelPid(lastStatusText);
-  expect(tunnelPid, "status must report the managed cloudflared PID before destroy").toBeTruthy();
-
-  progress.phase("destroy the sandbox without stopping the host tunnel");
-  const destroy = await host.nemoclaw([SANDBOX_NAME, "destroy", "--no-cleanup-gateway"], {
-    artifactName: "destroy-with-active-tunnel",
-    env: tunnelLifecycleCommandEnv(),
-    timeoutMs: 15 * 60_000,
-  });
-  expect(destroy.exitCode, resultText(destroy)).toBe(0);
-
-  const statusAfterDestroy = await host.nemoclaw(["tunnel", "status"], {
-    artifactName: "tunnel-status-after-sandbox-destroy",
-    env: tunnelLifecycleCommandEnv(),
-    timeoutMs: COMMAND_TIMEOUT_MS,
-  });
-  const statusAfterDestroyText = resultText(statusAfterDestroy);
-  expect(
-    extractTunnelPid(statusAfterDestroyText) === tunnelPid &&
-      extractTunnelUrl(statusAfterDestroyText) === tunnelUrl,
-    "destroy must preserve the managed cloudflared PID and public URL",
-  ).toBe(true);
-
   progress.phase("stop the tunnel and confirm status removal");
   const stop = await host.nemoclaw(["tunnel", "stop"], {
     artifactName: "tunnel-stop",
@@ -592,4 +673,62 @@ export async function runTunnelLifecycleContract({
       ? "tunnel URL must be absent after nemoclaw tunnel stop"
       : "nemoclaw tunnel status must be readable after tunnel stop",
   ).toBeUndefined();
+
+  progress.phase("verify the sandbox survives tunnel stop");
+  // The gateway is the native sandbox's main process. Observe beyond the delayed
+  // Error transition from #14321 before any connect command can attempt recovery.
+  for (let observation = 0; observation < 5; observation += 1) {
+    if (observation > 0) await sleep(15_000);
+    const inventory = await host.command(
+      host.openshellCommandPath,
+      ["--gateway", TUNNEL_GATEWAY_NAME, "sandbox", "list"],
+      {
+        artifactName: `sandbox-after-tunnel-stop-${observation}`,
+        env: tunnelLifecycleCommandEnv(),
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    expect(tunnelSandboxObservation(inventory, SANDBOX_NAME), resultText(inventory)).toEqual({
+      exitCode: 0,
+      phases: ["Ready"],
+    });
+  }
+  const probe = await host.nemoclaw([SANDBOX_NAME, "connect", "--probe-only"], {
+    artifactName: "gateway-after-tunnel-stop",
+    env: tunnelLifecycleCommandEnv(),
+    timeoutMs: COMMAND_TIMEOUT_MS,
+  });
+  expect(probe.exitCode, resultText(probe)).toBe(0);
+
+  progress.phase("restart the tunnel before sandbox destruction");
+  const restart = await host.nemoclaw(["tunnel", "start"], {
+    artifactName: "tunnel-restart-before-destroy",
+    env: tunnelLifecycleCommandEnv(),
+    timeoutMs: 90_000,
+  });
+  const { pid: tunnelPid, tunnelUrl: restartedUrl } = await waitForTunnelLifecycleReady(
+    { artifacts, host, skip },
+    restart,
+    "restart",
+  );
+
+  progress.phase("destroy the sandbox without stopping the host tunnel");
+  const destroy = await host.nemoclaw([SANDBOX_NAME, "destroy", "--no-cleanup-gateway"], {
+    artifactName: "destroy-with-active-tunnel",
+    env: tunnelLifecycleCommandEnv(),
+    timeoutMs: 15 * 60_000,
+  });
+  expect(destroy.exitCode, resultText(destroy)).toBe(0);
+
+  const statusAfterDestroy = await host.nemoclaw(["tunnel", "status"], {
+    artifactName: "tunnel-status-after-sandbox-destroy",
+    env: tunnelLifecycleCommandEnv(),
+    timeoutMs: COMMAND_TIMEOUT_MS,
+  });
+  const statusAfterDestroyText = resultText(statusAfterDestroy);
+  expect(
+    extractTunnelPid(statusAfterDestroyText) === tunnelPid &&
+      extractTunnelUrl(statusAfterDestroyText) === restartedUrl,
+    "destroy must preserve the managed cloudflared PID and public URL",
+  ).toBe(true);
 }

@@ -3,7 +3,7 @@
 
 import path from "node:path";
 
-import { dockerCapture } from "../adapters/docker";
+import { captureBaseImageProbe } from "../sandbox-base-image/probe";
 import type { ResolveBaseImageOptions } from "../sandbox-base-image";
 import { sandboxBaseImageHasSecurityInventory } from "../sandbox-base-image/security-inventory";
 import type { AgentDefinition } from "./defs";
@@ -37,7 +37,9 @@ export function deepAgentsCodeBaseImageMatchesVersion(
   imageRef: string,
   expectedVersion: string,
 ): boolean {
-  const output = dockerCapture(
+  const output = captureBaseImageProbe(
+    "deep-code-version",
+    imageRef,
     [
       "run",
       "--rm",
@@ -49,23 +51,16 @@ export function deepAgentsCodeBaseImageMatchesVersion(
       "-c",
       `import importlib.metadata; print(importlib.metadata.version("${DEEPAGENTS_CODE_DISTRIBUTION}"))`,
     ],
-    { ignoreError: true, timeout: 20_000 },
+    expectedVersion,
   );
-  const installedVersion = output.trim();
-  if (!installedVersion) {
-    console.warn(
-      `  Warning: ${imageRef} returned no Deep Agents Code version output; ` +
-        "the container or metadata probe may have failed. " +
-        `Rejecting the base image (expected ${DEEPAGENTS_CODE_DISTRIBUTION}==${expectedVersion}).`,
-    );
-    return false;
-  }
-  return installedVersion === expectedVersion;
+  return expectedVersion.length > 0 && output.trim() === expectedVersion;
 }
 
 /** Refuse a base whose sandbox account no longer matches the cleanup identity. */
 export function deepAgentsCodeBaseImageMatchesSandboxIdentity(imageRef: string): boolean {
-  const output = dockerCapture(
+  const output = captureBaseImageProbe(
+    "sandbox-identity",
+    imageRef,
     [
       "run",
       "--rm",
@@ -81,7 +76,7 @@ export function deepAgentsCodeBaseImageMatchesSandboxIdentity(imageRef: string):
         DEEPAGENTS_CODE_IDENTITY_PROBE_OK +
         '"',
     ],
-    { ignoreError: true, timeout: 20_000 },
+    DEEPAGENTS_CODE_IDENTITY_PROBE_OK,
   );
   return output.trim() === DEEPAGENTS_CODE_IDENTITY_PROBE_OK;
 }
@@ -91,7 +86,9 @@ export function deepAgentsCodeBaseImageMatchesSandboxIdentity(imageRef: string):
  * dos2unix, which workspace and repository workflows require.
  */
 export function deepAgentsCodeBaseImageHasDos2Unix(imageRef: string): boolean {
-  const output = dockerCapture(
+  const output = captureBaseImageProbe(
+    "dos2unix",
+    imageRef,
     [
       "run",
       "--rm",
@@ -110,7 +107,7 @@ export function deepAgentsCodeBaseImageHasDos2Unix(imageRef: string): boolean {
         `printf '%s\\n' "${DEEPAGENTS_CODE_DOS2UNIX_PROBE_OK}"`,
       ].join("; "),
     ],
-    { ignoreError: true, timeout: 20_000 },
+    DEEPAGENTS_CODE_DOS2UNIX_PROBE_OK,
   );
   return output.trim() === DEEPAGENTS_CODE_DOS2UNIX_PROBE_OK;
 }

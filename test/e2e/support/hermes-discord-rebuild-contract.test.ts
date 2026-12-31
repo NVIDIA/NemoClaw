@@ -92,7 +92,6 @@ async function runPhase(
   await runHermesNvidiaDiscordRebuild({
     publicApiKey: options.publicKey === undefined ? "synthetic-public-key" : options.publicKey,
     redactionValues: [],
-    progress: { phase() {} },
     host: { command },
     sandbox: { exec },
   });

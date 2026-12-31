@@ -19,6 +19,11 @@ import type {
   QualifiedExportSnapshot,
   VerifiedExportSource,
 } from "../../domain/config/export-evidence";
+import {
+  parseOpenShellPolicy,
+  stripProviderComposedPolicies,
+} from "../../adapters/openshell/policy-boundary";
+import { verifyAgentTooling } from "../../domain/config/verify-agent-tooling";
 import { verifyExportSource } from "../../domain/config/verify-export-source";
 import {
   isSandboxPolicyCredentialFree,
@@ -53,12 +58,16 @@ function canonicalizeEffectivePolicy(document: string): CanonicalExportPolicy {
   if (!isSandboxPolicyCredentialFree(document)) {
     throw new Error("Effective policy must be credential-free.");
   }
-  const parsed = parseAndValidateSandboxPolicy(document);
+  // OpenShell builds each `_provider_*` entry from an attached provider profile, such as Brave's
+  // `access: read-write`, which the shipped schema rejects. The export omits those entries, so only
+  // the rest of the policy must satisfy the schema.
+  parseAndValidateSandboxPolicy(stripProviderComposedPolicies(document));
+  const parsed = parseOpenShellPolicy(document).policy;
   const canonical = YAML.stringify(sortCanonicalMappings(parsed), {
     lineWidth: 0,
     sortMapEntries: true,
   });
-  const reparsed = parseAndValidateSandboxPolicy(canonical);
+  const reparsed = parseOpenShellPolicy(canonical).policy;
   if (!isDeepStrictEqual(parsed, reparsed)) {
     throw new Error("Effective policy cannot be represented losslessly.");
   }
@@ -90,6 +99,8 @@ const LIVE_READ_SOURCE_LABELS = {
   "inference-route": "live gateway inference route",
   "provider-metadata": "live inference provider metadata",
   "web-search-provider": "live web-search provider metadata",
+  "mcp-providers": "live tool provider metadata",
+  "agent-tooling": "live agent skills and tool configuration",
   "managed-serving": "managed serving runtime",
   "ollama-serving": "live Ollama daemon and proxy mapping",
   "effective-policy": "effective OpenShell policy",
@@ -135,7 +146,8 @@ async function observeAttempt(
       findings: [finding("source.registry", "not-found", "The source sandbox is not registered.")],
     };
   }
-  return verifyExportSource(sandboxName, qualifySnapshot(observed));
+  const qualified = qualifySnapshot(observed);
+  return verifyExportSource(sandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 /** Compare two complete snapshots and retry the pair once when they differ. */

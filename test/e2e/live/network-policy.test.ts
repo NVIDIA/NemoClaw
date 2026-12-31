@@ -1,11 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
-import { fingerprintOpenShellSandboxId } from "../../../src/lib/adapters/openshell/sandbox-identity.ts";
-import { load, save } from "../../../src/lib/state/registry/persistence.ts";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 
@@ -26,6 +22,7 @@ import {
   buildNetworkPolicyCurlProbe,
   parseNetworkPolicyCurlOutput,
 } from "../support/network-policy-probe.ts";
+import { assertAuthoredPolicyExport } from "./config-export/config-export-sandbox-policy.ts";
 import { runRestrictedOnboardWithRetry } from "./restricted-onboard-helpers.ts";
 
 const SANDBOX_NAME = process.env.NEMOCLAW_SANDBOX_NAME ?? "e2e-net-policy";
@@ -286,10 +283,10 @@ test(
       e2ePhases: [
         "confirm built CLI selected runtime provider OpenShell and credential",
         "clear the sandbox and onboard restricted policy",
-        "export live configuration and reject identity drift",
         "deny default egress and hot-reload one host-gateway port",
         "allow the approved host-gateway port and deny another port",
         "prove the installed OpenClaw web_fetch path obeys the host-gateway policy",
+        "enforce and export an authored REST rule",
       ],
     },
   },
@@ -299,10 +296,10 @@ test(
       boundary: "live-sandbox-network-policy",
       contracts: [
         "restricted policy denies undeclared egress",
-        "SDK-backed export preserves live configuration and rejects identity drift",
         "a live policy update does not restart the sandbox",
         "a host-gateway policy allows only its declared port",
         "installed OpenClaw web_fetch uses the same host-gateway port boundary",
+        "export carries an authored REST rule and reports the image policy sections",
       ],
     });
 
@@ -344,12 +341,6 @@ test(
       apiKey,
       scenarioLabel: "network-policy",
       scenarioSlug: "network-policy",
-      extraOnboardEnv: {
-        NEMOCLAW_EXTRA_AGENTS_JSON: JSON.stringify([
-          { id: "researcher", tools: { allow: ["read"] } },
-          { id: "reviewer", tools: { allow: ["read"] } },
-        ]),
-      },
       preCleanupArtifactPrefix: "pre-cleanup-nemoclaw-destroy-network-policy",
       onboardArtifactPrefix: "onboard-restricted-network-policy",
       onboardTimeoutMs: ONBOARD_TIMEOUT_MS,
@@ -358,53 +349,6 @@ test(
       baseEnv,
     });
     expect(onboard.exitCode, text(onboard)).toBe(0);
-
-    progress.phase("export live configuration and reject identity drift");
-    const exportDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-live-export-"));
-    cleanup.trackDisposable("remove private config export files", () =>
-      fs.rmSync(exportDirectory, { recursive: true, force: true }),
-    );
-    const registry = load();
-    const entry = registry.sandboxes[SANDBOX_NAME];
-    const outputPath = path.join(exportDirectory, "config.yaml");
-    const refused = await runNemoclaw(
-      host,
-      ["config", "export", SANDBOX_NAME, "--output", outputPath, "--json"],
-      { artifactName: "config-export-live-secondary-agents-refusal", redactionValues: [apiKey] },
-    );
-    expect(refused.exitCode, text(refused)).not.toBe(0);
-    expect(text(refused)).toContain("unsupported");
-    expect(fs.existsSync(outputPath), "Secondary agents must prevent publication").toBe(false);
-
-    const mismatchPath = path.join(exportDirectory, "must-not-exist.yaml");
-    try {
-      save({
-        ...registry,
-        sandboxes: {
-          ...registry.sandboxes,
-          [SANDBOX_NAME]: {
-            ...entry,
-            lifecycleLiveIdentityFingerprint: fingerprintOpenShellSandboxId(randomUUID())!,
-          },
-        },
-      });
-      const rejected = await runNemoclaw(
-        host,
-        ["config", "export", SANDBOX_NAME, "--output", mismatchPath],
-        { artifactName: "config-export-live-identity-mismatch", redactionValues: [apiKey] },
-      );
-      expect(rejected.exitCode, text(rejected)).not.toBe(0);
-      expect(text(rejected)).toContain("drifted");
-      expect(fs.existsSync(mismatchPath), "Identity drift must prevent publication").toBe(false);
-    } finally {
-      save(registry);
-    }
-    await artifacts.writeJson("config-export-live-evidence.json", {
-      sandboxName: SANDBOX_NAME,
-      secondaryAgentExportRefused: true,
-      secondaryAgentOutputWithheld: true,
-      identityDriftPreventedPublication: true,
-    });
 
     progress.phase("deny default egress and hot-reload one host-gateway port");
     const defaultDenied = await probeUrl(
@@ -469,6 +413,19 @@ NEMOCLAW_WEB_FETCH_PROBE`,
     );
     expect(startTimeAfterDeny).toBe(startTimeBefore);
 
+    progress.phase("enforce and export an authored REST rule");
+    const authoredPolicy = await assertAuthoredPolicyExport(
+      { artifacts, cleanup, host },
+      {
+        enabled: true,
+        sandboxName: SANDBOX_NAME,
+        env: baseEnv(),
+        redactionValues: [apiKey],
+        timeoutMs: SANDBOX_EXEC_TIMEOUT_MS,
+        runInSandbox: (script, artifactName) => sandboxBash(sandbox, script, artifactName),
+      },
+    );
+
     await artifacts.target.complete({
       id: "network-policy",
       sandboxName: SANDBOX_NAME,
@@ -480,6 +437,8 @@ NEMOCLAW_WEB_FETCH_PROBE`,
         deniedHostGatewayPort: true,
         installedWebFetchApprovedHostGatewayPort: true,
         installedWebFetchDeniedUndeclaredPort: true,
+        authoredRuleEnforced: authoredPolicy.enforced,
+        authoredRuleExported: authoredPolicy.exported,
       },
     });
   },

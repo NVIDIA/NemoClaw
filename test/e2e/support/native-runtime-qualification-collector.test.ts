@@ -234,6 +234,70 @@ const CONFIRMATION_DRIFT_CASES = [
 ] as const;
 
 describe("native runtime qualification protected evidence collector", () => {
+  it.each(["active", "deleted"])(
+    "authenticates v0 evidence with %s metadata without substituting the default branch",
+    async (state) => {
+      const evidence = nativeQualificationEvidence({ baseRef: "v0" });
+      const fixture = githubFixture(evidence);
+      const pull = fixture.json.get(`repos/${REPOSITORY}/pulls/9143`) as { base: { ref: string } };
+      pull.base.ref = "v0";
+      const run = fixture.json.get(`repos/${REPOSITORY}/actions/runs/7001`) as {
+        head_branch: string;
+      };
+      run.head_branch = "v0";
+      fixture.json.set(`repos/${REPOSITORY}/actions/workflows/e2e.yaml`, {
+        id: 101,
+        path: WORKFLOW,
+        state,
+      });
+      fixture.json.set(`repos/${REPOSITORY}/commits/v0`, { sha: NATIVE_QUALIFICATION_BASE_SHA });
+      const authority = await collectNativeRuntimeQualificationEvidence(
+        fixture.api,
+        collectorInput({
+          ref: "refs/heads/v0",
+          collectorWorkflowRef: `${REPOSITORY}/${NATIVE_RUNTIME_QUALIFICATION_COLLECTOR_WORKFLOW}@refs/heads/v0`,
+        }),
+      );
+      expect(authority.source.baseRef).toBe("v0");
+      expect(fixture.api.getJson).not.toHaveBeenCalledWith(`repos/${REPOSITORY}/commits/main`);
+    },
+  );
+
+  it.each(["disabled_manually", "disabled_inactivity"])(
+    "rejects %s workflow metadata on v0",
+    async (state) => {
+      const fixture = githubFixture(nativeQualificationEvidence({ baseRef: "v0" }));
+      const pull = fixture.json.get(`repos/${REPOSITORY}/pulls/9143`) as { base: { ref: string } };
+      pull.base.ref = "v0";
+      fixture.json.set(`repos/${REPOSITORY}/commits/v0`, { sha: NATIVE_QUALIFICATION_BASE_SHA });
+      fixture.json.set(`repos/${REPOSITORY}/actions/workflows/e2e.yaml`, {
+        id: 101,
+        path: WORKFLOW,
+        state,
+      });
+      await expect(
+        collectNativeRuntimeQualificationEvidence(
+          fixture.api,
+          collectorInput({
+            ref: "refs/heads/v0",
+            collectorWorkflowRef: `${REPOSITORY}/${NATIVE_RUNTIME_QUALIFICATION_COLLECTOR_WORKFLOW}@refs/heads/v0`,
+          }),
+        ),
+      ).rejects.toThrow("inactive");
+      expect(fixture.api.getBytes).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a main collector for a v0 PR even when the base SHA is identical", async () => {
+    const fixture = githubFixture();
+    const pull = fixture.json.get(`repos/${REPOSITORY}/pulls/9143`) as { base: { ref: string } };
+    pull.base.ref = "v0";
+    await expect(
+      collectNativeRuntimeQualificationEvidence(fixture.api, collectorInput()),
+    ).rejects.toThrow("target-branch base SHA");
+    expect(fixture.api.getBytes).not.toHaveBeenCalled();
+  });
+
   it("authenticates live GitHub identities and invokes the canonical evidence consumer", async () => {
     const fixture = githubFixture();
     const authority = await collectNativeRuntimeQualificationEvidence(

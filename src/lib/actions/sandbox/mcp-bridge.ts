@@ -261,9 +261,9 @@ function parseToolsFlag(args: string[]): { tools: boolean; rest: string[] } {
 
 /**
  * Post-add wire probe (#6379). Reports only — the add transaction committed
- * durably and a resolution failure is a host-side OpenShell defect, so a
- * nonzero exit here would break scripted adds mid-remediation; `mcp status
- * <server>` remains the authoritative recheck.
+ * durably. An inconclusive probe can reflect credentials, endpoint ingress,
+ * or OpenShell rewriting, so it does not roll back the completed add.
+ * `mcp status <server>` remains the authoritative recheck.
  */
 async function reportAddCredentialResolution(
   sandboxName: string,

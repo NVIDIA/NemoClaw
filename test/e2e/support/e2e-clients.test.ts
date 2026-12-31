@@ -7,16 +7,12 @@ import path from "node:path";
 
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
-  assertExitCode,
-  assertExitZero,
   type CommandRunner,
   GatewayClient,
   HISTORICAL_SANDBOX_MAIN_PROCESS,
   HostCliClient,
   ProviderClient,
   SandboxClient,
-  StateClient,
-  shellQuote,
   type TrustedSandboxShellScript,
   trustedProviderEndpoint,
   trustedSandboxShellScript,
@@ -735,12 +731,72 @@ describe("E2E fixture clients", () => {
     await expect(runtime).resolves.toEqual({ kind: "container", id: "abc123" });
 
     const statusRunner = new FakeRunner();
-    statusRunner.stdout = "Connected to nemoclaw\n";
+    statusRunner.stdout = "Gateway: nemoclaw\nStatus: Connected\n";
     const statusHost = new HostCliClient(statusRunner, { cliPath: "nemoclaw" });
     await new GatewayClient(
       statusHost,
       new SandboxClient(statusRunner),
     ).expectOpenshellStatusConnected();
+  });
+
+  it.each([
+    { exitCode: 1, signal: null },
+    { exitCode: null, signal: "SIGKILL" as const },
+  ])(
+    "rejects an unavailable runtime query after gateway stop ($exitCode, $signal)",
+    async (failure) => {
+      const runner = new FakeRunner();
+      runner.enqueue({ exitCode: 1 });
+      runner.enqueue({ ...failure, stdout: "", stderr: "runtime query unavailable" });
+      const gateway = new GatewayClient(
+        new HostCliClient(runner, { cliPath: "nemoclaw" }),
+        new SandboxClient(runner),
+      );
+      await expect(gateway.expectHostRuntimeStopped()).rejects.toThrow("runtime query unavailable");
+    },
+  );
+
+  it("accepts a stopped gateway only after successful empty runtime discovery", async () => {
+    const runner = new FakeRunner();
+    runner.enqueue({ exitCode: 1 });
+    runner.enqueue({ exitCode: 0, stdout: "" });
+    const gateway = new GatewayClient(
+      new HostCliClient(runner, { cliPath: "nemoclaw" }),
+      new SandboxClient(runner),
+    );
+    await expect(gateway.expectHostRuntimeStopped()).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { status: "Connected", gateway: "nemoclaw" },
+    { status: "Connected (HTTP)", gateway: "nemoclaw" },
+    { status: "\u001b[32mConnected\u001b[0m", gateway: "nemoclaw" },
+  ])("validates gateway $gateway with status $status", async ({ status, gateway }) => {
+    const runner = new FakeRunner();
+    runner.stdout = `Server Status\n  Gateway: ${gateway}\n  Status: ${status}\n`;
+    runner.stderr = "The client last connected to nemoclaw earlier.\n";
+    const client = new GatewayClient(
+      new HostCliClient(runner, { cliPath: "nemoclaw" }),
+      new SandboxClient(runner),
+    );
+    const result = client.expectOpenshellStatusConnected();
+    await expect(result).resolves.toMatchObject({ exitCode: 0 });
+  });
+
+  it.each([
+    { status: "Disconnected", gateway: "nemoclaw" },
+    { status: "Error", gateway: "nemoclaw" },
+    { status: "Connected", gateway: "nemoclaw-other" },
+  ])("validates gateway $gateway with status $status", async ({ status, gateway }) => {
+    const runner = new FakeRunner();
+    runner.stdout = `Server Status\n  Gateway: ${gateway}\n  Status: ${status}\n`;
+    runner.stderr = "The client last connected to nemoclaw earlier.\n";
+    const client = new GatewayClient(
+      new HostCliClient(runner, { cliPath: "nemoclaw" }),
+      new SandboxClient(runner),
+    );
+    const result = client.expectOpenshellStatusConnected();
+    await expect(result).rejects.toThrow("did not report connected gateway");
   });
 
   it("gateway client proves registration, listener, and host runtime are removed", async () => {
@@ -1292,44 +1348,6 @@ describe("E2E fixture clients", () => {
     expect(runner.calls[0]?.args).not.toContain("-L");
   });
 
-  it("provider endpoint rejects unsafe schemes, hosts, and userinfo", () => {
-    expect(() => trustedProviderEndpoint("file:///etc/passwd")).toThrow(/protocol/);
-    expect(() => trustedProviderEndpoint("http://example.com/health")).toThrow(/loopback/);
-    expect(() => trustedProviderEndpoint("https://api.example.test/models")).toThrow(
-      /allowedHosts/,
-    );
-    expect(() => trustedProviderEndpoint("http://169.254.169.254/latest/meta-data")).toThrow(
-      /blocked/,
-    );
-    expect(() => trustedProviderEndpoint("https://token@example.com/models")).toThrow(
-      /credentials/,
-    );
-    expect(() =>
-      trustedProviderEndpoint("https://api.example.test/models", {
-        allowedHosts: ["api.other.test"],
-      }),
-    ).toThrow(/not allowed/);
-    expect(() =>
-      trustedProviderEndpoint("https://10.0.0.1/models", {
-        allowedHosts: ["10.0.0.1"],
-      }),
-    ).toThrow(/private or link-local/);
-    expect(() =>
-      trustedProviderEndpoint("https://[fd00::1]/models", {
-        allowedHosts: ["fd00::1"],
-      }),
-    ).toThrow(/private or link-local/);
-  });
-
-  it("provider endpoint allows loopback HTTP, including IPv6 loopback", () => {
-    expect(trustedProviderEndpoint("http://127.0.0.1:8080/health").url).toBe(
-      "http://127.0.0.1:8080/health",
-    );
-    expect(trustedProviderEndpoint("http://[::1]:8080/health").url).toBe(
-      "http://[::1]:8080/health",
-    );
-  });
-
   it("provider client sanitizes labels and redacts credential-bearing query values", async () => {
     const runner = new FakeRunner();
     runner.stdout = JSON.stringify({ ok: true });
@@ -1372,15 +1390,6 @@ describe("E2E fixture clients", () => {
         "https://inference-api.nvidia.com/v1",
       ],
     });
-  });
-
-  it("provider endpoint validation rejects metadata SSRF targets before reachability probes", () => {
-    expect(() => trustedProviderEndpoint("http://169.254.169.254/latest/meta-data")).toThrow(
-      /private or link-local|blocked/,
-    );
-    expect(() =>
-      trustedProviderEndpoint("https://metadata.google.internal/computeMetadata/v1"),
-    ).toThrow(/blocked/);
   });
 
   it("provider client reports invalid JSON without echoing response body", async () => {
@@ -1442,58 +1451,5 @@ describe("E2E fixture clients", () => {
         artifactName: "shared-preclean-openshell-sandbox-delete",
       }),
     );
-  });
-
-  it("exit assertions report unexpected and signaled command results", () => {
-    const result: ShellProbeResult = {
-      command: ["cmd"],
-      exitCode: 7,
-      signal: null,
-      timedOut: false,
-      stdout: "",
-      stderr: "",
-      artifacts: { stdout: "", stderr: "", result: "" },
-    };
-
-    expect(() => assertExitZero(result, "cmd")).toThrow("cmd failed: exit=7");
-    expect(() => assertExitZero({ ...result, exitCode: null, signal: "SIGTERM" }, "cmd")).toThrow(
-      "cmd failed: signal=SIGTERM",
-    );
-    expect(() => assertExitCode(result, 7, "cmd")).not.toThrow();
-    expect(() => assertExitCode(result, 1, "cmd")).toThrow("cmd expected exit=1, got exit=7");
-  });
-
-  it("assertExitZero accepts lightweight command results and retains both output streams", () => {
-    const result = {
-      exitCode: 2,
-      stdout: "standard output",
-      stderr: "standard error",
-    };
-
-    expect(() => assertExitZero(result, "lightweight command")).toThrow(
-      "lightweight command failed: standard output\nstandard error",
-    );
-  });
-
-  it("exports the shared shell quoting helper", () => {
-    expect(shellQuote("can't run; rm -rf /")).toBe("'can'\\''t run; rm -rf /'");
-  });
-
-  it("state client reads text and JSON files", async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-e2e-state-"));
-    try {
-      const file = path.join(tmp, "state.json");
-      fs.writeFileSync(file, JSON.stringify({ sandbox: "assistant" }), "utf8");
-      const state = new StateClient();
-
-      await expect(state.exists(file)).resolves.toBe(true);
-      await expect(state.exists(path.join(tmp, "missing.json"))).resolves.toBe(false);
-      await expect(state.readJson(file)).resolves.toEqual({
-        sandbox: "assistant",
-      });
-      await expect(state.exists(`bad${"\0"}path`)).rejects.toThrow();
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
   });
 });

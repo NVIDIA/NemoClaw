@@ -9,7 +9,9 @@ import {
 } from "../../../../test/support/config-export-harness";
 import os from "node:os";
 import YAML from "yaml";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { V1_RELEASE_PINS } from "../../../../test/fixtures/v1-config-consumer/v0.1.0-agent-image-pins";
+
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { createOllamaExportProbe } from "../../inference/ollama/proxy";
 import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
@@ -17,6 +19,8 @@ import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
 import { captureSanitizedResolvedOpenshell } from "../openshell/sanitized-capture";
+import { V1_IMAGE_REF_PLACEHOLDER } from "../../domain/config/export-document";
+import { lookupV1ImagePin } from "./v1-release-pins";
 import {
   readFailureCanary,
   inventory,
@@ -54,10 +58,20 @@ function ollamaProbe(observed: ObservedOllamaProxy) {
   };
 }
 
-function mockOllamaSource(model: string = "qwen3.5:9b") {
+function mockOllamaSource(
+  model: string = "qwen3.5:9b",
+  agent: "openclaw" | "hermes" = "openclaw",
+  environment: NodeJS.ProcessEnv = {},
+) {
   vi.spyOn(os, "platform").mockReturnValue("linux");
-  const { source, observed } = ollamaSource(model);
-  source.messaging = { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(source.name) };
+  const { source, observed } = ollamaSource(model, environment, undefined, agent);
+  // Hermes export accepts no messaging plan; the OpenClaw cases keep the empty one.
+  Object.assign(
+    source,
+    agent === "openclaw"
+      ? { messaging: { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(source.name) } }
+      : {},
+  );
   mockSupportedLiveSource(3, 3, source);
   const effective = configuration();
   effective.policy.network_policies.api.endpoints = [
@@ -76,7 +90,10 @@ function mockOllamaSource(model: string = "qwen3.5:9b") {
     output: `Gateway inference:\n  Provider: ollama-local\n  Model: ${model}\n`,
   });
   const liveSandbox = inventory();
-  Object.assign(liveSandbox.sandbox.spec, { providers: ["ollama-local"] });
+  Object.assign(liveSandbox.sandbox.spec, {
+    template: { image: source.imageTag },
+    providers: ["ollama-local"],
+  });
   raw.getSandbox.mockResolvedValue(liveSandbox);
   const readCredential = vi.fn(() => {
     throw new Error(readFailureCanary);
@@ -145,20 +162,15 @@ describe("attached Ollama export pipeline", () => {
       localProvider.profileWorkspace = workspace;
       raw.getProviderProfile.mockImplementation(readProfile);
       const { result, writeStdout, publish } = await exportLiveSource();
-      expect(result).toEqual({ ok: true, completion: { kind: "stdout" } });
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
       const document = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
-      expect(document.spec.inferenceProviders).toEqual([
-        {
-          name: "local",
-          provider: "openai",
-          api: "openai-completions",
-          serviceRef: "ollama-auth",
-        },
-      ]);
+      expect(document.spec.inferenceProviders).toEqual({
+        local: { provider: "openai", api: "openai-completions", serviceRef: "ollama-auth" },
+      });
       expect(document.spec.services).toEqual({
         "ollama-auth": {
           kind: "ollamaProxy",
-          image: null,
+          image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
           endpoint: "http://172.30.48.1:11440/v1",
           upstream: {
             endpoint: "http://127.0.0.1:11439/v1",
@@ -169,17 +181,102 @@ describe("attached Ollama export pipeline", () => {
           },
         },
       });
-      const sandbox = document.spec.sandboxes[0]!;
+      const sandbox = document.spec.sandboxes.alpha!;
       expect(sandbox.agent.inference.routes[0]).toMatchObject({
         providerRef: "local",
         overrides: { model },
       });
       expect(writeStdout.mock.calls[0]![0]).not.toContain("credential");
-      expect(writeStdout.mock.calls[0]![0]).toContain("image: null");
+      expect(writeStdout.mock.calls[0]![0]).toContain(
+        "\n# placeholder services.ollama-auth.image: ",
+      );
       expect(probe.readActiveConfig).toHaveBeenCalledWith(11440);
       expect(probe.readDaemonModels).toHaveBeenCalledWith(11439);
       expect(readCredential).not.toHaveBeenCalled();
       expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
+  const ollamaUpstream = `"daemonPort":11439,"model":"qwen3.5:9b","digest":"sha256:${"a".repeat(64)}"`;
+  const hermesContext = "Hermes reads its context window from the daemon";
+  it.each([
+    {
+      agent: "openclaw",
+      environment: {},
+      upstream: `{${ollamaUpstream}}`,
+      absent: [hermesContext],
+    },
+    {
+      agent: "hermes",
+      environment: {},
+      upstream: `{${ollamaUpstream}}`,
+      absent: [hermesContext],
+    },
+    {
+      agent: "hermes",
+      environment: { NEMOCLAW_CONTEXT_WINDOW: "64000" },
+      upstream: `{${ollamaUpstream},"contextWindow":64000}`,
+      absent: ["inference.contextWindow"],
+      present: `${hermesContext}: keep it serving at least 64000 tokens`,
+    },
+  ] as const)(
+    "exports $agent on attached Ollama with daemon ownership review (#15307)",
+    async ({ agent, environment, upstream, absent, ...expected }) => {
+      mockOllamaSource("qwen3.5:9b", agent, environment);
+      const { result, writeStdout } = await exportLiveSource();
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+      const yaml = writeStdout.mock.calls[0]![0];
+      const document = asExportedConfig(YAML.parse(yaml));
+      expect(document.spec.services?.["ollama-auth"]?.kind).toBe("ollamaProxy");
+      expect(document.spec.sandboxes.alpha!.agent.inference.routes[0]).toMatchObject({
+        providerRef: "local",
+        overrides: { model: "qwen3.5:9b" },
+      });
+      expect(yaml).toContain(`# review services.ollama-auth.upstream value=${upstream}: `);
+      expect(yaml).toContain("# review services.ollama-auth.endpoint value=11440: ");
+      expect(yaml).toContain("present" in expected ? expected.present : "");
+      expect(absent.filter((text) => yaml.includes(text))).toEqual([]);
+    },
+  );
+
+  const targetRelease = "v0.1.2";
+  const exportPins = { ...V1_RELEASE_PINS, release: targetRelease };
+  const { components, ...pinsWithoutOllamaProxy } = exportPins;
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([
+    {
+      pins: "an",
+      body: exportPins,
+      image: components["ollama-proxy"].image,
+      placeholder: false,
+    },
+    {
+      pins: "no",
+      body: pinsWithoutOllamaProxy,
+      image: V1_IMAGE_REF_PLACEHOLDER,
+      placeholder: true,
+    },
+  ])(
+    "exports the proxy image from release pins with $pins ollama-proxy component (#15307)",
+    async ({ body, image, placeholder }) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json(body)),
+      );
+      mockOllamaSource("qwen3.5:9b", "hermes", {});
+      const { result, writeStdout } = await exportLiveSource({
+        lookupV1ImagePin,
+        latestV1Release: async () => targetRelease,
+      });
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+      const yaml = writeStdout.mock.calls[0]![0];
+      const document = asExportedConfig(YAML.parse(yaml));
+      expect(document.spec.services?.["ollama-auth"]?.image).toBe(image);
+      expect(document.spec.sandboxes.alpha!.image.ref).toBe(
+        V1_RELEASE_PINS.agentImages[0]!.reference,
+      );
+      expect(yaml).toContain(`# release tag="${targetRelease}"\n`);
+      expect(yaml.includes("# placeholder services.ollama-auth.image: ")).toBe(placeholder);
     },
   );
 

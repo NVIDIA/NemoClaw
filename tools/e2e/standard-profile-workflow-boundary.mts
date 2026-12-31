@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,13 +32,16 @@ const PROFILE_WORKFLOW = "./.github/workflows/e2e-standard-profile.yaml";
 const CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const EXECUTION_PLAN_SHELL = "/bin/bash --noprofile --norc -e -o pipefail {0}";
 const TRUSTED_CALLER_CREDENTIAL_PREDICATE =
-  "github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true')";
+  "github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true')";
 const HOSTED_WORKFLOW_SOURCE_GUARD =
-  "github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main' && ";
-const guardedCallerSecret = (name: string, hosted = false): string =>
-  name === "HOSTED_INFERENCE_API_KEY"
-    ? `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`
-    : `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${name} || '' }}`;
+  "((github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main') || (github.ref == 'refs/heads/v0' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0')) && ";
+const guardedCallerSecret = (name: string, hosted = false): string => {
+  if (name === "HOSTED_INFERENCE_API_KEY") {
+    return `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`;
+  }
+  const repoSecret = name === "NVIDIA_INFERENCE_API_KEY" ? "OPENROUTER_API_KEY" : name;
+  return `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${repoSecret} || '' }}`;
+};
 const SKILL_AGENT_UPLOAD_PATH = `${[
   "e2e-artifacts/live/skill-agent/evidence-manifest.json",
   "e2e-artifacts/live/skill-agent/*/artifact-summary.json",
@@ -178,7 +182,8 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
     }
     const matrixOutput = `needs.generate-matrix.outputs.${contract.matrix}`;
     if (
-      job.if !== `\${{ ${matrixOutput} != '[]' }}` ||
+      job.if !==
+        `\${{ ${contract.job === "catalogue-standard" ? "always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && " : ""}${matrixOutput} != '[]' }}` ||
       record(record(job.strategy).matrix).include !== `\${{ fromJSON(${matrixOutput}) }}`
     ) {
       errors.push(`${contract.job} must use its generated catalogue matrix`);
@@ -234,7 +239,7 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
       trusted_main:
         contract.job === "catalogue-hosted-inference"
           ? `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} }}`
-          : "${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}",
+          : "${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}",
     })) {
       if (withInputs[name] !== expected) {
         errors.push(`${contract.job} must pass ${name} from the catalogue matrix`);
@@ -719,11 +724,11 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
   if (
     gpuRuntime?.id !== "gpu_runtime_directory" ||
     gpuRuntime.if !==
-      "${{ inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' }}" ||
+      "${{ contains(fromJSON('[\"gpu-e2e\",\"gpu-vllm-export\"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' }}" ||
     gpuRuntime.shell !== "/bin/bash --noprofile --norc -e -o pipefail {0}" ||
     String(gpuRuntime.run).trim() !== gpuRuntimeScript ||
     restoreGpuRuntime?.if !==
-      "${{ always() && inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}" ||
+      "${{ always() && contains(fromJSON('[\"gpu-e2e\",\"gpu-vllm-export\"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}" ||
     restoreGpuRuntime.shell !== "/bin/bash --noprofile --norc -e -o pipefail {0}" ||
     String(restoreGpuRuntime.run).trim() !== restoreGpuRuntimeScript
   ) {
@@ -854,7 +859,9 @@ export function validateStandardProfileWorkflowBoundary(
   workflow: WorkflowRecord,
   profilePath = DEFAULT_PROFILE_PATH,
 ): string[] {
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
+  const errors: string[] = [...expanded.errors];
   validateProfileCallers(errors, workflow);
   validateProfileWorkflow(errors, record(YAML.parse(readFileSync(profilePath, "utf8"))));
   return errors;

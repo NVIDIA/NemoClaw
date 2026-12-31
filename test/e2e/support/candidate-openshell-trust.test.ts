@@ -35,6 +35,33 @@ afterEach(() =>
 );
 
 describe("reviewed candidate OpenShell trust", () => {
+  it.each([
+    { version: "0.1.10", repository: "NVIDIA/OpenShell", image: "quay.io/ai-openshell/supervisor" },
+    {
+      version: "0.1.10",
+      repository: "ai-openshell/openshell",
+      image: "ghcr.io/nvidia/openshell/supervisor",
+    },
+    {
+      version: "0.1.9",
+      repository: "ai-openshell/openshell",
+      image: "ghcr.io/nvidia/openshell/supervisor",
+    },
+    { version: "0.1.9", repository: "NVIDIA/OpenShell", image: "quay.io/ai-openshell/supervisor" },
+    { version: "0.1.10", repository: "other/openshell", image: "quay.io/ai-openshell/supervisor" },
+    { version: "0.1.10", repository: "ai-openshell/openshell", image: "quay.io/other/supervisor" },
+  ])(
+    "rejects origins outside the version-bound release identity: %j",
+    ({ version, repository, image }) => {
+      const f = fixture(version);
+      const registry = JSON.parse(f.files[CANDIDATE_OPENSHELL_TRUST_PATH]!);
+      const release = registry.releases.at(-1);
+      release.formula.url = `https://github.com/${repository}/releases/download/v${version}/openshell.rb`;
+      release.supervisor.image = image;
+      expect(() => parseOpenShellTrustRegistry(JSON.stringify(registry))).toThrow();
+    },
+  );
+
   it.each(
     (["installer", "version"] as const).flatMap((consumer) =>
       (["older", "empty", "absent"] as const).map((scenario) => ({ consumer, scenario })),
@@ -214,10 +241,10 @@ describe("reviewed candidate OpenShell trust", () => {
       "unapproved replacement",
     );
     expect(() => assertCandidateInstallerCheckout(root, approved.sources)).toThrow(
-      /differs from the approved commit/,
+      /differs from the captured commit/,
     );
     await expect(verifyCandidateInstallerTrust(root, identity, f.request)).rejects.toThrow(
-      /differs from the approved commit/,
+      /differs from the captured commit/,
     );
   });
 
@@ -278,7 +305,7 @@ describe("reviewed candidate OpenShell trust", () => {
     expect(revoked.stderr).toContain("operational template");
   });
 
-  it("admits a previously unknown release through the real verifier after independent approval", async () => {
+  it("admits a previously unknown release through the real verifier without a PR review", async () => {
     const f = fixture();
     expect(() => validateInstallerSources(f.sources)).toThrow(
       /not in the base-trusted release records/,
@@ -286,15 +313,16 @@ describe("reviewed candidate OpenShell trust", () => {
     await expect(
       candidateOpenShellVersion("NVIDIA/NemoClaw", identity.candidateSha, f.request, identity),
     ).resolves.toBe(version);
-    expect(f.request.mock.calls.some(([path]) => path.includes("/permission"))).toBe(true);
+    expect(f.request.mock.calls.some(([path]) => path.includes("/permission"))).toBe(false);
   });
 
-  it("does not let a candidate manifest approve its own release", async () => {
+  it("validates new candidate release data without a PR review", async () => {
     const f = fixture();
     f.approvals.length = 0;
-    await expect(reviewedCandidateOpenShellTrust(identity, f.request)).rejects.toThrow(
-      /independent maintainer/,
-    );
+    await expect(reviewedCandidateOpenShellTrust(identity, f.request)).resolves.toMatchObject({
+      selected: { releaseVersion: version },
+    });
+    expect(f.request.mock.calls.some(([path]) => path.includes("/reviews"))).toBe(false);
   });
 
   it("still rejects operations that differ from the approved template", async () => {

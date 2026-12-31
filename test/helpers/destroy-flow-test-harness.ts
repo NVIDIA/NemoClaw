@@ -26,6 +26,7 @@ export type DestroyHarness = {
   cleanupGatewaySpy: MockInstance;
   captureOpenshellSpy: MockInstance;
   getActiveSandboxSessionsSpy: MockInstance;
+  getLatestBackupSpy: MockInstance;
   compareAndSwapSessionSpy: MockInstance;
   destroySandbox: DestroySandbox;
   prepareSandboxDestroy: typeof import("../../src/lib/actions/sandbox/destroy-preflight").prepareSandboxDestroy;
@@ -141,6 +142,7 @@ type DestroyHarnessOptions = {
   promptResponses?: string[];
   provider?: string;
   registryEntryPresent?: boolean;
+  registryGatewayPort?: number;
   registryEntryOverrides?: Partial<SandboxEntry>;
   registeredSandboxCount?: number;
   recoveredGatewayRuntimeProviderId?: string | null;
@@ -224,6 +226,15 @@ export function traceDestroyBoundaryCalls(
   });
 }
 
+export function destroyCleanupTransportDependencies() {
+  return {
+    nim: requireSource("../../inference/nim.js") as typeof import("../../src/lib/inference/nim"),
+    dockerRun: requireSource(
+      "../../adapters/docker/run.js",
+    ) as typeof import("../../src/lib/adapters/docker/run"),
+  };
+}
+
 export function createDestroyHarness(options: DestroyHarnessOptions = {}): DestroyHarness {
   if (options.invokedCliName) {
     process.env.NEMOCLAW_INVOKED_AS = options.invokedCliName;
@@ -272,7 +283,7 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
   const destroyPresence = requireSource("./destroy-presence.js");
   const credentialStore = requireSource("../../credentials/store.js");
   const sandboxProviderCleanup = requireSource("../../onboard/sandbox-provider-cleanup.js");
-  const nim = requireSource("../../inference/nim.js");
+  const { nim, dockerRun } = destroyCleanupTransportDependencies();
   const ollamaProxy = requireSource(
     "../../inference/ollama/proxy.js",
   ) as typeof import("../../src/lib/inference/ollama/proxy");
@@ -286,6 +297,10 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     "../../state/mcp-lifecycle-lock.js",
   ) as typeof import("../../src/lib/state/mcp-lifecycle-lock");
   const registry = requireSource("../../state/registry.js");
+  const sandboxState = requireSource(
+    "../../state/sandbox.js",
+  ) as typeof import("../../src/lib/state/sandbox");
+  const getLatestBackupSpy = vi.spyOn(sandboxState, "getLatestBackup").mockReturnValue(null);
   const removedImmutabilityMigration = requireSource(
     "../../state/migrations/removed-immutability.js",
   );
@@ -312,7 +327,6 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
   const sandboxSession = requireSource("../../state/sandbox-session.js");
   const mcpBridge = requireSource("./mcp-bridge.js");
   const mcpBridgeProvider = requireSource("./mcp-bridge-provider.js");
-  const dockerRun = requireSource("../../adapters/docker/run.js");
   const portableAgentLifecycle = requireSource(
     "../../onboard/experimental/portable-agent-lifecycle.js",
   );
@@ -411,6 +425,15 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     ...(options.workload ? { workload: options.workload } : {}),
     ...options.registryEntryOverrides,
   } as SandboxEntry;
+  if (options.registryGatewayPort !== undefined) {
+    const crossPort = requireSource("../../state/registry/cross-port.js");
+    vi.spyOn(crossPort, "findSandboxAcrossGatewayRoots").mockReturnValue({
+      entry: configuredRegistryEntry,
+      gatewayPort: options.registryGatewayPort,
+      registryGatewayPort: options.registryGatewayPort,
+      registryFile: "owning-registry.json",
+    });
+  }
   let registryEntryPresent = options.registryEntryPresent !== false;
   vi.spyOn(registry, "getSandbox").mockImplementation(() =>
     registryEntryPresent ? configuredRegistryEntry : null,
@@ -705,8 +728,9 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     if (options.stopInferenceError !== undefined) {
       throw new Error(options.stopInferenceError);
     }
+    return true;
   });
-  const stopNimSpy = vi.spyOn(nim, "stopNimContainer").mockImplementation(() => undefined);
+  const stopNimSpy = vi.spyOn(nim, "stopNimContainer").mockImplementation(() => true);
   const killStaleProxySpy = vi
     .spyOn(ollamaProxy, "killStaleProxy")
     .mockImplementation(() => undefined);
@@ -787,6 +811,7 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     cleanupGatewaySpy,
     captureOpenshellSpy,
     getActiveSandboxSessionsSpy,
+    getLatestBackupSpy,
     compareAndSwapSessionSpy,
     dockerCaptureSpy,
     dockerRunSpy,

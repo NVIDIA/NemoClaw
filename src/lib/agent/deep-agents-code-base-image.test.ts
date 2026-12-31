@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../adapters/docker", () => ({
-  dockerCapture: mocks.dockerCapture,
+  dockerRun: (...args: unknown[]) => ({ status: 0, stdout: mocks.dockerCapture(...args) }),
 }));
 
 import {
@@ -194,7 +194,7 @@ describe("Deep Agents Code base image compatibility", () => {
         "-c",
         'import importlib.metadata; print(importlib.metadata.version("deepagents-code"))',
       ],
-      { ignoreError: true, timeout: 20_000 },
+      { ignoreError: true, suppressOutput: true, timeout: 20_000, encoding: "utf-8" },
     );
   });
 
@@ -203,13 +203,8 @@ describe("Deep Agents Code base image compatibility", () => {
     mocks.dockerCapture.mockReturnValue("");
 
     expect(deepAgentsCodeBaseImageMatchesVersion("dcode-base:unreadable", "0.1.55")).toBe(false);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("dcode-base:unreadable returned no Deep Agents Code version output"),
-    );
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("the container or metadata probe may have failed"),
-    );
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("deepagents-code==0.1.55"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("check=deep-code-version"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("result=unexpected-output"));
     warn.mockRestore();
   });
 });

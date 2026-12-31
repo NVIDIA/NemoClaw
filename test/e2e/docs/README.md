@@ -66,6 +66,19 @@ Live execution happens through shared fixtures:
   The onboarding fixture still requires the missing-presets failure. Export
   validation checks the retained runtime configuration, not onboarding completion.
 
+  OpenClaw cloud targets that require export select text-only input at
+  onboarding because the v1 export format cannot represent image input.
+
+  The typed registry targets ask the `cloud-openclaw` onboarding for one
+  read-only host mount at `/sandbox/e2e-host-mount` on Docker rows; other
+  callers onboard without one. Its host directory holds one file with a random
+  sentinel, and cleanup removes the directory after the sandbox. Podman refuses
+  host mounts, so its rows onboard without one. For a mounted sandbox,
+  `required` export also needs exactly one `omitted hostMounts` report line that
+  names the mount's host directory, target, and `readOnly: true`. The report
+  may not contain the sentinel, and the YAML may contain neither the sentinel
+  nor the mount paths.
+
 - `artifacts`, `secrets`, `cleanup`, and `shellProbe` provide shared fixture
   services.
 - The automatic `progress` fixture reports the ordered semantic phase plan for
@@ -118,12 +131,11 @@ references must still be declared by the manifest.
 
 The typed live-target timeout contract budgets a two-minute config export
 ceiling for `required` and `expected-refusal`. A `required` target also budgets
-a one-minute effective-policy read and 10 minutes for the pinned v1 consumer.
-A `no-usable-sandbox` target adds none of those ceilings because it does not
-invoke config export. The
+a one-minute effective-policy read. A `no-usable-sandbox` target adds neither
+ceiling because it does not invoke config export. The
 `dcode-rebuild-invalid-credential` target has a 130-minute base budget for its
 lifecycle and ordered cloud checks. With required export, its default test
-timeout is 143 minutes and its job ceiling is 163 minutes.
+timeout is 133 minutes and its job ceiling is 153 minutes.
 `NEMOCLAW_TEST_TIMEOUT`, in milliseconds, can raise but cannot
 lower the derived test timeout. The derived job ceiling keeps at least 20
 minutes of headroom and rounds up to a whole minute.
@@ -310,7 +322,7 @@ npm run test:e2e-phases:check
 npm run test:runtime-audit -- e2e-artifacts/run-1 e2e-artifacts/run-2
 ```
 
-After an eligible `E2E main` push workflow completes, `E2E / Main Retry Evidence` records its conclusion and source-attempt evidence.
+After an eligible `E2E main` or `E2E v0` push workflow completes, `E2E / Main Retry Evidence` records its conclusion and source-attempt evidence.
 It does not request a broad failed-job or workflow rerun.
 An E2E test can retry an external operation only through its checked-in bounded policy.
 The observer records `passed-first-attempt`, `passed-after-retry`, `failed-no-retry`, or `ignored`.
@@ -322,7 +334,28 @@ attempt. The artifact contains one `attempts` entry for each source attempt thro
 N. `totalRunnerMinutes` is the sum across those entries. If evaluation or file
 creation fails, the upload step warns that the file is missing and publishes no
 evidence artifact. The observer ignores manual PR runs and a run
-superseded by a newer `main` push.
+superseded by a newer push on the same source branch.
+
+The application now lives on `v0`; `main` identities are retained for historical evidence.
+Native qualification binds the dispatch ref, current PR base branch, producer run, and
+every receipt to the same branch and immutable base commit. For a `v0` consumer, base-image
+publication may use workflow metadata marked `deleted` because the workflow is absent
+from the new default branch. Both `v0` publications and eligible historical `main`
+publications remain selectable in ordinary push verification and historical lookup.
+Commit ancestry determines proximity before the `v0` preference breaks a tie.
+This metadata exception does not apply to a `main` consumer or disabled workflows.
+llama.cpp publication uses a `v0` signing identity,
+while historical `main` signatures remain verifiable.
+Ordinary `v0` push E2E also accepts this metadata state while retaining publisher-job,
+run-provenance, and whole-workflow success checks. It does not select only completed
+successful runs before verification, so a newer failed publication cannot be hidden.
+
+GitHub schedules `workflow_run` controllers from the repository default branch (`v1`
+after the migration). Updating `v0` alone does not deploy those controllers on `v1`.
+Maintainers must deploy them there before automatic review-admission refresh, retry
+evidence, or hosted-runner recovery can run. Protected runner and environment rules must
+also permit the trusted `v0` workflow. The Launchable image producer belongs to
+`brevdev/nemoclaw-image` and still uses that repository's `main` branch.
 
 During fixture teardown, every passing or failing live test writes
 `test-progress.json` beside its other target artifacts. The runtime audit
@@ -467,17 +500,15 @@ test/e2e/
   families and canonical `e2e.yaml` jobs; it does not dispatch E2E.
 
 - `.github/workflows/e2e.yaml` compares the before and candidate commits on each
-  push to `main`, then selects the catalogue targets and retained workflow jobs
-  that own the changed files. Each trusted push also selects the CPU-only
-  `jetson-nvmap-gpu` proof. If no other retained E2E owns a changed file,
-  `Relevant E2E` requires only the Jetson proof.
+  push to `main` or `v0`, then selects the catalogue targets and retained workflow jobs
+  that own the changed files.
   Runner, credential, evidence, and cleanup requirements remain job-specific.
-  A maintainer can also dispatch the trusted `main` workflow against the latest
+  A maintainer can also dispatch the trusted base-branch workflow against the latest
   commit from an open PR whose source branch is in `NVIDIA/NemoClaw`. The manual path validates the actor,
   PR number, PR source repository, candidate commit SHA, base commit SHA,
   workflow SHA, review reason, and allowed jobs, targets, and Launchable
   combination before candidate checkout.
-  A trusted `main` native runtime producer run requires the executing workflow
+  A trusted native runtime producer run requires its branch to match the PR base branch and its executing workflow
   commit and `workflow_sha` input to equal the PR-recorded base commit.
   The producer accepts only a same-repository PR and the first workflow attempt.
   The host-side preparation step receives the long-lived `NVIDIA_API_KEY`
@@ -495,14 +526,8 @@ test/e2e/
   For a PR revision run, leave `jobs` and `targets` empty for all default-selected
   workflow E2E, catalogue profiles, shared tests, and registry targets.
   `Exact staging Brev Launchable` requires its separate opt-in.
-  Keep `allow_jetson_dispatch=false` for the default selection.
   Supported jobs and targets can also be selected individually.
   Refer to [NemoClaw E2E CI](../README.md).
-
-- [Jetson dispatch controller](jetson-dispatch.md) defines the NemoClaw-owned
-  HTTP contract, trusted GitHub controller, repository configuration, and
-  evidence for `jetson-nvmap-gpu`. The service behind that contract is
-  operator-owned infrastructure.
 
 - `.github/workflows/e2e.yaml` runs selected or all supported live E2E targets and uploads an explicit artifact allowlist.
   The shared E2E uploader retains per-target JSON summaries and command-evidence directories for 14 days.

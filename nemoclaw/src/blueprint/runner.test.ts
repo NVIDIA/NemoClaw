@@ -396,6 +396,25 @@ describe("runner", () => {
     });
   });
 
+  it.each(["GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "PATH"])(
+    "rejects unrelated host variable %s during apply",
+    async (credential_env) => {
+      captureStdout();
+      mockExeca.mockResolvedValue({ exitCode: 0 });
+      const bp = minimalBlueprint();
+      const components = bp.components as {
+        inference: { profiles: { default: { credential_env: string } } };
+      };
+      components.inference.profiles.default.credential_env = credential_env;
+      await expect(actionApply("default", bp)).rejects.toThrow(/supported inference credential/);
+      expect(
+        mockExeca.mock.calls.some(
+          ([command, args]) => command === "openshell" && args?.includes("create"),
+        ),
+      ).toBe(false);
+    },
+  );
+
   describe("actionPlan", () => {
     it("throws when profile is not found", async () => {
       captureStdout();
@@ -429,7 +448,7 @@ describe("runner", () => {
     it.each([
       "credential_env",
       "credential_default",
-      "SECRET_KEY",
+      "NVIDIA_INFERENCE_API_KEY",
       "default-secret-value",
       "real-secret-value",
       "future-token-value",
@@ -448,7 +467,7 @@ describe("runner", () => {
                   provider_name: "secret-provider",
                   endpoint: "https://api.example.com/v1",
                   model: "gpt-4",
-                  credential_env: "SECRET_KEY",
+                  credential_env: "NVIDIA_INFERENCE_API_KEY",
                   credential_default: "default-secret-value",
                   token: "future-token-value",
                   authorization: "Bearer future-authorization",
@@ -458,7 +477,7 @@ describe("runner", () => {
             sandbox: { image: "openclaw", name: "sb", forward_ports: [18789] },
           },
         };
-        process.env.SECRET_KEY = "real-secret-value";
+        process.env.NVIDIA_INFERENCE_API_KEY = "real-secret-value";
         try {
           const plan = await actionPlan("secrets", bp);
           const rendered = capturedJsonOutput<{
@@ -476,7 +495,7 @@ describe("runner", () => {
 
           expect(out).not.toContain(leaked);
         } finally {
-          delete process.env.SECRET_KEY;
+          delete process.env.NVIDIA_INFERENCE_API_KEY;
         }
       },
     );
@@ -502,7 +521,7 @@ describe("runner", () => {
                 provider_type: "openai",
                 endpoint: "http://169.254.169.254/latest/meta-data",
                 model: "gpt-4",
-                credential_env: "KEY",
+                credential_env: "NIM_API_KEY",
               },
             },
           },
@@ -631,7 +650,7 @@ describe("runner", () => {
 
     it("rejects provider creation failure with a compensated ownership plan (#6703)", async () => {
       const credential = "provider-secret-value";
-      process.env.MY_API_KEY = credential;
+      process.env.NIM_API_KEY = credential;
       mockExeca.mockImplementation(async (_cmd: string, args: string[]) =>
         resultForCommandFailure(
           args,
@@ -658,7 +677,7 @@ describe("runner", () => {
         expect(stdoutText()).not.toContain("PROGRESS:70");
         expect(stdoutText()).not.toContain("PROGRESS:100");
       } finally {
-        delete process.env.MY_API_KEY;
+        delete process.env.NIM_API_KEY;
       }
     });
 
@@ -810,7 +829,7 @@ describe("runner", () => {
     });
 
     it("passes credential via subprocess env, not global env", async () => {
-      process.env.MY_API_KEY = "secret-key-123";
+      process.env.NIM_API_KEY = "secret-key-123";
       try {
         await actionApply("default", minimalBlueprint());
 
@@ -820,13 +839,13 @@ describe("runner", () => {
         );
         if (!providerCall) throw new Error("provider create call not found");
         expect(providerCall[2].env.OPENAI_API_KEY).toBe("secret-key-123");
-        expect(providerCall[2].env.MY_API_KEY).toBeUndefined();
+        expect(providerCall[2].env.NIM_API_KEY).toBeUndefined();
         // Args pass the env var NAME, not the value
         expect(providerCall[1]).toContain("--credential");
         expect(providerCall[1]).toContain("OPENAI_API_KEY");
         expect(providerCall[1]).not.toContain("secret-key-123");
       } finally {
-        delete process.env.MY_API_KEY;
+        delete process.env.NIM_API_KEY;
       }
     });
 
@@ -849,7 +868,7 @@ describe("runner", () => {
     it.each([
       "credential_env",
       "credential_default",
-      "SECRET_KEY",
+      "NVIDIA_INFERENCE_API_KEY",
       "default-secret-value",
       "real-secret",
       "future-token-value",
@@ -864,7 +883,7 @@ describe("runner", () => {
                 provider_name: "secret-provider",
                 endpoint: "https://api.example.com",
                 model: "gpt-4",
-                credential_env: "SECRET_KEY",
+                credential_env: "NVIDIA_INFERENCE_API_KEY",
                 credential_default: "default-secret-value",
                 token: "future-token-value",
                 authorization: "Bearer future-authorization",
@@ -874,11 +893,11 @@ describe("runner", () => {
           sandbox: { name: "sb" },
         },
       };
-      process.env.SECRET_KEY = "real-secret";
+      process.env.NVIDIA_INFERENCE_API_KEY = "real-secret";
       try {
         await actionApply("secrets", bp);
       } finally {
-        delete process.env.SECRET_KEY;
+        delete process.env.NVIDIA_INFERENCE_API_KEY;
       }
 
       const planKey = [...store.keys()].find((k) => k.endsWith("/plan.json"));
@@ -977,13 +996,13 @@ describe("runner", () => {
     });
 
     it("does not leak parent secrets into subprocess env", async () => {
-      const prevMyApiKey = process.env.MY_API_KEY;
+      const prevMyApiKey = process.env.NIM_API_KEY;
       const prevGithubToken = process.env.GITHUB_TOKEN;
       const prevAwsKey = process.env.AWS_ACCESS_KEY_ID;
       const prevNvidiaKey = process.env.NVIDIA_INFERENCE_API_KEY;
       const prevProxy = process.env.HTTPS_PROXY;
       const prevOsDebug = process.env.OPENSHELL_DEBUG;
-      process.env.MY_API_KEY = "secret-key-123";
+      process.env.NIM_API_KEY = "secret-key-123";
       process.env.GITHUB_TOKEN = "ghp_leaked";
       process.env.AWS_ACCESS_KEY_ID = "AKIA_leaked";
       process.env.NVIDIA_INFERENCE_API_KEY = "nvapi-leaked";
@@ -1005,7 +1024,7 @@ describe("runner", () => {
         expect(subEnv).not.toHaveProperty("GITHUB_TOKEN");
         expect(subEnv).not.toHaveProperty("AWS_ACCESS_KEY_ID");
         expect(subEnv).not.toHaveProperty("NVIDIA_INFERENCE_API_KEY");
-        expect(subEnv).not.toHaveProperty("MY_API_KEY");
+        expect(subEnv).not.toHaveProperty("NIM_API_KEY");
 
         // Allowed system vars should still be present
         expect(subEnv).toHaveProperty("PATH");
@@ -1015,8 +1034,8 @@ describe("runner", () => {
         expect(subEnv.HTTPS_PROXY).toBe("http://proxy.corp:8080");
         expect(subEnv.OPENSHELL_DEBUG).toBe("1");
       } finally {
-        if (prevMyApiKey === undefined) delete process.env.MY_API_KEY;
-        else process.env.MY_API_KEY = prevMyApiKey;
+        if (prevMyApiKey === undefined) delete process.env.NIM_API_KEY;
+        else process.env.NIM_API_KEY = prevMyApiKey;
         if (prevGithubToken === undefined) delete process.env.GITHUB_TOKEN;
         else process.env.GITHUB_TOKEN = prevGithubToken;
         if (prevAwsKey === undefined) delete process.env.AWS_ACCESS_KEY_ID;
@@ -1031,12 +1050,13 @@ describe("runner", () => {
     });
 
     it("falls back to credential_default when env var is unset", async () => {
+      vi.stubEnv("NIM_API_KEY", undefined);
       const bp = {
         components: {
           inference: {
             profiles: {
               withdefault: {
-                credential_env: "UNSET_CRED_VAR",
+                credential_env: "NIM_API_KEY",
                 credential_default: "fallback-key",
               },
             },
@@ -1171,7 +1191,7 @@ describe("runner", () => {
     it.each([
       "credential_env",
       "credential_default",
-      "SECRET_KEY",
+      "NVIDIA_INFERENCE_API_KEY",
       "default-secret-value",
       "future-token-value",
       "future-authorization",
@@ -1202,7 +1222,7 @@ describe("runner", () => {
             provider_name: "secret-provider",
             endpoint: "https://api.example.com/v1",
             model: "gpt-4",
-            credential_env: "SECRET_KEY",
+            credential_env: "NVIDIA_INFERENCE_API_KEY",
             credential_default: "default-secret-value",
             token: "future-token-value",
             authorization: "Bearer future-authorization",

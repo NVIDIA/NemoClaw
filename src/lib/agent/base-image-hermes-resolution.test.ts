@@ -29,6 +29,7 @@ const sourceMocks = vi.hoisted(() => ({
 vi.mock("../adapters/docker", () => ({
   dockerBuild: dockerMocks.build,
   dockerCapture: dockerMocks.capture,
+  dockerRun: (...args: unknown[]) => ({ status: 0, stdout: dockerMocks.capture(...args) }),
   dockerForceRm: dockerMocks.forceRm,
   dockerImageInspect: dockerMocks.imageInspect,
   dockerImageInspectFormat: dockerMocks.imageInspectFormat,

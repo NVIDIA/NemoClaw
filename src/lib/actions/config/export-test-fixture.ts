@@ -16,23 +16,41 @@ export async function exportSnapshots(
   target: ConfigExportTarget = { kind: "stdout" },
   publisher: ConfigExportDependencies["publish"] = () =>
     ({ ok: true, outputPath: "/tmp/alpha.yaml" }) as const,
+  releaseLookup?: {
+    v1Release?: string;
+    lookupV1ImagePin: NonNullable<ConfigExportDependencies["lookupV1ImagePin"]>;
+    latestV1Release?: ConfigExportDependencies["latestV1Release"];
+  },
+  skillsOptions?: {
+    readonly skillsDir?: string;
+    readonly exportSkills?: ConfigExportDependencies["exportSkills"];
+  },
 ) {
   let index = 0;
   const read = vi.fn(async () => sequence[Math.min(index++, sequence.length - 1)]!);
   const writeStdout = vi.fn(async (_contents: string) => undefined);
   const publish = vi.fn(publisher);
+  const exportSkills = vi.fn(
+    skillsOptions?.exportSkills ??
+      (async (req) => ({ ok: true as const, skillsDir: req.skillsDir })),
+  );
   const outcome = await runConfigExport(
     {
       sandboxName: "alpha",
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target,
+      v1Release: releaseLookup?.v1Release,
+      skillsDir: skillsOptions?.skillsDir,
     },
     {
       observe: (name) => observeStableExportSource(name, { read }),
       createDocumentUid: () => parseNemoClawConfigDocumentUid(sandboxId),
       writeStdout,
       publish,
+      exportSkills,
+      lookupV1ImagePin: releaseLookup?.lookupV1ImagePin,
+      latestV1Release: releaseLookup?.latestV1Release,
     },
   );
-  return { outcome, read, writeStdout, publish };
+  return { outcome, read, writeStdout, publish, exportSkills };
 }

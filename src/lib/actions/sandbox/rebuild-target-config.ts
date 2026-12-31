@@ -138,6 +138,21 @@ export function prepareRebuildTargetConfig(
 ): RebuildTargetConfig | null {
   const resumeConfig = prepareRebuildResumeConfig(sandboxName, sb, rebuildAgent, log, bail);
   if (!resumeConfig) return null;
+  // Legacy OpenClaw NVIDIA routes cannot be reused by native-provider creation.
+  // Refuse before backup/delete rather than discover this after removing the source.
+  if (
+    (rebuildAgent ?? "openclaw") === "openclaw" &&
+    resumeConfig.provider === "nvidia-prod" &&
+    !sb.nativeNvidiaProviderAttachment
+  ) {
+    printRebuildPreflightFailure(
+      "legacy NVIDIA Endpoints configuration cannot be rebuilt in place.",
+      `Run \`nemoclaw onboard --name <new-sandbox-name>\` with a different sandbox name and select NVIDIA Endpoints. Verify inference, then transfer reviewed workspace files using https://github.com/NVIDIA/NemoClaw/blob/v0/docs/manage-sandboxes/transfer-state-manually.mdx. Keep the original sandbox and any backups until you have verified the new sandbox.`,
+      "Legacy NVIDIA Endpoints rebuild is unsupported",
+      bail,
+    );
+    return null;
+  }
   const sessionSnapshot = onboardSession.loadSession();
   const sessionMatchesSandbox = sessionSnapshot?.sandboxName === sandboxName;
   const durableConfig = resolveRebuildDurableConfig(

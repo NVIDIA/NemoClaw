@@ -133,6 +133,33 @@ function expectPublicCaseImagesPinned(): void {
 }
 
 describe("native runtime qualification case boundaries", () => {
+  describe.each(["main", "v0"] as const)("generated %s qualification rows", (baseRef) => {
+    const plan = buildNativeRuntimeQualificationProducerPlan({
+      source: { ...SOURCE, baseRef },
+      installerSha256: "d".repeat(64),
+      arm64GpuRunner: "native-arm64-gpu",
+    });
+
+    it("retains all 24 canonical cases", () => {
+      expect(plan.include).toHaveLength(24);
+    });
+
+    it.each(plan.include)("accepts $id through the live parser", (expected) => {
+      expect(parseNativeRuntimeQualificationRow(JSON.stringify(expected))).toEqual(expected);
+    });
+  });
+
+  it.each(["v1", "feature/topic", "refs/heads/v0", ""])(
+    "rejects an unsupported source branch %s in a canonical row",
+    (baseRef) => {
+      const expected = row();
+      const forged = { ...expected, source: { ...expected.source, baseRef } };
+      expect(() => parseNativeRuntimeQualificationRow(JSON.stringify(forged))).toThrow(
+        "Native runtime qualification source identity is invalid",
+      );
+    },
+  );
+
   it("accepts only an exact canonical trusted-plan row", () => {
     const expected = row();
     expect(parseNativeRuntimeQualificationRow(JSON.stringify(expected))).toEqual(expected);

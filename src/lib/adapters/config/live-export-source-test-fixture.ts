@@ -137,41 +137,76 @@ export function configuration(revision = 3) {
   };
 }
 
-export function ollamaSource(
-  model: string = "qwen3.5:9b",
-  environment: NodeJS.ProcessEnv = {},
-  nativeEndpointUrl?: string,
+function ollamaStartupProfile(
+  agent: "openclaw" | "hermes",
+  model: string,
+  environment: NodeJS.ProcessEnv,
+  nativeEndpointUrl: string | undefined,
 ) {
   const route = resolveManagedStartupInferenceRoute(
-    "openclaw",
+    agent,
     "ollama-local",
     model,
     "openai-completions",
     true,
     nativeEndpointUrl,
   );
-  const built = buildManagedStartupProfile({
-    ...startupInput,
-    environment,
-    inference: {
-      routeProvider: route.providerKey,
-      upstreamProvider: "ollama-local",
-      model,
-      routedBaseUrl: route.inferenceBaseUrl,
-      upstreamEndpointUrl: null,
-      api: "openai-completions",
-      primaryModelRef: route.primaryModelRef,
-      compatibility: route.inferenceCompat ?? {},
-    },
-  });
+  const inference = {
+    routeProvider: route.providerKey,
+    upstreamProvider: "ollama-local",
+    model,
+    routedBaseUrl: route.inferenceBaseUrl,
+    upstreamEndpointUrl: null,
+    api: "openai-completions",
+  } as const;
+  return buildManagedStartupProfile(
+    agent === "hermes"
+      ? {
+          ...startupInput,
+          agent,
+          environment,
+          inference: { ...inference, primaryModelRef: null, compatibility: null },
+          dashboard: {
+            agent,
+            mode: "disabled",
+            url: "http://127.0.0.1:18789",
+            browserUrl: "http://127.0.0.1:18789",
+            publicPort: null,
+            internalPort: null,
+            tuiEnabled: false,
+          },
+        }
+      : {
+          ...startupInput,
+          environment,
+          inference: {
+            ...inference,
+            primaryModelRef: route.primaryModelRef,
+            compatibility: route.inferenceCompat ?? {},
+          },
+        },
+  );
+}
+
+export function ollamaSource(
+  model: string = "qwen3.5:9b",
+  environment: NodeJS.ProcessEnv = {},
+  nativeEndpointUrl?: string,
+  agent: "openclaw" | "hermes" = "openclaw",
+) {
+  const built = ollamaStartupProfile(agent, model, environment, nativeEndpointUrl);
+  const runtimeImage =
+    agent === "hermes" ? imageRef.replace("openclaw-sandbox", "hermes-sandbox") : imageRef;
   const source: SandboxEntry = {
     ...entry,
+    ...(agent === "hermes" ? { agent, imageTag: runtimeImage, hermesApiPort: 8642 } : {}),
     provider: "ollama-local",
     model,
     endpointUrl: "http://host.openshell.internal:11440/v1",
     credentialEnv: null,
     workload: {
       ...entry.workload,
+      reference: runtimeImage,
       encodedProfile: built.encodedProfile,
       startupProfileSha256: built.startupProfileSha256,
     },

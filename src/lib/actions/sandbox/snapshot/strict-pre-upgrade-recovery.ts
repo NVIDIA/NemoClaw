@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { captureRecordedSandboxBasePolicy } from "../../../policy";
+import { captureRecordedSandboxBasePolicy, describeRebuildPolicyConflicts } from "../../../policy";
 import type { SandboxEntry } from "../../../state/registry/types";
 import * as sandboxState from "../../../state/sandbox";
 import { observeMcpStateForRebuild } from "../rebuild-mcp-phase";
@@ -132,6 +132,14 @@ export async function retainStrictPreUpgradeRecoveryState(
   if (policyOutcome.kind === "timeout") {
     return expiredRetentionResult(result, "policy capture");
   }
+  // Refuse before the gateway upgrade when the policy cannot recreate the
+  // sandbox under the current OpenShell (#14323); nothing has changed yet.
+  const policyConflict = describeRebuildPolicyConflicts(
+    sandbox.name,
+    policyOutcome.value,
+    sandbox.agent,
+  );
+  if (policyConflict) return failClosedRetentionResult(result, policyConflict);
   const mcpOutcome = await observeWithinBudget(
     (observationDeadlineMs) =>
       observationDeadlineMs === undefined

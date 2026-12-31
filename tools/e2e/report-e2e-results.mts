@@ -29,6 +29,7 @@ export type ReportEnv = {
   JOBS?: string;
   JOB_PR_NUMBER?: string;
   JOB_TARGETS?: string;
+  JOB_NATIVE_HERMES_GPU_DIAGNOSTIC?: string;
   TEST_MATRIX?: string;
 };
 
@@ -101,7 +102,7 @@ function validHostedCandidateContext(env: ReportEnv, context: ReportContext): bo
   return (
     context.repo.owner === "NVIDIA" &&
     context.repo.repo === "NemoClaw" &&
-    context.ref === "refs/heads/main" &&
+    (context.ref === "refs/heads/main" || context.ref === "refs/heads/v0") &&
     env.MATRIX_RESULT === "success" &&
     Array.isArray(selectedJobs) &&
     (selectedJobs.includes("catalogue-hosted-inference") ||
@@ -152,7 +153,7 @@ export async function resolveReportPr(input: {
         (suppliedPr.head?.sha !== env.JOB_CHECKOUT_SHA ||
           suppliedPr.head?.repo?.full_name !== env.JOB_CHECKOUT_REPOSITORY ||
           suppliedPr.base?.sha !== env.JOB_BASE_SHA ||
-          suppliedPr.base?.ref !== "main" ||
+          suppliedPr.base?.ref !== workflowBranch ||
           suppliedPr.base?.repo?.full_name !== "NVIDIA/NemoClaw")
       ) {
         core.setFailed("Candidate report identity no longer matches the PR head and base.");
@@ -485,6 +486,14 @@ export function renderE2eReport(input: {
     "|-----|--------|-----------------------|",
     ...rows,
   ];
+  if (env.JOB_NATIVE_HERMES_GPU_DIAGNOSTIC === "true") {
+    lines.splice(
+      2,
+      0,
+      "**Scope:** Native Hermes GPU diagnostic only. Fallback and compatibility-only remain unqualified.",
+      "",
+    );
+  }
   if (env.JOB_CHECKOUT_SHA) {
     lines.splice(
       5,

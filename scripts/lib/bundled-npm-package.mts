@@ -552,6 +552,21 @@ export function replaceBundledPackage<State>(options: {
       preserveTimestamps: true,
       recursive: true,
     });
+    for (const directory of [stagedPath, stagedBackupPath]) {
+      const stagedDirectory = openSync(
+        directory,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        const stagedStat = fstatSync(stagedDirectory);
+        if (stagedStat.uid !== liveStat.uid || stagedStat.gid !== liveStat.gid)
+          fs.fchownSync(stagedDirectory, liveStat.uid, liveStat.gid);
+        // The private staging parent protects preparation; published access matches the original.
+        fs.fchmodSync(stagedDirectory, liveStat.mode & 0o777);
+      } finally {
+        closeSync(stagedDirectory);
+      }
+    }
     const backupStat = lstatSync(stagedBackupPath);
     if (
       !sameDirectory(liveStat, lstatSync(livePath)) ||

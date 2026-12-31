@@ -1,0 +1,52 @@
+{/*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/}
+
+## v0.0.150
+
+NemoClaw v0.0.150 expands Classic configuration export for migrations to Agent Configs.
+It also improves OpenClaw backups and retained recovery and updates runtime dependencies.
+
+### Configuration Export
+
+- `nemoclaw config export` selects images from the latest published stable Agent Configs release.
+  It requires Agent Configs v0.1.2 or later.
+  Use `--version <tag>` to select a release explicitly.
+  If automatic lookup finds no agent image, the export includes an `image.ref` placeholder to replace before deployment.
+  If you use `--version` and that release cannot supply an agent image, the command stops without writing YAML.
+  For an attached Ollama deployment, the export uses the Ollama proxy image from the same release when an image pin is available.
+  [PR #15475](https://github.com/NVIDIA/NemoClaw/pull/15475), [PR #15476](https://github.com/NVIDIA/NemoClaw/pull/15476), [PR #15519](https://github.com/NVIDIA/NemoClaw/pull/15519), and [PR #15472](https://github.com/NVIDIA/NemoClaw/pull/15472).
+- Exports include supported active Telegram, Discord, Slack, and Microsoft Teams configurations from managed OpenClaw and Hermes sandboxes.
+  The report names the environment variables that hold credentials and lists omitted channel settings.
+  Pairing approvals stay in the source sandbox.
+  Follow the channel cutover and verification steps in the [NemoClaw CLI Commands Reference](/user-guide/openclaw/reference/commands#nemoclaw-config-export-sandbox).
+  [PR #15423](https://github.com/NVIDIA/NemoClaw/pull/15423).
+- Exports write Brave Search integrations for managed OpenClaw and Tavily integrations for managed OpenClaw and Hermes.
+  For OpenClaw, the export report gives the plugin volume setup steps and explains how the destination selects its search provider.
+  [PR #15395](https://github.com/NVIDIA/NemoClaw/pull/15395).
+- The export stops without writing YAML if it finds an approved OpenShell policy-advisor grant in the explicit network policy.
+  It also stops if a network rule it would carry over uses an unsupported endpoint field.
+  The error names the grant or field.
+  [PR #15409](https://github.com/NVIDIA/NemoClaw/pull/15409).
+- Exports carry supported OpenClaw terminal access settings and configure the native Hermes terminal.
+  The export omits read-only host mounts and lists them in the report so you can arrange equivalent storage for the destination.
+  [PR #15465](https://github.com/NVIDIA/NemoClaw/pull/15465) and [PR #15435](https://github.com/NVIDIA/NemoClaw/pull/15435).
+
+### Installation, Backup, and Recovery
+
+- Retained backup recovery can verify ownership of a supported Linux systemd-managed gateway when its standalone runtime record is absent.
+  [PR #15449](https://github.com/NVIDIA/NemoClaw/pull/15449).
+- OpenClaw backup and rebuild strip the local exec-approval socket token and the workspace provenance session key from supported records in the archived database.
+  [PR #15426](https://github.com/NVIDIA/NemoClaw/pull/15426).
+- DGX Station host preparation accepts the updated Colossus BaseOS service package set alongside the factory set.
+  Preflight checks that installed versions match a complete supported set.
+  [PR #15441](https://github.com/NVIDIA/NemoClaw/pull/15441).
+- Classic installation creates nvm and Node.js directories with group and world write access disabled, even when the host's default permissions would allow it.
+  [PR #15467](https://github.com/NVIDIA/NemoClaw/pull/15467).
+
+### Dependency Updates
+
+- NemoClaw updates `domutils` to 4.1.0 in the OpenClaw runtime, retained migration runtimes, and managed messaging dependencies.
+  The `mcporter` runtime uses `es-toolkit` 1.53.1.
+  [PR #15509](https://github.com/NVIDIA/NemoClaw/pull/15509) and [PR #15506](https://github.com/NVIDIA/NemoClaw/pull/15506).

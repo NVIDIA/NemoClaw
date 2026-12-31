@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "../../../tools/e2e/public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +13,30 @@ import { validateMcpOpenShellWorkflowBoundary } from "../../../tools/e2e/mcp-wor
 import { requireFixture } from "./require-fixture";
 
 describe("MCP workflow artifact boundary", () => {
+  it.each(["mcp-bridge", "mcp-bridge-dev", "openshell-credential-generation-window"])(
+    "rejects a disabled cloudflared prerequisite in %s",
+    (jobName) => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
+      const workflowPath = path.join(directory, "e2e.yaml");
+      try {
+        const workflow = expandPublicFixtureConsumers(
+          YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+        ).workflow as { jobs: Record<string, { steps: Array<{ name?: string; if?: string }> }> };
+        const install = workflow.jobs[jobName].steps.find(
+          (step) => step.name === "Install and verify cloudflared prerequisite",
+        );
+        requireFixture(install, `${jobName} cloudflared prerequisite is missing`);
+        install.if = "${{ false }}";
+        fs.writeFileSync(workflowPath, YAML.stringify(workflow));
+        expect(validateMcpOpenShellWorkflowBoundary(workflowPath)).toContain(
+          `${jobName} must install cloudflared unconditionally`,
+        );
+      } finally {
+        fs.rmSync(directory, { force: true, recursive: true });
+      }
+    },
+  );
+
   it.each(
     ["mcp-bridge", "mcp-bridge-dev"].flatMap((jobName) =>
       [
@@ -25,7 +50,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8"));
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow;
       workflow.jobs[jobName].permissions = permissions;
       fs.writeFileSync(workflowPath, YAML.stringify(workflow));
 
@@ -41,7 +68,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           {
@@ -79,7 +108,9 @@ describe("MCP workflow artifact boundary", () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
       const workflowPath = path.join(directory, "e2e.yaml");
       try {
-        const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+        const workflow = expandPublicFixtureConsumers(
+          YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+        ).workflow as {
           jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }>;
         };
         const run = workflow.jobs[jobName].steps.find(
@@ -112,7 +143,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           {
@@ -145,7 +178,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           {
@@ -209,7 +244,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }>;
       };
       const install = workflow.jobs[job].steps.find(
@@ -244,7 +281,9 @@ describe("MCP workflow artifact boundary", () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
       const workflowPath = path.join(directory, "e2e.yaml");
       try {
-        const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+        const workflow = expandPublicFixtureConsumers(
+          YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+        ).workflow as {
           jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }>;
         };
         const run = workflow.jobs["openshell-credential-generation-window"].steps.find(
@@ -269,7 +308,9 @@ describe("MCP workflow artifact boundary", () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
       const workflowPath = path.join(directory, "e2e.yaml");
       try {
-        const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+        const workflow = expandPublicFixtureConsumers(
+          YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+        ).workflow as {
           jobs: Record<string, { needs: string[] }>;
         };
         workflow.jobs[terminalJob].needs = workflow.jobs[terminalJob].needs.filter(
@@ -290,7 +331,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           { steps: Array<{ name?: string; uses?: string; with?: Record<string, unknown> }> }
@@ -321,7 +364,9 @@ describe("MCP workflow artifact boundary", () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
       const workflowPath = path.join(directory, "e2e.yaml");
       try {
-        const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+        const workflow = expandPublicFixtureConsumers(
+          YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+        ).workflow as {
           jobs: Record<
             string,
             {
@@ -357,7 +402,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       workflow.jobs["mcp-bridge"].steps.push({
@@ -382,7 +429,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       workflow.jobs["mcp-bridge-dev"].steps = workflow.jobs["mcp-bridge-dev"].steps.filter(
@@ -402,7 +451,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const steps = workflow.jobs["mcp-bridge-dev"].steps;
@@ -428,7 +479,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const setupNode = workflow.jobs["mcp-bridge-dev"].steps.find(
@@ -453,7 +506,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const steps = workflow.jobs["mcp-bridge-dev"].steps;
@@ -481,7 +536,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const install = workflow.jobs["mcp-bridge-dev"].steps.find(
@@ -506,7 +563,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { env: Record<string, string> }>;
       };
       workflow.jobs["mcp-bridge-dev"].env.NODE_OPTIONS = "--require=./candidate-preload.cjs";
@@ -524,7 +583,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         env: Record<string, string>;
       };
       workflow.env.NODE_OPTIONS = "--require=./candidate-preload.cjs";
@@ -542,7 +603,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const install = workflow.jobs["mcp-bridge-dev"].steps.find(
@@ -564,7 +627,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const job = workflow.jobs["mcp-bridge-dev"];
@@ -590,7 +655,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const transition = workflow.jobs["mcp-bridge-dev"].steps.find(
@@ -612,7 +679,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const steps = workflow.jobs["mcp-bridge-dev"].steps;
@@ -638,7 +707,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       const steps = workflow.jobs["mcp-bridge-dev"].steps;
@@ -666,7 +737,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           {
@@ -751,7 +824,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       mutate(workflow.jobs["openshell-dev-artifact"]);
@@ -767,7 +842,9 @@ describe("MCP workflow artifact boundary", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
       workflow.jobs["mcp-bridge-dev"].steps.push({

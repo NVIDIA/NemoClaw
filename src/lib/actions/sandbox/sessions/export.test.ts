@@ -47,6 +47,14 @@ const getKnownGatewayMock = getKnownSandboxTargetGatewayName as unknown as Retur
 
 let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 let consoleLogSpy: ReturnType<typeof vi.spyOn>;
+const publishMock = vi.hoisted(() => vi.fn());
+vi.mock("./download-verify", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./download-verify")>()),
+  publishDownloadArtifact: publishMock,
+}));
+
+const realLstat = fs.lstatSync;
+let lstatSpy: ReturnType<typeof vi.spyOn>;
 let statSyncSpy: ReturnType<typeof vi.spyOn>;
 let stagingMkdtempSpy: ReturnType<typeof vi.spyOn>;
 let stagingRenameSpy: ReturnType<typeof vi.spyOn>;
@@ -77,13 +85,20 @@ beforeEach(() => {
   statSyncSpy = vi
     .spyOn(fs, "statSync")
     .mockReturnValue({ size: 42, isFile: () => true } as unknown as ReturnType<typeof fs.statSync>);
+  lstatSpy = vi
+    .spyOn(fs, "lstatSync")
+    .mockImplementation(((target, options) =>
+      String(target).includes(".sessions-export-")
+        ? fs.statSync(target)
+        : realLstat(target, options)) as typeof fs.lstatSync);
   // Downloads are mocked and never write, so the host-side staging pipeline
   // (mkdtemp -> verify -> rename -> rm) must not touch the real filesystem.
   // The deterministic mkdtemp suffix lets tests compute staging paths.
   stagingMkdtempSpy = vi
     .spyOn(fs, "mkdtempSync")
     .mockImplementation((prefix) => `${prefix as string}stub`);
-  stagingRenameSpy = vi.spyOn(fs, "renameSync").mockImplementation(() => {});
+  publishMock.mockReset();
+  stagingRenameSpy = publishMock;
   stagingRmSpy = vi.spyOn(fs, "rmSync").mockImplementation(() => {});
 });
 
@@ -91,6 +106,7 @@ afterEach(() => {
   consoleErrorSpy.mockRestore();
   consoleLogSpy.mockRestore();
   statSyncSpy.mockRestore();
+  lstatSpy.mockRestore();
   stagingMkdtempSpy.mockRestore();
   stagingRenameSpy.mockRestore();
   stagingRmSpy.mockRestore();
@@ -260,8 +276,12 @@ describe("exportSandboxSessions", () => {
         ".sessions-export-stub",
         "out.tgz",
       );
-      expect(chmodSpy).toHaveBeenCalledWith(expectedStagingPath, 0o600);
-      expect(stagingRenameSpy).toHaveBeenCalledWith(expectedStagingPath, expectedHostDest);
+      expect(stagingRenameSpy).toHaveBeenCalledWith(
+        expectedStagingPath,
+        expectedHostDest,
+        "file",
+        0o600,
+      );
       expect(stagingRmSpy).toHaveBeenCalledWith(path.dirname(expectedStagingPath), {
         recursive: true,
         force: true,
@@ -403,11 +423,19 @@ describe("exportSandboxSessions", () => {
       // (the publish rename preserves the mode) — the bug observed in production
       // was inconsistent perms across files in the same export run, so both
       // files in this two-session fixture must see the chmod.
-      expect(chmodSpy).toHaveBeenCalledWith(expectedStagingSidA, 0o600);
-      expect(chmodSpy).toHaveBeenCalledWith(expectedStagingSidB, 0o600);
       // ...and both are published to their final paths after verification.
-      expect(stagingRenameSpy).toHaveBeenCalledWith(expectedStagingSidA, expectedSidA);
-      expect(stagingRenameSpy).toHaveBeenCalledWith(expectedStagingSidB, expectedSidB);
+      expect(stagingRenameSpy).toHaveBeenCalledWith(
+        expectedStagingSidA,
+        expectedSidA,
+        "file",
+        0o600,
+      );
+      expect(stagingRenameSpy).toHaveBeenCalledWith(
+        expectedStagingSidB,
+        expectedSidB,
+        "file",
+        0o600,
+      );
       expect(stagingRmSpy).toHaveBeenCalledWith(expectedStagingDir, {
         recursive: true,
         force: true,
@@ -963,7 +991,7 @@ describe("exportSandboxSessions (hermes sandbox)", () => {
       .spyOn(fs, "mkdtempSync")
       .mockImplementation((prefix) => `${prefix as string}stubdir`);
     chmodSpy = vi.spyOn(fs, "chmodSync").mockImplementation(() => {});
-    renameSpy = vi.spyOn(fs, "renameSync").mockImplementation(() => {});
+    renameSpy = publishMock;
     rmSpy = vi.spyOn(fs, "rmSync").mockImplementation(() => {});
   });
 
@@ -1016,9 +1044,12 @@ describe("exportSandboxSessions (hermes sandbox)", () => {
     );
     expect(cleanupCall?.[0]).toContain("rm");
     expect(cleanupCall?.[0]).toContain("-f");
-
-    expect(chmodSpy).toHaveBeenCalledWith(hostStagingPath, 0o600);
-    expect(renameSpy).toHaveBeenCalledWith(hostStagingPath, "./sessions-alpha.jsonl");
+    expect(renameSpy).toHaveBeenCalledWith(
+      hostStagingPath,
+      "./sessions-alpha.jsonl",
+      "file",
+      0o600,
+    );
 
     expect(result).toMatchObject({
       sandboxName: "alpha",
@@ -1044,7 +1075,7 @@ describe("exportSandboxSessions (hermes sandbox)", () => {
     const hostStagingPath = downloadCall.destination as string;
     expect(hostStagingPath).toContain(".sessions-export-hermes-");
     expect(hostStagingPath.endsWith("hermes-bundle.jsonl")).toBe(true);
-    expect(renameSpy).toHaveBeenCalledWith(hostStagingPath, "./hermes-bundle.jsonl");
+    expect(renameSpy).toHaveBeenCalledWith(hostStagingPath, "./hermes-bundle.jsonl", "file", 0o600);
     expect(result.hostDest).toBe("./hermes-bundle.jsonl");
     expect(result.resolvedFiles).toEqual(["hermes-bundle.jsonl"]);
   });
@@ -1100,14 +1131,14 @@ describe("exportSandboxSessions (hermes sandbox)", () => {
     expect(cleanupCall?.[0]).toContain("-f");
   });
 
-  it("fails closed when chmod on the staging file errors so a permissive host cannot end up with a world-readable session bundle", async () => {
+  it("fails closed when private publication errors so a permissive host cannot end up with a world-readable session bundle", async () => {
     getSandboxMock.mockReturnValue({ name: "alpha", agent: "hermes" });
-    chmodSpy.mockImplementation(() => {
+    publishMock.mockImplementation(() => {
       throw new Error("EPERM");
     });
 
     await expect(exportSandboxSessions({ sandboxName: "alpha" })).rejects.toThrow(/EPERM/);
-    expect(renameSpy).not.toHaveBeenCalled();
+    expect(publishMock).toHaveBeenCalledTimes(1);
     const cleanupCall = runMock.mock.calls.at(-1);
     expect(cleanupCall?.[0]).toContain("rm");
     expect(cleanupCall?.[0]).toContain("-f");
@@ -1180,7 +1211,7 @@ describe("exportSandboxSessions (hermes sandbox)", () => {
 
   it("warns with the local staging directory when host cleanup fails after a finalization error so a leftover JSONL with pasted secrets does not vanish silently", async () => {
     getSandboxMock.mockReturnValue({ name: "alpha", agent: "hermes" });
-    chmodSpy.mockImplementation(() => {
+    publishMock.mockImplementation(() => {
       throw new Error("EPERM");
     });
     rmSpy.mockImplementation(() => {

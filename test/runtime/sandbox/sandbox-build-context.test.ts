@@ -252,6 +252,8 @@ describe("sandbox build context staging", () => {
     writeFixture(path.join("scripts", "checks", "materialize-locked-npm-cache-seed.mts"));
     writeFixture(path.join("scripts", "checks", "verify-managed-messaging-offline-install.mts"));
     writeFixture(path.join("scripts", "lib", "sandbox-init.sh"));
+    writeFixture(path.join("scripts", "lib", "migrate-legacy-layout.py"));
+    writeFixture(path.join("scripts", "lib", "prepare-codex-acp-state.py"));
     writeFixture(path.join("scripts", "lib", "corporate-ca-runtime.sh"));
     writeFixture(path.join("scripts", "lib", "entrypoint-env-wrapper.sh"));
     writeFixture(path.join("scripts", "lib", "gateway-supervisor.sh"));
@@ -290,10 +292,25 @@ describe("sandbox build context staging", () => {
     writeFixture(path.join("scripts", "lib", "patch-openclaw-container-restart.mts"));
     writeFixture(path.join("scripts", "lib", "patch-openclaw-worker-proxy.mts"));
     for (const name of [
+      "patch-openclaw-backup-archive.mts",
+      "managed-archive.mts",
+      "patch-npm-archive-ingress.mts",
+      "managed-tar8.mts",
+      "npm-tar8-migration.mts",
+      "openclaw-tar8-backup-reader.mts",
+      "openclaw-tar8-bootstrap.mts",
+      "openclaw-tar8-library.mts",
+      "openclaw-tar8-migration.mts",
+      "openclaw-tar8-worker-reader.mts",
+      "managed-worker-archive.mts",
+      "managed-backup-archive.mts",
+      "patch-openclaw-archive-ingress.mts",
+      "validate-managed-archive.py",
       "patch-openclaw-node-compile-cache.mts",
       "patch-openclaw-plugin-source-root.mts",
       "verify-openclaw-official-plugin.mts",
       "patch-bundled-npm-undici.mts",
+      "patch-bundled-npm-promzard.mts",
       "remediate-openclaw-runtime-dependencies.mts",
       "openclaw-legacy-migrations.mts",
       "openclaw-legacy-session-admission.mts",
@@ -323,9 +340,11 @@ describe("sandbox build context staging", () => {
     writeFixture(path.join("scripts", "extract-semver.sh"));
     writeFixture(path.join("scripts", "patch-openclaw-shared-state-permissions.mts"));
     writeFixture(path.join("scripts", "lib", "patch-openclaw-webhook-completion.mts"));
+    writeFixture(path.join("scripts", "lib", "openclaw-backup", "patch.py"));
     writeFixture(path.join("scripts", "patch-bundled-npm-brace-expansion.mts"));
     writeFixture(path.join("scripts", "lib", "patch-bundled-npm-ip-address.mts"));
     writeFixture(path.join("scripts", "lib", "patch-bundled-npm-undici.mts"));
+    writeFixture(path.join("scripts", "lib", "patch-bundled-npm-promzard.mts"));
     writeFixture(path.join("scripts", "patch-bundled-npm-tar.mts"));
     writeFixture(path.join("scripts", "upgrade-bundled-npm.mts"));
     writeFixture(path.join("scripts", "verify-wechat-runtime-lock.mts"));
@@ -587,10 +606,25 @@ describe("sandbox build context staging", () => {
     const stagedScripts = path.join(buildCtx, "scripts");
     const stagedLib = path.join(stagedScripts, "lib");
     for (const name of [
+      "patch-openclaw-backup-archive.mts",
+      "managed-archive.mts",
+      "patch-npm-archive-ingress.mts",
+      "managed-tar8.mts",
+      "npm-tar8-migration.mts",
+      "openclaw-tar8-backup-reader.mts",
+      "openclaw-tar8-bootstrap.mts",
+      "openclaw-tar8-library.mts",
+      "openclaw-tar8-migration.mts",
+      "openclaw-tar8-worker-reader.mts",
+      "managed-worker-archive.mts",
+      "managed-backup-archive.mts",
+      "patch-openclaw-archive-ingress.mts",
+      "validate-managed-archive.py",
       "patch-openclaw-node-compile-cache.mts",
       "patch-openclaw-plugin-source-root.mts",
       "verify-openclaw-official-plugin.mts",
       "patch-bundled-npm-undici.mts",
+      "patch-bundled-npm-promzard.mts",
       "remediate-openclaw-runtime-dependencies.mts",
       "openclaw-legacy-migrations.mts",
       "openclaw-legacy-session-admission.mts",

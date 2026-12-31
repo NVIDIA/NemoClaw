@@ -602,7 +602,7 @@ It accepts either identity path:
 - The legacy path requires `/etc/fastos-release` to be a regular file of 1 through 4,096 bytes, owned by UID and GID 0.
   The marker must not be a symbolic link or grant group or world write access.
   It must contain exactly one `NAME="N1x FASTOS"` line and no NUL or carriage-return byte.
-- If `/etc/fastos-release` is absent, the display device must match the [N1x PCI policy](https://github.com/NVIDIA/NemoClaw/blob/main/bin/lib/n1x-pci-policy.json).
+- If `/etc/fastos-release` is absent, the display device must match the [N1x PCI policy](https://github.com/NVIDIA/NemoClaw/blob/v0/bin/lib/n1x-pci-policy.json).
   The policy distinguishes documented N1x variants from QA-observed prototype IDs.
   This path infers N1x identity from bounded PCI evidence.
 

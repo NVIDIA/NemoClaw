@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { buildConfig } from "../../scripts/generate-openclaw-config.mts";
+import { baseOpenClawGenerationEnv } from "./openclaw-env-fixture";
 
 interface ProofOptions {
   dist: string;
@@ -41,6 +43,14 @@ function runWorkerProxyProof(options: ProofOptions, splitGraph: boolean): void {
   const proofScript = path.join(options.tmp, "worker-proxy-proof.mjs");
   const stateDir = path.join(options.tmp, "worker-proxy-state");
   fs.mkdirSync(stateDir);
+  const generatedConfig = buildConfig({
+    ...baseOpenClawGenerationEnv(),
+    HOME: stateDir,
+    BRAVE_API_KEY: "",
+    TAVILY_API_KEY: "",
+    NEMOCLAW_WEB_SEARCH_ENABLED: "0",
+    NEMOCLAW_WEB_SEARCH_PROVIDER: "none",
+  });
   try {
     // Observe guard inputs without replacing the guard or its callers. Export
     // the real tool from a temporary worker copy; prewarm skips the CLI loop.
@@ -72,11 +82,23 @@ function runWorkerProxyProof(options: ProofOptions, splitGraph: boolean): void {
       proofScript,
       `import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
+import { createServer } from "node:http";
 process.argv = [process.argv[0], process.argv[1], "--internal-worker-prewarm"];
 globalThis.__nemoclawWorkerGuardObservations = [];
 let requests = [];
+let fixtureOrigin;
+const fetchTransport = globalThis.fetch;
 const networkFetch = async (url, init) => {
   requests.push({ url, dispatcher: Boolean(init.dispatcher) });
+  if (fixtureOrigin) {
+    // Only the final transport is redirected. Native tool construction,
+    // hostname policy, proxy selection and response parsing remain in use.
+    return fetchTransport(fixtureOrigin + new URL(url).pathname, {
+      method: init.method,
+      headers: init.headers,
+      signal: init.signal,
+    });
+  }
   return new Response("real worker proxy proof", {
     status: 200, headers: { "content-type": "text/plain" },
   });
@@ -132,6 +154,62 @@ for (const scenario of cases) {
   }], scenario.id);
   assert.deepEqual(policy, { allowedHostnames, allowRfc2544BenchmarkRange: true }, scenario.id);
 }
+const config = ${JSON.stringify(generatedConfig)};
+assert.equal(config.tools.web.fetch.enabled, true);
+assert.equal(config.tools.web.fetch.useTrustedEnvProxy, true);
+assert.equal(config.tools.web.search.enabled, false);
+assert.equal(process.env.BRAVE_API_KEY, undefined);
+assert.equal(process.env.TAVILY_API_KEY, undefined);
+const received = [];
+const server = createServer((request, response) => {
+  received.push({ method: request.method, path: request.url, userAgent: request.headers["user-agent"] });
+  const status = request.url === "/forbidden" ? 403 : request.url === "/throttled" ? 429 : 200;
+  response.writeHead(status, { "content-type": "application/json" });
+  response.end(JSON.stringify({ marker: "NEMOCLAW_KEYLESS_FETCH_FIXTURE" }));
+});
+try {
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  fixtureOrigin = "http://127.0.0.1:" + server.address().port;
+  requests = [];
+  process.env.OPENSHELL_SANDBOX = "1";
+  const tool = createWebFetchTool({
+    config,
+    lookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+  });
+  const url = "https://public.example/success";
+  const result = await tool.execute("keyless-fetch", { url, maxChars: 8000 });
+  assert.equal(result.details.status, 200);
+  assert.equal(result.details.url, url);
+  assert.equal(result.details.finalUrl, url);
+  assert.ok(result.details.text.includes("NEMOCLAW_KEYLESS_FETCH_FIXTURE"));
+  for (const [route, status] of [["forbidden", 403], ["throttled", 429]]) {
+    await assert.rejects(
+      tool.execute(route, { url: "https://public.example/" + route, maxChars: 8000 }),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.ok(error.message.startsWith("Web fetch failed (" + status + "):"));
+        return true;
+      },
+    );
+  }
+  assert.deepEqual(received.map(({ method, path }) => ({ method, path })), [
+    { method: "GET", path: "/success" },
+    { method: "GET", path: "/forbidden" },
+    { method: "GET", path: "/throttled" },
+  ]);
+  assert.ok(received.every(({ userAgent }) => typeof userAgent === "string" && userAgent.length > 0));
+  assert.deepEqual(requests, ["success", "forbidden", "throttled"].map((route) => ({
+    url: "https://public.example/" + route,
+    dispatcher: true,
+  })));
+} finally {
+  fixtureOrigin = undefined;
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+}
 // Supply root-file observations at the filesystem boundary. The real bundled
 // guard, URL parser, ownership checks, and denial path remain in the call.
 // CI runs without uid 0; these observations do not claim image ownership proof.
@@ -177,6 +255,7 @@ try {
   process.getBuiltinModule = getBuiltinModule;
 }
 console.log("real worker web_fetch proxy proof: 7 scenarios passed; 9 explicit-proxy checks passed");
+console.log("real worker keyless web_fetch HTTP fixture: success, 403 and 429 passed");
 ${options.archivedWorkerDirectory ? "process.exit(0);" : ""}
 `,
     );
@@ -213,6 +292,13 @@ ${options.archivedWorkerDirectory ? "process.exit(0);" : ""}
     }
     if (!result.stdout.includes("real worker web_fetch proxy proof: 7 scenarios passed")) {
       throw new Error("Real worker proxy proof did not report completion");
+    }
+    if (
+      !result.stdout.includes(
+        "real worker keyless web_fetch HTTP fixture: success, 403 and 429 passed",
+      )
+    ) {
+      throw new Error("Real worker keyless web-fetch fixture did not report completion");
     }
   } finally {
     if (splitGraph) fs.writeFileSync(guardFile, guardSource);

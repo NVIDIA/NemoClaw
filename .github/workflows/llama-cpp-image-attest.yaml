@@ -85,7 +85,7 @@ jobs:
             echo "ERROR: attestation caller does not match the trusted publication workflow." >&2
             exit 1
           fi
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+          if [ "$GITHUB_REF" = "refs/heads/main" ] || [ "$GITHUB_REF" = "refs/heads/v0" ]; then
             test "$CALLER_WORKFLOW_REF" = "NVIDIA/NemoClaw/.github/workflows/llama-cpp-image.yaml@$GITHUB_REF"
           else
             if [ "$GITHUB_REF" != "refs/heads/fix/issue-12285-wsl-transport" ] \

@@ -47,6 +47,8 @@ const LOCAL_COPY_SOURCES = [
   "agents/hermes/config/",
   "agents/hermes/cron-restore-control.py",
   "agents/hermes/dashboard-external-host.patch",
+  "agents/hermes/dashboard-restart-observer.bundle",
+  "agents/hermes/dashboard-restart-observer.ts",
   "agents/hermes/dependency-security-probes.py",
   "agents/hermes/finalize-image-layout.sh",
   "agents/hermes/finalize-tirith-marker.py",
@@ -56,15 +58,18 @@ const LOCAL_COPY_SOURCES = [
   "agents/hermes/host/managed-tool-gateway-matrix.json",
   "agents/hermes/image-build-probes.py",
   "agents/hermes/install-switchyard.py",
+  "agents/hermes/install-switchyard.py",
   // Dockerfile copies the policy into build-time and runtime locations.
   "agents/hermes/managed_policy.py",
   "agents/hermes/managed_policy.py",
   "agents/hermes/mcp-config-transaction.py",
+  "agents/hermes/messaging-constraints.py",
   "agents/hermes/migrate-dashboard-state.py",
   "agents/hermes/patch-agent-home.py",
   "agents/hermes/patch-auxiliary-token-limit.py",
   "agents/hermes/patch-cron-execution-runtime.py",
   "agents/hermes/patch-cron-restore-drain.py",
+  "agents/hermes/patch-dashboard-action-polling.py",
   "agents/hermes/patch-discord-recovery-permissions.py",
   "agents/hermes/patch-external-supervisor-recovery.py",
   "agents/hermes/patch-external-supervisor-restart.py",
@@ -73,14 +78,18 @@ const LOCAL_COPY_SOURCES = [
   "agents/hermes/patch-hermes-sqlite-temp-store.py",
   "agents/hermes/patch-langfuse-credentials.mts",
   "agents/hermes/patch-mcp-http-proxy.py",
+  "agents/hermes/patch-onboarding-state.py",
   "agents/hermes/patch-profile-policy-defaults.py",
   "agents/hermes/patch-session-list-preview.py",
   "agents/hermes/plugin/__init__.py",
   "agents/hermes/plugin/plugin.yaml",
+  "agents/hermes/plugin/switchyard_events.py",
   "agents/hermes/qualify-switchyard-judge.py",
   "agents/hermes/runtime-config-guard.py",
   "agents/hermes/sharp-security-probes.mts",
+  "agents/hermes/snapshot-maintenance.py",
   "agents/hermes/start.sh",
+  "agents/hermes/switchyard-preflight.py",
   "agents/hermes/validate-cli-adapter.py",
   "agents/hermes/validate-env-secret-boundary.py",
   "nemoclaw-blueprint/",
@@ -88,14 +97,21 @@ const LOCAL_COPY_SOURCES = [
   "scripts/lib/bundled-npm-package.mts",
   "scripts/lib/corporate-ca-runtime.sh",
   "scripts/lib/entrypoint-env-wrapper.sh",
+  "scripts/lib/managed-archive.mts",
+  "scripts/lib/managed-tar8.mts",
+  "scripts/lib/migrate-legacy-layout.py",
+  "scripts/lib/npm-tar8-migration.mts",
   "scripts/lib/openclaw-npm-remediation.mts",
   "scripts/lib/patch-bundled-npm-ip-address.mts",
   "scripts/lib/patch-bundled-npm-undici.mts",
+  "scripts/lib/patch-bundled-npm-promzard.mts",
+  "scripts/lib/patch-npm-archive-ingress.mts",
   "scripts/lib/reviewed-npm-archive.mts",
   "scripts/lib/reviewed-npm-audit.mts",
   "scripts/lib/reviewed-npm-identity.mts",
   "scripts/lib/sandbox-init.sh",
   "scripts/lib/sandbox-rlimits.sh",
+  "scripts/lib/validate-managed-archive.py",
   "scripts/lib/verify-openclaw-official-plugin.mts",
   "scripts/managed-startup-hold.sh",
   "scripts/patch-bundled-npm-brace-expansion.mts",
@@ -117,7 +133,6 @@ const LOCAL_COPY_SOURCES = [
   "src/lib/messaging/channels/googlechat/runtime/hermes-adapter.py",
   "src/lib/tool-disclosure.ts",
   "src/lib/providerless-inference.ts",
-  "tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-7.5.21.tgz",
   "agents/hermes/managed-startup-image-runtime.bundle",
   "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/BUNDLED_PACKAGES.json",
   "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/THIRD_PARTY_LICENSES.txt",
@@ -368,6 +383,10 @@ function parseDockerfileSources(
       const isReviewedPythonArchive = source?.startsWith("https://files.pythonhosted.org/");
       const isReviewedNpmArchive =
         source === reviewedNpm.source && checksum === reviewedNpm.checksum;
+      const isReviewedTarArchive =
+        source === "https://registry.npmjs.org/tar/-/tar-8.1.6.tgz" &&
+        checksum ===
+          "--checksum=sha256:684f44082b4f9d2b49298816dcbc6440a26acf7fbe7bead5c47ae0b780023c1d";
       const isReviewedSwitchyardArchive =
         source !== undefined &&
         Object.hasOwn(SWITCHYARD_ARCHIVES, source) &&
@@ -376,7 +395,10 @@ function parseDockerfileSources(
         sources.length !== 1 ||
         options.length !== 1 ||
         !/^--checksum=sha256:[a-f0-9]{64}$/u.test(checksum ?? "") ||
-        (!isReviewedPythonArchive && !isReviewedNpmArchive && !isReviewedSwitchyardArchive)
+        (!isReviewedPythonArchive &&
+          !isReviewedNpmArchive &&
+          !isReviewedTarArchive &&
+          !isReviewedSwitchyardArchive)
       ) {
         fail("Dockerfile has an unsupported local or unpinned ADD instruction");
       }

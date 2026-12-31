@@ -22,15 +22,19 @@ src/lib/domain/<area>/<topic>.ts
 
 Configuration export represents retained startup intent from a validated managed-image receipt.
 Preserve image authority and full residual profile comparison when admitting a supported setting.
-Export translates Landlock `strict` to the pinned v1 consumer's `hard_requirement` value.
-Keep fail-closed enforcement and preserve `best_effort` unchanged.
+Export leaves out the source image's `filesystem_policy`, `process`, and `landlock` sections and reports each one.
 
 Web-search export preserves Brave for OpenClaw and admits Tavily for OpenClaw and Hermes.
 The verifier checks the registered provider, its actual profile binding, credential names, and sandbox attachments.
-Hermes source deployments use the `tavily-hermes-v1` profile; exported intent selects `provider: tavily`.
+Hermes source deployments use the `tavily-hermes-v1` profile; both Tavily profiles export as one Tavily `kind: api` integration.
+Each search integration keeps its source profile's endpoint, key placement, and allowed requests, and a test compares the mapping with the shipped profiles.
 Only the primary agent receives the named integration grant. Disabled search creates no grant, and
 Deep Agents keeps its explicitly disabled export baseline. Missing or mismatched provider evidence
 must prevent publication. Export does not read provider credential values.
+
+Messaging export verifies the persisted plan against the built plan and the attached providers.
+It writes Telegram, Discord, Slack, and Microsoft Teams for OpenClaw and Hermes.
+It reports every other channel with the reason it is left out.
 
 V1alpha1 configuration export omits corporate CA material and its digest. An otherwise supported
 managed sandbox with an imported CA remains exportable after its retained bundle and startup-profile
@@ -40,6 +44,13 @@ source-host trust to another deployment; review destination trust separately.
 Verification carries only the CA omission flag to the CLI, outside the exported source values.
 After successful export, the CLI reports that omission on stderr, including with `--json`.
 The notice leaves YAML and the version 1 JSON result unchanged.
+
+Read-only host mounts are reported, not exported. The verifier checks the retained declarations again
+with `retainedReadOnlyHostMountDeclarations`, which applies onboarding's declaration rules that need no
+host access and requires each host directory in the resolved form that onboarding stores. It then
+repeats each host directory, sandbox target, and read-only flag in one `omitted hostMounts` report
+entry. Invalid declarations prevent publication. The report never carries the captured source
+identity or any file contents.
 
 Managed OpenClaw exports `agents[].tools.disclosure: direct` only when the registry selection agrees with
 the validated startup profile. Absent or explicit `progressive` selection keeps
@@ -66,27 +77,22 @@ depends on the named-service contract in #11928 and the exporter mapping in #120
 The source checks retain the selected model, shared tuning, external daemon ownership, and
 NemoClaw-managed proxy ownership. Export does not change either resource.
 
-Managed OpenClaw exports `harness.interfaces.dashboard` when the retained port agrees with the
-registry and remote bind agrees with recorded preparation. It retains the port 18789 dashboard
-marker because the v1alpha1 target disables the dashboard when the block is absent. Loopback bind
-remains implicit. Legacy registry entries may omit the port only for the canonical
-loopback/default-port profile. Custom URLs, WSL exposure and device-auth changes remain unsupported.
-Export does not establish that a dashboard listener is currently running.
+Managed OpenClaw exports `harness.settings.interfaces.dashboard.port` when the retained port agrees
+with the registry, remote bind agrees with recorded preparation, and the port satisfies v1's
+`nvidia.fabric.openclaw` loopback range (`1024`–`65425`). Loopback bind remains implicit, while
+`0.0.0.0` remote bind and ports above `65425` are reported in the export report. Legacy registry
+entries may omit the port only for the canonical loopback/default-port profile. Retained WSL
+host-exposure provenance has no container-config effect and is omitted from portable v1 export.
+Custom URLs and device-auth changes remain unsupported. Export does not establish that a dashboard
+listener is currently running.
 
-`config/verify-agent-interfaces.ts` owns retained dashboard and API checks for both agents.
-Each agent has a closed `interfaces` schema; Hermes adds dashboard enablement, internal port,
-browser TUI and API port. Enabled Hermes dashboards require matching registry settings and an
-allocated API port. The existing registry row publishes that allocation with the lifecycle
-generation and sandbox fingerprint, which the export verifier checks against live identity.
-Pending reservations and mismatched or changing evidence cannot authorize export.
-
-Hermes emits an explicit disabled dashboard or false TUI because the v1alpha1 target enables both
-when they are absent. Public port 18789, internal port 19119 and API port 8642 remain implicit when
-their effective source values match the target defaults. Legacy disabled profiles may omit the API
-allocation; enabling the dashboard requires an explicit allocation. Dashboard ports retain the
-onboarding parser's restrictions, including API ports 8642–8652, port 18642 and equal
-public/internal ports. Export describes retained intent and does not inspect current processes or
-require a running host forward.
+`config/verify-agent-interfaces.ts` owns retained dashboard and API checks for OpenClaw and Hermes,
+and `config/export-interfaces.ts` maps verified OpenClaw (`interfaces.dashboard.port`) and Hermes
+(`interfaces.terminal.port: 9119`, keeping SDK execution enabled) terminal UI settings while
+`config/export-document.ts` merges them with plugin and messaging settings. Hermes's Classic
+`dashboard.tui` flag describes browser Chat tab behavior rather than the native terminal. Enabled
+Hermes dashboards still require matching registry settings and an allocated API port during source
+verification before export writes `interfaces.terminal.port: 9119`.
 
 OpenClaw telemetry supports an enabled local OTLP/HTTP collector at
 `http://host.openshell.internal:4318`, a printable ASCII service name of 1–256 characters without

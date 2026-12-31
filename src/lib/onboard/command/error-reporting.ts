@@ -5,6 +5,7 @@ import { OperatorRefusalError } from "../../domain/operator-refusal";
 import { GatewayManagementDeclarationError } from "../gateway-management";
 import { GatewayStateConflictError } from "../errors/gateway-state-conflict";
 import { noteOnboardResumeHintShown } from "../resume-hint";
+import { OnboardSnapshotRestoreIncompleteError } from "../sandbox-create/identity-boundary";
 import { GatewayAuthorityError, gatewayAuthorityFailureLines } from "../gateway-teardown-authority";
 import { PortableInferenceDescriptorError } from "../experimental/portable-inference-descriptor";
 import {
@@ -84,6 +85,10 @@ export function handleOnboardCommandError(
   }
   if (sanitizedError instanceof OnboardRestoreSnapshotDriftError) {
     return reportOnboardCommandError(deps, `  ${sanitizedError.message}`);
+  }
+  if (sanitizedError instanceof OnboardSnapshotRestoreIncompleteError) {
+    noteOnboardResumeHintShown();
+    return reportOnboardCommandError(deps, sanitizedError.message);
   }
   // The launcher joins a rethrown message into one line, which buried the
   // administrator command mid-sentence (#13811). Print each line instead.

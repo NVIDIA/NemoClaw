@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -182,13 +183,6 @@ const EXPLICIT_UPLOAD_CONTRACTS = new Map<string, ExplicitUploadContract>([
     {
       name: "e2e-llama-cpp-dgx-spark-qualification",
       path: "e2e-artifacts/live/llama-cpp-dgx-spark-qualification/published/",
-    },
-  ],
-  [
-    "jetson-nvmap-gpu",
-    {
-      name: "e2e-jetson-nvmap-gpu",
-      path: "${{ runner.temp }}/e2e-artifacts/live/jetson-nvmap-gpu/",
     },
   ],
   [
@@ -494,7 +488,9 @@ export function validateUploadE2eArtifactsAction(actionPath = DEFAULT_ACTION_PAT
 }
 
 export function validateUploadE2eArtifactsInvocations(workflow: WorkflowRecord): string[] {
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
+  const errors: string[] = [...expanded.errors];
   const jobs = record(workflow.jobs);
   const expectedJobs = new Set(
     Object.entries(jobs)
@@ -505,7 +501,6 @@ export function validateUploadE2eArtifactsInvocations(workflow: WorkflowRecord):
         return (
           jobName === "staging-brev-launchable" ||
           jobName === "generate-matrix" ||
-          jobName === "jetson-nvmap-gpu" ||
           jobName === "live" ||
           jobName === "native-runtime-qualification-podman-toolchain" ||
           jobName === "openshell-dev-artifact" ||

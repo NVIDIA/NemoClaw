@@ -56,7 +56,6 @@ const registryImage =
   "docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373";
 const registryOwnerLabel = "io.nvidia.nemoclaw.llama-cpp-qualification-owner";
 const localImageRepository = LLAMA_CPP_DGX_SPARK_QUALIFICATION_IMAGE_REPOSITORY;
-const expectedWorkflowRef = "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main";
 const maximumPlanBytes = 1024 * 1024;
 const maximumDockerfileBytes = 1024 * 1024;
 const maximumModelBytes = 128 * 1024 * 1024 * 1024;
@@ -209,7 +208,7 @@ function requireTrustedEnvironment(
   const actor = environment.GITHUB_ACTOR ?? "";
   if (
     environment.GITHUB_REPOSITORY !== "NVIDIA/NemoClaw" ||
-    environment.GITHUB_REF !== "refs/heads/main" ||
+    (environment.GITHUB_REF !== "refs/heads/main" && environment.GITHUB_REF !== "refs/heads/v0") ||
     (environment.GITHUB_EVENT_NAME !== "push" &&
       environment.GITHUB_EVENT_NAME !== "workflow_dispatch") ||
     !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/u.test(actor) ||
@@ -217,7 +216,8 @@ function requireTrustedEnvironment(
     environment.GITHUB_RUN_ATTEMPT !== runAttempt ||
     !/^[1-9][0-9]*$/u.test(environment.GITHUB_ACTOR_ID ?? "") ||
     (workflowSha !== undefined && environment.GITHUB_SHA !== workflowSha) ||
-    environment.GITHUB_WORKFLOW_REF !== expectedWorkflowRef
+    environment.GITHUB_WORKFLOW_REF !==
+      `NVIDIA/NemoClaw/.github/workflows/e2e.yaml@${environment.GITHUB_REF}`
   ) {
     throw new Error("qualification invocation does not match the trusted workflow identity");
   }

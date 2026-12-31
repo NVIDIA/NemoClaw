@@ -92,7 +92,7 @@ readonly -a RETAINED_DKMS_QUALIFIED_PACKAGE_SPECS=(
   "nvidia-container-toolkit-base=1.19.1-1"
 )
 
-readonly -a BASEOS_PACKAGE_SPECS=(
+readonly -a BASEOS_SHARED_PACKAGE_SPECS=(
   "dgx-release=7.5.0"
   "dgx-repo=25.10-2"
   "dgxstation-desktop=25.11-1"
@@ -107,10 +107,20 @@ readonly -a BASEOS_PACKAGE_SPECS=(
   "libnvidia-container1=1.19.0-1"
   "nvidia-container-toolkit=1.19.0-1"
   "nvidia-container-toolkit-base=1.19.0-1"
+  "fwupd=1.9.33-0ubuntu1~24.04.1ubuntu1"
+)
+
+# Match each set as a unit. Mixing service versions can invalidate the factory checks.
+readonly -a BASEOS_FACTORY_SERVICE_PACKAGE_SPECS=(
   "cloud-init=25.3-0ubuntu1~24.04.1"
   "fluent-bit=4.2.1"
-  "fwupd=1.9.33-0ubuntu1~24.04.1ubuntu1"
   "sssd-common=2.9.4-1.1ubuntu6.4"
+)
+
+readonly -a BASEOS_UPDATED_SERVICE_PACKAGE_SPECS=(
+  "cloud-init=26.2-0ubuntu1~24.04.2"
+  "fluent-bit=5.1.5"
+  "sssd-common=2.9.4-1.1ubuntu6.9"
 )
 
 readonly FACTORY_CLOUD_CFG_SHA256="038ba435093de59f4a21021caf6c921d63344e9aae3b88795ee5b2659f43f437"
@@ -752,7 +762,7 @@ is_qualified_factory_failed_unit() {
       ;;
     stock-dgx-os | colossus-baseos)
       if [[ "$STATION_HOST_PROFILE" == "colossus-baseos" ]]; then
-        all_baseos_packages_exact || return 1
+        check_baseos_package_inventory >/dev/null || return 1
       fi
       case "${1:-}" in
         cloud-init.service) factory_cloud_init_failure_is_qualified ;;
@@ -931,21 +941,30 @@ all_packages_ready() {
   return 0
 }
 
-all_baseos_packages_exact() {
-  local spec
-  for spec in "${BASEOS_PACKAGE_SPECS[@]}"; do
-    package_is_exact "$spec" || return 1
+check_baseos_package_specs() {
+  local spec state
+  for spec in "$@"; do
+    state="$(package_state "$spec")"
+    if [[ "$state" != "exact" ]]; then
+      printf '%s (%s)\n' "$spec" "$state"
+      return 1
+    fi
   done
-  return 0
+}
+
+check_baseos_package_inventory() {
+  local factory_mismatch updated_mismatch
+  check_baseos_package_specs "${BASEOS_SHARED_PACKAGE_SPECS[@]}" || return 1
+  factory_mismatch="$(check_baseos_package_specs "${BASEOS_FACTORY_SERVICE_PACKAGE_SPECS[@]}")" && return 0
+  updated_mismatch="$(check_baseos_package_specs "${BASEOS_UPDATED_SERVICE_PACKAGE_SPECS[@]}")" && return 0
+  printf 'factory service packages: %s; updated service packages: %s\n' "$factory_mismatch" "$updated_mismatch"
+  return 1
 }
 
 verify_baseos_packages() {
-  local spec state
-  for spec in "${BASEOS_PACKAGE_SPECS[@]}"; do
-    state="$(package_state "$spec")"
-    [[ "$state" == "exact" ]] \
-      || fatal "BaseOS package does not match the qualified image: ${spec} (${state})"
-  done
+  local mismatch
+  mismatch="$(check_baseos_package_inventory)" \
+    || fatal "BaseOS package inventory does not match a qualified set: ${mismatch}"
   info "baseos_packages=exact"
 }
 

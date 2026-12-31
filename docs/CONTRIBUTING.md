@@ -39,6 +39,7 @@ Use these contracts:
 
 | Work | Canonical owner |
 |---|---|
+| How the documentation system works: its layers, workflows, gates, and post-merge drafts | [Engineer Documentation for AI Agents](resources/engineer-agentic-documentation.mdx) |
 | Voice, terminology, claims, and general prose | [`WRITING.md`](../WRITING.md) |
 | MDX frontmatter, page and procedure structure, code blocks, and product names | [`STYLE.md`](STYLE.md) |
 | Changelog, starter prompt, variants, route links, and publication | [`AUTOMATION.md`](AUTOMATION.md) |

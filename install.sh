@@ -19,6 +19,8 @@ BOOTSTRAP_TMPDIR=""
 PAYLOAD_MARKER="NEMOCLAW_VERSIONED_INSTALLER_PAYLOAD=1"
 DEFAULT_INSTALL_REF="lkg"
 INSTALL_TAG_EXAMPLE="vX.Y.Z"
+V1_INSTALL_URL="https://docs.nvidia.com/nemoclaw/v1/install"
+V1_AVAILABLE_MESSAGE="NemoClaw v1 is available: ${V1_INSTALL_URL}. This script installs NemoClaw Classic."
 BOOTSTRAP_LOOKUP_TIMEOUT_SECONDS=30
 BOOTSTRAP_CLI_LOOKUP_MAX_OUTPUT_BYTES=65536
 BOOTSTRAP_TAG_LOOKUP_MAX_OUTPUT_BYTES=1048576
@@ -340,6 +342,7 @@ bootstrap_version() {
 bootstrap_usage() {
   printf "\n"
   printf "  NemoClaw Installer\n\n"
+  printf "  %s\n\n" "$V1_AVAILABLE_MESSAGE"
   printf "  Usage:\n"
   printf "    curl -fsSL https://www.nvidia.com/nemoclaw.sh | bash\n"
   printf "    curl -fsSL https://www.nvidia.com/nemoclaw.sh | bash -s -- [options]\n\n"
@@ -400,6 +403,9 @@ bootstrap_main() {
         ;;
     esac
   done
+
+  # The notice is informational. A closed stderr must not stop the install.
+  printf "[INFO] %s\n" "$V1_AVAILABLE_MESSAGE" >&2 || true
 
   require_supported_platform
 

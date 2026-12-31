@@ -23,7 +23,6 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/e2e/support/hermes-workflow-boundary.test.ts",
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
-  "test/e2e/support/jetson-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
@@ -46,6 +45,69 @@ function runTests(...tests: string[]): () => string[] {
 }
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
+  {
+    pattern: /(?:^|\/)test\/fixtures\/promzard-4\.0\.0\.txt$/,
+    testsToRun: runTests(
+      "test/install/patch-bundled-npm-promzard.test.ts",
+      "test/automation/releases/reviewed-npm-promzard-policy.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)ci\/npm-audit-exceptions(?:-tar8)?\.json$/,
+    testsToRun: runTests(
+      "test/automation/releases/reviewed-npm-audit.test.ts",
+      "test/automation/releases/reviewed-npm-promzard-policy.test.ts",
+      "test/automation/releases/reviewed-replacement-audit-policy.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/actions\/setup-reviewed-npm\//,
+    testsToRun: runTests(
+      "test/repository/reviewed-npm-runner-setup.test.ts",
+      "test/repository/github-actions-node-npm-invariant.test.ts",
+      "test/automation/releases/reviewed-npm-bootstrap.test.ts",
+      "test/automation/releases/reviewed-npm-audit-handoff.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/candidate-(?:upgrade-admission|review-signal)\.yaml$/,
+    testsToRun: runTests(
+      "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/pr-self-hosted\.yaml$/,
+    testsToRun: runTests("test/e2e/support/pr-self-hosted-llama-selector.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
+    testsToRun: runTests(
+      "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)scripts\/lib\/(?:validate-managed-archive\.py|patch-openclaw-backup-archive\.mts)$/,
+    testsToRun: runTests(
+      "test/agents/openclaw/openclaw-backup-archive.test.ts",
+      "test/agents/openclaw/managed-archive-ingress.test.ts",
+      "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)test\/(?:support\/openclaw-backup-archive-proof\.mts|helpers\/(?:archive-proof-npm\.mts|managed-(?:npm|worker|bootstrap|file|embedded)-archive-proof\.mts))$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts"),
+  },
+  {
+    pattern:
+      /(?:^|\/)test\/e2e\/fixtures\/provider-profiles\/nemoclaw-e2e-(?:extra-provider|switchyard-peer)-v1\.yaml$/,
+    testsToRun: runTests("test/e2e/support/gateway-extra-provider-profile.test.ts"),
+  },
   {
     pattern: /(?:^|\/)\.agents\/skills\/nemoclaw-maintainer-security-code-review\/SKILL\.md$/,
     testsToRun: runTests("test/security/security-review-paths.test.ts"),
@@ -119,9 +181,30 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-managed-deepagents-code\.py|dcode-wrapper\.sh|dcode-launcher\.sh|start\.sh)$/,
     testsToRun: runTests(
       "test/agents/deepagents/langchain-deepagents-code-managed-entrypoints.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-dotenv-reload.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-headless-runtime.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-nemotron-profile-plugin.test.ts",
       "test/agents/deepagents/dcode-non-interactive-json.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)(?:agents\/langchain-deepagents-code\/dcode-session-supervisor\.py|test\/agents\/deepagents\/dcode-session-supervisor\.fixture\.py)$/,
+    testsToRun: runTests(
+      "test/agents/deepagents/dcode-session-supervisor.test.ts",
+      "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)test\/process-recovery\/sandbox-exec-deadline\.fixture\.py$/,
+    testsToRun: runTests("test/process-recovery/sandbox-exec-deadline.test.ts"),
+  },
+  {
+    pattern:
+      /(?:^|\/)agents\/langchain-deepagents-code\/(?:patch-shell-cancellation\.py|Dockerfile)$/,
+    testsToRun: runTests(
+      "test/agents/deepagents/dcode-shell-cancellation.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
     ),
   },
@@ -172,20 +255,30 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)test\/helpers\/(?:onboard-fixture-contract\.json|onboard-script-mocks\.cjs)$/,
     testsToRun: runTests(
+      "test/agents/hermes/hermes-config-transaction-wiring.test.ts",
+      "test/credentials/rebuild-credential-hydration.test.ts",
+      "test/credentials/rebuild-credential-preflight.test.ts",
       "test/helpers/onboard-created-sandbox-fixture.test.ts",
       "test/onboarding/onboard-custom-dockerfile.test.ts",
       "test/onboarding/onboard-extra-provider-reconciliation.test.ts",
+      "test/onboarding/onboard-failed-backup-route.test.ts",
       "test/onboarding/onboard-fresh-create-identity.test.ts",
+      "test/onboarding/onboard-fsm-live-slices.test.ts",
+      "test/onboarding/onboard-inference-smoke.test.ts",
       "test/onboarding/onboard-installer-restore-intent.test.ts",
       "test/onboarding/onboard-messaging.test.ts",
+      "test/onboarding/onboard-pi-native-lifecycle.test.ts",
       "test/onboarding/onboard-prepared-build-context.test.ts",
+      "test/onboarding/onboard-prepared-gateway-handoff.test.ts",
       "test/onboarding/onboard-reservation-recreate.test.ts",
       "test/onboarding/onboard-sandbox-build.test.ts",
       "test/onboarding/onboard-sandbox-recreation.test.ts",
       "test/onboarding/onboard-script-mocks-contract.test.ts",
       "test/onboarding/onboard-terminal-dashboard.test.ts",
       "test/onboarding/onboard.test.ts",
+      "test/runtime/gateway/gateway-state-reconcile-2276.test.ts",
       "test/security/shellquote-sandbox.test.ts",
+      "test/security/strict-tool-call-probe.test.ts",
       "test/repository/source-require-loader.test.ts",
     ),
   },
@@ -251,6 +344,10 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)scripts\/security\/build-pip-security-packages\.py$/,
+    testsToRun: runTests("test/install/pip-security-packages.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/install-switchyard\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-switchyard-package.test.ts"),
   },
@@ -259,12 +356,46 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/agents/hermes/hermes-switchyard-judge-preflight.test.ts"),
   },
   {
+    pattern: /(?:^|\/)agents\/hermes\/switchyard-preflight\.py$/,
+    testsToRun: runTests("test/agents/hermes/hermes-switchyard-preflight.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)agents\/hermes\/plugin\/(?:switchyard_events\.py|__init__\.py)$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-switchyard-events.test.ts",
+      "test/agents/hermes/hermes-plugin-handlers.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/image-build-probes\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-image-build-probes.test.ts"),
   },
   {
+    pattern: /(?:^|\/)agents\/hermes\/patch-onboarding-state\.py$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-onboarding-state.test.ts",
+      "test/agents/hermes/hermes-image-build-probes.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.py$/,
+    testsToRun: runTests(
+      "src/lib/onboard/experimental/hermes-portable-build-context.test.ts",
+      "test/runtime/messaging/hermes-messaging-package-constraints.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)src\/lib\/messaging\/applier\/build\/messaging-build-applier\.mts$/,
+    testsToRun: runTests("test/runtime/messaging/hermes-messaging-package-constraints.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/patch-agent-home\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-agent-home-patch.test.ts"),
+  },
+  {
+    pattern:
+      /(?:^|\/)agents\/hermes\/(?:patch-dashboard-action-polling\.py|(?:build-)?dashboard-restart-observer\.(?:ts|bundle))$/,
+    testsToRun: runTests("test/agents/hermes/hermes-dashboard-action-polling.test.ts"),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/patch-cron-restore-drain\.py$/,
@@ -343,11 +474,25 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/onboarding/effective-policy-contracts.test.ts"),
   },
   {
+    pattern:
+      /(?:^|\/)(?:agents\/hermes\/(?:snapshot-maintenance\.py|start\.sh)|test\/agents\/hermes\/hermes-snapshot-maintenance\.fixture\.py)$/,
+    testsToRun: runTests("test/agents/hermes/hermes-snapshot-maintenance.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/runtime-config-guard\.py$/,
     testsToRun: runTests(
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",
       "test/agents/hermes/hermes-restart-config-seal-write-lock.test.ts",
       "test/agents/hermes/hermes-nvidia-restore-validation.test.ts",
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)test\/agents\/hermes\/hermes-snapshot-integrity\.fixture\.py$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
     ),
   },
   {
@@ -379,8 +524,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/scripts/backup-workspace.test.ts"),
   },
   {
-    pattern: /(?:^|\/)tools\/e2e\/contracts\/v1\/jetson-dispatch\.json$/,
-    testsToRun: runTests("test/e2e/support/jetson-dispatch-client.test.ts"),
+    pattern: /(?:^|\/)tools\/e2e\/contracts\/v3\/dgx-station-dispatch\.json$/,
+    testsToRun: runTests(
+      "test/e2e/support/dispatch-client.test.ts",
+      "test/e2e/support/dgx-station-dispatch.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/base-image\.yaml$/,
@@ -406,6 +554,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       "test/e2e/support/managed-podman-docker-guard.test.ts",
       "test/inference/managed/managed-image-mcp-bridge-publication.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
     ),
   },
@@ -457,6 +606,13 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)scripts\/checks\/inspect-published-manifest-raw\.sh$/,
+    testsToRun: runTests(
+      "test/platform/images/inspect-published-manifest-raw.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)scripts\/checks\/pull-public-exact-digest\.sh$/,
     testsToRun: runTests(
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
@@ -475,10 +631,12 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/e2e/support/e2e-manifests.test.ts"),
   },
   {
-    pattern: /(?:^|\/)\.github\/workflows\/e2e\.yaml$/,
+    pattern:
+      /(?:^|\/)(?:\.github\/workflows\/e2e(?:-public-fixture-consumer)?\.yaml|tools\/e2e\/public-fixture-consumer-workflow\.mts)$/,
     testsToRun: runTests(
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
     ),
   },
   {
@@ -509,8 +667,16 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/e2e/support/dockerhub-auth-workflow-boundary.test.ts"),
   },
   {
+    pattern: /(?:^|\/)\.github\/workflows\/docs-publish-(?:staging|public)\.yaml$/,
+    testsToRun: runTests("test/generation/docs-publish-staging-workflow.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)\.github\/workflows\/code-scanning\.yaml$/,
     testsToRun: runTests("test/repository/code-scanning-workflow.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/label-v1-prs\.yaml$/,
+    testsToRun: runTests("test/automation/pull-requests/label-v1-prs-workflow.test.ts"),
   },
   {
     pattern: /(?:^|\/)\.github\/(?:pr-limits\.json|workflows\/pr-limit\.yaml)$/,
@@ -524,8 +690,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs\.yaml|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
-    testsToRun: runTests("test/generation/post-merge-docs.test.ts"),
+      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs\.yaml|test\/helpers\/post-merge-docs-fixtures\.ts|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
+    testsToRun: runTests(
+      "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/pr-review-advisor\.yaml$/,

@@ -413,6 +413,7 @@ describe("pullOllamaModel CLI-vs-HTTP dispatch", () => {
     host: string;
     hasLocalCli: boolean;
     httpCloseCode?: number;
+    httpOutput?: string;
     isolatedDockerConfig?: string;
   }) {
     const local = require(LOCAL_DIST);
@@ -468,7 +469,7 @@ describe("pullOllamaModel CLI-vs-HTTP dispatch", () => {
         child.stderr = new PassThrough();
         process.nextTick(() => {
           const closeCode = setup.httpCloseCode ?? 0;
-          const output = closeCode === 0 ? '{"status":"success"}\n' : "";
+          const output = closeCode === 0 ? (setup.httpOutput ?? "") + '{"status":"success"}\n' : "";
           child.stdout.end(output, () => {
             setImmediate(() => child.emit("close", closeCode));
           });
@@ -551,6 +552,27 @@ describe("pullOllamaModel CLI-vs-HTTP dispatch", () => {
     expect(active.httpCommands.map((command) => command[0])).toContain("curl");
     expect(active.cliCommands.map((command) => command[0])).not.toContain("bash");
   });
+
+  it.each([
+    ["above the total", 110, 100, "pulling layer: 100%", "110%"],
+    ["below zero", -5, 100, "pulling layer: 0%", "-5%"],
+  ])(
+    "keeps HTTP pull progress within 0 to 100 percent when completed is %s",
+    async (_label, completed, total, shown, hidden) => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      active = loadProxyForDispatch({
+        host: "127.0.0.1",
+        hasLocalCli: false,
+        httpOutput: `${JSON.stringify({ status: "pulling layer", completed, total })}\n`,
+      });
+
+      await active.proxy.pullOllamaModel("qwen3.5:9b");
+
+      const lines = log.mock.calls.map(([message]) => String(message)).join("\n");
+      expect(lines).toContain(shown);
+      expect(lines).not.toContain(hidden);
+    },
+  );
 
   it("keeps the CLI pull when a local ollama binary is installed", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -730,5 +752,116 @@ describe("ollama auth proxy spawn env bind-probe override (#10240)", () => {
 
     expect(spawned!.env).not.toHaveProperty(OVERRIDE);
     expect(stderr).not.toContain("SECURITY PROBE SKIPPED");
+  });
+});
+
+describe("isProxyHealthy with a live proxy PID", () => {
+  const tempHomes: string[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete require.cache[LIFECYCLE_DIST];
+    delete require.cache[PROXY_DIST];
+    while (tempHomes.length > 0) {
+      fs.rmSync(tempHomes.pop() as string, { force: true, recursive: true });
+    }
+  });
+
+  // The persisted PID matches a running proxy in every case below. Only the
+  // curl result differs, so a PID-based fallback would report all of them healthy.
+  function probeHealth(curl: { status: number; curlStatus?: number; body?: string }) {
+    const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "nemoclaw-proxy-health-"));
+    tempHomes.push(home);
+    vi.stubEnv("HOME", home);
+    delete require.cache[LIFECYCLE_DIST];
+    delete require.cache[PROXY_DIST];
+    const lifecycle = require(LIFECYCLE_DIST) as typeof import("../local-adapter-lifecycle");
+    const stateDir = lifecycle.SHARED_LOCAL_ADAPTER_STATE_DIR;
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(stateDir, "ollama-auth-proxy.pid"), "4242", { mode: 0o600 });
+    fs.writeFileSync(path.join(stateDir, "ollama-proxy-token"), "token", { mode: 0o600 });
+    const runner = require(RUNNER_DIST);
+    const childProcess = require(CHILD_PROCESS_DIST) as typeof import("node:child_process");
+    const originalRunCapture = runner.runCapture;
+    runner.runCapture = () => "node /opt/nemoclaw/scripts/ollama-auth-proxy.mts";
+    const request: { args: string[]; authConfig: string } = { args: [], authConfig: "" };
+    // Play curl: write the response body where the probe asked for it and read
+    // the auth config now, because the probe deletes it when it returns.
+    const spawnSync = vi.spyOn(childProcess, "spawnSync").mockImplementation(((
+      _command: string,
+      args: string[],
+    ) => {
+      request.args = args;
+      request.authConfig = fs.readFileSync(args[args.indexOf("--config") + 1], "utf8");
+      fs.writeFileSync(args[args.indexOf("-o") + 1], curl.body ?? "");
+      return {
+        status: curl.curlStatus ?? 0,
+        stdout: String(curl.status),
+        stderr: "",
+        signal: null,
+        output: [],
+        pid: 1,
+      };
+    }) as unknown as typeof childProcess.spawnSync);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const proxy = require(PROXY_DIST) as typeof import("./proxy");
+      const healthy = proxy.isProxyHealthy();
+      return {
+        healthy,
+        request,
+        calls: spawnSync.mock.calls.length,
+        stderr: errorSpy.mock.calls.map(([message]) => String(message)).join("\n"),
+      };
+    } finally {
+      runner.runCapture = originalRunCapture;
+    }
+  }
+
+  const MODEL_LIST = JSON.stringify({ models: [{ name: "llama3.2:latest" }] });
+
+  it.each([
+    ["answers 502 because Ollama is down", { status: 502 }, false],
+    ["refuses the connection", { status: 0, curlStatus: 7 }, false],
+    ["rejects the token", { status: 401 }, false],
+    ["answers 200 with something other than a model list", { status: 200, body: "ok" }, false],
+    ["serves its model list", { status: 200, body: MODEL_LIST }, true],
+  ] as const)("when the live proxy %s", (_state, curl, healthy) => {
+    expect(probeHealth(curl).healthy).toBe(healthy);
+  });
+
+  // The status cases above pass for any request. This keeps the decision tied
+  // to the authenticated model-list route, not another endpoint or an
+  // unauthenticated call.
+  it("asks the proxy for its model list with the persisted bearer token", () => {
+    const { request, calls } = probeHealth({ status: 200, body: MODEL_LIST });
+
+    expect(calls).toBe(1);
+    expect(request.args.at(-1)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/tags$/);
+    expect(request.authConfig).toContain("Authorization: Bearer token");
+  });
+
+  // Callers only get a Boolean, so the wrapper has to print what the probe
+  // learned or the operator never sees which side to fix.
+  it.each([
+    ["answers 502 because Ollama is down", { status: 502 }, "Verify host Ollama"],
+    ["refuses the connection", { status: 0, curlStatus: 7 }, "is unreachable on"],
+    ["rejects the token", { status: 401 }, "rotate the proxy token"],
+    [
+      "answers 200 with something other than a model list",
+      { status: 200, body: "ok" },
+      "not a valid",
+    ],
+  ] as const)("names the endpoint and next step when the live proxy %s", (_state, curl, hint) => {
+    const { healthy, stderr } = probeHealth(curl);
+
+    expect(healthy).toBe(false);
+    expect(stderr).toContain("/api/tags");
+    expect(stderr).toContain(hint);
+    expect(stderr).not.toContain("Bearer");
+  });
+
+  it("prints nothing when the live proxy serves its model list", () => {
+    expect(probeHealth({ status: 200, body: MODEL_LIST }).stderr).toBe("");
   });
 });

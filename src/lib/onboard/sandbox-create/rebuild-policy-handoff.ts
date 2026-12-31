@@ -17,7 +17,11 @@ import {
 import { isReviewedMessagingChannelPolicyUpgrade } from "../../messaging/channels/policy";
 import { reconcileTeamsOutlookLoginCredentialBinding } from "../../policy/microsoft-login-credential-binding";
 import { parseAndValidateSandboxPolicy } from "../../policy/sandbox-policy-validation";
-import { getCredentialBindingProviders, type InitialSandboxPolicy } from "../initial-policy";
+import {
+  getCredentialBindingProviders,
+  type InitialSandboxPolicy,
+  requireStrictLandlockEnforcement,
+} from "../initial-policy";
 import { cleanupTempDir, createExactTempFileCleanup, secureTempFile } from "../temp-files";
 
 const REBUILD_POLICY_HANDOFF_PREFIX = "nemoclaw-rebuild-policy-handoff";
@@ -268,7 +272,8 @@ function mergeRequestedReplacementNetworkPolicies(
  * win completely outside missing non-root process identity, filesystem access,
  * and network keys required by the selected inference or messaging runtime. A live
  * collision on a required key must already match the selected runtime
- * policy or rebuild stops before deletion. Those bounded image/command
+ * policy or rebuild stops before deletion. A live "strict" Landlock mode is
+ * respelled so OpenShell keeps enforcing it. Those bounded image/command
  * requirements are added only to the replacement create input; they are never
  * persisted as a NemoClaw-owned policy shadow.
  */
@@ -300,6 +305,7 @@ export function mergeReplacementPolicyAccess(
   const replacement = parseOpenShellPolicy(replacementPolicySource).policy as PolicyMapping;
   const processChanged = mergeMissingReplacementProcessIdentity(live, replacement);
   const filesystemChanged = mergeReplacementFilesystemAccess(live, replacement);
+  const landlockChanged = requireStrictLandlockEnforcement(live);
   const networkChanged = mergeRequestedReplacementNetworkPolicies(
     live,
     replacement,
@@ -311,6 +317,7 @@ export function mergeReplacementPolicyAccess(
     normalizedLivePolicySource !== livePolicySource ||
     processChanged ||
     filesystemChanged ||
+    landlockChanged ||
     networkChanged;
   return changed
     ? { changed: true, source: YAML.stringify(live) }

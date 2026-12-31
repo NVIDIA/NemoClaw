@@ -397,6 +397,30 @@ print(module.generate_platform_prerequisites_block(platforms))
     );
   });
 
+  it("writes backslashes in rendered rows verbatim", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "genplatform-"));
+    try {
+      const mdxPath = path.join(tmp, "page.mdx");
+      const output = runPython(`
+${loadGeneratorAs("g")}
+page = pathlib.Path(${JSON.stringify(mdxPath)})
+module.REPO_ROOT = page.parent
+for row in [r"| C:\\Users\\Public |", r"| C:\\new\\temp |"]:
+    page.write_text("<!-- t:begin -->\\nold\\n<!-- t:end -->\\n")
+    module.patch_file(page, "t", row, False)
+    print(page.read_text().split("\\n")[1])
+`);
+      expect(
+        output
+          .trim()
+          .split("\n")
+          .filter((line) => line.startsWith("|")),
+      ).toEqual(["| C:\\Users\\Public |", "| C:\\new\\temp |"]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("exits non-zero for --check on a placeholder owner in the real matrix", () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "genplatform-"));
     const matrixPath = path.join(tmp, "matrix.json");

@@ -113,6 +113,19 @@ If the response cannot fit, the runtime discards it and emits a bounded `output_
 If it cannot write the envelope, the command exits nonzero and reports the write failure on stderr.
 Callers must reject empty, malformed, additional, or unsupported-version stdout.
 
+## Recover an Occupied Thread
+
+If `dcode` reports that a thread is still open in another Deep Code session, close that session and try again.
+If a browser refresh made the other session inaccessible, restart the sandbox to release the thread.
+Restarting the sandbox ends its active sessions:
+
+```bash
+nemo-deepagents <sandbox-name> stop
+nemo-deepagents <sandbox-name> start
+```
+
+The restart preserves workspace files, credentials, and the registry entry.
+
 ## Call a Read-Only MCP Tool
 
 Use `dcode tools call-read-only` when automation must invoke one managed MCP tool without model participation.
@@ -305,11 +318,12 @@ nemo-deepagents <sandbox-name> config get
 ```
 
 NemoClaw generates the initial `config.toml`.
-Native preference saves can update it, and native-home restoration preserves those saved preferences.
+Native preference saves can update it.
+For a managed image, recreation for a verified provider or model change keeps the replacement's generated configuration and retains the previous file in the backup.
 Current images keep managed route and upstream provider metadata in protected files outside the native home.
 NemoClaw parses `config.toml`, removes gateway auth data, and redacts credential-shaped values before printing it.
 `config set` is not supported for Deep Agents sandboxes.
-To change the provider or model without restoring existing preferences, follow [Validate a Different Deep Agents Selection](../../inference/manage-inference/switch-providers#validate-a-different-deep-agents-selection).
+To change the provider or model, follow [Recreate a Deep Agents Sandbox](../../inference/manage-inference/switch-providers#recreate-a-deep-agents-sandbox).
 
 ## Related Topics
 

@@ -36,6 +36,7 @@ PREFIX="07-deepagents-code-headless-inference"
 HEADLESS_TIMEOUT="${DEEPAGENTS_HEADLESS_TIMEOUT:-120}"
 HOSTED_ENDPOINT="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"
 HOSTED_ENDPOINT="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT")"
+DCODE_PROVIDER="$(node --no-warnings "${REPO}/test/e2e/e2e-cloud-experimental/normalize-hosted-endpoint.ts" "$HOSTED_ENDPOINT" --dcode-provider)"
 SKILL_CLI_TIMEOUT_SECONDS=180
 
 ok() { printf '%s\n' "${PREFIX}: OK ($*)"; }
@@ -385,11 +386,11 @@ references_attached_provider_placeholder_key() {
   grep -Eq 'api_key_env[[:space:]]*=[[:space:]]*"NVIDIA_INFERENCE_API_KEY"'
 }
 
-selected_openai_provider_scalar() {
+selected_compatible_provider_scalar() {
   local key="$1"
-  awk -v key="$key" '
+  awk -v key="$key" -v provider="$DCODE_PROVIDER" '
     /^\[\[?[^]]+\]\]?[[:space:]]*$/ {
-      selected = ($0 == "[models.providers.openai]")
+      selected = ($0 == "[models.providers." provider "]")
       next
     }
     selected && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
@@ -411,12 +412,12 @@ selected_openai_provider_scalar() {
 
 references_native_compatible_route() {
   local configured_endpoint
-  configured_endpoint="$(selected_openai_provider_scalar base_url)"
+  configured_endpoint="$(selected_compatible_provider_scalar base_url)"
   [ "$configured_endpoint" = "$HOSTED_ENDPOINT" ]
 }
 
 references_compatible_provider_placeholder_key() {
-  [ "$(selected_openai_provider_scalar api_key_env)" = "COMPATIBLE_API_KEY" ]
+  [ "$(selected_compatible_provider_scalar api_key_env)" = "COMPATIBLE_API_KEY" ]
 }
 
 configured_inference_route_contract() {

@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   approvalPackageSources,
   nonInteractivePackageSource,
+  threadOwnershipPackageSource,
 } from "../../helpers/langchain-deepagents-code-patch-fixture";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
@@ -117,7 +118,7 @@ from urllib.parse import urlparse
 _dotenv_loaded_values = {}
 
 def _get_provider_kwargs(provider, *, model_name=None): return {}
-def _load_dotenv(*, start_path=None, refresh_loaded=False): return False
+def _load_dotenv(*, start_path=None, refresh_loaded=False, capture_user_langsmith=False): return False
 def _parse_interpreter_ptc(raw): return raw
 def _preview_dotenv_environ(*, start_path=None): return {}
 def _tracing_enabled(): return False
@@ -326,6 +327,7 @@ class HooksManager:
     def inert(cls): return cls()
 `,
   "client/non_interactive.py": nonInteractivePackageSource,
+  "thread_ownership.py": threadOwnershipPackageSource,
 };
 
 interface PatchFixture {

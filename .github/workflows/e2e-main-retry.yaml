@@ -23,8 +23,8 @@ jobs:
       github.event.workflow_run.status == 'completed' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.path == '.github/workflows/e2e.yaml' &&
-      github.event.workflow_run.display_title == 'E2E main' &&
-      github.event.workflow_run.head_branch == 'main' &&
+      ((github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.display_title == 'E2E main') ||
+      (github.event.workflow_run.head_branch == 'v0' && github.event.workflow_run.display_title == 'E2E v0')) &&
       github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw' &&
       github.event.workflow_run.run_attempt >= 1 &&
       github.event.workflow_run.run_attempt <= 3
@@ -81,7 +81,7 @@ jobs:
       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.path == '.github/workflows/e2e.yaml' &&
       startsWith(github.event.workflow_run.display_title, 'E2E ') &&
-      github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'v0') &&
       github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw'
       }}
     runs-on: ubuntu-latest

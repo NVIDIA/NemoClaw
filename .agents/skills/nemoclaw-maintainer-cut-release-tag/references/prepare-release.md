@@ -23,7 +23,7 @@ npm run release:plan -- --version vX.Y.Z \
   --exception "<plain-language reason>"
 ```
 
-Do not pass `--exception` without a historical candidate. Do not select current `origin/main` with an
+Do not pass `--exception` without a historical candidate. Do not select current `origin/v0` with an
 exception.
 
 The script writes `../nemoclaw-release-vX.Y.Z/plan.json`. Show the maintainer:
@@ -36,13 +36,13 @@ The script writes `../nemoclaw-release-vX.Y.Z/plan.json`. Show the maintainer:
 
 After later reads of remote state, keep this candidate when all of these remain true:
 
-- the candidate is still an ancestor of `origin/main`;
+- the candidate is still an ancestor of `origin/v0`;
 - the previous release tag still peels to the commit recorded in the plan;
 - the candidate's release entry remains valid, or the historical plan retains its explicit
   release-entry exception; and
 - the candidate's own required evidence remains valid.
 
-New commits on `main` do not invalidate that plan. A managed documentation PR or branch for a later
+New commits on `v0` do not invalidate that plan. A managed documentation PR or branch for a later
 commit does not invalidate it either. Regenerate the plan only when the release range, version, or
 candidate must change.
 

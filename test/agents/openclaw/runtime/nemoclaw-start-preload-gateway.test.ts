@@ -84,7 +84,11 @@ describe("nemoclaw-start persistent gateway log hardening", () => {
   const src = fs.readFileSync(START_SCRIPT, "utf-8");
   function persistentLogFunction(root: string, gatewayLog: string): string {
     return extractShellFunctionFromSource(src, "start_persistent_gateway_log_mirror")
-      .replaceAll("/sandbox/.openclaw/logs", path.join(root, "logs"))
+      .replace(
+        "('sandbox', '.openclaw', 'logs')",
+        JSON.stringify([...fs.realpathSync(root).split("/").filter(Boolean), "logs"]),
+      )
+      .replaceAll("/tmp/nemoclaw-log-mirror", path.join(root, "mirror-ready"))
       .replaceAll("/tmp/gateway.log", gatewayLog);
   }
 
@@ -127,7 +131,7 @@ describe("nemoclaw-start persistent gateway log hardening", () => {
       fs.symlinkSync(tmpDir, path.join(tmpDir, "logs"));
       const unsafe = spawnSync("bash", [scriptPath], { encoding: "utf-8", timeout: 5000 });
       expect(unsafe.status).not.toBe(0);
-      expect(unsafe.stderr).toContain("refusing symlinked persistent log directory");
+      expect(unsafe.stderr).toContain("refusing unsafe persistent log directory");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

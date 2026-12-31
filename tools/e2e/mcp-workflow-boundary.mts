@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
 
 import YAML from "yaml";
@@ -59,7 +60,7 @@ const DEV_ARTIFACT_TRUSTED_CHECKOUT = ".trusted-openshell-dev-artifact";
 const DEV_ARTIFACT_COPY_HELPER = ".github/scripts/copy-openshell-dev-asset.sh";
 const DEV_ARTIFACT_TOOL_PATHS =
   "scripts/install-openshell.sh\ntools/e2e/openshell-dev-artifact.mts\n";
-const DEV_ARTIFACT_TRUSTED_PATHS = `.github/actions/setup-reviewed-npm\nci/reviewed-npm-audit.json\nscripts/lib/npm-diagnostics.sh\nscripts/lib/reviewed-npm-audit.mts\n${DEV_ARTIFACT_TOOL_PATHS}`;
+const DEV_ARTIFACT_TRUSTED_PATHS = `.github/actions/setup-reviewed-npm\nci/reviewed-npm-audit.json\nscripts/lib/npm-diagnostics.sh\nscripts/lib/reviewed-npm-audit.mts\n${DEV_ARTIFACT_TOOL_PATHS}scripts/patch-bundled-npm-tar.mts\nscripts/lib/bundled-npm-package.mts\nscripts/lib/patch-npm-archive-ingress.mts\nscripts/lib/managed-archive.mts\nscripts/lib/managed-tar8.mts\nscripts/lib/npm-tar8-migration.mts\nscripts/lib/validate-managed-archive.py\n`;
 const DEV_ARTIFACT_SHARD_TRUSTED_PATHS = `${DEV_ARTIFACT_COPY_HELPER}\n.github/scripts/docker-auth-cleanup.sh\n${DEV_ARTIFACT_TOOL_PATHS}`;
 const DEV_ARTIFACT_TRUSTED_TOOL = `\${{ github.workspace }}/${DEV_ARTIFACT_TRUSTED_CHECKOUT}/${DEV_ARTIFACT_TOOL}`;
 const DEV_ARTIFACT_TRUSTED_COPY_HELPER = `\${{ github.workspace }}/${DEV_ARTIFACT_TRUSTED_CHECKOUT}/${DEV_ARTIFACT_COPY_HELPER}`;
@@ -88,7 +89,7 @@ const CREDENTIAL_WINDOW_FILE = `test/e2e/live/${CREDENTIAL_WINDOW_ID}.test.ts`;
 const CREDENTIAL_WINDOW_ARTIFACT_DIR = `e2e-artifacts/live/openshell-credential-generation-window/${MATRIX_RUNTIME_PROVIDER_EXPRESSION}`;
 const CREDENTIAL_WINDOW_RUN_STEP = "Run OpenShell credential generation-window live test";
 const CREDENTIAL_WINDOW_JOB_CONDITION =
-  "${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}";
+  "${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}";
 const REVIEWED_SUPERVISOR_IMAGE = "${{ needs.generate-matrix.outputs.openshell_supervisor_image }}";
 const REVIEWED_RUNTIME_PROVENANCE =
   "${{ needs.generate-matrix.outputs.openshell_runtime_provenance }}";
@@ -275,7 +276,7 @@ function validateJobIdentity(
     requireEqual(
       errors,
       job.if,
-      "${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}",
+      "${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}",
       "mcp-bridge must use the trusted execution plan",
     );
   } else {
@@ -444,6 +445,9 @@ function validateJobExecution(
   }
 
   const cloudflaredEnv = asRecord(cloudflared.env);
+  if (cloudflared.if !== undefined) {
+    errors.push(`${jobName} must install cloudflared unconditionally`);
+  }
   requireEqual(
     errors,
     cloudflaredEnv.CLOUDFLARED_VERSION,
@@ -644,7 +648,7 @@ function validateJobExecution(
     requireEqual(
       errors,
       reviewedNpm.uses,
-      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2",
+      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd",
       "mcp-bridge-dev must install reviewed npm from the immutable trusted action",
     );
     if (
@@ -995,6 +999,10 @@ function validateCredentialWindowJob(
   const scan = namedStep(job, "Scan credential-window artifacts for fixture credentials");
   const upload = namedStep(job, "Upload credential-window artifacts");
 
+  if (cloudflared.if !== undefined) {
+    errors.push(`${CREDENTIAL_WINDOW_JOB} must install cloudflared unconditionally`);
+  }
+
   if (
     !/^NVIDIA\/NemoClaw\/\.github\/actions\/prepare-e2e@[0-9a-f]{40}$/u.test(asString(prepare.uses))
   ) {
@@ -1137,7 +1145,9 @@ export function validateMcpOpenShellWorkflowBoundary(
 ): string[] {
   const errors: string[] = [];
   const workflowText = fs.readFileSync(workflowPath, "utf8");
-  const workflow = asRecord(YAML.parse(workflowText));
+  const expanded = expandPublicFixtureConsumers(YAML.parse(workflowText));
+  errors.push(...expanded.errors);
+  const workflow = asRecord(expanded.workflow);
   const jobs = asRecord(workflow.jobs);
   const canonicalDockerAuth = namedStep(asRecord(jobs.live), "Authenticate to Docker Hub");
   const inputs = asRecord(asRecord(asRecord(workflow.on).workflow_dispatch).inputs);

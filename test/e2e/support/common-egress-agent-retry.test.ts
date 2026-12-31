@@ -3,10 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  runHermesAgentAssertionRetry,
-  runOpenClawAgentAssertionRetry,
-} from "../live/common-egress-agent-helpers.ts";
+import { runOpenClawAgentAssertionRetry } from "../live/common-egress-agent-helpers.ts";
 
 describe("common egress agent retry", () => {
   it("records OpenClaw success after the required scope recovery", async () => {
@@ -133,36 +130,5 @@ describe("common egress agent retry", () => {
     expect(result.evidence.attempts).toEqual([
       expect.objectContaining({ reconciled: false, retryScheduled: false }),
     ]);
-  });
-
-  it("records a deterministic Hermes failure without retrying", async () => {
-    const onEvidence = vi.fn();
-    const run = vi.fn().mockResolvedValue({ passed: false, failureClass: "deterministic" });
-
-    const result = await runHermesAgentAssertionRetry({
-      attempts: 3,
-      delayMs: () => 0,
-      onEvidence,
-      run,
-    });
-
-    expect(result.outcome).toBe("failed");
-    expect(run).toHaveBeenCalledOnce();
-    expect(onEvidence).toHaveBeenCalledWith({
-      schemaVersion: 1,
-      operation: "common-egress.hermes-agent",
-      owner: "hermes-agent",
-      idempotence: "read-only",
-      maxAttempts: 3,
-      outcome: "failed-no-retry",
-      attempts: [
-        {
-          attempt: 1,
-          outcome: "failed",
-          failureClass: "deterministic",
-          retryScheduled: false,
-        },
-      ],
-    });
   });
 });

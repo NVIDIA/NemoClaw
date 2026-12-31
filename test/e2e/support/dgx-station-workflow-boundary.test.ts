@@ -46,7 +46,7 @@ describe("Station workflow authorization and ownership", () => {
     ["permissions", { contents: "write", "id-token": "write" }, "only source read"],
     [
       "concurrency",
-      { group: "jetson-nvmap-gpu-dispatch", "cancel-in-progress": true },
+      { group: "other-hardware-job-dispatch", "cancel-in-progress": true },
       "own queue",
     ],
     [
@@ -80,10 +80,10 @@ describe("Station workflow authorization and ownership", () => {
     [1, "if", "false", "reviewed Node setup"],
     [2, "uses", "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@main", "npm immutably"],
     [2, "if", "false", "npm immutably"],
-    [3, "env", { DGX_STATION_DISPATCH_URL: "${{ vars.JETSON_DISPATCH_URL }}" }, "own URL variable"],
+    [3, "env", { DGX_STATION_DISPATCH_URL: "${{ vars.OTHER_DISPATCH_URL }}" }, "own URL variable"],
     [3, "run", "bash install.sh", "fixed controller client"],
     [4, "if", "success()", "failure and cancellation"],
-    [4, "with", { name: "e2e-jetson-nvmap-gpu" }, "own namespace"],
+    [4, "with", { name: "e2e-other-hardware-job" }, "own namespace"],
   ])("rejects an unsafe controller step %s %s", (index, field, value, expected) => {
     const workflow = readWorkflow();
     const job = (workflow.jobs as Record<string, { steps: Record<string, unknown>[] }>)[

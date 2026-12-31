@@ -131,7 +131,9 @@ it("retains the trusted controller credential and artifact boundary", () => {
 
 it("selects automatic catalogue targets when their shared installer changes", () => {
   expect(catalogueTargetsForChangedFiles(["scripts/install-openshell.sh"])).toEqual(
-    E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference"),
+    E2E_TARGET_CATALOGUE.filter(
+      (target) => !target.explicitOnly && target.profile !== "hosted-inference",
+    ),
   );
 });
 
@@ -167,6 +169,18 @@ describe("OpenRouter workflow credential boundary", () => {
       candidate: "candidate-sha",
       approved: "true",
       allowed: true,
+    },
+    {
+      name: "v0 dispatch",
+      ref: "refs/heads/v0",
+      workflowRef: "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0",
+      allowed: true,
+    },
+    {
+      name: "mismatched v0 ref with main workflow",
+      ref: "refs/heads/v0",
+      workflowRef: "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main",
+      allowed: false,
     },
     {
       name: "branch dispatch",

@@ -7,8 +7,12 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { textContainsHighConfidenceCredential } from "../../security/credential-filter.js";
+import {
+  textContainsCredential,
+  textContainsHighConfidenceCredential,
+} from "../../security/credential-filter.js";
 import { withoutOpenClawSqliteMachineAuthority } from "./openclaw-sqlite-sanitizer.js";
+import { inspectExtractedOpenClawDatabase } from "./sqlite-credential-scan.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -16,6 +20,83 @@ function databasePath(): string {
   const directory = mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openclaw-state-"));
   temporaryDirectories.push(directory);
   return path.join(directory, "openclaw.sqlite");
+}
+
+function sanitizedBytes(original: Buffer): Buffer {
+  const result = withoutOpenClawSqliteMachineAuthority(original);
+  expect(result).toBeInstanceOf(Buffer);
+  return result as Buffer;
+}
+
+function scanForCredential(bytes: Buffer): boolean | null {
+  const scanRoot = path.dirname(databasePath());
+  writeFileSync(path.join(scanRoot, "openclaw.sqlite"), bytes, { mode: 0o600 });
+  return inspectExtractedOpenClawDatabase(scanRoot, "openclaw.sqlite");
+}
+
+function execAndMemoryState(
+  options: {
+    approvals?: Record<string, unknown>;
+    approvalsKey?: string;
+    otherPluginIds?: string[];
+    otherNamespaces?: string[];
+    rawApprovals?: string;
+    rawProvenance?: string;
+  } = {},
+) {
+  const sourcePath = databasePath();
+  const source = new DatabaseSync(sourcePath);
+  source.exec(`
+    PRAGMA secure_delete = ON;
+    CREATE TABLE exec_approvals_config (
+      config_key TEXT NOT NULL PRIMARY KEY,
+      raw_json TEXT NOT NULL,
+      has_socket_token INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE plugin_state_entries (
+      plugin_id TEXT NOT NULL,
+      namespace TEXT NOT NULL,
+      entry_key TEXT NOT NULL,
+      value_json TEXT NOT NULL,
+      PRIMARY KEY (plugin_id, namespace, entry_key)
+    ) STRICT;
+  `);
+  const approvals = options.approvals ?? {
+    version: 1,
+    socket: { path: "/run/exec.sock", token: "private-exec-socket-token" },
+    agents: { main: { allowlist: [{ pattern: "/usr/bin/git" }] } },
+  };
+  source
+    .prepare("INSERT INTO exec_approvals_config VALUES (?, ?, ?)")
+    .run(
+      options.approvalsKey ?? "current",
+      options.rawApprovals ?? `${JSON.stringify(approvals, null, 2)}\n`,
+      1,
+    );
+  const insert = source.prepare("INSERT INTO plugin_state_entries VALUES (?, ?, ?, ?)");
+  const provenance = {
+    version: 1,
+    fileHash: "a".repeat(64),
+    originClass: "agent",
+    observedAt: 1_700_000_000_000,
+    sessionId: "session-1",
+    sessionKey: "agent:main:main",
+    reservationId: "res-1",
+  };
+  insert.run(
+    "core:memory-artifact-provenance",
+    "workspace-files",
+    "a",
+    options.rawProvenance ?? JSON.stringify(provenance),
+  );
+  for (const pluginId of options.otherPluginIds ?? []) {
+    insert.run(pluginId, "workspace-files", "b", JSON.stringify(provenance));
+  }
+  for (const namespace of options.otherNamespaces ?? []) {
+    insert.run("core:memory-artifact-provenance", namespace, "c", JSON.stringify(provenance));
+  }
+  source.close();
+  return { original: readFileSync(sourcePath), approvals, provenance };
 }
 
 afterEach(() => {
@@ -76,6 +157,76 @@ describe("OpenClaw SQLite archive sanitation", () => {
       summary: "keep me",
     });
     inspection.close();
+  });
+
+  it("removes the exec approvals socket token and the memory provenance session key", () => {
+    const { original, approvals, provenance } = execAndMemoryState({
+      otherPluginIds: ["other-plugin"],
+      otherNamespaces: ["other-namespace"],
+    });
+    expect(textContainsCredential(original.toString("utf8"))).toBe(true);
+
+    const sanitized = sanitizedBytes(original);
+    expect(sanitized.byteLength).toBe(original.byteLength);
+    const sanitizedPath = databasePath();
+    writeFileSync(sanitizedPath, sanitized, { flag: "wx", mode: 0o600 });
+    const inspection = new DatabaseSync(sanitizedPath, { readOnly: true });
+    try {
+      const row = inspection
+        .prepare("SELECT raw_json, has_socket_token FROM exec_approvals_config")
+        .get();
+      expect(row?.has_socket_token).toBe(0);
+      expect(JSON.parse(String(row?.raw_json))).toEqual({
+        version: 1,
+        socket: { path: "/run/exec.sock" },
+        agents: approvals.agents,
+      });
+      const entries = inspection
+        .prepare(
+          "SELECT plugin_id, namespace, value_json FROM plugin_state_entries ORDER BY plugin_id, namespace",
+        )
+        .all()
+        .map((entry) => [entry.plugin_id, entry.namespace, JSON.parse(String(entry.value_json))]);
+      const { sessionKey: _removed, ...expectedCoreProvenance } = provenance;
+      expect(entries).toEqual([
+        ["core:memory-artifact-provenance", "other-namespace", provenance],
+        ["core:memory-artifact-provenance", "workspace-files", expectedCoreProvenance],
+        ["other-plugin", "workspace-files", provenance],
+      ]);
+    } finally {
+      inspection.close();
+    }
+  });
+
+  it("leaves no OpenClaw credential finding after removing the socket token and session key", () => {
+    const { original } = execAndMemoryState();
+    expect(scanForCredential(original)).toBe(true);
+
+    expect(scanForCredential(sanitizedBytes(original))).toBe(false);
+  });
+
+  it.each([
+    [
+      "malformed exec approvals JSON",
+      { rawApprovals: '{"socket":{"token":"private-exec-socket-token"' },
+    ],
+    ["malformed memory provenance JSON", { rawProvenance: '{"sessionKey":"agent:main:main"' }],
+    ["non-current exec approvals config key", { approvalsKey: "backup" }],
+    [
+      "unrelated credential in exec approvals JSON",
+      {
+        approvals: {
+          version: 1,
+          socket: { path: "/run/exec.sock", token: "private-exec-socket-token" },
+          agents: { main: { apiKey: "private-example-value" } },
+        },
+      },
+    ],
+    ["unrelated plugin session key", { otherPluginIds: ["other-plugin"] }],
+    ["unrelated provenance namespace session key", { otherNamespaces: ["other-namespace"] }],
+  ])("keeps credential findings fail-closed for %s", (_label, options) => {
+    const { original } = execAndMemoryState(options);
+    expect(scanForCredential(sanitizedBytes(original))).toBe(true);
   });
 
   it("fails closed for a malformed database", () => {

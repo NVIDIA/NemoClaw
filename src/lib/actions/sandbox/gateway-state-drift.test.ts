@@ -18,6 +18,8 @@ const registry = requireDist("../../state/registry.js");
 const crossPortRegistry = requireDist("../../state/registry/cross-port.js");
 const gatewaySelect = requireDist("./gateway-select.js");
 const gatewayState: GatewayStateModule = requireDist("./gateway-state.js");
+const failureClassifier = requireDist("./gateway-failure-classifier.js");
+const orphanDetection = requireDist("../../domain/maintenance/orphan-detection.js");
 
 const driftIssue: OpenShellStateRpcIssue = {
   kind: "image_drift",
@@ -169,30 +171,53 @@ describe("sandbox gateway state drift guard", () => {
     expect(captureOpenshellSpy).not.toHaveBeenCalled();
   });
 
-  it("preserves a local registry entry when a healthy named gateway still lacks the sandbox", async () => {
-    detectPreflightIssueSpy.mockReturnValue(null);
-    getSandboxSpy.mockReturnValue({
-      name: "alpha",
-      gatewayName: "nemoclaw",
-      gatewayPort: 8080,
-    });
-    captureOpenshellSpy.mockReturnValue({
-      status: 1,
-      output: `Error: code: 'Some requested entity was not found', message: "sandbox not found"`,
-    });
-    getNamedGatewayLifecycleStateSpy.mockResolvedValue({
-      state: "healthy_named",
-      status: "Gateway: nemoclaw\nStatus: Connected",
-    });
+  it.each([
+    ["none", null, "run `nemoclaw alpha destroy` to remove the stale local entry"],
+    [
+      "resumable",
+      orphanDetection.interruptedRebuildRemediation("nemoclaw", "alpha"),
+      "Run `nemoclaw alpha rebuild --yes` to recreate it from that backup.",
+    ],
+    [
+      "unverified",
+      orphanDetection.unverifiedRebuildRecoveryRemediation(
+        "nemoclaw",
+        "alpha",
+        "Marker is damaged.",
+      ),
+      "kept recovery state that could not be verified: Marker is damaged.",
+    ],
+  ])(
+    "preserves a missing sandbox's registry entry with %s retained recovery guidance (#14323)",
+    async (_kind, recoveryLine, expected) => {
+      detectPreflightIssueSpy.mockReturnValue(null);
+      getSandboxSpy.mockReturnValue({ name: "alpha", gatewayName: "nemoclaw", gatewayPort: 8080 });
+      captureOpenshellSpy.mockReturnValue({
+        status: 1,
+        output: `Error: code: 'Some requested entity was not found', message: "sandbox not found"`,
+      });
+      getNamedGatewayLifecycleStateSpy.mockResolvedValue({
+        state: "healthy_named",
+        status: "Gateway: nemoclaw\nStatus: Connected",
+      });
+      vi.spyOn(failureClassifier, "getMissingSandboxRetainedRecoveryGuidance").mockReturnValue(
+        recoveryLine,
+      );
 
-    await expect(gatewayState.ensureLiveSandboxOrExit("alpha")).rejects.toThrow("process.exit(1)");
+      await expect(gatewayState.ensureLiveSandboxOrExit("alpha")).rejects.toThrow(
+        "process.exit(1)",
+      );
 
-    const output = errorSpy.mock.calls.flat().join("\n");
-    expect(output).toContain("Your local registry entry has been preserved — nothing was removed.");
-    expect(output).toContain("nemoclaw alpha rebuild --yes");
-    expect(output).toContain("nemoclaw alpha destroy");
-    expect(removeSandboxSpy).not.toHaveBeenCalled();
-  });
+      const output = errorSpy.mock.calls.flat().join("\n");
+      expect(output).toContain(
+        "Your local registry entry has been preserved — nothing was removed.",
+      );
+      expect(output).toContain(expected);
+      // Destroy advice would abandon retained recovery state.
+      expect(output.includes("to remove the stale local entry")).toBe(recoveryLine === null);
+      expect(removeSandboxSpy).not.toHaveBeenCalled();
+    },
+  );
 
   it("preserves registry state and prints deterministic guidance after targeting the owning gateway (#2276)", async () => {
     vi.stubEnv("NEMOCLAW_NON_INTERACTIVE", "1");

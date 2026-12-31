@@ -315,6 +315,7 @@ fi
 
 describe("llama.cpp image publication evidence verifier", () => {
   it.each([
+    ["refs/heads/v0", 0],
     [execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim(), 0],
     ["refs/heads/fix/issue-12285-wsl-transport", 1],
     ["0".repeat(40), 1],

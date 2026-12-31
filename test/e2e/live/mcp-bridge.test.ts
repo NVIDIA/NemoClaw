@@ -23,6 +23,7 @@ import { type SandboxClient, trustedSandboxShellScript } from "../fixtures/clien
 import { test as e2eTest, expect } from "../fixtures/e2e-test.ts";
 import { MCP_BRIDGE_TEST_CREDENTIALS } from "../fixtures/mcp-bridge-credentials.ts";
 import { redactString } from "../fixtures/redaction.ts";
+import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
 import {
   type McpBridgeShard,
   resolveMcpBridgeE2eScope,
@@ -38,11 +39,9 @@ import {
 } from "./mcp-bridge-cleanup.ts";
 import {
   assertHermesMcpHttpResponse,
-  buildHermesMcpChatProbeScript,
   buildHermesMcpRuntimeDiagnosticsScript,
   captureHermesMcpLifecycleFailure,
   readHermesGatewayIdentity,
-  HERMES_MCP_FAILURE_CAPTURE_BYTES,
 } from "./mcp-bridge-hermes-http.ts";
 import {
   assertHermesConfig,
@@ -60,9 +59,9 @@ import {
 import { MCP_BRIDGE_PHASES } from "./mcp-bridge-phases.ts";
 import {
   DEEPAGENTS_MCP_DENIED_TOOL_PROBE,
-  HERMES_MCP_ENV_LOAD_COMMANDS,
   HERMES_MCP_DENIED_TOOL_PROBE,
   captureRejectedOpenClawCredentialAliasState,
+  runMcpAdapterToolCall,
   addBridgeAndReadStatus,
   readConcurrentMcpStatusAndConfirmHermesRegistration,
   MCP_BRIDGE_DENIED_TOOL_NAME,
@@ -74,7 +73,6 @@ import {
   rebuildWithoutMcpHostSecret,
   retryOpenClawBaselineScopeOnboardFailure,
   retryAfterConcurrentAddTransientFailure,
-  retryHermesGatewayDraining,
 } from "./mcp-bridge-reliability.ts";
 import {
   buildMcpDnsRebindingProbeScript,
@@ -508,63 +506,25 @@ async function assertRealAdapterToolCall(
     otherEndpoint?: Awaited<ReturnType<typeof startFakeMcpHttpsServer>>;
     deniedTool?: string;
     mcpUrl?: string;
+    artifacts?: Pick<ArtifactSink, "writeJson"> | undefined;
   },
 ): Promise<void> {
   const before = fakeMcp.requests.filter((request) => request.rpcMethod === "tools/call").length;
   const otherCallsBefore = options.otherEndpoint?.requests.filter(
     (request) => request.rpcMethod === "tools/call",
   ).length;
-  const prompt = `Call the fake MCP tool exactly once with challenge ${TOOL_CHALLENGE} and return its result verbatim.`;
-  const hermesPayload = JSON.stringify({
+  const { result, redactionValues } = await runMcpAdapterToolCall(host, sandbox, {
+    ...options,
+    toolChallenge: TOOL_CHALLENGE,
     model: COMPATIBLE_MODEL,
-    messages: [{ role: "user", content: prompt }],
-    max_tokens: 256,
+    noToolCall: () =>
+      fakeMcp.requests.filter((request) => request.rpcMethod === "tools/call").length === before &&
+      options.otherEndpoint?.requests.filter((request) => request.rpcMethod === "tools/call")
+        .length === otherCallsBefore,
   });
-  // ShellProbe redacts these values before it returns command output or writes
-  // artifacts. The HTTP assertion redacts them again before Vitest formats a
-  // bounded failure preview.
-  const hermesRedactionValues = [
-    HOST_SECRET,
-    ROTATED_HOST_SECRET,
-    COMPATIBLE_KEY,
-    TOOL_CHALLENGE,
-    prompt,
-    hermesPayload,
-  ];
-  const command =
-    options.agent === "openclaw"
-      ? `nemoclaw-start openclaw agent --agent main --json --thinking off --session-id ${shellQuote(`mcp-e2e-native-${options.artifactName}`)} -m ${shellQuote(prompt)}`
-      : options.agent === "hermes"
-        ? [
-            ...HERMES_MCP_ENV_LOAD_COMMANDS,
-            buildHermesMcpChatProbeScript(hermesPayload, options.resultToken),
-          ].join("\n")
-        : `nemoclaw-start dcode -n ${JSON.stringify(prompt)}`;
-  const runToolCall = (artifactName: string) =>
-    sandbox.execShell(
-      options.sandboxName,
-      trustedSandboxShellScript(["set -eu", command].join("\n")),
-      {
-        artifactName,
-        env: buildAvailabilityProbeEnv(),
-        captureLimitBytes:
-          options.agent === "hermes" ? HERMES_MCP_FAILURE_CAPTURE_BYTES : undefined,
-        redactionValues: options.agent === "hermes" ? hermesRedactionValues : [],
-        timeoutMs: 5 * 60_000,
-      },
-    );
-  const initialResult = await runToolCall(options.artifactName);
-  const result =
-    options.agent === "hermes"
-      ? await retryHermesGatewayDraining({
-          initialResult,
-          retry: (attempt) =>
-            runToolCall(`${options.artifactName}-gateway-draining-retry-${attempt}`),
-        })
-      : initialResult;
   const assertResponse =
     options.agent === "hermes"
-      ? () => assertHermesMcpHttpResponse(result, hermesRedactionValues)
+      ? () => assertHermesMcpHttpResponse(result, redactionValues)
       : () => {
           expectExitZero(result, `${options.agent} real MCP tool call`);
           expect(resultText(result)).toContain(options.resultToken);
@@ -614,6 +574,7 @@ async function replaceBridgeCredentialConservatively(
   adapter: McpAdapter,
   sandboxName: string,
   mcpUrl: string,
+  artifacts?: Pick<ArtifactSink, "writeJson">,
 ): Promise<void> {
   const artifactPrefix =
     adapter === "openclaw-config"
@@ -649,6 +610,7 @@ async function replaceBridgeCredentialConservatively(
     agent,
     sandboxName,
     mcpUrl,
+    artifacts,
     resultToken: `MCP_AUTH_REWRITE_OK::${TOOL_CHALLENGE}`,
     expectedSecret: HOST_SECRET,
     artifactName: `${artifactPrefix}-real-mcp-tool-call-after-nonrotating-restart`,
@@ -964,7 +926,7 @@ test(
           `body='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
           "rm -f /tmp/nemoclaw-mcp-denied.out /tmp/nemoclaw-mcp-denied.err",
           "set +e",
-          `code="$(curl -sS -o /tmp/nemoclaw-mcp-denied.out -w '%{http_code}' -X POST ${JSON.stringify(mcpUrl)} -H 'content-type: application/json' -H 'authorization: Bearer openshell:resolve:env:FAKE_MCP_SECRET' --data "$body" 2>/tmp/nemoclaw-mcp-denied.err)"`,
+          `code="$(curl -sS --user-agent ${shellQuote(PUBLIC_FIXTURE_USER_AGENT)} -o /tmp/nemoclaw-mcp-denied.out -w '%{http_code}' -X POST ${JSON.stringify(mcpUrl)} -H 'content-type: application/json' -H 'authorization: Bearer openshell:resolve:env:FAKE_MCP_SECRET' --data "$body" 2>/tmp/nemoclaw-mcp-denied.err)"`,
           "curl_rc=$?",
           "set -e",
           "cat /tmp/nemoclaw-mcp-denied.out 2>/dev/null || true",
@@ -1406,6 +1368,7 @@ mcpBridgeShardTest("deepagents")(
     progress.phase("exercise lifecycle and confirm Deep Agents bridge removal");
     await assertRealAdapterToolCall(host, sandbox, fakeMcp, {
       ...bridge,
+      artifacts,
       resultToken: MCP_RESULT,
       artifactName: "deepagents-real-mcp-tool-call-initial",
       deniedTool: MCP_BRIDGE_DENIED_TOOL_NAME,
@@ -1414,6 +1377,7 @@ mcpBridgeShardTest("deepagents")(
     await restartBridgeWithoutHostSecret(host, sandboxName, "deepagents");
     await assertRealAdapterToolCall(host, sandbox, fakeMcp, {
       ...bridge,
+      artifacts,
       resultToken: MCP_RESULT,
       artifactName: "deepagents-real-mcp-tool-call-after-restart",
       deniedTool: MCP_BRIDGE_DENIED_TOOL_NAME,
@@ -1426,9 +1390,11 @@ mcpBridgeShardTest("deepagents")(
       "deepagents-config",
       sandboxName,
       mcpUrl,
+      artifacts,
     );
     await assertRealAdapterToolCall(host, sandbox, fakeMcp, {
       ...bridge,
+      artifacts,
       resultToken: MCP_RESULT,
       artifactName: "deepagents-real-mcp-tool-call-after-credential-rotation",
       expectedSecret: ROTATED_HOST_SECRET,
@@ -1469,6 +1435,7 @@ mcpBridgeShardTest("deepagents")(
       );
       await assertRealAdapterToolCall(host, sandbox, fakeMcp, {
         ...bridge,
+        artifacts,
         resultToken: MCP_RESULT,
         artifactName: `${prefix}-real-mcp-tool-call-after-rebuild`,
         expectedSecret: ROTATED_HOST_SECRET,

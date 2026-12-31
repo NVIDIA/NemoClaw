@@ -46,4 +46,5 @@
 /.github/                           @NVIDIA/nemoclaw-maintainer
 /ci/                                @NVIDIA/nemoclaw-maintainer
 /ci/npm-audit-exceptions.json       @NVIDIA/nemoclaw-security @NVIDIA/nemoclaw-maintainer
+/ci/npm-audit-exceptions-tar8.json  @NVIDIA/nemoclaw-security @NVIDIA/nemoclaw-maintainer
 /scripts/lib/reviewed-npm-audit.mts @NVIDIA/nemoclaw-security @NVIDIA/nemoclaw-maintainer

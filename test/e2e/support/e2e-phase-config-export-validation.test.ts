@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,15 +8,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  EXPECTED_NATIVE_SETTINGS,
-  PINNED_CONSUMER_EVIDENCE,
   IMAGE_REF,
   POLICY,
-  document,
   instance,
-  manifest,
-  searchConsumerEvidence,
-  sourceProfile,
   SECRET,
   ENCODED_SECRET,
   DIAGNOSTIC_SECRET_REPRESENTATIONS,
@@ -26,238 +19,32 @@ import {
   INTERNAL_TRANSPORT_REPRESENTATIONS,
 } from "./config-export-consumer-evidence-fixture.ts";
 import { ArtifactSink } from "../fixtures/artifacts.ts";
-import { CleanupRegistry } from "../fixtures/cleanup.ts";
 import { HostCliClient } from "../fixtures/clients/host.ts";
 import {
   CONFIG_EXPORT_EVIDENCE_CONTRACT,
-  type ConfigExportDocument,
   type ConfigExportEvidenceEnvelope,
-  type ConfigExportValidationDependencies,
-  ConfigExportValidationPhaseFixture,
   parseConfigExport,
-} from "../fixtures/phases/config-export-validation.ts";
+} from "../live/config-export/config-export-validation.ts";
 import { startTestProgress } from "../fixtures/progress.ts";
-import { SecretStore } from "../fixtures/secrets.ts";
-import { ShellProbe, type ShellProbeResult } from "../fixtures/shell-probe.ts";
-import { listTargets } from "../registry/registry.ts";
-import type { TargetDefinition } from "../registry/types.ts";
+import { ShellProbe } from "../fixtures/shell-probe.ts";
 
-const SOURCE_REVISION = "b".repeat(40);
-const createdDirectories: string[] = [];
-const artifactDirectories: string[] = [];
+import {
+  SOURCE_REVISION,
+  createdDirectories,
+  artifactDirectories,
+  document,
+  serialized,
+  sha256,
+  target,
+  dependencies,
+  successfulHost,
+  refusalHost,
+  fixture,
+  captureFailure,
+  cleanupFixtureDirectories,
+} from "./config-export-phase-test-fixture.ts";
 
-function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function target(expectation: TargetDefinition["configExport"]["expectation"]): TargetDefinition {
-  return {
-    ...listTargets().find((entry) => entry.id === "ubuntu-repo-cloud-openclaw")!,
-    configExport:
-      expectation === "expected-refusal"
-        ? { expectation, failureCategory: "unsupported" }
-        : { expectation },
-  };
-}
-
-function dependencies(
-  options: {
-    agent?: "openclaw" | "hermes";
-    searchProvider?: "brave" | "tavily";
-    credentialRefs?: string[];
-    features?: Record<string, unknown>;
-    parsedDocument?: ConfigExportDocument;
-    removeDirectory?: (directory: string) => void;
-  } = {},
-): ConfigExportValidationDependencies {
-  return {
-    closeFile: fs.closeSync,
-    inspectFile: (filePath) => {
-      const stat = fs.lstatSync(filePath);
-      return {
-        device: stat.dev,
-        inode: stat.ino,
-        isFile: stat.isFile(),
-        linkCount: stat.nlink,
-        size: stat.size,
-      };
-    },
-    inspectOpenFile: (file) => {
-      const stat = fs.fstatSync(file);
-      return {
-        device: stat.dev,
-        inode: stat.ino,
-        isFile: stat.isFile(),
-        linkCount: stat.nlink,
-        size: stat.size,
-      };
-    },
-    loadManifest: (filePath) => ({
-      filePath,
-      document: manifest(options.features, options.credentialRefs, options.agent),
-    }),
-    loadRegistry: () => ({
-      defaultSandbox: "sandbox",
-      sandboxes: {
-        sandbox: {
-          name: "sandbox",
-          agent: options.agent ?? "openclaw",
-          webSearchEnabled: Boolean(options.searchProvider),
-          webSearchProvider: options.searchProvider ?? null,
-          openshellDriver: "docker",
-          gatewayName: "nemoclaw",
-          provider: "compatible-endpoint",
-          preferredInferenceApi: "openai-completions",
-          endpointUrl: "https://inference.example/v1",
-          model: "nvidia/model",
-          credentialEnv: "NVIDIA_INFERENCE_API_KEY",
-          workload: {
-            schemaVersion: 1,
-            kind: "managed-image",
-            reference: IMAGE_REF,
-            platform: "linux/amd64",
-            release: "test",
-            sourceRevision: SOURCE_REVISION,
-            sourceCohort: "test",
-            capabilityContractVersion: 1,
-            startupProfileContractVersion: 1,
-            encodedProfile: sourceProfile(options.agent ?? "openclaw", options.searchProvider),
-            startupProfileSha256: `sha256:${"c".repeat(64)}`,
-            credentialProxyReplayRequired: true,
-            shared: true,
-          },
-        },
-      },
-    }),
-    makeTempDirectory: (prefix) => {
-      const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-      createdDirectories.push(directory);
-      return directory;
-    },
-    now: vi.fn().mockReturnValueOnce(100).mockReturnValue(125),
-    openFileNoFollow: (filePath) =>
-      fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW),
-    parseConfig: () => options.parsedDocument ?? document(),
-    producer: () => ({
-      sourceRevision: SOURCE_REVISION,
-      cliVersion: "0.1.0",
-      cliArtifactSha256: "d".repeat(64),
-    }),
-    readOpenFile: (file, limitBytes) => {
-      const buffer = Buffer.alloc(limitBytes + 1);
-      const bytesRead = fs.readSync(file, buffer, 0, buffer.length, null);
-      return buffer.subarray(0, bytesRead).toString("utf8");
-    },
-    removeDirectory:
-      options.removeDirectory ??
-      ((directory) => fs.rmSync(directory, { force: true, recursive: true })),
-    validateWithPinnedV1: () => PINNED_CONSUMER_EVIDENCE,
-  };
-}
-
-function successfulHost(raw: string, effectivePolicy: unknown = POLICY) {
-  return {
-    command: vi.fn(
-      async (): Promise<
-        Pick<ShellProbeResult, "exitCode" | "signal" | "timedOut" | "stdout" | "stderr">
-      > => ({
-        exitCode: 0,
-        signal: null,
-        timedOut: false,
-        stdout: `Version: 1\n---\n${JSON.stringify(effectivePolicy)}`,
-        stderr: "",
-      }),
-    ),
-    nemoclaw: vi.fn(async (args: string[]) => {
-      const outputPath = args.at(args.indexOf("--output") + 1)!;
-      fs.writeFileSync(outputPath, raw, "utf8");
-      return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
-    }),
-    openshellCommandPath: "openshell",
-  };
-}
-
-function refusalHost(
-  message = "Config export failed (unsupported).\nThe source cannot be exported.",
-) {
-  return {
-    command: vi.fn(async () => ({
-      exitCode: 0,
-      signal: null,
-      timedOut: false,
-      stdout: `Version: 1\n---\n${JSON.stringify(POLICY)}`,
-      stderr: "",
-    })),
-    nemoclaw: vi.fn(async () => ({
-      exitCode: 1,
-      signal: null,
-      timedOut: false,
-      stdout: "",
-      stderr: message,
-    })),
-    openshellCommandPath: "openshell",
-  };
-}
-
-function fixture(
-  options: {
-    artifacts?: ArtifactSink;
-    dependencies?: ConfigExportValidationDependencies;
-    host?: ReturnType<typeof successfulHost> | HostCliClient;
-    secret?: string;
-  } = {},
-) {
-  const writes: ConfigExportEvidenceEnvelope[] = [];
-  const artifacts =
-    options.artifacts ??
-    ({
-      writeJson: vi.fn(async (_name: string, value: ConfigExportEvidenceEnvelope) => {
-        writes.push(value);
-        return "evidence.json";
-      }),
-      writeText: vi.fn(async () => "config-export.yaml"),
-      redact: (text: string) => text,
-    } as unknown as ArtifactSink);
-  const cleanup = new CleanupRegistry();
-  const host = options.host ?? successfulHost(JSON.stringify(document()));
-  const secrets = new SecretStore(
-    options.secret ? { FIXTURE_API_KEY: options.secret } : {},
-    (message) => {
-      throw new Error(message);
-    },
-  );
-  return {
-    cleanup,
-    host,
-    phase: new ConfigExportValidationPhaseFixture(
-      host as never,
-      secrets,
-      cleanup,
-      artifacts,
-      options.dependencies ?? dependencies(),
-    ),
-    writes,
-  };
-}
-
-async function captureFailure(operation: Promise<unknown>): Promise<Error> {
-  try {
-    await operation;
-  } catch (error) {
-    expect(error).toBeInstanceOf(Error);
-    return error as Error;
-  }
-  throw new Error("expected the config export validation operation to fail");
-}
-
-afterEach(() => {
-  for (const directory of createdDirectories.splice(0)) {
-    fs.rmSync(directory, { force: true, recursive: true });
-  }
-  for (const directory of artifactDirectories.splice(0)) {
-    fs.rmSync(directory, { force: true, recursive: true });
-  }
-});
+afterEach(cleanupFixtureDirectories);
 describe("automatic config export validation phase", () => {
   it.each([
     {
@@ -290,7 +77,7 @@ describe("automatic config export validation phase", () => {
       deps.loadRegistry = () => registry;
       const test = fixture({
         dependencies: deps,
-        host: successfulHost(JSON.stringify(exported)),
+        host: successfulHost(serialized(exported)),
       });
       vi.stubEnv("NEMOCLAW_E2E_USE_HOSTED_INFERENCE", hosted);
       try {
@@ -331,7 +118,7 @@ if (process.argv.includes("--output")) {
     process.stderr.write("Config export failed (unsupported). Unsupported agent.");
     process.exit(1);
   }
-  fs.writeFileSync(process.argv[process.argv.indexOf("--output") + 1], ${JSON.stringify(JSON.stringify(document()))});
+  fs.writeFileSync(process.argv[process.argv.indexOf("--output") + 1], ${JSON.stringify(serialized(document()))});
 } else {
   process.stdout.write(${JSON.stringify(`Version: 1\n---\n${JSON.stringify(POLICY)}`)});
 }
@@ -371,12 +158,12 @@ if (process.argv.includes("--output")) {
       }
     },
   );
-  it("publishes exact bytes only when pinned native settings match (#11485)", async () => {
-    const exported = document({ gatewayEndpoint: "http://127.0.0.1:8080/export-evidence" });
-    Object.assign(exported.spec.sandboxes[0]!.network.policy, {
-      explicit: { ...POLICY, landlock: { compatibility: "hard_requirement" } },
+  it("publishes the exact bytes of an export that matches its source (#11485)", async () => {
+    const exported = document();
+    Object.assign(exported.spec.sandboxes.sandbox!.network.policy, {
+      explicit: POLICY,
     });
-    const raw = `${JSON.stringify(exported)}\n`;
+    const raw = `${serialized(exported)}\n`;
     const publishedExport = {
       bytes: raw,
       byteLength: Buffer.byteLength(raw, "utf8"),
@@ -389,7 +176,17 @@ if (process.argv.includes("--output")) {
     const test = fixture({
       artifacts: new ArtifactSink(artifactRoot),
       dependencies: independentDependencies,
-      host: successfulHost(raw, { ...POLICY, landlock: { compatibility: "strict" } }),
+      // The export leaves out the V0 image's Landlock, process and filesystem sections (#14580).
+      host: successfulHost(raw, {
+        ...POLICY,
+        landlock: { compatibility: "strict" },
+        process: { run_as_user: "sandbox", run_as_group: "sandbox" },
+        filesystem_policy: {
+          include_workdir: false,
+          read_only: ["/usr"],
+          read_write: ["/sandbox"],
+        },
+      }),
     });
     const evidence = await test.phase.from(target("required"), instance());
     const persistedEvidence = JSON.parse(
@@ -403,11 +200,6 @@ if (process.argv.includes("--output")) {
       cleanup: { registeredBeforeExport: true, succeeded: true },
       export: publishedExport,
       security: { knownSecretsAbsent: true, internalTransportsAbsent: true },
-      consumer: {
-        passed: true,
-        expected: PINNED_CONSUMER_EVIDENCE,
-        actual: PINNED_CONSUMER_EVIDENCE,
-      },
     });
     expect(fs.readFileSync(path.join(artifactRoot, "config-export.yaml"), "utf8")).toBe(raw);
     expect(persistedEvidence.export).toEqual(publishedExport);
@@ -416,6 +208,8 @@ if (process.argv.includes("--output")) {
         "sandboxName",
         "agent",
         "runtimeProvider",
+        "gatewayPort",
+        "dashboardInterfacePort",
         "imageRef",
         "inferenceProvider",
         "inferenceApi",
@@ -426,6 +220,7 @@ if (process.argv.includes("--output")) {
         "policySha256",
         "enabledFeatures",
         "routeProviderReference",
+        "publishedIntegrations",
         "sourceRegistryUnchanged",
       ]),
     );
@@ -438,35 +233,36 @@ if (process.argv.includes("--output")) {
     expect(evidence.elapsedMs).toBe(25);
     expect(createdDirectories.every((directory) => !fs.existsSync(directory))).toBe(true);
     expect((await test.cleanup.runAll()).failures).toEqual([]);
-    const mismatched = dependencies();
-    mismatched.validateWithPinnedV1 = () => ({
-      ...PINNED_CONSUMER_EVIDENCE,
-      compiledSandboxes: 2,
-      openclawNativeSettings: {
-        sandbox: {
-          ...EXPECTED_NATIVE_SETTINGS,
-          model: { ...EXPECTED_NATIVE_SETTINGS.model, contextWindow: 32_768 },
-        },
-      },
-      openclawNativeSettingsVerified: 0,
-    });
-    const rejected = fixture({ dependencies: mismatched });
-    await captureFailure(rejected.phase.from(target("required"), instance()));
-    expect(rejected.writes.at(-1)).toMatchObject({
-      failureStage: "verification",
-      consumer: { passed: false },
-    });
-    expect(rejected.writes.at(-1)?.verifications).toContainEqual(
-      expect.objectContaining({ id: "consumerNativeSettings", passed: false }),
-    );
-    expect(rejected.writes.at(-1)).not.toHaveProperty("export");
   });
-  it("observes effective policy through the fixture-owned OpenShell boundary (#11485)", async () => {
+  it("matches an export whose endpoint TLS spellings the exporter rewrote (#14580)", async () => {
+    const withEndpoints = (endpoints: object[]) => ({
+      ...POLICY,
+      network_policies: { inference: { ...POLICY.network_policies.inference, endpoints } },
+    });
+    const host = { host: "a.example", port: 443 };
+    const exported = document();
+    Object.assign(exported.spec.sandboxes.sandbox!.network.policy, {
+      explicit: withEndpoints([{ ...host, tls: "skip" }, host]),
+    });
+    const source = withEndpoints([
+      { ...host, tls: "passthrough" },
+      { ...host, tls: "terminate" },
+    ]);
+    const realParse = { ...dependencies(), parseConfig: parseConfigExport };
+    const raw = `${serialized(exported)}\n`;
+    const test = fixture({ dependencies: realParse, host: successfulHost(raw, source) });
+    const evidence = await test.phase.from(target("required"), instance());
+    expect(evidence.verifications).toContainEqual(
+      expect.objectContaining({ id: "policySha256", passed: true }),
+    );
+  });
+  it("observes the base policy through the fixture-owned OpenShell boundary (#11485, #14580)", async () => {
     const test = fixture();
     const evidence = await test.phase.from(target("required"), instance());
+    // The export leaves out OpenShell's provider-composed entries, which --base also excludes.
     expect(test.host.command).toHaveBeenCalledWith(
       "openshell",
-      ["policy", "get", "-g", "nemoclaw", "--full", "sandbox"],
+      ["policy", "get", "-g", "nemoclaw", "--base", "sandbox"],
       expect.objectContaining({
         captureLimitBytes: 1024 * 1024,
         persistArtifacts: false,
@@ -479,7 +275,7 @@ if (process.argv.includes("--output")) {
     expect(evidence).toMatchObject({ classification: "success", passed: true });
   });
   it("fails before export when the effective policy cannot be observed (#11485)", async () => {
-    const host = successfulHost(JSON.stringify(document()));
+    const host = successfulHost(serialized(document()));
     host.command.mockResolvedValueOnce({
       exitCode: 1,
       signal: null,
@@ -501,7 +297,7 @@ if (process.argv.includes("--output")) {
     const policySuffix = `\n---\n${JSON.stringify(POLICY)}`;
     const retainedTail =
       "x".repeat(1024 * 1024 - Buffer.byteLength(policySuffix, "utf8")) + policySuffix;
-    const host = successfulHost(JSON.stringify(document()));
+    const host = successfulHost(serialized(document()));
     host.command.mockResolvedValueOnce({
       exitCode: 0,
       signal: null,
@@ -558,7 +354,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
       expect(Buffer.byteLength(captured.stdout, "utf8")).toBeLessThan(1024 * 1024);
       expect(captured.stdout).not.toContain(secret);
 
-      const host = successfulHost(JSON.stringify(document()));
+      const host = successfulHost(serialized(document()));
       host.command.mockResolvedValueOnce(captured);
       const test = fixture({ host, secret });
       progress.phase("validate export");
@@ -608,7 +404,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     expect(test.host.nemoclaw).not.toHaveBeenCalled();
   });
   it("fails when export omits an enabled scenario feature (#11485)", async () => {
-    const test = fixture({ dependencies: dependencies({ features: { observability: true } }) });
+    const test = fixture({ dependencies: dependencies({ features: { webSearch: true } }) });
 
     await captureFailure(test.phase.from(target("required"), instance()));
     expect(test.writes.at(-1)).toMatchObject({ classification: "failure", passed: false });
@@ -622,14 +418,12 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     ["openclaw", "tavily", "TAVILY_API_KEY"],
     ["hermes", "tavily", "TAVILY_API_KEY"],
   ] as const)(
-    "validates the raw %s %s export and native search binding (#12138)",
+    "validates the raw %s %s export and its search API binding (#12138, #15388)",
     async (agent, provider, credentialReference) => {
-      const raw = JSON.stringify(document({ agent, searchProvider: provider }));
-      const search = {
-        provider,
-        credentialReference,
-        agentRefs: ["primary"],
-        nativeProvider: provider,
+      const raw = serialized(document({ agent, searchProvider: provider }));
+      const integrations = {
+        integrationRefs: { sandbox: [`${provider}-search`] },
+        credentialEnv: { [`${provider}-search`]: credentialReference },
       };
       const inputs = dependencies({
         agent,
@@ -638,55 +432,50 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
         credentialRefs: ["NVIDIA_INFERENCE_API_KEY", credentialReference],
       });
       inputs.parseConfig = parseConfigExport;
-      inputs.validateWithPinnedV1 = vi.fn(() => searchConsumerEvidence(agent, search));
       const test = fixture({ dependencies: inputs, host: successfulHost(raw) });
 
       const evidence = await test.phase.from(target("required"), { ...instance(), agent });
 
-      expect(inputs.validateWithPinnedV1).toHaveBeenCalledWith(raw);
       expect(evidence).toMatchObject({
         passed: true,
         observed: { enabledFeatures: ["webSearch"] },
-        consumer: {
-          passed: true,
-          expected: { webSearch: { sandbox: search } },
-          actual: { webSearch: { sandbox: search } },
-        },
         export: { bytes: raw },
+      });
+      expect(evidence.verifications).toContainEqual({
+        id: "publishedIntegrations",
+        passed: true,
+        expected: integrations,
+        actual: integrations,
       });
     },
   );
   it.each([
-    ["provider", { provider: "brave" }, true],
-    ["credential", { credentialReference: "OTHER_API_KEY" }, true],
-    ["grant", { agentRefs: ["secondary"] }, true],
-    ["native provider", { nativeProvider: "brave" }, true],
-    ["unexpected search on a disabled source", {}, false],
+    ["provider", "brave", "BRAVE_API_KEY", true],
+    ["credential", "tavily", "OTHER_API_KEY", true],
+    ["unexpected search on a disabled source", "tavily", "TAVILY_API_KEY", false],
   ] as const)(
     "withholds export evidence for mismatched search settings: %s (#12138)",
-    async (_name, change, enabled) => {
-      const provider = enabled ? "tavily" : undefined;
-      const inputs = dependencies({ searchProvider: provider, features: { webSearch: enabled } });
+    async (_name, exportedProvider, credentialEnv, enabled) => {
+      const inputs = dependencies({
+        searchProvider: enabled ? "tavily" : undefined,
+        features: { webSearch: enabled },
+      });
       inputs.parseConfig = parseConfigExport;
-      inputs.validateWithPinnedV1 = () =>
-        searchConsumerEvidence("openclaw", {
-          provider: "tavily",
-          credentialReference: "TAVILY_API_KEY",
-          agentRefs: ["primary"],
-          nativeProvider: "tavily",
-          ...change,
-        });
+      const candidate = document({ searchProvider: exportedProvider });
+      Object.assign(candidate.spec.integrations![`${exportedProvider}-search`]!, {
+        credential: { env: credentialEnv },
+      });
       const test = fixture({
         dependencies: inputs,
-        host: successfulHost(JSON.stringify(document({ searchProvider: provider }))),
+        host: successfulHost(serialized(candidate)),
       });
 
       await captureFailure(test.phase.from(target("required"), instance()));
 
-      expect(test.writes.at(-1)).toMatchObject({
-        failureStage: "verification",
-        consumer: { passed: false },
-      });
+      expect(test.writes.at(-1)).toMatchObject({ failureStage: "verification" });
+      expect(test.writes.at(-1)?.verifications).toContainEqual(
+        expect.objectContaining({ id: "publishedIntegrations", passed: false }),
+      );
       expect(test.writes.at(-1)).not.toHaveProperty("export");
     },
   );
@@ -694,18 +483,21 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     "rejects Tavily export without its selected grant %j (#12138)",
     async (integrationRefs) => {
       const candidate = document({ searchProvider: "tavily" });
-      Object.assign(candidate.spec.sandboxes[0]!.agent, { integrationRefs });
+      Object.assign(candidate.spec.sandboxes.sandbox!.agent, { integrationRefs });
       const inputs = dependencies({ searchProvider: "tavily", features: { webSearch: true } });
       inputs.parseConfig = parseConfigExport;
       const test = fixture({
         dependencies: inputs,
-        host: successfulHost(JSON.stringify(candidate)),
+        host: successfulHost(serialized(candidate)),
       });
 
       await captureFailure(test.phase.from(target("required"), instance()));
 
       expect(test.writes.at(-1)?.verifications).toContainEqual(
         expect.objectContaining({ id: "enabledFeatures", passed: false }),
+      );
+      expect(test.writes.at(-1)?.verifications).toContainEqual(
+        expect.objectContaining({ id: "publishedIntegrations", passed: false }),
       );
       expect(test.writes.at(-1)).not.toHaveProperty("export");
     },
@@ -727,13 +519,13 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     },
   );
   it.each(["brave", "tavily"] as const)(
-    "rejects a %s integration whose name and provider disagree (#12138)",
+    "rejects a %s integration whose name and endpoint disagree (#12138, #15388)",
     (provider) => {
       const candidate = document({ searchProvider: provider });
-      Object.assign(candidate.spec.sandboxes[0]!.integrations![`${provider}-search`]!, {
-        provider: provider === "brave" ? "tavily" : "brave",
-      });
-      expect(() => parseConfigExport(JSON.stringify(candidate))).toThrow(
+      const other =
+        provider === "brave" ? "https://api.tavily.com" : "https://api.search.brave.com";
+      Object.assign(candidate.spec.integrations![`${provider}-search`]!, { endpoints: [other] });
+      expect(() => parseConfigExport(serialized(candidate))).toThrow(
         "complete v1alpha1 export contract",
       );
     },
@@ -755,11 +547,11 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     const mutatedDocument = document({ model: "nvidia/mutated-model" });
     mutableDependencies.parseConfig = () => mutatedDocument;
     const host = {
-      ...successfulHost(JSON.stringify(mutatedDocument)),
+      ...successfulHost(serialized(mutatedDocument)),
       nemoclaw: vi.fn(async (args: string[]) => {
         registryModel = "nvidia/mutated-model";
         const outputPath = args.at(args.indexOf("--output") + 1)!;
-        fs.writeFileSync(outputPath, JSON.stringify(mutatedDocument), "utf8");
+        fs.writeFileSync(outputPath, serialized(mutatedDocument), "utf8");
         return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
       }),
     };
@@ -780,28 +572,47 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
       expect.objectContaining({ id: "sourceRegistryUnchanged", passed: false }),
     );
   });
+  it.each([
+    ["gatewayPort", { gatewayPort: 18_081 }, 8080, 18_081],
+    ["dashboardInterfacePort", { dashboardPort: 19_001 }, 18_789, 19_001],
+  ] as const)(
+    "fails when export changes %s (#14696, #15438)",
+    async (id, overrides, expected, actual) => {
+      const exported = document(overrides);
+      const deps = dependencies({ parsedDocument: exported });
+      const test = fixture({ dependencies: deps, host: successfulHost(serialized(exported)) });
+      await captureFailure(test.phase.from(target("required"), instance()));
+      expect(test.writes.at(-1)?.verifications.find((entry) => entry.id === id)).toEqual({
+        id,
+        passed: false,
+        expected,
+        actual,
+      });
+      expect(test.writes.at(-1)).not.toHaveProperty("export");
+    },
+  );
   it("validates the current v1alpha1 Deep Agents document (#11860)", () => {
     const candidate = structuredClone(document());
-    const sandbox = candidate.spec.sandboxes[0]!;
+    const sandbox = candidate.spec.sandboxes.sandbox!;
     const image = { ref: IMAGE_REF };
-    Object.assign(sandbox, { harness: { kind: "deepagents" }, image });
-    expect(parseConfigExport(JSON.stringify(candidate)).spec.sandboxes[0]).toMatchObject({
+    Object.assign(sandbox, { harness: { kind: "nvidia.fabric.langchain.deepagents" }, image });
+    expect(parseConfigExport(serialized(candidate)).spec.sandboxes.sandbox).toMatchObject({
       image: { ref: IMAGE_REF },
-      harness: { kind: "deepagents" },
+      harness: { kind: "nvidia.fabric.langchain.deepagents" },
       agent: { name: "primary" },
     });
     const missingImage = structuredClone(candidate);
-    Reflect.deleteProperty(missingImage.spec.sandboxes[0]!, "image");
+    Reflect.deleteProperty(missingImage.spec.sandboxes.sandbox!, "image");
     expect(() => parseConfigExport(JSON.stringify(missingImage))).toThrow(
       "complete v1alpha1 export contract",
     );
-    const missingEndpoint = structuredClone(candidate);
-    Reflect.deleteProperty(missingEndpoint.spec.gateway, "endpoint");
-    expect(() => parseConfigExport(JSON.stringify(missingEndpoint))).toThrow(
+    const missingTarget = structuredClone(candidate);
+    Reflect.deleteProperty(missingTarget.spec.gateway, "target");
+    expect(() => parseConfigExport(JSON.stringify(missingTarget))).toThrow(
       "complete v1alpha1 export contract",
     );
     Object.assign(sandbox, { agents: [sandbox.agent], agent: undefined });
-    expect(() => parseConfigExport(JSON.stringify(candidate))).toThrow(
+    expect(() => parseConfigExport(serialized(candidate))).toThrow(
       "complete v1alpha1 export contract",
     );
   });
@@ -838,7 +649,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
   });
   it("withholds export metadata when a known fixture secret leaks (#11485)", async () => {
     const test = fixture({
-      host: successfulHost(`${JSON.stringify(document())}\n# ${SECRET}\n`),
+      host: successfulHost(`${serialized(document())}\n# ${SECRET}\n`),
       secret: SECRET,
     });
 
@@ -870,7 +681,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
   });
   it("withholds export metadata when a comment contains a base64 fixture secret (#11485)", async () => {
     const encodedSecret = Buffer.from(SECRET, "utf8").toString("base64");
-    const raw = `${JSON.stringify(document())}\n# ${encodedSecret}\n`;
+    const raw = `${serialized(document())}\n# ${encodedSecret}\n`;
     expect(raw).not.toContain(SECRET);
     const test = fixture({ host: successfulHost(raw), secret: SECRET });
 
@@ -889,7 +700,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
     const encodedSecret = [...Buffer.from(SECRET, "utf8")]
       .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
       .join("");
-    const raw = `${JSON.stringify(document())}\n# ${encodedSecret}\n`;
+    const raw = `${serialized(document())}\n# ${encodedSecret}\n`;
     expect(raw).not.toContain(SECRET);
     const test = fixture({ host: successfulHost(raw), secret: SECRET });
 
@@ -909,7 +720,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
       .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
       .join("");
     const doublyEncodedSecret = encodedSecret.replace(/%/gu, "%25");
-    const raw = `${JSON.stringify(document())}\n# ${doublyEncodedSecret}\n`;
+    const raw = `${serialized(document())}\n# ${doublyEncodedSecret}\n`;
     expect(raw).not.toContain(SECRET);
     expect(raw).not.toContain(encodedSecret);
     const test = fixture({ host: successfulHost(raw), secret: SECRET });
@@ -935,7 +746,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
         representation === "wrapped"
           ? `${encodedSecret.slice(0, 12)}\n# ${encodedSecret.slice(12)}`
           : `\\u${encodedSecret.charCodeAt(0).toString(16).padStart(4, "0")}${encodedSecret.slice(1)}`;
-      const raw = `${JSON.stringify(document())}\n# ${representedSecret}\n`;
+      const raw = `${serialized(document())}\n# ${representedSecret}\n`;
       expect(raw).not.toContain(SECRET);
       expect(raw).not.toContain(encodedSecret);
       const test = fixture({ host: successfulHost(raw), secret: SECRET });
@@ -953,7 +764,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
   );
   it("withholds export metadata when an internal credential transport leaks (#11485)", async () => {
     const test = fixture({
-      host: successfulHost(`${JSON.stringify(document())}\n# openshell:resolve:env:KEY\n`),
+      host: successfulHost(`${serialized(document())}\n# openshell:resolve:env:KEY\n`),
     });
 
     await captureFailure(test.phase.from(target("required"), instance()));
@@ -984,7 +795,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
   it.each(INTERNAL_TRANSPORT_REPRESENTATIONS)(
     "withholds export metadata when a comment contains an $name internal credential transport (#11485)",
     async ({ value }) => {
-      const raw = `${JSON.stringify(document())}\n# ${value}\n`;
+      const raw = `${serialized(document())}\n# ${value}\n`;
       expect(raw).not.toContain(INTERNAL_TRANSPORT);
       const test = fixture({ host: successfulHost(raw) });
 
@@ -1015,7 +826,7 @@ process.stdout.write("x".repeat(1024 * 1024 + 2048 - Buffer.byteLength(suffix, "
   });
   it("classifies a command launch failure after observation as transport failure (#11485)", async () => {
     const host = {
-      ...successfulHost(JSON.stringify(document())),
+      ...successfulHost(serialized(document())),
       nemoclaw: vi.fn().mockRejectedValue(new Error("config export launch failed")),
     };
     const test = fixture({ host });
@@ -1227,7 +1038,7 @@ process.exitCode = 1;
     const outsideDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "config-export-hard-link-"));
     createdDirectories.push(outsideDirectory);
     const outsidePath = path.join(outsideDirectory, "outside.yaml");
-    const raw = JSON.stringify(document());
+    const raw = serialized(document());
     fs.writeFileSync(outsidePath, raw, "utf8");
     const base = dependencies();
     const readOpenFile = vi.fn(base.readOpenFile);
@@ -1269,7 +1080,7 @@ process.exitCode = 1;
     const outsideDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "config-export-link-race-"));
     createdDirectories.push(outsideDirectory);
     const outsidePath = path.join(outsideDirectory, "alias.yaml");
-    const raw = JSON.stringify(document());
+    const raw = serialized(document());
     const base = dependencies();
     const test = fixture({
       dependencies: {
@@ -1324,7 +1135,7 @@ process.exitCode = 1;
           return inspected;
         },
       },
-      host: successfulHost(JSON.stringify(document())),
+      host: successfulHost(serialized(document())),
       secret: SECRET,
     });
 
@@ -1357,7 +1168,6 @@ process.exitCode = 1;
         },
       }),
     });
-
     await captureFailure(test.phase.from(target("required"), instance()));
     expect(test.writes.at(-1)).toMatchObject({
       classification: "failure",
@@ -1377,9 +1187,7 @@ process.exitCode = 1;
       throw new Error("invalid exported configuration");
     };
     const test = fixture({ dependencies: invalid });
-
     await captureFailure(test.phase.from(target("required"), instance()));
-
     expect(test.writes.at(-1)).toMatchObject({
       classification: "failure",
       failureStage: "verification",
@@ -1393,15 +1201,11 @@ process.exitCode = 1;
       const artifactRoot = fs.mkdtempSync(path.join(os.tmpdir(), "config-export-evidence-"));
       createdDirectories.push(artifactRoot);
       const artifacts = new ArtifactSink(artifactRoot, [SECRET]);
-      const host = refusalHost(`Config export failed (unsupported). ${representedSecret}`);
-      const test = fixture({
-        artifacts,
-        host: host as ReturnType<typeof successfulHost>,
-        secret: SECRET,
-      });
-
+      const host = refusalHost(
+        `Config export failed (unsupported). ${representedSecret}`,
+      ) as ReturnType<typeof successfulHost>;
+      const test = fixture({ artifacts, host, secret: SECRET });
       await test.phase.from(target("expected-refusal"), instance());
-
       const stored = fs.readFileSync(
         path.join(artifactRoot, "config-export-evidence.v1.json"),
         "utf8",
@@ -1412,14 +1216,11 @@ process.exitCode = 1;
     },
   );
   it("redacts encoded secrets from required-export failure diagnostics (#11485)", async () => {
-    const host = refusalHost(`export failed: ${ENCODED_SECRET}`);
-    const test = fixture({
-      host: host as ReturnType<typeof successfulHost>,
-      secret: SECRET,
-    });
-
+    const host = refusalHost(`export failed: ${ENCODED_SECRET}`) as ReturnType<
+      typeof successfulHost
+    >;
+    const test = fixture({ host, secret: SECRET });
     await captureFailure(test.phase.from(target("required"), instance()));
-
     expect(host.nemoclaw).toHaveBeenCalledWith(
       expect.any(Array),
       expect.objectContaining({ persistArtifacts: false }),
@@ -1437,14 +1238,11 @@ process.exitCode = 1;
       const artifactRoot = fs.mkdtempSync(path.join(os.tmpdir(), "config-export-evidence-"));
       createdDirectories.push(artifactRoot);
       const artifacts = new ArtifactSink(artifactRoot);
-      const host = refusalHost(`Config export failed (unsupported). ${value}`);
-      const test = fixture({
-        artifacts,
-        host: host as ReturnType<typeof successfulHost>,
-      });
-
+      const host = refusalHost(`Config export failed (unsupported). ${value}`) as ReturnType<
+        typeof successfulHost
+      >;
+      const test = fixture({ artifacts, host });
       await test.phase.from(target("expected-refusal"), instance());
-
       const stored = fs.readFileSync(
         path.join(artifactRoot, "config-export-evidence.v1.json"),
         "utf8",
@@ -1455,11 +1253,11 @@ process.exitCode = 1;
     },
   );
   it("redacts encoded internal credential transports from required-export failures (#11485)", async () => {
-    const host = refusalHost(`export failed: ${ENCODED_INTERNAL_TRANSPORT}`);
-    const test = fixture({ host: host as ReturnType<typeof successfulHost> });
-
+    const host = refusalHost(`export failed: ${ENCODED_INTERNAL_TRANSPORT}`) as ReturnType<
+      typeof successfulHost
+    >;
+    const test = fixture({ host });
     await captureFailure(test.phase.from(target("required"), instance()));
-
     expect(test.writes.at(-1)).toMatchObject({
       classification: "failure",
       failureStage: "export",

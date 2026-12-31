@@ -320,7 +320,7 @@ export default async function review_nemoclaw_pull_requests(input: {
           ".",
         "The subagent SDK does not expose model, thinking, or timeout controls; treat those values as execution guidance.",
         "Read AGENTS.md, WRITING.md, applicable nested guides and maintainer skills. Review complete correctness, tests, scope, security, regression and documentation impact.",
-        "Required checks may be pending; the parent enforces them before approval.",
+        "Required checks may be pending; the parent reports their status; a separately authorized human must submit any decisive review.",
         "Immediately before returning, confirm the PR remains open at the exact commit and has no active maintainer review.",
         "Return exactly one compact JSON line:",
         'NEMOCLAW_REVIEW_RESULT={"pr":' +
@@ -492,7 +492,7 @@ export default async function review_nemoclaw_pull_requests(input: {
       " new review subagents",
     "prefer exact-head cached recommendations",
     "run new foreground review subagents only with apply:true and validate returned cache identity",
-    "delegate guarded decisions to finalize_nemoclaw_cached_reviews",
+    "inspect advisory recommendations with finalize_nemoclaw_cached_reviews",
   ];
   return {
     applied: input.apply === true,

@@ -54,6 +54,7 @@ type RunnerOptions = {
 
 type AsyncRunnerOptions = Omit<RunnerOptions, "maxBuffer"> & {
   outputLimitBytes?: number;
+  signal?: AbortSignal;
 };
 
 let openshellBin: string | null = null;
@@ -151,6 +152,18 @@ export function captureResolvedOpenshellAsync(args: CommandArgs, opts: AsyncRunn
   const openshell = opts.openshellBinary ?? resolveOpenshellBinaryOrNull();
   if (!openshell) throw new Error("OpenShell is unavailable");
   if (!path.isAbsolute(openshell)) throw new Error("OpenShell executable must be absolute");
+  if (opts.signal?.aborted) {
+    return Promise.resolve({
+      status: 1,
+      output: "",
+      ...(opts.includeStreams ? { stdout: "", stderr: "" } : {}),
+      error: Object.assign(new Error("OpenShell command cancelled by AbortSignal"), {
+        code: "ECANCELED",
+      }),
+      signal: "SIGTERM" as const,
+    });
+  }
+  let abortListener: (() => void) | undefined;
   return captureOpenshellCommandAsync(openshell, args, {
     cwd: ROOT,
     env: opts.env,
@@ -163,9 +176,21 @@ export function captureResolvedOpenshellAsync(args: CommandArgs, opts: AsyncRunn
     signalSource: {
       add: (signal, listener) => {
         process.on(signal, listener);
+        if (signal === "SIGTERM" && opts.signal) {
+          abortListener = listener;
+          if (opts.signal.aborted) {
+            queueMicrotask(listener);
+          } else {
+            opts.signal.addEventListener("abort", listener, { once: true });
+          }
+        }
       },
       remove: (signal, listener) => {
         process.removeListener(signal, listener);
+        if (signal === "SIGTERM" && opts.signal && abortListener === listener) {
+          opts.signal.removeEventListener("abort", listener);
+          abortListener = undefined;
+        }
       },
     },
   });

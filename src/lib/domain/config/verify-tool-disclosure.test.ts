@@ -2,18 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { Check } from "typebox/value";
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { buildManagedStartupProfile } from "../../onboard/managed-startup/profile-builder";
 import type { SandboxEntry, SandboxWorkloadReceipt } from "../../state/registry/types";
-import type { ObservedExportSnapshot, QualifiedExportSnapshot } from "./export-evidence";
+import {
+  ExportSourceValuesSchema,
+  type ObservedExportSnapshot,
+  type QualifiedExportSnapshot,
+} from "./export-evidence";
 import { verifyExportSource } from "./verify-export-source";
+import { verifyAgentTooling } from "./verify-agent-tooling";
 import {
   canonicalPolicy,
-  imageRef,
   entry,
+  hermesImageRef,
+  hermesProfileInput,
+  hermesSnapshot,
+  imageRef,
   managedWorkload,
   profileInput,
   snapshot,
@@ -36,7 +45,7 @@ function verify(
       ? { ...identity, kind: "verified", canonical: canonicalPolicy }
       : { ...identity, kind: "not-representable" },
   } as QualifiedExportSnapshot;
-  return verifyExportSource(requestedSandboxName, qualified);
+  return verifyExportSource(requestedSandboxName, qualified, verifyAgentTooling(qualified));
 }
 
 function directToolsSnapshot(overrides: Partial<SandboxEntry> = {}) {
@@ -58,20 +67,22 @@ describe("managed tool-disclosure export", () => {
   it("exports direct tools when the registry and managed profile agree", async () => {
     const observed = directToolsSnapshot();
     const result = await exportSnapshots([observed]);
-    expect(result.outcome).toEqual({ ok: true, completion: { kind: "stdout" } });
+    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(result.read).toHaveBeenCalledTimes(2);
     expect(result.publish).not.toHaveBeenCalled();
     const [yaml] = result.writeStdout.mock.calls[0]!;
     const document = asExportedConfig(YAML.parse(yaml));
-    expect(document.spec.sandboxes[0]!.agent).toHaveProperty("tools", {
-      disclosure: "direct",
+    // OpenClaw direct disclosure maps to harness.settings.tools.toolSearch: false (#15306).
+    expect(document.spec.sandboxes.alpha!.agent).not.toHaveProperty("tools");
+    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
+      interfaces: { dashboard: { port: 18789 } },
+      tools: { toolSearch: false },
     });
-    expect(document.spec.sandboxes[0]!.network.policy.explicit).toMatchObject({
-      process: { run_as_user: "1000", run_as_group: "1000" },
-      filesystem_policy: {
-        read_only: expect.arrayContaining(["/opt/fabric", "/opt/nemoclaw", "/app"]),
-      },
-    });
+    // The V0 image's process and filesystem sections are left out (#14580).
+    expect(document.spec.sandboxes.alpha!.network.policy.explicit).not.toHaveProperty("process");
+    expect(document.spec.sandboxes.alpha!.network.policy.explicit).not.toHaveProperty(
+      "filesystem_policy",
+    );
     expect(Object.isFrozen(verifiedSource(verify(observed)).tools)).toBe(true);
   });
 
@@ -86,23 +97,26 @@ describe("managed tool-disclosure export", () => {
         ),
       }),
     ]);
-    expect(result.outcome).toEqual({ ok: true, completion: { kind: "stdout" } });
+    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     const [yaml] = result.writeStdout.mock.calls[0]!;
-    const sandbox = asExportedConfig(YAML.parse(yaml)).spec.sandboxes[0]!;
+    const sandbox = asExportedConfig(YAML.parse(yaml)).spec.sandboxes.alpha!;
     expect("agent" in sandbox).toBe(true);
-    expect(sandbox.agent).toHaveProperty("tools", { disclosure: "direct" });
-    expect(sandbox.network.proxy).toEqual({ host: "proxy.internal", port: 3129 });
+    expect(sandbox.agent).not.toHaveProperty("tools");
+    expect(sandbox.network).not.toHaveProperty("proxy");
   });
 
   it.each([undefined, "progressive"] as const)(
-    "omits target-default progressive tools for registry selection %s (#12132)",
+    "maps progressive tools to harness.settings.tools.toolSearch for registry selection %s (#15306)",
     async (toolDisclosure) => {
       const result = await exportSnapshots([snapshot({ registry: entry({ toolDisclosure }) })]);
       expect(result.outcome.ok).toBe(true);
       const [yaml] = result.writeStdout.mock.calls[0]!;
-      expect(asExportedConfig(YAML.parse(yaml)).spec.sandboxes[0]!.agent).not.toHaveProperty(
-        "tools",
-      );
+      const sandbox = asExportedConfig(YAML.parse(yaml)).spec.sandboxes.alpha!;
+      expect(sandbox.agent).not.toHaveProperty("tools");
+      expect(sandbox.harness.settings).toEqual({
+        interfaces: { dashboard: { port: 18789 } },
+        tools: { toolSearch: true },
+      });
     },
   );
 
@@ -198,9 +212,9 @@ describe("managed tool-disclosure export", () => {
     expect(result.outcome.ok).toBe(true);
     expect(result.read).toHaveBeenCalledTimes(4);
     const [yaml] = result.writeStdout.mock.calls[0]!;
-    expect(asExportedConfig(YAML.parse(yaml)).spec.sandboxes[0]!.agent).toHaveProperty("tools", {
-      disclosure: "direct",
-    });
+    expect(asExportedConfig(YAML.parse(yaml)).spec.sandboxes.alpha!.agent).not.toHaveProperty(
+      "tools",
+    );
   });
 
   it("does not publish when tool selection changes during both observations", async () => {
@@ -220,4 +234,26 @@ describe("managed tool-disclosure export", () => {
     expect(result.writeStdout).not.toHaveBeenCalled();
     expect(result.publish).not.toHaveBeenCalled();
   });
+
+  it("exports Hermes direct tool disclosure when registry and profile agree (#15306)", async () => {
+    const workload = managedWorkload(
+      { ...hermesProfileInput(), toolDisclosure: "direct" },
+      hermesImageRef,
+    );
+    const result = await exportSnapshots([hermesSnapshot({ toolDisclosure: "direct", workload })]);
+    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+    const document = asExportedConfig(YAML.parse(result.writeStdout.mock.calls[0]![0]));
+    expect(document.spec.sandboxes.alpha!.harness.settings).toEqual({
+      interfaces: { terminal: { port: 9119 } },
+      tools: { tool_search: { enabled: false } },
+    });
+  });
+
+  it.each(["progressive", "direct"] as const)(
+    "accepts Hermes tool disclosure %s at the verified value boundary (#15306)",
+    (disclosure) => {
+      const source = verifiedSource(verify(hermesSnapshot()));
+      expect(Check(ExportSourceValuesSchema, { ...source, tools: { disclosure } })).toBe(true);
+    },
+  );
 });

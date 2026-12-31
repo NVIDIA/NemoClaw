@@ -26,7 +26,7 @@ preliminary. Do not initialize candidate evidence until `plan.json` exists.
   Docker readiness alone does not verify those prerequisites. Report unchecked review readiness as unverified.
 
 ```bash
-gh run list --repo NVIDIA/NemoClaw --workflow base-image.yaml --branch main --event push \
+gh run list --repo NVIDIA/NemoClaw --workflow base-image.yaml --branch v0 --event push \
   --limit 10 --json databaseId,headSha,status,conclusion,url
 ```
 
@@ -49,7 +49,7 @@ Classify the failure before choosing the smallest permitted recovery.
 - **Canceled publisher:** establish eligible successful publication evidence before retrying dependent
   E2E. A dependent rerun does not repair its publisher.
 - **Successful manual publisher:** check eligibility, not just success.
-  `tools/e2e/base-image-publication.mts` selects applicable `main` push publications; a manual image
+  `tools/e2e/base-image-publication.mts` selects applicable `v0` push publications, and `main` push publications from before the v1 cutover; a manual image
   publication does not satisfy that selection. This restriction does not prohibit manual E2E runs.
 - **Expired audit receipt:** refresh the audit producer before retrying its consumers.
   A failed-job-only rerun can reuse the expired receipt from a successful producer.
@@ -170,7 +170,7 @@ First, list every open managed docs PR. Preserve this JSON for the release brief
 ```bash
 OPEN_DOCS_PRS="$EVIDENCE_DIR/open-docs-prs.json"
 run_or_stop "open documentation PR read" gh pr list --repo NVIDIA/NemoClaw --state open \
-  --base main --limit 1000 \
+  --base v0 --limit 1000 \
   --json headRefName,headRefOid,headRepository,isDraft,number,title,url >"$OPEN_DOCS_PRS"
 run_or_stop "open documentation PR selection" jq -c --arg prefix "$DOCS_PREFIX" '
   [.[] | select(
@@ -182,13 +182,20 @@ run_or_stop "open documentation PR selection" jq -c --arg prefix "$DOCS_PREFIX" 
 
 Next, list merged PRs and select the newest managed docs PR whose merge commit is an ancestor of
 `CANDIDATE_SHA`. Do not select a PR only by merge time. If no such PR exists, report that state and
-use `PREVIOUS_TAG_SHA` as the conservative coverage point.
+use `PREVIOUS_TAG_SHA` as the conservative coverage point. Read PRs merged into `v0` and PRs
+merged into `main` before the v1 cutover; GitHub kept `main` as the base of PRs merged before the
+rename.
 
 ```bash
 MERGED_DOCS_PRS="$EVIDENCE_DIR/merged-docs-prs.json"
-run_or_stop "merged documentation PR read" gh pr list --repo NVIDIA/NemoClaw --state merged \
-  --base main --limit 1000 \
-  --json headRefName,headRefOid,headRepository,mergeCommit,mergedAt,number,reviewDecision,statusCheckRollup,title,url \
+for MERGED_BASE in v0 main; do
+  run_or_stop "merged documentation PR read for $MERGED_BASE" gh pr list --repo NVIDIA/NemoClaw \
+    --state merged --base "$MERGED_BASE" --limit 1000 \
+    --json headRefName,headRefOid,headRepository,mergeCommit,mergedAt,number,reviewDecision,statusCheckRollup,title,url \
+    >"$EVIDENCE_DIR/merged-docs-prs-$MERGED_BASE.json"
+done
+run_or_stop "merged documentation PR combination" jq -s 'add' \
+  "$EVIDENCE_DIR/merged-docs-prs-v0.json" "$EVIDENCE_DIR/merged-docs-prs-main.json" \
   >"$MERGED_DOCS_PRS"
 run_or_stop "merged documentation PR selection" jq -c --arg prefix "$DOCS_PREFIX" '
   [.[] | select(
@@ -272,10 +279,12 @@ if [[ "$DOCS_PR_NUMBER" != 'None' ]]; then
     else error("documentation PR check rollup is missing")
     end
   ' "$SELECTED_DOCS_PR" >"$EVIDENCE_DIR/docs-pr-checks.json"
+  # Drafts written before the v1 cutover say "after main"; later drafts say "after v0".
   run_or_stop "documentation coverage commit selection" jq -er \
-    --arg message $'docs: catch up after main\n\nSigned-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>' '
+    --arg sign_off $'\n\nSigned-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>' '
     [.[][] | select(
-      .commit.message == $message and
+      (.commit.message == "docs: catch up after v0" + $sign_off or
+        .commit.message == "docs: catch up after main" + $sign_off) and
       .commit.author.email == "41898282+github-actions[bot]@users.noreply.github.com" and
       .commit.verification.verified == true and
       ((.parents | length) == 1 or (.parents | length) == 2)
@@ -409,7 +418,7 @@ run_or_stop "base image run read" gh api \
 run_or_stop "base image run validation" jq -e --arg sha "$CANDIDATE_SHA" \
   --argjson attempt "$BASE_IMAGE_ATTEMPT" '
   .head_sha == $sha and .run_attempt == $attempt and
-  .path == ".github/workflows/e2e.yaml" and .head_branch == "main" and
+  .path == ".github/workflows/e2e.yaml" and (.head_branch == "v0" or .head_branch == "main") and
   (.event == "push" or .event == "workflow_dispatch")
 ' "$BASE_IMAGE_RUN_FILE" >/dev/null
 IMAGE_RUN_FIELDS_FILE="$EVIDENCE_DIR/image-run-fields.txt"
@@ -476,7 +485,7 @@ run_or_stop "Launchable run read" gh api \
 run_or_stop "Launchable run validation" jq -e --arg sha "$CANDIDATE_SHA" \
   --argjson attempt "$LAUNCHABLE_ATTEMPT" '
   .head_sha == $sha and .run_attempt == $attempt and
-  .path == ".github/workflows/e2e.yaml" and .head_branch == "main" and
+  .path == ".github/workflows/e2e.yaml" and (.head_branch == "v0" or .head_branch == "main") and
   .event == "workflow_dispatch"
 ' "$LAUNCHABLE_RUN_FILE" >/dev/null
 run_or_stop "Launchable run field read" jq -er '.html_url' \

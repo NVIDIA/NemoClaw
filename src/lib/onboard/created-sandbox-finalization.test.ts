@@ -19,11 +19,12 @@ import {
   createOnboardCreatedSandboxCompletion,
   createOnboardCreatedSandboxRegistration,
   finalizeCreatedSandbox,
-  restoreSelectedOnboardSnapshot,
 } from "./created-sandbox-finalization";
 import * as dockerGpuLocalInference from "./docker-gpu-local-inference";
 import type { HermesPortableConfiguredReceipt } from "./experimental/hermes-portable-receipt";
 import { pendingSandboxCreateIdentityForBoundary } from "./sandbox-create/identity-boundary";
+import { restoreSelectedOnboardSnapshot } from "./sandbox-create/snapshot-restore-recovery";
+import { preparedRestoreAuthority } from "./__test-helpers__/snapshot-restore-finalization";
 import type { SandboxGpuCreateFlowResult } from "./sandbox-gpu-create-flow";
 import type { SandboxGpuConfig } from "./sandbox-gpu-mode";
 import type { CreatedSandboxRegistrationInput } from "./sandbox-registration";
@@ -49,14 +50,6 @@ beforeEach(() => {
     ok: true,
   });
 });
-
-function preparedRestoreAuthority(sandboxName: string) {
-  const prepared = { name: sandboxName } as SandboxEntry;
-  return {
-    prepareRegistration: () => prepared,
-    revalidatePreparedRegistration: (target: SandboxEntry) => target,
-  };
-}
 
 afterEach(() => {
   delete process.env.NEMOCLAW_OPENSHELL_BIN;
@@ -204,7 +197,11 @@ function makeRestoreFixture(): {
   );
 
   const archivePath = path.join(backupPath, "native-home.tar");
-  expect(spawnSync("tar", ["-C", backupSource, "-cf", archivePath, "--", "."]).status).toBe(0);
+  expect(
+    spawnSync("tar", ["-C", backupSource, "-cf", archivePath, "--", "."], {
+      env: { ...process.env, COPYFILE_DISABLE: "1" },
+    }).status,
+  ).toBe(0);
   const archiveSha256 = createHash("sha256").update(fs.readFileSync(archivePath)).digest("hex");
   fs.writeFileSync(
     path.join(backupPath, "rebuild-manifest.json"),
@@ -428,6 +425,70 @@ describe("created DCode sandbox finalization", () => {
       process.env.PATH = fixture.oldPath;
     }
   });
+
+  it.each([
+    { customImage: false, reconcile: true, keep: true },
+    { customImage: true, reconcile: true, keep: false },
+    { customImage: false, reconcile: false, keep: false },
+  ])(
+    "hands off the generated config for customImage=$customImage reconcile=$reconcile (#13897)",
+    async ({ customImage, reconcile, keep }) => {
+      const fixture = makeRestoreFixture();
+      const restoreOptions: sandboxState.RecreatedSandboxRestoreOptions[] = [];
+      try {
+        await finalizeCreatedSandbox(
+          {
+            sandboxName: "dcode",
+            restoreBackupPath: fixture.backupPath,
+            preUpgradeBackup: false,
+            targetAgentType: "langchain-deepagents-code",
+            customImage,
+            reconcileOpenClawInference: reconcile,
+            validateManagedDcode: true,
+            provider: "nvidia-prod",
+            model: "new-model",
+            preferredInferenceApi: null,
+          },
+          {
+            ...preparedRestoreAuthority("dcode"),
+            restoreRecreatedSandboxState: async (_name, _backup, options) => {
+              restoreOptions.push(options);
+              return {
+                success: true,
+                restoredDirs: ["."],
+                failedDirs: [],
+                restoredFiles: [],
+                failedFiles: [],
+              };
+            },
+            getDcodeSelectionDrift: async () => ({
+              changed: false,
+              providerChanged: false,
+              modelChanged: false,
+              existingProvider: "nvidia-prod",
+              existingModel: "openai:new-model",
+              unknown: false,
+            }),
+            register: vi.fn(),
+            note: vi.fn(),
+            error: vi.fn(),
+            exitProcess: (code): never => {
+              throw new Error(`exit ${code}`);
+            },
+          },
+        );
+
+        expect(restoreOptions).toEqual([
+          {
+            targetAgentType: "langchain-deepagents-code",
+            ...(keep ? { keepReplacementDeepAgentsConfig: true } : {}),
+          },
+        ]);
+      } finally {
+        process.env.PATH = fixture.oldPath;
+      }
+    },
+  );
 
   it.each([false, true])(
     "passes native attachment selection %s before registry publication",
@@ -1023,6 +1084,7 @@ describe("created sandbox completion actions", () => {
         reservation: inferenceRouteReservation,
         checkpoint: {
           ...pendingSandboxCreateIdentityForBoundary(verifiedCreateBoundary),
+          cleanupAuthority: { openshellDriver: "docker", agent: "hermes", hostMounts: [] },
           ...(schema5
             ? {}
             : {

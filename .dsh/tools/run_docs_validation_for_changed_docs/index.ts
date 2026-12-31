@@ -38,43 +38,31 @@ export default async function run_docs_validation_for_changed_docs(input: {
   if (docsChanged.some((f) => f.endsWith(".mdx") || f === "docs/index.yml"))
     planned.push("npm run docs:sync-agent-variants");
   if (input.runDocs !== false && docsChanged.length) planned.push("npm run docs");
-  const steps = [];
-  if (!dryRun)
-    for (const command of planned) {
-      const r = await tools.bash({
-        command,
+  const validation = planned.length
+    ? await tools.run_nemoclaw_focused_repair_validation({
         workdir: input.workdir,
-        description: "Validate changed documentation",
-        timeoutMs: command === "npm run docs" ? 300000 : 180000,
-      });
-      if (r.kind !== "foreground") throw new Error("Unexpected background result");
-      const [stdoutTail, stderrTail] = await Promise.all([
-        tools.project_diagnostic_text({
-          lines: [r.stdout.text],
-          clipMode: "tail",
-          maxLines: 1,
-          maxCharacters: 6000,
-          maxLineCharacters: 4000000,
-          sourceTruncated: r.stdout.truncated,
-        }),
-        tools.project_diagnostic_text({
-          lines: [r.stderr.text],
-          clipMode: "tail",
-          maxLines: 1,
-          maxCharacters: 6000,
-          maxLineCharacters: 4000000,
-          sourceTruncated: r.stderr.truncated,
-        }),
-      ]);
-      steps.push({
-        name: command,
-        code: r.exitCode ?? -1,
-        stdoutTail: stdoutTail.text,
-        stderrTail: stderrTail.text,
-        truncated: r.stdout.truncated || r.stderr.truncated,
-      });
-      if ((r.exitCode ?? -1) !== 0) break;
-    }
+        baseRef,
+        files: [],
+        testFiles: [],
+        projects: [],
+        typecheckCli: false,
+        typecheckPlugin: false,
+        repoChecks: false,
+        diffCheck: false,
+        nulCheck: false,
+        docs: planned.includes("npm run docs"),
+        syncDocs: planned.includes("npm run docs:sync-agent-variants"),
+        timeoutMs: 300000,
+        dryRun,
+      })
+    : null;
+  const steps = (validation?.steps ?? []).map((step) => ({
+    name: step.command,
+    code: step.code,
+    stdoutTail: step.stdoutTail,
+    stderrTail: step.stderrTail,
+    truncated: step.truncated,
+  }));
   const identity = await tools.read_git_checkout({
     workdir: input.workdir,
     includeRoot: false,
@@ -82,7 +70,7 @@ export default async function run_docs_validation_for_changed_docs(input: {
     includeStatus: true,
   });
   return {
-    ok: steps.every((x) => x.code === 0),
+    ok: validation?.ok !== false && steps.every((x) => x.code === 0),
     dryRun,
     baseRef,
     changed,

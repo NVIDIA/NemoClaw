@@ -17,6 +17,7 @@ export default async function run_nemoclaw_focused_repair_validation(input: {
   diffCheck?: boolean;
   nulCheck?: boolean;
   docs?: boolean;
+  syncDocs?: boolean;
   timeoutMs?: Integer;
   dryRun?: boolean;
 }): Promise<{
@@ -388,6 +389,12 @@ exit 126`,
       command: ["npx", "vitest", "run", ...projects.flatMap((p) => ["--project", p]), ...tests]
         .map(q)
         .join(" "),
+    });
+  if (input.syncDocs === true)
+    commands.push({
+      name: "Sync documentation variants",
+      command: "npm run docs:sync-agent-variants",
+      mutates: true,
     });
   if (
     input.docs === true ||

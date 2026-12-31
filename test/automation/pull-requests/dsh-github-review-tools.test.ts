@@ -100,6 +100,40 @@ function shellBashSpy(primaryRoot?: string) {
 
 describe("run_github_cli", () => {
   it.each([
+    ["api", "repos/NVIDIA/NemoClaw", "--template", "-formatted"],
+    ["api", "repos/NVIDIA/NemoClaw", "-t", "-XPOST"],
+    ["api", "repos/NVIDIA/NemoClaw", "-XGET", "-fpage=1"],
+    ["api", "graphql", "-fquery=query { viewer { login } }"],
+  ])("retains read-only calls while parsing option values: %j", async (...args) => {
+    const reachedTransport = new Error("transport reached");
+    const bash = vi.fn().mockRejectedValue(reachedTransport);
+    vi.stubGlobal("tools", { bash });
+    await expect(runGitHubCli({ workdir: "/workspace", args })).rejects.toBe(reachedTransport);
+    expect(bash).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["api", "repos/NVIDIA/NemoClaw", "-fbody=value"],
+    ["api", "repos/NVIDIA/NemoClaw", "-Fbody=value"],
+    ["api", "repos/NVIDIA/NemoClaw", "--raw-field=body=value"],
+    ["api", "repos/NVIDIA/NemoClaw", "--field=body=value"],
+    ["api", "repos/NVIDIA/NemoClaw", "-ifbody=value"],
+    [
+      "api",
+      "graphql",
+      "-fquery=mutation { updateIssue(input: {}) { clientMutationId } }",
+      "--template",
+      "query=query { viewer { login } }",
+    ],
+    ["api", "graphql", "-fquery=query { viewer { login } }", "--input", "payload.json"],
+  ])("requires authorization before field-bearing writes: %j", async (...args) => {
+    const bash = vi.fn();
+    vi.stubGlobal("tools", { bash });
+    await expect(runGitHubCli({ workdir: "/workspace", args })).rejects.toThrow();
+    expect(bash).not.toHaveBeenCalled();
+  });
+
+  it.each([
     [["api", "rate_limit", "-X", "GET", "-X", "POST"]],
     [["api", "rate_limit", "--method=GET", "--method", "POST"]],
     [["api", "rate_limit", "-XGET", "--method=POST"]],

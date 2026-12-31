@@ -1,13 +1,54 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import {
   parseNemoClawConfigDocumentName,
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
-import { buildExportConfig } from "./export-document";
+import {
+  buildExportConfig as buildDocument,
+  exportedExplicitPolicy,
+  SEARCH_API_DEFINITIONS,
+  V1_IMAGE_REF_PLACEHOLDER,
+} from "./export-document";
 import type { VerifiedExportSource } from "./export-evidence";
+import { exportMessaging } from "./export-messaging-document";
+
+/** Build the document with the source's own channel mapping, as the export action does. */
+function buildExportConfig(
+  source: VerifiedExportSource,
+  identity: Parameters<typeof buildDocument>[1],
+) {
+  return buildDocument(source, identity, exportMessaging(source));
+}
+
+interface ShippedSearchProfile {
+  credentials: { env_vars: string[]; auth_style: string; header_name: string }[];
+  endpoints: {
+    host: string;
+    port: number;
+    access?: string;
+    rules?: { allow: { method: string; path: string } }[];
+  }[];
+}
+
+function shippedSearchProfile(id: string): ShippedSearchProfile {
+  return YAML.parse(
+    readFileSync(
+      new URL(`../../../../nemoclaw-blueprint/provider-profiles/${id}.yaml`, import.meta.url),
+      "utf8",
+    ),
+  ) as ShippedSearchProfile;
+}
+
+/** OpenShell's REST access presets (`AccessPreset::methods`), which apply to every path. */
+const ACCESS_PRESET_METHODS: Record<string, string[]> = {
+  "read-only": ["GET", "HEAD", "OPTIONS"],
+  "read-write": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"],
+};
 
 const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const firstUid = parseNemoClawConfigDocumentUid("018f47e2-9d93-7d15-9c41-3ecf70b2550f");
@@ -73,7 +114,7 @@ describe("export config builder", () => {
         { ...source, policy: original as unknown as VerifiedExportSource["policy"] },
         { documentName: alphaDocumentName, documentUid: firstUid },
       );
-      expect(result.spec.sandboxes[0]?.network.policy.explicit.network_policies).toEqual({
+      expect(result.spec.sandboxes.alpha?.network.policy.explicit.network_policies).toEqual({
         api: { ...policy.network_policies.api, endpoints: [endpoint] },
       });
       expect(original.network_policies.api.endpoints[0]?.provider_credentialed).toBe(
@@ -107,7 +148,7 @@ describe("export config builder", () => {
         { documentName: alphaDocumentName, documentUid: firstUid },
       );
 
-      expect(result.spec.sandboxes[0]?.network.policy.explicit.network_policies).toEqual({
+      expect(result.spec.sandboxes.alpha?.network.policy.explicit.network_policies).toEqual({
         ...observedPolicy.network_policies,
         api: { ...observedPolicy.network_policies.api, endpoints: [endpoint] },
       });
@@ -115,23 +156,36 @@ describe("export config builder", () => {
     },
   );
 
-  it.each([
-    { compatibility: "strict", expected: "hard_requirement" },
-    { compatibility: "best_effort", expected: "best_effort" },
-  ])(
-    "exports Landlock $compatibility as $expected without changing source policy",
-    ({ compatibility, expected }) => {
-      const original = { ...policy, landlock: { compatibility } };
-      const result = buildExportConfig(
-        { ...source, policy: original as unknown as VerifiedExportSource["policy"] },
-        { documentName: alphaDocumentName, documentUid: firstUid },
-      );
-      expect(result.spec.sandboxes[0]?.network.policy.explicit).toMatchObject({
-        landlock: { compatibility: expected },
-      });
-      expect(original.landlock.compatibility).toBe(compatibility);
-    },
-  );
+  it("leaves out the V0 image's filesystem, process and Landlock sections without changing source policy (#14580)", () => {
+    const original = { ...policy, landlock: { compatibility: "strict" } };
+    const before = structuredClone(original);
+    const result = buildExportConfig(
+      { ...source, policy: original as unknown as VerifiedExportSource["policy"] },
+      { documentName: alphaDocumentName, documentUid: firstUid },
+    );
+    expect(result.spec.sandboxes.alpha?.network.policy.explicit).toEqual({
+      version: 1,
+      network_policies: policy.network_policies,
+    });
+    expect(original).toEqual(before);
+  });
+
+  // OpenShell rejects two endpoints of one entry for one host and port with different settings.
+  it("leaves out a channel's endpoint when the entry keeps one for the same host, port, and path", () => {
+    const kept = {
+      host: "login.botframework.com",
+      port: 443,
+      request_body_credential_rewrite: true,
+    };
+    const added = { host: "login.microsoftonline.com", port: 443, path: "/tenant/**" };
+    const exported = exportedExplicitPolicy(
+      { network_policies: { teams: { endpoints: [kept] } } },
+      new Set(),
+      new Map([["teams", [added, { host: "login.botframework.com", port: 443 }]]]),
+    );
+
+    expect(exported.network_policies).toEqual({ teams: { endpoints: [kept, added] } });
+  });
 
   it.each(["openclaw", "hermes"] as const)(
     "emits one singular %s agent for the v1alpha1 consumer (#12131)",
@@ -140,7 +194,7 @@ describe("export config builder", () => {
         { ...source, agent, interfaces: undefined },
         { documentName: alphaDocumentName, documentUid: firstUid },
       );
-      const sandbox = result.spec.sandboxes[0]!;
+      const sandbox = result.spec.sandboxes.alpha!;
 
       expect(sandbox).toHaveProperty("agent");
       expect(sandbox).not.toHaveProperty("agents");
@@ -153,41 +207,30 @@ describe("export config builder", () => {
       documentUid: firstUid,
     });
 
-    expect(result.spec.sandboxes[0]?.harness).not.toHaveProperty("observability");
+    expect(result.spec.sandboxes.alpha?.harness).not.toHaveProperty("observability");
     expect(result).toMatchObject({
       apiVersion: "nemoclaw.nvidia.com/v1alpha1",
       kind: "NemoClawConfig",
       metadata: { name: "work-agents", uid: firstUid },
       spec: {
-        gateway: { management: "managed", endpoint: "http://127.0.0.1:8080" },
-        inferenceProviders: [
-          {
-            name: "hosted-openai-api",
+        inferenceProviders: {
+          "hosted-openai-api": {
             provider: "openai",
             api: "openai-responses",
             endpoint: "https://api.openai.com/v1",
             credential: { env: "OPENAI_API_KEY" },
           },
-        ],
-        sandboxes: [
-          {
-            name: "alpha",
-            runtime: {
-              provider: "docker",
-            },
+        },
+        sandboxes: {
+          alpha: {
             network: {
               policy: {
-                explicit: {
-                  ...policy,
-                  process: { run_as_user: "1000", run_as_group: "1000" },
-                  filesystem_policy: {
-                    ...policy.filesystem_policy,
-                    read_only: ["/usr", "/opt/fabric", "/opt/nemoclaw", "/app"],
-                  },
-                },
+                // The V0 image's filesystem and process sections are left out (#14580).
+                explicit: { version: 1, network_policies: policy.network_policies },
               },
             },
-            harness: { kind: "openclaw" },
+            harness: { kind: "nvidia.fabric.openclaw" },
+            image: { ref: V1_IMAGE_REF_PLACEHOLDER },
             agent: {
               name: "primary",
               inference: {
@@ -201,12 +244,25 @@ describe("export config builder", () => {
               },
             },
           },
-        ],
+        },
       },
+    });
+    expect(result.spec.sandboxes.alpha).not.toHaveProperty("name");
+  });
+
+  it("selects the managed Docker target with the source gateway port (#14696)", () => {
+    const result = buildExportConfig(
+      { ...source, gateway: { ...source.gateway, port: 18_081 } },
+      { documentName: alphaDocumentName, documentUid: firstUid },
+    );
+
+    expect(result.spec.gateway).toEqual({
+      management: "managed",
+      target: { docker: { port: 18_081 } },
     });
   });
 
-  it("emits a verified Brave integration without another inference provider (#10904)", () => {
+  it("emits Brave as an api integration that keeps v0's read-write access (#15388)", () => {
     const webSearch = {
       provider: "brave",
       agentRefs: ["primary"],
@@ -219,25 +275,32 @@ describe("export config builder", () => {
         documentUid: firstUid,
       },
     );
-    expect(document.spec.sandboxes[0]!.integrations).toEqual({
+    expect(document.spec.integrations).toEqual({
       "brave-search": {
-        kind: "webSearch",
-        provider: "brave",
+        kind: "api",
+        endpoints: ["https://api.search.brave.com"],
         credential: { env: "BRAVE_API_KEY" },
+        sandboxEnv: "BRAVE_API_KEY",
+        authStyle: "header",
+        headerName: "X-Subscription-Token",
+        // OpenShell's read-write preset on every path; DELETE stays denied.
+        rules: ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].map((method) => ({
+          allow: { method, path: "/**" },
+        })),
       },
     });
-    const sandbox = document.spec.sandboxes[0]!;
+    const sandbox = document.spec.sandboxes.alpha!;
     expect("agent" in sandbox).toBe(true);
     expect(sandbox.agent.integrationRefs).toEqual(["brave-search"]);
-    expect(document.spec.inferenceProviders).toHaveLength(1);
+    expect(Object.keys(document.spec.inferenceProviders)).toHaveLength(1);
     expect(
-      buildExportConfig(source, { documentName: alphaDocumentName, documentUid: firstUid }).spec
-        .sandboxes[0],
+      buildExportConfig(source, { documentName: alphaDocumentName, documentUid: firstUid }).spec,
     ).not.toHaveProperty("integrations");
+    expect(sandbox).not.toHaveProperty("integrations");
   });
 
   it.each(["openclaw", "hermes"] as const)(
-    "emits a Tavily integration granted only to the exported %s agent (#12138)",
+    "emits a Tavily api integration granted only to the exported %s agent (#12138, #15388)",
     (agent) => {
       const document = buildExportConfig(
         {
@@ -252,26 +315,135 @@ describe("export config builder", () => {
         },
         { documentName: alphaDocumentName, documentUid: firstUid },
       );
-      const sandbox = document.spec.sandboxes[0]!;
-      expect(sandbox.harness.kind).toBe(agent);
-      expect(sandbox.integrations).toEqual({
+      const sandbox = document.spec.sandboxes.alpha!;
+      expect(sandbox.harness.kind).toBe(`nvidia.fabric.${agent}`);
+      expect(sandbox).not.toHaveProperty("integrations");
+      expect(document.spec.integrations).toEqual({
         "tavily-search": {
-          kind: "webSearch",
-          provider: "tavily",
+          kind: "api",
+          endpoints: ["https://api.tavily.com"],
           credential: { env: "TAVILY_API_KEY" },
+          sandboxEnv: "TAVILY_API_KEY",
+          rules: [
+            { allow: { method: "POST", path: "/search" } },
+            { allow: { method: "POST", path: "/extract" } },
+          ],
         },
       });
       expect(sandbox.agent.integrationRefs).toEqual(["tavily-search"]);
       expect(sandbox.agent.name).toBe("primary");
-      expect(document.spec.inferenceProviders).toHaveLength(1);
+      expect(Object.keys(document.spec.inferenceProviders)).toHaveLength(1);
       expect(sandbox.agent.inference).toEqual(
         buildExportConfig(source, {
           documentName: alphaDocumentName,
           documentUid: firstUid,
-        }).spec.sandboxes[0]!.agent.inference,
+        }).spec.sandboxes.alpha!.agent.inference,
       );
     },
   );
+
+  it.each(["brave", "tavily"] as const)(
+    "loads OpenClaw's %s plugin from a mounted volume the gateway allows (#15388)",
+    (provider) => {
+      const searchSource = {
+        ...source,
+        webSearch: {
+          provider,
+          agentRefs: ["primary"],
+          credential: { env: provider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY" },
+        },
+      } as const;
+      const document = buildExportConfig(searchSource, {
+        documentName: alphaDocumentName,
+        documentUid: firstUid,
+      });
+      const sandbox = document.spec.sandboxes.alpha!;
+      expect(sandbox.driverConfig).toEqual({
+        docker: {
+          mounts: [
+            {
+              type: "volume",
+              source: `openclaw-plugins-${firstUid}`,
+              target: "/sandbox/plugins",
+              read_only: true,
+            },
+          ],
+        },
+      });
+      // OpenShell admits a volume for one workspace, so another deployment needs its own volume.
+      expect(
+        buildExportConfig(searchSource, { documentName: alphaDocumentName, documentUid: secondUid })
+          .spec.sandboxes.alpha!.driverConfig,
+      ).toMatchObject({ docker: { mounts: [{ source: `openclaw-plugins-${secondUid}` }] } });
+      expect(sandbox.harness.settings).toEqual({
+        plugins: {
+          external: {
+            paths: [`/sandbox/plugins/${provider}`],
+            entries: { [provider]: { enabled: true } },
+          },
+        },
+      });
+      expect(document.spec.gateway.config).toEqual({
+        "openshell.drivers.docker": { allow_driver_config: true },
+      });
+    },
+  );
+
+  it.each([
+    ["brave", "brave"],
+    ["tavily", "tavily"],
+    ["tavily", "tavily-hermes-v1"],
+  ] as const)(
+    "keeps the endpoint, key placement, and allowed requests of v0's %s profile %s (#15388)",
+    (provider, profileId) => {
+      const profile = shippedSearchProfile(profileId);
+      const definition = SEARCH_API_DEFINITIONS[provider];
+      expect(profile.credentials).toHaveLength(1);
+      expect(profile.endpoints).toHaveLength(1);
+      const credential = profile.credentials[0]!;
+      const endpoint = profile.endpoints[0]!;
+      expect(endpoint.port).toBe(443);
+      expect(definition.endpoints).toEqual([`https://${endpoint.host}`]);
+      expect(credential.env_vars).toEqual([definition.sandboxEnv]);
+      expect("authStyle" in definition ? definition.authStyle : "bearer").toBe(
+        credential.auth_style,
+      );
+      expect(
+        ("headerName" in definition ? definition.headerName : "authorization").toLowerCase(),
+      ).toBe(credential.header_name);
+      const allowed =
+        endpoint.rules ??
+        ACCESS_PRESET_METHODS[endpoint.access ?? ""]!.map((method) => ({
+          allow: { method, path: "/**" },
+        }));
+      expect(definition.rules).toEqual(allowed);
+    },
+  );
+
+  it.each([
+    {
+      name: "Hermes search",
+      changes: {
+        agent: "hermes",
+        interfaces: undefined,
+        webSearch: {
+          provider: "tavily",
+          agentRefs: ["primary"],
+          credential: { env: "TAVILY_API_KEY" },
+        },
+      },
+    },
+    { name: "an OpenClaw export without search", changes: {} },
+  ] as const)("adds no plugin, mount, or gateway setting for $name (#15388)", ({ changes }) => {
+    const document = buildExportConfig(
+      { ...source, ...changes },
+      { documentName: alphaDocumentName, documentUid: firstUid },
+    );
+    const sandbox = document.spec.sandboxes.alpha!;
+    expect(sandbox).not.toHaveProperty("driverConfig");
+    expect(sandbox.harness.settings?.plugins).toBeUndefined();
+    expect(document.spec.gateway).not.toHaveProperty("config");
+  });
 
   it("uses the supplied identity and keeps derived references deterministic (#10938)", () => {
     const first = buildExportConfig(source, {
@@ -286,8 +458,8 @@ describe("export config builder", () => {
     expect(second.metadata.uid).toBe(secondUid);
     expect(second.metadata.uid).not.toBe(first.metadata.uid);
     expect(second.spec).toEqual(first.spec);
-    expect(second.spec.inferenceProviders[0]?.name).toBe("hosted-openai-api");
-    const sandbox = second.spec.sandboxes[0]!;
+    expect(Object.keys(second.spec.inferenceProviders)).toEqual(["hosted-openai-api"]);
+    const sandbox = second.spec.sandboxes.alpha!;
     expect("agent" in sandbox).toBe(true);
     expect(sandbox.agent.inference.routes[0]?.providerRef).toBe("hosted-openai-api");
   });
@@ -301,14 +473,12 @@ describe("export config builder", () => {
       },
     );
 
-    expect(result.spec.sandboxes[0]?.harness.kind).toBe("hermes");
-    expect(result.spec.sandboxes[0]).not.toHaveProperty("image");
-    expect(result.spec.sandboxes[0]?.harness).not.toHaveProperty("observability");
-    expect(result.spec.sandboxes[0]?.network.policy.explicit).toMatchObject({
-      process: { run_as_user: "1000", run_as_group: "1000" },
-      filesystem_policy: {
-        read_only: ["/usr", "/opt/fabric", "/opt/nemoclaw", "/opt/hermes"],
-      },
+    expect(result.spec.sandboxes.alpha?.harness.kind).toBe("nvidia.fabric.hermes");
+    expect(result.spec.sandboxes.alpha?.image).toEqual({ ref: V1_IMAGE_REF_PLACEHOLDER });
+    expect(result.spec.sandboxes.alpha?.harness).not.toHaveProperty("observability");
+    expect(result.spec.sandboxes.alpha?.network.policy.explicit).toEqual({
+      version: 1,
+      network_policies: policy.network_policies,
     });
   });
 
@@ -333,7 +503,7 @@ describe("export config builder", () => {
       },
     );
 
-    const sandbox = result.spec.sandboxes[0]!;
+    const sandbox = result.spec.sandboxes.alpha!;
     expect("agent" in sandbox).toBe(true);
     expect(sandbox.agent.auth).toEqual({
       method: "api-key",
@@ -350,9 +520,8 @@ describe("export config builder", () => {
       buildExportConfig(credentialless, {
         documentName: alphaDocumentName,
         documentUid: firstUid,
-      }).spec.inferenceProviders[0],
+      }).spec.inferenceProviders["hosted-openai-api"],
     ).toEqual({
-      name: "hosted-openai-api",
       provider: "openai",
       api: "openai-responses",
       endpoint: "https://api.openai.com/v1",
@@ -388,18 +557,13 @@ describe("export config builder", () => {
         },
       );
 
-      expect(result.spec.inferenceProviders).toEqual([
-        {
-          name: "local",
-          provider: "openai",
-          api: "openai-completions",
-          serviceRef: "ollama-auth",
-        },
-      ]);
+      expect(result.spec.inferenceProviders).toEqual({
+        local: { provider: "openai", api: "openai-completions", serviceRef: "ollama-auth" },
+      });
       expect(result.spec.services).toEqual({
         "ollama-auth": {
           kind: "ollamaProxy",
-          image: null,
+          image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
           endpoint: `http://172.30.154.1:${proxyPort}/v1`,
           upstream: {
             endpoint: `http://127.0.0.1:${daemonPort}/v1`,
@@ -410,12 +574,13 @@ describe("export config builder", () => {
           },
         },
       });
-      expect(result.spec.inferenceProviders[0]).not.toHaveProperty("credential");
-      const sandbox = result.spec.sandboxes[0]!;
+      expect(result.spec.inferenceProviders.local).not.toHaveProperty("credential");
+      const sandbox = result.spec.sandboxes.alpha!;
       expect(sandbox.agent.inference.routes[0]).toEqual({
         name: "primary",
         providerRef: "local",
-        overrides: { model, contextWindow: 32_768, maxTokens: 4096 },
+        // v1 overrides keep maxTokens; contextWindow has no home there.
+        overrides: { model, maxTokens: 4096 },
       });
     },
   );
@@ -453,14 +618,9 @@ describe("export config builder", () => {
       { documentName: alphaDocumentName, documentUid: firstUid },
     );
 
-    expect(result.spec.inferenceProviders).toEqual([
-      {
-        name: "managed-vllm",
-        provider: "openai",
-        api: "openai-completions",
-        serviceRef: "vllm",
-      },
-    ]);
+    expect(result.spec.inferenceProviders).toEqual({
+      "managed-vllm": { provider: "openai", api: "openai-completions", serviceRef: "vllm" },
+    });
     expect(result.spec.services).toEqual({
       vllm: {
         kind: "vllm",
@@ -472,7 +632,7 @@ describe("export config builder", () => {
           minDriverMajor: 580,
         },
         container: { ipc: "host", sharedMemoryGiB: 32 },
-        image: null,
+        image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
         model: {
           repository: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4",
           revision: "0dcd680e5585c791728c83342b311d0a0026dbeb",

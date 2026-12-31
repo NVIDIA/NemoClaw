@@ -2,15 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
+import path from "node:path";
+
+import { redactString } from "../fixtures/redaction.ts";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { HERMES_INTERFACE_DEFAULTS } from "../../../src/lib/config/model.ts";
+import type { ReleasePinSource } from "../fixtures/config-export-image-evidence.ts";
+import { MINIMUM_V1_RELEASE } from "../../../src/lib/domain/config/v1-release.ts";
 import { MessagingSetupApplier } from "../../../src/lib/messaging/applier/setup-applier.ts";
 import { compactSandboxMessagingPlanForPersistence } from "../../../src/lib/messaging/persistence.ts";
+import { exportSnapshots } from "../../../src/lib/actions/config/export-test-fixture.ts";
+import { messagingSnapshot } from "../../../src/lib/domain/config/export-messaging-test-fixture.ts";
+import { parseConfigExport } from "../live/config-export/config-export-validation.ts";
+import { normalizeNativeHostedProviderAuthorities } from "../../../src/lib/state/registry/native-provider-authority-state.ts";
+import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import {
-  expectedPinnedV1HermesNativeSettings,
-  type PinnedV1ConsumerEvidence,
-} from "../../support/v1-config-consumer.ts";
+  HERMES_RELEASE_IMAGE,
+  exportedHermesDocument,
+} from "./hermes-config-export-document-fixture.ts";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(),
@@ -21,10 +30,10 @@ const mocks = vi.hoisted(() => ({
   execShell: vi.fn(),
   writeJson: vi.fn(),
   writeText: vi.fn(),
-  validateWithPinnedV1: vi.fn(),
 }));
 
 vi.mock("../../../src/lib/state/registry/persistence.ts", () => ({
+  REGISTRY_FILE: "/unused-export-registry.json",
   load: mocks.load,
   save: mocks.save,
 }));
@@ -34,62 +43,27 @@ vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
   cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
 }));
 
+import { MCP_BRIDGE_ALLOWED_METHODS } from "../../../src/lib/actions/sandbox/mcp-bridge-policy-render.ts";
 import {
   type HermesConfigExportLiveEvidence,
   passesHermesConfigExportLiveEvidence,
   verifyHermesConfigExportLive,
-} from "../fixtures/hermes-config-export-live.ts";
+} from "../live/config-export/config-export-hermes.ts";
 
 const IMAGE_REF = "nvcr.io/nvidia/nemoclaw@sha256:" + "a".repeat(64);
 const EMPTY_MESSAGING_PLAN = MessagingSetupApplier.emptyPlan("hermes", "hermes");
 
-function exportedHermesDocument(
-  interfaces: Record<string, unknown> = { dashboard: { enabled: false } },
-) {
-  return {
-    apiVersion: "nemoclaw.nvidia.com/v1alpha1",
-    kind: "NemoClawConfig",
-    metadata: {
-      name: "hermes",
-      uid: "123e4567-e89b-42d3-a456-426614174000",
-    },
-    spec: {
-      gateway: { management: "managed", endpoint: "http://127.0.0.1:8080" },
-      inferenceProviders: [
-        {
-          name: "hosted-compatible-endpoint",
-          provider: "openai",
-          api: "openai-completions",
-          endpoint: "https://integrate.api.nvidia.com/v1",
-          credential: { env: "NVIDIA_API_KEY" },
-        },
-      ],
-      sandboxes: [
-        {
-          name: "hermes",
-          runtime: { provider: "docker" },
-          network: { policy: { explicit: {} } },
-          harness: { kind: "hermes", interfaces },
-          agent: {
-            name: "primary",
-            inference: {
-              routes: [
-                {
-                  name: "primary",
-                  providerRef: "hosted-compatible-endpoint",
-                  overrides: { model: "nvidia/model" },
-                },
-              ],
-            },
-          },
-        },
-      ],
-    },
-  };
+const RELEASE_HEADER = `# release tag="${V1_RELEASE_PINS.release}"\n`;
+
+function exportedHermesYaml(): string {
+  return RELEASE_HEADER + JSON.stringify(exportedHermesDocument());
 }
 
-function exportedHermesYaml(interfaces?: Record<string, unknown>): string {
-  return JSON.stringify(exportedHermesDocument(interfaces));
+/** Replace text that the document must hold, so a case cannot pass on an unchanged document. */
+function edited(yaml: string, from: string | RegExp, to: string): string {
+  const result = yaml.replace(from, to);
+  expect(result).not.toBe(yaml);
+  return result;
 }
 
 beforeEach(() => {
@@ -100,6 +74,7 @@ beforeEach(() => {
         credentialEnv: "NVIDIA_API_KEY",
         endpointUrl: "https://integrate.api.nvidia.com/v1",
         gatewayName: "nemoclaw",
+        gatewayPort: 8080,
         workload: { kind: "managed-image", reference: IMAGE_REF },
       },
     },
@@ -108,23 +83,28 @@ beforeEach(() => {
 });
 
 function passingEvidence(): Extract<HermesConfigExportLiveEvidence, { outcome: "published" }> {
-  const consumerEvidence = pinnedConsumerEvidence(false, {});
+  // A source without channels publishes no integration.
+  const integrations = { integrationRefs: { hermes: [] }, credentialEnv: {} };
   return {
     outcome: "published",
-    agent: "hermes",
+    agent: "nvidia.fabric.hermes",
     aliasesEquivalent: true,
     checked: true,
-    consumer: {
-      expected: consumerEvidence,
-      actual: { nemoclaw: consumerEvidence, nemohermes: consumerEvidence },
+    integrations: {
+      expected: integrations,
+      actual: { nemoclaw: integrations, nemohermes: integrations },
       passed: true,
     },
     credentialReferenceMatches: true,
     credentialValuesOmitted: true,
+    gatewayPortMatches: true,
     identityDriftPreventedPublication: true,
     identityDriftReported: true,
-    managedImageIsOmitted: true,
-    interfacesMatch: true,
+    agentImageMatches: true,
+    interfacesOmitted: true,
+    toolDisclosureMatches: true,
+    toolingMatches: true,
+    messagingChannelsReported: true,
     dashboardRuntimeMatches: true,
     inferenceEndpointMatches: true,
     launchersSucceeded: true,
@@ -133,39 +113,15 @@ function passingEvidence(): Extract<HermesConfigExportLiveEvidence, { outcome: "
   };
 }
 
-function pinnedConsumerEvidence(
-  dashboardEnabled: boolean,
-  environment: NodeJS.ProcessEnv,
-): PinnedV1ConsumerEvidence {
-  return {
-    revision: "42a26d90f1f6207cc35b5053556db67c86ce759f",
-    compiledSandboxes: 1,
-    hermesNativeSettings: {
-      hermes: expectedPinnedV1HermesNativeSettings({
-        hermesApiPort: Number(
-          environment.NEMOCLAW_HERMES_API_PORT ?? HERMES_INTERFACE_DEFAULTS.apiPort,
-        ),
-        hermesDashboardEnabled: dashboardEnabled,
-        hermesDashboardPort: Number(
-          environment.NEMOCLAW_DASHBOARD_PORT ?? HERMES_INTERFACE_DEFAULTS.dashboardPort,
-        ),
-        hermesDashboardInternalPort: Number(
-          environment.NEMOCLAW_HERMES_DASHBOARD_INTERNAL_PORT ??
-            HERMES_INTERFACE_DEFAULTS.dashboardInternalPort,
-        ),
-        hermesDashboardTui: environment.NEMOCLAW_HERMES_DASHBOARD_TUI === "TRUE",
-      }),
-    },
-    openclawNativeSettingsVerified: 0,
-    hermesNativeSettingsVerified: 1,
-  };
-}
-
 async function runEnabledFixture(
   redactionValues: readonly string[] = [],
   dashboardEnabled = false,
   environment: NodeJS.ProcessEnv = {},
-  consumerEvidence?: PinnedV1ConsumerEvidence,
+  overrides: {
+    sandboxName?: string;
+    publishedChannels?: readonly string[];
+    releasePins?: ReleasePinSource;
+  } = {},
 ) {
   let dispose: (() => void) | undefined;
   const env = {
@@ -179,9 +135,6 @@ async function runEnabledFixture(
       : {}),
     ...environment,
   };
-  mocks.validateWithPinnedV1.mockReturnValue(
-    consumerEvidence ?? pinnedConsumerEvidence(dashboardEnabled, env),
-  );
   try {
     return await verifyHermesConfigExportLive({
       artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText },
@@ -197,7 +150,11 @@ async function runEnabledFixture(
       host: { command: mocks.command },
       redactionValues,
       sandboxName: "hermes",
-      validateWithPinnedV1: mocks.validateWithPinnedV1,
+      releasePins: {
+        latestStableRelease: async () => V1_RELEASE_PINS.release,
+        releasePins: async () => V1_RELEASE_PINS,
+      },
+      ...overrides,
     } as unknown as Parameters<typeof verifyHermesConfigExportLive>[0]);
   } finally {
     dispose?.();
@@ -230,14 +187,247 @@ describe("Hermes config export live evidence", () => {
       passingEvidence(),
     );
     expect(mocks.writeText).toHaveBeenCalledWith("hermes-config-export.yaml", raw);
+    // The fixture removes its private copies of the export.
+    const args = mocks.command.mock.calls[0]![1] as string[];
+    expect(fs.existsSync(path.dirname(args[args.indexOf("--output") + 1]!))).toBe(false);
   });
+
+  it.each(["openclaw", "hermes"] as const)(
+    "reads the document the exporter writes for %s with every mapped channel and search (#15389)",
+    async (agent) => {
+      const channels = [
+        { id: "telegram" },
+        { id: "discord" },
+        { id: "slack" },
+        { id: "teams" },
+      ] as const;
+      const source = messagingSnapshot(agent, channels, { tavily: true });
+      const { writeStdout } = await exportSnapshots([source]);
+      const document = parseConfigExport(writeStdout.mock.calls[0]![0]);
+
+      // Slack's two tokens are two integrations.
+      expect(Object.keys(document.spec.integrations ?? {})).toEqual([
+        "discord",
+        "slack",
+        "slack-app",
+        "tavily-search",
+        "teams",
+        "telegram",
+      ]);
+    },
+  );
 
   it.each([
     {
-      label: "configured",
-      plan: { ...EMPTY_MESSAGING_PLAN, channels: [{ channelId: "telegram", configured: true }] },
+      label: "the caller names Discord as published",
+      publishedChannels: ["discord"],
+      rewrite: (yaml: string) => yaml,
+      passed: true,
     },
+    {
+      label: "the caller expects no published channel",
+      publishedChannels: [],
+      rewrite: (yaml: string) => yaml,
+      passed: false,
+    },
+    {
+      label: "the YAML reads the Discord token from another variable",
+      publishedChannels: ["discord"],
+      rewrite: (yaml: string) => edited(yaml, "env: DISCORD_BOT_TOKEN", "env: OTHER_BOT_TOKEN"),
+      passed: false,
+    },
+    {
+      label: "the YAML's agent lists no integration",
+      publishedChannels: ["discord"],
+      rewrite: (yaml: string) => edited(yaml, /\n +integrationRefs:\n +- discord/u, ""),
+      passed: false,
+    },
+  ])(
+    "runs every check on the exporter's Hermes Discord output when $label (#15389)",
+    async ({ publishedChannels, rewrite, passed }) => {
+      // The live target onboards Hermes with a server ID and a user ID, as this fixture does.
+      const source = messagingSnapshot("hermes", [{ id: "discord" }]);
+      const release = MINIMUM_V1_RELEASE;
+      const exported = await exportSnapshots([source], undefined, undefined, {
+        lookupV1ImagePin: async () => ({ kind: "pinned", reference: HERMES_RELEASE_IMAGE }),
+        latestV1Release: async () => release,
+      });
+      const raw = rewrite(exported.writeStdout.mock.calls[0]![0]);
+      mocks.load.mockReturnValue({ sandboxes: { alpha: source.registry } });
+      mocks.readSandboxPolicy.mockReturnValue({
+        ok: true,
+        value: { document: source.policy.document },
+      });
+      const writeExport = async (_command: string, args: string[]) => {
+        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      mocks.command
+        .mockImplementationOnce(writeExport)
+        .mockImplementationOnce(writeExport)
+        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+      await expect(
+        runEnabledFixture(
+          [],
+          false,
+          {},
+          {
+            sandboxName: "alpha",
+            publishedChannels,
+            releasePins: {
+              latestStableRelease: async () => release,
+              releasePins: async () => ({ ...V1_RELEASE_PINS, release }),
+            },
+          },
+        ),
+      ).resolves.toEqual({ checked: true, passed });
+      expect(mocks.writeJson).toHaveBeenCalledWith(
+        "hermes-config-export-live-evidence.json",
+        expect.objectContaining({
+          credentialValuesOmitted: true,
+          interfacesOmitted: true,
+          messagingChannelsReported: true,
+          policyMatches: true,
+          sandboxNameMatches: true,
+          integrations: expect.objectContaining({
+            expected: {
+              integrationRefs: { alpha: ["discord"] },
+              credentialEnv: { discord: "DISCORD_BOT_TOKEN" },
+            },
+            passed,
+          }),
+        }),
+      );
+    },
+  );
+
+  it("checks that both launchers export the Hermes image for the reported release", async () => {
+    const pin = V1_RELEASE_PINS.agentImages.find(({ adapters }) =>
+      adapters.includes("nvidia.fabric.hermes"),
+    )!;
+    const raw = `# release tag="${V1_RELEASE_PINS.release}"\n${JSON.stringify(exportedHermesDocument(pin.reference))}`;
+    const writeExport = async (_command: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      return { exitCode: 0, stderr: "", stdout: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+    expect(mocks.writeJson).toHaveBeenCalledWith(
+      "hermes-config-export-live-evidence.json",
+      passingEvidence(),
+    );
+  });
+
+  it.each(
+    [
+      { label: "missing", header: "" },
+      { label: "different", header: '# release tag="v0.1.1"\n' },
+      { label: "duplicate", header: RELEASE_HEADER + RELEASE_HEADER },
+    ].flatMap((entry) => [
+      { ...entry, alias: "nemoclaw" },
+      { ...entry, alias: "nemohermes" },
+    ]),
+  )("rejects a $label release header from $alias", async ({ header, alias }) => {
+    mocks.command.mockImplementation(async (_command: string, args: string[]) => {
+      const selectedAlias = args[0]!.endsWith("nemohermes.js") ? "nemohermes" : "nemoclaw";
+      const raw =
+        (selectedAlias === alias ? header : RELEASE_HEADER) +
+        JSON.stringify(exportedHermesDocument());
+      fs.writeFileSync(args[args.indexOf("--output") + 1]!, raw);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    await expect(runEnabledFixture()).rejects.toThrow(
+      /exactly one Agent Configs release|latest stable release is/u,
+    );
+    expect(mocks.writeText).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  describe.each([
+    {
+      refusal: "messaging observation",
+      source: { messaging: { schemaVersion: 1, plan: { channels: [] } } },
+      diagnostic:
+        "Config export failed (unsupported).\nsource.messaging (unsupported): Unsupported source.",
+    },
+  ])("$refusal registry preservation", ({ source, diagnostic }) => {
+    it.each([
+      ["unchanged", "https://integrate.api.nvidia.com/v1", "original-provider-id", true],
+      ["sandbox changed", "https://unexpected.example/v1", "original-provider-id", false],
+      [
+        "authority changed",
+        "https://integrate.api.nvidia.com/v1",
+        "replacement-provider-id",
+        false,
+      ],
+    ] as const)(
+      "checks normalized registry state when %s",
+      async (_change, endpointUrl, providerId, passed) => {
+        const diskState = {
+          sandboxes: {
+            hermes: {
+              credentialEnv: "NVIDIA_API_KEY",
+              endpointUrl: "https://integrate.api.nvidia.com/v1",
+              gatewayName: "nemoclaw",
+              workload: { kind: "managed-image", reference: IMAGE_REF },
+              ...source,
+            },
+          },
+          nativeHostedProviderAuthorities: {
+            nemoclaw: {
+              "openrouter-api": {
+                schemaVersion: 1,
+                profileId: "nemoclaw-openrouter-inference-v1",
+                providerName: "nemoclaw-openrouter-api-v1",
+                providerId: "original-provider-id",
+              },
+            },
+          },
+        };
+        mocks.load.mockImplementation(() => {
+          const loaded = JSON.parse(JSON.stringify(diskState)) as typeof diskState;
+          return {
+            ...loaded,
+            nativeHostedProviderAuthorities: normalizeNativeHostedProviderAuthorities(
+              loaded.nativeHostedProviderAuthorities,
+            ),
+          };
+        });
+        const initial = mocks.load();
+        expect(Object.getPrototypeOf(initial.nativeHostedProviderAuthorities)).toBeNull();
+        expect(Object.getPrototypeOf(initial.nativeHostedProviderAuthorities.nemoclaw)).toBeNull();
+        expect(initial.nativeHostedProviderAuthorities.nemoclaw["openrouter-api"].providerId).toBe(
+          "original-provider-id",
+        );
+        expect(mocks.load()).not.toBe(initial);
+        mocks.command.mockImplementation(async () => {
+          diskState.sandboxes.hermes.endpointUrl = endpointUrl;
+          diskState.nativeHostedProviderAuthorities.nemoclaw["openrouter-api"].providerId =
+            providerId;
+          return { exitCode: 2, stdout: "", stderr: diagnostic };
+        });
+        await expect(runEnabledFixture()).resolves.toEqual({
+          checked: true,
+          passed,
+        });
+        expect(mocks.writeJson).toHaveBeenCalledWith(
+          "hermes-config-export-live-evidence.json",
+          expect.objectContaining({ sourceRegistryUnchanged: passed }),
+        );
+        expect(mocks.save).not.toHaveBeenCalled();
+        expect(mocks.writeText).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it.each([
     { label: "malformed", plan: { channels: [] } },
+    { label: "foreign", plan: { ...EMPTY_MESSAGING_PLAN, sandboxName: "foreign" } },
   ])("rejects published exports with a $label messaging plan", async ({ plan }) => {
     Object.assign(mocks.load().sandboxes.hermes, {
       name: "hermes",
@@ -256,8 +446,9 @@ describe("Hermes config export live evidence", () => {
       checked: true,
       credentialValuesOmitted: true,
       outputFilesAbsent: false,
-      refusalCategory: null,
-      refusalDiagnosticMatches: false,
+      refusalCausesMatch: false,
+      refusalCategoriesMatch: false,
+      sourceRegistryUnchanged: true,
     });
     expect(mocks.writeText).not.toHaveBeenCalled();
     expect(mocks.readSandboxPolicy).not.toHaveBeenCalled();
@@ -272,10 +463,14 @@ describe("Hermes config export live evidence", () => {
     "aliasesEquivalent",
     "credentialReferenceMatches",
     "credentialValuesOmitted",
+    "gatewayPortMatches",
     "identityDriftPreventedPublication",
     "identityDriftReported",
-    "managedImageIsOmitted",
-    "interfacesMatch",
+    "agentImageMatches",
+    "interfacesOmitted",
+    "toolDisclosureMatches",
+    "toolingMatches",
+    "messagingChannelsReported",
     "dashboardRuntimeMatches",
     "inferenceEndpointMatches",
     "launchersSucceeded",
@@ -293,7 +488,7 @@ describe("Hermes config export live evidence", () => {
     );
   });
 
-  it("accepts the exact credential-bearing HTTP refusal from both aliases", () => {
+  it("accepts the unsupported credential-bearing HTTP refusal from both aliases", () => {
     expect(
       passesHermesConfigExportLiveEvidence({
         outcome: "expected-refusal",
@@ -301,8 +496,9 @@ describe("Hermes config export live evidence", () => {
         checked: true,
         credentialValuesOmitted: true,
         outputFilesAbsent: true,
-        refusalCategory: "unsupported",
-        refusalDiagnosticMatches: true,
+        refusalCausesMatch: true,
+        refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
       }),
     ).toBe(true);
   });
@@ -311,7 +507,9 @@ describe("Hermes config export live evidence", () => {
     "aliasesEquivalent",
     "credentialValuesOmitted",
     "outputFilesAbsent",
-    "refusalDiagnosticMatches",
+    "refusalCategoriesMatch",
+    "refusalCausesMatch",
+    "sourceRegistryUnchanged",
   ] as const)("rejects expected-refusal evidence when %s is false", (field) => {
     expect(
       passesHermesConfigExportLiveEvidence({
@@ -320,8 +518,9 @@ describe("Hermes config export live evidence", () => {
         checked: true,
         credentialValuesOmitted: true,
         outputFilesAbsent: true,
-        refusalCategory: "unsupported",
-        refusalDiagnosticMatches: true,
+        refusalCausesMatch: true,
+        refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
         [field]: false,
       }),
     ).toBe(false);
@@ -342,7 +541,7 @@ describe("Hermes config export live evidence", () => {
       exitCode: 2,
       stdout: "",
       stderr:
-        "Config export failed (unsupported).\nV1alpha1 requires HTTPS when an inference provider declares a credential.\n",
+        "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): V1alpha1 requires HTTPS when an inference provider declares a credential.\n",
     };
     mocks.command.mockResolvedValue(refusal);
 
@@ -356,58 +555,270 @@ describe("Hermes config export live evidence", () => {
       checked: true,
       credentialValuesOmitted: true,
       outputFilesAbsent: true,
-      refusalCategory: "unsupported",
-      refusalDiagnosticMatches: true,
+      refusalCausesMatch: true,
+      refusalCategoriesMatch: true,
+      sourceRegistryUnchanged: true,
     });
     expect(mocks.writeText).not.toHaveBeenCalled();
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
+  it("accepts unsupported HTTP refusal after the real fixture redactor", async () => {
+    mocks.load().sandboxes.hermes.endpointUrl = "http://host.openshell.internal:35271/v1";
+    const diagnostic = redactString(
+      "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): V1alpha1 requires HTTPS when an inference provider declares a credential.",
+    );
+    expect(diagnostic).toContain("credential <REDACTED>");
+    // The live boundary cannot distinguish these original category tokens after redaction.
+    expect(diagnostic).toBe(
+      redactString(
+        "Config export failed (unsupported).\nspec.inferenceProviders[].credential (policy-not-representable): V1alpha1 requires HTTPS when an inference provider declares a credential.",
+      ),
+    );
+    mocks.command.mockResolvedValue({ exitCode: 2, stdout: "", stderr: diagnostic });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+    expect(mocks.writeText).not.toHaveBeenCalled();
+  });
+
+  it("accepts different redacted details when both aliases report the same refusal category", async () => {
+    mocks.load().sandboxes.hermes.endpointUrl = "http://host.openshell.internal:35271/v1";
+    mocks.command
+      .mockResolvedValueOnce({
+        exitCode: 2,
+        stdout: "",
+        stderr:
+          "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): First detail.",
+      })
+      .mockResolvedValueOnce({
+        exitCode: 2,
+        stdout: "",
+        stderr:
+          "Config export failed (unsupported).\nspec.inferenceProviders[].credential <REDACTED> Different detail.",
+      });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+  });
+
   it.each([
-    { plan: EMPTY_MESSAGING_PLAN, format: "full", extraMessagingRefusal: false, passed: true },
-    { plan: EMPTY_MESSAGING_PLAN, format: "full", extraMessagingRefusal: true, passed: false },
     {
-      plan: compactSandboxMessagingPlanForPersistence(EMPTY_MESSAGING_PLAN),
-      format: "compact",
-      extraMessagingRefusal: false,
-      passed: true,
+      name: "HTTP credential",
+      driver: "docker",
+      endpoint: "http:",
+      messaging: undefined,
+      fields: [],
     },
+    { name: "Podman", driver: "podman", endpoint: "https:", messaging: undefined, fields: [] },
     {
-      plan: compactSandboxMessagingPlanForPersistence(EMPTY_MESSAGING_PLAN),
-      format: "compact",
-      extraMessagingRefusal: true,
-      passed: false,
+      name: "messaging",
+      driver: "docker",
+      endpoint: "https:",
+      messaging: { schemaVersion: 1, plan: { channels: [] } },
+      fields: [],
     },
+    ...[
+      "spec.inferenceProviders[].credential",
+      "spec.sandboxes[].runtime.provider",
+      "source.messaging",
+    ].map((missing) => ({
+      name: `combined source missing ${missing}`,
+      driver: "podman",
+      endpoint: "http:",
+      messaging: { schemaVersion: 1, plan: { channels: [] } },
+      fields: [
+        "spec.inferenceProviders[].credential",
+        "spec.sandboxes[].runtime.provider",
+        "source.messaging",
+      ].filter((field) => field !== missing),
+    })),
   ])(
-    "requires only the HTTP refusal for $format empty messaging (extra messaging refusal: $extraMessagingRefusal)",
-    async ({ plan, extraMessagingRefusal, passed }) => {
+    "rejects unrelated or incomplete refusal causes for $name",
+    async ({ driver, endpoint, messaging, fields }) => {
       Object.assign(mocks.load().sandboxes.hermes, {
-        name: "hermes",
-        agent: "hermes",
-        endpointUrl: "http://host.openshell.internal:35271/v1",
-        messaging: { schemaVersion: 1, plan },
+        openshellDriver: driver,
+        endpointUrl: `${endpoint}//host.openshell.internal:35271/v1`,
+        messaging,
       });
       mocks.command.mockResolvedValue({
         exitCode: 2,
         stdout: "",
-        stderr: [
-          "Config export failed (unsupported).",
-          ...(extraMessagingRefusal ? ["V1 export does not support messaging."] : []),
-          "V1alpha1 requires HTTPS when an inference provider declares a credential.",
-        ].join("\n"),
+        stderr: redactString(
+          [
+            "Config export failed (unsupported).",
+            "source.workload.startupProfile (unsupported): Unrelated refusal.",
+            ...fields.map((field) => `${field} (unsupported): Expected cause.`),
+          ].join("\n"),
+        ),
       });
-
-      await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed });
-      expect(mocks.writeJson).toHaveBeenCalledWith(
-        "hermes-config-export-live-evidence.json",
-        expect.objectContaining({
-          outcome: "expected-refusal",
-          refusalDiagnosticMatches: passed,
-        }),
-      );
+      await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
       expect(mocks.writeText).not.toHaveBeenCalled();
     },
   );
+
+  it("requires every active refusal cause from each alias after redaction", async () => {
+    Object.assign(mocks.load().sandboxes.hermes, {
+      openshellDriver: "podman",
+      endpointUrl: "http://host.openshell.internal:35271/v1",
+      messaging: { schemaVersion: 1, plan: { channels: [] } },
+    });
+    const diagnostic = redactString(
+      [
+        "Config export failed (unsupported).",
+        "spec.inferenceProviders[].credential (unsupported): HTTP credential refusal.",
+        "spec.sandboxes[].runtime.provider (unsupported): Podman refusal.",
+        "source.messaging (unsupported): Messaging refusal.",
+      ].join("\n"),
+    );
+    mocks.command.mockResolvedValue({ exitCode: 2, stdout: "", stderr: diagnostic });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+    mocks.command
+      .mockResolvedValueOnce({ exitCode: 2, stdout: "", stderr: diagnostic })
+      .mockResolvedValueOnce({
+        exitCode: 2,
+        stdout: "",
+        stderr: diagnostic.split("\n").slice(0, -1).join("\n"),
+      });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+  });
+
+  it.each([
+    {
+      name: "HTTP",
+      driver: "docker",
+      endpoint: "http:",
+      messaging: undefined,
+      field: "spec.inferenceProviders[].credential",
+    },
+    {
+      name: "Podman",
+      driver: "podman",
+      endpoint: "https:",
+      messaging: undefined,
+      field: "spec.sandboxes[].runtime.provider",
+    },
+    {
+      name: "messaging",
+      driver: "docker",
+      endpoint: "https:",
+      messaging: { schemaVersion: 1, plan: { channels: [] } },
+      field: "source.messaging",
+    },
+  ])(
+    "rejects unrelated findings alongside the expected $name refusal",
+    async ({ driver, endpoint, messaging, field }) => {
+      Object.assign(mocks.load().sandboxes.hermes, {
+        openshellDriver: driver,
+        endpointUrl: `${endpoint}//host.openshell.internal:35271/v1`,
+        messaging,
+      });
+      mocks.command.mockResolvedValue({
+        exitCode: 2,
+        stdout: "",
+        stderr: redactString(
+          [
+            "Config export failed (unsupported).",
+            `${field} (unsupported): Expected cause.`,
+            "source.unrelated (unsupported): Unrelated cause.",
+          ].join("\n"),
+        ),
+      });
+      await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+    },
+  );
+
+  it.each([
+    {
+      name: "HTTP",
+      driver: "docker",
+      endpoint: "http:",
+      field: "spec.inferenceProviders[].credential",
+    },
+    {
+      name: "Podman",
+      driver: "podman",
+      endpoint: "https:",
+      field: "spec.sandboxes[].runtime.provider",
+    },
+  ])("accepts the existing policy refusal alongside $name", async ({ driver, endpoint, field }) => {
+    Object.assign(mocks.load().sandboxes.hermes, {
+      openshellDriver: driver,
+      endpointUrl: `${endpoint}//host.openshell.internal:35271/v1`,
+    });
+    mocks.command.mockResolvedValue({
+      exitCode: 2,
+      stdout: "",
+      stderr: redactString(
+        [
+          "Config export failed (unsupported, policy-not-representable).",
+          `${field} (unsupported): Expected cause.`,
+          "spec.sandboxes[].network.policy (policy-not-representable): Policy is not representable.",
+        ].join("\n"),
+      ),
+    });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+  });
+
+  it("rejects different allowed refusal fields from the two aliases", async () => {
+    mocks.load().sandboxes.hermes.messaging = { schemaVersion: 1, plan: { channels: [] } };
+    const diagnostic =
+      "Config export failed (unsupported).\nsource.messaging (unsupported): Messaging refusal.";
+    mocks.command
+      .mockResolvedValueOnce({ exitCode: 2, stdout: "", stderr: diagnostic })
+      .mockResolvedValueOnce({
+        exitCode: 2,
+        stdout: "",
+        stderr: `${diagnostic}\nsource.sandbox.providers (unsupported): Provider refusal.`,
+      });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+    expect(mocks.writeJson).toHaveBeenCalledWith(
+      "hermes-config-export-live-evidence.json",
+      expect.objectContaining({
+        aliasesEquivalent: false,
+        refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
+        refusalCausesMatch: true,
+      }),
+    );
+  });
+
+  it("rejects different category sets from the two aliases", async () => {
+    mocks.load().sandboxes.hermes.messaging = { schemaVersion: 1, plan: { channels: [] } };
+    mocks.command
+      .mockResolvedValueOnce({
+        exitCode: 2,
+        stdout: "",
+        stderr: "Config export failed (unsupported).\nsource.messaging (unsupported): Detail.",
+      })
+      .mockResolvedValueOnce({
+        exitCode: 2,
+        stdout: "",
+        stderr:
+          "Config export failed (unsupported, policy-not-representable).\nsource.messaging (unsupported): Detail.\nspec.sandboxes[].network.policy (policy-not-representable): Detail.",
+      });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+    expect(mocks.writeJson).toHaveBeenCalledWith(
+      "hermes-config-export-live-evidence.json",
+      expect.objectContaining({ aliasesEquivalent: false, refusalCategoriesMatch: true }),
+    );
+  });
+
+  it.each([
+    { plan: EMPTY_MESSAGING_PLAN, format: "full" },
+    { plan: compactSandboxMessagingPlanForPersistence(EMPTY_MESSAGING_PLAN), format: "compact" },
+  ])("accepts unsupported HTTP refusal with $format empty messaging", async ({ plan }) => {
+    Object.assign(mocks.load().sandboxes.hermes, {
+      name: "hermes",
+      agent: "hermes",
+      endpointUrl: "http://host.openshell.internal:35271/v1",
+      messaging: { schemaVersion: 1, plan },
+    });
+    mocks.command.mockResolvedValue({
+      exitCode: 2,
+      stdout: "",
+      stderr:
+        "Config export failed (unsupported).\nspec.inferenceProviders[].credential <REDACTED> Detail.",
+    });
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: true });
+    expect(mocks.writeText).not.toHaveBeenCalled();
+  });
 
   it.each(["https", "http"])(
     "accepts messaging refusal from both aliases with %s endpoint",
@@ -425,9 +836,11 @@ describe("Hermes config export live evidence", () => {
       });
       const diagnostics = [
         "Config export failed (unsupported).",
-        "V1 export does not support messaging.",
+        "source.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
         ...(scheme === "http"
-          ? ["V1alpha1 requires HTTPS when an inference provider declares a credential."]
+          ? [
+              "spec.inferenceProviders[].credential (unsupported): V1alpha1 requires HTTPS when an inference provider declares a credential.",
+            ]
           : []),
       ].join("\n");
       mocks.command.mockResolvedValue({ exitCode: 2, stdout: "", stderr: diagnostics });
@@ -444,8 +857,9 @@ describe("Hermes config export live evidence", () => {
         checked: true,
         credentialValuesOmitted: true,
         outputFilesAbsent: true,
-        refusalCategory: "unsupported",
-        refusalDiagnosticMatches: true,
+        refusalCausesMatch: true,
+        refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
       });
       expect(mocks.writeText).not.toHaveBeenCalled();
       expect(mocks.save).not.toHaveBeenCalled();
@@ -473,12 +887,12 @@ describe("Hermes config export live evidence", () => {
       stdout: "",
       stderr: [
         `Config export failed (${categories}).`,
-        "V1 export does not support messaging.",
-        "The sandbox provider attachments do not match its supported configuration.",
-        "The managed startup profile is not the canonical profile supported by v1 export.",
+        "source.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
+        "source.sandbox.providers (unsupported): The sandbox provider attachments do not match its supported configuration.",
+        "source.workload.startupProfile (unsupported): The managed startup profile is not the canonical profile supported by v1 export.",
         ...(categories.includes("policy-not-representable")
           ? [
-              "Verified effective policy is malformed, unknown, or cannot be represented losslessly.",
+              "spec.sandboxes[].network.policy (policy-not-representable): Verified effective policy is malformed, unknown, or cannot be represented losslessly.",
             ]
           : []),
       ].join("\n"),
@@ -488,13 +902,20 @@ describe("Hermes config export live evidence", () => {
     expect(mocks.writeJson).toHaveBeenCalledWith(
       "hermes-config-export-live-evidence.json",
       expect.objectContaining({
-        refusalCategory: "unsupported",
-        refusalDiagnosticMatches: true,
+        refusalCausesMatch: true,
+        refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
       }),
     );
   });
 
   it.each([
+    ...["unsupported, unsupported", "", "unsupported,unknown"].map((categories) => ({
+      name: `invalid category header: ${categories}`,
+      scheme: "https",
+      driver: "docker",
+      diagnostics: `Config export failed (${categories}).`,
+    })),
     {
       name: "unrelated messaging failure",
       scheme: "https",
@@ -505,76 +926,54 @@ describe("Hermes config export live evidence", () => {
       name: "missing refusal category",
       scheme: "https",
       driver: "docker",
-      diagnostics: "Config export failed (drifted).\nV1 export does not support messaging.",
+      diagnostics:
+        "Config export failed (drifted).\nsource.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
     },
     {
       name: "policy category without unsupported messaging category",
       scheme: "https",
       driver: "docker",
       diagnostics:
-        "Config export failed (policy-not-representable).\nV1 export does not support messaging.",
+        "Config export failed (policy-not-representable).\nsource.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
     },
+
     {
-      name: "vague messaging detail",
+      name: "policy category without a policy finding",
       scheme: "https",
       driver: "docker",
-      diagnostics: "Config export failed (unsupported).\nUnexpected messaging failure.",
+      diagnostics: [
+        "Config export failed (unsupported, policy-not-representable).",
+        "source.messaging (unsupported): Messaging is excluded.",
+      ].join("\n"),
     },
     {
-      name: "missing HTTP credential refusal",
-      scheme: "http",
+      name: "policy finding without its header category",
+      scheme: "https",
       driver: "docker",
-      diagnostics: "Config export failed (unsupported).\nV1 export does not support messaging.",
+      diagnostics: [
+        "Config export failed (unsupported).",
+        "source.messaging (unsupported): Messaging is excluded.",
+        "spec.sandboxes[].network.policy (policy-not-representable): Policy is not representable.",
+      ].join("\n"),
     },
+
     {
       name: "unexpected identity drift alongside messaging refusal",
       scheme: "https",
       driver: "docker",
       diagnostics: [
         "Config export failed (unsupported, drifted).",
-        "V1 export does not support messaging.",
+        "source.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
         "Registry and live gateway bindings differ.",
       ].join("\n"),
     },
-    {
-      name: "undocumented finding in the unsupported category",
-      scheme: "https",
-      driver: "docker",
-      diagnostics: [
-        "Config export failed (unsupported).",
-        "V1 export does not support messaging.",
-        "Unexpected export observation failure.",
-      ].join("\n"),
-    },
+
     {
       name: "unrelated category with only expected findings",
       scheme: "https",
       driver: "docker",
       diagnostics:
-        "Config export failed (unsupported, drifted).\nV1 export does not support messaging.",
-    },
-    {
-      name: "policy category without its finding",
-      scheme: "https",
-      driver: "docker",
-      diagnostics:
-        "Config export failed (unsupported, policy-not-representable).\nV1 export does not support messaging.",
-    },
-    {
-      name: "policy finding without its category",
-      scheme: "https",
-      driver: "docker",
-      diagnostics: [
-        "Config export failed (unsupported).",
-        "V1 export does not support messaging.",
-        "Verified effective policy is malformed, unknown, or cannot be represented losslessly.",
-      ].join("\n"),
-    },
-    {
-      name: "missing Podman refusal",
-      scheme: "https",
-      driver: "podman",
-      diagnostics: "Config export failed (unsupported).\nV1 export does not support messaging.",
+        "Config export failed (unsupported, drifted).\nsource.messaging (unsupported): The persisted messaging plan cannot be verified for this sandbox.",
     },
   ])(
     "rejects $name as expected messaging refusal evidence",
@@ -595,37 +994,13 @@ describe("Hermes config export live evidence", () => {
       await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
       expect(mocks.writeJson).toHaveBeenCalledWith(
         "hermes-config-export-live-evidence.json",
-        expect.objectContaining({ refusalCategory: null, refusalDiagnosticMatches: false }),
+        expect.objectContaining({ refusalCategoriesMatch: false }),
       );
       expect(mocks.save).not.toHaveBeenCalled();
     },
   );
 
-  it("rejects other unsupported findings without the messaging refusal", async () => {
-    mocks.load.mockReturnValue({
-      sandboxes: {
-        hermes: {
-          credentialEnv: "NVIDIA_API_KEY",
-          endpointUrl: "https://integrate.api.nvidia.com/v1",
-          gatewayName: "nemoclaw",
-          messaging: { schemaVersion: 1, plan: { channels: [] } },
-          workload: { kind: "managed-image", reference: IMAGE_REF },
-        },
-      },
-    });
-    mocks.command.mockResolvedValue({
-      exitCode: 2,
-      stdout: "",
-      stderr: [
-        "Config export failed (unsupported).",
-        "The sandbox provider attachments do not match its supported configuration.",
-      ].join("\n"),
-    });
-
-    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
-  });
-
-  it.each(["http", "https"])("accepts the exact Podman %s export refusal", async (scheme) => {
+  it.each(["http", "https"])("accepts unsupported Podman %s export refusal", async (scheme) => {
     mocks.load.mockReturnValue({
       sandboxes: {
         hermes: {
@@ -639,9 +1014,11 @@ describe("Hermes config export live evidence", () => {
     });
     const diagnostics = [
       "Config export failed (unsupported).",
-      "V1alpha1 export currently supports the Docker runtime; Podman compatibility is deferred.",
+      "spec.sandboxes[].runtime.provider (unsupported): V1alpha1 export currently supports the Docker runtime; Podman compatibility is deferred.",
       ...(scheme === "http"
-        ? ["V1alpha1 requires HTTPS when an inference provider declares a credential."]
+        ? [
+            "spec.inferenceProviders[].credential (unsupported): V1alpha1 requires HTTPS when an inference provider declares a credential.",
+          ]
         : []),
     ].join("\n");
     mocks.command.mockResolvedValue({ exitCode: 2, stdout: "", stderr: diagnostics });
@@ -653,18 +1030,13 @@ describe("Hermes config export live evidence", () => {
       checked: true,
       credentialValuesOmitted: true,
       outputFilesAbsent: true,
-      refusalCategory: "unsupported",
-      refusalDiagnosticMatches: true,
+      refusalCausesMatch: true,
+      refusalCategoriesMatch: true,
+      sourceRegistryUnchanged: true,
     });
   });
 
   it.each([
-    {
-      label: "unrelated failure",
-      exitCode: 2,
-      extra: "\nunrelated failure",
-      writeOutput: (_args: string[]) => undefined,
-    },
     { label: "wrong exit", exitCode: 1, extra: "", writeOutput: (_args: string[]) => undefined },
     {
       label: "published file",
@@ -691,7 +1063,7 @@ describe("Hermes config export live evidence", () => {
         exitCode,
         stdout: "",
         stderr:
-          "Config export failed (unsupported).\nV1alpha1 export currently supports the Docker runtime; Podman compatibility is deferred." +
+          "Config export failed (unsupported).\nspec.sandboxes[].runtime.provider (unsupported): V1alpha1 export currently supports the Docker runtime; Podman compatibility is deferred." +
           extra,
       };
     });
@@ -731,7 +1103,7 @@ describe("Hermes config export live evidence", () => {
         exitCode: 2,
         stdout: "",
         stderr:
-          "Config export failed (unsupported).\nV1alpha1 requires HTTPS when an inference provider declares a credential.\n",
+          "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): V1alpha1 requires HTTPS when an inference provider declares a credential.\n",
       })
       .mockImplementationOnce(async (_command: string, args: string[]) => {
         fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, "{}");
@@ -749,41 +1121,54 @@ describe("Hermes config export live evidence", () => {
     );
   });
 
-  it("rejects a credential-bearing HTTP refusal with extra diagnostic output", async () => {
-    mocks.load.mockReturnValue({
-      sandboxes: {
-        hermes: {
-          credentialEnv: "NVIDIA_API_KEY",
-          endpointUrl: "http://host.openshell.internal:35271/v1",
-          gatewayName: "nemoclaw",
-          workload: { kind: "managed-image", reference: IMAGE_REF },
+  it.each(["raw", "base64", "percent", "unicode"] as const)(
+    "rejects %s credential disclosure in a matching HTTP refusal diagnostic",
+    async (encoding) => {
+      const secret = "secret-value+/=";
+      const diagnosticValue = {
+        raw: secret,
+        base64: Buffer.from(secret).toString("base64"),
+        percent: encodeURIComponent(secret),
+        unicode: [...secret]
+          .map((character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`)
+          .join(""),
+      }[encoding];
+      mocks.load.mockReturnValue({
+        sandboxes: {
+          hermes: {
+            credentialEnv: "NVIDIA_API_KEY",
+            endpointUrl: "http://host.openshell.internal:35271/v1",
+            gatewayName: "nemoclaw",
+            workload: { kind: "managed-image", reference: IMAGE_REF },
+          },
         },
-      },
-    });
-    const refusal =
-      "Config export failed (unsupported).\nV1alpha1 requires HTTPS when an inference provider declares a credential.";
-    mocks.command
-      .mockResolvedValueOnce({ exitCode: 2, stdout: "", stderr: `${refusal}\n` })
-      .mockResolvedValueOnce({
-        exitCode: 2,
-        stdout: "",
-        stderr: `${refusal}\nunexpected diagnostic: secret-value\n`,
       });
+      const refusal =
+        "Config export failed (unsupported).\nspec.inferenceProviders[].credential (unsupported): V1alpha1 requires HTTPS when an inference provider declares a credential.";
+      mocks.command
+        .mockResolvedValueOnce({ exitCode: 2, stdout: "", stderr: `${refusal}\n` })
+        .mockResolvedValueOnce({
+          exitCode: 2,
+          stdout: "",
+          stderr: `${refusal} ${diagnosticValue}\n`,
+        });
 
-    await expect(runEnabledFixture(["secret-value"])).resolves.toEqual({
-      checked: true,
-      passed: false,
-    });
-    expect(mocks.writeJson).toHaveBeenCalledWith("hermes-config-export-live-evidence.json", {
-      outcome: "expected-refusal",
-      aliasesEquivalent: false,
-      checked: true,
-      credentialValuesOmitted: false,
-      outputFilesAbsent: true,
-      refusalCategory: null,
-      refusalDiagnosticMatches: false,
-    });
-  });
+      await expect(runEnabledFixture([secret])).resolves.toEqual({
+        checked: true,
+        passed: false,
+      });
+      expect(mocks.writeJson).toHaveBeenCalledWith("hermes-config-export-live-evidence.json", {
+        outcome: "expected-refusal",
+        aliasesEquivalent: true,
+        checked: true,
+        credentialValuesOmitted: false,
+        outputFilesAbsent: true,
+        refusalCausesMatch: true,
+        refusalCategoriesMatch: true,
+        sourceRegistryUnchanged: true,
+      });
+    },
+  );
 
   it("withholds encoded credential material from retained YAML", async () => {
     const encoded = Buffer.from("secret-value", "utf8").toString("base64");
@@ -836,43 +1221,38 @@ describe("Hermes config export live evidence", () => {
     );
   });
 
-  it("withholds YAML when pinned Hermes settings differ from source intent", async () => {
-    const raw = exportedHermesYaml();
+  it("withholds YAML when the exported Docker port differs from the registry gateway port (#14696)", async () => {
+    const exported = exportedHermesDocument();
+    exported.spec.gateway.target.docker.port = 18_081;
     const writeExport = async (_command: string, args: string[]) => {
-      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      fs.writeFileSync(
+        args.at(args.indexOf("--output") + 1)!,
+        RELEASE_HEADER + JSON.stringify(exported),
+      );
       return { exitCode: 0, stderr: "", stdout: "" };
     };
     mocks.command
       .mockImplementationOnce(writeExport)
       .mockImplementationOnce(writeExport)
       .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
-    const mismatched = pinnedConsumerEvidence(false, {});
-    mismatched.hermesNativeSettings!.hermes!.apiPort = 8643;
 
-    await expect(runEnabledFixture([], false, {}, mismatched)).resolves.toEqual({
-      checked: true,
-      passed: false,
-    });
-    expect(mocks.validateWithPinnedV1).toHaveBeenCalledTimes(2);
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
     expect(mocks.writeJson).toHaveBeenCalledWith(
       "hermes-config-export-live-evidence.json",
-      expect.objectContaining({ consumer: expect.objectContaining({ passed: false }) }),
+      expect.objectContaining({
+        gatewayPortMatches: false,
+        integrations: expect.objectContaining({ passed: true }),
+      }),
     );
     expect(mocks.writeText).not.toHaveBeenCalled();
   });
 });
 
 describe("Hermes interface runtime evidence", () => {
-  it.each([
-    { apiPort: "8642", interfaces: { dashboard: { enabled: false } } },
-    {
-      apiPort: "8643",
-      interfaces: { dashboard: { enabled: false }, api: { port: 8643 } },
-    },
-  ])(
-    "checks API allocation $apiPort with the dashboard disabled (#11433)",
-    async ({ apiPort, interfaces }) => {
-      const raw = exportedHermesYaml(interfaces);
+  it.each([{ apiPort: "8642" }, { apiPort: "8643" }])(
+    "leaves interfaces out of the export for API allocation $apiPort with the dashboard disabled (#11433)",
+    async ({ apiPort }) => {
+      const raw = exportedHermesYaml();
       const writeExport = async (_command: string, args: string[]) => {
         fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
         return { exitCode: 0, stderr: "", stdout: "" };
@@ -899,10 +1279,7 @@ describe("Hermes interface runtime evidence", () => {
   ])(
     "requires the expected dashboard process and internal listener %s %s (#11433)",
     async (processOutput, status, expected) => {
-      const raw = exportedHermesYaml({
-        dashboard: { enabled: true, port: 19000, internalPort: 19120 },
-        api: { port: 8643 },
-      });
+      const raw = exportedHermesYaml();
       const writeExport = async (_command: string, args: string[]) => {
         fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
         return { exitCode: 0, stderr: "", stdout: "" };
@@ -917,8 +1294,119 @@ describe("Hermes interface runtime evidence", () => {
       expect(result).toEqual({ checked: true, passed: expected });
       expect(mocks.writeJson).toHaveBeenCalledWith(
         "hermes-config-export-live-evidence.json",
-        expect.objectContaining({ interfacesMatch: true, dashboardRuntimeMatches: expected }),
+        expect.objectContaining({ interfacesOmitted: true, dashboardRuntimeMatches: expected }),
       );
+    },
+  );
+
+  it.each([
+    { label: "missing harness settings", settings: undefined },
+    { label: "wrong terminal port", settings: { interfaces: { terminal: { port: 9200 } } } },
+    {
+      label: "unexpected plugin settings alongside terminal",
+      settings: {
+        interfaces: { terminal: { port: 9119 } },
+        plugins: {
+          external: {
+            paths: ["/sandbox/plugins/tavily"],
+            entries: { tavily: { enabled: true } },
+          },
+        },
+      },
+    },
+  ] as const)("rejects Hermes live evidence on $label (#15438)", async ({ settings }) => {
+    const candidate = exportedHermesDocument();
+    (candidate.spec.sandboxes.hermes as { harness: unknown }).harness =
+      settings === undefined
+        ? { kind: "nvidia.fabric.hermes" }
+        : { kind: "nvidia.fabric.hermes", settings };
+    const raw = RELEASE_HEADER + JSON.stringify(candidate);
+    const writeExport = async (_command: string, args: string[]) => {
+      fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+      return { exitCode: 0, stderr: "", stdout: "" };
+    };
+    mocks.command
+      .mockImplementationOnce(writeExport)
+      .mockImplementationOnce(writeExport)
+      .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+    await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
+  });
+
+  it.each([
+    {
+      label: "matching mcp.rules integration and server",
+      authHeader: "Bearer ${BOOKINGS_MCP_TOKEN}",
+      passed: true,
+    },
+    {
+      label: "mismatched Authorization placeholder",
+      authHeader: "Bearer ${WRONG_TOKEN}",
+      passed: false,
+    },
+  ])(
+    "validates Hermes managed MCP integration and server contract on $label (#15306)",
+    async ({ authHeader, passed }) => {
+      const candidate = exportedHermesDocument();
+      const mcpUrl = "https://api.githubcopilot.com/mcp";
+      const expectedServer = {
+        transport: "streamable-http",
+        url: mcpUrl,
+        exposure: "harness_native",
+        custom_headers: { Authorization: "Bearer ${BOOKINGS_MCP_TOKEN}" },
+      };
+      (candidate.spec as { integrations?: unknown }).integrations = {
+        bookings: {
+          kind: "api",
+          endpoints: [mcpUrl],
+          credential: { env: "BOOKINGS_MCP_TOKEN" },
+          sandboxEnv: "BOOKINGS_MCP_TOKEN",
+          mcp: { rules: MCP_BRIDGE_ALLOWED_METHODS.map((method) => ({ allow: { method } })) },
+        },
+      };
+      (
+        candidate.spec.sandboxes.hermes.agent as { integrationRefs?: unknown; mcp?: unknown }
+      ).integrationRefs = ["bookings"];
+      (candidate.spec.sandboxes.hermes.agent as { mcp?: unknown }).mcp = {
+        servers: { bookings: { ...expectedServer, custom_headers: { Authorization: authHeader } } },
+      };
+      const raw = RELEASE_HEADER + JSON.stringify(candidate);
+      const writeExport = async (_command: string, args: string[]) => {
+        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      mocks.command
+        .mockImplementationOnce(writeExport)
+        .mockImplementationOnce(writeExport)
+        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+      await expect(
+        verifyHermesConfigExportLive({
+          artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
+          cleanup: { trackDisposable: vi.fn() } as never,
+          enabled: true,
+          env: {},
+          host: { command: mocks.command } as never,
+          publishedTooling: {
+            mcpServers: ["bookings"],
+            mcpServerSpecs: { bookings: expectedServer },
+            mcpIntegrations: {
+              bookings: {
+                endpoints: [mcpUrl],
+                credentialReference: "BOOKINGS_MCP_TOKEN",
+                sandboxEnv: "BOOKINGS_MCP_TOKEN",
+                mcpMethods: [...MCP_BRIDGE_ALLOWED_METHODS],
+              },
+            },
+          },
+          redactionValues: [],
+          releasePins: {
+            latestStableRelease: async () => V1_RELEASE_PINS.release,
+            releasePins: async () => V1_RELEASE_PINS,
+          },
+          sandboxName: "hermes",
+        }),
+      ).resolves.toEqual({ checked: true, passed });
     },
   );
 });

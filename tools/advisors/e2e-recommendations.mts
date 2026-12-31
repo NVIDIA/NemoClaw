@@ -20,7 +20,7 @@ import {
 } from "../e2e/target-catalogue.mts";
 import { containsCommandShapedE2eText } from "./e2e-text.mts";
 import { enumValue, recordItems, stringOrUndefined } from "./json.mts";
-import { buildRiskPlan, isPrE2ePlanningJob, type RiskPlan } from "./risk-plan.mts";
+import { buildRiskPlan, type RiskPlan } from "./risk-plan.mts";
 
 const E2E_WORKFLOW = "e2e.yaml";
 const E2E_WORKFLOW_PATH = `.github/workflows/${E2E_WORKFLOW}`;
@@ -170,8 +170,8 @@ export function trustedE2eRecommendationInventory(): TrustedE2eRecommendationInv
     workflow: E2E_WORKFLOW,
     fanoutId: E2E_ALL_ID,
     selectorTypes: ["all", "target", "job"],
-    allowedJobIds: allJobIds.filter((id) => candidateJobIds.has(id) && isPrE2ePlanningJob(id)),
-    manualOnlyJobIds: allJobIds.filter((id) => !candidateJobIds.has(id) || !isPrE2ePlanningJob(id)),
+    allowedJobIds: allJobIds.filter((id) => candidateJobIds.has(id)),
+    manualOnlyJobIds: allJobIds.filter((id) => !candidateJobIds.has(id)),
     liveSupportedTargetIds: listTargets()
       .map((target) => target.id)
       .sort(),
@@ -436,7 +436,7 @@ function buildE2eTargetNormalizationContext(
   for (const [file, project] of changedCredentialFreeProjects) {
     const source = changedSource(file, changedFileSources);
     const row = source ? changedCredentialFreeTestRow(file, project, source) : undefined;
-    if (!row || !project || !isPrE2ePlanningJob(row.id)) continue;
+    if (!row || !project) continue;
     addMapValue(liveTestToJobs, row.file, row.id);
     allowedJobIds.add(row.id);
     changedCredentialFreeTests.push(row);

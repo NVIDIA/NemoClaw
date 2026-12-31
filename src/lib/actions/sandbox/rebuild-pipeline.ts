@@ -25,6 +25,7 @@ import * as onboardSession from "../../state/onboard-session";
 import * as registry from "../../state/registry";
 import {
   captureRebuildPolicyDocument,
+  describeRebuildPolicyConflicts,
   bindRebuildSnapshotGpuAuthority,
   clearRebuildMcpHandoff,
   clearRebuildPolicyHandoff,
@@ -54,6 +55,7 @@ import {
   type HermesCronRestoreIdentity,
   HermesCronRestoreIncompleteError,
   printHermesCronRestoreRecoveryCommand,
+  printIncompleteRebuildRestoreRecovery,
   recoverHermesCronRestore,
   runHermesCronRestoreTransaction,
   runRebuildPostRestorePhase,
@@ -627,6 +629,7 @@ async function rebuildSandboxUnlocked(
             sandboxName,
             recreateOptions.targetGatewayName,
             runtimeSelection,
+            rebuildAgent,
           ),
         );
       };
@@ -866,6 +869,14 @@ async function rebuildSandboxUnlocked(
             }
           }
           if (preparation.policyHandoff !== undefined) {
+            const conflict = describeRebuildPolicyConflicts(
+              sandboxName,
+              preparation.policyHandoff,
+              rebuildAgent,
+            );
+            if (conflict) {
+              return { ok: false, message: `${conflict} No sandbox resources were removed.` };
+            }
             try {
               if (!publishPolicyHandoff(preparation.policyHandoff)) {
                 throw new Error("publish failed");
@@ -1126,7 +1137,11 @@ async function rebuildSandboxUnlocked(
                   : `  Hermes cron restore could not validate and reactivate dispatch: ${rebuildFailureDetail(error)}`,
               );
               console.error(`  Backup is preserved at: ${backup.backupManifest?.backupPath}`);
-              printHermesCronRestoreRecoveryCommand(sandboxName);
+              if (error instanceof HermesCronRestoreIncompleteError) {
+                printIncompleteRebuildRestoreRecovery(sandboxName);
+              } else {
+                printHermesCronRestoreRecoveryCommand(sandboxName);
+              }
               return bail("Hermes cron restore validation failed; dispatch was not re-enabled.");
             }
           })()

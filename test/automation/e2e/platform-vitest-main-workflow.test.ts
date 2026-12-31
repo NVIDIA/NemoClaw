@@ -63,7 +63,7 @@ describe("platform evidence workflow", () => {
   // source-shape-contract: security -- Main only execution and exact workflow permissions keep package credentials out of candidate controlled runs
   it("grants only the read access needed to install reviewed dependencies", () => {
     expect(Object.keys(workflow.on)).toEqual(["push"]);
-    expect(workflow.on.push.branches).toEqual(["main"]);
+    expect(workflow.on.push.branches).toEqual(["main", "v0"]);
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(
       Object.entries(workflow.jobs)
@@ -106,11 +106,17 @@ describe("platform evidence workflow", () => {
     const detection = step("wsl-vitest", "Detect Docker availability in WSL");
     expect(live.if).toContain("matrix.shard == 1");
     expect(live.if).toContain("steps.wsl_docker.outputs.docker_ok == 'true'");
-    expect(live.if).toContain("github.ref == 'refs/heads/main'");
+    expect(live.if).toContain("(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')");
     expect(live.env).toMatchObject({
       GITHUB_TOKEN: "${{ github.token }}",
-      NVIDIA_INFERENCE_API_KEY: "${{ secrets.NVIDIA_INFERENCE_API_KEY }}",
+      NVIDIA_INFERENCE_API_KEY: "${{ secrets.OPENROUTER_API_KEY }}",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
     });
+    expect(live.run).toContain("export NEMOCLAW_ENDPOINT_URL=");
+    expect(live.run).toContain("export NEMOCLAW_MODEL=");
+    expect(live.run).toContain("export NEMOCLAW_COMPAT_MODEL=");
     expect(detection.run).toContain("-User $env:WSL_TEST_USER");
     expect(live.run).toContain("-User $env:WSL_TEST_USER");
     expect(live.run).toContain('test "`$(git rev-parse HEAD)" = "$env:GITHUB_SHA"');
@@ -249,14 +255,19 @@ describe("platform evidence workflow", () => {
     );
     expect(liveJob.needs).toBeUndefined();
     expect(liveJob["timeout-minutes"]).toBe(150);
-    expect(liveJob.if).toContain("github.ref == 'refs/heads/main'");
+    expect(liveJob.if).toContain(
+      "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')",
+    );
     expect(JSON.stringify(liveJob)).not.toContain("brew install");
     expect(live.env).toHaveProperty("NEMOCLAW_RUN_LIVE_E2E", "1");
     expect(installOpenShell.run).toContain("scripts/install-openshell.sh");
     expect(live.if).toContain("steps.macos_docker.outputs.docker_ok == 'true'");
     expect(live.env).toMatchObject({
       GITHUB_TOKEN: "${{ github.token }}",
-      NVIDIA_INFERENCE_API_KEY: "${{ secrets.NVIDIA_INFERENCE_API_KEY }}",
+      NVIDIA_INFERENCE_API_KEY: "${{ secrets.OPENROUTER_API_KEY }}",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
     });
   });
 
@@ -315,7 +326,7 @@ describe("platform evidence workflow", () => {
       "-WorkdirPrefix '/home/nemoclaw-ci/nemoclaw-wsl-vitest'",
     );
     expect(step("wsl-vitest", "Start the WSL container runtime").if).toBe(
-      "${{ matrix.shard == 1 && github.ref == 'refs/heads/main' }}",
+      "${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}",
     );
     expect(installIndex).toBeGreaterThanOrEqual(0);
     expect(stoppedIndex).toBeGreaterThanOrEqual(0);

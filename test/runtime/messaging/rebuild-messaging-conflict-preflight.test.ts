@@ -117,7 +117,7 @@ function completeSession(sandboxName: string) {
     failure: null,
     agent: null,
     sandboxName,
-    provider: "nvidia-prod",
+    provider: "nvidia-nim",
     model: "meta/llama-3.3-70b-instruct",
     endpointUrl: null,
     credentialEnv: "NVIDIA_INFERENCE_API_KEY",
@@ -163,7 +163,7 @@ printf '200'
   const sandboxEntry = (name: string) => ({
     name,
     model: "meta/llama-3.3-70b-instruct",
-    provider: "nvidia-prod",
+    provider: "nvidia-nim",
     gpuEnabled: false,
     sandboxGpuMode: "0",
     gatewayName: "nemoclaw",
@@ -215,7 +215,7 @@ if (a[0]==="sandbox" && a[1]==="delete") {
 if (a[0]==="status")                         { process.stdout.write("Status: Connected\\nGateway: nemoclaw\\n"); process.exit(0); }
 if (a[0]==="gateway" && a[1]==="info")       { process.stdout.write("Gateway: nemoclaw\\n"); process.exit(0); }
 if (a[0]==="gateway" && a[1]==="select")     { process.exit(0); }
-if (a[0]==="inference" && a[1]==="get")      { process.stdout.write('{"provider":"nvidia-prod","model":"meta/llama-3.3-70b-instruct"}\\n'); process.exit(0); }
+if (a[0]==="inference" && a[1]==="get")      { process.stdout.write('{"provider":"nvidia-nim","model":"meta/llama-3.3-70b-instruct"}\\n'); process.exit(0); }
 if (a[0]==="inference")                      { process.exit(0); }
 if (a[0]==="provider" && a[1]==="get")       { process.exit(0); }
 if (a[0]==="provider")                       { process.exit(0); }

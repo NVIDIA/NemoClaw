@@ -29,6 +29,12 @@ import {
   rejectUnsafePackageTree,
   requireRealDirectory as realDirectory,
 } from "./lib/bundled-npm-package.mts";
+import {
+  MANAGED_TAR_INTEGRITY,
+  MANAGED_TAR_TARBALL,
+  MANAGED_TAR_VERSION,
+  verifyManagedTar8Package,
+} from "./lib/managed-tar8.mts";
 
 export const FIXED_TAR_VERSION = "7.5.21";
 export const FIXED_TAR_INTEGRITY =
@@ -36,6 +42,16 @@ export const FIXED_TAR_INTEGRITY =
 export const FIXED_TAR_TARBALL = "https://registry.npmjs.org/tar/-/tar-7.5.21.tgz";
 export const MINIMUM_SAFE_TAR_VERSION = "7.5.21";
 export const BUNDLED_NPM_TAR_COMMAND_TIMEOUT_MS = 15 * 60_000;
+
+function replacementIdentity(managed: boolean) {
+  return managed
+    ? {
+        version: MANAGED_TAR_VERSION,
+        integrity: MANAGED_TAR_INTEGRITY,
+        tarball: MANAGED_TAR_TARBALL,
+      }
+    : { version: FIXED_TAR_VERSION, integrity: FIXED_TAR_INTEGRITY, tarball: FIXED_TAR_TARBALL };
+}
 
 /**
  * Source boundary for this private npm-tree remediation. The pinned upstream
@@ -71,7 +87,7 @@ export type BundledNpmTarState = Readonly<{
   tarVersion: string;
 }>;
 
-export function inspectBundledNpmTar(npmRoot: string): BundledNpmTarState {
+export function inspectBundledNpmTar(npmRoot: string, managed = false): BundledNpmTarState {
   const root = realDirectory(npmRoot, "npm package root");
   const manifest = readJson(join(root, "package.json"), "npm package manifest");
   const npmVersion = typeof manifest.version === "string" ? manifest.version : "";
@@ -83,7 +99,7 @@ export function inspectBundledNpmTar(npmRoot: string): BundledNpmTarState {
     manifest.name !== "npm" ||
     (npmMajor !== 10 && npmMajor !== 11 && npmMajor !== 12) ||
     typeof tarRange !== "string" ||
-    !/^\^7\.5\.(0|[1-9]\d*)$/u.test(tarRange) ||
+    (!/^\^7\.5\.(0|[1-9]\d*)$/u.test(tarRange) && tarRange !== MANAGED_TAR_VERSION) ||
     !Array.isArray(bundleDependencies) ||
     bundleDependencies.filter((dependency) => dependency === "tar").length !== 1
   ) {
@@ -91,6 +107,8 @@ export function inspectBundledNpmTar(npmRoot: string): BundledNpmTarState {
       `npm package identity or bundled tar layout has drifted: ${JSON.stringify({ npmVersion, tarRange })}`,
     );
   }
+  if (managed && !["12.0.2", "12.2.1"].includes(npmVersion))
+    throw new Error("Unreviewed npm version for the tar 8 migration");
 
   const installedTar = readJson(
     join(root, "node_modules", "tar", "package.json"),
@@ -99,20 +117,29 @@ export function inspectBundledNpmTar(npmRoot: string): BundledNpmTarState {
   if (installedTar.name !== "tar") throw new Error("npm bundled tar package identity has drifted");
   const tarVersion = typeof installedTar.version === "string" ? installedTar.version : "";
   parseVersion(tarVersion, "npm bundled tar version");
+  if (managed && tarVersion === MANAGED_TAR_VERSION) {
+    const installedRoot = realDirectory(join(root, "node_modules", "tar"), "npm bundled tar root");
+    rejectUnsafePackageTree(installedRoot, "npm bundled tar package");
+    verifyManagedTar8Package(installedRoot);
+  }
   return {
     npmVersion,
-    state: versionAtLeast(tarVersion, MINIMUM_SAFE_TAR_VERSION, "npm bundled tar version")
+    state: (
+      managed
+        ? tarVersion === MANAGED_TAR_VERSION
+        : versionAtLeast(tarVersion, MINIMUM_SAFE_TAR_VERSION, "npm bundled tar version")
+    )
       ? "fixed"
       : "affected",
     tarVersion,
   };
 }
 
-export function verifyBundledNpmTar(npmRoot: string): BundledNpmTarState {
-  const inspected = inspectBundledNpmTar(npmRoot);
+export function verifyBundledNpmTar(npmRoot: string, managed = false): BundledNpmTarState {
+  const inspected = inspectBundledNpmTar(npmRoot, managed);
   if (inspected.state !== "fixed") {
     throw new Error(
-      `npm@${inspected.npmVersion} bundles affected tar@${inspected.tarVersion}; expected >=${MINIMUM_SAFE_TAR_VERSION}`,
+      `npm@${inspected.npmVersion} bundles affected tar@${inspected.tarVersion}; expected >=${managed ? MANAGED_TAR_VERSION : MINIMUM_SAFE_TAR_VERSION}`,
     );
   }
   return inspected;
@@ -121,16 +148,18 @@ export function verifyBundledNpmTar(npmRoot: string): BundledNpmTarState {
 export function patchBundledNpmTar(options: {
   npmRoot: string;
   replacementRoot: string;
+  managed?: boolean;
 }): BundledNpmTarState {
+  const identity = replacementIdentity(options.managed === true);
   const npmRoot = realDirectory(options.npmRoot, "npm package root");
   const replacementRoot = realDirectory(options.replacementRoot, "replacement tar root");
   rejectUnsafePackageTree(replacementRoot, "replacement tar package");
   const replacement = readJson(join(replacementRoot, "package.json"), "replacement tar manifest");
-  if (replacement.name !== "tar" || replacement.version !== FIXED_TAR_VERSION) {
-    throw new Error(`replacement package must be tar@${FIXED_TAR_VERSION}`);
+  if (replacement.name !== "tar" || replacement.version !== identity.version) {
+    throw new Error(`replacement package must be tar@${identity.version}`);
   }
 
-  const current = inspectBundledNpmTar(npmRoot);
+  const current = inspectBundledNpmTar(npmRoot, options.managed);
   const livePath = join(npmRoot, "node_modules", "tar");
   if (current.state === "fixed") {
     chmodSync(realDirectory(livePath, "npm bundled tar root"), 0o755);
@@ -155,9 +184,9 @@ export function patchBundledNpmTar(options: {
     rollbackRequired = true;
     rmSync(livePath, { recursive: true });
     renameSync(stagedPath, livePath);
-    const fixed = verifyBundledNpmTar(npmRoot);
-    if (fixed.tarVersion !== FIXED_TAR_VERSION) {
-      throw new Error(`npm bundled tar replacement did not reach tar@${FIXED_TAR_VERSION}`);
+    const fixed = verifyBundledNpmTar(npmRoot, options.managed);
+    if (fixed.tarVersion !== identity.version) {
+      throw new Error(`npm bundled tar replacement did not reach tar@${identity.version}`);
     }
     rollbackRequired = false;
     rmSync(backupPath, { force: true, recursive: true });
@@ -198,17 +227,20 @@ type PreparedReplacement = Readonly<{
 export type BundledNpmTarRegistryDependencies = Readonly<{
   commandRunner?: BundledNpmTarCommandRunner;
   prepareReplacement?: (commandRunner: BundledNpmTarCommandRunner) => PreparedReplacement;
+  managed?: boolean;
 }>;
 
 function prepareFixedTarReplacementFromArchive(
   archivePath: string,
   commandRunner: BundledNpmTarCommandRunner,
+  managed = false,
 ): PreparedReplacement {
+  const identity = replacementIdentity(managed);
   if (!isAbsolute(archivePath)) {
     throw new Error("npm bundled tar replacement archive path must be absolute");
   }
   const rootDirectory = mkdtempSync(join(tmpdir(), "nemoclaw-npm-tar-bootstrap-"));
-  const verifiedArchivePath = join(rootDirectory, `tar-${FIXED_TAR_VERSION}.tgz`);
+  const verifiedArchivePath = join(rootDirectory, `tar-${identity.version}.tgz`);
   const replacementRoot = join(rootDirectory, "replacement");
   try {
     const archiveDescriptor = openSync(archivePath, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -222,9 +254,9 @@ function prepareFixedTarReplacementFromArchive(
       closeSync(archiveDescriptor);
     }
     const actualIntegrity = `sha512-${createHash("sha512").update(archiveBytes).digest("base64")}`;
-    if (actualIntegrity !== FIXED_TAR_INTEGRITY) {
+    if (actualIntegrity !== identity.integrity) {
       throw new Error(
-        `npm bundled tar replacement integrity mismatch\nExpected: ${FIXED_TAR_INTEGRITY}\nActual:   ${actualIntegrity}`,
+        `npm bundled tar replacement integrity mismatch\nExpected: ${identity.integrity}\nActual:   ${actualIntegrity}`,
       );
     }
 
@@ -253,9 +285,11 @@ function prepareFixedTarReplacementFromArchive(
 
 function prepareFixedTarReplacement(
   commandRunner: BundledNpmTarCommandRunner,
+  managed = false,
 ): PreparedReplacement {
+  const identity = replacementIdentity(managed);
   const rootDirectory = mkdtempSync(join(tmpdir(), "nemoclaw-npm-tar-download-"));
-  const archivePath = join(rootDirectory, `tar-${FIXED_TAR_VERSION}.tgz`);
+  const archivePath = join(rootDirectory, `tar-${identity.version}.tgz`);
   try {
     commandRunner("curl", [
       "--proto",
@@ -275,9 +309,9 @@ function prepareFixedTarReplacement(
       "120",
       "--output",
       archivePath,
-      FIXED_TAR_TARBALL,
+      identity.tarball,
     ]);
-    const prepared = prepareFixedTarReplacementFromArchive(archivePath, commandRunner);
+    const prepared = prepareFixedTarReplacementFromArchive(archivePath, commandRunner, managed);
     return {
       cleanup: () => {
         prepared.cleanup();
@@ -295,8 +329,9 @@ function patchBundledNpmTarWithPreparedReplacement(
   npmRoot: string,
   commandRunner: BundledNpmTarCommandRunner,
   prepareReplacement: () => PreparedReplacement,
+  managed = false,
 ): BundledNpmTarState {
-  const current = inspectBundledNpmTar(npmRoot);
+  const current = inspectBundledNpmTar(npmRoot, managed);
   if (current.state === "fixed") {
     chmodSync(realDirectory(join(npmRoot, "node_modules", "tar"), "npm bundled tar root"), 0o755);
     commandRunner("npm", ["--version"]);
@@ -308,6 +343,7 @@ function patchBundledNpmTarWithPreparedReplacement(
     const result = patchBundledNpmTar({
       npmRoot,
       replacementRoot: prepared.replacementRoot,
+      managed,
     });
     commandRunner("npm", ["--version"]);
     commandRunner("npx", ["--version"]);
@@ -322,8 +358,14 @@ export function patchBundledNpmTarFromRegistry(
   dependencies: BundledNpmTarRegistryDependencies = {},
 ): BundledNpmTarState {
   const commandRunner = dependencies.commandRunner ?? run;
-  return patchBundledNpmTarWithPreparedReplacement(npmRoot, commandRunner, () =>
-    (dependencies.prepareReplacement ?? prepareFixedTarReplacement)(commandRunner),
+  return patchBundledNpmTarWithPreparedReplacement(
+    npmRoot,
+    commandRunner,
+    () =>
+      dependencies.prepareReplacement
+        ? dependencies.prepareReplacement(commandRunner)
+        : prepareFixedTarReplacement(commandRunner, dependencies.managed),
+    dependencies.managed,
   );
 }
 
@@ -331,9 +373,13 @@ export function patchBundledNpmTarFromArchive(
   npmRoot: string,
   archivePath: string,
   commandRunner: BundledNpmTarCommandRunner = run,
+  managed = false,
 ): BundledNpmTarState {
-  return patchBundledNpmTarWithPreparedReplacement(npmRoot, commandRunner, () =>
-    prepareFixedTarReplacementFromArchive(archivePath, commandRunner),
+  return patchBundledNpmTarWithPreparedReplacement(
+    npmRoot,
+    commandRunner,
+    () => prepareFixedTarReplacementFromArchive(archivePath, commandRunner, managed),
+    managed,
   );
 }
 
@@ -360,12 +406,17 @@ if (isMainModule()) {
   try {
     const npmRoot = argument("--npm-root");
     const archivePath = optionalArgument("--archive");
+    const managed = process.argv.includes("--managed");
     const result = archivePath
-      ? patchBundledNpmTarFromArchive(npmRoot, archivePath)
-      : patchBundledNpmTarFromRegistry(npmRoot);
+      ? patchBundledNpmTarFromArchive(npmRoot, archivePath, run, managed)
+      : patchBundledNpmTarFromRegistry(npmRoot, { managed });
+    if (managed) {
+      const { patchNpmArchiveIngress } = await import("./lib/patch-npm-archive-ingress.mts");
+      patchNpmArchiveIngress(npmRoot);
+    }
     if (archivePath) rmSync(archivePath);
     process.stdout.write(
-      `Verified npm@${result.npmVersion} bundled tar@${result.tarVersion} (minimum ${MINIMUM_SAFE_TAR_VERSION})\n`,
+      `Verified npm@${result.npmVersion} bundled tar@${result.tarVersion} (minimum ${managed ? MANAGED_TAR_VERSION : MINIMUM_SAFE_TAR_VERSION})\n`,
     );
   } catch (error) {
     console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);

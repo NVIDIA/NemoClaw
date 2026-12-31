@@ -11,10 +11,7 @@ import { CANDIDATE_OPENSHELL_SOURCES } from "../../tools/e2e/candidate-openshell
 import { validateInstallerSources } from "../../scripts/checks/extract-installer-pins.mts";
 import { fixture, identity } from "../helpers/candidate-openshell-trust";
 
-export async function runCandidateOpenShellCli(options: {
-  upgradeVersion?: string;
-  approved?: boolean;
-}) {
+export async function runCandidateOpenShellCli(options: { upgradeVersion?: string }) {
   const currentFiles = Object.fromEntries(
     Object.values(CANDIDATE_OPENSHELL_SOURCES).map((path) => [
       path,
@@ -28,7 +25,7 @@ export async function runCandidateOpenShellCli(options: {
     ]),
   ) as Record<keyof typeof CANDIDATE_OPENSHELL_SOURCES, string>;
   const currentVersion = validateInstallerSources(currentSources).releaseVersion;
-  // An already selected release needs no synthetic registry entry or fresh approval.
+  // An already selected release needs no synthetic registry entry.
   const candidate =
     options.upgradeVersion && options.upgradeVersion !== currentVersion
       ? fixture(options.upgradeVersion)
@@ -38,6 +35,7 @@ export async function runCandidateOpenShellCli(options: {
     "NVIDIA/NemoClaw",
     identity.candidateSha,
     async (url) => {
+      if (url.includes("/reviews")) throw new Error("The CLI fixture has no PR reviews");
       let response: unknown;
       if (candidate) {
         response = await candidate.request(url);
@@ -61,9 +59,6 @@ export async function runCandidateOpenShellCli(options: {
     },
     candidate ? identity : undefined,
   );
-  if (options.approved === false) {
-    responses["/repos/NVIDIA/NemoClaw/pulls/123/reviews?per_page=100&page=1"] = [];
-  }
 
   const directory = mkdtempSync(join(tmpdir(), "nemoclaw-candidate-mcp-cli-"));
   try {

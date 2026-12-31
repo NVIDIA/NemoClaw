@@ -17,6 +17,7 @@ import {
 } from "../../onboard/experimental/portable-runtime-receipt-readiness";
 import * as registry from "../../state/registry";
 import { getKnownSandboxTarget, getSandboxTargetGatewayName } from "./gateway-target";
+import { retainedRebuildRecoveryGuidance } from "./rebuild-recreate-journal";
 
 const DOCKER_TIMEOUT_MS = 3000;
 const PORT_PROBE_TIMEOUT_MS = 2000;
@@ -85,6 +86,14 @@ export function classifySandboxPhaseRecoveryAction({
 }
 
 /** Render the shared recovery contract while callers retain their output channel. */
+/**
+ * Guidance for a registered sandbox missing from a healthy gateway when an
+ * interrupted rebuild or upgrade kept recovery state, or null when none (#14323).
+ */
+export function getMissingSandboxRetainedRecoveryGuidance(sandboxName: string): string | null {
+  return retainedRebuildRecoveryGuidance(CLI_NAME, sandboxName);
+}
+
 export function getSandboxPhaseRecoveryGuidance(
   sandboxName: string,
   action: SandboxPhaseRecoveryAction,

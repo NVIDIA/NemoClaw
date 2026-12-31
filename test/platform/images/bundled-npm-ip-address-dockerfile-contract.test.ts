@@ -37,15 +37,16 @@ const copySource = "scripts/lib/patch-bundled-npm-ip-address.mts";
 const copyDestination = "/scripts/lib/patch-bundled-npm-ip-address.mts";
 const patchCommand = "node /scripts/lib/patch-bundled-npm-ip-address.mts";
 const npmRootArguments = ["--npm-root", "/usr/local/lib/node_modules/npm"] as const;
+const managedTarArguments = [...npmRootArguments, "--managed"] as const;
 const hermesTarCacheSeedArguments = [
-  ...npmRootArguments,
+  ...managedTarArguments,
   "--archive",
   "/scripts/nemoclaw-bundled-npm-tar.tgz",
 ] as const;
 const tarPatchArgumentsByDockerfile = {
-  Dockerfile: npmRootArguments,
+  Dockerfile: managedTarArguments,
   "agents/hermes/Dockerfile": hermesTarCacheSeedArguments,
-  "agents/langchain-deepagents-code/Dockerfile": npmRootArguments,
+  "agents/langchain-deepagents-code/Dockerfile": managedTarArguments,
 } as const;
 const tarPatchCountByDockerfile = {
   Dockerfile: 2,
@@ -117,7 +118,7 @@ describe("bundled npm ip-address image remediation contract", () => {
   });
 });
 
-describe("bundled npm Undici image remediation contract", () => {
+describe.each(["undici", "promzard"])("bundled npm %s image remediation contract", (dependency) => {
   it.each([
     ...baseDockerfiles,
     ...finalDockerfiles,
@@ -128,8 +129,8 @@ describe("bundled npm Undici image remediation contract", () => {
     const count = file === "Dockerfile" ? 2 : 1;
     const copies = requireDockerfileCopySources(
       source,
-      "scripts/lib/patch-bundled-npm-undici.mts",
-      "/scripts/lib/patch-bundled-npm-undici.mts",
+      `scripts/lib/patch-bundled-npm-${dependency}.mts`,
+      `/scripts/lib/patch-bundled-npm-${dependency}.mts`,
       count,
     );
     const previous = requireReviewedDockerfileRunCommands(
@@ -140,7 +141,7 @@ describe("bundled npm Undici image remediation contract", () => {
     );
     const patches = requireReviewedDockerfileRunCommands(
       source,
-      "node /scripts/lib/patch-bundled-npm-undici.mts",
+      `node /scripts/lib/patch-bundled-npm-${dependency}.mts`,
       npmRootArguments,
       count,
     );

@@ -72,7 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$WORKFLOW_REF" == refs/heads/main ]] || { echo "::error::candidate compatibility must be dispatched from main"; exit 1; }
+          [[ "$WORKFLOW_REF" == refs/heads/main || "$WORKFLOW_REF" == refs/heads/v0 ]] || { echo "::error::candidate compatibility must be dispatched from main or v0"; exit 1; }
           nemoclaw_sha="$(git -C candidate-source rev-parse --verify HEAD^{commit})"
           [[ "$nemoclaw_sha" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::NemoClaw ref did not resolve to a full commit SHA"; exit 1; }
           [[ -z "$(git -C candidate-source status --short --untracked-files=no)" ]] || { echo "::error::checkout is not clean before candidate resolution"; exit 1; }

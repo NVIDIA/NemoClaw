@@ -499,6 +499,48 @@ describe("managed workload rebuild preflight", () => {
     });
   });
 
+  it("retains the workflow-selected cohort through the real rebuild handoff", async () => {
+    const selected = managedContract("hermes", "new");
+    const catalog = Object.fromEntries(
+      AGENTS.map((agent) => [agent, managedContract(agent, "new")]),
+    );
+    const resolveCatalog = vi.fn(async () => catalog);
+    managedWorkloadRebuildDependencies.prepareSandboxWorkloadSource = (input) =>
+      ORIGINAL_PREPARE(input, { resolveCatalog });
+    vi.stubEnv("GITHUB_ACTIONS", "true");
+    vi.stubEnv("NEMOCLAW_RUN_LIVE_E2E", "1");
+    vi.stubEnv("E2E_MANAGED_IMAGE_REVISION", selected.source.revision);
+    vi.stubEnv(
+      "E2E_MANAGED_IMAGE_COHORT_RECEIPT",
+      JSON.stringify({
+        kind: "nemoclaw-managed-image-cohort-receipt-v1",
+        revision: selected.source.revision,
+        cohort: selected.source.cohort,
+        runId: 200,
+        runAttempt: 2,
+      }),
+    );
+
+    const handoff = await prepareManagedWorkloadRebuildHandoff(entry("hermes"), {
+      runtime: runtime(),
+      provider: provider(),
+      rootDir: installedRoot,
+      version: "0.0.100",
+    });
+
+    expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+      release: "v0.0.100",
+      platform: "linux/amd64",
+      revision: selected.source.revision,
+      cohort: selected.source.cohort,
+    });
+    expect(handoff?.replacement.source).toEqual({
+      kind: "managed-image",
+      reference: selected.reference,
+      contract: selected,
+    });
+  });
+
   it("retains the exact PR catalog during rebuild preflight (#9464)", async () => {
     const prepare = vi.fn(async () => replacement("openclaw"));
     const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-live-e2e-catalog-"));

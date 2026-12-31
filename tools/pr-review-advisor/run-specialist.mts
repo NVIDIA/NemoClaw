@@ -174,7 +174,7 @@ async function main(): Promise<void> {
   }
 
   const turn = buildSpecialistInvestigateTurn(interest, {
-    metadata: JSON.stringify({ version: 1, baseRef, headRef, headSha, changedFiles }, null, 2),
+    metadata: JSON.stringify({ version: 1, baseRef, headRef, headSha, changedFiles }),
     scopeRisk: buildScopeRiskTurnContext(deterministic),
     diffPath,
     controlledWords: readTrustedControlledWords(),

@@ -154,10 +154,10 @@ describe("PR review advisor specialist prompts", () => {
       env: { PATH: process.env.PATH },
     });
     const matrix = JSON.parse(output) as Array<Record<string, unknown>>;
-    const expected = ADVISOR_SPECIALISTS.map(({ interest, label }, index) => ({
+    const expected = ADVISOR_SPECIALISTS.map(({ interest, label }) => ({
       interest,
       label,
-      model: index % 2 === 0 ? "openai/openai/gpt-5.6-terra" : "azure/openai/gpt-5.6-terra",
+      model: "openai/gpt-5.6-terra",
       artifact_dir: `pr-review-specialist-${interest}`,
       artifact_name: `pr-review-specialist-${interest}`,
     }));
@@ -277,6 +277,39 @@ describe("PR review advisor specialist prompts", () => {
     const toolNames = results.map(({ toolName }) => toolName);
     expect(turn.requiredToolNames).toEqual([...toolNames, E2E_RECEIPT_TOOL]);
     expect(turn.requireToolsBeforeText).toEqual(toolNames);
+  });
+
+  it("keeps chunked structured context complete without indentation overhead", () => {
+    const scopeRisk = {
+      riskPlan: {
+        invariants: Array.from({ length: 1_000 }, (_, index) => ({
+          id: index,
+          acceptance: "  preserve spaces\n\tand Unicode 🦀  ",
+          flags: [true, false, null],
+        })),
+      },
+    };
+    const turn = buildSpecialistInvestigateTurn("security-built-in-quality", {
+      ...context,
+      scopeRisk,
+    });
+    const results = turn.contextToolResults ?? [];
+    const chunks = results.filter(({ toolName }) =>
+      toolName.startsWith("pr_review_scope_risk_context_part_"),
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    const serialized = chunks.map(({ content }) => content).join("");
+    expect(JSON.parse(serialized)).toEqual(scopeRisk);
+    expect(Buffer.byteLength(serialized)).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(scopeRisk, null, 2)) * 0.8,
+    );
+    expect(
+      chunks.every(({ content }) => Buffer.byteLength(JSON.stringify(content)) <= 16 * 1024),
+    ).toBe(true);
+    const names = results.map(({ toolName }) => toolName);
+    expect(turn.requiredToolNames).toEqual([...names, E2E_RECEIPT_TOOL]);
+    expect(turn.requireToolsBeforeText).toEqual(names);
+    expect(turn.terminalSubmitToolName).toBe(RECORD_ADVISOR_FINDINGS_TOOL);
   });
 
   it("writes the completed specialist analysis as Markdown", () => {
