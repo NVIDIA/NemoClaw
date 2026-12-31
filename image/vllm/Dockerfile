@@ -10,14 +10,10 @@ ARG SOURCE_DATE_EPOCH
 WORKDIR /source
 COPY --from=sources --chmod=u=rwX,go=rX /uv-source.tar.gz /out/uv-source.tar.gz
 COPY --from=sources --chmod=u=rwX,go=rX \
-    /rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-APACHE \
-    /rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-MIT \
     /rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-APACHE \
     /rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-MIT \
-    /rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-APACHE \
-    /rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-MIT \
-    /rust-notice-knurling-rs--defmt--4a8cdb44891ed57b8ff5a023b6bec7137c48708f--LICENSE-APACHE \
-    /rust-notice-knurling-rs--defmt--4a8cdb44891ed57b8ff5a023b6bec7137c48708f--LICENSE-MIT \
+    /rust-notice-axodotdev--axoupdater--752f746fb72fdfab65b23bd02a6e2b0efe242bb8--LICENSE-APACHE \
+    /rust-notice-axodotdev--axoupdater--752f746fb72fdfab65b23bd02a6e2b0efe242bb8--LICENSE-MIT \
     /rust-notice-dimakudosh--difflib--f035fb8e656f27119e23eca9d5b996df14f3885e--LICENSE \
     /rust-notice-redox-os--seahash--74c02182146d1edd7c91a9e6eddefc7390682a70--LICENSE \
     /source/upstream-notices/
@@ -37,7 +33,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
     tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner -cf - \
       Cargo.lock .cargo vendor upstream-notices | gzip -n > /out/uv-cargo-source.tar.gz
 
-FROM vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+FROM vllm/vllm-openai@sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
         apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 \
