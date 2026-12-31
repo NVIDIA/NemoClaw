@@ -35,7 +35,10 @@ def read_adapters(path):
     workflow targets installed for them."""
     if not path.exists():
         raise ValueError(f"{path} must declare the image's adapters")
-    declared = json.loads(path.read_text())
+    try:
+        declared = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{path} contains invalid JSON: {e}") from e
     if not isinstance(declared, dict) or not declared:
         raise ValueError(f"{path} must declare at least one adapter")
     for adapter_id, entry in declared.items():
@@ -79,7 +82,10 @@ def record(adapter_id, descriptor_path=None):
     """Return an adapter's descriptor: Fabric's, or the file its package installed."""
     if descriptor_path is None:
         return {"descriptor": get_adapter_descriptor(adapter_id), "provenance": PROVENANCE}
-    descriptor = json.loads(Path(descriptor_path).read_text())
+    try:
+        descriptor = json.loads(Path(descriptor_path).read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{descriptor_path} contains invalid JSON: {e}") from e
     if descriptor.get("adapter_id") != adapter_id:
         raise ValueError(f"{descriptor_path} does not describe {adapter_id}")
     return {
@@ -95,7 +101,10 @@ def target_record(adapter_id, target_id, descriptor_path=None):
         descriptor = get_target_descriptor(target_id)
         provenance = PROVENANCE
     else:
+        try:
         descriptor = json.loads(Path(descriptor_path).read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{descriptor_path} contains invalid JSON: {e}") from e
         provenance = [{"source": "explicit_local", "path": descriptor_path}]
     if descriptor.get("id") != target_id or descriptor.get("adapter_id") != adapter_id:
         raise ValueError(f"{target_id} is not a target of {adapter_id}")
