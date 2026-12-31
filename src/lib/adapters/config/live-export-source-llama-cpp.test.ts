@@ -107,6 +107,7 @@ function mockManagedLlamaCppSource(serverModel?: string) {
     platform: "linux",
     wsl: false,
     architecture: "amd64",
+    hostMemoryBytes: 2 ** 37,
     gpuNames: ["NVIDIA RTX PRO 6000 Blackwell Server Edition"],
     port: 8081,
   }) as LlamaCppServiceExport;

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import os from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { dockerCapture } from "../../adapters/docker/local-model-runtime";
 import type { ObservedManagedLlamaCpp } from "../../domain/config/export-evidence";
@@ -35,12 +36,23 @@ interface LlamaCppContainer {
   readonly gpus: readonly { DeviceIDs: readonly string[] | null }[] | null;
 }
 
-function inspectContainer(): LlamaCppContainer | undefined {
-  const output = dockerCapture(
-    ["container", "inspect", "--format", CONTAINER_FORMAT, MANAGED_LLAMA_CPP_CONTAINER_NAME],
-    { env: buildLocalManagedVllmDockerEnv(), ignoreError: true, timeout: 5_000 },
-  );
-  return output ? (JSON.parse(output) as LlamaCppContainer) : undefined;
+/** Read a Docker answer. A Docker failure throws, so it cannot look like a missing container. */
+function docker(...args: string[]): string {
+  return dockerCapture(["container", ...args], {
+    env: buildLocalManagedVllmDockerEnv(),
+    timeout: 5_000,
+  });
+}
+
+function containerIsRunning(): boolean {
+  const filter = `name=${MANAGED_LLAMA_CPP_CONTAINER_NAME}`;
+  const names = docker("ls", "--filter", filter, "--format", "{{.Names}}").split("\n");
+  return names.includes(MANAGED_LLAMA_CPP_CONTAINER_NAME);
+}
+
+function inspectContainer(): LlamaCppContainer {
+  const output = docker("inspect", "--format", CONTAINER_FORMAT, MANAGED_LLAMA_CPP_CONTAINER_NAME);
+  return JSON.parse(output) as LlamaCppContainer;
 }
 
 /** The catalog recipe whose image and llama-server command the container runs. */
@@ -77,20 +89,22 @@ function runsOnWslOnly(recipe: LlamaCppServingRecipe): boolean {
 
 /** Read the llama.cpp server that Classic runs and map it to a v1 service, or say why v1 cannot. */
 export function observeManagedLlamaCppForExport(): ObservedManagedLlamaCpp {
+  if (!containerIsRunning()) return { unsupported: NOT_MANAGED };
   const container = inspectContainer();
-  if (!container?.running || container.managed !== "true") return { unsupported: NOT_MANAGED };
+  if (!container.running || container.managed !== "true") return { unsupported: NOT_MANAGED };
   const recipe = launchedRecipe(container);
   if (!recipe) return { unsupported: UNKNOWN_LAUNCH };
-  const gpuNames = listGpuNames();
-  // Classic asks Docker for one GPU, and Docker gives the container the first one.
-  const gpuDevices = container.gpus?.[0]?.DeviceIDs ?? (gpuNames.length > 1 ? ["0"] : undefined);
+  // Classic pins a GPU or asks Docker for one, and Docker then gives the container GPU 0.
+  const pinned = container.gpus?.[0]?.DeviceIDs?.[0];
+  const gpus = listGpuNames(pinned);
   const mapped = mapLlamaCppService({
     recipe,
     platform: detectNvidiaPlatform(),
     wsl: runsOnWslOnly(recipe),
     architecture: process.arch === "arm64" ? "arm64" : "amd64",
-    gpuNames,
-    gpuDevices,
+    hostMemoryBytes: os.totalmem(),
+    gpuNames: gpus.slice(0, 1),
+    gpuDevice: pinned ?? (gpus.length > 1 ? "0" : undefined),
     port: recipe.spec.serve.port,
   });
   return "unsupported" in mapped

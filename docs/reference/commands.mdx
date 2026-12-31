@@ -420,8 +420,8 @@ The command stops and gives the reason when:
 The managed llama.cpp export becomes a `llamaCpp` service with the GGUF file, the serving settings, and the v1 `hardware` profile of the machine, in the same way.
 It keeps the Classic container memory limit, and sets `memory.gpuMemoryGiB` to the smallest budget that v1 accepts for the GGUF, which the export report lists for review.
 v1 starts the service only when the GPU has that much memory free, so stop the Classic llama.cpp server first on the same machine.
-On a machine with several GPUs, the export selects GPU 0, which the Classic server uses.
-The command stops and gives the reason when Classic runs the model on WSL, v1 has no hardware profile for the GPU, or NemoClaw didn't start the llama.cpp server with the settings in its model list.
+On a machine with several GPUs, the export selects the GPU that the Classic server uses, which is GPU 0 unless Classic pinned another one.
+The command stops and gives the reason when Classic runs the model on WSL, v1 has no hardware profile for the GPU, the machine is a DGX Spark with less than 118 GiB of memory, or NemoClaw didn't start the llama.cpp server with the settings in its model list.
 Other local inference and Podman exports remain deferred.
 Deep Agents export requires hosted OpenAI Completions inference and explicitly disabled automatic approval, observability, and web search.
 It emits the `nvidia.fabric.langchain.deepagents` harness and one `agent`.

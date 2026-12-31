@@ -5,7 +5,7 @@ import type { V1Alpha1LlamaCppService } from "../../config/v1alpha1-export";
 import type { NvidiaPlatform } from "../../inference/nim";
 import type { LlamaCppServingRecipe } from "../../inference/serving/types";
 import type { ExportOmission } from "./export-omissions";
-import { v1GpuProfile, type Unsupported } from "./export-vllm-service";
+import { v1GpuProfile, v1SparkMemory, type Unsupported } from "./export-vllm-service";
 
 const GIB = 2 ** 30;
 
@@ -27,8 +27,11 @@ export interface ClassicLlamaCpp {
   readonly platform: NvidiaPlatform;
   readonly wsl: boolean;
   readonly architecture: "amd64" | "arm64";
+  readonly hostMemoryBytes: number;
+  /** The GPU that Classic's server uses, or none when nvidia-smi is unavailable. */
   readonly gpuNames: readonly string[];
-  readonly gpuDevices?: readonly string[];
+  /** The GPU to name in v1: Classic's pinned GPU, or GPU 0 on a machine with several. */
+  readonly gpuDevice?: string;
   readonly port: number;
 }
 
@@ -61,7 +64,9 @@ function v1Hardware(
     };
   }
   // DGX Spark shares host memory with its GPU, so v1 sets no GPU memory size for it.
-  if (llama.platform === "spark") return { hardware: { profile: "dgx-spark" } };
+  if (llama.platform === "spark") {
+    return v1SparkMemory(llama.hostMemoryBytes) ?? { hardware: { profile: "dgx-spark" } };
+  }
   const minGpuMemoryBytes = gpuMemoryGiB * GIB;
   if (llama.platform === "station") {
     return { hardware: { profile: "dgx-station", minGpuMemoryBytes } };
@@ -159,12 +164,13 @@ export function mapLlamaCppService(llama: ClassicLlamaCpp): LlamaCppServiceExpor
     message: "v1 has no writable-storage or process limit for a model container.",
     value: { writableStorageBytes, pidsLimit },
   });
-  if (llama.gpuDevices) {
+  const gpuDevices = llama.gpuDevice === undefined ? undefined : [llama.gpuDevice];
+  if (gpuDevices) {
     changes.push({
       field: `${SERVICE}.container.gpuDevices`,
       kind: "review",
-      message: "Check the GPU index on the destination machine.",
-      value: llama.gpuDevices,
+      message: "Check that it names the correct GPU on the destination machine.",
+      value: gpuDevices,
     });
   }
   changes.push({
@@ -180,7 +186,7 @@ export function mapLlamaCppService(llama: ClassicLlamaCpp): LlamaCppServiceExpor
     ...machine,
     container: {
       memoryLimitGiB,
-      ...(llama.gpuDevices ? { gpuDevices: llama.gpuDevices } : {}),
+      ...(gpuDevices ? { gpuDevices } : {}),
     },
     model: {
       repository: model.id,

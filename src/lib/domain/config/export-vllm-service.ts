@@ -64,14 +64,19 @@ export type VllmServiceExport = {
   readonly changes: readonly ExportOmission[];
 };
 
+/** Why v1's `dgx-spark` profile refuses a DGX Spark with less memory, or nothing. */
+export function v1SparkMemory(hostMemoryBytes: number): Unsupported | undefined {
+  const actualGiB = hostMemoryBytes / GIB;
+  if (actualGiB >= SPARK.hostGiB) return undefined;
+  return {
+    unsupported: `v1 needs a DGX Spark with at least ${SPARK.hostGiB} GiB of memory. This one has ${Math.floor(actualGiB)} GiB.`,
+  };
+}
+
 function sparkMachine(vllm: ClassicVllm): Machine | Unsupported {
+  const tooSmall = v1SparkMemory(vllm.hostMemoryBytes);
+  if (tooSmall) return tooSmall;
   const { hostGiB, hostReserveGiB } = SPARK;
-  const actualGiB = vllm.hostMemoryBytes / GIB;
-  if (actualGiB < hostGiB) {
-    return {
-      unsupported: `v1 needs a DGX Spark with at least ${hostGiB} GiB of memory. This one has ${Math.floor(actualGiB)} GiB.`,
-    };
-  }
   const gpuMemoryGiB = Math.min(
     Math.floor(hostGiB * vllm.gpuMemoryUtilization),
     hostGiB - hostReserveGiB,

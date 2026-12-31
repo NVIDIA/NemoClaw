@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import os from "node:os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { dockerCapture } from "../../adapters/docker/local-model-runtime";
 import type { ObservedManagedLlamaCppRuntime } from "../../domain/config/export-evidence";
@@ -9,7 +10,10 @@ import { isLlamaCppServingRecipe } from "../serving/adapter-registry";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "../serving/catalog-loader";
 import { observeManagedLlamaCppForExport } from "./export-runtime";
 import { buildLlamaCppHostLocalServerArgv } from "./host-local-runtime";
-import { managedLlamaCppLaunchContract } from "./managed-installer";
+import {
+  MANAGED_LLAMA_CPP_CONTAINER_NAME,
+  managedLlamaCppLaunchContract,
+} from "./managed-installer";
 
 vi.mock("../../adapters/docker/local-model-runtime", () => ({ dockerCapture: vi.fn() }));
 vi.mock("../nim", async (original) => ({
@@ -19,6 +23,7 @@ vi.mock("../nim", async (original) => ({
 }));
 
 const RTX_PRO_6000 = "NVIDIA RTX PRO 6000 Blackwell Server Edition";
+const GIB = 2 ** 30;
 const NEMOTRON_LINUX = "llama-cpp.linux-amd64-nvidia.single.nemotron-3-nano-30b-a3b";
 const NEMOTRON_SPARK = "llama-cpp.dgx-spark-gb10.single.nemotron-3-nano-30b-a3b";
 const MUSE_SPARK = "llama-cpp.dgx-spark-gb10.single.muse-glimmer-30b";
@@ -49,17 +54,35 @@ function runPreset(
     gpus: [{ DeviceIDs: null }],
     ...change,
   };
-  vi.mocked(dockerCapture).mockReturnValue(JSON.stringify(container));
+  mockDocker([MANAGED_LLAMA_CPP_CONTAINER_NAME], container);
   vi.mocked(detectNvidiaPlatform).mockReturnValue(machine.platform ?? "linux");
-  vi.mocked(listGpuNames).mockReturnValue([...(machine.gpus ?? [RTX_PRO_6000])]);
+  const gpus = machine.gpus ?? [RTX_PRO_6000];
+  // nvidia-smi --id=<index> names one GPU; without it, every GPU.
+  vi.mocked(listGpuNames).mockImplementation((device) =>
+    device === undefined ? [...gpus] : gpus.slice(Number(device), Number(device) + 1),
+  );
+}
+
+/** Docker lists the running containers and inspects one, as the real CLI answers. */
+function mockDocker(names: readonly string[], container: object = {}) {
+  vi.mocked(dockerCapture).mockImplementation(([, command]) =>
+    command === "ls" ? names.join("\n") : JSON.stringify(container),
+  );
 }
 
 const observed = () => observeManagedLlamaCppForExport() as ObservedManagedLlamaCppRuntime;
 const fields = (changes: ObservedManagedLlamaCppRuntime["changes"]) =>
   changes.map(({ field, before, after, value }) => [field, value ?? [before, after]]);
+const raise = (error: Error): never => {
+  throw error;
+};
 
 describe("managed llama.cpp config export (#15307)", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // A 128 GB DGX Spark reports about 119 GiB of memory to the operating system.
+    vi.spyOn(os, "totalmem").mockReturnValue(119 * GIB);
+  });
 
   it("maps the Linux AMD64 Nemotron model to a llamaCpp service on v1's GPU profile", () => {
     runPreset(NEMOTRON_LINUX);
@@ -108,6 +131,41 @@ describe("managed llama.cpp config export (#15307)", () => {
     expect(fields(changes)).toContainEqual(["services.llama-cpp.container.gpuDevices", ["0"]]);
   });
 
+  it("uses GPU 0, which Classic's runtime uses, on a host with different GPUs", () => {
+    runPreset(NEMOTRON_LINUX, { gpus: [RTX_PRO_6000, "NVIDIA L4"] });
+    const { service } = observed();
+    expect(service.hardware).toMatchObject({ profile: "rtx-pro-6000-blackwell" });
+    expect(service.container.gpuDevices).toEqual(["0"]);
+  });
+
+  it("uses the GPU that Classic pinned", () => {
+    runPreset(
+      NEMOTRON_LINUX,
+      { gpus: ["NVIDIA L4", RTX_PRO_6000] },
+      { gpus: [{ DeviceIDs: ["1"] }] },
+    );
+    const { service } = observed();
+    expect(service.hardware).toMatchObject({ profile: "rtx-pro-6000-blackwell" });
+    expect(service.container.gpuDevices).toEqual(["1"]);
+  });
+
+  it("stops on a DGX Spark with less memory than v1's profile needs", () => {
+    runPreset(NEMOTRON_SPARK, { platform: "spark", gpus: ["NVIDIA GB10"] });
+    vi.mocked(os.totalmem).mockReturnValue(61.5 * GIB);
+    expect(observeManagedLlamaCppForExport()).toEqual({
+      unsupported: "v1 needs a DGX Spark with at least 118 GiB of memory. This one has 61 GiB.",
+    });
+  });
+
+  it("does not take a Docker failure for a missing container", () => {
+    // As the real command runner does: an ignored failure reads as empty output.
+    const failure = new Error("Cannot connect to the Docker daemon");
+    vi.mocked(dockerCapture).mockImplementation((_args, options) =>
+      options?.ignoreError ? "" : raise(failure),
+    );
+    expect(() => observeManagedLlamaCppForExport()).toThrow("Docker daemon");
+  });
+
   it.each([
     [NEMOTRON_SPARK, undefined],
     [MUSE_SPARK, "low"],
@@ -129,13 +187,6 @@ describe("managed llama.cpp config export (#15307)", () => {
       {},
       /no hardware profile.*A6000/u,
     ],
-    [
-      "different GPUs",
-      NEMOTRON_LINUX,
-      { gpus: [RTX_PRO_6000, "NVIDIA L4"] },
-      {},
-      /different GPU models/u,
-    ],
     ["a user's own server", NEMOTRON_LINUX, {}, { managed: "" }, /did not start the llama\.cpp/u],
     ["a stopped server", NEMOTRON_LINUX, {}, { running: false }, /is not running/u],
     [
@@ -154,7 +205,7 @@ describe("managed llama.cpp config export (#15307)", () => {
   });
 
   it("stops with the reason when there is no llama.cpp container", () => {
-    vi.mocked(dockerCapture).mockReturnValue("");
+    mockDocker([""]);
     expect(observeManagedLlamaCppForExport()).toEqual({
       unsupported: expect.stringMatching(/did not start the llama\.cpp/u),
     });
