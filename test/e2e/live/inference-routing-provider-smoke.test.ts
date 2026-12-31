@@ -249,10 +249,10 @@ test(
         "confirm hosted OpenRouter prerequisites",
         "onboard Hermes with OpenRouter",
         "verify a Hermes turn before rebuild",
-        "export the Hermes OpenRouter configuration",
         "rebuild without a host credential",
         "verify the rebuilt sandbox connect probe",
         "verify the first Hermes turn after rebuild",
+        "export the Hermes OpenRouter configuration",
       ],
     },
   },
@@ -316,16 +316,6 @@ test(
       "Hermes OpenRouter onboarding or baseline turn failed; inspect the redacted artifacts",
     ).toBe(true);
 
-    // Export before the rebuild: E2E run 51124671804 showed export refusing rebuilt sandboxes.
-    progress.phase("export the Hermes OpenRouter configuration");
-    await assertHostedInferenceExport({
-      host,
-      artifacts,
-      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.hermes", model),
-      secretValues: [apiKey],
-      artifactName: "tc-inf-07h-config-export",
-    });
-
     progress.phase("rebuild without a host credential");
     const rebuilt = await host.command(
       process.execPath,
@@ -374,6 +364,15 @@ test(
       turnSucceeded,
       `Hermes OpenRouter first post-rebuild turn failed: ${JSON.stringify(diagnostic)}`,
     ).toBe(true);
+
+    progress.phase("export the Hermes OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.hermes", model),
+      secretValues: [apiKey],
+      artifactName: "tc-inf-07h-config-export",
+    });
   },
 );
 
@@ -510,8 +509,8 @@ test(
         "confirm hosted provider prerequisites",
         "recreate the hosted sandbox",
         "onboard the hosted provider",
-        "export the OpenClaw OpenRouter configuration",
         "exercise the selected hosted lifecycle",
+        "export the OpenClaw OpenRouter configuration",
         "verify native agent configuration",
         "verify hosted credential isolation",
         "switch OpenRouter models when selected",
@@ -566,15 +565,6 @@ test(
     cleanup.add(`strict hosted inference cleanup for ${sandboxName}`, () =>
       cleanupSandbox(host, sandbox, sandboxName, { strict: true }),
     );
-    // Export before the rebuild: E2E run 51124671804 showed export refusing rebuilt sandboxes.
-    progress.phase("export the OpenClaw OpenRouter configuration");
-    await assertHostedInferenceExport({
-      host,
-      artifacts,
-      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.openclaw", model),
-      secretValues: [apiKey],
-      artifactName: `${selected.id}-config-export`,
-    });
     progress.phase("exercise the selected hosted lifecycle");
     // Reuse routing and isolation checks after rebuild without a fresh host key.
     const rebuilt = await host.command(
@@ -592,6 +582,14 @@ test(
       },
     );
     expect(rebuilt.exitCode, resultText(rebuilt)).toBe(0);
+    progress.phase("export the OpenClaw OpenRouter configuration");
+    await assertHostedInferenceExport({
+      host,
+      artifacts,
+      expected: openRouterExportExpectation(sandboxName, "nvidia.fabric.openclaw", model),
+      secretValues: [apiKey],
+      artifactName: `${selected.id}-config-export`,
+    });
     progress.phase("verify native agent configuration");
     const config = await sandbox.exec(
       sandboxName,

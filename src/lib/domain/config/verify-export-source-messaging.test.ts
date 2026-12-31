@@ -7,7 +7,16 @@ import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import { markPlanChannelPendingRemoval } from "../../messaging/compiler/workflow-planner";
 import { compactSandboxMessagingPlanForPersistence } from "../../messaging/persistence";
 import type { SandboxMessagingState } from "../../state/registry-messaging";
-import { hermesSnapshot, snapshot, verify } from "./export-source-test-fixture";
+import {
+  hermesImageRef,
+  hermesProfileInput,
+  hermesSnapshot,
+  imageRef,
+  managedWorkload,
+  profileInput,
+  snapshot,
+  verify,
+} from "./export-source-test-fixture";
 import {
   CREDENTIAL_HASH,
   hydrated,
@@ -46,6 +55,37 @@ describe.each(["openclaw", "hermes"] as const)("%s messaging export", (agent) =>
     const withoutMessaging = await exportSnapshots([observedMessaging(agent, undefined)]);
 
     expect(verify(observed).kind).toBe("verified");
+    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+    expect(result.writeStdout.mock.calls).toEqual(withoutMessaging.writeStdout.mock.calls);
+    expect(result.publish).not.toHaveBeenCalled();
+  });
+
+  it("exports a sandbox rebuilt with no messaging channels (#15532)", async () => {
+    // Rebuild bakes an empty plan with workflow "rebuild". Onboarding leaves the
+    // startup profile with no plan, so export must treat the rebuilt empty plan
+    // as the same no-channel sandbox.
+    const rebuilt = {
+      ...hydrated({ ...empty, workflow: "rebuild" }),
+      workflow: "rebuild" as const,
+    };
+    const observed = observedMessaging(agent, loadedMessagingState(empty));
+    const rebuiltObserved = {
+      ...observed,
+      registry: {
+        ...observed.registry,
+        workload: managedWorkload(
+          {
+            ...(agent === "hermes" ? hermesProfileInput() : profileInput()),
+            messagingPlan: rebuilt,
+          },
+          agent === "hermes" ? hermesImageRef : imageRef,
+        ),
+      },
+    };
+    const result = await exportSnapshots([rebuiltObserved]);
+    const withoutMessaging = await exportSnapshots([observedMessaging(agent, undefined)]);
+
+    expect(verify(rebuiltObserved).kind).toBe("verified");
     expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     expect(result.writeStdout.mock.calls).toEqual(withoutMessaging.writeStdout.mock.calls);
     expect(result.publish).not.toHaveBeenCalled();
