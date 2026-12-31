@@ -232,11 +232,13 @@ The new sandbox mounts the same volumes, so files on them stay, and harnesses th
 Files elsewhere in the sandbox are deleted.
 
 Plan and apply refuse a new image for a sandbox unless its current configuration keeps both `/sandbox/workspace` and `/sandbox/artifacts` on Docker or Podman `volume` or `bind` mounts, or Kubernetes volume mounts, and the new configuration mounts the same volumes there, and they change nothing.
+The same volume means the same Docker or Podman source and subpath, or the same Kubernetes claim and subpath.
 A `tmpfs` or `image` mount is deleted with the sandbox.
 Only mounts under the `driverConfig` key for the gateway's driver count: `docker`, `podman`, or `kubernetes` for Kubernetes and OpenShift; OpenShell ignores the other keys.
 The error names each such sandbox.
-To keep its files through later upgrades, copy the files you need out through [native access](../agents-inference/interfaces.md), add the [mounts](#keeping-agent-files-on-mounted-volumes), which also replaces the sandbox, and then change the image.
-To replace it anyway, deleting its files and conversations, run plan and apply with `--discard-sandbox-files`.
+If the sandbox already mounts volumes at both paths, keep those mounts unchanged while you change the image.
+Otherwise, to keep its files through later upgrades, copy the files you need out through [native access](../agents-inference/interfaces.md), add the [mounts](#keeping-agent-files-on-mounted-volumes), which also replaces the sandbox, and then change the image.
+To replace it anyway, deleting its files and conversations or starting it without them, run plan and apply with `--discard-sandbox-files`.
 Other changes that replace a sandbox, such as its agent configuration or CPU and memory limits, aren't refused; review the plan before applying them.
 An [OpenTofu project written by export](../reference/compatibility.md#written-opentofu-projects) doesn't make this check.
 

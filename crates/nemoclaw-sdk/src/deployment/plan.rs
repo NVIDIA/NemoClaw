@@ -349,38 +349,55 @@ pub(super) fn check_plan(
 const KEPT_PATHS: [&str; 2] = ["/sandbox/workspace", "/sandbox/artifacts"];
 
 /// The storage that keeps `path` beyond the sandbox, in OpenShell driver
-/// configuration: the type and source of a Docker or Podman `volume` or `bind`
-/// mount, or the volume and subpath of a Kubernetes volume mount, which
-/// OpenShell allows only for claims. A `tmpfs` or `image` mount goes with the
-/// sandbox. OpenShell passes a sandbox only the configuration under its
-/// gateway driver's key, so only that key counts.
+/// configuration: the type, source and subpath of a Docker or Podman `volume`
+/// or `bind` mount, or the claim and subpath behind a Kubernetes volume mount,
+/// whose pod volume OpenShell allows only as a claim. A `tmpfs` or `image`
+/// mount goes with the sandbox. OpenShell passes a sandbox only the
+/// configuration under its gateway driver's key, so only that key counts.
 fn kept_by(
     driver_config: &Value,
     driver: crate::config::ComputeDriver,
     path: &str,
-) -> Option<(String, String)> {
+) -> Option<[String; 3]> {
     let at =
         |target: &Value| target.as_str().map(|target| target.trim_end_matches('/')) == Some(path);
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let key = driver.openshell_driver().as_str();
+    let config = &driver_config[key];
     if matches!(key, "docker" | "podman") {
-        driver_config[key]["mounts"]
+        return config["mounts"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|mount| {
                 matches!(mount["type"].as_str(), Some("volume" | "bind")) && at(&mount["target"])
             })
-            .map(|mount| (text(&mount["type"]), text(&mount["source"])))
-    } else {
-        driver_config[key]["containers"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .flat_map(|(_, container)| container["volume_mounts"].as_array().into_iter().flatten())
-            .find(|mount| at(&mount["mount_path"]))
-            .map(|mount| (text(&mount["name"]), text(&mount["sub_path"])))
+            .map(|mount| {
+                [
+                    text(&mount["type"]),
+                    text(&mount["source"]),
+                    text(&mount["subpath"]),
+                ]
+            });
     }
+    let mount = config["containers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, container)| container["volume_mounts"].as_array().into_iter().flatten())
+        .find(|mount| at(&mount["mount_path"]))?;
+    let claim = config["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|volume| volume["name"] == mount["name"])
+        .and_then(|volume| volume["persistent_volume_claim"]["claim_name"].as_str())
+        .filter(|claim| !claim.is_empty())?;
+    Some([
+        "claim".to_owned(),
+        claim.to_owned(),
+        text(&mount["sub_path"]),
+    ])
 }
 
 /// Refuse a new image that replaces a sandbox whose files and conversations
@@ -1236,12 +1253,20 @@ mod sandbox_file_tests {
         engine_mounts("docker", "volume", targets)
     }
 
-    fn kubernetes_mounts() -> String {
-        json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
-            {"name":"data", "mount_path":"/sandbox/workspace", "sub_path":"workspace"},
-            {"name":"data", "mount_path":"/sandbox/artifacts", "sub_path":"artifacts"}
-        ]}}}})
+    /// Both paths on one claim through the pod volume `volume`.
+    fn kubernetes_claim(volume: &str, claim: &str) -> String {
+        json!({"kubernetes": {
+            "volumes": [{"name":volume, "persistent_volume_claim":{"claim_name":claim}}],
+            "containers": {"agent": {"volume_mounts": [
+                {"name":volume, "mount_path":"/sandbox/workspace", "sub_path":"workspace"},
+                {"name":volume, "mount_path":"/sandbox/artifacts", "sub_path":"artifacts"}
+            ]}}
+        }})
         .to_string()
+    }
+
+    fn kubernetes_mounts() -> String {
+        kubernetes_claim("data", "agent")
     }
 
     /// A change to the assistant sandbox whose new configuration keeps the
@@ -1328,11 +1353,13 @@ mod sandbox_file_tests {
     #[test]
     fn one_kept_path_isnt_enough_on_any_driver() {
         let replace = ["delete", "create"];
-        let kubernetes_workspace =
-            json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
+        let kubernetes_workspace = json!({"kubernetes": {
+            "volumes": [{"name":"data", "persistent_volume_claim":{"claim_name":"agent"}}],
+            "containers": {"agent": {"volume_mounts": [
                 {"name":"data", "mount_path":"/sandbox/workspace"}
-            ]}}}})
-            .to_string();
+            ]}}
+        }})
+        .to_string();
         for (driver, driver_config) in [
             (
                 ComputeDriver::Podman,
@@ -1371,6 +1398,65 @@ mod sandbox_file_tests {
                 ComputeDriver::Docker,
             ));
         }
+    }
+
+    #[test]
+    fn a_new_image_cant_mount_other_storage_at_the_kept_paths() {
+        let replace = ["delete", "create"];
+        let subpath = |workspace: Option<&str>| {
+            let mut workspace_mount =
+                json!({"type":"volume", "source":"data", "target":"/sandbox/workspace"});
+            if let Some(subpath) = workspace {
+                workspace_mount["subpath"] = json!(subpath);
+            }
+            json!({"docker": {"mounts": [
+                workspace_mount,
+                {"type":"volume", "source":"data", "target":"/sandbox/artifacts", "subpath":"artifacts"}
+            ]}})
+            .to_string()
+        };
+        let kept = subpath(Some("workspace"));
+        // Another folder of the same Docker volume, or its root.
+        for after in [subpath(Some("other")), subpath(None)] {
+            refused(check(
+                &changed(&replace, Some((OLD, &kept)), (NEW, &after)),
+                ComputeDriver::Docker,
+            ));
+        }
+        check(
+            &changed(&replace, Some((OLD, &kept)), (NEW, &kept)),
+            ComputeDriver::Docker,
+        )
+        .unwrap();
+        // Another claim behind the same pod volume name.
+        refused(check(
+            &changed(
+                &replace,
+                Some((OLD, &kubernetes_claim("data", "agent"))),
+                (NEW, &kubernetes_claim("data", "other")),
+            ),
+            ComputeDriver::Kubernetes,
+        ));
+        // The same claim behind a renamed pod volume keeps the files.
+        check(
+            &changed(
+                &replace,
+                Some((OLD, &kubernetes_claim("data", "agent"))),
+                (NEW, &kubernetes_claim("agent-data", "agent")),
+            ),
+            ComputeDriver::Kubernetes,
+        )
+        .unwrap();
+        // A mount whose pod volume isn't a declared claim keeps nothing.
+        let unclaimed = json!({"kubernetes": {"containers": {"agent": {"volume_mounts": [
+            {"name":"data", "mount_path":"/sandbox/workspace"},
+            {"name":"data", "mount_path":"/sandbox/artifacts"}
+        ]}}}})
+        .to_string();
+        refused(check(
+            &sandbox(&replace, Some((OLD, &unclaimed)), NEW),
+            ComputeDriver::Kubernetes,
+        ));
     }
 
     #[test]

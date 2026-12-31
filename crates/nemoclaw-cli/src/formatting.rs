@@ -1345,7 +1345,7 @@ pub(crate) fn render_error(
             }
         ))),
         Some(Error::SandboxFilesNotKept { sandboxes }) => Some(Cow::Owned(format!(
-            "Copy any files you need out of the sandbox first. To keep files and conversations through later image changes, mount volumes at /sandbox/workspace and /sandbox/artifacts in {}; adding mounts also replaces the sandbox. See {}. To replace it now, deleting its files and conversations: {}",
+            "If {0} already mounts volumes at /sandbox/workspace and /sandbox/artifacts, keep those mounts unchanged while you change the image. Otherwise, copy any files you need out of the sandbox first; to keep files and conversations through later image changes, mount volumes at both paths in {0}, which also replaces the sandbox. See {1}. To replace it now, deleting its files and conversations or starting it without them: {2}",
             sandboxes
                 .iter()
                 .map(|sandbox| format!("spec.sandboxes.{sandbox}.driverConfig"))
@@ -2584,6 +2584,7 @@ mod tests {
             let help = json["help"].as_str().unwrap();
             for expected in [
                 "spec.sandboxes.assistant.driverConfig",
+                "keep those mounts unchanged",
                 "docs/build-deploy/state.md#keeping-agent-files-on-mounted-volumes",
                 &format!("nemoclaw {command} --discard-sandbox-files"),
             ] {
