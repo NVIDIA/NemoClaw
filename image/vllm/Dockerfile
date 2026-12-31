@@ -21,6 +21,12 @@ COPY --from=sources --chmod=u=rwX,go=rX \
     /rust-notice-dimakudosh--difflib--f035fb8e656f27119e23eca9d5b996df14f3885e--LICENSE \
     /rust-notice-redox-os--seahash--74c02182146d1edd7c91a9e6eddefc7390682a70--LICENSE \
     /source/upstream-notices/
+# Setting any http.* option makes Cargo fetch git dependencies through its
+# curl transport, which gives up below 10 B/s for 30 s; libgit2's own
+# transport has no timeout. The value restates the default for crates.
+# From Cargo 1.101, which fetches with the git CLI where git is installed, as
+# here, the GIT_HTTP_LOW_SPEED settings bound those fetches instead.
+ENV CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=30 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
 # Cargo locks its package cache outside this mount, so steps that run at the
 # same time get separate caches instead of unpacking the same crates together.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \

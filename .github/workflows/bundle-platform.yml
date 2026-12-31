@@ -163,6 +163,10 @@ jobs:
         run: cargo ci build
       - name: Upload workspace build timings
         if: always() && steps.timings.outcome == 'success'
+        # Timing reports only help diagnose slow builds and tests, and no job
+        # reads them, so a failed upload must not fail the job or skip its
+        # later steps.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-workspace-${{ inputs.platform }}-${{ github.run_attempt }}
@@ -185,6 +189,7 @@ jobs:
         run: cargo ci test --partition "slice:1/$SHARDS"
       - name: Upload test timings
         if: always() && inputs.unit
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-${{ inputs.platform }}-1-${{ github.run_attempt }}
@@ -323,6 +328,7 @@ jobs:
         run: cargo ci test --partition "slice:$SHARD/$SHARDS"
       - name: Upload test timings
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-${{ inputs.platform }}-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -388,6 +394,7 @@ jobs:
         run: cargo build --locked --package nemoclaw-build
       - name: Upload release build timings
         if: always() && steps.timings.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-bundle-${{ inputs.platform }}-${{ matrix.part }}-${{ github.run_attempt }}
@@ -480,6 +487,7 @@ jobs:
         run: target/debug/nemoclaw-build check-glibc --minimum "$GLIBC" "dist/${TEST_PLATFORM}"
       - name: Upload release bundle build timings
         if: always() && steps.timings.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-bundle-${{ inputs.platform }}-${{ github.run_attempt }}
@@ -719,6 +727,10 @@ jobs:
           --archive-file ".build/ci/${LAYER}.tar.zst"
       - name: Upload timings
         if: always()
+        # Linux's contract timing report checks the binary budgets from these
+        # reports and only names a missing one, so a lost contract upload must
+        # fail the job on Linux; elsewhere the reports are only diagnostics.
+        continue-on-error: ${{ !(startsWith(inputs.platform, 'linux_') && matrix.layer == 'contract') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.layer }}-${{ inputs.platform }}-${{ matrix.shard }}-${{ github.run_attempt }}

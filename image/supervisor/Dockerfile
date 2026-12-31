@@ -13,6 +13,12 @@ ARG SOURCE_DATE_EPOCH
 WORKDIR /repository
 COPY Cargo.toml Cargo.lock rust-toolchain.toml LICENSE ./
 COPY crates/ crates/
+# Setting any http.* option makes Cargo fetch git dependencies through its
+# curl transport, which gives up below 10 B/s for 30 s; libgit2's own
+# transport has no timeout. The value restates the default for crates.
+# From Cargo 1.101, which fetches with the git CLI where git is installed, as
+# here, the GIT_HTTP_LOW_SPEED settings bound those fetches instead.
+ENV CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=30 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
 # Cargo locks its package cache outside these mounts, so steps that run at the
 # same time get separate caches instead of unpacking the same crates together.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/usr/local/cargo/git,sharing=private \

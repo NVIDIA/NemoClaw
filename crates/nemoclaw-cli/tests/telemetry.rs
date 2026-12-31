@@ -20,6 +20,8 @@ use std::{
 struct Receiver {
     url: String,
     records: Arc<Mutex<Vec<Value>>>,
+    /// When the receiver accepted its first connection.
+    connected: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Receiver {
@@ -27,11 +29,13 @@ impl Receiver {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1.1/events/json", listener.local_addr().unwrap());
         let records = Arc::new(Mutex::new(Vec::new()));
-        let kept = records.clone();
+        let connected = Arc::new(Mutex::new(None));
+        let (kept, accepted) = (records.clone(), connected.clone());
         std::thread::spawn(move || {
             let mut held = Vec::new();
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
+                accepted.lock().unwrap().get_or_insert_with(Instant::now);
                 if stalled {
                     held.push(stream);
                     continue;
@@ -42,11 +46,19 @@ impl Receiver {
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
             }
         });
-        Self { url, records }
+        Self {
+            url,
+            records,
+            connected,
+        }
     }
 
     fn take(&self) -> Vec<Value> {
         std::mem::take(&mut self.records.lock().unwrap())
+    }
+
+    fn connected(&self) -> Option<Instant> {
+        *self.connected.lock().unwrap()
     }
 }
 
@@ -311,24 +323,24 @@ fn an_apply_stopped_by_sigterm_records_cancelled() {
 fn a_stalled_receiver_ends_the_command_within_three_seconds_with_the_same_exit_code() {
     let guard = NetworkGuard::new();
     let fixture = Fixture::new();
-    let (answering, stalling) = (Receiver::new(false), Receiver::new(true));
+    let stalling = Receiver::new(true);
     let args = ["apply", "INPUT"];
     let quiet = fixture.command(&guard, &args, "quiet").output().unwrap();
-    let started = Instant::now();
-    sending(&fixture, &guard, &args, &answering.url)
-        .output()
-        .unwrap();
-    let baseline = started.elapsed();
-    let started = Instant::now();
     let stalled = sending(&fixture, &guard, &args, &stalling.url)
         .output()
         .unwrap();
-    let elapsed = started.elapsed();
+    let ended = Instant::now();
     assert_eq!(stalled.status.code(), quiet.status.code());
     assert_eq!(stalled.stdout, quiet.stdout);
+    // Timed from the connection, which the 3-second limit already covers, so
+    // the command's own work, which varies between runs, isn't counted.
+    let connected = stalling
+        .connected()
+        .expect("the command connects to the receiver");
+    let waited = ended.duration_since(connected);
     assert!(
-        elapsed < baseline + Duration::from_millis(3500),
-        "{elapsed:?} against {baseline:?} with an answering receiver"
+        waited < Duration::from_millis(3500),
+        "the command ended {waited:?} after connecting to a receiver that never answers"
     );
     guard.assert_no_connection("stalled receiver");
 }

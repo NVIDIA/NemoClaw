@@ -194,6 +194,9 @@ jobs:
       # Reports hold outcomes only; requests, replies, state, and credentials stay on the runner.
       - name: Upload observations and cleanup receipt
         if: always()
+        # No job reads these reports, and the hosted cases write no QA run
+        # records, so a failed upload must not fail the job.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hcl-e2e-${{ matrix.case }}-${{ github.run_attempt }}
