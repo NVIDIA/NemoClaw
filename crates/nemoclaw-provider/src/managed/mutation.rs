@@ -171,7 +171,20 @@ impl Engine {
         };
         let mut stream = self.api.create_image(Some(options), None, None);
         while let Some(event) = stream.next().await {
-            let event = event.map_err(|error| self.remote(&error))?;
+            let event = event.map_err(|error| match &error {
+                bollard::errors::Error::DockerStreamError { error: message }
+                    // The classic image store fails to register a layer and the containerd
+                    // image store fails to extract it.
+                    if (message.starts_with("failed to register layer:")
+                        || message.contains("failed to extract layer "))
+                        && message.ends_with("no space left on device") =>
+                {
+                    Error::Conflict(
+                        "image pull failed: no space left on device while writing a layer. Check engine storage, free space on the engine host, and retry the pull",
+                    )
+                }
+                _ => self.remote(&error),
+            })?;
             if event.error_detail.is_some() {
                 return Err(Error::Conflict(
                     "pinned image pull failed; inspect retained engine state",
