@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Several OpenClaw agents in one deployment, each in its own sandbox, through
 //! the SDK and the bundle's CLI against the fixture gateway: one agent's
-//! rejected start, another owner's label on one sandbox, and a first apply
-//! killed while their sandboxes are created. The HCL integration scenario
+//! rejected start, sandboxes deleted outside NemoClaw, another owner's label on
+//! one sandbox, and a first apply killed while their sandboxes are created. The HCL integration scenario
 //! kubernetes-external-three-agents owns one agent's replacement and restart
 //! leaving the others unchanged.
 use crate::deployment::Lifecycle;
@@ -219,6 +219,77 @@ async fn one_failed_agent_is_reported_alone_and_its_retry_replaces_only_it() {
         .apply(&changed, &lifecycle.cancel)
         .await
         .unwrap();
+    lifecycle.destroy();
+}
+
+// `openshell sandbox delete` removes a sandbox that the state still records,
+// with the agent that ran in it. The deployment must recreate or drop what is
+// gone and leave the surviving agents running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE"]
+async fn sandboxes_deleted_outside_nemoclaw_are_recreated_or_dropped_alone() {
+    let lifecycle = Lifecycle::start(&three_agents().yaml().unwrap()).await;
+    lifecycle.apply().await;
+    let (deployment, cancel) = (&lifecycle.deployment, &lifecycle.cancel);
+    let applied = sandbox_ids(&lifecycle);
+    let delete = |name: &str| {
+        let key = format!("{}/{name}", lifecycle.document.workspace());
+        let mut state = lifecycle.fixture.state.lock().unwrap();
+        state.sandboxes.remove(&key).unwrap();
+        state.exec_calls.len()
+    };
+
+    // The unchanged document creates only the deleted sandbox and its agent.
+    let calls = delete("researcher");
+    let plan = deployment.plan(&lifecycle.document, cancel).await.unwrap();
+    let changes: BTreeMap<_, _> = plan
+        .changes
+        .iter()
+        .map(|change| (change.resource.as_str(), change.actions.clone()))
+        .collect();
+    assert_eq!(
+        changes,
+        BTreeMap::from([
+            ("fabric_agent.researcher", vec!["create".to_owned()]),
+            ("openshell_sandbox.researcher", vec!["create".to_owned()]),
+        ])
+    );
+    deployment.apply(&lifecycle.document, cancel).await.unwrap();
+    let recreated = sandbox_ids(&lifecycle);
+    assert_ne!(recreated["researcher"], applied["researcher"]);
+    for name in ["assistant", "reviewer"] {
+        assert_eq!(recreated[name], applied[name], "{name} was replaced");
+    }
+    assert_eq!(
+        lifecycle_calls(&lifecycle.fixture.state.lock().unwrap(), calls),
+        [("researcher", "start")],
+        "only the recreated agent starts"
+    );
+    let unchanged = deployment.plan(&lifecycle.document, cancel).await.unwrap();
+    assert!(unchanged.changes.is_empty(), "{:?}", unchanged.changes);
+
+    // A document that no longer declares the deleted sandbox applies too.
+    let calls = delete("reviewer");
+    let mut without = lifecycle.document.clone();
+    without.spec.sandboxes.remove("reviewer");
+    deployment.apply(&without, cancel).await.unwrap();
+    let kept = sandbox_ids(&lifecycle);
+    assert_eq!(kept.len(), 2);
+    for name in ["assistant", "researcher"] {
+        assert_eq!(kept[name], recreated[name], "{name} was replaced");
+    }
+    assert!(lifecycle_calls(&lifecycle.fixture.state.lock().unwrap(), calls).is_empty());
+    assert_eq!(deployment.export(cancel).await.unwrap(), without);
+
+    // Losing every sandbox recreates them all.
+    delete("assistant");
+    delete("researcher");
+    deployment.apply(&without, cancel).await.unwrap();
+    let all = sandbox_ids(&lifecycle);
+    assert_eq!(all.len(), 2);
+    for name in ["assistant", "researcher"] {
+        assert_ne!(all[name], kept[name], "{name} was not recreated");
+    }
     lifecycle.destroy();
 }
 
