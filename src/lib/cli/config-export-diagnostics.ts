@@ -56,17 +56,6 @@ function stagingDiagnostic(failure: YamlExportFailure): string {
   );
 }
 
-function serviceImageFailure(
-  service: string,
-  failure: Extract<ConfigExportFailure, { kind: "release-vllm-image" | "release-llama-cpp-image" }>,
-): string {
-  const reason =
-    failure.category === "asset-unavailable"
-      ? "Could not read version-pins.json."
-      : `version-pins.json has no suitable published ${service} image pin.`;
-  return `Config export failed for the ${service} service on Agent Configs release ${JSON.stringify(failure.release)}. ${reason}`;
-}
-
 export function formatConfigExportFailure(failure: ConfigExportFailure): string {
   if (failure.kind === "observation") {
     const categories = [...new Set(failure.findings.map(({ category }) => category))];
@@ -84,8 +73,13 @@ export function formatConfigExportFailure(failure: ConfigExportFailure): string 
     };
     return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)} and adapter ${failure.adapter}. ${reasons[failure.category]}`;
   }
-  if (failure.kind === "release-vllm-image") return serviceImageFailure("vLLM", failure);
-  if (failure.kind === "release-llama-cpp-image") return serviceImageFailure("llama.cpp", failure);
+  if (failure.kind === "release-vllm-image") {
+    const reason =
+      failure.category === "asset-unavailable"
+        ? "Could not read version-pins.json."
+        : "version-pins.json has no suitable published vLLM image pin.";
+    return `Config export failed for the vLLM service on Agent Configs release ${JSON.stringify(failure.release)}. ${reason}`;
+  }
   if (failure.kind === "release-version") {
     return `Config export failed for Agent Configs release ${JSON.stringify(failure.release)}. Export requires Agent Configs release ${failure.minimumRelease} or newer.`;
   }

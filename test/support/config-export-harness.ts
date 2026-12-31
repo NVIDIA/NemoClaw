@@ -30,9 +30,6 @@ import {
 vi.mock("../../src/lib/inference/serving/vllm-export-runtime", () => ({
   observeManagedVllmForExport: vi.fn(),
 }));
-vi.mock("../../src/lib/inference/llama-cpp/export-runtime", () => ({
-  observeManagedLlamaCppForExport: vi.fn(),
-}));
 vi.mock("../../src/lib/inference/ollama/proxy", () => ({ createOllamaExportProbe: vi.fn() }));
 vi.mock("../../src/lib/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/lib/platform")>()),

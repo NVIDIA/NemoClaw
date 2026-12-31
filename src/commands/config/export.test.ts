@@ -75,7 +75,6 @@ describe("config export command", () => {
     mocks.lookupV1ImagePins.mockReset().mockResolvedValue({
       agent: { kind: "asset-unavailable" },
       vllm: { kind: "asset-unavailable" },
-      llamaCpp: { kind: "asset-unavailable" },
     });
     mocks.createLiveExportSnapshotReader.mockReset().mockReturnValue(mocks.snapshotReader);
     mocks.observeStableExportSource.mockReset().mockResolvedValue({

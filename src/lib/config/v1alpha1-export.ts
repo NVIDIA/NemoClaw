@@ -85,63 +85,7 @@ export interface V1Alpha1VllmService {
   readonly memory?: Readonly<{ gpuMemoryUtilization: number }>;
 }
 
-// Authored-input limits of LlamaCppServing at the minimum supported v1 release.
-export const V1_LLAMA_CPP_SERVING_MAX = {
-  contextTokens: 131_072,
-  batchTokens: 4096,
-  microBatchTokens: 4096,
-  startupTimeoutSeconds: 3600,
-} as const;
-
-export const V1_GIB_BYTES = 2 ** 30;
-
-/**
- * The smallest `memory.gpuMemoryGiB` that v1 accepts for a GGUF: v1 requires the weights plus a
- * 2 GiB runtime reserve to fit the budget, and starts the service only when the GPU has that much
- * memory free.
- */
-export function v1LlamaCppGpuBudgetGiB(ggufSizeBytes: number): number {
-  return Math.ceil((ggufSizeBytes + 2 * V1_GIB_BYTES) / V1_GIB_BYTES);
-}
-
-/** `container.memoryLimitGiB` for a Classic container memory limit; v1 takes whole GiB. */
-export function v1ContainerMemoryLimitGiB(memoryBytes: number): number {
-  return Math.ceil(memoryBytes / V1_GIB_BYTES);
-}
-
-export interface V1Alpha1LlamaCppService {
-  readonly kind: "llamaCpp";
-  readonly authentication: "bearer";
-  readonly hardware: Readonly<{
-    architecture: "amd64";
-    minComputeCapability: number;
-    minGpuMemoryBytes: number;
-    minDriverMajor: number;
-  }>;
-  readonly container: Readonly<{ memoryLimitGiB: number; gpuDevices?: readonly string[] }>;
-  readonly image: string;
-  readonly model: Readonly<{
-    repository: string;
-    revision: string;
-    file: string;
-    sha256: string;
-    sizeBytes: number;
-  }>;
-  readonly serving: Readonly<{
-    modelName: string;
-    port: number;
-    contextTokens: number;
-    batchTokens: number;
-    microBatchTokens: number;
-    startupTimeoutSeconds: number;
-  }>;
-  readonly memory: Readonly<{ gpuMemoryGiB: number }>;
-}
-
-export type V1Alpha1ExportService =
-  | V1Alpha1OllamaProxyService
-  | V1Alpha1VllmService
-  | V1Alpha1LlamaCppService;
+export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
 
 export type V1Alpha1SkillDirectoryEntry =
   | Readonly<{ folder: string }>

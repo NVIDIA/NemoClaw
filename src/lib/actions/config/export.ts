@@ -102,11 +102,6 @@ export type ConfigExportFailure =
       readonly release: string;
       readonly category: Exclude<V1ImagePin["kind"], "pinned">;
     }
-  | {
-      readonly kind: "release-llama-cpp-image";
-      readonly release: string;
-      readonly category: Exclude<V1ImagePin["kind"], "pinned">;
-    }
   | { readonly kind: "release-version"; readonly release: string; readonly minimumRelease: string }
   | {
       readonly kind: "skills-export";
@@ -129,22 +124,12 @@ type ExportImageRefs = {
   readonly agentImageRef?: string;
   readonly ollamaProxyImageRef?: string;
   readonly vllmImageRef?: string;
-  readonly llamaCppImageRef?: string;
 };
 
 type ReleaseImageFailure = Extract<
   ConfigExportFailure,
-  { kind: "release-image" | "release-vllm-image" | "release-llama-cpp-image" }
+  { kind: "release-image" | "release-vllm-image" }
 >;
-
-/** The managed model service whose image the release must also pin. */
-type ManagedServiceImage = "vllm" | "llamaCpp" | undefined;
-
-function managedServiceImage(source: VerifiedExportSource): ManagedServiceImage {
-  if (!("serving" in source.inference)) return undefined;
-  const { backend } = source.inference.serving;
-  return backend === "vllm" || backend === "llamaCpp" ? backend : undefined;
-}
 
 type ResolvedReleaseImages = {
   readonly kind: "resolved";
@@ -156,16 +141,13 @@ function missingReleaseImage(
   release: string,
   adapter: V1Alpha1FabricHarnessKind,
   pins: V1ImagePins,
-  service: ManagedServiceImage,
+  includeVllm: boolean,
 ): ReleaseImageFailure | undefined {
   if (pins.agent.kind !== "pinned") {
     return { kind: "release-image", release, adapter, category: pins.agent.kind };
   }
-  if (service === "vllm" && pins.vllm.kind !== "pinned") {
+  if (includeVllm && pins.vllm.kind !== "pinned") {
     return { kind: "release-vllm-image", release, category: pins.vllm.kind };
-  }
-  if (service === "llamaCpp" && pins.llamaCpp.kind !== "pinned") {
-    return { kind: "release-llama-cpp-image", release, category: pins.llamaCpp.kind };
   }
   return undefined;
 }
@@ -173,33 +155,19 @@ function missingReleaseImage(
 function selectedReleaseImages(
   release: string,
   pins: V1ImagePins,
-  service: ManagedServiceImage,
+  includeVllm: boolean,
 ): ResolvedReleaseImages {
   const agent = pins.agent.kind === "pinned" ? pins.agent : undefined;
-  const serviceImages = selectedServiceImage(pins, service);
+  const vllmImageRef = includeVllm && pins.vllm.kind === "pinned" ? pins.vllm.reference : undefined;
   return {
     kind: "resolved",
-    release: agent || Object.keys(serviceImages).length > 0 ? release : undefined,
+    release: agent || vllmImageRef ? release : undefined,
     images: {
       agentImageRef: agent?.reference,
       ollamaProxyImageRef: agent?.ollamaProxyReference,
-      ...serviceImages,
+      vllmImageRef,
     },
   };
-}
-
-/** The managed service's pinned image, under the identity field the document reads. */
-function selectedServiceImage(
-  pins: V1ImagePins,
-  service: ManagedServiceImage,
-): Pick<ExportImageRefs, "vllmImageRef" | "llamaCppImageRef"> {
-  if (service === "vllm" && pins.vllm.kind === "pinned") {
-    return { vllmImageRef: pins.vllm.reference };
-  }
-  if (service === "llamaCpp" && pins.llamaCpp.kind === "pinned") {
-    return { llamaCppImageRef: pins.llamaCpp.reference };
-  }
-  return {};
 }
 
 /** The requested release, or the latest published one when release pins are looked up. */
@@ -223,17 +191,13 @@ async function resolveV1ExportImages(
 
   const adapter = exportFabricAdapter(source.agent);
   const unavailable = { kind: "asset-unavailable" } as const;
-  const pins = (await lookup?.(release, adapter)) ?? {
-    agent: unavailable,
-    vllm: unavailable,
-    llamaCpp: unavailable,
-  };
-  const service = managedServiceImage(source);
+  const pins = (await lookup?.(release, adapter)) ?? { agent: unavailable, vllm: unavailable };
+  const includeVllm = "serving" in source.inference && source.inference.serving.backend === "vllm";
   const failure =
     requestedRelease === undefined
       ? undefined
-      : missingReleaseImage(release, adapter, pins, service);
-  return failure ?? selectedReleaseImages(release, pins, service);
+      : missingReleaseImage(release, adapter, pins, includeVllm);
+  return failure ?? selectedReleaseImages(release, pins, includeVllm);
 }
 
 type SkillsExportStepResult =
@@ -330,7 +294,6 @@ function exportImagePins(images: ExportImageRefs) {
     agentImage: images.agentImageRef !== undefined,
     ollamaProxyImage: images.ollamaProxyImageRef !== undefined,
     vllmImage: images.vllmImageRef !== undefined,
-    llamaCppImage: images.llamaCppImageRef !== undefined,
   };
 }
 

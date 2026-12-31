@@ -15,11 +15,6 @@ import {
   tavilySnapshot,
   tunedSnapshot,
 } from "./export-source-test-fixture";
-import { parseNemoClawConfigDocumentUid } from "../../config/model";
-import type { VerifiedExportSource } from "./export-evidence";
-import { llamaCppInference } from "./export-llama-cpp-test-fixture";
-import { exportMessaging } from "./export-messaging-document";
-import { exportOmissions } from "./export-omissions";
 
 async function exportedOmissions(source: Parameters<typeof exportSnapshots>[0][number]) {
   const result = await exportSnapshots([source]);
@@ -148,90 +143,5 @@ describe("read-only host mount omissions (#15309)", () => {
 
   it("reports no mounts for a sandbox without them", async () => {
     expect(await omittedFields(snapshot())).not.toContain("hostMounts");
-  });
-});
-
-describe("managed llama.cpp omissions (#15307)", () => {
-  const uid = parseNemoClawConfigDocumentUid("018f47e2-9d93-7d15-9c41-3ecf70b2550f");
-  const llamaCppSource = (...args: Parameters<typeof llamaCppInference>) =>
-    ({
-      sandboxName: "alpha",
-      agent: "openclaw",
-      runtime: { provider: "docker", imageRef: `nvcr.io/nvidia/nemoclaw@sha256:${"a".repeat(64)}` },
-      gateway: { name: "nemoclaw", port: 8080 },
-      inference: llamaCppInference(...args),
-      policy: { version: 1, network_policies: {} },
-    }) as unknown as VerifiedExportSource;
-  const omissionsFor = (source: VerifiedExportSource, llamaCppImage: boolean) =>
-    exportOmissions(source, uid, exportMessaging(source), {
-      agentImage: true,
-      ollamaProxyImage: false,
-      vllmImage: false,
-      llamaCppImage,
-    }).filter(({ field }) => field.startsWith("services."));
-
-  it("reports the capped context, the GPU requirements and budget, and the unmapped limits", () => {
-    const { serving } = llamaCppInference();
-    expect(omissionsFor(llamaCppSource(), true)).toEqual([
-      {
-        field: "services.llama-cpp.serving.contextTokens",
-        kind: "changed",
-        before: "262144",
-        after: "131072",
-        message: "The v1 export caps contextTokens at 131072.",
-      },
-      {
-        field: "services.llama-cpp.hardware",
-        kind: "review",
-        message: expect.stringContaining("GPU 0"),
-        value: serving.hardware,
-      },
-      {
-        field: "services.llama-cpp.memory.gpuMemoryGiB",
-        kind: "review",
-        message: expect.stringContaining("2 GiB runtime reserve"),
-        value: 24,
-      },
-      {
-        field: "services.llama-cpp.resources",
-        kind: "omitted",
-        message: expect.stringContaining("no writable-storage or PID limit"),
-        value: { writableStorageBytes: 42_949_672_960, pidsLimit: 256 },
-      },
-    ]);
-  });
-
-  it("asks for a GPU index review when the export selects a GPU device", () => {
-    expect(omissionsFor(llamaCppSource({}, { gpuDevices: ["0"] }), true)).toContainEqual({
-      field: "services.llama-cpp.container.gpuDevices",
-      kind: "review",
-      message: "Verify the GPU index on the destination host.",
-      value: ["0"],
-    });
-  });
-
-  it("reports a container memory limit that v1 rounds up to whole GiB", () => {
-    const resources = { memoryBytes: 48 * 2 ** 30 + 1, writableStorageBytes: 1, pidsLimit: 1 };
-    expect(omissionsFor(llamaCppSource({}, { resources }), true)).toContainEqual({
-      field: "services.llama-cpp.container.memoryLimitGiB",
-      kind: "changed",
-      before: String(48 * 2 ** 30 + 1),
-      after: "49",
-      message: "v1 sets the container memory limit in whole GiB, so the export rounds it up.",
-    });
-  });
-
-  it("reports no cap for a context within the v1 limit", () => {
-    expect(
-      omissionsFor(llamaCppSource({ contextTokens: 131_072 }), true).map(({ field }) => field),
-    ).not.toContain("services.llama-cpp.serving.contextTokens");
-  });
-
-  it("reports the placeholder image when the release has no llama.cpp pin", () => {
-    expect(omissionsFor(llamaCppSource(), false)).toContainEqual({
-      field: "services.llama-cpp.image",
-      kind: "placeholder",
-      message: expect.stringContaining("no published llama.cpp image pin"),
-    });
   });
 });

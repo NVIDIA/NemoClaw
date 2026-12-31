@@ -44,10 +44,7 @@ import { HERMES_PROVIDER_NAME } from "../../onboard/inference-providers/hermes-p
 import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
 import { MIN_HERMES_OLLAMA_CONTEXT_WINDOW } from "../../inference/ollama-runtime-context";
 import {
-  EXPORTED_LLAMA_CPP_PROFILE_ID,
   ExportSourceValuesSchema,
-  MANAGED_LLAMA_CPP_ROUTE,
-  ManagedLlamaCppExportServingSchema,
   ManagedVllmExportServingSchema,
   exportHostMountDeclarations,
   exportWebSearchBinding,
@@ -71,7 +68,6 @@ import type {
   ExportSourceFailureCategory,
   ExportSourceVerificationResult,
   NonEmptyExportFindings,
-  ManagedLlamaCppExportServing,
   ManagedVllmExportServing,
   ObservedExportRegistry,
   QualifiedExportSnapshot,
@@ -568,13 +564,7 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
         "Retained host mounts are not valid read-only declarations. Repair the local state first.",
       ),
     );
-  if (isManagedLlamaCppEntry(entry)) {
-    findings.push(...classifyManagedLlamaCppProfile(entry));
-  } else if (
-    entry.hostLocalInferenceReceipt ||
-    entry.hostLocalInferenceProvenance ||
-    entry.nimContainer
-  ) {
+  if (entry.hostLocalInferenceReceipt || entry.hostLocalInferenceProvenance || entry.nimContainer)
     findings.push(
       finding(
         "spec.inferenceProviders",
@@ -582,44 +572,7 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
         "This local inference topology is not represented by v1 export.",
       ),
     );
-  }
   return findings;
-}
-
-/** A managed llama.cpp route that Classic onboarding published with its runtime receipt. */
-function isManagedLlamaCppEntry(entry: ObservedExportRegistry): boolean {
-  return (
-    entry.provider === MANAGED_LLAMA_CPP_ROUTE.provider &&
-    entry.servingProfileProvenance?.recipe.backend === "install-llama-cpp" &&
-    typeof entry.hostLocalInferenceReceipt === "string" &&
-    entry.hostLocalInferenceProvenance !== undefined &&
-    entry.nimContainer == null
-  );
-}
-
-function classifyManagedLlamaCppProfile(entry: ObservedExportRegistry): ExportFinding[] {
-  const profile = entry.servingProfileProvenance?.preset.id;
-  if (profile !== EXPORTED_LLAMA_CPP_PROFILE_ID) {
-    return [
-      finding(
-        "spec.services",
-        "unsupported",
-        `Managed llama.cpp profile ${JSON.stringify(profile)} has no verified v1 export mapping. ` +
-          `Export supports only ${EXPORTED_LLAMA_CPP_PROFILE_ID}. ` +
-          "Write the v1 llamaCpp service by hand from the Agent Configs managed models guide.",
-      ),
-    ];
-  }
-  if (entry.hostLocalInferenceProvenance?.runtimeOwnerSandboxName !== entry.name) {
-    return [
-      finding(
-        "spec.services",
-        "unsupported",
-        "V1 export requires the sandbox that owns the managed llama.cpp runtime, not one that shares it.",
-      ),
-    ];
-  }
-  return [];
 }
 
 function registeredToolDisclosure(
@@ -665,12 +618,10 @@ function exportRouteEndpoint(entry: ObservedExportRegistry): string | undefined 
   );
 }
 
-type ManagedExportServing = ManagedVllmExportServing | ManagedLlamaCppExportServing;
-
 function expectedManagedStartupProfile(
   entry: ObservedExportRegistry,
   messagingPlan: SandboxMessagingPlan | null,
-  serving?: ManagedExportServing,
+  serving?: ManagedVllmExportServing,
 ): ManagedStartupProfile {
   if (!isSupportedExportAgent(entry.agent)) {
     throw new Error("The agent is unsupported.");
@@ -956,7 +907,7 @@ function supportedObservabilityProfile(
 function expectedProfileWithObservedHostSettings(
   entry: ObservedExportRegistry,
   profile: ManagedStartupProfile,
-  serving: ManagedExportServing | undefined,
+  serving: ManagedVllmExportServing | undefined,
 ): ManagedStartupProfile | null {
   try {
     let expected = supportedHostProfile(
@@ -983,7 +934,7 @@ function expectedProfileWithObservedHostSettings(
 function classifyManagedStartupProfile(
   entry: ObservedExportRegistry,
   built: ManagedStartupProfile,
-  serving: ManagedExportServing | undefined,
+  serving: ManagedVllmExportServing | undefined,
 ): ExportFinding[] {
   // Compare the messaging plan as the registry holds it after the build retired removed channels.
   const profile = { ...built, messaging: { ...built.messaging, plan: settledBuiltPlan(built) } };
@@ -1472,89 +1423,6 @@ function validateManagedVllmRepresentation(snapshot: QualifiedExportSnapshot): E
   return [];
 }
 
-function matchesRecordedLlamaCpp(
-  serving: ManagedLlamaCppExportServing,
-  recorded: ObservedExportRegistry["servingProfileProvenance"],
-): boolean {
-  return (
-    recorded !== undefined &&
-    isDeepStrictEqual(
-      [
-        serving.catalogDigest,
-        serving.profile,
-        serving.recipe,
-        serving.model.id,
-        serving.model.revision,
-        serving.runtime.image.ref,
-      ],
-      [
-        recorded.catalogDigest,
-        { id: recorded.preset.id, digest: recorded.preset.digest },
-        { id: recorded.recipe.id, digest: recorded.recipe.digest },
-        recorded.model.id,
-        recorded.model.revision,
-        recorded.runtimeImage,
-      ],
-    )
-  );
-}
-
-function llamaCppProviderEndpoint(serving: ManagedLlamaCppExportServing): string {
-  return `http://host.openshell.internal:${String(serving.hostPort)}/v1`;
-}
-
-function managedLlamaCppServing(
-  snapshot: QualifiedExportSnapshot,
-): ManagedLlamaCppExportServing | undefined {
-  const serving = snapshot.inference.managedServing?.serving;
-  return serving?.backend === "llamaCpp" && Check(ManagedLlamaCppExportServingSchema, serving)
-    ? serving
-    : undefined;
-}
-
-function validateManagedLlamaCppRepresentation(snapshot: QualifiedExportSnapshot): ExportFinding[] {
-  const { inference, registry } = snapshot;
-  const observed = inference.managedServing;
-  const serving = managedLlamaCppServing(snapshot);
-  const routeMatches =
-    serving !== undefined &&
-    isDeepStrictEqual(
-      [
-        inference.provider,
-        inference.api,
-        inference.credentialEnv,
-        inference.endpoint,
-        inference.model,
-      ],
-      [
-        MANAGED_LLAMA_CPP_ROUTE.provider,
-        "openai-completions",
-        MANAGED_LLAMA_CPP_ROUTE.credentialEnv,
-        MANAGED_LLAMA_CPP_ROUTE.endpoint,
-        serving.model.servedName,
-      ],
-    );
-  const receiptMatches =
-    observed !== undefined &&
-    "receiptSha256" in observed &&
-    observed.receiptSha256 === registry.hostLocalInferenceProvenance?.receiptSha256;
-  if (
-    !serving ||
-    !routeMatches ||
-    !receiptMatches ||
-    !matchesRecordedLlamaCpp(serving, registry.servingProfileProvenance)
-  ) {
-    return [
-      finding(
-        "spec.services",
-        "missing-provenance",
-        "Managed llama.cpp export requires the verified runtime that serves the registered route.",
-      ),
-    ];
-  }
-  return [];
-}
-
 function validateOllamaRepresentation(snapshot: QualifiedExportSnapshot): ExportFinding[] {
   const { inference } = snapshot;
   const serving = inference.ollamaServing?.serving;
@@ -1644,11 +1512,7 @@ function validateInferenceRepresentation(snapshot: QualifiedExportSnapshot): Exp
     ];
   if (inference.provider === "ollama-local" || inference.ollamaServing)
     return validateOllamaRepresentation(snapshot);
-  if (inference.topology === "managed") {
-    return inference.provider === MANAGED_LLAMA_CPP_ROUTE.provider
-      ? validateManagedLlamaCppRepresentation(snapshot)
-      : validateManagedVllmRepresentation(snapshot);
-  }
+  if (inference.topology === "managed") return validateManagedVllmRepresentation(snapshot);
   return validateHostedInferenceRepresentation(snapshot);
 }
 
@@ -1662,14 +1526,6 @@ function endpointEvidenceMatchesExportEndpoint(snapshot: QualifiedExportSnapshot
   // still match their independently verified receipt fields.
   if (inference.endpointEvidence?.source.kind === "managed-profile")
     return endpointEvidenceMatchesRoute(snapshot);
-  // Managed llama.cpp publishes inference.local to the sandbox and the runtime address to OpenShell.
-  const llamaCpp = inference.topology === "managed" ? managedLlamaCppServing(snapshot) : undefined;
-  if (llamaCpp) {
-    return (
-      inference.endpoint === MANAGED_LLAMA_CPP_ROUTE.endpoint &&
-      inference.endpointEvidence?.endpoint === llamaCppProviderEndpoint(llamaCpp)
-    );
-  }
   return inference.endpointEvidence?.endpoint === inference.endpoint;
 }
 
@@ -1807,7 +1663,10 @@ function validateAgreement(
   ];
 }
 
-function inspectWorkload(entry: ObservedExportRegistry, serving: ManagedExportServing | undefined) {
+function inspectWorkload(
+  entry: ObservedExportRegistry,
+  serving: ManagedVllmExportServing | undefined,
+) {
   let authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null = null;
   const findings: ExportFinding[] = [];
   if (entry.workload?.kind === "managed-image") {

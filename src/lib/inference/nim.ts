@@ -353,13 +353,6 @@ export function detectNvidiaPlatform(options: DetectNvidiaPlatformOptions = {}):
   return "linux";
 }
 
-/** Raw CSV rows of `fields`, in that order, for every NVIDIA GPU, or "" when nvidia-smi fails. */
-export function queryNvidiaGpuFields(fields: readonly string[]): string {
-  return captureNvidiaSmi([`--query-gpu=${fields.join(",")}`, "--format=csv,noheader,nounits"], {
-    runCaptureImpl: runCapture,
-  });
-}
-
 // Return the indices of NVIDIA GPUs whose name matches `pattern`. Returns
 // [] if nvidia-smi is unavailable or no GPU matches. Used to pin a Docker
 // container to a specific GPU on hosts with mixed configurations (e.g.

@@ -3,13 +3,7 @@
 
 import type { NemoClawConfigDocumentUid } from "../../config/model";
 import type { VerifiedExportSource } from "./export-evidence";
-import {
-  V1_GIB_BYTES,
-  V1_LLAMA_CPP_SERVING_MAX,
-  V1_VLLM_SERVING_MAX,
-  v1ContainerMemoryLimitGiB,
-  v1LlamaCppGpuBudgetGiB,
-} from "../../config/v1alpha1-export";
+import { V1_VLLM_SERVING_MAX } from "../../config/v1alpha1-export";
 import type { VerifiedExportAgentTooling } from "./export-tooling-evidence";
 import type { MessagingExport } from "./export-messaging-document";
 import {
@@ -17,7 +11,6 @@ import {
   exportedExplicitPolicy,
   IMAGE_POLICY_SECTIONS,
   isOpenShellProviderRule,
-  LLAMA_CPP_SERVICE_NAME,
   OLLAMA_SERVICE_NAME,
   OPENCLAW_PLUGIN_MOUNT,
   openClawPluginVolume,
@@ -75,78 +68,9 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
   if ("serving" in source.inference && source.inference.serving.backend === "vllm") {
     found.push(...vllmOmissions(source.inference.serving));
   }
-  if ("serving" in source.inference && source.inference.serving.backend === "llamaCpp") {
-    found.push(...llamaCppOmissions(source.inference.serving));
-  }
   if (hasOllamaServing(source)) {
     found.push(...ollamaOmissions(source));
   }
-  return found;
-}
-
-type VerifiedLlamaCppServing = Extract<
-  VerifiedExportSource["inference"],
-  { provider: "llama-cpp-local" }
->["serving"];
-
-function llamaCppOmissions(serving: VerifiedLlamaCppServing): ExportOmission[] {
-  const service = `services.${LLAMA_CPP_SERVICE_NAME}`;
-  const found: ExportOmission[] = [];
-  for (const name of Object.keys(
-    V1_LLAMA_CPP_SERVING_MAX,
-  ) as (keyof typeof V1_LLAMA_CPP_SERVING_MAX)[]) {
-    const value = serving.settings[name];
-    const limit = V1_LLAMA_CPP_SERVING_MAX[name];
-    if (value > limit) {
-      found.push({
-        field: `${service}.serving.${name}`,
-        kind: "changed",
-        before: String(value),
-        after: String(limit),
-        message: `The v1 export caps ${name} at ${limit}.`,
-      });
-    }
-  }
-  found.push({
-    field: `${service}.hardware`,
-    kind: "review",
-    message:
-      "Classic sets no minimum GPU compute capability or memory for this profile, so the export took them from GPU 0, which the Classic runtime uses. Lower them if the destination GPU is smaller and you have checked that it serves this model and context.",
-    value: serving.hardware,
-  });
-  if (serving.gpuDevices) {
-    found.push({
-      field: `${service}.container.gpuDevices`,
-      kind: "review",
-      message: "Verify the GPU index on the destination host.",
-      value: serving.gpuDevices,
-    });
-  }
-  const { memoryBytes, writableStorageBytes, pidsLimit } = serving.resources;
-  const memoryLimitGiB = v1ContainerMemoryLimitGiB(memoryBytes);
-  if (memoryLimitGiB * V1_GIB_BYTES !== memoryBytes) {
-    found.push({
-      field: `${service}.container.memoryLimitGiB`,
-      kind: "changed",
-      before: String(memoryBytes),
-      after: String(memoryLimitGiB),
-      message: "v1 sets the container memory limit in whole GiB, so the export rounds it up.",
-    });
-  }
-  found.push(
-    {
-      field: `${service}.memory.gpuMemoryGiB`,
-      kind: "review",
-      message:
-        "Classic sets no GPU memory budget. The export uses the smallest one that v1 accepts for this GGUF: its size plus v1's 2 GiB runtime reserve. v1 starts the service only when the GPU has this much memory free, so stop the Classic runtime first on the same host, and when the host has hostReserveGiB (32 GiB by default) plus 20 GiB of memory available. Raise the budget if the context needs more on the destination GPU.",
-      value: v1LlamaCppGpuBudgetGiB(serving.model.sizeBytes),
-    },
-    omitted(
-      `${service}.resources`,
-      "v1 has no writable-storage or PID limit for a llama.cpp service.",
-      { writableStorageBytes, pidsLimit },
-    ),
-  );
   return found;
 }
 
@@ -313,31 +237,15 @@ export interface ExportImagePins {
   readonly agentImage: boolean;
   readonly ollamaProxyImage: boolean;
   readonly vllmImage: boolean;
-  readonly llamaCppImage: boolean;
 }
 
 const NO_IMAGE_PINS: ExportImagePins = {
   agentImage: false,
   ollamaProxyImage: false,
   vllmImage: false,
-  llamaCppImage: false,
 };
 
-function serviceImageOmission(
-  backend: "ollama" | "vllm" | "llamaCpp",
-  pins: ExportImagePins,
-): ExportOmission[] {
-  if (backend === "llamaCpp") {
-    if (pins.llamaCppImage) return [];
-    const field = `services.${LLAMA_CPP_SERVICE_NAME}.image`;
-    return [
-      {
-        field,
-        kind: "placeholder",
-        message: `${field} is a placeholder: automatic lookup found no published llama.cpp image pin. Replace it with the full reference from the release's version-pins.json.`,
-      },
-    ];
-  }
+function serviceImageOmission(backend: "ollama" | "vllm", pins: ExportImagePins): ExportOmission[] {
   if (backend === "vllm") {
     if (pins.vllmImage) return [];
     const field = `services.${VLLM_SERVICE_NAME}.image`;

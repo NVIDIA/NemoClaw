@@ -32,13 +32,13 @@ import type {
   ObservedExportInference,
   ObservedExportMcpProvider,
   ObservedExportWebSearchProvider,
-  ObservedManagedServingRuntime,
+  ObservedManagedVllmRuntime,
   ObservedExportEndpointEvidence,
   ObservedExportRegistry,
   ObservedExportSandboxIdentity,
   RawExportSnapshot,
 } from "../../domain/config/export-evidence";
-import { observeManagedServing } from "./live-export-managed-serving";
+import { observeManagedVllmForExport } from "../../inference/serving/vllm-export-runtime";
 import { createOllamaExportProbe } from "../../inference/ollama/proxy";
 import { observeOllamaProxy } from "../../inference/ollama/proxy-observation";
 import type { normalizeInferenceSelection } from "../../inference/selection";
@@ -191,7 +191,7 @@ async function readProviderEvidence(
   routeProvider: string,
   gatewayName: string,
   signal: AbortSignal,
-  managedServing?: ObservedManagedServingRuntime,
+  managedServing?: ObservedManagedVllmRuntime,
   nativeReceipt?: NativeInferenceReceipt,
 ): Promise<ObservedExportEndpointEvidence> {
   const { configKey } = providerContract(normalized.preferredInferenceApi);
@@ -254,7 +254,7 @@ async function inferenceFor(
   beforeRead: (stage: ExportSnapshotReadStage) => void,
   signal: AbortSignal,
   sandbox: ObservedExportSandboxIdentity,
-  managedServing?: ObservedManagedServingRuntime,
+  managedServing?: ObservedManagedVllmRuntime,
 ): Promise<ObservedExportInference> {
   const { normalized, nativeReceipt } = resolveExportInferenceSelection(entry);
   const gateway = resolveGatewayBinding(entry);
@@ -457,7 +457,10 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
     stage = "sandbox-identity";
     const sandbox = sandboxIdentity(row);
     stage = "managed-serving";
-    const managedServing = observeManagedServing(entry);
+    const managedServing =
+      entry.provider === "vllm-local"
+        ? observeManagedVllmForExport(entry.servingProfileProvenance)
+        : undefined;
     stage = "inference-route";
     const inference = await inferenceFor(entry, setStage, signal, sandbox, managedServing);
     const webSearchProvider = await optionalWebSearchProvider(

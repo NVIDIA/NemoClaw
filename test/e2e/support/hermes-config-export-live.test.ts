@@ -252,7 +252,6 @@ describe("Hermes config export live evidence", () => {
         lookupV1ImagePins: async () => ({
           agent: { kind: "pinned", reference: HERMES_RELEASE_IMAGE as ImmutableImageReference },
           vllm: { kind: "no-suitable-pin" },
-          llamaCpp: { kind: "no-suitable-pin" },
         }),
         latestV1Release: async () => release,
       });
