@@ -37,6 +37,7 @@ export function readOnlyHookConfiguration(source: string): string {
         case "repository-checks":
         case "env-var-docs":
         case "shellcheck":
+        case "ruff-check":
         case "hadolint":
         case "gitleaks":
         case "markdownlint-cli2":
