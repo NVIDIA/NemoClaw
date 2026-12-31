@@ -66,6 +66,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && mkdir -p /src/fabric /wheels \
     && install -m 0644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /sources/rust-COPYRIGHT-library.html \
     && tar -xzf /sources/fabric.tar.gz -C /src/fabric --strip-components=1
+# Setting any http.* option makes Cargo fetch git dependencies through its
+# curl transport, which gives up below 10 B/s for 30 s; libgit2's own
+# transport has no timeout. The value restates the default for crates.
+ENV CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=30
 # Retain Cargo's exact locked source closure beside the original Fabric archive.
 # The relative vendor configuration also makes the native wheel use those files.
 # Cargo locks its package cache outside these mounts, so steps that run at the
@@ -131,6 +135,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && rm -rf /var/lib/apt/lists/*
 COPY --from=sources /python-tiktoken-source.tar.gz /sources/
 COPY image/fabric/tiktoken-Cargo.lock /tmp/tiktoken-Cargo.lock
+ENV CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=30
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private --mount=type=cache,target=/root/.cache/uv \
     mkdir -p /src/tiktoken/.cargo /out \
     && tar -xzf /sources/python-tiktoken-source.tar.gz -C /src/tiktoken --strip-components=1 \
