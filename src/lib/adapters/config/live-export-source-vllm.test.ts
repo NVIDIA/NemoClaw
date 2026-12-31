@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 import YAML from "yaml";
+import { parseConfigExport } from "../../../../test/e2e/live/config-export/config-export-validation";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { runConfigExport } from "../../actions/config/export";
 import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
@@ -112,6 +113,7 @@ function mockManagedVllmSource(
       recipe,
       keyless: false,
       platform: "linux",
+      hostMemoryBytes: 2 ** 37,
       gpuNames: ["NVIDIA RTX PRO 6000 Blackwell"],
       gpuMemoryUtilization: 0.75,
       trustRemoteCode: false,
@@ -317,6 +319,23 @@ describe("managed vLLM export pipeline", () => {
       expect(publish).not.toHaveBeenCalled();
     },
   );
+
+  it("writes YAML that the live check accepts, with the route on the vLLM service (#15307)", async () => {
+    mockManagedVllmSource();
+    const vllmReference = `ghcr.io/nvidia/nemoclaw/v1/vllm@sha256:${"d".repeat(64)}`;
+    const { writeStdout } = await exportLiveSource({
+      latestV1Release: async () => "v0.1.2",
+      lookupV1ImagePin: async () => ({
+        kind: "pinned",
+        reference: `ghcr.io/nvidia/nemoclaw/v1/openclaw@sha256:${"c".repeat(64)}`,
+        vllmReference,
+      }),
+    });
+    const { spec } = asExportedConfig(parseConfigExport(writeStdout.mock.calls[0]![0]));
+    const { providerRef } = spec.sandboxes.alpha!.agent.inference.routes[0]!;
+    expect(spec.services).toMatchObject({ vllm: { image: vllmReference } });
+    expect(spec.inferenceProviders[providerRef]).toMatchObject({ serviceRef: "vllm" });
+  });
 
   it.each([
     { label: "a recorded local image", workload: { kind: "legacy-dockerfile" } as const },

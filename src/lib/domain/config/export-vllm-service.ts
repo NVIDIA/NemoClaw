@@ -48,8 +48,10 @@ export interface ClassicVllm {
   readonly recipe: HostLocalInferenceServingRecipe;
   readonly keyless: boolean;
   readonly platform: NvidiaPlatform;
+  readonly hostMemoryBytes: number;
+  /** The pinned GPU, or every GPU of the machine. */
   readonly gpuNames: readonly string[];
-  readonly gpuDevices?: readonly string[];
+  readonly gpuDevice?: string;
   readonly gpuMemoryUtilization: number;
   readonly trustRemoteCode: boolean;
   readonly port: number;
@@ -62,10 +64,20 @@ export type VllmServiceExport = {
   readonly changes: readonly ExportOmission[];
 };
 
-function sparkMachine(modelBytes: number, utilization: number): Machine | Unsupported {
+function sparkMachine(vllm: ClassicVllm): Machine | Unsupported {
   const { hostGiB, hostReserveGiB } = SPARK;
-  const gpuMemoryGiB = Math.min(Math.floor(hostGiB * utilization), hostGiB - hostReserveGiB);
-  if (modelBytes / GIB + KV_CACHE_GIB + RUNTIME_GIB > gpuMemoryGiB) {
+  const actualGiB = vllm.hostMemoryBytes / GIB;
+  if (actualGiB < hostGiB) {
+    return {
+      unsupported: `v1 needs a DGX Spark with at least ${hostGiB} GiB of memory. This one has ${Math.floor(actualGiB)} GiB.`,
+    };
+  }
+  const gpuMemoryGiB = Math.min(
+    Math.floor(hostGiB * vllm.gpuMemoryUtilization),
+    hostGiB - hostReserveGiB,
+  );
+  const modelGiB = vllm.recipe.spec.model.downloadSizeBytes / GIB;
+  if (modelGiB + KV_CACHE_GIB + RUNTIME_GIB > gpuMemoryGiB) {
     return {
       unsupported: "This vLLM model does not fit the GPU memory that v1 allows on DGX Spark.",
     };
@@ -84,7 +96,7 @@ function v1Machine(vllm: ClassicVllm): Machine | Unsupported {
   const { recipe, platform, gpuNames, gpuMemoryUtilization } = vllm;
   const { downloadSizeBytes } = recipe.spec.model;
   const { architecture, minimumGpuMemoryBytes = 0 } = recipe.spec.runtime;
-  if (platform === "spark") return sparkMachine(downloadSizeBytes, gpuMemoryUtilization);
+  if (platform === "spark") return sparkMachine(vllm);
   const minGpuMemoryBytes = Math.max(
     minimumGpuMemoryBytes,
     Math.ceil((downloadSizeBytes / GIB + RUNTIME_GIB) / gpuMemoryUtilization) * GIB,
@@ -114,6 +126,9 @@ export function v1GpuProfile(
   const profile = Object.keys(GPU_PROFILES).find((id) =>
     product.startsWith(`${GPU_PROFILES[id]} `),
   );
+  if (product.startsWith("RTX Spark ")) {
+    return { unsupported: `The export does not support this GPU yet: ${names[0]}.` };
+  }
   if (!profile) {
     return { unsupported: `v1 has no hardware profile for this GPU: ${names[0] ?? "unknown"}.` };
   }
@@ -130,9 +145,9 @@ function changed(field: string, before: unknown, after: unknown, message: string
   };
 }
 
-/** Map the vLLM arguments. The report lists each value above v1's limit and each dropped one. */
+/** Map the vLLM settings. The report lists each value that v1 limits, changes, or drops. */
 function mapServing(vllm: ClassicVllm) {
-  const { model, serve, readiness } = vllm.recipe.spec;
+  const { model, runtime, serve, readiness } = vllm.recipe.spec;
   const changes: ExportOmission[] = [];
   const args = new Map(serve.arguments.map(({ name, value }) => [name, value]));
   const take = (name: string) => {
@@ -140,14 +155,21 @@ function mapServing(vllm: ClassicVllm) {
     args.delete(name);
     return value === undefined ? undefined : String(value);
   };
-  const capped = (name: keyof typeof V1_MAX, value: string | number | undefined) => {
-    if (value === undefined) return undefined;
+  // Without a value, v1 uses its own low default, so the export writes the maximum.
+  const capped = (name: keyof typeof V1_MAX, value: string | number = "vLLM default") => {
     const max = V1_MAX[name];
-    if (Number(value) > max) {
-      changes.push(changed(`serving.${name}`, value, max, `v1 accepts at most ${max}.`));
-    }
-    return Math.min(Number(value), max);
+    if (Number(value) <= max) return Number(value);
+    changes.push(changed(`serving.${name}`, value, max, `v1 accepts at most ${max}.`));
+    return max;
   };
+  // The packaged template makes the model write tool calls for the `hermes` parser. v1 has no
+  // template setting, so the model writes them in its own format.
+  const toolParser = take("--tool-call-parser");
+  const v1ToolParser = args.delete("--chat-template") ? "qwen3_coder" : toolParser;
+  if (v1ToolParser !== toolParser) {
+    const message = "v1 has no chat template setting, so the model uses its own tool-call format.";
+    changes.push(changed("serving.toolParser", toolParser, v1ToolParser, message));
+  }
   const serving = {
     modelName: model.servedName,
     port: vllm.port,
@@ -158,7 +180,7 @@ function mapServing(vllm: ClassicVllm) {
     speculativeTokens: 0,
     enforceEager: args.delete("--enforce-eager"),
     mambaBackend: take("--mamba-backend"),
-    toolParser: take("--tool-call-parser"),
+    toolParser: v1ToolParser,
     reasoningParser: take("--reasoning-parser"),
   } as const;
   args.delete("--gpu-memory-utilization");
@@ -167,11 +189,12 @@ function mapServing(vllm: ClassicVllm) {
     value === undefined ? name : `${name} ${value}`,
   );
   if (vllm.trustRemoteCode) dropped.push("--trust-remote-code");
+  dropped.push(...Object.entries(runtime.environment).map((entry) => entry.join("=")));
   if (dropped.length > 0) {
     changes.push({
       field: "services.vllm.serving",
       kind: "omitted",
-      message: "v1 has no setting for these vLLM arguments in a service that uses hardware.",
+      message: "v1 has no setting for these vLLM options in a service that uses hardware.",
       value: dropped,
     });
   }
@@ -199,12 +222,13 @@ export function mapVllmService(vllm: ClassicVllm): VllmServiceExport | Unsupport
     const message = "On DGX Spark, v1 accepts a fixed size and not a percentage.";
     changes.push(changed("memory", vllm.gpuMemoryUtilization, after, message));
   }
-  if (vllm.gpuDevices) {
+  const gpuDevices = vllm.gpuDevice === undefined ? undefined : [vllm.gpuDevice];
+  if (gpuDevices) {
     changes.push({
       field: "services.vllm.container.gpuDevices",
       kind: "review",
       message: "Check the GPU index on the destination machine.",
-      value: vllm.gpuDevices,
+      value: gpuDevices,
     });
   }
   const sharedMemoryGiB = Math.floor(runtime.sharedMemoryBytes / GIB);
@@ -215,7 +239,7 @@ export function mapVllmService(vllm: ClassicVllm): VllmServiceExport | Unsupport
     container: {
       ipc: "host",
       ...(sharedMemoryGiB > 0 ? { sharedMemoryGiB } : {}),
-      ...(vllm.gpuDevices ? { gpuDevices: vllm.gpuDevices } : {}),
+      ...(gpuDevices ? { gpuDevices } : {}),
     },
     model: { repository: model.id, revision: model.revision },
     serving,

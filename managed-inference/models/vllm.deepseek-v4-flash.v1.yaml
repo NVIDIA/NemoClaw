@@ -13,7 +13,7 @@ spec:
   displayName: DeepSeek V4 Flash
   menuOrder: 40
   servedName: deepseek-ai/DeepSeek-V4-Flash
-  downloadSizeBytes: 352381000000
+  downloadSizeBytes: 159630041626
   gated: false
   installFastSafetensors: true
   preparation:

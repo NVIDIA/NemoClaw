@@ -385,7 +385,8 @@ Do not remove the requested output file to clean up a temporary link.
 
 Version 1 exports Docker-managed OpenClaw sandboxes and canonical managed Hermes or LangChain Deep Agents Code sandboxes in the default workspace.
 Supported sandboxes use hosted external inference, the native NVIDIA hosted provider with its default endpoint, attached Ollama, managed vLLM, or managed llama.cpp, with a NemoClaw-owned gateway and an explicit representable policy.
-The YAML names v1's own images, so a sandbox that an older NemoClaw release built on the machine exports without a rebuild.
+The YAML always uses the images of the selected v1 release, never the source sandbox's image.
+A sandbox whose image an older NemoClaw release built on the machine therefore exports without a rebuild, but the export can't read the settings inside that image, and the export report says what to check.
 A sandbox with a custom image isn't supported.
 When the sandbox has a GPU, the export writes `gpus: 1` for the agent's own tools.
 The exported explicit policy keeps every network rule from the source's base policy.
@@ -404,10 +405,18 @@ The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.
 The managed vLLM export becomes a `vllm` service with the model, the serving settings, and the v1 `hardware` profile of the machine that runs the export.
 Deploy it on a machine with the same GPU, or change `hardware` first.
+When the service has `container.gpuDevices`, check that it names the correct GPU on the destination machine, and change or remove it if it doesn't.
 The service always uses `authentication: bearer` with a key that v1 creates, and the export never includes the Classic key.
-Values above v1's limits become v1's maximum, and the export report lists each change.
+Values above v1's limits, and limits that Classic leaves to vLLM, become v1's maximum, and the export report lists each change.
 The export doesn't write a v1 `recipe`, because v1 accepts either `hardware` or `recipe`.
-The command stops and gives the reason when v1 has no hardware profile for the GPU, the model needs two machines or CPU memory, or NemoClaw didn't start the vLLM server with the settings in its model list.
+The command stops and gives the reason when:
+
+- v1 has no hardware profile for the GPU, or the GPU is an RTX Spark, which the export doesn't support yet.
+- The machine has different GPU models and vLLM isn't pinned to one of them with `--vllm-gpu-device`.
+- The machine is a DGX Spark with less than 118 GiB of memory, or the model doesn't fit the memory that v1 allows on DGX Spark.
+- The model needs two machines or CPU memory.
+- The sandbox uses a local NIM container, or NemoClaw didn't start the vLLM server with the settings in its model list.
+
 The managed llama.cpp export becomes a `llamaCpp` service with the GGUF file, the serving settings, and the v1 `hardware` profile of the machine, in the same way.
 It keeps the Classic container memory limit, and sets `memory.gpuMemoryGiB` to the smallest budget that v1 accepts for the GGUF, which the export report lists for review.
 v1 starts the service only when the GPU has that much memory free, so stop the Classic llama.cpp server first on the same machine.
@@ -432,6 +441,7 @@ For OpenClaw and Hermes sandboxes, the export copies each enabled user-supplied 
 For Hermes, export writes `agent.skills.bundled: { enabled: true }` when Classic has no bundled skills disabled (because v1 leaves Hermes built-in skills off by default), or `bundled: { exclude: [...] }` when Classic disables bundled skills.
 Unlike other workspace files (which `config export` does not copy), enabled skills are copied into that folder; the export report flags `skills.directories` for `review` so operators inspect the copied folder and mount it on a volume at `/sandbox/skills` using the volume-mounting steps in [Carrying Workspace Files Forward](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward), and records disabled skills, unresolved skill directories, and unrepresentable bundled-skill selections as `omitted`.
 The export also translates OpenClaw `tools.toolSearch` from the sandbox's `openclaw.json` (`false` stays `false`, including model-specific overrides for Nemotron 3 Ultra, Nemotron 3 Super, and Kimi K2.6; structured object forms map to `true`, falling back to `toolDisclosure` when unset), Hermes tool disclosure (`harness.settings.tools.tool_search.enabled`), and supported native tool and plugin settings (`agent.tools`, `harness.settings.tools`, `harness.settings.plugins`), skips NemoClaw-generated defaults (`tools.alsoAllow: ["bundle-mcp"]` and `/usr/local/share/nemoclaw/` compatibility plugins), and records Deep Agents progressive tool disclosure, enabled Hermes Nous tool gateways, and external or user-installed plugins as `omitted`.
+For OpenClaw and Hermes sandboxes, MCP servers registered with `$$nemoclaw <sandbox> mcp add` (without `--deny-tool` or `--trusted-private-host`) export to a `kind: api` integration with `mcp.rules` (`MCP_BRIDGE_ALLOWED_METHODS`), `agent.integrationRefs`, and `agent.mcp.servers` (`transport: streamable-http`, `exposure: harness_native`, `Authorization: Bearer ${<ENV>}`), dropping the source `mcp_bridge_*` rule from explicit policy and reporting Classic's `allowed_ips` and `max_body_bytes` fields as `changed`; servers using `--deny-tool` (which v1 `mcp.rules` cannot represent without widening access) or `--trusted-private-host`, along with hand-added remote servers, `stdio` servers, OAuth servers, legacy `mcporter` entries, and Deep Agents MCP entries, are left out with one `omitted` line per server linking v1's [Configuring MCP Servers](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/agents-inference/agents.md#configuring-mcp-servers) guide.
 A sandbox with messaging channels exports each channel whole or leaves it out, and the export report names every channel.
 A managed OpenClaw or Hermes sandbox with Telegram exports the channel's native settings under `harness.settings`, and a `telegram` integration of `kind: api` for `https://api.telegram.org` with the `TELEGRAM_BOT_TOKEN` reference, never the token.
 The integration sends the token in the request path beneath `/bot<token>` and allows the `GET` and `POST` requests of the source's Telegram policy there.

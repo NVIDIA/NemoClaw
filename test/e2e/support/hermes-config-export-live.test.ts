@@ -43,6 +43,7 @@ vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
   cliOpenShellSandboxPolicyReader: { readSandboxPolicy: mocks.readSandboxPolicy },
 }));
 
+import { MCP_BRIDGE_ALLOWED_METHODS } from "../../../src/lib/actions/sandbox/mcp-bridge-policy-render.ts";
 import {
   type HermesConfigExportLiveEvidence,
   passesHermesConfigExportLiveEvidence,
@@ -1331,4 +1332,81 @@ describe("Hermes interface runtime evidence", () => {
 
     await expect(runEnabledFixture()).resolves.toEqual({ checked: true, passed: false });
   });
+
+  it.each([
+    {
+      label: "matching mcp.rules integration and server",
+      authHeader: "Bearer ${BOOKINGS_MCP_TOKEN}",
+      passed: true,
+    },
+    {
+      label: "mismatched Authorization placeholder",
+      authHeader: "Bearer ${WRONG_TOKEN}",
+      passed: false,
+    },
+  ])(
+    "validates Hermes managed MCP integration and server contract on $label (#15306)",
+    async ({ authHeader, passed }) => {
+      const candidate = exportedHermesDocument();
+      const mcpUrl = "https://api.githubcopilot.com/mcp";
+      const expectedServer = {
+        transport: "streamable-http",
+        url: mcpUrl,
+        exposure: "harness_native",
+        custom_headers: { Authorization: "Bearer ${BOOKINGS_MCP_TOKEN}" },
+      };
+      (candidate.spec as { integrations?: unknown }).integrations = {
+        bookings: {
+          kind: "api",
+          endpoints: [mcpUrl],
+          credential: { env: "BOOKINGS_MCP_TOKEN" },
+          sandboxEnv: "BOOKINGS_MCP_TOKEN",
+          mcp: { rules: MCP_BRIDGE_ALLOWED_METHODS.map((method) => ({ allow: { method } })) },
+        },
+      };
+      (
+        candidate.spec.sandboxes.hermes.agent as { integrationRefs?: unknown; mcp?: unknown }
+      ).integrationRefs = ["bookings"];
+      (candidate.spec.sandboxes.hermes.agent as { mcp?: unknown }).mcp = {
+        servers: { bookings: { ...expectedServer, custom_headers: { Authorization: authHeader } } },
+      };
+      const raw = RELEASE_HEADER + JSON.stringify(candidate);
+      const writeExport = async (_command: string, args: string[]) => {
+        fs.writeFileSync(args.at(args.indexOf("--output") + 1)!, raw);
+        return { exitCode: 0, stderr: "", stdout: "" };
+      };
+      mocks.command
+        .mockImplementationOnce(writeExport)
+        .mockImplementationOnce(writeExport)
+        .mockResolvedValue({ exitCode: 1, stderr: "sandbox identity drifted", stdout: "" });
+
+      await expect(
+        verifyHermesConfigExportLive({
+          artifacts: { writeJson: mocks.writeJson, writeText: mocks.writeText } as never,
+          cleanup: { trackDisposable: vi.fn() } as never,
+          enabled: true,
+          env: {},
+          host: { command: mocks.command } as never,
+          publishedTooling: {
+            mcpServers: ["bookings"],
+            mcpServerSpecs: { bookings: expectedServer },
+            mcpIntegrations: {
+              bookings: {
+                endpoints: [mcpUrl],
+                credentialReference: "BOOKINGS_MCP_TOKEN",
+                sandboxEnv: "BOOKINGS_MCP_TOKEN",
+                mcpMethods: [...MCP_BRIDGE_ALLOWED_METHODS],
+              },
+            },
+          },
+          redactionValues: [],
+          releasePins: {
+            latestStableRelease: async () => V1_RELEASE_PINS.release,
+            releasePins: async () => V1_RELEASE_PINS,
+          },
+          sandboxName: "hermes",
+        }),
+      ).resolves.toEqual({ checked: true, passed });
+    },
+  );
 });

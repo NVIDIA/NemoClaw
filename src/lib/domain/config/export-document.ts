@@ -7,7 +7,6 @@ import type {
   V1Alpha1Export,
   V1Alpha1ExportAgent,
   V1Alpha1ExportIntegration,
-  V1Alpha1ExportIntegrationName,
   V1Alpha1ExportSandbox,
   V1Alpha1ExportSkills,
   V1Alpha1ExportTools,
@@ -387,6 +386,26 @@ function exportAgentTools(source: VerifiedExportSource): V1Alpha1ExportTools | u
   };
 }
 
+function exportAgentMcp(source: VerifiedExportSource): V1Alpha1ExportAgent["mcp"] | undefined {
+  const servers = source.agentTooling?.mcp?.servers ?? [];
+  if (servers.length === 0) return undefined;
+  return {
+    servers: Object.fromEntries(
+      servers.map((server) => [
+        server.server,
+        {
+          transport: "streamable-http" as const,
+          url: server.url,
+          exposure: "harness_native" as const,
+          custom_headers: {
+            Authorization: `Bearer \${${server.credentialEnv}}`,
+          },
+        },
+      ]),
+    ),
+  };
+}
+
 function exportAgent(
   source: VerifiedExportSource,
   providerName: string,
@@ -394,14 +413,14 @@ function exportAgent(
 ): V1Alpha1ExportAgent {
   const tools = exportAgentTools(source);
   const skills = exportAgentSkills(source);
+  const mcp = exportAgentMcp(source);
   return {
     name: "primary",
-    ...(integrations === undefined
-      ? {}
-      : { integrationRefs: Object.keys(integrations) as V1Alpha1ExportIntegrationName[] }),
+    ...(integrations === undefined ? {} : { integrationRefs: Object.keys(integrations) }),
     ...(source.auth !== undefined ? { auth: { method: source.auth.method } } : {}),
     ...(tools ? { tools } : {}),
     ...(skills ? { skills } : {}),
+    ...(mcp ? { mcp } : {}),
     inference: {
       routes: [{ name: "primary", providerRef: providerName, overrides: routeOverrides(source) }],
     },
@@ -486,14 +505,14 @@ function exportSandbox(
   integrations: V1Alpha1Export["spec"]["integrations"],
 ): V1Alpha1ExportSandbox {
   const mounts = pluginMounts(source, messaging, documentUid);
+  const droppedPolicies = new Set<string>([
+    ...messaging.droppedPolicies,
+    ...(source.agentTooling?.mcp?.droppedPolicyKeys ?? []),
+  ]);
   return {
     network: {
       policy: {
-        explicit: exportedExplicitPolicy(
-          source.policy,
-          messaging.droppedPolicies,
-          messaging.unboundPolicies,
-        ),
+        explicit: exportedExplicitPolicy(source.policy, droppedPolicies, messaging.unboundPolicies),
       },
     },
     image: { ref: agentImageRef },
@@ -517,11 +536,34 @@ function searchIntegration(source: VerifiedExportSource): V1Alpha1Export["spec"]
   return { [`${provider}-search`]: integration };
 }
 
+function mcpIntegrations(source: VerifiedExportSource): V1Alpha1Export["spec"]["integrations"] {
+  const servers = source.agentTooling?.mcp?.servers ?? [];
+  if (servers.length === 0) return undefined;
+  return Object.fromEntries(
+    servers.map((server) => [
+      server.integrationName,
+      {
+        kind: "api" as const,
+        endpoints: [server.url],
+        credential: { env: server.credentialEnv },
+        sandboxEnv: server.credentialEnv,
+        mcp: {
+          rules: server.allowedMethods.map((method) => ({ allow: { method } })),
+        },
+      },
+    ]),
+  );
+}
+
 function exportIntegrations(
   source: VerifiedExportSource,
   messaging: MessagingExport,
 ): V1Alpha1Export["spec"]["integrations"] {
-  const integrations = { ...searchIntegration(source), ...messaging.integrations };
+  const integrations = {
+    ...searchIntegration(source),
+    ...messaging.integrations,
+    ...mcpIntegrations(source),
+  };
   return Object.keys(integrations).length > 0 ? integrations : undefined;
 }
 

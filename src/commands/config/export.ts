@@ -40,7 +40,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     }),
     version: Flags.string({
       description:
-        "Use the published agent image from this Agent Configs release. Defaults to the latest published release.",
+        "Use the published agent and service images from this Agent Configs release. Defaults to the latest published release.",
     }),
     force: Flags.boolean({
       description: "Replace an existing regular file; refuse symlinks and other file types",
@@ -82,6 +82,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     const [
       { runConfigExport },
       { exportSandboxSkills },
+      { observeLiveExportMcp },
       { observeStableExportSource },
       { createLiveExportSnapshotReader },
       { lookupV1ImagePin, latestV1Release },
@@ -89,6 +90,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     ] = await Promise.all([
       import("../../lib/actions/config/export"),
       import("../../lib/actions/config/export-skills"),
+      import("../../lib/actions/config/observe-export-mcp"),
       import("../../lib/actions/config/observe-export-source"),
       import("../../lib/adapters/config/live-export-source"),
       import("../../lib/adapters/config/v1-release-pins"),
@@ -97,6 +99,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
     return {
       runConfigExport,
       exportSandboxSkills,
+      observeLiveExportMcp,
       observeStableExportSource,
       createLiveExportSnapshotReader,
       lookupV1ImagePin,
@@ -123,7 +126,9 @@ export default class ConfigExportCommand extends NemoClawCommand {
     const target = this.exportTarget(flags.output, flags.force, json);
     const runtime = await this.loadRuntimeModules();
     this.checkReleaseTag(flags.version);
-    const snapshotReader = runtime.createLiveExportSnapshotReader();
+    const snapshotReader = runtime.createLiveExportSnapshotReader({
+      observeMcp: runtime.observeLiveExportMcp,
+    });
     const outcome = await runtime.runConfigExport(
       {
         sandboxName: args.sandboxName,

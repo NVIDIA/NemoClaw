@@ -353,10 +353,12 @@ export function detectNvidiaPlatform(options: DetectNvidiaPlatformOptions = {}):
   return "linux";
 }
 
-/** Return the name of each NVIDIA GPU, or [] if nvidia-smi is unavailable. */
-export function listGpuNames(): string[] {
+/** Return the name of one NVIDIA GPU or of each one, or [] if nvidia-smi is unavailable. */
+export function listGpuNames(device?: string): string[] {
   const options = { runCaptureImpl: runCapture };
-  const out = captureNvidiaSmi(["--query-gpu=name", "--format=csv,noheader"], options);
+  const selected = device === undefined ? [] : [`--id=${device}`];
+  const query = [...selected, "--query-gpu=name", "--format=csv,noheader"];
+  const out = captureNvidiaSmi(query, options);
   return out
     .split("\n")
     .map((name) => name.trim())

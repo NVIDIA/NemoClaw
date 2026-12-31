@@ -80,7 +80,7 @@ function sandboxReview(source: VerifiedExportSource): ExportOmission[] {
       field: "source.image",
       kind: "review",
       message:
-        "NemoClaw built this sandbox's image on this machine, so the export cannot see all of its settings. If you set a proxy, token limit, timeout, OpenTelemetry, or secondary agents when you created it, set them again in v1.",
+        "The YAML uses the image from the v1 release, not the one that NemoClaw built on this machine. The export cannot read the settings inside the old image. If you changed the token limit or timeout, set them again in v1. The export does not support image input, a corporate CA, a proxy, OpenTelemetry, or secondary agents, so v1 runs without them.",
     });
   }
   if (source.sandboxGpu) {
@@ -405,6 +405,8 @@ function policyChanges(
   ];
 }
 
+export { V1_CONFIGURING_MCP_SERVERS_URL } from "./export-tooling-evidence";
+
 export const V1_MIGRATION_WORKSPACE_FILES_URL =
   "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward";
 
@@ -468,6 +470,37 @@ function toolAndPluginOmissions(
   return found;
 }
 
+function mcpOmissions(mcp: VerifiedExportAgentTooling["mcp"]): ExportOmission[] {
+  if (!mcp) return [];
+  const found: ExportOmission[] = [];
+  for (const server of mcp.servers) {
+    if (server.hasAllowedIps) {
+      const field = `network_policies.${server.policyKey}.endpoints[0].allowed_ips`;
+      found.push({
+        field,
+        kind: "changed",
+        before: "allowed_ips",
+        after: null,
+        message: `${field}: v1 compiles integration '${server.integrationName}' mcp.rules without Classic's static allowed_ips pinning.`,
+      });
+    }
+    if (server.hasMaxBodyBytes) {
+      const field = `network_policies.${server.policyKey}.endpoints[0].mcp.max_body_bytes`;
+      found.push({
+        field,
+        kind: "changed",
+        before: "max_body_bytes",
+        after: null,
+        message: `${field}: v1 integration '${server.integrationName}' mcp.rules does not carry Classic's max_body_bytes limit.`,
+      });
+    }
+  }
+  for (const entry of mcp.omitted) {
+    found.push(omitted(entry.sourceField, entry.reason));
+  }
+  return found;
+}
+
 function agentToolingOmissions(
   source: VerifiedExportSource,
   exportedSkillsDir?: string,
@@ -478,6 +511,7 @@ function agentToolingOmissions(
       ? []
       : skillOmissions(source.agentTooling.skills, exportedSkillsDir)),
     ...toolAndPluginOmissions(source.agentTooling.toolSettings),
+    ...mcpOmissions(source.agentTooling.mcp),
   ];
 }
 
@@ -494,6 +528,10 @@ export function exportOmissions(
   pins: ExportImagePins = NO_IMAGE_PINS,
   exportedSkillsDir?: string,
 ): readonly ExportOmission[] {
+  const droppedPolicies = new Set<string>([
+    ...messaging.droppedPolicies,
+    ...(source.agentTooling?.mcp?.droppedPolicyKeys ?? []),
+  ]);
   return [
     ...harnessOmissions(source),
     ...agentToolingOmissions(source, exportedSkillsDir),
@@ -506,7 +544,7 @@ export function exportOmissions(
     ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
     ...imagePolicyOmissions(source),
     ...providerRuleOmissions(source),
-    ...binaryReview(source, messaging.droppedPolicies),
-    ...policyChanges(source, messaging.droppedPolicies),
+    ...binaryReview(source, droppedPolicies),
+    ...policyChanges(source, droppedPolicies),
   ];
 }
