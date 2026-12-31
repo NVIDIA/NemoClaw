@@ -18,7 +18,7 @@ export async function exportSnapshots(
     ({ ok: true, outputPath: "/tmp/alpha.yaml" }) as const,
   releaseLookup?: {
     v1Release?: string;
-    lookupV1ImagePins: NonNullable<ConfigExportDependencies["lookupV1ImagePins"]>;
+    lookupV1ImagePin: NonNullable<ConfigExportDependencies["lookupV1ImagePin"]>;
     latestV1Release?: ConfigExportDependencies["latestV1Release"];
   },
   skillsOptions?: {
@@ -48,7 +48,7 @@ export async function exportSnapshots(
       writeStdout,
       publish,
       exportSkills,
-      lookupV1ImagePins: releaseLookup?.lookupV1ImagePins,
+      lookupV1ImagePin: releaseLookup?.lookupV1ImagePin,
       latestV1Release: releaseLookup?.latestV1Release,
     },
   );

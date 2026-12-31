@@ -129,7 +129,7 @@ describe("Deep Agents config export (#11860)", () => {
       kind: "verified",
       source: {
         agent: "langchain-deepagents-code",
-        runtime: { provider: "docker", imageRef: dcodeImageRef },
+        runtime: { provider: "docker" },
         inference: { api: "openai-completions" },
       },
     });

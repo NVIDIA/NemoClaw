@@ -15,8 +15,8 @@ vi.mock("../../../scripts/lib/reviewed-npm-archive.mts", async (importOriginal) 
 }));
 
 const integrity =
-  "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==";
-const resolved = "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz";
+  "sha512-OVLuLW96E2xmF6Ch6ej2wp8l0weK3i/fqilEyzsk59B3lCIOEXo4UvM4nTJ/Im2n9f+7MnJTzDY3BItdNkt/+Q==";
+const resolved = "https://registry.npmjs.org/tar/-/tar-8.1.6.tgz";
 let root: string;
 let graph: string;
 let npm: string;
@@ -29,7 +29,7 @@ function writeLock(tarFields: object = {}, npmVersion = "12.2.1"): void {
   write(path.join(graph, "package-lock.json"), {
     packages: {
       "node_modules/npm": { version: npmVersion },
-      "node_modules/npm/node_modules/tar": { version: "8.1.0", integrity, resolved, ...tarFields },
+      "node_modules/npm/node_modules/tar": { version: "8.1.6", integrity, resolved, ...tarFields },
     },
   });
 }
@@ -57,7 +57,7 @@ function snapshot(directory: string): unknown[] {
       ];
     });
 }
-function archive(version = "8.1.0", unsafe = false): void {
+function archive(version = "8.1.6", unsafe = false): void {
   fs.mkdirSync(archiveRoot);
   const archivePath = path.join(archiveRoot, "tar.tgz");
   execFileSync("python3", [
@@ -101,14 +101,14 @@ describe("reviewed audit npm-private tar materialization", () => {
     archive();
     materializeReviewedAuditTar(graph);
     expect(packReviewedNpmArchive).toHaveBeenCalledExactlyOnceWith({
-      packageSpec: "tar@8.1.0",
+      packageSpec: "tar@8.1.6",
       expectedIntegrity: integrity,
       tarballUrl: resolved,
-      label: "Reviewed audit tar 8.1.0",
+      label: "Reviewed audit tar 8.1.6",
     });
     expect(JSON.parse(fs.readFileSync(path.join(tar, "package.json"), "utf8"))).toEqual({
       name: "tar",
-      version: "8.1.0",
+      version: "8.1.6",
     });
     expect(fs.existsSync(path.join(tar, "sentinel"))).toBe(false);
     expect(fs.existsSync(archiveRoot)).toBe(false);
@@ -172,7 +172,7 @@ describe("reviewed audit npm-private tar materialization", () => {
 
   it.each([
     { kind: "identity", version: "8.2.0", unsafe: false },
-    { kind: "unsafe tree", version: "8.1.0", unsafe: true },
+    { kind: "unsafe tree", version: "8.1.6", unsafe: true },
   ])(
     "rejects replacement $kind and cleans staging without replacing the installed package",
     ({ version, unsafe }) => {

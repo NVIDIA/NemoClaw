@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createLiveExportSnapshotReader: vi.fn(),
-  lookupV1ImagePins: vi.fn(),
+  lookupV1ImagePin: vi.fn(),
 }));
 
 vi.mock("../../src/lib/adapters/config/live-export-source", async (importOriginal) => ({
@@ -18,7 +18,7 @@ vi.mock("../../src/lib/adapters/config/live-export-source", async (importOrigina
 
 vi.mock("../../src/lib/adapters/config/v1-release-pins", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/lib/adapters/config/v1-release-pins")>()),
-  lookupV1ImagePins: mocks.lookupV1ImagePins,
+  lookupV1ImagePin: mocks.lookupV1ImagePin,
   latestV1Release: async () => undefined,
 }));
 
@@ -147,10 +147,7 @@ async function runCliExport(observed: ObservedExportSnapshot, extraArgs: readonl
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.lookupV1ImagePins.mockResolvedValue({
-    agent: { kind: "asset-unavailable" },
-    vllm: { kind: "asset-unavailable" },
-  });
+  mocks.lookupV1ImagePin.mockResolvedValue({ kind: "asset-unavailable" });
 });
 
 afterEach(() => {

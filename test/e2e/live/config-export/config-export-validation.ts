@@ -64,7 +64,6 @@ const V1ALPHA1_NAME_PATTERN = "^[a-z][a-z0-9-]{0,39}$";
 const V1ALPHA1_UUID_PATTERN =
   "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 const V1ALPHA1_IMAGE_PATTERN = "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$";
-const V1_RELEASE_VLLM_IMAGE_PATTERN = "^ghcr\\.io/nvidia/nemoclaw/v1/vllm@sha256:[a-f0-9]{64}$";
 // The exporter takes this image from the release's ollama-proxy pin, or leaves the placeholder.
 const OLLAMA_PROXY_IMAGE_PATTERN =
   "^ghcr\\.io/nvidia/nemoclaw/v1/ollama-proxy@sha256:[a-f0-9]{64}$";
@@ -487,10 +486,10 @@ const VllmServiceSchema = Type.Object(
     authentication: Type.Literal("bearer"),
     hardware: Type.Object(
       {
+        // The live job runs on an RTX PRO 6000 machine.
+        profile: Type.Literal("rtx-pro-6000-blackwell"),
         architecture: Type.Literal("amd64"),
-        minComputeCapability: Type.Literal(90),
         minGpuMemoryBytes: Type.Literal(96_000_000_000),
-        minDriverMajor: Type.Literal(580),
       },
       { additionalProperties: false },
     ),
@@ -498,8 +497,7 @@ const VllmServiceSchema = Type.Object(
       { ipc: Type.Literal("host"), sharedMemoryGiB: Type.Literal(32) },
       { additionalProperties: false },
     ),
-    // The export writes the release's published vLLM image, never the placeholder.
-    image: Type.String({ pattern: V1_RELEASE_VLLM_IMAGE_PATTERN }),
+    image: Type.String({ pattern: "^ghcr\\.io/nvidia/nemoclaw/v1/vllm@sha256:[a-f0-9]{64}$" }),
     model: Type.Object(
       {
         repository: Type.Literal("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"),

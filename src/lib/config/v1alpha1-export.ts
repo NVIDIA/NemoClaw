@@ -39,50 +39,39 @@ export interface V1Alpha1OllamaProxyService {
   }>;
 }
 
-export type V1Alpha1VllmHardware = Readonly<
-  | { profile: "dgx-station" | "dgx-spark" | "rtx-spark" }
-  | {
-      architecture: "amd64";
-      minComputeCapability: number;
-      minGpuMemoryBytes: number;
-      minDriverMajor: number;
-    }
->;
-
-// Authored-input limits at the pinned v1 consumer revision.
-export const V1_VLLM_SERVING_MAX = {
-  contextTokens: 65_536,
-  maxSequences: 2,
-  batchTokens: 4096,
-  startupTimeoutSeconds: 3600,
-} as const;
-
 export interface V1Alpha1VllmService {
   readonly kind: "vllm";
   readonly authentication: "bearer";
-  readonly hardware: V1Alpha1VllmHardware;
+  readonly hardware: Readonly<{
+    profile: string;
+    architecture?: string;
+    minGpuMemoryBytes?: number;
+  }>;
   readonly container: Readonly<{
     ipc: "host";
     sharedMemoryGiB?: number;
     gpuDevices?: readonly string[];
   }>;
-  /** A digest-pinned placeholder: v0 has no v1 service image. */
+  /** The vLLM image of the selected v1 release, or a digest-pinned placeholder. */
   readonly image: string;
   readonly model: Readonly<{ repository: string; revision: string }>;
   readonly serving: Readonly<{
     modelName: string;
-    mambaBackend?: "flashinfer";
+    mambaBackend?: string;
     enforceEager: boolean;
     toolParser?: string;
     reasoningParser?: string;
     port: number;
-    contextTokens: number;
+    contextTokens?: number;
     maxSequences?: number;
     batchTokens?: number;
     speculativeTokens: 0;
-    startupTimeoutSeconds: number;
+    startupTimeoutSeconds?: number;
   }>;
-  readonly memory?: Readonly<{ gpuMemoryUtilization: number }>;
+  readonly memory: Readonly<
+    | { gpuMemoryUtilization: number }
+    | { gpuMemoryGiB: number; kvCacheGiB: number; hostReserveGiB: number }
+  >;
 }
 
 export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
@@ -217,6 +206,8 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
   Readonly<{
     harness: V1Alpha1ExportHarness;
     image: Readonly<{ ref: string }>;
+    /** GPUs for the agent's own tools. A model service requests its GPU separately. */
+    gpus?: 1;
     driverConfig?: Readonly<{ docker: Readonly<{ mounts: readonly V1Alpha1ExportVolumeMount[] }> }>;
     serviceExposures?: Readonly<Record<string, V1Alpha1ExportServiceExposure>>;
     agent: Readonly<V1Alpha1ExportAgent>;

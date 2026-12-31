@@ -1,413 +1,176 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { EXPORTED_VLLM_PROFILE_ID } from "../../config/model";
-import { servingCatalogDigest } from "./catalog";
-import { managedInferenceDigest } from "./catalog-integrity";
-import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loader";
-import { servingProfileProvenance } from "./profile-provenance";
-import { runtimeAuthFingerprint } from "./runtime-auth-fingerprint";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { dockerCapture } from "../../adapters/docker/local-model-runtime";
+import type { ObservedManagedVllmRuntime } from "../../domain/config/export-evidence";
+import { detectNvidiaPlatform, listGpuNames, type NvidiaPlatform } from "../nim";
+import { buildVllmServeCommand } from "../vllm-models";
 import {
-  HOST_LOCAL_VLLM_AUTH_LABEL,
-  HOST_LOCAL_VLLM_CATALOG_LABEL,
-  HOST_LOCAL_VLLM_MANAGED_LABEL,
-  HOST_LOCAL_VLLM_PRESET_DIGEST_LABEL,
-  HOST_LOCAL_VLLM_PRESET_LABEL,
-  HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL,
-  HOST_LOCAL_VLLM_RECIPE_LABEL,
-  persistHostLocalVllmRuntimeReceipt,
-} from "./vllm-host-local-lifecycle";
-import { observeManagedVllmForExport, type VllmExportRuntimeOptions } from "./vllm-export-runtime";
+  getManagedInferenceVllmInstallPolicy,
+  isHostLocalInferenceServingRecipe,
+} from "./adapter-registry";
+import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loader";
+import { materializeHostLocalVllmModel } from "./host-local-vllm-selection";
+import { observeManagedVllmForExport } from "./vllm-export-runtime";
 
-const temporaryDirectories: string[] = [];
-const key = "e".repeat(64);
-const containerId = "a".repeat(64);
-const imageId = `sha256:${"b".repeat(64)}`;
-const stationPreset = "vllm.dgx-station-gb300.single.nemotron-3.5-super-vl-120b-a12b-nvfp4";
-const musePreset = "vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4";
+vi.mock("../../adapters/docker/local-model-runtime", () => ({ dockerCapture: vi.fn() }));
+vi.mock("../nim", async (original) => ({
+  ...(await original<typeof import("../nim")>()),
+  detectNvidiaPlatform: vi.fn(),
+  listGpuNames: vi.fn(),
+}));
 
-afterEach(() => {
-  for (const directory of temporaryDirectories.splice(0))
-    fs.rmSync(directory, { recursive: true, force: true });
-});
+const RTX_PRO_6000 = "NVIDIA RTX PRO 6000 Blackwell Server Edition";
+const QWEN_STATION = "vllm.dgx-station-gb300.single.qwen3-6-27b-fp8";
+const NEMOTRON_LINUX = "vllm.linux-amd64-nvidia.single.nemotron-3.5-lightning-30b-a3b-nvfp4";
 
-function earlierBuildCatalog() {
-  const { catalogDigest: _catalogDigest, ...payload } = loadServingCatalog();
-  const previous = { ...payload, sourceRevision: "f".repeat(40) };
-  return { ...previous, catalogDigest: servingCatalogDigest(previous) };
-}
-
-function fixture(
-  presetId: string = EXPORTED_VLLM_PROFILE_ID,
-  architecture = "amd64",
-  catalog = loadServingCatalog(),
-) {
-  const provenance = servingProfileProvenance(catalog, presetId);
-  const runtimeRecipe = loadManagedInferenceCatalog().recipes.find(
-    ({ metadata }) => metadata.id === provenance.recipe.id,
-  )!;
-  const runtimeRecipeDigest = managedInferenceDigest(runtimeRecipe);
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-vllm-export-"));
-  temporaryDirectories.push(directory);
-  const fingerprint = runtimeAuthFingerprint(key);
-  persistHostLocalVllmRuntimeReceipt(
-    {
-      containerId,
-      authFingerprint: fingerprint,
-      serving: {
-        catalogDigest: provenance.catalogDigest,
-        presetId: provenance.preset.id,
-        presetDigest: provenance.preset.digest,
-        recipeId: provenance.recipe.id,
-        recipeDigest: runtimeRecipeDigest,
-      },
-    },
-    directory,
-  );
-  const image = {
-    Id: imageId,
-    Os: "linux",
-    Architecture: architecture,
-    Environment: ["PATH=/usr/bin"],
-  };
-  const network = {
-    Id: "c".repeat(64),
-    Name: "openshell-docker",
-    Driver: "bridge",
-    Config: [{ Gateway: "172.18.0.1", Subnet: "172.18.0.0/16" }],
-  };
+/** Mock a machine that runs the container Classic starts for a catalog preset. */
+function runPreset(presetId: string, gpus: readonly string[] = [], change: object = {}) {
+  const preset = loadServingCatalog().presets.find(({ metadata }) => metadata.id === presetId)!;
+  const { recipeRef, installPolicyRef, platform = "linux" } = preset.spec.plan;
+  const recipe = loadManagedInferenceCatalog()
+    .recipes.filter(isHostLocalInferenceServingRecipe)
+    .find(({ metadata }) => metadata.id === recipeRef)!;
+  const install = installPolicyRef
+    ? getManagedInferenceVllmInstallPolicy(installPolicyRef)!
+    : recipe.spec.serve.directInstall!;
+  const model = materializeHostLocalVllmModel(recipe, install, platform);
   const container = {
-    Id: containerId,
-    Name: "/nemoclaw-vllm",
-    Image: imageId,
-    StartedAt: "2026-09-10T10:00:00Z",
-    Matches: true,
-    State: { Running: true },
-    Config: {
-      Env: [`VLLM_API_KEY=${key}`],
-      Labels: {
-        [HOST_LOCAL_VLLM_AUTH_LABEL]: fingerprint,
-        [HOST_LOCAL_VLLM_MANAGED_LABEL]: "true",
-        [HOST_LOCAL_VLLM_CATALOG_LABEL]: provenance.catalogDigest,
-        [HOST_LOCAL_VLLM_PRESET_LABEL]: provenance.preset.id,
-        [HOST_LOCAL_VLLM_PRESET_DIGEST_LABEL]: provenance.preset.digest,
-        [HOST_LOCAL_VLLM_RECIPE_LABEL]: provenance.recipe.id,
-        [HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL]: runtimeRecipeDigest,
-      },
-    },
-    NetworkSettings: {
-      Ports: {
-        "8000/tcp": [
-          { HostIp: "127.0.0.1", HostPort: "18000" },
-          { HostIp: "172.18.0.1", HostPort: "18000" },
-        ],
-      },
-    },
+    id: "a".repeat(64),
+    startedAt: "2026-12-01T00:00:00Z",
+    running: true,
+    managed: "true",
+    image: recipe.spec.runtime.image,
+    command: ["-lc", buildVllmServeCommand(model, {})],
+    ports: { "8000/tcp": [{ HostIp: "127.0.0.1", HostPort: "8000" }] },
+    gpus: [{ DeviceIDs: platform === "station" ? ["0"] : null }],
+    ...change,
   };
-  const capture = vi.fn<NonNullable<VllmExportRuntimeOptions["capture"]>>((args) => {
-    return JSON.stringify(
-      { image, network, container }[args[0] as "image" | "network" | "container"],
-    );
-  });
-  const loadApiKey = vi.fn(() => key);
-  const options = {
-    capture,
-    platform: "linux",
-    architecture: architecture === "amd64" ? "x64" : "arm64",
-    stationGpuIndices: () => [0],
-    authentication: { stateDir: directory, loadApiKey },
-  };
-  return { provenance, directory, image, network, container, capture, loadApiKey, options };
+  vi.mocked(dockerCapture).mockReturnValue(JSON.stringify(container));
+  vi.mocked(detectNvidiaPlatform).mockReturnValue(platform as NvidiaPlatform);
+  vi.mocked(listGpuNames).mockReturnValue([...gpus]);
 }
 
-describe("managed vLLM export observation", () => {
-  it("binds one running runtime without retained provenance to the current catalog", () => {
-    const f = fixture();
-    f.capture.mockReturnValueOnce(JSON.stringify(f.provenance.preset.id));
-    const result = observeManagedVllmForExport(undefined, f.options);
-    expect(result).toMatchObject({
-      containerId,
-      imageId,
-      networkId: f.network.Id,
-      startedAt: f.container.StartedAt,
+const observed = () => observeManagedVllmForExport() as ObservedManagedVllmRuntime;
+
+describe("managed vLLM config export", () => {
+  beforeEach(() => vi.stubEnv("NEMOCLAW_VLLM_EXTRA_ARGS_JSON", ""));
+
+  it("maps a DGX Station model that Classic runs without a key (#15307)", () => {
+    runPreset(QWEN_STATION);
+    const { service, changes } = observed();
+    expect(service).toEqual({
+      kind: "vllm",
+      authentication: "bearer",
+      hardware: { profile: "dgx-station", minGpuMemoryBytes: 48_000_000_000 },
+      container: { ipc: "host", sharedMemoryGiB: 64, gpuDevices: ["0"] },
+      model: {
+        repository: "Qwen/Qwen3.6-27B-FP8",
+        revision: "e89b16ebf1988b3d6befa7de50abc2d76f26eb09",
+      },
       serving: {
-        profile: { id: EXPORTED_VLLM_PROFILE_ID },
-        recipe: {
-          id: f.provenance.recipe.id,
-          digest: f.provenance.recipe.digest,
-        },
-        model: f.provenance.model,
-        hostPort: 18000,
+        modelName: "Qwen/Qwen3.6-27B-FP8",
+        port: 8000,
+        contextTokens: 65_536,
+        maxSequences: 2,
+        startupTimeoutSeconds: 1800,
+        speculativeTokens: 0,
+        enforceEager: false,
+        toolParser: "qwen3_coder",
+        reasoningParser: "qwen3",
       },
+      memory: { gpuMemoryUtilization: 0.7 },
     });
-    expect(f.loadApiKey).toHaveBeenCalledOnce();
-    const serialized = JSON.stringify(result);
-    expect(serialized).not.toContain(key);
-    expect(serialized).not.toContain(runtimeAuthFingerprint(key));
-    expect(serialized).not.toContain("VLLM_API_KEY");
-    expect(serialized).not.toContain(f.directory);
-    expect(f.capture.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([
-      ["container", "inspect"],
-      ["image", "inspect"],
-      ["network", "inspect"],
-      ["container", "inspect"],
+    expect(
+      changes.map(({ field, before, after, value }) => [field, value ?? [before, after]]),
+    ).toEqual([
+      ["services.vllm.serving.contextTokens", ["262144", "65536"]],
+      ["services.vllm.serving.maxSequences", ["4", "2"]],
+      [
+        "services.vllm.serving",
+        ["--load-format fastsafetensors", "--enable-prefix-caching", "--trust-remote-code"],
+      ],
+      ["services.vllm.authentication", ["none", "bearer"]],
+      ["services.vllm.container.gpuDevices", ["0"]],
     ]);
-    expect(f.capture.mock.calls.map(([args]) => args[2])).toEqual([
-      "--format",
-      "--format",
-      "--format",
-      "--format",
-    ]);
-    expect(JSON.stringify(f.capture.mock.calls.map(([args]) => args))).not.toContain(key);
-    const boundedCapture = expect.objectContaining({
-      env: expect.objectContaining({ DOCKER_CONTEXT: "default" }),
-      timeout: 5000,
-      maxBuffer: 65536,
+  });
+
+  it("maps a Linux AMD64 model that Classic protects with a key (#15307)", () => {
+    runPreset(NEMOTRON_LINUX, [RTX_PRO_6000]);
+    const { service, changes } = observed();
+    expect(service).toMatchObject({
+      authentication: "bearer",
+      hardware: {
+        profile: "rtx-pro-6000-blackwell",
+        architecture: "amd64",
+        minGpuMemoryBytes: 96_000_000_000,
+      },
+      container: { ipc: "host", sharedMemoryGiB: 32 },
+      serving: {
+        contextTokens: 65_536,
+        maxSequences: 1,
+        batchTokens: 4096,
+        mambaBackend: "flashinfer",
+        toolParser: "qwen3_coder",
+        reasoningParser: "nemotron_v3",
+      },
+      memory: { gpuMemoryUtilization: 0.75 },
     });
-    expect(f.capture.mock.calls.map(([, options]) => options)).toEqual([
-      boundedCapture,
-      boundedCapture,
-      boundedCapture,
-      boundedCapture,
-    ]);
+    expect(changes.map(({ field }) => field)).not.toContain("services.vllm.authentication");
+    // The container's environment holds the key, so the export must not ask Docker for it.
+    expect(JSON.stringify(vi.mocked(dockerCapture).mock.calls)).not.toContain(".Config.Env");
+  });
+
+  it("maps DGX Spark memory to fixed sizes", () => {
+    runPreset("vllm.dgx-spark-gb10.single.qwen3-6-27b-fp8", ["NVIDIA GB10"]);
+    const { service, changes } = observed();
+    expect(service.hardware).toEqual({ profile: "dgx-spark" });
+    expect(service.memory).toEqual({
+      gpuMemoryGiB: expect.any(Number),
+      kvCacheGiB: 8,
+      hostReserveGiB: 28,
+    });
+    expect(changes.map(({ field }) => field)).toContain("services.vllm.memory");
   });
 
   it.each([
-    { preset: stationPreset, arch: "arm64", contextTokens: 49152, toolParser: "hermes" },
-    { preset: musePreset, arch: "amd64", contextTokens: 32768, toolParser: "muse_glimmer" },
-  ])(
-    "reads the verified catalog settings for $preset",
-    ({ preset, arch, contextTokens, toolParser }) => {
-      const f = fixture(preset, arch);
-      f.capture.mockReturnValueOnce(JSON.stringify(preset));
-      expect(observeManagedVllmForExport(undefined, f.options).serving).toMatchObject({
-        profile: { id: preset },
-        model: f.provenance.model,
-        settings: { contextTokens, toolParser },
-      });
-    },
-  );
-
-  it("keeps the Station launcher bound to the host's one GB300 device", () => {
-    const f = fixture(stationPreset, "arm64");
-    const result = observeManagedVllmForExport(f.provenance, f.options);
-    expect(result.serving.container.gpuDevices).toEqual(["0"]);
-    const format = f.capture.mock.calls.find(([args]) => args[0] === "container")?.[0][3];
-    expect(format).toContain(
-      '(eq (json (index .HostConfig.DeviceRequests 0).DeviceIDs) "[\\"0\\"]")',
-    );
-    expect(() =>
-      observeManagedVllmForExport(f.provenance, { ...f.options, stationGpuIndices: () => [0, 1] }),
-    ).toThrow("could not be verified");
-  });
-
-  it("retains the earlier launch catalog for a Station runtime after a CLI upgrade", () => {
-    const previous = earlierBuildCatalog();
-    const f = fixture(stationPreset, "arm64", previous);
-    f.capture.mockReturnValueOnce(JSON.stringify(stationPreset));
-    expect(previous.catalogDigest).not.toBe(loadServingCatalog().catalogDigest);
-    expect(observeManagedVllmForExport(undefined, f.options).serving).toMatchObject({
-      catalogDigest: previous.catalogDigest,
-      profile: { id: stationPreset },
-      model: f.provenance.model,
-      hardware: { profile: "dgx-station" },
-    });
-  });
-
-  it("matches recorded AMD64 provenance to the earlier launch catalog after a CLI upgrade", () => {
-    const previous = earlierBuildCatalog();
-    const f = fixture(EXPORTED_VLLM_PROFILE_ID, "amd64", previous);
-    expect(observeManagedVllmForExport(f.provenance, f.options).serving).toMatchObject({
-      catalogDigest: previous.catalogDigest,
-      profile: { id: EXPORTED_VLLM_PROFILE_ID, digest: f.provenance.preset.digest },
-      model: f.provenance.model,
-    });
-  });
-
-  it("rejects a changed runtime recipe even when the container matches its earlier receipt", () => {
-    const f = fixture(stationPreset, "arm64", earlierBuildCatalog());
-    const recipeDigest = `sha256:${"d".repeat(64)}`;
-    f.container.Config.Labels[HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL] = recipeDigest;
-    persistHostLocalVllmRuntimeReceipt(
-      {
-        containerId,
-        authFingerprint: runtimeAuthFingerprint(key),
-        serving: {
-          catalogDigest: f.provenance.catalogDigest,
-          presetId: f.provenance.preset.id,
-          presetDigest: f.provenance.preset.digest,
-          recipeId: f.provenance.recipe.id,
-          recipeDigest,
-        },
-      },
-      f.directory,
-    );
-    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
-      "The managed vLLM runtime could not be verified for export.",
-    );
+    ["NVIDIA H100 80GB HBM3", "h100"],
+    ["Tesla A100-SXM4-80GB", "a100"],
+    ["NVIDIA A10G", "a10g"],
+    ["NVIDIA GeForce RTX 5090", "rtx-5090"],
+    ["NVIDIA GH200 480GB", "gh200"],
+  ])("names v1's hardware profile for %s", (gpu, profile) => {
+    runPreset("vllm.linux-amd64-nvidia.single.qwen3-6-27b-fp8", [gpu, gpu]);
+    const { service } = observed();
+    expect(service.hardware).toMatchObject({ profile, architecture: "amd64" });
+    // vLLM uses the first of two equal GPUs, and v1 needs its index.
+    expect(service.container.gpuDevices).toEqual(["0"]);
   });
 
   it.each([
+    ["an unlisted GPU", NEMOTRON_LINUX, ["NVIDIA RTX A6000"], {}, /no hardware profile.*A6000/u],
+    ["different GPUs", NEMOTRON_LINUX, [RTX_PRO_6000, "NVIDIA T4"], {}, /different GPU models/u],
+    ["a user's own server", QWEN_STATION, [], { managed: "" }, /did not start the vLLM/u],
+    ["a stopped server", QWEN_STATION, [], { running: false }, /is not running/u],
+    ["custom arguments", QWEN_STATION, [], { command: ["-lc", "vllm serve x"] }, /model list/u],
+    ["another image", QWEN_STATION, [], { image: "vllm:latest" }, /model list/u],
     [
-      "foreign container",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.Id = "d".repeat(64);
-      },
+      "CPU offload",
+      "vllm.dgx-station-gb300.single.nemotron-3-ultra-550b-a55b-nvfp4",
+      [],
+      {},
+      /CPU memory/u,
     ],
-    [
-      "stopped container",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.State.Running = false;
-      },
-    ],
-    [
-      "changed fixed configuration",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.Matches = false;
-      },
-    ],
-    [
-      "substituted image",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.Image = `sha256:${"d".repeat(64)}`;
-      },
-    ],
-    [
-      "foreign serving label",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.Config.Labels[HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL] = `sha256:${"d".repeat(64)}`;
-      },
-    ],
-    [
-      "launch catalog that differs from the recorded sandbox provenance",
-      (f: ReturnType<typeof fixture>) => {
-        const catalogDigest = `sha256:${"d".repeat(64)}`;
-        f.container.Config.Labels[HOST_LOCAL_VLLM_CATALOG_LABEL] = catalogDigest;
-        persistHostLocalVllmRuntimeReceipt(
-          {
-            containerId,
-            authFingerprint: runtimeAuthFingerprint(key),
-            serving: {
-              catalogDigest,
-              presetId: f.provenance.preset.id,
-              presetDigest: f.provenance.preset.digest,
-              recipeId: f.provenance.recipe.id,
-              recipeDigest: f.container.Config.Labels[HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL],
-            },
-          },
-          f.directory,
-        );
-      },
-    ],
-    [
-      "mismatched token",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.Config.Env = [`VLLM_API_KEY=${"d".repeat(64)}`];
-      },
-    ],
-    [
-      "additional credential payload",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.Config.Env.push("SECRET=private-value");
-      },
-    ],
-    [
-      "public listener",
-      (f: ReturnType<typeof fixture>) => {
-        f.container.NetworkSettings.Ports["8000/tcp"][0]!.HostIp = "0.0.0.0";
-      },
-    ],
-    [
-      "different bridge listener",
-      (f: ReturnType<typeof fixture>) => {
-        f.network.Config[0]!.Gateway = "172.19.0.1";
-      },
-    ],
-    [
-      "additional port",
-      (f: ReturnType<typeof fixture>) => {
-        Object.assign(f.container.NetworkSettings.Ports, { "9000/tcp": [] });
-      },
-    ],
-    [
-      "unsafe bridge",
-      (f: ReturnType<typeof fixture>) => {
-        f.network.Config[0]!.Gateway = "169.254.169.254";
-      },
-    ],
-    [
-      "wrong architecture",
-      (f: ReturnType<typeof fixture>) => {
-        f.image.Architecture = "arm64";
-      },
-    ],
-    [
-      "duplicate image environment",
-      (f: ReturnType<typeof fixture>) => {
-        f.image.Environment.push(f.image.Environment[0]!);
-      },
-    ],
-    [
-      "missing receipt",
-      (f: ReturnType<typeof fixture>) => {
-        fs.unlinkSync(path.join(f.directory, "host-local-vllm-runtime.json"));
-      },
-    ],
-    [
-      "oversized receipt",
-      (f: ReturnType<typeof fixture>) => {
-        fs.writeFileSync(path.join(f.directory, "host-local-vllm-runtime.json"), " ".repeat(65537));
-      },
-    ],
-  ])("rejects %s without leaking private observations", (_label, change) => {
-    const f = fixture();
-    change(f);
-    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
-      "The managed vLLM runtime could not be verified for export.",
-    );
+  ])("stops with the reason for %s", (_label, preset, gpus, change, reason) => {
+    runPreset(preset, gpus, change);
+    expect(observeManagedVllmForExport()).toEqual({ unsupported: expect.stringMatching(reason) });
   });
 
-  it.each(["{malformed", "x".repeat(65537)])("redacts failed or malformed inspection", (value) => {
-    const f = fixture();
-    f.capture.mockReturnValue(value);
-    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
-      "The managed vLLM runtime could not be verified for export.",
-    );
-    expect(f.loadApiKey).not.toHaveBeenCalled();
-  });
-
-  it("redacts runtime inspection failures before private authentication access", () => {
-    const f = fixture();
-    f.capture.mockImplementation(() => {
-      throw new Error("timeout credential-canary");
+  it("stops with the reason when there is no vLLM container", () => {
+    vi.mocked(dockerCapture).mockReturnValue("");
+    expect(observeManagedVllmForExport()).toEqual({
+      unsupported: expect.stringMatching(/did not start the vLLM/u),
     });
-    expect(() => observeManagedVllmForExport(f.provenance, f.options)).toThrow(
-      "The managed vLLM runtime could not be verified for export.",
-    );
-    expect(f.loadApiKey).not.toHaveBeenCalled();
-  });
-
-  it("rejects a changed recorded recipe before Docker and credential access", () => {
-    const f = fixture();
-    expect(() =>
-      observeManagedVllmForExport(
-        { ...f.provenance, recipe: { ...f.provenance.recipe, digest: `sha256:${"f".repeat(64)}` } },
-        f.options,
-      ),
-    ).toThrow();
-    expect(f.capture).not.toHaveBeenCalled();
-    expect(f.loadApiKey).not.toHaveBeenCalled();
-  });
-
-  it("rejects an unqualified host before runtime inspection", () => {
-    const f = fixture();
-    expect(() =>
-      observeManagedVllmForExport(f.provenance, { ...f.options, architecture: "arm64" }),
-    ).toThrow();
-    expect(f.capture).not.toHaveBeenCalled();
   });
 });

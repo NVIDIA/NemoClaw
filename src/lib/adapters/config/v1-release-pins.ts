@@ -3,7 +3,7 @@
 
 import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import" };
 import type * as TypeBoxValue from "typebox/value" with { "resolution-mode": "import" };
-import { isImmutableImageReference, type ImmutableImageReference } from "../../config/model";
+import { isImmutableImageReference } from "../../config/model";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
 import { isV1ReleaseTag } from "../../domain/config/v1-release";
 
@@ -19,8 +19,8 @@ const RELEASE_IMAGE_PREFIX = "ghcr.io/nvidia/nemoclaw/v1/";
 const MAX_PINS_BYTES = 1024 * 1024;
 const PINS_TIMEOUT_MS = 5_000;
 
-const ReleasePinsSchema = Type.Object({ release: Type.String() });
-const AgentPinsSchema = Type.Object({
+const ReleasePinsSchema = Type.Object({
+  release: Type.String(),
   agentImages: Type.Array(
     Type.Object({ reference: Type.String(), adapters: Type.Array(Type.String()) }),
   ),
@@ -29,30 +29,15 @@ const AgentPinsSchema = Type.Object({
   ),
 });
 
-const VllmPinSchema = Type.Object({
-  components: Type.Object({
-    vllm: Type.Object({ version: Type.String(), image: Type.String() }),
-  }),
-});
-
-/** The release's `ollama-proxy` component: the proxy v1 runs in front of an existing Ollama. */
-const OLLAMA_PROXY_IMAGE_PREFIX = `${RELEASE_IMAGE_PREFIX}ollama-proxy@`;
-
 export type V1ImagePin =
   | {
       readonly kind: "pinned";
-      readonly reference: ImmutableImageReference;
+      readonly reference: string;
+      /** The proxy v1 runs in front of an existing Ollama. */
       readonly ollamaProxyReference?: string;
+      readonly vllmReference?: string;
     }
   | { readonly kind: "asset-unavailable" | "no-suitable-pin" };
-
-const noSuitablePin = { kind: "no-suitable-pin" } as const;
-const assetUnavailable = { kind: "asset-unavailable" } as const;
-
-export interface V1ImagePins {
-  readonly agent: V1ImagePin;
-  readonly vllm: V1ImagePin;
-}
 
 async function downloadPins(release: string): Promise<unknown> {
   const options = {
@@ -115,55 +100,50 @@ export async function latestV1Release(): Promise<string | undefined> {
   }
 }
 
-function agentImagePin(pins: unknown, adapter: V1Alpha1FabricHarnessKind): V1ImagePin {
-  if (!Check(AgentPinsSchema, pins)) return noSuitablePin;
+export async function lookupV1ImagePin(
+  release: string,
+  adapter: V1Alpha1FabricHarnessKind,
+): Promise<V1ImagePin> {
+  // Never build a request URL from a value that isn't a release tag.
+  if (!isV1ReleaseTag(release)) return { kind: "asset-unavailable" };
+  let pins: unknown;
+  try {
+    pins = await downloadPins(release);
+  } catch {
+    return { kind: "asset-unavailable" };
+  }
+  if (pins === undefined) return { kind: "asset-unavailable" };
+  if (!Check(ReleasePinsSchema, pins) || pins.release !== release) {
+    return { kind: "no-suitable-pin" };
+  }
+
   const matches = new Set(
     pins.agentImages
       .filter(({ adapters }) => adapters.includes(adapter))
       .map(({ reference }) => reference),
   );
   const [reference] = matches;
-  return matches.size === 1 &&
-    isImmutableImageReference(reference) &&
-    reference.startsWith(RELEASE_IMAGE_PREFIX)
-    ? { kind: "pinned", reference, ...ollamaProxyPin(pins) }
-    : noSuitablePin;
-}
-
-function ollamaProxyPin(pins: TypeBoxModule.Static<typeof AgentPinsSchema>): {
-  readonly ollamaProxyReference?: string;
-} {
-  const image = pins.components?.["ollama-proxy"]?.image;
-  return isImmutableImageReference(image) && image.startsWith(OLLAMA_PROXY_IMAGE_PREFIX)
-    ? { ollamaProxyReference: image }
-    : {};
-}
-
-function vllmImagePin(pins: unknown, release: string): V1ImagePin {
-  if (!Check(VllmPinSchema, pins)) return noSuitablePin;
-  const { image, version } = pins.components.vllm;
-  return version === release &&
-    isImmutableImageReference(image) &&
-    image.startsWith(`${RELEASE_IMAGE_PREFIX}vllm@sha256:`)
-    ? { kind: "pinned", reference: image }
-    : noSuitablePin;
-}
-
-export async function lookupV1ImagePins(
-  release: string,
-  adapter: V1Alpha1FabricHarnessKind,
-): Promise<V1ImagePins> {
-  // Never build a request URL from a value that isn't a release tag.
-  if (!isV1ReleaseTag(release)) return { agent: assetUnavailable, vllm: assetUnavailable };
-  let pins: unknown;
-  try {
-    pins = await downloadPins(release);
-  } catch {
-    return { agent: assetUnavailable, vllm: assetUnavailable };
+  if (
+    matches.size !== 1 ||
+    !isImmutableImageReference(reference) ||
+    !reference.startsWith(RELEASE_IMAGE_PREFIX)
+  ) {
+    return { kind: "no-suitable-pin" };
   }
-  if (pins === undefined) return { agent: assetUnavailable, vllm: assetUnavailable };
-  if (!Check(ReleasePinsSchema, pins) || pins.release !== release) {
-    return { agent: noSuitablePin, vllm: noSuitablePin };
-  }
-  return { agent: agentImagePin(pins, adapter), vllm: vllmImagePin(pins, release) };
+  return { kind: "pinned", reference, ...componentPins(pins) };
+}
+
+/** The release's images for the services that an export can write. */
+function componentPins(pins: TypeBoxModule.Static<typeof ReleasePinsSchema>) {
+  const pin = (name: string) => {
+    const image = pins.components?.[name]?.image;
+    const official = image?.startsWith(`${RELEASE_IMAGE_PREFIX}${name}@`);
+    return official && isImmutableImageReference(image) ? image : undefined;
+  };
+  const ollamaProxyReference = pin("ollama-proxy");
+  const vllmReference = pin("vllm");
+  return {
+    ...(ollamaProxyReference ? { ollamaProxyReference } : {}),
+    ...(vllmReference ? { vllmReference } : {}),
+  };
 }

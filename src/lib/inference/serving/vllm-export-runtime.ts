@@ -1,493 +1,92 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import os from "node:os";
-import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import" };
-import type * as TypeBoxValueModule from "typebox/value" with { "resolution-mode": "import" };
 import { dockerCapture } from "../../adapters/docker/local-model-runtime";
-import { isImmutableImageReference } from "../../config/model";
-import {
-  ManagedVllmExportServingSchema,
-  type ManagedVllmExportServing,
-  type ObservedManagedVllmRuntime,
-} from "../../domain/config/export-evidence";
-import { buildVllmServeCommand } from "../vllm-models";
-import { getGpuIndicesByName } from "../nim";
+import type { ObservedManagedVllm } from "../../domain/config/export-evidence";
+import { mapVllmService } from "../../domain/config/export-vllm-service";
+import { detectNvidiaPlatform, listGpuNames } from "../nim";
 import { buildLocalManagedVllmDockerEnv } from "../vllm-docker-env";
+import { buildVllmServeCommand } from "../vllm-models";
 import {
   getManagedInferenceVllmInstallPolicy,
   isHostLocalInferenceServingRecipe,
 } from "./adapter-registry";
-import { managedInferenceDigest } from "./catalog-integrity";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "./catalog-loader";
-import { materializeHostLocalVllmModel } from "./host-local-vllm-selection";
-import { parseServingProfileProvenance, servingProfileProvenance } from "./profile-provenance";
 import { hostLocalVllmGpuMemoryUtilization } from "./host-local-vllm-materialization";
-import type {
-  HostLocalInferenceServingRecipe,
-  ServingPreset,
-  ServingProfileProvenance,
-} from "./types";
+import { materializeHostLocalVllmModel } from "./host-local-vllm-selection";
 import {
-  HOST_LOCAL_VLLM_AUTH_LABEL,
-  HOST_LOCAL_VLLM_CATALOG_LABEL,
   HOST_LOCAL_VLLM_CONTAINER_NAME,
   HOST_LOCAL_VLLM_MANAGED_LABEL,
-  HOST_LOCAL_VLLM_PRESET_DIGEST_LABEL,
-  HOST_LOCAL_VLLM_PRESET_LABEL,
-  HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL,
-  HOST_LOCAL_VLLM_RECIPE_LABEL,
-  recoverHostLocalManagedVllmEndpoint,
-  type RecoverHostLocalManagedVllmOptions,
 } from "./vllm-host-local-lifecycle";
-import { validateManagedVllmBridgeHost } from "./vllm-host-local-network";
 
-const { Type } = require("typebox") as typeof TypeBoxModule;
-const { Check } = require("typebox/value") as typeof TypeBoxValueModule;
-const MAX_INSPECTION_BYTES = 64 * 1024;
-const INSPECTION_TIMEOUT_MS = 5_000;
-const Id = Type.String({ pattern: "^[a-f0-9]{64}$" });
-const ImageId = Type.String({ pattern: "^sha256:[a-f0-9]{64}$" });
-const Text = Type.String({ maxLength: 8192 });
-const ImageSchema = Type.Object(
-  {
-    Id: ImageId,
-    Os: Type.Literal("linux"),
-    Architecture: Type.Enum(["amd64", "arm64"]),
-    Environment: Type.Array(Text, { maxItems: 128 }),
-  },
-  { additionalProperties: false },
-);
-const NetworkSchema = Type.Object(
-  {
-    Id,
-    Name: Type.Literal("openshell-docker"),
-    Driver: Type.Literal("bridge"),
-    Config: Type.Array(Type.Object({ Gateway: Text, Subnet: Text }), { minItems: 1, maxItems: 1 }),
-  },
-  { additionalProperties: false },
-);
-const ContainerSchema = Type.Object(
-  {
-    Id,
-    Name: Type.Literal("/nemoclaw-vllm"),
-    Image: ImageId,
-    StartedAt: Type.String({ minLength: 1, maxLength: 64 }),
-    Matches: Type.Literal(true),
-    State: Type.Object({ Running: Type.Literal(true) }),
-    Config: Type.Object({
-      Env: Type.Array(Type.String({ pattern: "^VLLM_API_KEY=[a-f0-9]{64}$" }), {
-        minItems: 1,
-        maxItems: 1,
-      }),
-      Labels: Type.Record(Type.String(), Type.String({ maxLength: 512 })),
-    }),
-    NetworkSettings: Type.Object({
-      Ports: Type.Object(
-        {
-          "8000/tcp": Type.Array(Type.Object({ HostIp: Text, HostPort: Text }), {
-            minItems: 2,
-            maxItems: 2,
-          }),
-        },
-        { additionalProperties: false },
-      ),
-    }),
-  },
-  { additionalProperties: false },
-);
+const NOT_MANAGED =
+  "NemoClaw did not start the vLLM server behind this sandbox, or its container is not running. The export supports only vLLM that NemoClaw started.";
+const UNKNOWN_LAUNCH =
+  "This vLLM server does not run with the settings of a one-machine model in this version's model list. Custom arguments, older settings, and models that run on two machines are not supported.";
 
-export interface VllmExportRuntimeOptions {
-  readonly capture?: typeof dockerCapture;
-  readonly platform?: string;
-  readonly architecture?: string;
-  readonly homeDirectory?: string;
-  readonly stationGpuIndices?: () => readonly number[];
-  /** Test seam; production authentication remains inside the existing lifecycle owner. */
-  readonly authentication?: Pick<RecoverHostLocalManagedVllmOptions, "stateDir" | "loadApiKey">;
+/** The container's environment holds the API key, so the format leaves the environment out. */
+const CONTAINER_FORMAT = `{"id":{{json .Id}},"startedAt":{{json .State.StartedAt}},"running":{{json .State.Running}},"managed":{{json (index .Config.Labels "${HOST_LOCAL_VLLM_MANAGED_LABEL}")}},"image":{{json .Config.Image}},"command":{{json .Config.Cmd}},"ports":{{json .NetworkSettings.Ports}},"gpus":{{json .HostConfig.DeviceRequests}}}`;
+
+interface VllmContainer {
+  readonly id: string;
+  readonly startedAt: string;
+  readonly running: boolean;
+  readonly managed: string;
+  readonly image: string;
+  readonly command: readonly string[] | null;
+  readonly ports: Readonly<Record<string, readonly { HostPort: string }[] | null>>;
+  readonly gpus: readonly { DeviceIDs: readonly string[] | null }[] | null;
 }
 
-function fail(): never {
-  throw new Error("The managed vLLM runtime could not be verified for export.");
-}
-
-function parse<T extends TypeBoxModule.Type.TSchema>(
-  source: string,
-  schema: T,
-): TypeBoxModule.Type.Static<T> {
-  if (!source || Buffer.byteLength(source) > MAX_INSPECTION_BYTES) fail();
-  const value: unknown = JSON.parse(source);
-  if (!Check(schema, value)) fail();
-  return value;
-}
-
-function equalJson(expression: string, expected: unknown): string {
-  // Go quoted strings contain only validated catalog/image data, never credentials.
-  return `(eq (json ${expression}) ${JSON.stringify(JSON.stringify(expected))})`;
-}
-
-function emptyArray(expression: string): string {
-  return `(or ${equalJson(expression, null)} ${equalJson(expression, [])})`;
-}
-
-function recordedLaunchCatalog(
-  recorded: ServingProfileProvenance | undefined,
-  current: ServingProfileProvenance,
-): string | undefined {
-  if (recorded === undefined) return undefined;
-  const parsed = parseServingProfileProvenance(recorded);
-  // A CLI upgrade changes the catalog digest even when the serving profile is identical.
-  // Match the recorded launch catalog against the authenticated receipt below.
-  if (!parsed || !isDeepStrictEqual(parsed, { ...current, catalogDigest: parsed.catalogDigest })) {
-    fail();
-  }
-  return parsed.catalogDigest;
-}
-
-function expectedRuntime(
-  recorded: ServingProfileProvenance | undefined,
-  presetId: string,
-  architecture: string,
-) {
-  const catalog = loadServingCatalog();
-  const current = servingProfileProvenance(catalog, presetId);
-  const recordedCatalogDigest = recordedLaunchCatalog(recorded, current);
-  const preset = catalog.presets.find(({ metadata }) => metadata.id === current.preset.id);
-  const recipe = loadManagedInferenceCatalog().recipes.find(
-    ({ metadata }) => metadata.id === current.recipe.id,
+function inspectContainer(): VllmContainer | undefined {
+  const output = dockerCapture(
+    ["container", "inspect", "--format", CONTAINER_FORMAT, HOST_LOCAL_VLLM_CONTAINER_NAME],
+    { env: buildLocalManagedVllmDockerEnv(), ignoreError: true, timeout: 5_000 },
   );
-  if (!preset || !recipe || !isHostLocalInferenceServingRecipe(recipe)) fail();
-  const imageRef = current.runtimeImage;
-  const installPolicy = preset.spec.plan.installPolicyRef;
-  const directInstall = installPolicy
-    ? getManagedInferenceVllmInstallPolicy(installPolicy)
-    : recipe.spec.serve.directInstall;
-  if (
-    current.preset.supportState === "disabled" ||
-    recipe.spec.runtime.architecture !== architecture ||
-    recipe.spec.runtime.ipcMode !== "host" ||
-    !directInstall ||
-    directInstall.authentication !== "bearer" ||
-    !directInstall.fixedArguments ||
-    !directInstall.catalogReceipt ||
-    recipe.spec.runtime.temporaryFilesystems.length !== 0 ||
-    recipe.spec.runtime.devices.length !== 0 ||
-    recipe.spec.runtime.gpuRequest !== "all" ||
-    !isImmutableImageReference(imageRef)
-  )
-    fail();
-  const model = materializeHostLocalVllmModel(
-    recipe,
-    directInstall,
-    preset.spec.plan.platform ?? "linux",
-  );
-  return {
-    current,
-    recordedCatalogDigest,
-    preset,
-    recipe,
-    imageRef,
-    runtimeRecipeDigest: managedInferenceDigest(recipe),
-    command: buildVllmServeCommand(model, {}),
-    contextTokens: model.maxModelLen,
-  };
+  return output ? (JSON.parse(output) as VllmContainer) : undefined;
 }
 
-function exportHardware(
-  preset: ServingPreset,
-  recipe: HostLocalInferenceServingRecipe,
-): ManagedVllmExportServing["hardware"] {
-  const { runtime } = recipe.spec;
-  const platform = preset.spec.plan.platform;
-  if (runtime.architecture === "arm64") {
-    if (platform === "station") return { profile: "dgx-station" };
-    if (platform === "spark") return { profile: "dgx-spark" };
-    if (platform === "n1x") return { profile: "rtx-spark" };
-    fail();
+/**
+ * The catalog recipe that Classic launched the container from. Classic labels a container with its
+ * recipe only when it uses an API key, so the image and the launch command select the recipe.
+ */
+function launchedRecipe({ image, command }: VllmContainer) {
+  const { recipes } = loadManagedInferenceCatalog();
+  for (const { spec } of loadServingCatalog().presets) {
+    const { recipeRef, installPolicyRef, platform = "linux" } = spec.plan;
+    const recipe = recipes.find(({ metadata }) => metadata.id === recipeRef);
+    if (!recipe || !isHostLocalInferenceServingRecipe(recipe)) continue;
+    const install = installPolicyRef
+      ? getManagedInferenceVllmInstallPolicy(installPolicyRef)
+      : recipe.spec.serve.directInstall;
+    if (!install || recipe.spec.runtime.image !== image) continue;
+    const model = materializeHostLocalVllmModel(recipe, install, platform);
+    if (buildVllmServeCommand(model, {}) === command?.at(-1)) {
+      return { recipe, keyless: install.authentication === "none" };
+    }
   }
-  const driver = preset.spec.requirements?.all.find(
-    (requirement) =>
-      "readiness" in requirement && requirement.readiness.id === "host.gpu.driver_version",
-  );
-  if (
-    !driver ||
-    !("readiness" in driver) ||
-    !("comparison" in driver.readiness) ||
-    driver.readiness.comparison.operator !== "version-at-least" ||
-    !runtime.minimumGpuMemoryBytes
-  )
-    fail();
-  return {
-    architecture: "amd64",
-    minComputeCapability: runtime.minimumComputeCapability,
-    minGpuMemoryBytes: runtime.minimumGpuMemoryBytes,
-    minDriverMajor: Number(driver.readiness.comparison.value.split(".")[0]),
-  };
+  return undefined;
 }
 
-function exportSettings(expected: ReturnType<typeof expectedRuntime>) {
-  const { recipe } = expected;
-  const args = new Map(recipe.spec.serve.arguments.map(({ name, value }) => [name, value]));
-  const omitted = new Set(args.keys());
-  const take = (name: string) => {
-    omitted.delete(name);
-    return args.get(name);
-  };
-  const integer = (name: string) => {
-    const value = take(name);
-    if (value === undefined && !args.has(name)) return undefined;
-    if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/u.test(value))) fail();
-    const result = Number(value);
-    if (!Number.isSafeInteger(result)) fail();
-    return result;
-  };
-  const parser = (name: string) => {
-    const value = take(name);
-    if (value !== undefined && typeof value !== "string") fail();
-    return value;
-  };
-  const toolParser = parser("--tool-call-parser");
-  const reasoningParser = parser("--reasoning-parser");
-  const maxSequences = integer("--max-num-seqs");
-  const batchTokens = integer("--max-num-batched-tokens");
-  const speculativeTokens = integer("--spec-tokens") ?? 0;
-  const mambaBackend = args.get("--mamba-backend") === "flashinfer" ? "flashinfer" : undefined;
-  if (mambaBackend) omitted.delete("--mamba-backend");
-  const enforceEager = args.has("--enforce-eager");
-  if (toolParser) omitted.delete("--enable-auto-tool-choice");
-  if (args.get("--spec-method") === "mtp") omitted.delete("--spec-method");
-  for (const name of ["--max-model-len", "--gpu-memory-utilization", "--enforce-eager"])
-    omitted.delete(name);
-  const mediaLimits = args.get("--limit-mm-per-prompt");
-  return {
-    settings: {
-      contextTokens: expected.contextTokens,
-      ...(maxSequences === undefined ? {} : { maxSequences }),
-      ...(batchTokens === undefined ? {} : { batchTokens }),
-      startupTimeoutSeconds: recipe.spec.readiness.timeoutSeconds,
-      speculativeTokens,
-      ...(mambaBackend ? { mambaBackend } : {}),
-      ...(toolParser ? { toolParser } : {}),
-      ...(reasoningParser ? { reasoningParser } : {}),
-      enforceEager,
-      gpuMemoryUtilization: hostLocalVllmGpuMemoryUtilization(recipe),
-    },
-    unmappedArguments: [...omitted],
-    ...(typeof mediaLimits === "string" ? { mediaLimits: JSON.parse(mediaLimits) as unknown } : {}),
-  };
-}
-
-function containerFormat(
-  expected: ReturnType<typeof expectedRuntime>,
-  image: TypeBoxModule.Type.Static<typeof ImageSchema>,
-  homeDirectory: string,
-  gpuDevices: readonly string[] | undefined,
-): string {
-  const { runtime } = expected.recipe.spec;
-  // Compare image defaults in Docker. A modified container environment never leaves the daemon,
-  // except for the single managed key consumed by the existing private authentication verifier.
-  const environmentCheck = image.Environment.map(
-    (value) =>
-      `{{$found := false}}{{range .Config.Env}}{{if eq . ${JSON.stringify(value)}}}{{$found = true}}{{end}}{{end}}{{if not $found}}{{$environment = false}}{{end}}`,
-  ).join("");
-  const allowedEnvironmentCheck = `{{range .Config.Env}}{{$entry := .}}{{$allowed := false}}{{if eq (index (split $entry "=") 0) "VLLM_API_KEY"}}{{$allowed = true}}{{end}}{{if eq $entry ${JSON.stringify(`HF_HOME=${runtime.modelCache.target}`)}}}{{$allowed = true}}{{end}}${image.Environment.map((value) => `{{if eq $entry ${JSON.stringify(value)}}}{{$allowed = true}}{{end}}`).join("")}{{if not $allowed}}{{$environment = false}}{{end}}{{end}}`;
-  const labels = [
-    HOST_LOCAL_VLLM_AUTH_LABEL,
-    HOST_LOCAL_VLLM_CATALOG_LABEL,
-    HOST_LOCAL_VLLM_MANAGED_LABEL,
-    HOST_LOCAL_VLLM_PRESET_DIGEST_LABEL,
-    HOST_LOCAL_VLLM_PRESET_LABEL,
-    HOST_LOCAL_VLLM_RECIPE_DIGEST_LABEL,
-    HOST_LOCAL_VLLM_RECIPE_LABEL,
-    "com.nvidia.nemoclaw.vllm-role",
-  ]
-    .map(
-      (key) =>
-        `${JSON.stringify(key)}:{{json (or (index .Config.Labels ${JSON.stringify(key)}) "")}}`,
-    )
-    .join(",");
-  const ulimitCheck = [
-    ["memlock", runtime.ulimits.memlock === "unlimited" ? -1 : runtime.ulimits.memlock],
-    ["stack", runtime.ulimits.stackBytes],
-  ]
-    .map(
-      ([name, value]) =>
-        `{{$found := false}}{{range .HostConfig.Ulimits}}{{if and (eq .Name ${JSON.stringify(name)}) ${equalJson(".Hard", value)} ${equalJson(".Soft", value)}}}{{$found = true}}{{end}}{{end}}{{if not $found}}{{$ulimits = false}}{{end}}`,
-    )
-    .join("");
-  const securityOptions = '(index .HostConfig "SecurityOpt")';
-  const ulimits = '(index .HostConfig "Ulimits")';
-  const cacheRoot = path.join(homeDirectory, ".cache/huggingface");
-  const cacheTarget = runtime.modelCache.target;
-  // Docker normalizes host IPC and the current launcher/materializer cache mounts differently.
-  // Admit only the two exact managed shapes observed from those owners.
-  const conditions = [
-    `(eq (len .Config.Cmd) 2)`,
-    `(eq (index .Config.Cmd 0) "-lc")`,
-    `(eq (index .Config.Cmd 1) ${JSON.stringify(expected.command)})`,
-    equalJson(".Config.Entrypoint", ["/bin/bash"]),
-    `(eq .Config.Image ${JSON.stringify(expected.current.runtimeImage)})`,
-    `(eq .Image ${JSON.stringify(image.Id)})`,
-    `(eq .HostConfig.NetworkMode "bridge")`,
-    `(eq .HostConfig.IpcMode ${JSON.stringify(runtime.ipcMode)})`,
-    `(or ${equalJson(".HostConfig.ShmSize", runtime.sharedMemoryBytes)} ${equalJson(".HostConfig.ShmSize", 64 * 1024 * 1024)})`,
-    `(eq .HostConfig.RestartPolicy.Name "unless-stopped")`,
-    `.HostConfig.Init`,
-    `(not .HostConfig.Privileged)`,
-    emptyArray('(index .HostConfig "Devices")'),
-    emptyArray('(index .HostConfig "CapAdd")'),
-    `(or ${emptyArray(securityOptions)} ${equalJson(securityOptions, ["label=disable"])})`,
-    `(or ${equalJson(ulimits, null)} (and (eq (len ${ulimits}) 2) $ulimits))`,
-    `(or ${equalJson('(index .HostConfig "Tmpfs")', null)} ${equalJson('(index .HostConfig "Tmpfs")', {})})`,
-    equalJson(".HostConfig.Memory", 0),
-    equalJson(".HostConfig.NanoCpus", 0),
-    `(eq (len .HostConfig.DeviceRequests) 1)`,
-    equalJson("(index .HostConfig.DeviceRequests 0).Count", gpuDevices ? 0 : -1),
-    gpuDevices
-      ? equalJson("(index .HostConfig.DeviceRequests 0).DeviceIDs", gpuDevices)
-      : emptyArray("(index .HostConfig.DeviceRequests 0).DeviceIDs"),
-    equalJson("(index .HostConfig.DeviceRequests 0).Capabilities", [["gpu"]]),
-    `(eq (len .Mounts) 1)`,
-    `(eq (index .Mounts 0).Type "bind")`,
-    `(or (and (eq (index .Mounts 0).Source ${JSON.stringify(cacheRoot)}) (eq (index .Mounts 0).Destination ${JSON.stringify(cacheTarget)}) (index .Mounts 0).RW) (and (eq (index .Mounts 0).Source ${JSON.stringify(`${cacheRoot}/hub`)}) (eq (index .Mounts 0).Destination ${JSON.stringify(`${cacheTarget}/hub`)}) (not (index .Mounts 0).RW)))`,
-    "$environment",
-  ];
-  return `{{$environment := true}}{{$ulimits := true}}${environmentCheck}${allowedEnvironmentCheck}${ulimitCheck}{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"StartedAt":{{json .State.StartedAt}},"Matches":{{and ${conditions.join(" ")}}},"State":{"Running":{{json .State.Running}}},"Config":{"Labels":{${labels}},"Env":[{{range .Config.Env}}{{if eq (index (split . "=") 0) "VLLM_API_KEY"}}{{json .}}{{end}}{{end}}]},"NetworkSettings":{"Ports":{{json .NetworkSettings.Ports}}}}`;
-}
-
-function stationGpuDevices(
-  preset: ServingPreset,
-  readIndices: () => readonly number[] = () => getGpuIndicesByName(/GB300/i),
-): string[] | undefined {
-  if (preset.spec.plan.platform !== "station") return undefined;
-  const indices = readIndices();
-  const index = indices[0];
-  if (
-    indices.length !== 1 ||
-    index === undefined ||
-    !Number.isInteger(index) ||
-    index < 0 ||
-    index > 999
-  )
-    fail();
-  return [String(index)];
-}
-
-/** Read the managed runtime; authentication stays inside existing private lifecycle verification. */
-export function observeManagedVllmForExport(
-  recorded: ServingProfileProvenance | undefined,
-  options: VllmExportRuntimeOptions = {},
-): ObservedManagedVllmRuntime {
-  try {
-    const hostArch = options.architecture ?? process.arch;
-    if ((options.platform ?? process.platform) !== "linux" || !["x64", "arm64"].includes(hostArch))
-      fail();
-    const architecture = hostArch === "x64" ? "amd64" : "arm64";
-    const capture = options.capture ?? dockerCapture;
-    const env = buildLocalManagedVllmDockerEnv();
-    const inspect = (kind: string, name: string, format: string) =>
-      capture([kind, "inspect", "--format", format, name], {
-        env,
-        timeout: INSPECTION_TIMEOUT_MS,
-        maxBuffer: MAX_INSPECTION_BYTES,
-      });
-    // A label only selects a catalog entry. The second inspection must match the full
-    // launch contract, the private receipt, and the authenticated container identity.
-    const presetId =
-      recorded?.preset.id ??
-      parse(
-        inspect(
-          "container",
-          HOST_LOCAL_VLLM_CONTAINER_NAME,
-          `{{json (index .Config.Labels ${JSON.stringify(HOST_LOCAL_VLLM_PRESET_LABEL)})}}`,
-        ),
-        Type.String({ pattern: "^[a-z][a-z0-9.-]{0,199}$" }),
-      );
-    const expected = expectedRuntime(recorded, presetId, architecture);
-    const gpuDevices = stationGpuDevices(expected.preset, options.stationGpuIndices);
-    const image = parse(
-      inspect(
-        "image",
-        expected.imageRef,
-        '{"Id":{{json .Id}},"Os":{{json .Os}},"Architecture":{{json .Architecture}},"Environment":{{json .Config.Env}}}',
-      ),
-      ImageSchema,
-    );
-    if (
-      image.Architecture !== architecture ||
-      new Set(image.Environment).size !== image.Environment.length ||
-      image.Environment.some((value) => value.startsWith("VLLM_API_KEY="))
-    )
-      fail();
-    const network = parse(
-      inspect(
-        "network",
-        "openshell-docker",
-        '{"Id":{{json .Id}},"Name":{{json .Name}},"Driver":{{json .Driver}},"Config":{{json .IPAM.Config}}}',
-      ),
-      NetworkSchema,
-    );
-    const bridge = validateManagedVllmBridgeHost(network.Config[0]!.Gateway);
-    const row = parse(
-      inspect(
-        "container",
-        HOST_LOCAL_VLLM_CONTAINER_NAME,
-        containerFormat(expected, image, options.homeDirectory ?? os.homedir(), gpuDevices),
-      ),
-      ContainerSchema,
-    );
-    const recovered = recoverHostLocalManagedVllmEndpoint({
-      ...options.authentication,
-      dockerInspect: () => JSON.stringify([row]),
-      resolveBridgeHost: () => bridge,
-    });
-    if (!recovered?.serving || recovered.containerId !== row.Id || row.Image !== image.Id) fail();
-    const launch = recovered.serving;
-    if (
-      (expected.recordedCatalogDigest !== undefined &&
-        launch.catalogDigest !== expected.recordedCatalogDigest) ||
-      launch.presetId !== expected.current.preset.id ||
-      launch.presetDigest !== expected.current.preset.digest ||
-      launch.recipeId !== expected.current.recipe.id ||
-      launch.recipeDigest !== expected.runtimeRecipeDigest
-    )
-      fail();
-    const hostPort = Number(new URL(recovered.baseUrl).port);
-    const sharedMemoryGiB = expected.recipe.spec.runtime.sharedMemoryBytes / 2 ** 30;
-    const serving = {
-      backend: "vllm",
-      catalogDigest: launch.catalogDigest,
-      profile: { id: expected.current.preset.id, digest: expected.current.preset.digest },
-      recipe: { id: expected.current.recipe.id, digest: expected.current.recipe.digest },
-      model: { ...expected.current.model, servedName: expected.recipe.spec.model.servedName },
-      runtime: { image: { ref: expected.imageRef } },
-      hostPort,
-      hardware: exportHardware(expected.preset, expected.recipe),
-      container: {
-        ipc: "host",
-        ...(sharedMemoryGiB >= 1 ? { sharedMemoryGiB } : {}),
-        ...(gpuDevices ? { gpuDevices } : {}),
-      },
-      ...exportSettings(expected),
-    };
-    if (
-      !Check(ManagedVllmExportServingSchema, serving) ||
-      !isDeepStrictEqual(expected.current.model, {
-        id: expected.recipe.spec.model.id,
-        revision: expected.recipe.spec.model.revision,
-      })
-    )
-      fail();
-    return {
-      serving,
-      containerId: row.Id,
-      imageId: row.Image,
-      networkId: network.Id,
-      startedAt: row.StartedAt,
-    };
-  } catch {
-    fail();
-  }
+/** Read the vLLM server that Classic runs and map it to a v1 service, or say why v1 cannot. */
+export function observeManagedVllmForExport(): ObservedManagedVllm {
+  const container = inspectContainer();
+  if (!container?.running || container.managed !== "true") return { unsupported: NOT_MANAGED };
+  const launch = launchedRecipe(container);
+  if (!launch) return { unsupported: UNKNOWN_LAUNCH };
+  const gpuNames = listGpuNames();
+  // Without a pinned GPU, the container sees every GPU and vLLM uses the first one.
+  const gpuDevices = container.gpus?.[0]?.DeviceIDs ?? (gpuNames.length > 1 ? ["0"] : undefined);
+  const mapped = mapVllmService({
+    ...launch,
+    platform: detectNvidiaPlatform(),
+    gpuNames,
+    gpuDevices,
+    gpuMemoryUtilization: hostLocalVllmGpuMemoryUtilization(launch.recipe),
+    trustRemoteCode: container.command?.at(-1)?.includes("--trust-remote-code") === true,
+    port: Number(container.ports["8000/tcp"]?.[0]?.HostPort),
+  });
+  return "unsupported" in mapped
+    ? mapped
+    : { ...mapped, containerId: container.id, startedAt: container.startedAt };
 }

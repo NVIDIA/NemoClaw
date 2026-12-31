@@ -16,7 +16,7 @@ for tar_manifest in (DIST.parent / "node_modules/tar/package.json",
                      DIST.parent.parent / "tar/package.json"):
     if tar_manifest.is_file():
         tar_identity = json.loads(tar_manifest.read_text())
-        TAR8 = tar_identity.get("name") == "tar" and tar_identity.get("version") == "8.1.0"
+        TAR8 = tar_identity.get("name") == "tar" and tar_identity.get("version") == "8.1.6"
         break
 
 
