@@ -23,6 +23,7 @@ import {
   toolingSnapshot,
   type ToolingAgent,
 } from "../../../src/lib/domain/config/export-source-test-fixture.ts";
+import { mcpBridgeProviderType } from "../../../src/lib/domain/mcp-credential-target.ts";
 import { MINIMUM_V1_RELEASE } from "../../../src/lib/domain/config/v1-release.ts";
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import {
@@ -98,7 +99,7 @@ function withManagedBookingsMcp(
         name: providerName,
         id: "mcp-provider-e2e-1",
         resourceVersion: "1",
-        type: "nemoclaw-mcp-v1",
+        type: mcpBridgeProviderType(credentialEnv),
         credentialKeys: [credentialEnv],
         configKeys: [],
       },

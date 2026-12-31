@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,14 +8,13 @@ import YAML from "yaml";
 
 import { endpointlessProviderProfilePath } from "../../../adapters/openshell/provider-profile";
 import { REPOSITORY_ROOT } from "../../../core/repository-root";
+import {
+  MCP_BRIDGE_PROVIDER_TYPE,
+  mcpBridgeProviderType,
+} from "../../../domain/mcp-credential-target";
 import { validateMcpCredentialEnvName } from "../mcp-bridge-validation";
 
-export const MCP_BRIDGE_PROVIDER_TYPE = "nemoclaw-mcp-v1";
-
-/** A profile declares one credential name without deriving identity from its secret. */
-export function mcpBridgeProviderType(credential: string): string {
-  return `${MCP_BRIDGE_PROVIDER_TYPE}-${createHash("sha256").update(credential).digest("hex").slice(0, 32)}`;
-}
+export { MCP_BRIDGE_PROVIDER_TYPE, mcpBridgeProviderType };
 
 export async function withMcpBridgeProviderProfile<T>(
   credential: string,
