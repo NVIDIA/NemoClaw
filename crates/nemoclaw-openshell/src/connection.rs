@@ -76,16 +76,15 @@ pub fn client(
 ) -> Result<OpenShellClient, ObservationError> {
     let endpoint = connection.endpoint.as_str();
     nemoclaw_backend::validate_endpoint(endpoint, true).map_err(|_| ObservationError::Query)?;
-    if endpoint.starts_with("http:")
-        && (connection.credential_env.is_some() || connection.tls.is_some())
-    {
+    let url = url::Url::parse(endpoint).map_err(|_| ObservationError::Query)?;
+    if url.scheme() == "http" && (connection.credential_env.is_some() || connection.tls.is_some()) {
         return Err(ObservationError::Authentication);
     }
     let mut channel = Channel::from_shared(endpoint.to_owned())
         .map_err(|_| ObservationError::Transport)?
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(90));
-    if endpoint.starts_with("https:") {
+    if url.scheme() == "https" {
         let mut tls = ClientTlsConfig::new().with_native_roots();
         if let Some(references) = &connection.tls {
             // A CA alone pins the gateway's certificate without a client
@@ -398,6 +397,60 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "cannot read the CA file that tls.ca names"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_uppercase_http_scheme_still_refuses_credentials_and_tls() {
+        let with_token = Connection {
+            endpoint: "HTTP://127.0.0.1:8080".into(),
+            credential_env: Some("TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            client(&with_token, &Paths("secret-sentinel")).err(),
+            Some(ObservationError::Authentication),
+        );
+        let with_tls = Connection {
+            endpoint: "HTTP://127.0.0.1:8080".into(),
+            tls: Some(TlsFiles {
+                ca_env: "CA".into(),
+                identity: None,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            client(&with_tls, &Paths("/nonexistent/sentinel-path.pem")).err(),
+            Some(ObservationError::Authentication),
+        );
+    }
+
+    #[tokio::test]
+    async fn an_uppercase_https_scheme_applies_the_configured_tls_files() {
+        let connection = Connection {
+            endpoint: "HTTPS://gateway.example:8443".into(),
+            tls: Some(TlsFiles {
+                ca_env: "CA".into(),
+                identity: None,
+            }),
+            ..Default::default()
+        };
+        let error = client(&connection, &Paths("/nonexistent/sentinel-path.pem"))
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "cannot read the CA file that tls.ca names"
+        );
+        assert!(
+            client(
+                &Connection {
+                    endpoint: "HTTPS://gateway.example:8443".into(),
+                    ..Default::default()
+                },
+                &Paths("unused"),
+            )
+            .is_ok()
         );
     }
 
