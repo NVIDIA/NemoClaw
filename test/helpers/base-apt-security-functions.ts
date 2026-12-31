@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+/** Debian Snapshot file for vim-common 2:9.2.0858-1 (architecture-independent). */
+export const VIM_COMMON_SNAPSHOT_FILE = "5e552af36913d2fdaa784ad7f59b7f93589439a5";
+
 type DebianArchitecture = "amd64" | "arm64";
 
 export const BASE_APT_SECURITY_HASHES: Record<
@@ -101,7 +104,7 @@ export function baseAptSecurityFunctions(architecture: DebianArchitecture): stri
       `    */libo/libonig/libonig5_6.9.9-1+b1_${architecture}.deb) [[ "\${15##*/}" == "libonig5.deb" ]] ;;`,
       `    */j/jq/libjq1_1.8.2-1_${architecture}.deb) [[ "\${15##*/}" == "libjq1.deb" ]] ;;`,
       `    */j/jq/jq_1.8.2-1_${architecture}.deb) [[ "\${15##*/}" == "jq.deb" ]] ;;`,
-      '    */v/vim/vim-common_9.2.0858-1_all.deb) [[ "${15##*/}" == "vim-common.deb" ]] ;;',
+      `    https://snapshot.debian.org/file/${VIM_COMMON_SNAPSHOT_FILE}) [[ "\${15##*/}" == "vim-common.deb" ]] ;;`,
       `    https://snapshot.debian.org/file/${hashes.vimTinySnapshotFile}) [[ "\${15##*/}" == "vim-tiny.deb" ]] ;;`,
       "    *) return 64 ;;",
       "  esac",

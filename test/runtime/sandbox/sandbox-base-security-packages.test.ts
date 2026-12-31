@@ -18,6 +18,7 @@ import {
 import {
   BASE_APT_SECURITY_HASHES,
   baseAptSecurityFunctions,
+  VIM_COMMON_SNAPSHOT_FILE,
 } from "../../helpers/base-apt-security-functions";
 import { dockerRunCommandBetween, runLoggedDockerShell } from "../../helpers/dockerfile-run-shell";
 import { stagePipSecurityFixture } from "../../helpers/pip-security-fixture";
@@ -477,7 +478,7 @@ describe("sandbox base security packages", () => {
           `download https://snapshot-cloudflare.debian.org/archive/debian/20260811T082421Z/pool/main/e/expat/libexpat1_2.8.3-1_${architecture}.deb`,
         );
         expect(calls).toContain(
-          "download https://deb.debian.org/debian/pool/main/v/vim/vim-common_9.2.0858-1_all.deb",
+          `download https://snapshot.debian.org/file/${VIM_COMMON_SNAPSHOT_FILE}`,
         );
         expect(calls).toContain(
           `download https://snapshot.debian.org/file/${BASE_APT_SECURITY_HASHES[architecture].vimTinySnapshotFile}`,
@@ -499,7 +500,7 @@ describe("sandbox base security packages", () => {
           `libonig5_6.9.9-1+b1_${architecture}.deb`,
           `libjq1_1.8.2-1_${architecture}.deb`,
           `jq_1.8.2-1_${architecture}.deb`,
-          "vim-common_9.2.0858-1_all.deb",
+          VIM_COMMON_SNAPSHOT_FILE,
           BASE_APT_SECURITY_HASHES[architecture].vimTinySnapshotFile,
         ]);
         expect(prepared.debianSecurityDebs).not.toBe(prepared.nativeSecurityDebs);
