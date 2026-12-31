@@ -27,15 +27,9 @@ const SIZE_LIMIT: usize = 256 << 20;
 /// The artifact's bytes from [`DIRECTORY`], or downloaded over HTTPS, checked
 /// against its pinned SHA-256, and kept there.
 pub async fn download(artifact: &Artifact) -> Result<Vec<u8>> {
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .no_proxy()
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|error| format!("cannot create the download client: {error}"))?;
     Downloads {
         directory: DIRECTORY.into(),
-        client,
+        client: https_client,
         require_https: true,
         retry: RETRY,
     }
@@ -43,9 +37,20 @@ pub async fn download(artifact: &Artifact) -> Result<Vec<u8>> {
     .await
 }
 
+fn https_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|error| format!("cannot create the download client: {error}"))
+}
+
 struct Downloads {
     directory: PathBuf,
-    client: reqwest::Client,
+    /// Creates the client, only for a file that isn't kept yet: on Linux,
+    /// creating one loads the system's CA certificates, and fails without any.
+    client: fn() -> Result<reqwest::Client>,
     /// Refuse origins other than HTTPS; only tests' loopback fixtures don't.
     require_https: bool,
     retry: Retry,
@@ -114,7 +119,8 @@ impl Downloads {
         if self.require_https && !artifact.url.starts_with("https://") {
             return Err("artifact origin must use HTTPS".into());
         }
-        let bytes = self.fetch(&artifact.url).await?;
+        let client = (self.client)()?;
+        let bytes = self.fetch(&client, &artifact.url).await?;
         if crate::hex(&Sha256::digest(&bytes)) != artifact.sha256 {
             return Err("downloaded artifact failed its immutable checksum".into());
         }
@@ -123,11 +129,11 @@ impl Downloads {
         Ok(bytes)
     }
 
-    async fn fetch(&self, url: &str) -> Result<Vec<u8>> {
+    async fn fetch(&self, client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
         let failed = |error: reqwest::Error| format!("cannot download {url}: {error}");
         let mut attempt = 1;
         let mut response = loop {
-            let response = self.client.get(url).send().await.map_err(failed)?;
+            let response = client.get(url).send().await.map_err(failed)?;
             let status = response.status();
             if (status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error())
                 && attempt < self.retry.attempts
@@ -237,7 +243,12 @@ mod tests {
     fn downloads(directory: &Path) -> Downloads {
         Downloads {
             directory: directory.to_owned(),
-            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            client: || {
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .build()
+                    .map_err(|error| error.to_string())
+            },
             require_https: false,
             retry: Retry {
                 attempts: 4,
@@ -252,6 +263,22 @@ mod tests {
             url: server.url.clone(),
             sha256: crate::hex(&Sha256::digest(body)),
         }
+    }
+
+    #[tokio::test]
+    async fn a_kept_artifact_is_served_when_no_download_client_can_be_created() {
+        let directory = tempfile::tempdir().unwrap();
+        let body = b"kept artifact";
+        let artifact = Artifact {
+            url: "https://downloads.invalid/artifact".into(),
+            sha256: crate::hex(&Sha256::digest(body)),
+        };
+        fs::write(directory.path().join(&artifact.sha256), body).unwrap();
+        let downloads = Downloads {
+            client: || Err("No CA certificates were loaded from the system".into()),
+            ..downloads(directory.path())
+        };
+        assert_eq!(downloads.get(&artifact).await, Ok(body.to_vec()));
     }
 
     #[tokio::test]
