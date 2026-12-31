@@ -404,6 +404,7 @@ The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.
 The managed vLLM export becomes a `vllm` service with the model, the serving settings, and the v1 `hardware` profile of the machine that runs the export.
 Deploy it on a machine with the same GPU, or change `hardware` first.
+When the service has `container.gpuDevices`, check that it names the correct GPU on the destination machine, and change or remove it if it doesn't.
 The service always uses `authentication: bearer` with a key that v1 creates, and the export never includes the Classic key.
 Values above v1's limits become v1's maximum, and the export report lists each change.
 The export doesn't write a v1 `recipe`, because v1 accepts either `hardware` or `recipe`.

@@ -45,6 +45,7 @@ it.each([
   "test/e2e/live/gpu-e2e.test.ts",
   "tools/e2e/target-catalogue.mts",
   ".github/workflows/e2e.yaml",
+  "src/lib/domain/config/export-vllm-service.ts",
 ])("keeps changed-file selection complete for %s", (changedFile) => {
   const plan = buildE2eWorkflowPlan({}, { changedFiles: [changedFile] });
   const selected = Object.values(plan.catalogueMatrices).flatMap((rows) =>
