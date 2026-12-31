@@ -16,11 +16,19 @@ import {
   snapshotEnv,
   tempFiles,
 } from "../../../../test/helpers/rebuild-flow-generic-harness";
-import { makePreparedRecoveryManifest } from "./rebuild-flow-test-fixtures";
+import {
+  customProviderRebuildEntry,
+  makePreparedRecoveryManifest,
+} from "./rebuild-flow-test-fixtures";
 import { HERMES_API_PORT_ENV, resolveOnboardHermesApiPort } from "../../onboard/hermes-api-port";
 import { enforceRemovedImmutabilityMigrationBoundary } from "../../state/migrations/removed-immutability";
 import type { SandboxRuntimeSnapshot } from "../../state/registry/runtime-snapshot";
-import { openClawLifecycle, registry } from "../../../../test/helpers/rebuild-flow-harness";
+import {
+  registry,
+  rebuildOnboardDependencies,
+  openClawLifecycle,
+  sandboxList,
+} from "../../../../test/helpers/rebuild-flow-harness";
 
 const enforceRemovedImmutabilityMigrationBoundaryReal = enforceRemovedImmutabilityMigrationBoundary;
 
@@ -42,6 +50,43 @@ function dockerGpuRuntimeSnapshot(device = "nvidia.com/gpu=0"): SandboxRuntimeSn
 
 describe("rebuildSandbox flow: lifecycle", () => {
   installRebuildFlowTestHooks();
+
+  it.each(["verified", "denied"])(
+    "rebinds outer restored inference before final start: %s",
+    async (state) => {
+      const harness = createRebuildFlowHarness();
+      const refresh = vi
+        .spyOn(rebuildOnboardDependencies, "refreshRestoredRegisteredOpenclawInferenceRoute")
+        .mockImplementation(async () => {
+          await (state === "denied"
+            ? Promise.reject(new Error("binding changed"))
+            : Promise.resolve());
+        });
+      const result = await harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }).then(
+        () => "ready",
+        () => "refused",
+      );
+      expect(result).toBe(state === "verified" ? "ready" : "refused");
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(refresh).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "alpha", gatewayName: "nemoclaw" }),
+        undefined,
+        registry.getSandbox,
+      );
+      expect(harness.restoreSandboxStateSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        refresh.mock.invocationCallOrder[0]!,
+      );
+      expect(harness.finishOpenClawMaintenanceWindowSpy).toHaveBeenCalledTimes(
+        state === "verified" ? 1 : 0,
+      );
+      expect(
+        vi.mocked(openClawLifecycle.abortUnregisteredOpenClawPostRestoreDoctor),
+      ).toHaveBeenCalledTimes(state === "denied" ? 1 : 0);
+      expect(refresh.mock.invocationCallOrder[0]).toBeLessThan(
+        harness.finishOpenClawMaintenanceWindowSpy.mock.invocationCallOrder[0] ?? Infinity,
+      );
+    },
+  );
 
   it.each([undefined, "/srv/nemoclaw/recreated-gateway"])(
     "uses the recorded gateway directory during rebuild unless explicitly overridden (%s)",
@@ -925,26 +970,36 @@ describe("rebuildSandbox flow: lifecycle", () => {
     expect(harness.removeSandboxRegistryEntryWithReceiptSpy).not.toHaveBeenCalled();
   });
 
-  it("disposes the base-image handoff when live-state preflight fails (#7144)", async () => {
+  it("disposes the base-image handoff when the final live-state preflight fails (#7144)", async () => {
     const disposeImageRef = vi.fn(() => true);
+    const baseImagePreflight = {
+      ok: true,
+      imageRef: `nemoclaw-hermes-sandbox-base-local:rebuild-123-${"a".repeat(16)}-image-${"b".repeat(64)}`,
+      overrideEnvVar: "NEMOCLAW_HERMES_SANDBOX_BASE_IMAGE_REF",
+      disposeImageRef,
+    };
     const harness = createRebuildFlowHarness({
-      sandboxInventory: { sandboxes: [] },
       reconciledSandboxGatewayState: {
         state: "unknown",
         output: "indeterminate",
       },
-      baseImagePreflight: {
-        ok: true,
-        imageRef: `nemoclaw-hermes-sandbox-base-local:rebuild-123-${"a".repeat(16)}-image-${"b".repeat(64)}`,
-        overrideEnvVar: "NEMOCLAW_HERMES_SANDBOX_BASE_IMAGE_REF",
-        disposeImageRef,
-      },
+      baseImagePreflight,
+    });
+    harness.ensureRebuildAgentBaseImageSpy.mockImplementationOnce(() => {
+      // The initial observation succeeds; lose the source only after acquiring the image lease.
+      vi.mocked(sandboxList.captureSandboxListWithGatewayRecovery).mockResolvedValue({
+        result: { ok: true, value: { sandboxes: [] } },
+        recoveryAttempted: false,
+        recoverySucceeded: false,
+      });
+      return baseImagePreflight;
     });
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
     ).rejects.toThrow("Could not confirm live state");
 
+    expect(harness.ensureRebuildAgentBaseImageSpy).toHaveBeenCalledOnce();
     expect(disposeImageRef).toHaveBeenCalledOnce();
     expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
     expect(harness.onboardSpy).not.toHaveBeenCalled();
@@ -975,9 +1030,8 @@ describe("rebuildSandbox flow: lifecycle", () => {
       const harness = createRebuildFlowHarness({
         applyPreset: () => true,
         sandboxEntry: {
-          provider: "compatible-endpoint",
+          ...customProviderRebuildEntry("https://compatible.example.test/v1"),
           model: "reasoning-model",
-          endpointUrl: "https://compatible.example.test/v1",
           compatibleEndpointReasoning: "true",
           compatibleEndpointReasoningEffort: "high",
           mcp: { bridges: { github: mcpEntry } },

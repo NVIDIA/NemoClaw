@@ -7,7 +7,6 @@ import {
   isNativeGpuCreatePreBuildRejection,
 } from "../adapters/openshell/sandbox-lifecycle-cli";
 import {
-  canFallbackToDockerGpuCompatibility,
   type DockerGpuRoutePlan,
   initialDockerGpuRoute,
   type SelectedDockerGpuRoute,
@@ -21,6 +20,46 @@ import {
   MAX_CLEANUP_ATTEMPTS,
   STABLE_ABSENCE_CHECKS,
 } from "./sandbox-gpu-fallback-constants";
+
+import {
+  DOCKER_GPU_PATCH_STOP_TIMEOUT_MS,
+  DOCKER_GPU_PATCH_TIMEOUT_MS,
+} from "./docker-gpu-patch-constants";
+import type { DockerGpuPatchDeps } from "./docker-gpu-patch-types";
+
+export function requireCompatibilityLifecycleCommand(
+  action: "start" | "stop",
+  sandboxName: string,
+  gatewayName: string,
+  deps: { runOpenshell: NonNullable<DockerGpuPatchDeps["runOpenshell"]> },
+): void {
+  const result = deps.runOpenshell(["sandbox", action, "-g", gatewayName, sandboxName], {
+    ignoreError: true,
+    killProcessTreeOnTimeout: true,
+    killSignal: "SIGKILL",
+    suppressOutput: true,
+    // Lifecycle commands wait for a state transition, unlike readiness reads.
+    timeout: action === "stop" ? DOCKER_GPU_PATCH_STOP_TIMEOUT_MS : DOCKER_GPU_PATCH_TIMEOUT_MS,
+  });
+  if (Number(result.status ?? 1) !== 0 || result.error || ("signal" in result && result.signal)) {
+    // Keep native output private while retaining the reason needed to diagnose
+    // a failed cutover. In particular, a timed-out mutation is not a rejection.
+    let outcome = "missing exit status";
+    if (result.error) {
+      outcome =
+        "code" in result.error && result.error.code === "ETIMEDOUT"
+          ? "command timed out"
+          : "process error";
+    } else if ("signal" in result && result.signal) {
+      outcome = "terminated by signal";
+    } else if (Number.isSafeInteger(result.status)) {
+      outcome = `exit status ${result.status}`;
+    }
+    throw new Error(
+      `OpenShell could not ${action} sandbox '${sandboxName}' for the exact compatibility cutover (${outcome}).`,
+    );
+  }
+}
 
 export type SandboxGpuCreateFailureStage = "create" | "readiness" | "gpu-proof";
 
@@ -271,69 +310,23 @@ export async function cleanupNativeGpuFailureForFallback(
 export type SandboxGpuCreatePlanDeps<T> = {
   runAttempt(route: SelectedDockerGpuRoute): Promise<SandboxGpuCreateAttemptResult<T>>;
   captureNativeFailure?(failure: SandboxGpuCreateAttemptFailure): void;
-  cleanupNativeFailure(
-    failure: SandboxGpuCreateAttemptFailure,
-  ): NativeGpuFallbackCleanupResult | Promise<NativeGpuFallbackCleanupResult>;
-  /** Validate and render the retry without mutating host or process state. */
-  prepareCompatibilityAttempt(failure: SandboxGpuCreateAttemptFailure): void | Promise<void>;
-  /** Apply compatibility side effects only after native cleanup is proven safe. */
-  activateCompatibilityAttempt(failure: SandboxGpuCreateAttemptFailure): void | Promise<void>;
   traceEvent?(name: string, attributes?: Record<string, unknown>): void;
 };
 
-/** Execute the internal GPU strategy with at most one compatibility retry. */
+/** Run one native create attempt without a broader GPU retry. */
 export async function executeSandboxGpuCreatePlan<T>(
   plan: DockerGpuRoutePlan,
   deps: SandboxGpuCreatePlanDeps<T>,
 ): Promise<SandboxGpuCreatePlanResult<T>> {
-  const initialRoute = initialDockerGpuRoute(plan);
-  const first = await deps.runAttempt(initialRoute);
-  if (first.ok) {
-    if (first.route === "native") {
-      deps.traceEvent?.("gpu_native_success", { route: first.route });
+  const result = await deps.runAttempt(initialDockerGpuRoute(plan));
+  if (result.ok && result.route === "native") {
+    deps.traceEvent?.("gpu_native_success", { route: result.route });
+  } else if (!result.ok) {
+    try {
+      deps.captureNativeFailure?.(result);
+    } catch {
+      // Diagnostics must preserve the original create failure.
     }
-    return first;
   }
-  if (
-    first.route !== "native" ||
-    !first.fallbackEligible ||
-    !canFallbackToDockerGpuCompatibility(plan)
-  ) {
-    return first;
-  }
-
-  try {
-    deps.captureNativeFailure?.(first);
-  } catch {
-    // Diagnostics are best effort; cleanup safety remains the retry gate.
-  }
-  try {
-    await deps.prepareCompatibilityAttempt(first);
-  } catch (error) {
-    return {
-      ...first,
-      preparationRefused: error instanceof Error ? error.message : String(error),
-    };
-  }
-  const cleanup = await deps.cleanupNativeFailure(first);
-  if (!cleanup.safe) {
-    return {
-      ...first,
-      cleanupRefused: cleanup.reason ?? "native GPU cleanup could not be proven safe",
-    };
-  }
-  try {
-    await deps.activateCompatibilityAttempt(first);
-  } catch (error) {
-    return {
-      ...first,
-      preparationRefused: error instanceof Error ? error.message : String(error),
-    };
-  }
-  deps.traceEvent?.("gpu_compatibility_fallback", {
-    from_route: "native",
-    to_route: "compatibility",
-    failure_stage: first.stage,
-  });
-  return deps.runAttempt("compatibility");
+  return result;
 }

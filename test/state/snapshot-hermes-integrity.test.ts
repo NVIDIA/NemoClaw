@@ -10,6 +10,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HermesSnapshotIntegrityInputs } from "../../src/lib/state/sandbox";
 import { RUNTIME_CONFIG_GUARD } from "../helpers/hermes-restart-config-seal-fixture";
 import {
+  mutateNativeArchiveAfterRestore,
   restoreEnv,
   writeFakeOpenshell,
   writeFakeSsh,
@@ -109,7 +110,7 @@ describe("Hermes snapshot archive integrity boundary", () => {
       const running = path.join(root, "gateway-running");
       fs.writeFileSync(running, "running");
       writeNativeFile(target, ".hermes/aaa", "enumerated before kanban");
-      const statPath = path.join(root, "bin/stat");
+      const removePath = path.join(root, "bin/rm");
       const moveError = path.join(root, "move-error.log");
       fs.writeFileSync(
         path.join(root, "bin/mv"),
@@ -125,17 +126,19 @@ process.exit(result.status ?? 1);
         { mode: 0o700 },
       );
       fs.writeFileSync(
-        statPath,
+        removePath,
         `#!/usr/bin/env node
 const fs = require('node:fs');
-const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const target = process.argv.at(-1);
 if (target.endsWith('/.hermes/aaa') && fs.existsSync(${JSON.stringify(running)})) {
   fs.mkdirSync(${JSON.stringify(path.join(target, ".hermes/kanban"))}, { recursive: true });
   fs.writeFileSync(${JSON.stringify(path.join(target, ".hermes/kanban/.dispatcher.lock"))}, 'live');
 }
-console.log(fs.lstatSync(target).uid);
+const result = spawnSync('/bin/rm', process.argv.slice(2), { stdio: 'inherit' });
+process.exit(result.status ?? 1);
 `,
+        { mode: 0o700 },
       );
       // Add kanban to this archive, as in the failed public recreate.
       const manifestPath = path.join(backup, "rebuild-manifest.json");
@@ -209,16 +212,10 @@ console.log(fs.lstatSync(target).uid);
     });
   });
 
-  it("restores the verified archive and passes the next ordinary same-value config write without route projection", async () => {
-    await withArchive(async ({ root, target, backup, config, env }) => {
+  it("restores the verified archive and passes the integrity check of the next native config write", async () => {
+    await withArchive(async ({ target, backup, config, env }) => {
       // The replacement image already owns this mutable directory; restore preserves its mode.
       fs.mkdirSync(path.join(target, ".hermes"), { mode: 0o700 });
-      const strict = path.join(root, "strict");
-      fs.writeFileSync(
-        strict,
-        `${sha("fresh config")}  ${target}/.hermes/config.yaml\n${sha("fresh env")}  ${target}/.hermes/.env\n`,
-        { mode: 0o444 },
-      );
       mocks.publish.mockImplementation(async (inputs: HermesSnapshotIntegrityInputs) => {
         expect(inputs).toEqual({
           config: Buffer.from(config),
@@ -238,7 +235,6 @@ console.log(fs.lstatSync(target).uid);
               ...inputs,
               config: inputs.config.toString("base64"),
               root: target,
-              strict,
             }),
             encoding: "utf8",
             timeout: 15_000,
@@ -259,8 +255,8 @@ console.log(fs.lstatSync(target).uid);
       expect(mocks.publish).toHaveBeenCalledOnce();
       expect(fs.readFileSync(path.join(target, "workspace/marker"), "utf8")).toBe("keep me");
       expect(fs.readFileSync(path.join(target, ".hermes/config.yaml"), "utf8")).toBe(config);
-      expect(fs.readFileSync(path.join(target, ".hermes/.config-hash"))).toEqual(
-        fs.readFileSync(strict),
+      expect(fs.readFileSync(path.join(target, ".hermes/.config-hash"), "utf8")).toBe(
+        `${sha(config)}  ${target}/.hermes/config.yaml\n${sha(env)}  ${target}/.hermes/.env\n`,
       );
     });
   });
@@ -325,13 +321,7 @@ with tarfile.open(p, 'w') as tar:
       const result = await sandboxState.restoreSandboxState("alpha", backup, {
         prepareHermesIntegrity: mocks.prepare,
         authority: sandboxState.captureSnapshotRestoreAuthority(backup)!,
-        validateBeforeMutation: vi
-          .fn()
-          .mockImplementationOnce(() => undefined)
-          .mockImplementationOnce(() => undefined)
-          .mockImplementationOnce(() =>
-            fs.appendFileSync(path.join(backup, "native-home.tar"), "changed"),
-          ),
+        validateBeforeMutation: () => mutateNativeArchiveAfterRestore(backup, target),
       });
       expect(result.success).toBe(false);
       expect(result.error).toContain("Selected snapshot content changed");

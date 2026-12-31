@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Pure parsing/classification helpers shared by the common-egress-agent live
-// E2E target and its fast support tests. They own OpenClaw framing, disabled-search
-// evidence, expected-token matching and provider-validation skip classification.
+// E2E target and its PR-collected unit tests. Extracting them lets the fast
+// e2e-support project verify the OpenClaw JSON framing, Hermes response parsing,
+// expected-token matching, and pre-contract provider-validation skip
+// classification without gating on NEMOCLAW_RUN_LIVE_E2E=1.
 
 import {
   openClawAgentIncompleteTurnSignal,
@@ -25,19 +27,138 @@ import { isTransientProviderValidationFailure } from "./network-policy-transient
 
 export const COMMON_EGRESS_TEST_TIMEOUT_MS = 40 * 60_000;
 
+export const WEATHER_RESPONSE_VALIDATION_PYTHON = [
+  "import json,sys,math",
+  "d=json.load(open(sys.argv[1]))",
+  'c=d["current"]',
+  't=c["temperature_2m"]',
+  "assert type(t) in (int,float) and math.isfinite(t)",
+  'assert abs(d["latitude"]-37.7749)<0.1 and abs(d["longitude"]+122.4194)<0.1',
+  'assert isinstance(c["time"],str) and len(c["time"])>=16',
+  'assert d["current_units"]["temperature_2m"]=="°C"',
+].join("; ");
+
+interface ChatCompletionLike {
+  choices?: Array<{
+    message?: {
+      content?: unknown;
+      reasoning_content?: unknown;
+    };
+    text?: unknown;
+  }>;
+}
+
+export interface OpenClawToolTarget {
+  hostname: string;
+  protocol: "http:" | "https:";
+}
+
 export interface OpenClawToolRecord {
   name: string;
+  target?: OpenClawToolTarget;
+}
+
+type WebFetchErrorCategory =
+  | "http"
+  | "invalid-url"
+  | "invalid-max-chars"
+  | "disabled"
+  | "extraction"
+  | "fetch-failed"
+  | "other"
+  | "unknown";
+
+export interface OpenClawWebFetchResultEvidence {
+  failureSignals?: string[];
+  errorCategory?: WebFetchErrorCategory;
+  httpStatus?: number;
+  toolError?: boolean;
+  expectedContentMatches: boolean;
+  expectedUrlMatches: boolean;
+  httpSuccess: boolean;
+  maxCharsWithinLimit: boolean;
+  paired: boolean;
+  resultSuccess: boolean;
+  target?: OpenClawToolTarget;
+}
+
+export interface OpenClawPublicFetchExpectation {
+  content: string;
+  url: string;
 }
 
 export interface OpenClawToolEvidence {
   schemaVersion: 1;
+  controlTargetViolations: number;
+  compiledSearchContext?: {
+    runtimeMarkerPresent: boolean;
+    disabledSearchPresent: boolean;
+    unavailableInstructionPresent: boolean;
+    providerToolCount: number | null;
+  };
   errors: string[];
   finalStatuses: string[];
+  projectedTargetEvidence: boolean;
   providerMentions: string[];
   toolCalls: OpenClawToolRecord[];
   toolExecutions: OpenClawToolRecord[];
   toolResults: OpenClawToolRecord[];
-  webFetchResults: { httpSuccess: boolean }[];
+  unexpectedWebFetchCalls: number;
+  unexpectedWebFetchExecutions: number;
+  unexpectedWebFetchResults: number;
+  webFetchResults: OpenClawWebFetchResultEvidence[];
+}
+
+export interface PersonalPublicFetchToolEvidenceAssessment {
+  controlTargetViolations: number;
+  forbiddenProviderMentions: string[];
+  forbiddenToolNames: string[];
+  matches: boolean;
+  projectedTargetEvidence: boolean;
+  publicHttpsTargets: OpenClawToolTarget[];
+  qualifyingWebFetchResults: number;
+  unexpectedWebFetchCalls: number;
+  unexpectedWebFetchExecutions: number;
+  unexpectedWebFetchResults: number;
+  webFetchCalls: number;
+  webFetchExecutions: number;
+}
+
+export interface PersonalPublicFetchToolEvidenceArtifact {
+  schemaVersion: 1;
+  controlTargetViolations: number;
+  errorCount: number;
+  finalStatusCount: number;
+  finalSuccess: boolean;
+  forbiddenProviderMentionCount: number;
+  forbiddenToolCount: number;
+  matches: boolean;
+  projectedTargetEvidence: boolean;
+  publicHttpsTargets: OpenClawToolTarget[];
+  qualifyingWebFetchResults: number;
+  unexpectedWebFetchCalls: number;
+  unexpectedWebFetchExecutions: number;
+  unexpectedWebFetchResults: number;
+  webFetchCalls: number;
+  webFetchExecutions: number;
+  webFetchResultCounts: {
+    expectedContentMatches: number;
+    expectedUrlMatches: number;
+    httpSuccess: number;
+    maxCharsWithinLimit: number;
+    paired: number;
+    publicHttpsTarget: number;
+    resultSuccess: number;
+    total: number;
+  };
+  webFetchResultsWithinMaxChars: number;
+  webFetchDiagnostics: {
+    httpStatus: number | null;
+    toolError: boolean;
+    paired: boolean;
+    errorCategory: WebFetchErrorCategory | null;
+    failureSignals?: string[];
+  }[];
 }
 
 export interface OpenClawToolEvidenceReductionFailureArtifact {
@@ -96,6 +217,10 @@ interface OpenClawAgentAssertionResult {
   response: string;
 }
 
+interface HermesAgentAssertionResult extends OpenClawAgentAssertionResult {
+  httpStatus: string;
+}
+
 interface AgentAssertionRetryOptions {
   attempts: number;
   delayMs: (attempt: number) => number;
@@ -104,11 +229,12 @@ interface AgentAssertionRetryOptions {
   sleep?: (milliseconds: number) => Promise<void>;
 }
 
-export type OpenClawToolEvidenceArtifact = ReturnType<
-  typeof projectUnavailableSearchToolEvidenceArtifact
->;
+export type OpenClawToolEvidenceArtifact =
+  | PersonalPublicFetchToolEvidenceArtifact
+  | ReturnType<typeof projectUnavailableSearchToolEvidenceArtifact>;
 
 export interface OpenClawAgentAttemptEvidenceOptions {
+  collectToolEvidence?: boolean;
   classification: AgentAssertionAttempt;
   label: string;
   recordToolEvidenceReductionFailure: (
@@ -188,6 +314,26 @@ export function projectOpenClawAgentFailureArtifact(
   };
 }
 
+export function runHermesAgentAssertionRetry(
+  options: AgentAssertionRetryOptions,
+): Promise<BoundedRetryResult<AgentAssertionAttempt>> {
+  return runBoundedRetry({
+    operation: "common-egress.hermes-agent",
+    owner: "hermes-agent",
+    idempotence: "read-only",
+    maxAttempts: options.attempts,
+    delayMs: options.delayMs,
+    onEvidence: options.onEvidence,
+    run: options.run,
+    sleep: options.sleep,
+    classify: (value, error) => {
+      if (error !== undefined) return { outcome: "failed", failureClass: "deterministic" };
+      if (value?.passed) return { outcome: "passed" };
+      return { outcome: "failed", failureClass: value?.failureClass ?? "deterministic" };
+    },
+  });
+}
+
 export function runOpenClawAgentAssertionRetry(
   options: AgentAssertionRetryOptions & {
     recover: (attempt: AgentAssertionAttempt, attemptNumber: number) => Promise<boolean>;
@@ -222,10 +368,17 @@ export function text(result: Pick<ShellProbeResult, "stdout" | "stderr">): strin
   return [result.stdout, result.stderr].filter(Boolean).join("\n");
 }
 
-/** Reduce session activity to the bounded no-tool evidence used by C1. */
+/**
+ * Reduce OpenClaw session and trajectory JSONL to bounded proof that one
+ * successful paired web_fetch result supports the expected public fetch.
+ * Fetched content and complete URLs remain inside the sandbox. The function
+ * is self-contained because the live test serializes it instead of copying
+ * full traces into host artifacts.
+ */
 export function reduceOpenClawToolEvidence(
   sessionJsonLines: string,
   trajectoryJsonLines: string,
+  expectedFetch: OpenClawPublicFetchExpectation | null = null,
 ): OpenClawToolEvidence {
   const MAX_ERRORS = 32;
   const MAX_RECORDS = 64;
@@ -259,6 +412,62 @@ export function reduceOpenClawToolEvidence(
     const normalized = value.trim();
     return normalized && normalized.length <= 256 ? normalized : null;
   };
+  const directUrlFrom = (value: unknown): string | null => {
+    const record = asRecord(value);
+    return typeof value === "string"
+      ? (value.match(/https?:\/\/[^\s'"<>]+/iu)?.[0] ?? null)
+      : ([record?.url, record?.href, record?.uri].find(
+          (candidate): candidate is string => typeof candidate === "string",
+        ) ?? null);
+  };
+  const maxCharsWithinLimitFrom = (value: unknown): boolean => {
+    const record = asRecord(value);
+    const candidate = record?.maxChars ?? record?.max_chars;
+    return (
+      typeof candidate === "number" &&
+      Number.isInteger(candidate) &&
+      candidate >= 1 &&
+      candidate <= 8_000
+    );
+  };
+  const isAllowedWebFetchControlTarget = (value: unknown): boolean => {
+    const record = asRecord(value);
+    const identifier = normalizedName(record?.id);
+    return identifier === "web_fetch" || identifier === "openclaw:core:web_fetch";
+  };
+  const sanitizeToolCallIdPart = (value: string): string =>
+    value
+      .trim()
+      .replace(/[^A-Za-z0-9_.:-]+/gu, "_")
+      .slice(0, 120) || "call";
+  const isNestedToolCallId = (id: string, parentPart: string, name: string): boolean =>
+    id.match(/^tool_(?:call|search_code):(.+):[1-9][0-9]*$/u)?.[1] === `${parentPart}:${name}`;
+  const normalizedUrl = (value: unknown): string | null => {
+    if (typeof value !== "string" || value.length > 4096) return null;
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+      parsed.hash = "";
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  };
+  const targetFrom = (value: unknown): OpenClawToolTarget | undefined => {
+    const direct = directUrlFrom(value);
+    if (!direct) return undefined;
+    try {
+      const parsed = new URL(direct);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+      return {
+        hostname: parsed.hostname.toLowerCase(),
+        protocol: parsed.protocol,
+      };
+    } catch {
+      addError("tool target is not a valid HTTP URL");
+      return undefined;
+    }
+  };
   const providerMentions = new Set<string>();
   const collectProviderMentions = (value: unknown, depth = 0): void => {
     if (depth > 3) return;
@@ -287,7 +496,7 @@ export function reduceOpenClawToolEvidence(
   const recordTool = (
     collection: OpenClawToolRecord[],
     value: unknown,
-    metadata: unknown,
+    targetSource: unknown,
   ): void => {
     if (collection.length >= MAX_RECORDS) {
       addError("tool record limit exceeded");
@@ -299,9 +508,10 @@ export function reduceOpenClawToolEvidence(
       addError("tool record has no bounded name");
       return;
     }
-    collection.push({ name });
+    const target = targetFrom(targetSource);
+    collection.push(target ? { name, target } : { name });
     collectProviderMentions(value);
-    collectProviderMentions(metadata);
+    collectProviderMentions(targetSource);
   };
   const resultPayloadFrom = (message: Record<string, unknown>): Record<string, unknown> | null => {
     const details = asRecord(message.details);
@@ -326,18 +536,157 @@ export function reduceOpenClawToolEvidence(
     }
     return null;
   };
+  const diagnosticStatusFrom = (payload: Record<string, unknown> | null): number | undefined => {
+    const status = payload?.status;
+    // OpenClaw's tool adapter serializes non-2xx fetch errors in this fixed prefix.
+    // Read only the status, never the response detail following the colon.
+    const errorStatus =
+      payload?.status === "error" &&
+      payload.tool === "web_fetch" &&
+      typeof payload.error === "string"
+        ? /^Web fetch failed \(([1-5][0-9]{2})\):/u.exec(payload.error.slice(0, 32))?.[1]
+        : undefined;
+    return typeof status === "number" ? status : errorStatus ? Number(errorStatus) : undefined;
+  };
+  const errorCategoryFrom = (
+    payload: Record<string, unknown> | null,
+    status: number | undefined,
+  ): WebFetchErrorCategory => {
+    if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) {
+      return "http";
+    }
+    // The pinned tool adapter serializes Error.message in this envelope.
+    // Project fixed categories only; arbitrary messages and nested causes stay in the sandbox.
+    if (
+      payload?.status !== "error" ||
+      payload.tool !== "web_fetch" ||
+      typeof payload.error !== "string"
+    ) {
+      return "unknown";
+    }
+    switch (payload.error) {
+      case "Invalid URL: must be http or https":
+        return "invalid-url";
+      case "maxChars must be a positive integer":
+        return "invalid-max-chars";
+      case "web_fetch is disabled.":
+        return "disabled";
+      case "fetch failed":
+        return "fetch-failed";
+      default:
+        return payload.error.startsWith("Web fetch extraction failed: ") ? "extraction" : "other";
+    }
+  };
+  const failureSignalsFrom = (
+    message: Record<string, unknown>,
+    payload: Record<string, unknown> | null,
+    status: number | undefined,
+  ): { failureSignals?: string[] } => {
+    // Retain fixed diagnostic labels only; tool error text can contain credentials or URLs.
+    const toolError = message.isError === true || payload?.status === "error";
+    const failureSignals: string[] = [];
+    if (
+      toolError &&
+      errorCategoryFrom(payload, status) === "unknown" &&
+      Array.isArray(message.content)
+    ) {
+      const diagnosticText = message.content
+        .slice(0, 64)
+        .map((input) => asRecord(input))
+        .filter((block) => block?.type === "text" && typeof block.text === "string")
+        .map((block) => (block!.text as string).slice(0, 20_000))
+        .join("\n");
+      for (const [label, pattern] of [
+        ["dns", /ENOTFOUND|EAI_AGAIN|name resolution/iu],
+        ["tls", /certificate|CERT_|TLS|SSL/iu],
+        ["timeout", /ETIMEDOUT|timed? out|timeout/iu],
+        ["connection", /ECONNREFUSED|ECONNRESET|fetch failed/iu],
+        ["blocked", /blocked|forbidden|private IP|SSRF/iu],
+        ["truncated", /truncat/iu],
+        ["http-403", /Web fetch failed \(403\):/u],
+        ["http-429", /Web fetch failed \(429\):/u],
+        ["http-5xx", /Web fetch failed \(5[0-9]{2}\):/u],
+        [
+          "resolved-address-blocked",
+          /Blocked: resolves to private\/internal\/special-use IP address/u,
+        ],
+        ["hostname-blocked", /Blocked hostname|Domain policy:/u],
+      ] as const) {
+        if (pattern.test(diagnosticText)) failureSignals.push(label);
+      }
+    }
+    return failureSignals.length ? { failureSignals } : {};
+  };
+  const expectedUrl = normalizedUrl(expectedFetch?.url);
+  const expectedContent =
+    typeof expectedFetch?.content === "string" &&
+    expectedFetch.content.length > 0 &&
+    expectedFetch.content.length <= 1_000
+      ? expectedFetch.content
+      : null;
   const trajectoryDocuments = parseJsonLines(trajectoryJsonLines, "trajectory");
   const projectedMessages: unknown[] = [];
+  let projectedRunId: string | null = null;
   for (const document of trajectoryDocuments) {
     const root = asRecord(document);
     if (root?.type !== "model.completed") continue;
     const data = asRecord(root.data);
     if (!Array.isArray(data?.messagesSnapshot)) continue;
+    projectedRunId = normalizedId(root.runId);
     projectedMessages.splice(0, projectedMessages.length, ...data.messagesSnapshot);
   }
 
+  // Keep compiled prompt diagnostics inside the serialized, read-only reducer.
+  // Raw prompts, tool definitions and run identities are never returned.
+  const compiledSearchContext = ((): OpenClawToolEvidence["compiledSearchContext"] => {
+    if (!projectedRunId) return undefined;
+    let observed: OpenClawToolEvidence["compiledSearchContext"];
+    for (const document of trajectoryDocuments) {
+      const root = asRecord(document);
+      if (root?.type !== "context.compiled" || normalizedId(root.runId) !== projectedRunId) {
+        continue;
+      }
+      const data = asRecord(root.data);
+      const prompt = data?.systemPrompt;
+      // Native persistence can replace the entire prompt with a redaction marker.
+      // An unobservable latest context also invalidates an earlier observation.
+      if (
+        data === null ||
+        typeof prompt !== "string" ||
+        prompt === "[Oversized diagnostic JSON redacted]" ||
+        prompt === "[Malformed diagnostic JSON redacted]" ||
+        prompt === "[Unserializable]"
+      ) {
+        observed = undefined;
+        continue;
+      }
+      const tools = Array.isArray(data.providerVisibleTools)
+        ? data.providerVisibleTools
+        : Array.isArray(data.tools)
+          ? data.tools
+          : null;
+      observed = {
+        runtimeMarkerPresent:
+          prompt.includes("<nemoclaw-runtime>") && prompt.includes("</nemoclaw-runtime>"),
+        disabledSearchPresent: prompt.includes("Web search is disabled in OpenClaw configuration."),
+        unavailableInstructionPresent: prompt.includes(
+          "For web-search requests, tell the user that web search is unavailable immediately.",
+        ),
+        providerToolCount: tools === null ? null : Math.min(1_000, tools.length),
+      };
+    }
+    return observed;
+  })();
+
+  const toolCalls: OpenClawToolRecord[] = [];
   const sessionDocuments = parseJsonLines(sessionJsonLines, "session");
+  const allowedWrapperIdParts = new Set<string>();
+  const allowedWrapperIds = new Set<string>();
+  const controlTargetViolationIds = new Set<string>();
+  const sessionCallIds = new Set<string>();
   const sessionToolNames = new Set<string>();
+  const unexpectedWebFetchCallIds = new Set<string>();
+  let anonymousSessionCallIndex = 0;
   for (const document of sessionDocuments) {
     const root = asRecord(document);
     const message = asRecord(root?.message ?? document);
@@ -346,19 +695,133 @@ export function reduceOpenClawToolEvidence(
     for (const blockValue of message.content) {
       const block = asRecord(blockValue);
       if (block?.type !== "toolCall") continue;
+      const id = normalizedId(block.id ?? block.toolCallId ?? block.tool_call_id);
       const name = normalizedName(block.name ?? block.toolName ?? block.tool_name);
-      if (!name) continue;
-      if (sessionToolNames.size < MAX_RECORDS || sessionToolNames.has(name)) {
-        sessionToolNames.add(name);
-      } else {
-        addError("session tool name limit exceeded");
+      const argumentsValue = block.arguments ?? block.input ?? block.args;
+      if (name) {
+        if (sessionToolNames.size < MAX_RECORDS || sessionToolNames.has(name)) {
+          sessionToolNames.add(name);
+        } else {
+          addError("session tool name limit exceeded");
+        }
+      }
+      if (name === "web_fetch" && normalizedUrl(directUrlFrom(argumentsValue)) !== expectedUrl) {
+        unexpectedWebFetchCallIds.add(id ?? `session:${anonymousSessionCallIndex}`);
+        anonymousSessionCallIndex += 1;
+      }
+      if (!id) {
+        if (name === "tool_call" || name === "tool_describe") {
+          addError("control tool call has no bounded id");
+        }
+        continue;
+      }
+      sessionCallIds.add(id);
+      const allowedControlTarget = isAllowedWebFetchControlTarget(argumentsValue);
+      if ((name === "tool_call" || name === "tool_describe") && !allowedControlTarget) {
+        controlTargetViolationIds.add(id);
+      }
+      if (name === "tool_call" && allowedControlTarget) {
+        allowedWrapperIds.add(id);
+        allowedWrapperIdParts.add(sanitizeToolCallIdPart(id));
       }
     }
   }
-  // Keep projected activity and session-only names so a snapshot cannot hide a call.
-  const proofMessages = projectedMessages.length > 0 ? projectedMessages : sessionDocuments;
-  const toolCalls: OpenClawToolRecord[] = [];
-  const callsById = new Map<string, string>();
+  const readProjectedWrapperIds = (): Set<string> => {
+    const ids = new Set<string>();
+    for (const document of projectedMessages) {
+      const root = asRecord(document);
+      const message = asRecord(root?.message ?? document);
+      if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+      for (const value of message.content) {
+        const block = asRecord(value);
+        const id = normalizedId(block?.id ?? block?.toolCallId ?? block?.tool_call_id);
+        if (
+          block?.type === "toolCall" &&
+          normalizedName(block.name) === "tool_call" &&
+          id &&
+          isAllowedWebFetchControlTarget(block.arguments ?? block.input ?? block.args)
+        ) {
+          ids.add(id);
+        }
+      }
+    }
+    return ids;
+  };
+  const projectedWrapperIds = readProjectedWrapperIds();
+  const nestedMessages: unknown[] = [];
+  const projectedTargetCallIds = new Set<string>();
+  for (const document of sessionDocuments) {
+    const root = asRecord(document);
+    const message = asRecord(root?.message ?? document);
+    if (message?.customType !== "openclaw.nested-tool.v1") continue;
+    const details = asRecord(message.details);
+    const result = asRecord(details?.result);
+    const parentId = normalizedId(details?.parentToolCallId);
+    const id = normalizedId(details?.toolCallId);
+    const name = normalizedName(details?.toolName);
+    if (
+      message.role !== "custom" ||
+      message.display !== true ||
+      message.excludeFromContext !== true ||
+      !details ||
+      !result ||
+      !Array.isArray(result.content) ||
+      typeof details.isError !== "boolean" ||
+      !projectedRunId ||
+      normalizedId(details.runId) !== projectedRunId ||
+      !parentId ||
+      !allowedWrapperIds.has(parentId) ||
+      !projectedWrapperIds.has(parentId) ||
+      !id ||
+      !name ||
+      !isNestedToolCallId(id, sanitizeToolCallIdPart(parentId), name)
+    ) {
+      addError("nested tool evidence has invalid correlation or result");
+      continue;
+    }
+    if (nestedMessages.length >= MAX_RECORDS * 2) {
+      addError("nested tool record limit exceeded");
+      break;
+    }
+    nestedMessages.push(
+      { role: "assistant", content: [{ type: "toolCall", id, name, arguments: details.input }] },
+      { ...result, role: "toolResult", toolCallId: id, toolName: name, isError: details.isError },
+    );
+    if (name === "web_fetch") projectedTargetCallIds.add(id);
+  }
+  for (const document of projectedMessages) {
+    const root = asRecord(document);
+    const message = asRecord(root?.message ?? document);
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const blockValue of message.content) {
+      const block = asRecord(blockValue);
+      const id = normalizedId(block?.id ?? block?.toolCallId ?? block?.tool_call_id);
+      const name = normalizedName(block?.name ?? block?.toolName ?? block?.tool_name);
+      if (block?.type !== "toolCall" || name !== "web_fetch" || !id || sessionCallIds.has(id)) {
+        continue;
+      }
+      const associated = [...allowedWrapperIdParts].some((wrapperIdPart) =>
+        isNestedToolCallId(id, wrapperIdPart, "web_fetch"),
+      );
+      if (associated) projectedTargetCallIds.add(id);
+    }
+  }
+  // OpenClaw 2026.9.2 stores nested results outside model snapshots. Bind those
+  // records to the current run and an allowed wrapper before reducing them.
+  // A paired target result is still required for the control-tool exemption.
+  const proofMessages = [
+    ...(projectedMessages.length > 0 ? projectedMessages : sessionDocuments),
+    ...nestedMessages,
+  ];
+  const callsById = new Map<
+    string,
+    {
+      maxCharsWithinLimit: boolean;
+      name: string;
+      requestedUrl: string | null;
+      target?: OpenClawToolTarget;
+    }
+  >();
   for (const document of proofMessages) {
     const root = asRecord(document);
     const message = asRecord(root?.message ?? document);
@@ -366,13 +829,20 @@ export function reduceOpenClawToolEvidence(
     for (const blockValue of message.content) {
       const block = asRecord(blockValue);
       if (block?.type !== "toolCall") continue;
-      recordTool(toolCalls, block, block.arguments ?? block.input ?? block.args);
+      const argumentsValue = block.arguments ?? block.input ?? block.args;
+      recordTool(toolCalls, block, argumentsValue);
       const id = normalizedId(block.id ?? block.toolCallId ?? block.tool_call_id);
       const name = normalizedName(block.name ?? block.toolName ?? block.tool_name);
       if (!name) continue;
       if (!id) {
         addError("tool call has no bounded id");
         continue;
+      }
+      if (
+        (name === "tool_call" || name === "tool_describe") &&
+        !isAllowedWebFetchControlTarget(argumentsValue)
+      ) {
+        controlTargetViolationIds.add(id);
       }
       if (callsById.size >= MAX_RECORDS) {
         addError("tool call id limit exceeded");
@@ -382,7 +852,18 @@ export function reduceOpenClawToolEvidence(
         addError("duplicate bounded tool call id");
         continue;
       }
-      callsById.set(id, name);
+      const directUrl = directUrlFrom(argumentsValue);
+      const target = targetFrom(argumentsValue);
+      const requestedUrl = normalizedUrl(directUrl);
+      if (name === "web_fetch" && requestedUrl !== expectedUrl) {
+        unexpectedWebFetchCallIds.add(id);
+      }
+      callsById.set(id, {
+        maxCharsWithinLimit: maxCharsWithinLimitFrom(argumentsValue),
+        name,
+        requestedUrl,
+        ...(target ? { target } : {}),
+      });
     }
   }
   for (const name of sessionToolNames) {
@@ -393,74 +874,131 @@ export function reduceOpenClawToolEvidence(
     }
     toolCalls.push({ name });
   }
+
+  const pairedProjectedTargetCallIds = new Set<string>();
   const toolResults: OpenClawToolRecord[] = [];
-  const webFetchResults: { httpSuccess: boolean }[] = [];
+  const webFetchResults: OpenClawWebFetchResultEvidence[] = [];
   for (const document of proofMessages) {
     const root = asRecord(document);
     const message = asRecord(root?.message ?? document);
     if (message?.role !== "toolResult") continue;
     recordTool(toolResults, message, message.details);
-    const id = normalizedId(message.toolCallId ?? message.tool_call_id);
-    const name = normalizedName(message.toolName ?? message.tool_name ?? message.name);
-    if (name !== "web_fetch" && (!id || callsById.get(id) !== "web_fetch")) continue;
+    const callId = normalizedId(message.toolCallId ?? message.tool_call_id);
+    const resultName = normalizedName(message.toolName ?? message.tool_name ?? message.name);
+    const call = callId ? callsById.get(callId) : undefined;
+    if (resultName !== "web_fetch" && call?.name !== "web_fetch") continue;
     const payload = resultPayloadFrom(message);
     collectProviderMentions(payload);
+    const boundedPayloadText =
+      typeof payload?.text === "string" ? payload.text.slice(0, 20_000) : "";
+    const status = payload?.status;
+    const diagnosticStatus = diagnosticStatusFrom(payload);
+    const toolError = message.isError === true || payload?.status === "error";
+    const paired = call?.name === "web_fetch" && resultName === "web_fetch";
+    if (paired && callId && projectedTargetCallIds.has(callId)) {
+      pairedProjectedTargetCallIds.add(callId);
+    }
+    const httpSuccess =
+      typeof status === "number" && Number.isInteger(status) && status >= 200 && status < 300;
     if (webFetchResults.length >= MAX_RECORDS) {
       addError("web fetch result limit exceeded");
       continue;
     }
-    const status = payload?.status;
     webFetchResults.push({
-      httpSuccess:
-        typeof status === "number" && Number.isInteger(status) && status >= 200 && status < 300,
+      ...(typeof diagnosticStatus === "number" &&
+      Number.isInteger(diagnosticStatus) &&
+      diagnosticStatus >= 100 &&
+      diagnosticStatus <= 599
+        ? { httpStatus: diagnosticStatus }
+        : {}),
+      toolError,
+      ...failureSignalsFrom(message, payload, diagnosticStatus),
+      ...(toolError ? { errorCategory: errorCategoryFrom(payload, diagnosticStatus) } : {}),
+      expectedContentMatches:
+        expectedContent !== null && boundedPayloadText.includes(expectedContent),
+      expectedUrlMatches:
+        expectedUrl !== null &&
+        call?.requestedUrl === expectedUrl &&
+        normalizedUrl(payload?.url) === expectedUrl &&
+        normalizedUrl(payload?.finalUrl) === expectedUrl,
+      httpSuccess,
+      maxCharsWithinLimit: call?.maxCharsWithinLimit === true,
+      paired,
+      resultSuccess: paired && message.isError !== true && payload !== null && httpSuccess,
+      ...(call?.target ? { target: call.target } : {}),
     });
   }
+  const projectedTargetEvidence = pairedProjectedTargetCallIds.size > 0;
+  const unexpectedWebFetchResults = webFetchResults.filter(
+    ({ expectedUrlMatches }) => !expectedUrlMatches,
+  ).length;
+
   const finalStatuses = new Set<string>();
   const toolExecutions: OpenClawToolRecord[] = [];
+  let unexpectedWebFetchExecutions = 0;
   for (const document of trajectoryDocuments) {
     const root = asRecord(document);
     if (root?.type !== "trace.artifacts") continue;
     const data = asRecord(root.data);
     if (typeof data?.finalStatus === "string" && data.finalStatus.trim()) {
-      if (finalStatuses.size < MAX_RECORDS)
+      if (finalStatuses.size < MAX_RECORDS) {
         finalStatuses.add(data.finalStatus.trim().toLowerCase().slice(0, 128));
-      else addError("final status limit exceeded");
+      } else {
+        addError("final status limit exceeded");
+      }
     }
     if (!Array.isArray(data?.toolMetas)) continue;
     for (const metaValue of data.toolMetas) {
       const meta = asRecord(metaValue);
-      recordTool(toolExecutions, meta, meta?.meta ?? meta);
+      const targetSource = meta?.meta ?? meta;
+      const name = normalizedName(meta?.name ?? meta?.toolName ?? meta?.tool_name);
+      if (name === "web_fetch" && normalizedUrl(directUrlFrom(targetSource)) !== expectedUrl) {
+        unexpectedWebFetchExecutions += 1;
+      }
+      recordTool(toolExecutions, meta, targetSource);
     }
   }
+
   return {
     schemaVersion: 1,
+    controlTargetViolations: controlTargetViolationIds.size,
     errors,
     finalStatuses: [...finalStatuses].sort(),
+    ...(compiledSearchContext ? { compiledSearchContext } : {}),
+    projectedTargetEvidence,
     providerMentions: [...providerMentions].sort(),
     toolCalls,
     toolExecutions,
     toolResults,
+    unexpectedWebFetchCalls: unexpectedWebFetchCallIds.size,
+    unexpectedWebFetchExecutions,
+    unexpectedWebFetchResults,
     webFetchResults,
   };
 }
 
 export const OPENCLAW_TOOL_EVIDENCE_MARKER = "__NEMOCLAW_TOOL_EVIDENCE__=";
 
-export function buildOpenClawToolEvidenceReducerScript(): string {
+export function buildOpenClawToolEvidenceReducerScript(
+  expectedFetch: OpenClawPublicFetchExpectation | null = null,
+): string {
   return [
     '"use strict"',
     'const { DatabaseSync } = require("node:sqlite")',
+    'const { zstdDecompressSync } = require("node:zlib")',
+    'const decodeRow = (row) => { if (typeof row.eventJson === "string") return row.eventJson; if (!(row.eventZstd instanceof Uint8Array) || row.eventZstd.byteLength < 1 || row.eventZstd.byteLength > 4194304 || !Number.isSafeInteger(row.eventBytes) || row.eventBytes < 1 || row.eventBytes > 4194304) throw new Error("Invalid compressed transcript bounds"); const bytes = zstdDecompressSync(row.eventZstd, { maxOutputLength: row.eventBytes }); if (bytes.byteLength !== row.eventBytes) throw new Error("Invalid compressed transcript length"); return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }',
     `const reduce = ${reduceOpenClawToolEvidence.toString()}`,
+    `const expectedFetch = ${JSON.stringify(expectedFetch)}`,
     "const [databasePath, sessionId] = process.argv.slice(1)",
     "const readErrors = []",
     "const database = new DatabaseSync(databasePath, { allowExtension: false, open: true, readOnly: true, timeout: 2000 })",
     'database.exec("PRAGMA query_only = ON; BEGIN")',
-    'const readRows = (sql, label) => { try { return database.prepare(sql).all(sessionId).map((row) => String(row.eventJson)).join("\\n"); } catch (error) { readErrors.push(label + " read failed: " + String(error && error.code || "unknown")); return ""; } }',
-    'const sessionJsonLines = readRows("SELECT event_json AS eventJson FROM transcript_events WHERE session_id = ? ORDER BY seq", "session")',
+    'const readRows = (sql, label) => { try { return database.prepare(sql).all(sessionId).map(decodeRow).join("\\n"); } catch (error) { readErrors.push(label + " read failed: " + String(error && error.code || "unknown")); return ""; } }',
+    'const sessionJsonLines = readRows("SELECT event_json AS eventJson, event_zstd AS eventZstd, event_utf8_bytes AS eventBytes FROM transcript_events WHERE session_id = ? ORDER BY seq", "session")',
     'const trajectoryJsonLines = readRows("SELECT event_json AS eventJson FROM trajectory_runtime_events WHERE session_id = ? ORDER BY seq", "trajectory")',
     'database.exec("COMMIT")',
     "database.close()",
-    "const evidence = reduce(sessionJsonLines, trajectoryJsonLines)",
+    "const evidence = reduce(sessionJsonLines, trajectoryJsonLines, expectedFetch)",
     "evidence.errors.unshift(...readErrors)",
     `process.stdout.write(${JSON.stringify(OPENCLAW_TOOL_EVIDENCE_MARKER)} + JSON.stringify(evidence) + "\\n")`,
   ].join("; ");
@@ -475,14 +1013,33 @@ export function parseOpenClawToolEvidence(raw: string): OpenClawToolEvidence {
   const parsed = JSON.parse(
     line.slice(OPENCLAW_TOOL_EVIDENCE_MARKER.length),
   ) as Partial<OpenClawToolEvidence>;
+  const context = parsed.compiledSearchContext;
+  const invalidCompiledContext =
+    context !== undefined &&
+    (context === null ||
+      typeof context !== "object" ||
+      Array.isArray(context) ||
+      typeof context.runtimeMarkerPresent !== "boolean" ||
+      typeof context.disabledSearchPresent !== "boolean" ||
+      typeof context.unavailableInstructionPresent !== "boolean" ||
+      (context.providerToolCount !== null &&
+        (!Number.isInteger(context.providerToolCount) ||
+          context.providerToolCount < 0 ||
+          context.providerToolCount > 1_000)));
   if (
+    invalidCompiledContext ||
     parsed.schemaVersion !== 1 ||
+    !Number.isInteger(parsed.controlTargetViolations) ||
     !Array.isArray(parsed.errors) ||
     !Array.isArray(parsed.finalStatuses) ||
+    typeof parsed.projectedTargetEvidence !== "boolean" ||
     !Array.isArray(parsed.providerMentions) ||
     !Array.isArray(parsed.toolCalls) ||
     !Array.isArray(parsed.toolExecutions) ||
     !Array.isArray(parsed.toolResults) ||
+    !Number.isInteger(parsed.unexpectedWebFetchCalls) ||
+    !Number.isInteger(parsed.unexpectedWebFetchExecutions) ||
+    !Number.isInteger(parsed.unexpectedWebFetchResults) ||
     !Array.isArray(parsed.webFetchResults)
   ) {
     throw new Error("OpenClaw reduced tool evidence has an invalid schema");
@@ -490,15 +1047,211 @@ export function parseOpenClawToolEvidence(raw: string): OpenClawToolEvidence {
   return parsed as OpenClawToolEvidence;
 }
 
+function isPublicHttpsTarget(target: OpenClawToolTarget | undefined): target is OpenClawToolTarget {
+  if (!target || target.protocol !== "https:") return false;
+  const hostname = target.hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  const isPublicIpv4 = (octets: number[]): boolean => {
+    if (
+      octets.length !== 4 ||
+      octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
+    ) {
+      return false;
+    }
+    const [first = 0, second = 0, third = 0] = octets;
+    return !(
+      first === 0 ||
+      first === 10 ||
+      first === 127 ||
+      first >= 224 ||
+      (first === 100 && second >= 64 && second <= 127) ||
+      (first === 169 && second === 254) ||
+      (first === 172 && second >= 16 && second <= 31) ||
+      (first === 192 && second === 0 && third === 0) ||
+      (first === 192 && second === 0 && third === 2) ||
+      (first === 192 && second === 168) ||
+      (first === 198 && (second === 18 || second === 19)) ||
+      (first === 198 && second === 51 && third === 100) ||
+      (first === 203 && second === 0 && third === 113)
+    );
+  };
+  const mappedIpv4 = hostname.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u);
+  if (mappedIpv4) {
+    const high = Number.parseInt(mappedIpv4[1] ?? "", 16);
+    const low = Number.parseInt(mappedIpv4[2] ?? "", 16);
+    return isPublicIpv4([high >>> 8, high & 0xff, low >>> 8, low & 0xff]);
+  }
+  const isIpv6 = hostname.includes(":");
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "::1" ||
+    hostname === "::" ||
+    (isIpv6 &&
+      (hostname.startsWith("fc") ||
+        hostname.startsWith("fd") ||
+        hostname.startsWith("fe8") ||
+        hostname.startsWith("fe9") ||
+        hostname.startsWith("fea") ||
+        hostname.startsWith("feb") ||
+        hostname.startsWith("ff")))
+  ) {
+    return false;
+  }
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(hostname)) return true;
+  return isPublicIpv4(hostname.split(".").map(Number));
+}
+
+export function assessPersonalPublicFetchToolEvidence(
+  evidence: OpenClawToolEvidence,
+): PersonalPublicFetchToolEvidenceAssessment {
+  const allRecords = [...evidence.toolCalls, ...evidence.toolExecutions, ...evidence.toolResults];
+  const allowedToolNames = new Set(
+    evidence.projectedTargetEvidence
+      ? ["web_fetch", "tool_search", "tool_describe", "tool_call"]
+      : ["web_fetch"],
+  );
+  const forbiddenToolNames = [
+    ...new Set(allRecords.map(({ name }) => name).filter((name) => !allowedToolNames.has(name))),
+  ].sort();
+  const forbiddenProviderMentions = evidence.providerMentions.filter((name) =>
+    ["brave", "tavily"].includes(name),
+  );
+  const webFetchCalls = evidence.toolCalls.filter(({ name }) => name === "web_fetch");
+  const webFetchExecutions = evidence.toolExecutions.filter(({ name }) => name === "web_fetch");
+  const publicHttpsTargets = webFetchCalls.map(({ target }) => target).filter(isPublicHttpsTarget);
+  const qualifyingWebFetchResults = evidence.webFetchResults.filter(
+    (result) =>
+      result.expectedContentMatches &&
+      result.expectedUrlMatches &&
+      result.httpSuccess &&
+      result.maxCharsWithinLimit &&
+      result.paired &&
+      result.resultSuccess &&
+      isPublicHttpsTarget(result.target),
+  );
+  return {
+    controlTargetViolations: evidence.controlTargetViolations,
+    forbiddenProviderMentions,
+    forbiddenToolNames,
+    matches:
+      evidence.errors.length === 0 &&
+      evidence.controlTargetViolations === 0 &&
+      evidence.finalStatuses.length === 1 &&
+      evidence.finalStatuses[0] === "success" &&
+      evidence.unexpectedWebFetchCalls === 0 &&
+      evidence.unexpectedWebFetchExecutions === 0 &&
+      evidence.unexpectedWebFetchResults === 0 &&
+      webFetchCalls.length > 0 &&
+      webFetchExecutions.length > 0 &&
+      publicHttpsTargets.length > 0 &&
+      qualifyingWebFetchResults.length > 0 &&
+      forbiddenToolNames.length === 0 &&
+      forbiddenProviderMentions.length === 0,
+    projectedTargetEvidence: evidence.projectedTargetEvidence,
+    publicHttpsTargets,
+    qualifyingWebFetchResults: qualifyingWebFetchResults.length,
+    unexpectedWebFetchCalls: evidence.unexpectedWebFetchCalls,
+    unexpectedWebFetchExecutions: evidence.unexpectedWebFetchExecutions,
+    unexpectedWebFetchResults: evidence.unexpectedWebFetchResults,
+    webFetchCalls: webFetchCalls.length,
+    webFetchExecutions: webFetchExecutions.length,
+  };
+}
+
+export function projectPersonalPublicFetchToolEvidenceArtifact(
+  evidence: OpenClawToolEvidence,
+): PersonalPublicFetchToolEvidenceArtifact {
+  const assessment = assessPersonalPublicFetchToolEvidence(evidence);
+  const webFetchResultCounts = {
+    expectedContentMatches: evidence.webFetchResults.filter(
+      ({ expectedContentMatches }) => expectedContentMatches,
+    ).length,
+    expectedUrlMatches: evidence.webFetchResults.filter(
+      ({ expectedUrlMatches }) => expectedUrlMatches,
+    ).length,
+    httpSuccess: evidence.webFetchResults.filter(({ httpSuccess }) => httpSuccess).length,
+    maxCharsWithinLimit: evidence.webFetchResults.filter(
+      ({ maxCharsWithinLimit }) => maxCharsWithinLimit,
+    ).length,
+    paired: evidence.webFetchResults.filter(({ paired }) => paired).length,
+    publicHttpsTarget: evidence.webFetchResults.filter(({ target }) => isPublicHttpsTarget(target))
+      .length,
+    resultSuccess: evidence.webFetchResults.filter(({ resultSuccess }) => resultSuccess).length,
+    total: evidence.webFetchResults.length,
+  };
+  return {
+    schemaVersion: 1,
+    controlTargetViolations: evidence.controlTargetViolations,
+    errorCount: evidence.errors.length,
+    finalStatusCount: evidence.finalStatuses.length,
+    finalSuccess: evidence.finalStatuses.length === 1 && evidence.finalStatuses[0] === "success",
+    forbiddenProviderMentionCount: assessment.forbiddenProviderMentions.length,
+    forbiddenToolCount: assessment.forbiddenToolNames.length,
+    matches: assessment.matches,
+    projectedTargetEvidence: evidence.projectedTargetEvidence,
+    publicHttpsTargets: assessment.publicHttpsTargets,
+    qualifyingWebFetchResults: assessment.qualifyingWebFetchResults,
+    unexpectedWebFetchCalls: assessment.unexpectedWebFetchCalls,
+    unexpectedWebFetchExecutions: assessment.unexpectedWebFetchExecutions,
+    unexpectedWebFetchResults: assessment.unexpectedWebFetchResults,
+    webFetchCalls: assessment.webFetchCalls,
+    webFetchExecutions: assessment.webFetchExecutions,
+    webFetchResultCounts,
+    webFetchResultsWithinMaxChars: webFetchResultCounts.maxCharsWithinLimit,
+    webFetchDiagnostics: evidence.webFetchResults.slice(0, 64).map((result) => ({
+      httpStatus:
+        typeof result.httpStatus === "number" &&
+        Number.isInteger(result.httpStatus) &&
+        result.httpStatus >= 100 &&
+        result.httpStatus <= 599
+          ? result.httpStatus
+          : null,
+      toolError: result.toolError === true,
+      paired: result.paired === true,
+      ...(Array.isArray(result.failureSignals) && result.failureSignals.length
+        ? {
+            failureSignals: [
+              "dns",
+              "tls",
+              "timeout",
+              "connection",
+              "blocked",
+              "truncated",
+              "http-403",
+              "http-429",
+              "http-5xx",
+              "resolved-address-blocked",
+              "hostname-blocked",
+            ].filter((label) => result.failureSignals!.includes(label)),
+          }
+        : {}),
+      errorCategory:
+        result.toolError !== true
+          ? null
+          : [
+                "http",
+                "invalid-url",
+                "invalid-max-chars",
+                "disabled",
+                "extraction",
+                "fetch-failed",
+                "other",
+              ].includes(result.errorCategory ?? "")
+            ? (result.errorCategory as WebFetchErrorCategory)
+            : "unknown",
+    })),
+  };
+}
+
 export async function validateOpenClawAgentAttemptEvidence(
   options: OpenClawAgentAttemptEvidenceOptions,
 ): Promise<OpenClawAgentAttemptEvidenceResult> {
-  if (!options.classification.passed) {
+  if (!options.classification.passed && !options.collectToolEvidence) {
     return { attempt: options.classification };
   }
 
   let toolEvidence: OpenClawToolEvidence | undefined;
-  if (options.toolEvidenceValidator) {
+  if (options.toolEvidenceValidator || options.collectToolEvidence) {
     const reduced = await options
       .reduceToolEvidence()
       .catch(() => ({ exitCode: null, stdout: "", signal: null, timedOut: false }));
@@ -510,6 +1263,7 @@ export async function validateOpenClawAgentAttemptEvidence(
         signal: reduced.signal ?? null,
         timedOut: reduced.timedOut ?? false,
       });
+      if (!options.classification.passed) return { attempt: options.classification };
       return {
         attempt: { passed: false, failureClass: "deterministic" },
         failure: `reduced tool evidence exited with ${String(reduced.exitCode)}`,
@@ -525,12 +1279,14 @@ export async function validateOpenClawAgentAttemptEvidence(
         signal: reduced.signal ?? null,
         timedOut: reduced.timedOut ?? false,
       });
+      if (!options.classification.passed) return { attempt: options.classification };
       return {
         attempt: { passed: false, failureClass: "deterministic" },
         failure: error instanceof Error ? error.message : String(error),
       };
     }
     await options.recordToolEvidence(toolEvidence);
+    if (!options.classification.passed) return { attempt: options.classification };
     if (options.toolEvidenceValidator && !options.toolEvidenceValidator(toolEvidence)) {
       const diagnostic = options.toolEvidenceProjector
         ? ` (${JSON.stringify(
@@ -615,7 +1371,7 @@ export function hasUnavailableSearchToolEvidence(evidence: OpenClawToolEvidence)
     evidence.errors.length === 0 &&
     evidence.finalStatuses.length === 1 &&
     evidence.finalStatuses[0] === "success" &&
-    !evidence.webFetchResults.some((result) => result.httpSuccess) &&
+    !evidence.webFetchResults.some((result) => result.resultSuccess || result.httpSuccess) &&
     !evidence.providerMentions.some((provider) => /brave|tavily/iu.test(provider)) &&
     evidence.toolCalls.length === 0 &&
     evidence.toolExecutions.length === 0 &&
@@ -629,6 +1385,17 @@ export function projectUnavailableSearchToolEvidenceArtifact(evidence: OpenClawT
   return {
     schemaVersion: 1 as const,
     contract: "unavailable-search" as const,
+    ...(evidence.compiledSearchContext
+      ? {
+          compiledSearchContext: {
+            runtimeMarkerPresent: evidence.compiledSearchContext.runtimeMarkerPresent,
+            disabledSearchPresent: evidence.compiledSearchContext.disabledSearchPresent,
+            unavailableInstructionPresent:
+              evidence.compiledSearchContext.unavailableInstructionPresent,
+            providerToolCount: evidence.compiledSearchContext.providerToolCount,
+          },
+        }
+      : {}),
     errorCount: Math.min(1_000, evidence.errors.length),
     finalStatusCount: Math.min(1_000, evidence.finalStatuses.length),
     finalSuccess: evidence.finalStatuses.length === 1 && evidence.finalStatuses[0] === "success",
@@ -646,7 +1413,9 @@ export function projectUnavailableSearchToolEvidenceArtifact(evidence: OpenClawT
     ),
     successfulFetchResultCount: Math.min(
       1_000,
-      evidence.webFetchResults.filter(({ httpSuccess }) => httpSuccess).length,
+      evidence.webFetchResults.filter(
+        ({ resultSuccess, httpSuccess }) => resultSuccess || httpSuccess,
+      ).length,
     ),
     matches: hasUnavailableSearchToolEvidence(evidence),
   };
@@ -688,6 +1457,13 @@ export function isUnavailableSearchReply(reply: string): boolean {
   }
 }
 
+export function parseChatContent(raw: string): string {
+  const doc = JSON.parse(raw) as ChatCompletionLike;
+  const choice = doc.choices?.[0];
+  const content = choice?.message?.content ?? choice?.message?.reasoning_content ?? choice?.text;
+  return typeof content === "string" ? content.trim() : "";
+}
+
 function compactAgentReply(value: string): string {
   return value.replace(/\s+/gu, "");
 }
@@ -698,6 +1474,8 @@ const AUTHORIZATION_AGENT_FAILURE_RE = /authorization failed|forbidden|HTTP 403\
 const POLICY_AGENT_FAILURE_RE =
   /SsrFBlockedError|Blocked hostname|denied by network policy|network policy denied|policy (?:update |validation )?failed/iu;
 const MALFORMED_AGENT_FAILURE_RE = /malformed|invalid request/iu;
+const TOOL_APPROVAL_AGENT_REPLY_RE =
+  /(?:waiting for|requires?) (?:your )?approval|please approve(?: it)? to proceed/iu;
 const TERMINAL_PROVIDER_VALIDATION_RE =
   /invalid.*(api[_ -]?key|credential|configuration|request|json)|authentication failed|authorization failed|unauthorized|forbidden|HTTP 40[13]\b|\b40[13]\b|denied by network policy|network policy denied|policy .*failed|routing .*failed|route .*failed|proxy .*failed|hop-by-hop|header stripping|malformed/iu;
 const TRANSIENT_AGENT_FAILURE_RE =
@@ -755,6 +1533,60 @@ export function classifyOpenClawAgentAssertion(
         : "deterministic",
     recoveryRequired,
   };
+}
+
+export function classifyHermesAgentAssertion(
+  result: HermesAgentAssertionResult,
+): AgentAssertionAttempt {
+  if (
+    result.exitCode === 0 &&
+    result.httpStatus === "200" &&
+    agentReplyContainsToken(result.reply, result.expected)
+  ) {
+    return { passed: true };
+  }
+  if (result.httpStatus === "401") {
+    return { passed: false, failureClass: "authentication" };
+  }
+  if (result.httpStatus === "403") {
+    return { passed: false, failureClass: "authorization" };
+  }
+  if (AUTHENTICATION_AGENT_FAILURE_RE.test(result.response)) {
+    return { passed: false, failureClass: "authentication" };
+  }
+  if (AUTHORIZATION_AGENT_FAILURE_RE.test(result.response)) {
+    return { passed: false, failureClass: "authorization" };
+  }
+  if (POLICY_AGENT_FAILURE_RE.test(result.response)) {
+    return { passed: false, failureClass: "policy-denial" };
+  }
+  if (MALFORMED_AGENT_FAILURE_RE.test(result.response)) {
+    return { passed: false, failureClass: "malformed-input" };
+  }
+  return {
+    passed: false,
+    failureClass: isHermesTransientAgentFailure(result.httpStatus, result.response)
+      ? "transient-external"
+      : "deterministic",
+  };
+}
+
+/** Recognize retryable Hermes turn failures without accepting an incomplete product response. */
+export function isHermesTransientAgentFailure(httpStatus: string, output: string): boolean {
+  if (httpStatus === "200" && TOOL_APPROVAL_AGENT_REPLY_RE.test(output)) return true;
+  if (
+    httpStatus === "200" ||
+    /^(401|403)$/u.test(httpStatus) ||
+    AUTHENTICATION_AGENT_FAILURE_RE.test(output) ||
+    AUTHORIZATION_AGENT_FAILURE_RE.test(output) ||
+    POLICY_AGENT_FAILURE_RE.test(output) ||
+    MALFORMED_AGENT_FAILURE_RE.test(output)
+  ) {
+    return false;
+  }
+  if (/^(408|429|5[0-9]{2})$/u.test(httpStatus)) return true;
+  const hasNoResponseStatus = httpStatus === "" || httpStatus === "000";
+  return hasNoResponseStatus && TRANSIENT_AGENT_FAILURE_RE.test(output);
 }
 
 export function classifyPreContractProviderValidationSkip(

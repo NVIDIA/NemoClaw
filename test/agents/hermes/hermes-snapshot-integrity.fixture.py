@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import types
@@ -68,20 +69,15 @@ def run_case(case):
         config_digest = digest(archived)
         env_digest = digest(archived_env)
         candidate = archived
-        options = {"restore_snapshot_env_sha256": env_digest}
-        if case == "ordinary":
-            options = {}
-        elif case == "config-digest":
+        if case == "config-digest":
             config_digest = "0" * 64
         elif case == "candidate":
             candidate += b"extra: changed\n"
         elif case == "env-digest":
-            options["restore_snapshot_env_sha256"] = "0" * 64
-        elif case == "mode-conflict":
-            options["restore_native_local_credential"] = True
+            env_digest = "0" * 64
         elif case == "invalid-env":
             env.write_bytes(b"OPENROUTER_API_KEY=untrusted-raw-provider-key\n")
-            options["restore_snapshot_env_sha256"] = digest(env.read_bytes())
+            env_digest = digest(env.read_bytes())
         elif case == "symlink":
             config.rename(root / "external")
             config.symlink_to(root / "external")
@@ -100,9 +96,9 @@ def run_case(case):
 
         def interrupted_hash(path, text):
             nonlocal injected
-            if not injected and case == "partial" and path == str(strict):
+            if not injected and case == "partial" and path == str(compat):
                 injected = True
-                raise OSError("injected strict publication failure")
+                raise OSError("injected publication failure")
             write_hash(path, text)
             if not injected and case == "concurrent" and path == str(compat):
                 injected = True
@@ -114,57 +110,53 @@ def run_case(case):
         guard._write_hash = interrupted_hash
         rejected = False
         try:
-            guard.write_config_transaction(str(home), str(strict), str(state), config_digest, candidate, **options)
+            if case == "ordinary":
+                guard.write_config_transaction(str(home), str(strict), str(state), config_digest, candidate)
+            elif case == "mode-conflict":
+                conflict = subprocess.run([
+                    sys.executable, sys.argv[1], "write-config", "--hermes-dir", str(home),
+                    "--expected-config-sha256", config_digest, "--restore-snapshot-env-sha256", env_digest,
+                    "--restore-native-local-credential",
+                ], input=candidate, capture_output=True, timeout=10)
+                rejected = conflict.returncode != 0 and b"mutually exclusive" in conflict.stderr
+            else:
+                guard.adopt_restored_snapshot(str(home), config_digest, candidate, env_digest)
         except (guard.UnsafePathError, OSError):
             rejected = True
         finally:
             guard._write_hash = write_hash
             os.close(old_fd)
 
-        if case == "success":
-            assert not rejected
+        if case in ("success", "partial"):
+            assert rejected == (case == "partial")
+            if case == "partial":
+                assert injected and compat.read_text() == fresh_hash
+                guard.adopt_restored_snapshot(str(home), config_digest, candidate, env_digest)
             assert config.read_bytes() == archived and env.read_bytes() == archived_env
-            guard._verify_strict_hash(str(home), str(strict))
-            assert strict.read_bytes() == compat.read_bytes()
-            assert metadata() == before_metadata
-            # OpenRouter has no credential projection; its next ordinary same-value write works.
-            guard.write_config_transaction(str(home), str(strict), str(state), digest(archived), archived)
-            assert config.read_bytes() == archived and metadata() == before_metadata
-            assert not state.exists() and not (root / "hermes-config-mutation.lock").exists()
-        elif case == "partial":
-            assert rejected and injected and state.exists()
-            assert strict.read_text() == fresh_hash and compat.read_text() != fresh_hash
-            guard.unseal_restart(str(home), str(state))
-            guard._verify_strict_hash(str(home), str(strict))
-            assert metadata() == before_metadata
-            assert not state.exists()
-            guard.write_config_transaction(str(home), str(strict), str(state), digest(archived), archived)
+            guard._verify_strict_hash(str(home), str(compat))
+            assert metadata() == before_metadata and not state.exists()
         elif case == "concurrent":
-            assert rejected and injected and state.exists()
-            assert strict.read_text() == fresh_hash
+            assert rejected and injected
             try:
-                guard.unseal_restart(str(home), str(state))
+                guard._verify_strict_hash(str(home), str(compat))
             except guard.UnsafePathError:
                 pass
             else:
-                raise AssertionError("raced source must not recover")
-            assert state.exists() and strict.read_text() == fresh_hash
+                raise AssertionError("raced source must not verify")
         else:
             assert rejected, case
-            assert strict.read_text() == fresh_hash
+            assert compat.read_text() == fresh_hash
+        assert strict.read_text() == fresh_hash
         return {"case": case, "passed": True}
 
 
 if sys.argv[2] == "restored":
     request = json.load(sys.stdin)
     home = str(Path(request["root"]) / ".hermes")
-    state = str(Path(request["strict"]).parent / "state.json")
-    candidate = base64.b64decode(request["config"])
-    guard.write_config_transaction(home, request["strict"], state, request["configSha256"], candidate,
-                                   restore_snapshot_env_sha256=request["envSha256"])
-    guard.write_config_transaction(home, request["strict"], state, request["configSha256"], candidate)
-    guard._verify_strict_hash(home, request["strict"])
-    assert not Path(state).exists()
+    guard.adopt_restored_snapshot(home, request["configSha256"], base64.b64decode(request["config"]),
+                                  request["envSha256"])
+    # The next native config write starts from this same integrity check.
+    guard.inspect_mcp_integrity_snapshot(home, home + "/.config-hash")
     print("updated=1")
 else:
     print(json.dumps(run_case(sys.argv[2])))

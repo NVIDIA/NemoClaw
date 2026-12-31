@@ -166,7 +166,7 @@ export function validateHermesGpuStartupWorkflow(
     E2E_GATEWAY_RUNTIMES: "docker,podman",
     E2E_HERMES_GPU_STARTUP_SCENARIO: "${{ matrix.scenario }}",
     E2E_JOB: "1",
-    E2E_OBSERVABLE_OUTCOME: "Hermes GPU startup reaches the stable Ready route",
+    E2E_OBSERVABLE_OUTCOME: "Hermes GPU startup enforces native provisioning",
     E2E_TARGET_ID: JOB_NAME,
     NEMOCLAW_AGENT: "hermes",
     NEMOCLAW_E2E_SHARD: "${{ matrix.scenario }}",
@@ -320,48 +320,13 @@ if ! @run restore`;
     asRecord(nativePodmanRuntime?.with).enabled !==
       "${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}" ||
     run.includes(SOURCE) ||
-    !hasProof(
-      runStep.run,
-      `trusted_fixture="${F_PATH}"
-@env
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-@bash
-@run capture @state @daemon
-@run select-runc @state @daemon
-@run restore @state @daemon
-trusted_state_root=/var/lib/nemoclaw-e2e
-@install -d -o root -g root -m 0700 @root
-state_dir="$(@sudo @bin/mktemp -d "$trusted_state_root/@gpu.
-@sudo @bin/chown root:root @state
-@sudo @bin/chmod 0700 @state`,
-    ) ||
     steps.some(
       (step) =>
         step.name === "Prepare no-GPU native fallback fixture" ||
         step.name === "Restore Docker default runtime after fallback fixture",
     ) ||
-    !hasProof(
-      run,
-      `umask 077
-mktemp -d
-chmod 0700 @state
-\${GITHUB_RUN_ID}.\${GITHUB_RUN_ATTEMPT}.fallback.XXXXXX
-restore_docker_default_runtime()
-trap restore_docker_default_runtime EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-@run capture
-@run select-runc
-@run restore
-SOURCE_OF_TRUTH_REVIEW
-invalidState:
-sourceBoundary:
-whyNotSourceFix:
-regressionTest:
-removalCondition:`,
-      false,
-      true,
-    ) ||
+    run.replace(/\s+/gu, " ").trim() !==
+      "set -euo pipefail npx tsx tools/e2e/live-vitest-invocation.mts run --test-path test/e2e/live/hermes-gpu-startup.test.ts" ||
     /\b(?:install\s+-m|chmod)\s+0?644\b/u.test(run) ||
     !run.includes("tools/e2e/live-vitest-invocation.mts run --test-path") ||
     !run.includes("test/e2e/live/hermes-gpu-startup.test.ts")

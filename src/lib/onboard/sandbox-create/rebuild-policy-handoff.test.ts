@@ -163,7 +163,9 @@ seccomp:
         agentName,
         "policy-additions.yaml",
       );
-      const live = fs.readFileSync(source, "utf8");
+      const live = fs
+        .readFileSync(source, "utf8")
+        .replace("compatibility: hard_requirement", "compatibility: strict");
       expect(YAML.parse(live).landlock.compatibility).toBe("strict");
       const livePolicyPath = tempPolicy("live.yaml", live);
 

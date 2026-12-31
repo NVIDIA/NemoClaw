@@ -149,21 +149,26 @@ describe("WSL Docker Desktop GPU compatibility helpers", () => {
     ).toBe("not-docker-desktop");
   });
 
-  it("centralizes non-blocking Docker --gpus remediation and its removal condition", () => {
+  it("centralizes non-blocking native CDI remediation and retired compatibility guidance", () => {
     const action = wslDockerDesktopGpuCompatibilityAction();
     expect(action.kind).toBe("info");
     expect(action.blocking).toBe(false);
-    expect(action.reason).toContain("--gpus");
+    expect(action.reason).toContain("daemon-side NVIDIA CDI");
     expect(action.commands.join("\n")).not.toContain("nvidia-ctk");
 
     expect(
       wslDockerDesktopGpuCompatibilityRemediationLines("docker-desktop")?.join("\n"),
-    ).toContain("Docker --gpus compatibility");
+    ).toContain("native OpenShell GPU creation");
+    expect(
+      wslDockerDesktopGpuCompatibilityRemediationLines("docker-desktop")?.join("\n"),
+    ).toContain("ARM64 also requires NAT");
     expect(wslDockerDesktopGpuCompatibilityRemediationLines("unknown")?.join("\n")).toContain(
       "could not determine whether Docker is Docker Desktop",
     );
     expect(wslDockerDesktopGpuCompatibilityRemediationLines("not-docker-desktop")).toBeNull();
-    expect(WSL_DOCKER_DESKTOP_GPU_COMPATIBILITY_REMOVAL_CONDITION).toContain("Remove");
+    expect(WSL_DOCKER_DESKTOP_GPU_COMPATIBILITY_REMOVAL_CONDITION).toContain(
+      "Legacy container recreation is retired",
+    );
   });
 });
 

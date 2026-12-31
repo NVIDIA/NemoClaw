@@ -32,6 +32,7 @@ const {
   resolveCompatibleEndpointSelection,
   selectFeaturedModelAfterCredentialPrompt,
 }: typeof import("./onboard/setup-nim-selection") = require("./onboard/setup-nim-selection");
+const openshellFeatureGate: typeof import("./onboard/openshell-feature-gate") = require("./onboard/openshell-feature-gate");
 const setupNimFlow: typeof import("./onboard/setup-nim-flow") = require("./onboard/setup-nim-flow");
 const openrouterSelection: typeof import("./onboard/openrouter-selection") = require("./onboard/openrouter-selection");
 const setupNimOllama: typeof import("./onboard/setup-nim-ollama") = require("./onboard/setup-nim-ollama");
@@ -566,6 +567,7 @@ const {
   rememberDockerDriverGatewayPid,
   resolveOpenShellGatewayBinary,
   resolveOpenShellSandboxBinary,
+  resolveOpenShellComputeDriverBinary,
   shouldRequireDockerDriverEnv,
 } = dockerDriverGatewayRuntime.createDockerDriverGatewayRuntimeHelpers({
   gatewayPort: () => GATEWAY_PORT,
@@ -952,9 +954,7 @@ const handleLlamaCppSelection = setupNimFlow.createLlamaCppSelectionHandler({
   exitProcess: (code): never => process.exit(code),
 });
 const ollamaModelSize: typeof import("./inference/ollama/model-size") = require("./inference/ollama/model-size");
-function isOpenshellInstalled(): boolean {
-  return resolveOpenshell() !== null;
-}
+const isOpenshellInstalled = (): boolean => resolveOpenshell() !== null;
 function installOpenshell(): OpenShellInstallResult {
   return openshellPinFlow.runOpenshellInstall({
     scriptsDir: SCRIPTS,
@@ -984,6 +984,8 @@ function getOpenShellInstallDeps(
     isLinuxDockerDriverGatewayEnabled,
     resolveOpenShellGatewayBinary,
     resolveOpenShellSandboxBinary,
+    resolveOpenShellComputeDriverBinary,
+    getOpenShellComputeDriverVersion: openshellFeatureGate.resolveOpenShellComputeDriverVersion,
     isOpenshellInstalled,
     installOpenshell,
     getInstalledOpenshellVersion,
@@ -994,9 +996,7 @@ function getOpenShellInstallDeps(
     isOpenshellDevVersion,
     versionGte,
     hasRequiredOpenshellMessagingFeatures: () =>
-      (
-        require("./onboard/openshell-feature-gate") as typeof import("./onboard/openshell-feature-gate")
-      ).hasRequiredOpenshellMessagingFeatures({
+      openshellFeatureGate.hasRequiredOpenshellMessagingFeatures({
         openshellBin: resolveOpenshell(),
         gatewayBin: resolveOpenShellGatewayBinary(),
         sandboxBin: resolveOpenShellSandboxBinary(),
@@ -1691,7 +1691,7 @@ async function handleNimLocalSelection(
   state.model = nim.expectedServedModelId(catalogModel);
   state.provider = "vllm-local";
   state.credentialEnv = null;
-  state.endpointUrl = getLocalProviderBaseUrl(state.provider);
+  state.endpointUrl = nim.getNimInferenceEndpoints().baseUrl;
   state.preferredInferenceApi = "openai-completions";
   if (!state.endpointUrl) {
     console.error("  Local NVIDIA NIM base URL could not be determined.");
@@ -1765,7 +1765,7 @@ async function handleNimLocalSelection(
 
   state.model = nim.adoptServedModelId(catalogModel);
   state.assertRouteCompatible?.();
-  const nimValidationUrl = getLocalProviderValidationBaseUrl(state.provider) || state.endpointUrl;
+  const nimValidationUrl = nim.getNimInferenceEndpoints().validationBaseUrl;
   const validation = await validateOpenAiLikeSelection(
     "Local NVIDIA NIM",
     nimValidationUrl,
@@ -2243,6 +2243,7 @@ function getSetupNimDeps(): SetupNimDeps {
 const setupNim = setupNimFlow.createSetupNim(getSetupNimDeps());
 // ── Step 4: Inference provider ───────────────────────────────────
 const getSetupInferenceDeps = (): SetupInferenceDeps => ({
+  getInstalledOpenshellVersion,
   checkGatewayRouteCompatibility,
   withGatewayRouteMutationLock: gatewayRouteMutationLock.withGatewayRouteMutationLock,
   withSandboxMutationLock: sandboxMutationLock.withSandboxMutationLock,
@@ -2927,8 +2928,7 @@ async function runOnboard(opts: OnboardOptions = {}): Promise<void> {
             startRecordedStep,
             recordStepComplete,
             recordStepRejected,
-            toSessionUpdates: (updates) =>
-              toSessionUpdates(updates as Parameters<typeof toSessionUpdates>[0]),
+            toSessionUpdates,
             skippedStepMessage,
             recordStateSkipped,
             recordRepairEvent,
@@ -2938,6 +2938,7 @@ async function runOnboard(opts: OnboardOptions = {}): Promise<void> {
             repairLocalInferenceSystemdOverrideOrExit,
             isNonInteractive,
             getOpenshellBinary,
+            getInstalledOpenshellVersion,
             needsBedrockRuntimeAdapter: (providerName, url) =>
               providerName === "compatible-anthropic-endpoint" &&
               bedrockRuntimeOnboard.needsBedrockRuntimeAdapter(url),
@@ -3085,7 +3086,6 @@ async function runOnboard(opts: OnboardOptions = {}): Promise<void> {
       );
       const finalFlowContext = prepareFinalOnboardFlowContext(coreFlowResult);
       let liveFinalFlowContext: InitialOnboardFlowContext = finalFlowContext;
-      const finalSandboxRegistration = registry.getSandbox(finalFlowContext.sandboxName);
       const finalFlowPhases = createFinalOnboardFlowPhases<
         InitialOnboardFlowContext,
         import("./dashboard/contract").DashboardDeliveryChain,
@@ -3094,7 +3094,7 @@ async function runOnboard(opts: OnboardOptions = {}): Promise<void> {
         branchState: agent ? "agent_setup" : "openclaw",
         managedOpenclawStartup: managedWorkloadOnboard.shouldUseManagedOpenclawStartup(
           !agent,
-          finalSandboxRegistration,
+          registry.getSandbox(finalFlowContext.sandboxName),
         ),
         portableRuntimeContext:
           agent?.name === "hermes" ? lockedRuntime.portableRuntimeContext : null,
@@ -3102,6 +3102,7 @@ async function runOnboard(opts: OnboardOptions = {}): Promise<void> {
         agentSetupDeps: {
           handleAgentSetup: agentOnboard.handleAgentSetup,
           agentSetupContext: () => ({
+            getSandbox: registry.getSandbox,
             step,
             sandboxCommandExecutor: sandboxExec,
             gatewayName: GATEWAY_NAME!,
@@ -3181,8 +3182,7 @@ async function runOnboard(opts: OnboardOptions = {}): Promise<void> {
                   executeSandboxCommandForVerification(sandbox, script, sandboxExec),
                 probeHostPort: onboardDashboard.probeVerificationHostPort,
                 getMessagingChannels: () => liveFinalFlowContext.selectedMessagingChannels || [],
-                providerExistsInGateway: (providerName: string) =>
-                  providerExistsInGateway(providerName),
+                providerExistsInGateway,
                 probeInferenceInvocation: () =>
                   verifyDeploymentModule.probeOnboardInferenceInvocation(inference.invocation),
               },

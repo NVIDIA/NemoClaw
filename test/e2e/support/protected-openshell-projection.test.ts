@@ -117,8 +117,18 @@ describe("protected OpenShell source projection", () => {
 const sdkName = "@nvidia/openshell-sdk";
 const sdkLocation = `node_modules/${sdkName}`;
 function sdkFixture() {
-  const auditSource = read("ci/reviewed-npm-audit.json");
-  const config = JSON.parse(auditSource);
+  const config = JSON.parse(read("ci/reviewed-npm-audit.json"));
+  // Exercise the legacy projection independently of the currently selected wrapper.
+  config.sourceRegistryPackageReplacement = {
+    artifactName: "nvidia-openshell-sdk-0.1.5.tgz",
+    label: "OpenShell TypeScript SDK 0.1.5",
+    packageSpec: "@nvidia/openshell-sdk@0.1.5",
+    integrity:
+      "sha512-pqeumlEkIoFko9kL8EmemULuEPGf7dbFz1DXac9mB5H5e0+vGs24T1S+jT/UOtjhYEdmBSR3WjMojBBAyh6lSQ==",
+    tarballUrl:
+      "https://npm.pkg.github.com/download/@nvidia/openshell-sdk/0.1.5/141f111b92761575225e0ae977e1cf86d2c6515e",
+  };
+  const auditSource = JSON.stringify(config);
   const baseline = config.sourceRegistryPackage;
   const replacement = config.sourceRegistryPackageReplacement;
   const baseVersion = baseline.packageSpec.split("@").at(-1);

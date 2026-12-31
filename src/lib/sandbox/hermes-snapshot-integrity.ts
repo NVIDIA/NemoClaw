@@ -7,6 +7,7 @@ import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-se
 import { createSdkOpenShellSandboxStateLifecycle } from "../adapters/openshell/sandbox-lifecycle-sdk";
 import { executeOrdinarySandboxArgvCommand } from "../adapters/sandbox/ordinary-command";
 import type { AgentHealthProbe } from "../agent/definition-types";
+import { managedImageRuntimeIdentity } from "../onboard/managed-image/agents";
 import { waitUntilAsync } from "../onboard/readiness-wait";
 import {
   resolveSandboxHermesApiPort,
@@ -19,6 +20,15 @@ import type { HermesSnapshotIntegrityInputs } from "../state/sandbox";
 import { registeredSandboxNames } from "./privileged-exec";
 
 export type SnapshotTargetResolver = () => SandboxEntry | null | Promise<SandboxEntry | null>;
+
+const STARTUP_COMPLETION_COMMAND = [
+  "/usr/bin/python3",
+  "-I",
+  "-c",
+  "import runpy, sys; " +
+    's = runpy.run_path("/usr/local/lib/nemoclaw/hermes-startup-completion.py"); ' +
+    'sys.exit(1 if s["requires_completion"]() and s["read_completion"]() is None else 0)',
+];
 
 /** Bind snapshot trust publication to the replacement resource, including before registration. */
 export async function prepareHermesSnapshotIntegrity(
@@ -122,7 +132,7 @@ export async function prepareHermesSnapshotIntegrity(
     maintenance.status !== 0 ||
     maintenance.signal ||
     maintenance.error ||
-    maintenance.stdout.toString("utf8").trim() !== "hermes-snapshot-maintenance-v1"
+    maintenance.stdout.toString("utf8").trim() !== "hermes-snapshot-maintenance-v2"
   ) {
     throw new Error(
       "Hermes target image does not support offline snapshot restore; rebuild with an updated image before restoring",
@@ -148,7 +158,7 @@ export async function prepareHermesSnapshotIntegrity(
   let startupReady = false;
   let restoreEnvironment: NodeJS.ProcessEnv | undefined;
   const command = async (
-    action: "arm" | "wait" | "check" | "release" | "verify-release",
+    action: "arm" | "wait" | "check" | "publish" | "release" | "verify-release",
     deadline?: number,
   ) => {
     const { control, input } = await assertCurrent();
@@ -195,19 +205,22 @@ export async function prepareHermesSnapshotIntegrity(
       async () => {
         await verifyGeneration();
         if (remaining() === 0) return false;
+        const observe = (probe: readonly string[]) =>
+          executeOrdinarySandboxArgvCommand(sandboxName, probe, Math.min(5_000, remaining()), {
+            honorCallerTimeout: true,
+            gatewayName,
+            ...(runtimeSelection ? { runtimeSelection } : {}),
+            ...(restoreEnvironment ? { runtimeEnv: restoreEnvironment } : {}),
+          });
         let response;
         try {
-          response = await executeOrdinarySandboxArgvCommand(
-            sandboxName,
-            probeCommand,
-            Math.min(5_000, remaining()),
-            {
-              honorCallerTimeout: true,
-              gatewayName,
-              ...(runtimeSelection ? { runtimeSelection } : {}),
-              ...(restoreEnvironment ? { runtimeEnv: restoreEnvironment } : {}),
-            },
-          );
+          response = await observe(probeCommand);
+          // The API answers before the entrypoint finishes its auxiliaries. A
+          // gateway restart in that window makes the entrypoint exit for good.
+          if (response.status === 0 && remaining() > 0) {
+            const completion = await observe(STARTUP_COMPLETION_COMMAND);
+            if (completion.status !== 0) return false;
+          }
         } catch {
           // This is a read-only readiness probe; transport failure is not health.
           return false;
@@ -279,8 +292,15 @@ export async function prepareHermesSnapshotIntegrity(
     publish: async (inputs: HermesSnapshotIntegrityInputs) => {
       await assertHeld();
       const { control, input } = await assertCurrent();
-      const result = control.execute({
+      if (!control.executeAsSandboxUser) {
+        throw new Error("Hermes snapshot target cannot execute as the native state owner");
+      }
+      const owner = managedImageRuntimeIdentity("hermes");
+      // Capability-free root cannot read or replace the owner's private files.
+      // The restore action rechecks the held token before running the guard.
+      const result = control.executeAsSandboxUser({
         ...input,
+        sandboxUser: `${owner.uid}:${owner.gid}`,
         expectedResourceHandle: pinned.resourceHandle,
         sanitizeEnvironment: true,
         timeoutMs: 150_000,
@@ -288,11 +308,13 @@ export async function prepareHermesSnapshotIntegrity(
         input: inputs.config,
         command: [
           ...maintenanceCommand,
-          "publish",
+          "restore",
           token,
           archive!,
-          inputs.configSha256,
-          inputs.envSha256,
+          "exec /opt/hermes/.venv/bin/python -I /usr/local/lib/nemoclaw/hermes-runtime-config-guard.py" +
+            " write-config --hermes-dir /sandbox/.hermes" +
+            ` --expected-config-sha256 ${inputs.configSha256}` +
+            ` --restore-snapshot-env-sha256 ${inputs.envSha256}`,
         ],
       });
       if (result.status !== 0 || result.signal || result.error) {
@@ -301,6 +323,7 @@ export async function prepareHermesSnapshotIntegrity(
           "Hermes snapshot integrity publication failed; retain the snapshot and retry after checking runtime diagnostics",
         );
       }
+      await command("publish");
       await assertHeld();
     },
     release: async () => {

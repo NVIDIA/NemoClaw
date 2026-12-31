@@ -1,6 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
+
+export const MCP_BRIDGE_PROVIDER_TYPE = "nemoclaw-mcp-v1";
+
+/** A profile declares one credential name without deriving identity from its secret. */
+export function mcpBridgeProviderType(credential: string): string {
+  return `${MCP_BRIDGE_PROVIDER_TYPE}-${createHash("sha256").update(credential).digest("hex").slice(0, 32)}`;
+}
+
 export const HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE = "nemoclaw-hermes-tool-gateway-v1" as const;
 export const HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV =
   "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN" as const;

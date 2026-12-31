@@ -3,7 +3,67 @@
 
 import assert from "node:assert/strict";
 
+// Historical runtime fixtures must retain their independently trusted operational bytes.
+export function selectHistoricalGatewayDriverDiscovery(source: string): string {
+  if (source.includes("    const gatewayEnvOptions = {")) {
+    const projectedEnv = `    };
+    const gatewayEnv = dockerDriverGatewayEnv.buildDockerDriverGatewayEnv(gatewayEnvOptions);
+    // Protected qualification also uses this module with the older controller helper.
+    // Its config omits the image pin, so retain the gateway's driver override.
+    gatewayEnv.OPENSHELL_SANDBOX_RUNTIME_IMAGE = QUALIFIED_SANDBOX_RUNTIME_IMAGE;`;
+    assert.ok(source.includes(projectedEnv), "historical gateway environment call boundary");
+    source = source
+      .replace(
+        "    const gatewayEnvOptions = {",
+        "    const gatewayEnv = dockerDriverGatewayEnv.buildDockerDriverGatewayEnv({",
+      )
+      .replace(projectedEnv, "    });");
+  }
+  if (source.includes("const QUALIFIED_SANDBOX_RUNTIME_IMAGE =")) {
+    const guardStart = source.indexOf(
+      "    const sandboxRuntimeImage = process.env.OPENSHELL_SANDBOX_RUNTIME_IMAGE;",
+    );
+    const guardEnd = source.indexOf("    const dockerHost = process.env.DOCKER_HOST;", guardStart);
+    assert.ok(
+      guardStart >= 0 && guardEnd > guardStart,
+      "historical sandbox image guard boundaries",
+    );
+    source = (source.slice(0, guardStart) + source.slice(guardEnd))
+      .replace(/const QUALIFIED_SANDBOX_RUNTIME_IMAGE =\n  "[^"\n]+";\n/u, "")
+      .replace("      sandboxRuntimeImage: QUALIFIED_SANDBOX_RUNTIME_IMAGE,\n", "");
+    assert.ok(
+      !source.includes("QUALIFIED_SANDBOX_RUNTIME_IMAGE"),
+      "historical sandbox image fixture",
+    );
+  }
+  const start = source.indexOf("  function resolveOpenShellComputeDriverBinary(");
+  if (start === -1) {
+    assert.ok(
+      !source.includes("resolveOpenShellComputeDriverBinary") &&
+        !source.includes("resolveCurrentOpenShellComputePlan"),
+      "historical source must not contain partial driver discovery",
+    );
+    return source;
+  }
+  const end = source.indexOf("  function getOpenShellDockerSupervisorImage(", start);
+  assert.ok(start !== -1 && end > start, "historical driver discovery boundaries");
+  const withoutResolver = source.slice(0, start) + source.slice(end);
+  const currentImport = `import {
+  isPortableExperimentalProfile,
+  resolveCurrentOpenShellComputePlan,
+} from "./docker-driver-platform";`;
+  assert.ok(withoutResolver.includes(currentImport), "historical driver import boundary");
+  return withoutResolver
+    .replace(
+      currentImport,
+      'import { isPortableExperimentalProfile } from "./docker-driver-platform";',
+    )
+    .replace("  resolveOpenShellComputeDriverBinary(driverName?: string): string | null;\n", "")
+    .replace("    resolveOpenShellComputeDriverBinary,\n", "");
+}
+
 export function selectHistoricalGatewayProcessReader(source: string): string {
+  source = selectHistoricalGatewayDriverDiscovery(source);
   const currentImport = 'import { readGatewayProcEntry } from "./gateway/process-proc-entry";\n';
   const currentReader =
     '  function readProcessExe(pid: number): string | null {\n    return readGatewayProcEntry(pid, "exe");\n  }';

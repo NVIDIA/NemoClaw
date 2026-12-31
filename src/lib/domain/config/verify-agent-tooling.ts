@@ -8,6 +8,7 @@ import {
   HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE,
   HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV,
   deriveHermesToolGatewayProviderName,
+  mcpBridgeProviderType,
   type HermesToolGatewayPreset,
 } from "../mcp-credential-target";
 import {
@@ -28,7 +29,6 @@ import {
 } from "./export-tooling-evidence";
 
 const SAFE_EXPORT_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-const MCP_BRIDGE_PROVIDER_PROFILE_TYPE = "nemoclaw-mcp-v1" as const;
 
 function finding(
   field: string,
@@ -302,7 +302,7 @@ function matchesMcpBridgeProviderContract(
       [
         snapshot.gateway.name,
         snapshot.sandbox.workspace,
-        MCP_BRIDGE_PROVIDER_PROFILE_TYPE,
+        mcpBridgeProviderType(bridge.credentialEnv),
         [bridge.credentialEnv],
         [],
       ],

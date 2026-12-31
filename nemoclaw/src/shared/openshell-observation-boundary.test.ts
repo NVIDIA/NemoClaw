@@ -55,7 +55,7 @@ describe("external OpenShell observation boundary", () => {
   });
 
   it.each([
-    ["dependency", `The approved OpenShell SDK ${EXTERNAL_OPENSHELL_RELEASE} is unavailable.`],
+    ["dependency", "The approved OpenShell SDK is unavailable."],
     ["schema", "The external OpenShell gateway returned an invalid public health response."],
     ["timeout", "NemoClaw could not reach the external OpenShell target."],
     ["transport", "NemoClaw could not reach the external OpenShell target."],

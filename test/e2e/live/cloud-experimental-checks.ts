@@ -79,7 +79,11 @@ export function buildCloudExperimentalCommandEnv(
   sandboxName: string,
   apiKey: string,
   base: NodeJS.ProcessEnv = process.env,
-  options: { dcodeBaseImageReference?: string; forwardDcodeBaseImage?: boolean } = {},
+  options: {
+    dcodeBaseImageReference?: string;
+    forwardDcodeBaseImage?: boolean;
+    model?: string;
+  } = {},
 ): NodeJS.ProcessEnv {
   const candidateDcodeBaseImage =
     options.dcodeBaseImageReference ?? base[DCODE_BASE_IMAGE_ENV]?.trim();
@@ -91,7 +95,7 @@ export function buildCloudExperimentalCommandEnv(
       : undefined;
   return {
     ...buildAvailabilityProbeEnv(base),
-    CLOUD_EXPERIMENTAL_MODEL: base.NEMOCLAW_MODEL,
+    CLOUD_EXPERIMENTAL_MODEL: options.model ?? base.NEMOCLAW_MODEL,
     COMPATIBLE_API_KEY: apiKey,
     NEMOCLAW_ENDPOINT_URL: base.NEMOCLAW_ENDPOINT_URL || DEFAULT_HOSTED_INFERENCE_BASE_URL,
     NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1",
@@ -216,6 +220,7 @@ async function runDcodeTuiCheck(
   apiKey: string,
   context: Pick<E2ETargetFixtures, "cleanup" | "host"> & {
     dcodeBaseImageReference?: string;
+    model?: string;
   },
 ): Promise<ShellProbeResult> {
   const baseline = await captureDcodeProcessBaseline(sandboxName, context);
@@ -248,6 +253,7 @@ async function runDcodeTuiCheck(
       env: {
         ...buildCloudExperimentalCommandEnv(sandboxName, apiKey, process.env, {
           dcodeBaseImageReference: context.dcodeBaseImageReference,
+          model: context.model,
         }),
         [TUI_SESSION_ID_ENV]: sessionId,
       },
@@ -281,6 +287,7 @@ export async function runE2eCloudExperimentalChecks(
   checkScripts: readonly string[],
   context: Pick<E2ETargetFixtures, "artifacts" | "cleanup" | "host" | "secrets"> & {
     dcodeBaseImageReference?: string;
+    model?: string;
   },
 ): Promise<void> {
   const apiKey = context.secrets.optional("NVIDIA_INFERENCE_API_KEY") ?? "";
@@ -321,6 +328,7 @@ export async function runE2eCloudExperimentalChecks(
             cwd: REPO_ROOT,
             env: buildCloudExperimentalCommandEnv(sandboxName, apiKey, process.env, {
               dcodeBaseImageReference: context.dcodeBaseImageReference,
+              model: context.model,
               forwardDcodeBaseImage: scriptPath === DEEPAGENTS_FRESH_REONBOARD_CHECK,
             }),
             redactionValues: [apiKey],

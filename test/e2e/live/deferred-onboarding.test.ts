@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { loadAgent } from "../../../src/lib/agent/defs.ts";
-import {
-  DEFAULT_OPENROUTER_MODEL,
-  resolveAgentDefaultCloudModel,
-} from "../../../src/lib/inference/config.ts";
+import { resolveAgentDefaultCloudModel } from "../../../src/lib/inference/config.ts";
 import { getSandbox } from "../../../src/lib/state/registry.ts";
 import { loadSession } from "../../../src/lib/state/onboard-session.ts";
 import { execTimeout, testTimeout } from "../../helpers/timeouts.ts";
@@ -18,6 +15,7 @@ import { resultText } from "../fixtures/clients/command.ts";
 import { validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { assertStockManagedImageReceipt } from "../fixtures/managed-image-receipt.ts";
+import { cleanupOwnedSandboxAfterOnboard } from "../fixtures/owned-sandbox-cleanup.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
 
@@ -82,7 +80,7 @@ test(
     );
     cleanup.trackDisposable(`delete OpenShell sandbox ${SANDBOX_NAME}`, () =>
       cleanupWhenOpenShellAvailable(host, commandOptions, () =>
-        sandbox.cleanupSandbox(SANDBOX_NAME, commandOptions),
+        cleanupOwnedSandboxAfterOnboard(sandbox, runtimeProvider, SANDBOX_NAME, commandOptions),
       ),
     );
     cleanup.trackDisposable(`destroy deferred sandbox ${SANDBOX_NAME}`, () =>
@@ -179,7 +177,7 @@ test(
       "langchain-deepagents-code": {
         agent: "langchain-deepagents-code",
         provider: "openrouter-api",
-        model: DEFAULT_OPENROUTER_MODEL,
+        model: resolveAgentDefaultCloudModel(loadAgent(agent)),
         credentialEnv: "OPENROUTER_API_KEY",
         endpointUrl: "https://openrouter.ai/api/v1",
       },

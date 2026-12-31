@@ -216,7 +216,7 @@ describe("stable config export source observation (#10938)", () => {
     });
   });
 
-  it.each(["strict", "hard_requirement", "best_effort"])(
+  it.each(["hard_requirement", "best_effort"])(
     "preserves the supported Landlock compatibility spelling %s",
     (compatibility) => {
       const source = `${policy}landlock:\n  compatibility: ${compatibility}\n`;

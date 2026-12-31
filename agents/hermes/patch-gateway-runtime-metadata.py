@@ -11,7 +11,11 @@ refresh runtime status. The next managed start exits with "PID file race lost".
 
 NemoClaw already provisions ``HERMES_HOME/runtime`` as the writable lifecycle
 boundary. Patch only the central helpers exercised by NemoClaw's managed
-default-gateway lifecycle. Direct upstream ``--replace`` cleanup,
+default-gateway lifecycle and channel-directory refresh. The channel-directory
+writer creates its temporary file beside the requested path before following
+the destination symlink. Relocate that path too, so refreshes cannot mutate the
+configuration directory during permission verification.
+Direct upstream ``--replace`` cleanup,
 planned-stop/takeover markers, and named-profile or service readers still use
 top-level paths; that inherited bounded residual is documented in the
 dependency review and is not claimed by this patch. The exact source-shape
@@ -40,16 +44,19 @@ NEW_STATUS_HELPER = '''def _get_runtime_status_path() -> Path:
     return _get_process_hermes_home() / "runtime" / _RUNTIME_STATUS_FILE
 '''
 
+OLD_DIRECTORY_HELPER = '''def _directory_path() -> Path:
+    return DIRECTORY_PATH or get_hermes_home() / "channel_directory.json"
+'''
+NEW_DIRECTORY_HELPER = '''def _directory_path() -> Path:
+    return DIRECTORY_PATH or get_hermes_home() / "runtime" / "channel_directory.json"
+'''
 
-def patch_file(path: Path) -> None:
+
+def patched_source(path: Path, replacements: tuple[tuple[str, str, str], ...]) -> str:
     source = path.read_text(encoding="utf-8")
-    replacements = (
-        ("PID", OLD_PID_HELPER, NEW_PID_HELPER),
-        ("status", OLD_STATUS_HELPER, NEW_STATUS_HELPER),
-    )
 
     if all(source.count(old) == 0 and source.count(new) == 1 for _, old, new in replacements):
-        return
+        return source
 
     for label, old, new in replacements:
         old_count = source.count(old)
@@ -63,7 +70,7 @@ def patch_file(path: Path) -> None:
 
     for _, old, new in replacements:
         source = source.replace(old, new)
-    path.write_text(source, encoding="utf-8")
+    return source
 
 
 def main() -> int:
@@ -74,8 +81,25 @@ def main() -> int:
         default="/opt/hermes/gateway/status.py",
         help="Hermes gateway status module to patch",
     )
+    parser.add_argument(
+        "channel_directory",
+        nargs="?",
+        default="/opt/hermes/gateway/channel_directory.py",
+        help="Hermes channel directory module to patch",
+    )
     args = parser.parse_args()
-    patch_file(Path(args.path))
+    status = Path(args.path)
+    directory = Path(args.channel_directory)
+    # Validate both modules before changing either one.
+    status_source = patched_source(status, (
+        ("PID", OLD_PID_HELPER, NEW_PID_HELPER),
+        ("status", OLD_STATUS_HELPER, NEW_STATUS_HELPER),
+    ))
+    directory_source = patched_source(directory, (
+        ("channel directory", OLD_DIRECTORY_HELPER, NEW_DIRECTORY_HELPER),
+    ))
+    status.write_text(status_source, encoding="utf-8")
+    directory.write_text(directory_source, encoding="utf-8")
     return 0
 
 

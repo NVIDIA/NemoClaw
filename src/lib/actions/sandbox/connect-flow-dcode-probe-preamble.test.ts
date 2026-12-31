@@ -50,7 +50,7 @@ describe("connectSandbox DCode probe preamble boundary", () => {
     vi.mocked(version.checkAgentVersion).mockRestore();
     const run = vi.fn(async () => ({
       outcome: { kind: "completed" as const, exitCode: 0 },
-      stdout: "0.1.12",
+      stdout: "0.1.13",
       stderr: "",
     }));
     vi.spyOn(commandCli, "createCliOpenShellSandboxCommandExecutor").mockReturnValue({

@@ -9,6 +9,8 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 
+import type { ArtifactSink } from "../fixtures/artifacts.ts";
+
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
   closeServer,
@@ -17,6 +19,7 @@ import {
   readRequestBody,
 } from "../fixtures/http-protocol.ts";
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
+import { createPublicTunnelProbeDiagnostics } from "../fixtures/public-tunnel-probe-diagnostics.ts";
 import { PUBLIC_FIXTURE_USER_AGENT } from "../fixtures/public-fixture-client.ts";
 import type { TestProgress, TestProgressCapability } from "../fixtures/progress.ts";
 
@@ -27,6 +30,58 @@ export interface StartedHttpServer {
   port: number;
   originTls?: { ca: Buffer; servername?: string };
   close(): Promise<void>;
+}
+
+interface CompatibleRequestDiagnostic {
+  receivedAtMs: number;
+  method: "GET" | "POST" | "other";
+  route: "models" | "chat-completions" | "responses" | "other";
+  authenticated: boolean;
+  bodyComplete: boolean;
+  stream: boolean | null;
+  responseStatus: number | null;
+  responseFinished: boolean;
+  responseClosed: boolean;
+}
+
+export interface CompatibleMockServer extends StartedHttpServer {
+  diagnostics(): {
+    receivedCount: number;
+    retainedLimit: number;
+    requests: CompatibleRequestDiagnostic[];
+  };
+}
+
+export async function withCompatibleMockFailureDiagnostics(
+  server: Pick<CompatibleMockServer, "diagnostics">,
+  artifacts: Pick<ArtifactSink, "writeJson">,
+  operation: () => Promise<void>,
+): Promise<void> {
+  const adminApprovalStartedAtMs = Date.now();
+  const call = Promise.resolve().then(operation);
+  await call.catch(async () => {
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.allSettled([
+        Promise.race([
+          Promise.resolve().then(() =>
+            artifacts.writeJson("admin-approval-compatible-requests.json", {
+              adminApprovalStartedAtMs,
+              capturedAtMs: Date.now(),
+              ...server.diagnostics(),
+            }),
+          ),
+          new Promise<void>((resolve) => {
+            deadline = setTimeout(resolve, MCP_DIAGNOSTIC_PERSIST_TIMEOUT_MS);
+          }),
+        ]),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+    }
+  });
+  // Preserve the original approval result even when diagnostic publication fails.
+  await call;
 }
 
 export const FAKE_MCP_STATUS_RESULT_TOKEN = "MCP_STATUS_OK";
@@ -301,7 +356,7 @@ function buildPublicTunnelSubprocessEnv(): Record<string, string> {
   return env;
 }
 
-function buildPublicTunnelProbeArgs(url: string): string[] {
+export function buildPublicTunnelProbeArgs(url: string): string[] {
   return [
     "--disable",
     "--silent",
@@ -318,8 +373,12 @@ function buildPublicTunnelProbeArgs(url: string): string[] {
     "5",
     "--output",
     "/dev/null",
+    // Use curl's streams directly: reopening /dev/stderr fails for Node's
+    // socket-backed subprocess pipes on Linux. Keep headers separate from status.
+    "--dump-header",
+    "-",
     "--write-out",
-    "%{http_code}%{stderr}\nNEMOCLAW_CF_MITIGATED=%header{cf-mitigated}\n",
+    "%{stderr}%{http_code}",
     url,
   ];
 }
@@ -517,8 +576,11 @@ export async function startPublicMcpHttpsTunnel(options: {
       if (origin) {
         let probeOutput = "";
         let probeDiagnostics = "";
+        let probeDiagnosticBytes = 0;
+        const responseDiagnostics = createPublicTunnelProbeDiagnostics();
         let probeOutputExceededLimit = false;
-        let probeDiagnosticsExceededLimit = false;
+        let probeHeaderBytes = 0;
+        let probeHeadersExceededLimit = false;
         let probeSpawnError = false;
         const probeChild = spawnObservedChild(
           options.curlBin ?? "curl",
@@ -533,7 +595,15 @@ export async function startPublicMcpHttpsTunnel(options: {
           },
         );
         probeChild.stdout?.setEncoding("utf8");
+        probeChild.stderr?.setEncoding("utf8");
         probeChild.stdout?.on("data", (chunk: string) => {
+          probeHeaderBytes += Buffer.byteLength(chunk);
+          if (probeHeaderBytes > 1_024) probeHeadersExceededLimit = true;
+          responseDiagnostics.inspect(chunk);
+        });
+        probeChild.stderr?.on("data", (chunk: string) => {
+          probeDiagnosticBytes += Buffer.byteLength(chunk);
+          probeDiagnostics = probeDiagnosticBytes <= 1_024 ? probeDiagnostics + chunk : "";
           if (probeOutputExceededLimit) return;
           probeOutput += chunk;
           if (probeOutput.length > 16) {
@@ -543,16 +613,6 @@ export async function startPublicMcpHttpsTunnel(options: {
         });
         probeChild.once("error", () => {
           probeSpawnError = true;
-        });
-        probeChild.stderr?.setEncoding("utf8");
-        probeChild.stderr?.on("data", (chunk: string) => {
-          if (probeDiagnosticsExceededLimit) return;
-          if (probeDiagnostics.length + chunk.length > 1_024) {
-            probeDiagnostics = "";
-            probeDiagnosticsExceededLimit = true;
-          } else {
-            probeDiagnostics += chunk;
-          }
         });
         const probeExited = waitForExit(probeChild);
         const probeCompleted = await Promise.race([
@@ -566,7 +626,9 @@ export async function startPublicMcpHttpsTunnel(options: {
         const probeStatus = Number.parseInt(probeOutput, 10);
         // Only a fixed category can leave this bounded buffer. Curl errors and
         // arbitrary response header values must never enter progress or artifacts.
-        const cloudflareChallenge = /^NEMOCLAW_CF_MITIGATED=challenge\r?$/mu.test(probeDiagnostics);
+        const cloudflareChallenge = responseDiagnostics
+          .categories()
+          .includes("cloudflare-challenge");
         const probe =
           !probeCompleted || probeSpawnError || probeChild.exitCode !== 0
             ? {
@@ -575,7 +637,7 @@ export async function startPublicMcpHttpsTunnel(options: {
                 diagnostic: `public HEAD ${readinessPath} failed (curl exit=${String(probeChild.exitCode)}, deadline=${!probeCompleted}, spawnError=${probeSpawnError})`,
               }
             : probeOutputExceededLimit ||
-                probeDiagnosticsExceededLimit ||
+                probeHeadersExceededLimit ||
                 !/^\d{3}$/u.test(probeOutput) ||
                 !Number.isInteger(probeStatus)
               ? {
@@ -584,7 +646,7 @@ export async function startPublicMcpHttpsTunnel(options: {
                 }
               : {
                   ready: probeStatus === readinessStatus && !cloudflareChallenge,
-                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus}${cloudflareChallenge ? " (Cloudflare challenge)" : ""}`,
+                  diagnostic: `public HEAD ${readinessPath} returned HTTP ${probeStatus}${cloudflareChallenge ? " (Cloudflare challenge)" : ""} (response=${responseDiagnostics.categories().join(",") || "unclassified"})`,
                 };
         if (probe.ready) {
           consecutiveReadyProbes += 1;
@@ -644,7 +706,7 @@ export async function startPublicMcpHttpsTunnel(options: {
         `quick tunnel ${attempt} failed: phase=${phase}, code=${String(exitCode)}, signal=${String(signal)}`,
       );
       for (const reason of reasons) {
-        options.progress.event(`quick tunnel ${attempt}: ${reason}`);
+        options.progress.event(`quick tunnel ${attempt}: ${reason}`.slice(0, 160));
       }
       for (const category of categories.length > 0 ? categories : ["unclassified"]) {
         options.progress.event(`quick tunnel ${attempt}: ${category}`);
@@ -694,11 +756,45 @@ export async function startCompatibleMock(options: {
         resultToken: string;
         toolName: string;
       };
-}): Promise<StartedHttpServer> {
+}): Promise<CompatibleMockServer> {
   let selectedOpenClawToolName: string | undefined;
+  let receivedCount = 0;
+  const requestDiagnostics: CompatibleRequestDiagnostic[] = [];
   const server = http.createServer(async (req, res) => {
     const requestPath = new URL(req.url ?? "/", "http://compatible.mock").pathname;
     const auth = req.headers.authorization === `Bearer ${options.apiKey}`;
+    // Keep only fixed transport facts, never URLs, headers, prompts or response bodies.
+    const diagnostic: CompatibleRequestDiagnostic = {
+      receivedAtMs: Date.now(),
+      method: req.method === "GET" || req.method === "POST" ? req.method : "other",
+      route: ["/models", "/v1/models"].includes(requestPath)
+        ? "models"
+        : ["/chat/completions", "/v1/chat/completions"].includes(requestPath)
+          ? "chat-completions"
+          : ["/responses", "/v1/responses"].includes(requestPath)
+            ? "responses"
+            : "other",
+      authenticated: auth,
+      bodyComplete: req.complete,
+      stream: null,
+      responseStatus: null,
+      responseFinished: false,
+      responseClosed: false,
+    };
+    receivedCount = Math.min(receivedCount + 1, 65_535);
+    requestDiagnostics.push(diagnostic);
+    if (requestDiagnostics.length > 64) requestDiagnostics.shift();
+    req.once("end", () => {
+      diagnostic.bodyComplete = true;
+    });
+    res.once("finish", () => {
+      diagnostic.responseStatus = res.statusCode;
+      diagnostic.responseFinished = true;
+    });
+    res.once("close", () => {
+      diagnostic.responseStatus = res.headersSent ? res.statusCode : null;
+      diagnostic.responseClosed = true;
+    });
     if (!auth) {
       jsonResponse(res, 401, { error: { message: "missing bearer credential" } });
       return;
@@ -721,6 +817,7 @@ export async function startCompatibleMock(options: {
         messages?: Array<{ role?: string; content?: unknown; tool_call_id?: string }>;
         tools?: Array<{ function?: { name?: string } }>;
       };
+      diagnostic.stream = Boolean(body.stream);
       const visibleToolNames = new Set(
         (body.tools ?? [])
           .map((tool) => tool.function?.name)
@@ -1219,6 +1316,11 @@ export async function startCompatibleMock(options: {
   return {
     port,
     close: () => closeServer(server),
+    diagnostics: () => ({
+      receivedCount,
+      retainedLimit: 64,
+      requests: requestDiagnostics.map((request) => ({ ...request })),
+    }),
   };
 }
 

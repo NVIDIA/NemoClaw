@@ -76,9 +76,9 @@ describe.skipIf(process.platform === "win32" || !timeout)("sandbox-local exec de
     );
     const result = spawnSync(command[0]!, command.slice(1), { encoding: "utf8", timeout: 25_000 });
     expect(result.error).toBeUndefined();
-    // GNU timeout's group escalation also kills the guard; preserve that
-    // signal instead of manufacturing a normal command exit or cleanup receipt.
-    expect(result.signal).toBe("SIGKILL");
-    expect(result.status).toBeNull();
+    // GNU timeout's group escalation also kills the guard, so the caller sees the
+    // signal. The Rust timeout in newer Ubuntu releases survives and reports the
+    // same forced kill as 128 + SIGKILL. Neither may look like a normal exit.
+    expect(["SIGKILL", 137]).toContain(result.signal ?? result.status);
   }, 30_000);
 });

@@ -10,6 +10,7 @@ import {
 } from "../../actions/sandbox/mcp-bridge-policy-render";
 import { buildMcpBridgeProviderName } from "../../actions/sandbox/mcp-bridge-validation";
 import { formatConfigExportFailure } from "../../cli/config-export-diagnostics";
+import { mcpBridgeProviderType } from "../mcp-credential-target";
 import { V1_CONFIGURING_MCP_SERVERS_URL } from "./export-omissions";
 import {
   dcodeSnapshot,
@@ -94,7 +95,7 @@ function mcpProvider(server = "github", credentialEnv = GITHUB_ENV) {
     name: buildMcpBridgeProviderName("alpha", server),
     id: "mcp-provider-1",
     resourceVersion: "1",
-    type: "nemoclaw-mcp-v1",
+    type: mcpBridgeProviderType(credentialEnv),
     credentialKeys: [credentialEnv],
     configKeys: [],
   };

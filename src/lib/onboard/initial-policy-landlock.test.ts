@@ -18,7 +18,7 @@ import { qualifyEffectivePolicy } from "../actions/config/observe-export-source"
 import { prepareInitialSandboxCreatePolicy } from "./initial-policy";
 
 it.each(
-  ["0.0.116", "0.1.5"].flatMap((version) =>
+  ["0.0.116", "0.1.5", "0.1.7", "0.1.9", "0.1.14"].flatMap((version) =>
     [false, true].map((directGpu) => ({ version, directGpu })),
   ),
 )(
@@ -56,9 +56,15 @@ it.each([
   { agent: "langchain-deepagents-code", version: "0.0.116", mode: "hard_requirement" },
   { agent: "langchain-deepagents-code", version: "0.1.3", mode: "hard_requirement" },
   { agent: "langchain-deepagents-code", version: "0.1.5", mode: "hard_requirement" },
+  { agent: "langchain-deepagents-code", version: "0.1.7", mode: "hard_requirement" },
+  { agent: "langchain-deepagents-code", version: "0.1.9", mode: "hard_requirement" },
+  { agent: "langchain-deepagents-code", version: "0.1.14", mode: "hard_requirement" },
   { agent: "pi", version: "0.0.116", mode: "hard_requirement" },
   { agent: "pi", version: "0.1.3", mode: "hard_requirement" },
   { agent: "pi", version: "0.1.5", mode: "hard_requirement" },
+  { agent: "pi", version: "0.1.7", mode: "hard_requirement" },
+  { agent: "pi", version: "0.1.9", mode: "hard_requirement" },
+  { agent: "pi", version: "0.1.14", mode: "hard_requirement" },
 ])("preserves required Landlock enforcement for $agent on $version", ({ agent, version, mode }) => {
   runtime.version = version;
   const source = path.resolve(

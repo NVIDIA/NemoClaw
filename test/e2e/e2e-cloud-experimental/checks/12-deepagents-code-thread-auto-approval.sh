@@ -431,10 +431,10 @@ assert_autorun_evidence() {
 }
 
 capture_autorun_diagnostics() {
-  # The pinned DCode runtime writes per-thread streaming/tool events. Capture a
-  # bounded redacted tail before failure recovery rebuilds the sandbox.
+  # Capture client events and server classifier errors before recovery removes
+  # the sandbox. Append classifier decisions so streaming logs cannot hide them.
   timeout 20 openshell sandbox exec --name "$SANDBOX_NAME" -- bash -c \
-    "tail -c 12000 -- ${AUTORUN_DEBUG_DIR@Q}/*.log 2>/dev/null" 2>&1 \
+    "tail -c 12000 -- ${AUTORUN_DEBUG_DIR@Q}/*.log 2>/dev/null; grep -h -E 'Auto decision |Could not create Auto classifier|Auto human fallback' ${AUTORUN_DEBUG_DIR@Q}/*.log \"\${TMPDIR:-/tmp}\"/deepagents_server_log_*.txt 2>/dev/null | tail -c 8000" 2>&1 \
     | node --no-warnings "${REPO}/test/e2e/fixtures/redaction.ts" || true
 }
 

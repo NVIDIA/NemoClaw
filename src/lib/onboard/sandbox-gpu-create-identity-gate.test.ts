@@ -226,14 +226,11 @@ describe("created sandbox identity gate", () => {
     ]);
   });
 
-  it("reconciles a started final handoff before acknowledging resume (#10560)", async () => {
-    const sandboxId = "alpha-sandbox-id";
-    const gatewayName = "nemoclaw-18080";
+  it("finishes a fenced legacy CPU handoff without creating or replacing its runtime", async () => {
     const input = noGpuInput();
-    input.gatewayName = gatewayName;
     input.resumeVerifiedCreate = {
       route: "compatibility",
-      liveIdentityFingerprint: fingerprintSandboxRecreateValue(sandboxId),
+      liveIdentityFingerprint: ALPHA_SANDBOX_ID_FINGERPRINT,
       createAttemptNonce: "a".repeat(62),
       finalHandoffCommitStarted: true,
       finalHandoffRuntimeId: "b".repeat(64),
@@ -244,30 +241,22 @@ describe("created sandbox identity gate", () => {
     const patch = createGpuPatchFixture();
     mocks.createDockerGpuSandboxCreatePatch.mockReturnValue(patch);
     const deps = createGpuFlowDeps();
-    vi.mocked(deps.runOpenshell).mockImplementation((args) =>
-      args.join(" ") === `sandbox get -g ${gatewayName} alpha`
-        ? { status: 0, stdout: `Name: alpha\nId: ${sandboxId}\nState: Ready\n`, stderr: "" }
-        : { status: 0, stdout: "", stderr: "" },
-    );
-    mocks.waitForCreatedSandboxReadyWithTrace.mockImplementation(() => {
-      expect(deps.runOpenshell).toHaveBeenCalledWith(
-        ["sandbox", "start", "-g", gatewayName, "alpha"],
-        expect.objectContaining({
-          ignoreError: true,
-          timeout: 15_000,
-          killSignal: "SIGKILL",
-          killProcessTreeOnTimeout: true,
-        }),
-      );
-      return { ready: true, reason: "ready", failurePhase: null };
-    });
 
     await expect(runSandboxGpuCreateFlow(input, deps)).resolves.toMatchObject({
       origin: "resumed",
       route: "compatibility",
     });
 
-    expect(input.persistResumedFinalHandoffAcknowledgement).toHaveBeenCalledOnce();
+    expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+    expect(mocks.createDockerGpuSandboxCreatePatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        route: "none",
+        persistStartupCommand: false,
+        externalRecreation: true,
+      }),
+    );
+    expect(patch.ensureApplied).not.toHaveBeenCalled();
+    expect(patch.maybeApplyDuringCreate).not.toHaveBeenCalled();
     expect(deps.verifyExactFinalHandoffRuntime).toHaveBeenNthCalledWith(
       1,
       "alpha",
@@ -278,34 +267,22 @@ describe("created sandbox identity gate", () => {
       2,
       "alpha",
       "b".repeat(64),
+      false,
+    );
+    expect(deps.verifyExactFinalHandoffRuntime).toHaveBeenNthCalledWith(
+      3,
+      "alpha",
+      "b".repeat(64),
       true,
     );
-    expect(patch.ensureApplied).not.toHaveBeenCalled();
-    expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+    expect(input.persistResumedFinalHandoffAcknowledgement).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    {
-      name: "before restart",
-      verify: (_sandboxName: string, _runtimeId: string, requireRunning: boolean) => requireRunning,
-      expected: "sole Docker runtime before restart",
-      startCount: 0,
-    },
-    {
-      name: "after Ready",
-      verify: (_sandboxName: string, _runtimeId: string, requireRunning: boolean) =>
-        !requireRunning,
-      expected: "sole running Docker runtime",
-      startCount: 1,
-    },
-  ])("does not acknowledge when exact runtime proof fails $name (#10560)", async (testCase) => {
-    const sandboxId = "alpha-sandbox-id";
-    const gatewayName = "nemoclaw-18080";
+  it("refuses legacy CPU recovery effects when its fenced runtime is unavailable", async () => {
     const input = noGpuInput();
-    input.gatewayName = gatewayName;
     input.resumeVerifiedCreate = {
       route: "compatibility",
-      liveIdentityFingerprint: fingerprintSandboxRecreateValue(sandboxId),
+      liveIdentityFingerprint: ALPHA_SANDBOX_ID_FINGERPRINT,
       createAttemptNonce: "a".repeat(62),
       finalHandoffCommitStarted: true,
       finalHandoffRuntimeId: "b".repeat(64),
@@ -313,79 +290,68 @@ describe("created sandbox identity gate", () => {
     input.verifyCreatedSandboxBeforeEffects = vi.fn();
     input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
     input.persistResumedFinalHandoffAcknowledgement = vi.fn();
-    mocks.createDockerGpuSandboxCreatePatch.mockReturnValue(createGpuPatchFixture());
     const deps = createGpuFlowDeps();
-    vi.mocked(deps.verifyExactFinalHandoffRuntime!).mockImplementation(testCase.verify);
+    vi.mocked(deps.verifyExactFinalHandoffRuntime!).mockReturnValue(false);
 
-    await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow(testCase.expected);
+    await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow(
+      "Legacy CPU final handoff could not prove the exact replacement runtime before recovery effects",
+    );
 
+    expect(input.verifyCreatedSandboxBeforeEffects).not.toHaveBeenCalled();
+    expect(input.revalidateVerifiedSandboxBeforeEffect).not.toHaveBeenCalled();
     expect(input.persistResumedFinalHandoffAcknowledgement).not.toHaveBeenCalled();
-    expect(
-      vi
-        .mocked(deps.runOpenshell)
-        .mock.calls.filter(([args]) => args[0] === "sandbox" && args[1] === "start"),
-    ).toHaveLength(testCase.startCount);
     expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+    expect(deps.runOpenshell).not.toHaveBeenCalledWith(
+      expect.arrayContaining(["start"]),
+      expect.anything(),
+    );
   });
 
-  it.each([
-    {
-      name: "unavailable",
-      resumedIdentityResult: { status: 1, stdout: "", stderr: "sandbox not found" },
-      expectedCheck: "probe_failed",
-      expectedReason: "identity_probe_failed",
-    },
-    {
-      name: "changed",
-      resumedIdentityResult: {
-        status: 0,
-        stdout: "Name: alpha\nId: replacement-sandbox-id\nState: Ready\n",
-        stderr: "",
-      },
-      expectedCheck: "identity_changed",
-      expectedReason: "identity_changed",
-    },
-  ])(
-    "does not acknowledge a started final handoff when its post-restart identity is $name (#10560)",
-    async ({ resumedIdentityResult, expectedCheck, expectedReason }) => {
-      const sandboxId = "alpha-sandbox-id";
-      const gatewayName = "nemoclaw-18080";
+  it("does not admit a GPU handoff through legacy CPU finalization", async () => {
+    const input = noGpuInput();
+    input.sandboxGpuConfig.sandboxGpuEnabled = true;
+    input.resumeVerifiedCreate = {
+      route: "compatibility",
+      liveIdentityFingerprint: ALPHA_SANDBOX_ID_FINGERPRINT,
+      createAttemptNonce: "a".repeat(62),
+      finalHandoffCommitStarted: true,
+      finalHandoffRuntimeId: "b".repeat(64),
+    };
+    input.verifyCreatedSandboxBeforeEffects = vi.fn();
+    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
+    input.persistResumedFinalHandoffAcknowledgement = vi.fn();
+    const deps = createGpuFlowDeps();
+
+    await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow(
+      "Legacy Docker GPU compatibility has been removed",
+    );
+
+    expect(mocks.createDockerGpuSandboxCreatePatch).not.toHaveBeenCalled();
+    expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+    expect(deps.runOpenshell).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "rejects a retired compatibility resume before effects (handoff=%s)",
+    async (finalHandoffCommitStarted) => {
       const input = noGpuInput();
-      input.gatewayName = gatewayName;
       input.resumeVerifiedCreate = {
         route: "compatibility",
-        liveIdentityFingerprint: fingerprintSandboxRecreateValue(sandboxId),
+        liveIdentityFingerprint: ALPHA_SANDBOX_ID_FINGERPRINT,
         createAttemptNonce: "a".repeat(62),
-        finalHandoffCommitStarted: true,
+        ...(finalHandoffCommitStarted ? { finalHandoffCommitStarted: true as const } : {}),
         finalHandoffRuntimeId: "b".repeat(64),
       };
       input.verifyCreatedSandboxBeforeEffects = vi.fn();
       input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
-      input.persistResumedFinalHandoffAcknowledgement = vi.fn();
-      const patch = createGpuPatchFixture();
-      mocks.createDockerGpuSandboxCreatePatch.mockReturnValue(patch);
       const deps = createGpuFlowDeps();
-      const sandboxGetResults = [
-        { status: 0, stdout: `Name: alpha\nId: ${sandboxId}\nState: Ready\n`, stderr: "" },
-        resumedIdentityResult,
-      ];
-      vi.mocked(deps.runOpenshell).mockImplementation((args) =>
-        args.join(" ") === `sandbox get -g ${gatewayName} alpha`
-          ? (sandboxGetResults.shift() ?? resumedIdentityResult)
-          : { status: 0, stdout: "", stderr: "" },
-      );
-      mocks.waitForCreatedSandboxReadyWithTrace.mockImplementation(async (options) => {
-        await expect(options.checkReadyIdentity?.()).resolves.toBe(expectedCheck);
-        return { ready: false, reason: expectedReason, failurePhase: null };
-      });
-
       await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow(
-        "did not become ready after verified creation",
+        "Legacy Docker GPU compatibility has been removed",
       );
-
-      expect(input.persistResumedFinalHandoffAcknowledgement).not.toHaveBeenCalled();
-      expect(patch.ensureApplied).not.toHaveBeenCalled();
       expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+      expect(mocks.createDockerGpuSandboxCreatePatch).not.toHaveBeenCalled();
+      expect(input.verifyCreatedSandboxBeforeEffects).not.toHaveBeenCalled();
+      expect(deps.runOpenshell).not.toHaveBeenCalled();
     },
   );
 
@@ -554,7 +520,7 @@ describe("created sandbox identity gate", () => {
         `${NEMOCLAW_CREATE_ATTEMPT_LABEL}=${nonce}`,
         "--output",
         "json",
-        "--limit",
+        "--page-size",
         "2",
       ],
       {
@@ -576,73 +542,6 @@ describe("created sandbox identity gate", () => {
     expect(deps.sleep).not.toHaveBeenCalled();
   });
 
-  it("applies a compatibility cutover when the Ready create client exits first (#11905)", async () => {
-    const events: string[] = [];
-    let nonce = "";
-    const input = Object.assign(createGpuFlowInput(), { gatewayName: "selected-gateway" });
-    input.gpuRoutePlan = "compatibility-only";
-    input.initialGpuRoute = "compatibility";
-    input.persistRetainedSandboxRecovery = vi.fn(() => true);
-    input.verifyCreatedSandboxBeforeEffects = vi.fn(
-      async (_identity, beforeEffects, afterEffects) => {
-        events.push("verify-created");
-        await beforeEffects?.();
-        await afterEffects?.();
-      },
-    );
-    input.revalidateVerifiedSandboxBeforeEffect = vi.fn((operation) =>
-      events.push(`revalidate:${operation}`),
-    );
-    const patch = createGpuPatchFixture();
-    patch.replacementRuntimeId.mockReturnValue("b".repeat(64));
-    patch.ensureApplied.mockImplementation(() => {
-      events.push("compatibility-cutover");
-    });
-    mocks.createDockerGpuSandboxCreatePatch.mockReturnValue(patch);
-    mocks.streamSandboxCreate.mockImplementation(async (_command, args, _env, options) => {
-      nonce = createAttemptNonce(args);
-      await options.onPoll?.();
-      await options.onPoll?.();
-      await options.onPoll?.();
-      events.push("create-complete");
-      return { status: 0, output: "Created sandbox: alpha", sawProgress: true };
-    });
-    const deps = createGpuFlowDeps();
-    mocks.queryOpenShellDockerSandboxContainers.mockReturnValue({
-      ok: true,
-      ids: ["b".repeat(64)],
-    });
-    let listAttempts = 0;
-    let selectorAttempts = 0;
-    const observeSelector = (): string =>
-      ++selectorAttempts === 1
-        ? sandboxListJson("alpha-sandbox-id", {
-            [NEMOCLAW_CREATE_ATTEMPT_LABEL]: "f".repeat(62),
-          })
-        : selectorAttempts === 2
-          ? sandboxListJson(
-              "alpha-sandbox-id",
-              { [NEMOCLAW_CREATE_ATTEMPT_LABEL]: nonce },
-              { resource_version: null },
-            )
-          : sandboxListJson("alpha-sandbox-id", {
-              [NEMOCLAW_CREATE_ATTEMPT_LABEL]: nonce,
-            });
-    const observeList = (): string => (++listAttempts <= 2 ? "No sandboxes found." : "alpha Ready");
-    vi.mocked(deps.runCaptureOpenshell).mockImplementation((args) =>
-      !args.includes("--selector") ? observeList() : observeSelector(),
-    );
-    await runSandboxGpuCreateFlow(input, deps);
-    expect(vi.mocked(deps.runOpenshell).mock.calls.map(([args]) => args)).toEqual(
-      expect.arrayContaining([
-        ["sandbox", "stop", "-g", "selected-gateway", "alpha"],
-        ["sandbox", "start", "-g", "selected-gateway", "alpha"],
-      ]),
-    );
-    expect(events.indexOf("create-complete")).toBeLessThan(events.indexOf("verify-created"));
-    expect(events.indexOf("verify-created")).toBeLessThan(events.indexOf("compatibility-cutover"));
-  });
-
   it("retains recovery when a post-submission failure cannot settle to an exact sandbox ID (#10769)", async () => {
     const input = noGpuInput();
     input.verifyCreatedSandboxBeforeEffects = vi.fn();
@@ -660,9 +559,7 @@ describe("created sandbox identity gate", () => {
     });
     const deps = createGpuFlowDeps();
     deps.installPortableDemoLifecycle = vi.fn();
-    vi.mocked(deps.runCaptureOpenshell)
-      .mockReturnValueOnce("alpha Ready")
-      .mockReturnValueOnce("[]");
+    vi.mocked(deps.runCaptureOpenshell).mockReturnValueOnce("[]");
 
     await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow("exact durable identity");
 
@@ -878,7 +775,7 @@ describe("created sandbox identity gate", () => {
           `${NEMOCLAW_CREATE_ATTEMPT_LABEL}=${nonce}`,
           "--output",
           "json",
-          "--limit",
+          "--page-size",
           "2",
         ].join("\0")]: () => {
           events.push("selector-settled");
@@ -1255,101 +1152,35 @@ describe("created sandbox identity gate", () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
-  it("uses a distinct identity label for each create attempt (#9833)", async () => {
-    const input = createGpuFlowInput();
-    input.verifyCreatedSandboxBeforeEffects = vi.fn();
-    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
-    input.persistRetainedSandboxRecovery = vi.fn(() => true);
+  it("uses a distinct identity label for each native create (#9833)", async () => {
     const nonces: string[] = [];
-    mocks.streamSandboxCreate
-      .mockImplementationOnce(async (_command, args) => {
-        nonces.push(createAttemptNonce(args));
-        return {
-          status: 1,
-          output: "error: unexpected argument '--gpu' found",
-          sawProgress: false,
-        };
-      })
-      .mockImplementationOnce(async (_command, args) => {
-        nonces.push(createAttemptNonce(args));
-        return { status: 0, output: "Created sandbox: alpha", sawProgress: true };
-      });
-    const deps = createGpuFlowDeps();
-    vi.mocked(deps.runCaptureOpenshell).mockImplementationOnce(() =>
-      sandboxListJson("alpha-sandbox-id", {
-        [NEMOCLAW_CREATE_ATTEMPT_LABEL]: nonces[1] ?? "",
-      }),
-    );
-
-    await expect(runSandboxGpuCreateFlow(input, deps)).resolves.toMatchObject({
-      route: "compatibility",
+    mocks.streamSandboxCreate.mockImplementation(async (_command, args) => {
+      nonces.push(createAttemptNonce(args));
+      return { status: 0, output: "Created sandbox: alpha", sawProgress: true };
     });
-
+    const createNative = async () => {
+      const input = createGpuFlowInput();
+      input.verifyCreatedSandboxBeforeEffects = vi.fn();
+      input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
+      input.persistRetainedSandboxRecovery = vi.fn(() => true);
+      const deps = createGpuFlowDeps();
+      vi.mocked(deps.runCaptureOpenshell).mockImplementation((args) =>
+        args.includes("--selector")
+          ? sandboxListJson("alpha-sandbox-id", { [NEMOCLAW_CREATE_ATTEMPT_LABEL]: nonces.at(-1)! })
+          : "alpha Ready",
+      );
+      await runSandboxGpuCreateFlow(input, deps);
+    };
+    await createNative();
+    await createNative();
     expect(nonces).toHaveLength(2);
-    expect(nonces[0]).toMatch(/^[0-9a-f]{62}$/u);
-    expect(nonces[1]).toMatch(/^[0-9a-f]{62}$/u);
+    expect(nonces[0]).toMatch(
+      new RegExp(`^[a-f0-9]{${NEMOCLAW_CREATE_ATTEMPT_NONCE_HEX_LENGTH}}$`, "u"),
+    );
+    expect(nonces[1]).toMatch(
+      new RegExp(`^[a-f0-9]{${NEMOCLAW_CREATE_ATTEMPT_NONCE_HEX_LENGTH}}$`, "u"),
+    );
     expect(nonces[0]).not.toBe(nonces[1]);
-    expect(input.verifyCreatedSandboxBeforeEffects).toHaveBeenCalledOnce();
-  });
-
-  it("persists exact APF recovery evidence before refusing native fallback (#9833)", async () => {
-    let nonce = "";
-    const input = createGpuFlowInput();
-    input.requirePolicylessCreate = true;
-    input.verifyCreatedSandboxBeforeEffects = vi.fn();
-    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
-    input.persistRetainedSandboxRecovery = vi.fn(() => true);
-    mocks.streamSandboxCreate.mockImplementationOnce(async (_command, args) => {
-      nonce = createAttemptNonce(args);
-      return {
-        status: 1,
-        output: "native runtime failed after sandbox creation",
-        sawProgress: true,
-      };
-    });
-    mocks.queryOpenShellDockerSandboxRuntimeSnapshot.mockReturnValue({
-      ok: true,
-      imageId: "sha256:" + "a".repeat(64),
-      bookkeepingImageRef: "openshell/sandbox-from:test",
-      stateError: "CDI device injection failed: unresolvable CDI devices nvidia.com/gpu=all",
-      deviceRequests: null,
-      devices: null,
-      runtime: "runc",
-      nvidiaVisibleDevices: null,
-      nativeGpuAttachmentState: "absent",
-      containerId: "container-a",
-    });
-    const deps = createGpuFlowDeps();
-    vi.mocked(deps.runCaptureOpenshell).mockImplementation(() =>
-      sandboxListJson("alpha-sandbox-id", { [NEMOCLAW_CREATE_ATTEMPT_LABEL]: nonce }),
-    );
-    const exit = vi.spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit:1");
-    });
-
-    await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow("process.exit:1");
-
-    const fingerprint = fingerprintSandboxRecreateValue("alpha-sandbox-id");
-    expect(input.persistRetainedSandboxRecovery).toHaveBeenCalledExactlyOnceWith(
-      expect.stringMatching(
-        new RegExp(
-          `^Create-attempt label: ${NEMOCLAW_CREATE_ATTEMPT_LABEL}=${nonce}\\. Durable sandbox identity fingerprint: ${fingerprint}\\.`,
-          "u",
-        ),
-      ),
-      fingerprint,
-      nonce,
-    );
-    expect(input.persistRetainedSandboxRecovery).toHaveBeenCalledBefore(exit);
-    const output = vi.mocked(console.error).mock.calls.flat().join("\n");
-    expect(output).toContain(`${NEMOCLAW_CREATE_ATTEMPT_LABEL}=${nonce}`);
-    expect(output).toContain(`Durable sandbox identity fingerprint: ${fingerprint}`);
-    expect(output).not.toContain("alpha-sandbox-id");
-    expect(deps.runOpenshell).not.toHaveBeenCalledWith(
-      ["sandbox", "delete", "alpha"],
-      expect.anything(),
-    );
-    expect(input.verifyCreatedSandboxBeforeEffects).not.toHaveBeenCalled();
   });
 
   it("persists the APF create-attempt label when exact recovery identity is unavailable (#9833)", async () => {
@@ -1380,9 +1211,7 @@ describe("created sandbox identity gate", () => {
       containerId: "container-a",
     });
     const deps = createGpuFlowDeps();
-    vi.mocked(deps.runCaptureOpenshell)
-      .mockReturnValueOnce("alpha Ready")
-      .mockReturnValueOnce("[]");
+    vi.mocked(deps.runCaptureOpenshell).mockReturnValueOnce("[]");
     vi.spyOn(process, "exit").mockImplementation(() => {
       throw new Error("process.exit:1");
     });

@@ -27,7 +27,7 @@ describe("Hermes snapshot startup hold", () => {
       unchanged: true,
       staleDenied: [true, true, true],
       beforeRestartDenied: [true, true, true],
-      executions: ["copy", "publish"],
+      executions: ["copy"],
       phase: "released",
       token: "c".repeat(64),
     });
@@ -80,17 +80,10 @@ describe("Hermes snapshot startup hold", () => {
       expect(run(scenario)).toEqual({ denied: true, unchanged: true });
     },
   );
-  it.each(["before-restart", "changed-parent", "dead-gate"])(
+  it.each(["before-restart", "changed-parent", "dead-gate", "unpublished"])(
     "retains the startup hold on %s",
     (scenario) => {
       expect(run(scenario)).toEqual({ denied: true, phase: "held" });
     },
   );
-  it("retains the startup hold and refuses release when integrity publication fails", () => {
-    expect(run("publication-failure")).toEqual({
-      failed: true,
-      releaseDenied: true,
-      phase: "held",
-    });
-  });
 });

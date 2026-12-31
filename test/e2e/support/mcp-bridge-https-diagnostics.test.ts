@@ -10,6 +10,7 @@ import net from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   startFakeMcpHttpsServer,
+  withCompatibleMockFailureDiagnostics,
   startPublicMcpHttpsTunnel,
   buildCloudflaredQuickTunnelArgs,
 } from "../live/mcp-bridge-servers.ts";
@@ -326,6 +327,57 @@ it.each([
   }
 });
 
+describe("compatible endpoint diagnostic failures", () => {
+  it("preserves the approval error when the diagnostic snapshot throws", async () => {
+    const failure = new Error("approval failed");
+    const diagnostics = vi.fn(() => {
+      throw new Error("snapshot failed");
+    });
+    const writeJson = vi.fn();
+    const operation = vi.fn().mockRejectedValue(failure);
+    await expect(
+      withCompatibleMockFailureDiagnostics({ diagnostics }, { writeJson }, operation),
+    ).rejects.toBe(failure);
+    expect(operation).toHaveBeenCalledOnce();
+    expect(diagnostics).toHaveBeenCalledOnce();
+    expect(writeJson).not.toHaveBeenCalled();
+  });
+
+  it("bounds stalled persistence and preserves the approval error", async () => {
+    vi.useFakeTimers();
+    const failure = new Error("approval failed");
+    const diagnostics = vi
+      .fn()
+      .mockReturnValue({ receivedCount: 0, retainedLimit: 64, requests: [] });
+    let release!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const writeJson = vi.fn().mockReturnValue(pending);
+    const operation = vi.fn().mockRejectedValue(failure);
+    const outcome = withCompatibleMockFailureDiagnostics(
+      { diagnostics },
+      { writeJson },
+      operation,
+    ).catch((error: unknown) => error);
+    const settled = vi.fn();
+    void outcome.then(settled);
+    try {
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(writeJson).toHaveBeenCalledOnce();
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await outcome).toBe(failure);
+      expect(operation).toHaveBeenCalledOnce();
+      expect(diagnostics).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      release("evidence.json");
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("cloudflared verified origin and rate denial", () => {
   it("verifies a private HTTPS origin with its own CA and certificate hostname", () => {
     const args = buildCloudflaredQuickTunnelArgs(43123, "https", {
@@ -368,7 +420,7 @@ setInterval(() => {}, 1000);
 `,
       { mode: 0o755 },
     );
-    fs.writeFileSync(curl, "#!/bin/sh\nprintf 405\n", { mode: 0o755 });
+    fs.writeFileSync(curl, "#!/bin/sh\nprintf 405 >&2\n", { mode: 0o755 });
     let caPath: string | undefined;
     try {
       vi.stubEnv("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG", path.join(directory, "unused.json"));
@@ -420,7 +472,7 @@ setInterval(() => {}, 1000);
 `,
         { mode: 0o755 },
       );
-      fs.writeFileSync(curl, "#!/bin/sh\nprintf 429\n", { mode: 0o755 });
+      fs.writeFileSync(curl, "#!/bin/sh\nprintf 429 >&2\n", { mode: 0o755 });
       try {
         await expect(
           startPublicMcpHttpsTunnel({
