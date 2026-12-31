@@ -20,9 +20,7 @@
 //! test.
 
 use fabric_provider::AgentBridge as _;
-use nemoclaw_e2e::state::{
-    bound, gateway_release, runtime_id, sandbox_binding, successful_invocation,
-};
+use nemoclaw_e2e::state::{bound, gateway_release, invocation_report, runtime_id, sandbox_binding};
 use nemoclaw_sdk::{EnvironmentSecrets, config::Document};
 use nemoclaw_test_fixtures::Bundle;
 use openshell_provider::OpenShell;
@@ -894,12 +892,7 @@ async fn probe() {
     let response = client.invoke_agent(&binding, &runtime, &request).await.ok();
     let field = |name: &str| response.as_ref().and_then(|r| r.pointer(name)?.as_str());
     let reply = field(&input("RESPONSE_POINTER")).unwrap_or_default();
-    let report = json!({
-        "agent": {"expected": agent, "observed": field("/agent_name")},
-        "runtime": {"expected": runtime, "observed": field("/runtime_id")},
-        "succeeded": response.as_ref().is_some_and(|r| successful_invocation(r.to_string().as_bytes())),
-        "reply": !reply.trim().is_empty(),
-    });
+    let report = invocation_report(response.as_ref(), &agent, &runtime, reply);
     fs::write(input("REPLY"), reply).unwrap();
     fs::write(input("REPORT"), report.to_string()).unwrap();
 }
