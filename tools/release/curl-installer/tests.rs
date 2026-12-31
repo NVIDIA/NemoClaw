@@ -915,6 +915,44 @@ fn a_missing_release_stops_with_the_release_named() {
     assert!(text(&output).contains("v0.1.7"), "{}", text(&output));
 }
 
+/// macOS 27 ships curl 8.14.1, which with `--retry` exits 0 after a failure
+/// that it doesn't retry, such as a 404 or a refused connection.
+#[test]
+fn a_failed_request_is_named_when_curl_exits_0() {
+    let fixture = Fixture::new();
+    fixture.tool("curl", "#!/bin/sh\n/usr/bin/curl \"$@\" || true\n");
+
+    let no_latest = fixture.install(&[]);
+    let no_release = fixture.install(&["--version", "v0.1.7"]);
+    let unreachable = fixture.install_with(
+        &["--version", "v0.1.7"],
+        &[("NEMOCLAW_RELEASE_URL", "http://127.0.0.1:1")],
+    );
+    let sums: String = PLATFORMS
+        .iter()
+        .map(|platform| format!("{}  nemoclaw-v0.1.8-{platform}.tar.gz\n", "0".repeat(64)))
+        .collect();
+    fixture.replace("/download/v0.1.8/SHA256SUMS", sums.as_bytes());
+    let no_archive = fixture.install(&["--version", "v0.1.8"]);
+
+    for (output, expected) in [
+        (no_latest, "couldn't find the latest release at"),
+        (
+            no_release,
+            "/download/v0.1.7/SHA256SUMS.\nCheck that release",
+        ),
+        (
+            unreachable,
+            "/download/v0.1.7/SHA256SUMS.\nCheck that release",
+        ),
+        (no_archive, ".tar.gz.\nCheck that release v0.1.8 exists"),
+    ] {
+        assert_failure(&output);
+        assert!(text(&output).contains(expected), "{}", text(&output));
+    }
+    assert!(nothing_installed(&fixture));
+}
+
 #[test]
 fn installing_a_second_release_keeps_the_first_usable() {
     let fixture = Fixture::new();

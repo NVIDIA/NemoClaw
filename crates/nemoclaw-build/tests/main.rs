@@ -36,6 +36,8 @@ mod hcl_cases;
 #[cfg(feature = "sdk")]
 #[path = "image_metadata.rs"]
 mod image_metadata;
+#[cfg(unix)]
+mod image_push;
 #[path = "images.rs"]
 mod images;
 #[cfg(unix)]

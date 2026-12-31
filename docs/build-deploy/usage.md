@@ -467,7 +467,7 @@ Check whether the desired edit updates a running resource, replaces it, or requi
 |---|---|
 | Models, settings, or public Fabric configuration within the selected adapter | Replaces the agent and its sandbox, deleting the sandbox's files and conversations; review the plan |
 | External inference endpoint, provider implementation, or authenticated or anonymous mode | Changes a selected provider's profile and registration; a change to a sandbox's launch specification replaces the sandbox |
-| Harness adapter, sandbox image, driver configuration, agent identity, or provider attachments | Replaces the sandbox, deleting its files and conversations |
+| Harness adapter, sandbox image, driver configuration, agent identity, or provider attachments | Replaces the sandbox, deleting its files and conversations except those on mounted volumes. Plan and apply refuse a new image for a sandbox whose `/sandbox/workspace` and `/sandbox/artifacts` aren't on volumes the new sandbox mounts again, unless run with `--discard-sandbox-files`; see [upgrading agent images](state.md#upgrading-agent-images) |
 | Sandbox `cpu` or `memory` | Replaces the sandbox. Use optional quantity strings, such as `cpu: "500m"` and `memory: "1Gi"`. Omission sets no limit. OpenShell validates the quantities. Docker and Podman apply runtime limits; Kubernetes applies both requests and limits. These fields do not size the gateway or model server. |
 | Service exposures | Updates the sandbox's endpoints in place; the sandbox keeps its files and conversations |
 | Sandbox network rules, middleware bindings, or grants | Updates the running sandbox's policy in place; the sandbox keeps its files and conversations, and connections it opened under the previous rules close; see [policy changes](../security/sandbox-network.md#verifying-and-changing-the-configuration) |
@@ -656,6 +656,9 @@ When OpenShell reports that a sandbox exited, `nemoclaw plan` replaces that sand
 Read why it exited with `openshell logs SANDBOX --source sandbox` before applying.
 See [native logs](../observability/troubleshooting.md#reading-native-service-logs).
 **The replacement deletes that sandbox's files and conversation history.**
+
+When a sandbox no longer exists, as after `openshell sandbox delete`, plan creates it and its agent again and leaves the deployment's other sandboxes unchanged.
+The new sandbox starts without the deleted one's files and conversation history, except on [mounted volumes](state.md#keeping-agent-files-on-mounted-volumes).
 
 Use the rest of this path when an agent runtime is unusable after an invocation failure while its sandbox still runs, as after a gateway restart, and you choose to replace it.
 The CLI has no targeted sandbox replacement or runtime-reset command.

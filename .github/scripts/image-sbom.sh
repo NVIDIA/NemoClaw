@@ -61,6 +61,6 @@ if [ "$(subject "$dir/sbom.spdx.json")" != "$digest" ]; then
 fi
 printf 'FROM scratch\nCOPY sbom.spdx.json /\n' > "$dir/Dockerfile"
 docker build -q --platform "$platform" -t "$recorded" "$dir" > /dev/null
-docker push --quiet "$recorded" > /dev/null
+sh "$(dirname "$0")/push-image.sh" "$recorded"
 [ -z "$output" ] || cp "$dir/sbom.spdx.json" "$output"
 echo "$recorded records $pushed"

@@ -230,7 +230,7 @@ jobs:
             target="$PACKAGE:$name-$tag"
             start=$(date +%s)
             docker tag "$image" "$target"
-            docker push --quiet "$target" > /dev/null
+            sh .github/scripts/push-image.sh "$target"
             digest=$(docker buildx imagetools inspect "$target" --format '{{.Manifest.Digest}}')
             # Record the pushed image's SBOM; staging copies it.
             [ "$name" = dummy ] || sh .github/scripts/image-sbom.sh "$target" "linux/${PLATFORM#linux_}"

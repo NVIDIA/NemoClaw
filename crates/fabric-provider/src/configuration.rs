@@ -87,6 +87,8 @@ fn configuration(encoded: &str) -> Result<Value, ObservationError> {
     Ok(value)
 }
 
+/// The agent's sandbox, or `None` once the gateway confirms it is gone, with the
+/// agent that ran in it. A failed read or another object's identity is an error.
 async fn configuration_parent(
     client: &OpenShell,
     want: &Row,
@@ -101,11 +103,7 @@ async fn configuration_parent(
         )
         .await?
     else {
-        return if removing {
-            Ok(None)
-        } else {
-            Err(ObservationError::BindingMismatch)
-        };
+        return Ok(None);
     };
     let mut expected = want.clone();
     expected.insert("id".into(), value(want, "sandbox_id").into());

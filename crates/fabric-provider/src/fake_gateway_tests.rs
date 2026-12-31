@@ -268,6 +268,62 @@ async fn reading_an_agent_finds_a_runtime_that_no_longer_runs() {
 }
 
 #[tokio::test]
+async fn an_agent_is_absent_only_when_its_sandbox_is_confirmed_absent() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture);
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
+    let fabric = AgentBackend(client.clone());
+    let started = fabric.ensure("agent", &desired(&sandbox)).await;
+    let agent = started.into_parts().0.unwrap();
+    let key = key(&sandbox);
+
+    // A read that fails is no evidence that the sandbox is gone.
+    for (code, expected) in [
+        (
+            tonic::Code::Unauthenticated,
+            ObservationError::Authentication,
+        ),
+        (tonic::Code::PermissionDenied, ObservationError::Permission),
+        (tonic::Code::Unavailable, ObservationError::Transport),
+    ] {
+        fixture.state.lock().unwrap().fail_read = Some(("sandbox", code));
+        assert_eq!(
+            fabric.read("agent", &agent, false).await.unwrap_err(),
+            expected
+        );
+    }
+    fixture.state.lock().unwrap().fail_read = None;
+
+    let removed = fixture
+        .state
+        .lock()
+        .unwrap()
+        .sandboxes
+        .remove(&key)
+        .unwrap();
+    assert_eq!(fabric.read("agent", &agent, false).await.unwrap(), None);
+    // An agent still needs its sandbox to be planned or started.
+    assert!(
+        fabric
+            .plan("agent", &desired(&sandbox), None)
+            .await
+            .is_err()
+    );
+    let refused = fabric.ensure("agent", &desired(&sandbox)).await;
+    assert_eq!(refused.error(), Some(ObservationError::BindingMismatch));
+    assert_eq!(operations(&fixture, "start"), 1);
+
+    // Another sandbox under the same name is not the agent's.
+    let mut other = removed;
+    other.metadata.as_mut().unwrap().id = "other".into();
+    fixture.state.lock().unwrap().sandboxes.insert(key, other);
+    assert_eq!(
+        fabric.read("agent", &agent, false).await.unwrap_err(),
+        ObservationError::BindingMismatch
+    );
+}
+
+#[tokio::test]
 async fn an_agent_whose_runtime_stopped_starts_again_in_its_sandbox() {
     let fixture = Fixture::start().await;
     let client = client(&fixture);

@@ -425,7 +425,9 @@ impl State {
                 .map(openshell_core::proto_struct::struct_to_json_value);
             let resources = spec.template.as_ref().and_then(|template| template.resources.as_ref())
                 .map(openshell_core::proto_struct::struct_to_json_value);
+            let image = spec.template.as_ref().map(|template| template.image.clone());
             json!({"id": meta.id, "name": meta.name, "workspace": meta.workspace, "labels": meta.labels,
+                "image": image,
                 "providers": spec.providers, "command": spec.command,
                 "policy_endpoints": endpoints(spec.policy.as_ref()),
                 "policy_middlewares": middlewares(spec.policy.as_ref()), "driver_config": driver_config,

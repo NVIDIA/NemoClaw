@@ -1,12 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Live / Brev's VM and candidate image, which CI / Bundle prepares while Linux
-# AMD64 builds the bundle; Live / Brev then runs the lifecycle and deletes the
-# VM. CI / Bundle's plan admits only v1 dispatches and run-brev-v1-e2e/ pushes.
+# Live / Brev's VM and candidate image(s), which CI / Bundle prepares while
+# Linux AMD64 builds the bundle; Live / Brev then runs the lifecycle and
+# deletes the VM. CI / Bundle's plan admits only v1 dispatches and
+# run-brev-v1-e2e/ pushes.
 name: Live / Brev host
 
 on:
   workflow_call:
+    inputs:
+      case:
+        description: Brev case to provision and qualify (openclaw-cpu or deepagents-l4).
+        type: string
+        default: openclaw-cpu
     outputs:
       instance:
         description: The VM this run owns, or empty when it named none; set before create, so a partial create still deletes it.
@@ -19,7 +25,7 @@ jobs:
   image:
     name: Build image
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       artifact: ${{ steps.identity.outputs.artifact }}
     steps:
@@ -38,23 +44,49 @@ jobs:
       - name: Build candidate OCI archive
         env:
           AGENT_PLATFORM: linux/amd64
+          BREV_CASE: ${{ inputs.case }}
         run: |
           # Bake reads the pinned image sources from .build/image-sources.
           cargo images fetch
-          mkdir candidate-image
           docker buildx create --name brev --driver docker-container \
             --driver-opt image=moby/buildkit@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
-          docker buildx bake --builder brev openclaw \
-            --set 'openclaw.output=type=oci,dest=candidate-image/image.tar' \
-            --metadata-file candidate-image/metadata.json
-          bash tools/ci/brev-image.sh record candidate-image "$GITHUB_SHA"
+          if [[ "$BREV_CASE" == "deepagents-l4" ]]; then
+            mkdir -p candidate-image/deepagents candidate-image/ollama .build/catalog/deepagents
+            docker buildx bake --builder brev deepagents \
+              --set 'deepagents.target=catalog' \
+              --set 'deepagents.output=type=local,dest=.build/catalog/deepagents'
+            catalog="$(jq -c . .build/catalog/deepagents/catalog.json)"
+            docker buildx bake --builder brev deepagents ollama \
+              --set 'deepagents.target=labeled' \
+              --set "deepagents.args.CATALOG=${catalog}" \
+              --set 'deepagents.output=type=oci,dest=candidate-image/deepagents/image.tar' \
+              --set 'ollama.output=type=oci,dest=candidate-image/ollama/image.tar,rewrite-timestamp=true' \
+              --metadata-file "$RUNNER_TEMP/metadata.json"
+            cp "$RUNNER_TEMP/metadata.json" candidate-image/deepagents/metadata.json
+            cp "$RUNNER_TEMP/metadata.json" candidate-image/ollama/metadata.json
+            bash tools/ci/brev-image.sh record candidate-image/deepagents "$GITHUB_SHA" deepagents
+            bash tools/ci/brev-image.sh record candidate-image/ollama "$GITHUB_SHA" ollama
+            rm -f candidate-image/deepagents/metadata.json candidate-image/ollama/metadata.json
+          else
+            mkdir -p candidate-image .build/catalog/openclaw
+            docker buildx bake --builder brev openclaw \
+              --set 'openclaw.target=catalog' \
+              --set 'openclaw.output=type=local,dest=.build/catalog/openclaw'
+            catalog="$(jq -c . .build/catalog/openclaw/catalog.json)"
+            docker buildx bake --builder brev openclaw \
+              --set 'openclaw.target=labeled' \
+              --set "openclaw.args.CATALOG=${catalog}" \
+              --set 'openclaw.output=type=oci,dest=candidate-image/image.tar' \
+              --metadata-file "$RUNNER_TEMP/metadata.json"
+            cp "$RUNNER_TEMP/metadata.json" candidate-image/metadata.json
+            bash tools/ci/brev-image.sh record candidate-image "$GITHUB_SHA" openclaw
+            rm -f candidate-image/metadata.json
+          fi
       - name: Upload candidate image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.identity.outputs.artifact }}
-          path: |
-            candidate-image/image.tar
-            candidate-image/candidate.json
+          path: candidate-image
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
@@ -79,6 +111,7 @@ jobs:
       - name: Provision VM and check fresh host
         env:
           INSTANCE_NAME: ${{ steps.identity.outputs.instance }}
+          BREV_CASE: ${{ inputs.case }}
         run: bash tools/e2e/brev-v1-host.sh prepare
 
   load-image:
@@ -87,7 +120,7 @@ jobs:
     # Runs only when the jobs it needs ran.
     if: needs.image.result == 'success' && needs.prepare.result == 'success'
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,4 +136,5 @@ jobs:
       - name: Transfer and verify candidate image
         env:
           INSTANCE_NAME: ${{ needs.prepare.outputs.instance }}
+          BREV_CASE: ${{ inputs.case }}
         run: bash tools/e2e/brev-v1-host.sh load-image

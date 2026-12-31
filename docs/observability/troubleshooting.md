@@ -17,7 +17,33 @@ Record the command, exit status, stderr, source revision or bundle, state path, 
 The CLI writes operation results to stdout and failures to stderr.
 It has no separate persistent CLI log.
 Do not rerun apply just to collect output after an uncertain mutation.
-First resolve the reported failure using the following table.
+Use the [failure table](#identifying-the-failure) to identify the next step.
+
+### Reviewing a Saved Setup Failure
+
+After a failed or interrupted `plan` or `apply`, collect the [saved setup diagnostics](../reference/cli.md#collecting-setup-diagnostics) locally without contacting the deployment.
+NemoClaw has no global `doctor` or `status` command.
+
+Use the same account and state directory because the CLI looks up the failure in your user storage by the absolute state directory path.
+Run these commands from the original working directory so the default `.nemoclaw` path resolves correctly.
+If you used `--state-dir DIR`, pass it again to `nemoclaw diagnostics`.
+Choose a new filename if `setup.tar` already exists.
+
+```sh
+nemoclaw diagnostics --output setup.tar
+tar -xOf setup.tar setup.json
+```
+
+The second command prints `setup.json`.
+Check the operation and timestamp because a successful retry can leave an earlier failure on file.
+The archive includes recent steps, versions, a hash of the state directory path, and a sanitized failure summary.
+It excludes raw configuration, deployment state, and raw Fabric messages.
+
+Inspect the JSON before sharing the archive.
+The summary can still contain resource names or other sensitive text.
+If it does, share a redacted copy of the JSON instead of the archive.
+
+### Capturing a Plan Preview
 
 When planning is appropriate, collect a read-only runtime preview from the directory containing `deployment.yaml`:
 
@@ -54,6 +80,7 @@ Match the symptom to its next action:
 | `managed Kubernetes target or identity changed; resources retained` | The first apply fixed the target's `namespace`, `context`, `environment`, and `authentication` settings, the `kubeconfig` variable's name, and whether NemoClaw uses a kubeconfig or the pod's service account. Restore the values the deployment was first applied with. To change them, create a new deployment as [Writing the Managed Deployment Document](../build-deploy/kubernetes.md#writing-the-managed-deployment-document) describes. A renamed `kubeconfig` variable, or a switch to the pod's service account, usually fails with `observation authentication failed` instead. |
 | A gateway volume, network, or initializer container `belongs to another state directory or deployment` | Destroy kept that deployment's gateway storage. Apply with the state directory that created it, or [remove the retained resources](../build-deploy/usage.md#removing-retained-resources) and apply with a new `metadata.uid`. Nothing is adopted. |
 | `Secret NAMESPACE/RELEASE-kek already exists, and this deployment does not adopt it` | An earlier apply with the same `metadata.uid` created the gateway's key Secret on Kubernetes or OpenShift, and destroy keeps it. Apply with the state directory that created it. Otherwise, create a new deployment with a new `metadata.uid` and a namespace that no other NemoClaw deployment created, such as the old name after you [remove the retained resources](../build-deploy/usage.md#removing-retained-resources). Nothing is adopted. |
+| `cannot read the file that kubeconfig names`, or `the file that kubeconfig names is not a valid kubeconfig` | The variable that the gateway target's `kubeconfig` names must hold the path of one readable kubeconfig file, not a colon-separated list. In quotes, the shell does not expand `~`; use `$HOME`. Correct the path or the file, then plan again. Nothing changed. |
 | `the kubeconfig has no context named NAME` | The gateway target's `context` names a context that the kubeconfig lacks. Correct the context or the kubeconfig, then plan again. Nothing changed. |
 | `missing authorization header` | A managed Kubernetes or OpenShift gateway authenticates each request by its token, not by a client certificate, and refuses a client that presents the `<release>-client-tls` certificate without one. Send a token, as [Reaching the Gateway From the OpenShell CLI](../build-deploy/kubernetes.md#reaching-the-gateway-from-the-openshell-cli) does. |
 | Plan says the gateway's port is in use, or the gateway subnet overlaps an existing Docker network | Another deployment or process holds it. Before the deployment's first successful plan, set the target's `port` to a free port or its `networkCIDR` to a free private `/24` and plan again. A failed plan binds nothing. After that, the port is bound: free it instead. |
@@ -209,8 +236,6 @@ Use the following OpenShell inspection and log collection procedure before clean
 If startup requires a different image or policy, change it and apply.
 That replaces the sandbox, deleting its files ([change paths](../build-deploy/usage.md#choosing-the-change-path)).
 A failed first apply can be [destroyed](../build-deploy/usage.md#destroying) when the retained state accounts for its resource identities.
-
-The current CLI has no `doctor`, `status`, or diagnostic-bundle command.
 
 ### Continuing After `session_recovery_required`
 

@@ -153,3 +153,19 @@ ignore:
   - { vulnerability: CVE-2026-154754, package: { name: "ffmpeg", version: "8.1.1" } }
   # https://nvd.nist.gov/vuln/detail/CVE-2026-154760
   - { vulnerability: CVE-2026-154760, package: { name: "ffmpeg", version: "8.1.1" } }
+  # vLLM 0.36.0 bundles opencv-python-headless 5.1.0.95 (ffmpeg 9.0.2). Reassess by 2027-01-07 (#15512).
+  # Each exception expires 2027-01-07 or when upstream ships ffmpeg >= 9.1.
+  - { vulnerability: CVE-2026-135706, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135709, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135722, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135723, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135725, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135734, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135736, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135737, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135738, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135739, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135740, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135742, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-135743, package: { name: "ffmpeg", version: "9.0.2" } }
+  - { vulnerability: CVE-2026-154752, package: { name: "ffmpeg", version: "9.0.2" } }

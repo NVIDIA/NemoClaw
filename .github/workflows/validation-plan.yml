@@ -12,6 +12,10 @@ on:
         description: A manual run's suite, ci, brev, or hcl; empty selects it from the event.
         type: string
         default: ""
+      brev-case:
+        description: With the brev suite, the Brev case to run (openclaw-cpu or deepagents-l4).
+        type: string
+        default: ""
       hcl-target:
         description: With the hcl suite, Live / HCL's hardware target.
         type: string
@@ -23,6 +27,9 @@ on:
           pull request's affected GPU, DGX Station, and Spark cases; brev, Live / Brev; hcl, a
           manual run of the HCL cases on one target; or none.
         value: ${{ jobs.plan.outputs.suite }}
+      brev_case:
+        description: With the brev suite, the selected Brev case (openclaw-cpu or deepagents-l4).
+        value: ${{ jobs.plan.outputs.brev_case }}
       amd64:
         description: Outside the ci suite, whether the suite needs Linux AMD64's bundle and tests.
         value: ${{ jobs.plan.outputs.amd64 }}
@@ -72,6 +79,7 @@ jobs:
       packages: read
     outputs:
       suite: ${{ steps.suite.outputs.suite }}
+      brev_case: ${{ steps.suite.outputs.brev_case }}
       amd64: ${{ steps.cases.outputs.amd64 }}
       arm64: ${{ steps.cases.outputs.arm64 }}
       gpu: ${{ steps.cases.outputs.gpu }}
@@ -95,6 +103,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REQUESTED: ${{ inputs.suite }}
+          REQUESTED_BREV_CASE: ${{ inputs.brev-case }}
           GH_TOKEN: ${{ github.token }}
         run: |
           suite=ci
@@ -115,10 +124,22 @@ jobs:
             fi
           elif [[ $EVENT == push && $GITHUB_REF == refs/heads/run-brev-v1-e2e/* ]]; then
             suite=none
-            if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw ]]; then suite=brev; fi
+            if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw ]]; then
+              suite=brev
+              if [[ $GITHUB_REF == refs/heads/run-brev-v1-e2e/l4-* ]]; then
+                brev_case=deepagents-l4
+              fi
+            fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == brev ]]; then
             suite=none
-            if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw && $GITHUB_REF == refs/heads/v1 ]]; then suite=brev; fi
+            if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw && $GITHUB_REF == refs/heads/v1 ]]; then
+              suite=brev
+              brev_case=${REQUESTED_BREV_CASE:-openclaw-cpu}
+              case "$brev_case" in
+                openclaw-cpu | deepagents-l4) ;;
+                *) echo "::error::Unknown Brev case: $brev_case"; exit 1 ;;
+              esac
+            fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == hcl ]]; then
             # Live / HCL admits v1 and a copied pull request's current head.
             if [[ $GITHUB_REF != refs/heads/v1 && $GITHUB_REF != refs/heads/pull-request/* ]]; then
@@ -127,8 +148,13 @@ jobs:
             fi
             suite=hcl
           fi
+          brev_case=${brev_case:-openclaw-cpu}
           echo "suite=$suite" >> "$GITHUB_OUTPUT"
+          echo "brev_case=$brev_case" >> "$GITHUB_OUTPUT"
           echo "- suite: $suite" >> "$GITHUB_STEP_SUMMARY"
+          if [[ $suite == brev ]]; then
+            echo "- brev_case: $brev_case" >> "$GITHUB_STEP_SUMMARY"
+          fi
       # The hardware cases compare the copied head with its pull request's base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -82,9 +82,11 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         Command::Plan {
             file: Some(file),
             non_interactive,
+            discard_sandbox_files,
             ..
         } => {
             let document = document(&file, &mut stdin, cancel).await?;
+            deployment = deployment.with_discarded_sandbox_files(discard_sandbox_files);
             let mut lines = tokio::io::BufReader::new(stdin).lines();
             deployment = credentials::attach(
                 deployment,
@@ -101,9 +103,11 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         Command::Apply {
             file,
             non_interactive,
+            discard_sandbox_files,
             ..
         } => {
             let document = document(&file, &mut stdin, cancel).await?;
+            deployment = deployment.with_discarded_sandbox_files(discard_sandbox_files);
             *read = Some(document.clone());
             // Apply refuses a placeholder image anyway, so refuse it before
             // asking for a secret the run can't use.
