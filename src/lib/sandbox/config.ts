@@ -870,6 +870,14 @@ function hermesConfigAllowsPrivateUrls(config: ConfigObject): boolean {
   return isConfigObject(security) && security.allow_private_urls === true;
 }
 
+// Each entry is a complete leaf path. Parents, siblings, and array entries of
+// these paths still reject the OpenShell host bridge.
+// Hermes reads memory.openviking.endpoint when OPENVIKING_ENDPOINT is unset (#15079).
+const HERMES_OPENSHELL_BRIDGE_CONFIG_PATHS: readonly (readonly string[])[] = [
+  ["model", "base_url"],
+  ["memory", "openviking", "endpoint"],
+];
+
 function configSetAllowsOpenShellBridge(
   agentName: string,
   key: string,
@@ -879,7 +887,11 @@ function configSetAllowsOpenShellBridge(
   if (segments.some((segment) => UNSAFE_KEY_SEGMENTS.has(segment))) return false;
 
   if (agentName === "hermes") {
-    return segments.length === 2 && segments[0] === "model" && segments[1] === "base_url";
+    return HERMES_OPENSHELL_BRIDGE_CONFIG_PATHS.some(
+      (allowed) =>
+        allowed.length === segments.length &&
+        allowed.every((segment, index) => segment === segments[index]),
+    );
   }
 
   if (agentName === "openclaw") {
