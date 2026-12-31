@@ -104,6 +104,13 @@ The proxy and supervisor Dockerfiles compile from their retained archives with C
 Original license files remain inside each vendor directory.
 Image filesystem changes and different toolchain or platform inputs can change the resulting binary; these commands do not promise identical binary hashes.
 
+## OpenClaw Local Memory
+
+The OpenClaw image bundles Claude-Mem 17.13.0 and Zod 4.6.7 from the source archives pinned in `versions.json`.
+The build compiles the local entry point with Claude-Mem's SQLite store, search, and redaction modules.
+Their licenses and Claude-Mem's notice are in `/app/claude-mem`.
+Bun builds the bundle in a separate stage. The installed plugin uses OpenClaw's Node.js runtime and its built-in SQLite module.
+
 ## Tokenizers and Pi Notices
 
 mini-swe-agent retains Tokenizers 0.23.1's original source distribution at `/opt/nemoclaw/source/tokenizers/tokenizers-source.tar.gz`, including its `tokenizers/LICENSE` Apache-2.0 text.
