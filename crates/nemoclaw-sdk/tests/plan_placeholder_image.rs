@@ -93,6 +93,37 @@ async fn a_failed_plan_still_names_the_placeholder_digest() {
     assert!(guides_replacement(diagnostic), "{diagnostic}");
 }
 
+#[tokio::test]
+async fn plan_and_apply_name_both_placeholder_images_in_the_managed_vllm_example() {
+    let example =
+        include_bytes!("../../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml");
+    let document = Document::parse(example.as_slice()).unwrap();
+    let scripted = Scripted::new();
+    scripted.set("root.planning", "fail");
+    let deployment = scripted.deployment(&scripted.path("kubeconfig"));
+    let cancel = CancellationToken::new();
+    for result in [
+        deployment.plan(&document, &cancel).await,
+        deployment.apply(&document, &cancel).await,
+    ] {
+        let error = result.expect_err("the managed vLLM image cannot be pulled");
+        let Error::Configuration(error) = error else {
+            panic!("expected a configuration error, got {error}");
+        };
+        assert!(
+            error.diagnostics().iter().any(|diagnostic| {
+                diagnostic.path.as_deref() == Some("spec.services.super.image")
+                    && diagnostic.message.contains("all-zero placeholder digest")
+                    && diagnostic.message.contains("#building-a-runtime-image")
+            }),
+            "{error}"
+        );
+        assert!(guides_replacement(&error.to_string()), "{error}");
+    }
+    assert!(scripted.commands().is_empty());
+    assert_eq!(scripted.intent(), None);
+}
+
 /// Apply can't pull a placeholder, so it stops before OpenTofu plans and
 /// before it records an intent.
 #[tokio::test]

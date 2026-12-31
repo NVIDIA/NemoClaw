@@ -21,7 +21,7 @@ use crate::{
     backend::Row,
     bundle::Bundle,
     compile::{self, Target},
-    config::{Document, SecretRef},
+    config::{ConfigError, Document, SecretRef},
     state::{Record, StateBinding, Store, atomic_write, save_json},
 };
 use plan::{Plan, check_destroy_plan, check_plan};
@@ -321,9 +321,16 @@ impl Deployment {
         let mut document = document.clone();
         document.defaults();
         document.validate()?;
-        // Apply can't pull a placeholder, so it stops before reading state or
-        // the engine; plan reports the placeholder as a deferral instead.
-        if apply && let Some(placeholders) = document.placeholder_images() {
+        // A managed vLLM placeholder blocks either operation before graph
+        // compilation. Plan can still defer sandbox placeholders on their own.
+        let vllm_placeholders = document.placeholder_vllm_images();
+        if (apply || vllm_placeholders.is_some())
+            && let Some(placeholders) = ConfigError::collect(
+                vllm_placeholders
+                    .into_iter()
+                    .chain(document.placeholder_images()),
+            )
+        {
             return Err(Error::Configuration(placeholders));
         }
         if cancel.is_cancelled() {
