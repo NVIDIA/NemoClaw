@@ -14,6 +14,7 @@ import {
   OPENCLAW_PLUGIN_MOUNT,
   openClawPluginVolume,
   VLLM_SERVICE_NAME,
+  LLAMA_CPP_SERVICE_NAME,
 } from "./export-document";
 import { mapExportInterfaces } from "./export-interfaces";
 
@@ -66,7 +67,7 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
   }
   if (hasOllamaServing(source)) {
     found.push(...ollamaOmissions(source));
-  } else if ("serving" in source.inference && source.inference.serving.backend === "vllm") {
+  } else if ("serving" in source.inference && source.inference.serving.backend !== "ollama") {
     found.push(...source.inference.serving.changes);
   }
   return found;
@@ -196,15 +197,31 @@ export interface ExportImagePins {
   readonly agentImage: boolean;
   readonly ollamaProxyImage: boolean;
   readonly vllmImage: boolean;
+  readonly llamaCppImage: boolean;
 }
 
 const NO_IMAGE_PINS: ExportImagePins = {
   agentImage: false,
   ollamaProxyImage: false,
   vllmImage: false,
+  llamaCppImage: false,
 };
 
-function serviceImageOmission(backend: "ollama" | "vllm", pins: ExportImagePins): ExportOmission[] {
+function serviceImageOmission(
+  backend: "ollama" | "vllm" | "llamaCpp",
+  pins: ExportImagePins,
+): ExportOmission[] {
+  if (backend === "llamaCpp") {
+    if (pins.llamaCppImage) return [];
+    const field = `services.${LLAMA_CPP_SERVICE_NAME}.image`;
+    return [
+      {
+        field,
+        kind: "placeholder",
+        message: `${field} is a placeholder: automatic lookup found no Agent Configs llama-cpp image pin. Replace it with the llama-cpp image reference and digest from the release's version-pins.json.`,
+      },
+    ];
+  }
   if (backend === "vllm") {
     if (pins.vllmImage) return [];
     const field = `services.${VLLM_SERVICE_NAME}.image`;

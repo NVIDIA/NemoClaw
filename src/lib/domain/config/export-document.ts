@@ -53,6 +53,12 @@ export const IMAGE_POLICY_SECTIONS = ["filesystem_policy", "process", "landlock"
 
 export const OLLAMA_SERVICE_NAME = "ollama-auth";
 export const VLLM_SERVICE_NAME = "vllm";
+export const LLAMA_CPP_SERVICE_NAME = "llama-cpp";
+
+const MANAGED_SERVICE = {
+  vllm: { provider: "managed-vllm", service: VLLM_SERVICE_NAME },
+  llamaCpp: { provider: "managed-llama-cpp", service: LLAMA_CPP_SERVICE_NAME },
+} as const;
 
 function targetBridgeAddress(documentUid: NemoClawConfigDocumentUid): string {
   const subnet = createHash("sha256").update(documentUid).digest()[0]!;
@@ -68,8 +74,10 @@ function providerLocalName(provider: string): string {
 }
 
 function exportedProviderName(inference: VerifiedExportSource["inference"]): string {
-  if ("serving" in inference)
-    return inference.serving.backend === "vllm" ? "managed-vllm" : "local";
+  if ("serving" in inference) {
+    const { backend } = inference.serving;
+    return backend === "ollama" ? "local" : MANAGED_SERVICE[backend].provider;
+  }
   return providerLocalName(inference.provider);
 }
 
@@ -87,7 +95,9 @@ function inferenceProvider(
       provider: "openai",
       api: "openai-completions",
       serviceRef:
-        source.inference.serving.backend === "ollama" ? OLLAMA_SERVICE_NAME : VLLM_SERVICE_NAME,
+        source.inference.serving.backend === "ollama"
+          ? OLLAMA_SERVICE_NAME
+          : MANAGED_SERVICE[source.inference.serving.backend].service,
     };
   }
   const driver: "anthropic" | "openai" =
@@ -124,13 +134,17 @@ function ollamaService(
 
 function exportServices(
   source: VerifiedExportSource,
-  { documentUid, ollamaProxyImageRef, vllmImageRef }: ExportConfigBuildIdentity,
+  { documentUid, ollamaProxyImageRef, vllmImageRef, llamaCppImageRef }: ExportConfigBuildIdentity,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
   const { serving } = source.inference;
   if (serving.backend === "vllm") {
     const image = vllmImageRef ?? V1_IMAGE_REF_PLACEHOLDER;
     return { [VLLM_SERVICE_NAME]: { ...serving.service, image } };
+  }
+  if (serving.backend === "llamaCpp") {
+    const image = llamaCppImageRef ?? V1_IMAGE_REF_PLACEHOLDER;
+    return { [LLAMA_CPP_SERVICE_NAME]: { ...serving.service, image } };
   }
   const image = ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER;
   return {
@@ -517,6 +531,7 @@ export interface ExportConfigBuildIdentity {
   readonly agentImageRef?: string;
   readonly ollamaProxyImageRef?: string;
   readonly vllmImageRef?: string;
+  readonly llamaCppImageRef?: string;
 }
 
 /**
