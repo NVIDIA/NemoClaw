@@ -163,10 +163,13 @@ export type SandboxCreatePlan = {
 };
 
 function sameProviderNames(left: readonly string[], right: readonly string[]): boolean {
-  return (
-    left.length === right.length &&
-    left.every((providerName, index) => providerName === right[index])
-  );
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  if (leftSet.size !== rightSet.size) return false;
+  for (const providerName of leftSet) {
+    if (!rightSet.has(providerName)) return false;
+  }
+  return true;
 }
 
 export function selectHermesPortableExtraProviderPlan(
@@ -452,20 +455,26 @@ export async function materializeSandboxCreatePlan({
       intent.policy.activeMessagingChannels,
       intent.disabledChannelNames,
     );
-    const createProviders = buildCreateProviderSet(
+    const activatedCreateProviders = buildCreateProviderSet(
       intent,
       activatedMessagingProviders,
       resolveHermesToolGatewayProvider(),
     );
     if (!policylessCreate) {
-      assertCredentialBindingProvidersAttached(initialSandboxPolicy, createProviders);
+      assertCredentialBindingProvidersAttached(initialSandboxPolicy, activatedCreateProviders);
     }
     if (!sameProviderNames(activatedMessagingProviders, plannedMessagingProviders)) {
       throw new Error(
         `Provider activation for sandbox '${intent.sandboxName}' did not match its verified create plan.`,
       );
     }
-    return [...createProviders];
+    return [
+      ...buildCreateProviderSet(
+        intent,
+        plannedMessagingProviders,
+        resolveHermesToolGatewayProvider(),
+      ),
+    ];
   };
   if (!deferSandboxEffectsUntilIdentityVerification && !skipProviderEffects) {
     try {

@@ -1272,4 +1272,89 @@ describe("resolveSandboxCreateIntent", () => {
     expect(plan.createRequest.source.reference).toBe(reference);
     expect(plan.createRequest.source.reference).not.toContain("/Dockerfile");
   });
+
+  it("accepts activated messaging providers when their order differs from the verified plan", async () => {
+    const brave = "sandbox-brave-search";
+    const materialize = (braveToken: string | null, reusable: string[]) => {
+      const defs: MessagingTokenDef[] = [
+        {
+          name: discordProviderName,
+          envKey: "DISCORD_BOT_TOKEN",
+          token: null,
+          providerType: MESSAGING_CREDENTIAL_PROVIDER_TYPE,
+        },
+        { name: brave, envKey: "BRAVE_API_KEY", token: braveToken, providerType: "brave" },
+      ];
+      const intent = resolveSandboxCreateIntent({
+        basePolicyPath: "/repo/policy.yaml",
+        sandboxName: "sandbox",
+        channels,
+        enabledChannels: ["discord"],
+        disabledChannelNames: new Set(),
+        messagingProviderRequests: resolveSandboxCreateMessagingProviderRequests(defs, (envKey) =>
+          envKey === "DISCORD_BOT_TOKEN" ? "discord" : null,
+        ),
+        primaryMessagingCredentialEnvKeys: ["DISCORD_BOT_TOKEN"],
+        reusableMessagingChannels: ["discord"],
+        reusableMessagingProviders: reusable,
+        hermesToolGateways: [],
+        sandboxGpuConfig: disabledSandboxGpuConfig,
+        gpuCreateArgs: [],
+        gpuRoutePlan: "none",
+        sandboxGpuLogMessage: null,
+        agentName: "openclaw",
+      });
+      return materializeSandboxCreatePlan({
+        intent,
+        fromRef: "/tmp/Dockerfile",
+        messagingTokenDefs: defs,
+        prepareInitialSandboxCreatePolicy: vi.fn(() => ({
+          policyPath: "/tmp/policy.yaml",
+          appliedPresets: ["discord"],
+          credentialBindingProviders: [brave, discordProviderName],
+        })),
+        upsertMessagingProviders: vi.fn(() => [discordProviderName, brave]),
+        getHermesToolGatewayProviderName: vi.fn(),
+      });
+    };
+
+    const reusedPlan = await materialize(null, [brave, discordProviderName]);
+    expect(reusedPlan.messagingProviders).toEqual([brave, discordProviderName]);
+    expect(reusedPlan.createRequest.providers).toEqual([brave, discordProviderName]);
+
+    const mixedPlan = await materialize("brave-secret", [discordProviderName]);
+    expect(mixedPlan.messagingProviders).toEqual([brave, discordProviderName]);
+    expect(mixedPlan.createRequest.providers).toEqual([brave, discordProviderName]);
+  });
+
+  it("rejects provider activation when activated providers omit, substitute, or add a provider", async () => {
+    const resolved = resolveDiscordCreateIntent({ selected: true });
+    const intent = {
+      ...resolved.intent,
+      reusableMessagingProviders: ["sandbox-brave-search"],
+    };
+    const expectMismatch = async (activated: string[]) => {
+      const cleanup = vi.fn(() => true);
+      await expect(
+        materializeDiscordCreatePlan(
+          { ...resolved, intent },
+          {
+            prepareInitialSandboxCreatePolicy: vi.fn(() => ({
+              policyPath: "/tmp/policy.yaml",
+              appliedPresets: ["discord"],
+              cleanup,
+            })),
+            upsertMessagingProviders: vi.fn(() => activated),
+          },
+        ),
+      ).rejects.toThrow(
+        "Provider activation for sandbox 'sandbox' did not match its verified create plan.",
+      );
+      expect(cleanup).toHaveBeenCalledOnce();
+    };
+
+    await expectMismatch(["sandbox-unexpected-bridge"]);
+    await expectMismatch([discordProviderName, "sandbox-extra-bridge"]);
+    await expectMismatch([]);
+  });
 });
