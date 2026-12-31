@@ -3,8 +3,12 @@
 
 import os from "node:os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { dockerCapture } from "../../adapters/docker/local-model-runtime";
+import type {
+  ContainerEngine,
+  ContainerEngineCommandResult,
+} from "../../adapters/container-engine";
 import type { ObservedManagedLlamaCppRuntime } from "../../domain/config/export-evidence";
+import { createManagedLlamaCppEngine } from "../../onboard/runtime-provider/docker-llama-cpp-operation";
 import { detectNvidiaPlatform, listGpuNames, type NvidiaPlatform } from "../nim";
 import { isLlamaCppServingRecipe } from "../serving/adapter-registry";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "../serving/catalog-loader";
@@ -15,7 +19,10 @@ import {
   managedLlamaCppLaunchContract,
 } from "./managed-installer";
 
-vi.mock("../../adapters/docker/local-model-runtime", () => ({ dockerCapture: vi.fn() }));
+vi.mock("../../onboard/runtime-provider/docker-llama-cpp-operation", async (original) => ({
+  ...(await original<typeof import("../../onboard/runtime-provider/docker-llama-cpp-operation")>()),
+  createManagedLlamaCppEngine: vi.fn(),
+}));
 vi.mock("../nim", async (original) => ({
   ...(await original<typeof import("../nim")>()),
   detectNvidiaPlatform: vi.fn(),
@@ -54,38 +61,46 @@ function runPreset(
     gpus: [{ DeviceIDs: null }],
     ...change,
   };
-  mockDocker([MANAGED_LLAMA_CPP_CONTAINER_NAME], container);
+  const engine = mockDocker([MANAGED_LLAMA_CPP_CONTAINER_NAME], container);
   vi.mocked(detectNvidiaPlatform).mockReturnValue(machine.platform ?? "linux");
   const gpus = machine.gpus ?? [RTX_PRO_6000];
   // nvidia-smi --id=<index> names one GPU; without it, every GPU.
   vi.mocked(listGpuNames).mockImplementation((device) =>
     device === undefined ? [...gpus] : gpus.slice(Number(device), Number(device) + 1),
   );
+  return engine;
+}
+
+/** Classic's llama.cpp Docker daemon, which answers each command with `answer`. */
+function mockEngine(answer: (args: readonly string[]) => ContainerEngineCommandResult) {
+  const engine = { capture: vi.fn(answer) } as unknown as ContainerEngine;
+  vi.mocked(createManagedLlamaCppEngine).mockReturnValue(engine);
+  return engine;
 }
 
 /** Docker lists the running containers and inspects one, as the real CLI answers. */
 function mockDocker(names: readonly string[], container: object = {}) {
-  vi.mocked(dockerCapture).mockImplementation(([, command]) =>
-    command === "ls" ? names.join("\n") : JSON.stringify(container),
-  );
+  const answer = ([, command]: readonly string[]) =>
+    command === "ls" ? names.join("\n") : JSON.stringify(container);
+  return mockEngine((args) => ({ status: 0, stdout: answer(args), stderr: "" }));
 }
 
 const observed = () => observeManagedLlamaCppForExport() as ObservedManagedLlamaCppRuntime;
 const fields = (changes: ObservedManagedLlamaCppRuntime["changes"]) =>
   changes.map(({ field, before, after, value }) => [field, value ?? [before, after]]);
-const raise = (error: Error): never => {
-  throw error;
-};
+const budgetMessage = (changes: ObservedManagedLlamaCppRuntime["changes"]) =>
+  changes.find(({ field }) => field === "services.llama-cpp.memory.gpuMemoryGiB")?.message;
 
 describe("managed llama.cpp config export (#15307)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
     // A 128 GB DGX Spark reports about 119 GiB of memory to the operating system.
     vi.spyOn(os, "totalmem").mockReturnValue(119 * GIB);
   });
 
   it("maps the Linux AMD64 Nemotron model to a llamaCpp service on v1's GPU profile", () => {
-    runPreset(NEMOTRON_LINUX);
+    const engine = runPreset(NEMOTRON_LINUX);
     const { service, changes, containerId } = observed();
     expect(containerId).toBe("a".repeat(64));
     expect(service).toEqual({
@@ -116,11 +131,23 @@ describe("managed llama.cpp config export (#15307)", () => {
     });
     expect(fields(changes)).toEqual([
       ["services.llama-cpp.serving.contextTokens", ["262144", "131072"]],
+      ["services.llama-cpp.serving", ["--metrics"]],
       ["services.llama-cpp.container", { writableStorageBytes: 42_949_672_960, pidsLimit: 256 }],
       ["services.llama-cpp.memory.gpuMemoryGiB", 24],
     ]);
+    // v1 keeps 32 GiB of host memory for the machine and wants 20 GiB more free to start.
+    expect(budgetMessage(changes)).toMatch(/52 GiB of memory available/u);
     // The API key reaches the container through a file; the export never asks Docker for secrets.
-    expect(JSON.stringify(vi.mocked(dockerCapture).mock.calls)).not.toContain(".Config.Env");
+    expect(JSON.stringify(vi.mocked(engine.capture).mock.calls)).not.toContain(".Config.Env");
+  });
+
+  it("reads the Docker daemon that Classic's llama.cpp server runs on", () => {
+    vi.stubEnv("DOCKER_CONTEXT", "rootless");
+    runPreset(NEMOTRON_LINUX);
+    observed();
+    expect(createManagedLlamaCppEngine).toHaveBeenCalledWith(
+      expect.objectContaining({ DOCKER_CONTEXT: "rootless" }),
+    );
   });
 
   it("selects GPU 0, which Classic's runtime uses, on a host with several GPUs", () => {
@@ -138,15 +165,15 @@ describe("managed llama.cpp config export (#15307)", () => {
     expect(service.container.gpuDevices).toEqual(["0"]);
   });
 
-  it("uses the GPU that Classic pinned", () => {
-    runPreset(
-      NEMOTRON_LINUX,
-      { gpus: ["NVIDIA L4", RTX_PRO_6000] },
-      { gpus: [{ DeviceIDs: ["1"] }] },
+  it("uses the GPU that Classic pinned by UUID", () => {
+    const pinned = "GPU-79b44e99-d10d-a381-8cd6-5ccb073eaea3";
+    runPreset(NEMOTRON_LINUX, {}, { gpus: [{ DeviceIDs: [pinned] }] });
+    vi.mocked(listGpuNames).mockImplementation((device) =>
+      device === pinned ? [RTX_PRO_6000] : ["NVIDIA L4", RTX_PRO_6000],
     );
     const { service } = observed();
     expect(service.hardware).toMatchObject({ profile: "rtx-pro-6000-blackwell" });
-    expect(service.container.gpuDevices).toEqual(["1"]);
+    expect(service.container.gpuDevices).toEqual([pinned]);
   });
 
   it("stops on a DGX Spark with less memory than v1's profile needs", () => {
@@ -158,12 +185,8 @@ describe("managed llama.cpp config export (#15307)", () => {
   });
 
   it("does not take a Docker failure for a missing container", () => {
-    // As the real command runner does: an ignored failure reads as empty output.
-    const failure = new Error("Cannot connect to the Docker daemon");
-    vi.mocked(dockerCapture).mockImplementation((_args, options) =>
-      options?.ignoreError ? "" : raise(failure),
-    );
-    expect(() => observeManagedLlamaCppForExport()).toThrow("Docker daemon");
+    mockEngine(() => ({ status: 1, stdout: "", stderr: "Cannot connect to the Docker daemon" }));
+    expect(() => observeManagedLlamaCppForExport()).toThrow(/Docker could not read/u);
   });
 
   it.each([
@@ -171,10 +194,13 @@ describe("managed llama.cpp config export (#15307)", () => {
     [MUSE_SPARK, "low"],
   ])("maps %s on DGX Spark to v1's unified-memory profile", (presetId, reasoningStrength) => {
     runPreset(presetId, { platform: "spark", gpus: ["NVIDIA GB10"] });
-    const { service } = observed();
+    const { service, changes } = observed();
     expect(service.hardware).toEqual({ profile: "dgx-spark" });
     expect(service.serving.reasoningStrength).toBe(reasoningStrength);
     expect(service.memory.gpuMemoryGiB).toBe(Math.ceil(service.model.sizeBytes / 2 ** 30 + 2));
+    // On unified memory, v1 wants the budget and 20 GiB more free to start.
+    const available = `${String(service.memory.gpuMemoryGiB + 20)} GiB of memory available`;
+    expect(budgetMessage(changes)).toContain(available);
   });
 
   it.each([

@@ -20,6 +20,9 @@ const V1_MAX = {
 /** v1 needs this much GPU memory besides the GGUF weights, and runs llama-server with this timeout. */
 const RUNTIME_GIB = 2;
 const V1_REQUEST_TIMEOUT_SECONDS = 900;
+/** v1 keeps this much host memory for the machine by default, and wants 20 GiB more free to start. */
+const V1_HOST_RESERVE_GIB = 32;
+const V1_START_HEADROOM_GIB = 20;
 
 /** The llama.cpp server that Classic runs: its catalog recipe and the machine it runs on. */
 export interface ClassicLlamaCpp {
@@ -89,9 +92,12 @@ function reasoningStrength(llama: ClassicLlamaCpp, changes: ExportOmission[]) {
   return { reasoningStrength: "high" as const };
 }
 
-/** v1 fixes these llama-server settings: f16 K/V cache, the model's own template, a 900 s timeout. */
+/**
+ * v1 fixes these llama-server settings: f16 K/V cache, the model's own template, a 900 s timeout,
+ * and no metrics endpoint, which Classic always serves.
+ */
 function droppedArguments({ serve }: LlamaCppServingRecipe["spec"]): string[] {
-  const dropped: string[] = [];
+  const dropped: string[] = ["--metrics"];
   if (serve.chatTemplate === "container-jinja-file") {
     dropped.push(`--chat-template-file ${serve.chatTemplateFile ?? ""}`);
   }
@@ -140,6 +146,15 @@ function mapServing(llama: ClassicLlamaCpp) {
   return { serving, changes };
 }
 
+/** What v1 needs free to start the service: on DGX Spark, the GPU budget comes from host memory. */
+function budgetReview(llama: ClassicLlamaCpp, gpuMemoryGiB: number): string {
+  const start =
+    llama.platform === "spark"
+      ? `the machine has ${gpuMemoryGiB + V1_START_HEADROOM_GIB} GiB of memory available`
+      : `the GPU has this much free and the machine has ${V1_HOST_RESERVE_GIB + V1_START_HEADROOM_GIB} GiB of memory available`;
+  return `Classic sets no GPU memory budget. This is the smallest that v1 accepts for the model: its size and 2 GiB. v1 starts the service only when ${start}. Raise it if the context needs more.`;
+}
+
 /** Map a Classic llama.cpp server to a v1 service, and list each setting that v1 changes or drops. */
 export function mapLlamaCppService(llama: ClassicLlamaCpp): LlamaCppServiceExport | Unsupported {
   const { model, runtime } = llama.recipe.spec;
@@ -176,8 +191,7 @@ export function mapLlamaCppService(llama: ClassicLlamaCpp): LlamaCppServiceExpor
   changes.push({
     field: `${SERVICE}.memory.gpuMemoryGiB`,
     kind: "review",
-    message:
-      "Classic sets no GPU memory budget. This is the smallest that v1 accepts for the model: its size and 2 GiB. v1 starts the service only when the GPU has this much free. Raise it if the context needs more.",
+    message: budgetReview(llama, gpuMemoryGiB),
     value: gpuMemoryGiB,
   });
   const service = {

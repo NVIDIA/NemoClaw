@@ -3,14 +3,14 @@
 
 import os from "node:os";
 import { isDeepStrictEqual } from "node:util";
-import { dockerCapture } from "../../adapters/docker/local-model-runtime";
+import type { ContainerEngine } from "../../adapters/container-engine";
 import type { ObservedManagedLlamaCpp } from "../../domain/config/export-evidence";
 import { mapLlamaCppService } from "../../domain/config/export-llama-cpp-service";
+import { createManagedLlamaCppEngine } from "../../onboard/runtime-provider/docker-llama-cpp-operation";
 import { detectNvidiaPlatform, listGpuNames } from "../nim";
 import { isLlamaCppServingRecipe } from "../serving/adapter-registry";
 import { loadManagedInferenceCatalog, loadServingCatalog } from "../serving/catalog-loader";
 import type { LlamaCppServingRecipe } from "../serving/types";
-import { buildLocalManagedVllmDockerEnv } from "../vllm-docker-env";
 import { buildLlamaCppHostLocalServerArgv } from "./host-local-runtime";
 import {
   MANAGED_LLAMA_CPP_CONTAINER_NAME,
@@ -37,22 +37,27 @@ interface LlamaCppContainer {
 }
 
 /** Read a Docker answer. A Docker failure throws, so it cannot look like a missing container. */
-function docker(...args: string[]): string {
-  return dockerCapture(["container", ...args], {
-    env: buildLocalManagedVllmDockerEnv(),
-    timeout: 5_000,
-  });
+function docker(engine: ContainerEngine, ...args: string[]): string {
+  const result = engine.capture(["container", ...args], 5_000);
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      `Docker could not read the llama.cpp container (exit ${String(result.status)}).`,
+    );
+  }
+  return result.stdout;
 }
 
-function containerIsRunning(): boolean {
+function containerIsRunning(engine: ContainerEngine): boolean {
   const filter = `name=${MANAGED_LLAMA_CPP_CONTAINER_NAME}`;
-  const names = docker("ls", "--filter", filter, "--format", "{{.Names}}").split("\n");
+  const names = docker(engine, "ls", "--filter", filter, "--format", "{{.Names}}").split("\n");
   return names.includes(MANAGED_LLAMA_CPP_CONTAINER_NAME);
 }
 
-function inspectContainer(): LlamaCppContainer {
-  const output = docker("inspect", "--format", CONTAINER_FORMAT, MANAGED_LLAMA_CPP_CONTAINER_NAME);
-  return JSON.parse(output) as LlamaCppContainer;
+function inspectContainer(engine: ContainerEngine): LlamaCppContainer {
+  const name = MANAGED_LLAMA_CPP_CONTAINER_NAME;
+  return JSON.parse(
+    docker(engine, "inspect", "--format", CONTAINER_FORMAT, name),
+  ) as LlamaCppContainer;
 }
 
 /** The catalog recipe whose image and llama-server command the container runs. */
@@ -89,8 +94,10 @@ function runsOnWslOnly(recipe: LlamaCppServingRecipe): boolean {
 
 /** Read the llama.cpp server that Classic runs and map it to a v1 service, or say why v1 cannot. */
 export function observeManagedLlamaCppForExport(): ObservedManagedLlamaCpp {
-  if (!containerIsRunning()) return { unsupported: NOT_MANAGED };
-  const container = inspectContainer();
+  // The daemon that Classic's llama.cpp server runs on, which need not be Docker's default.
+  const engine = createManagedLlamaCppEngine(process.env);
+  if (!containerIsRunning(engine)) return { unsupported: NOT_MANAGED };
+  const container = inspectContainer(engine);
   if (!container.running || container.managed !== "true") return { unsupported: NOT_MANAGED };
   const recipe = launchedRecipe(container);
   if (!recipe) return { unsupported: UNKNOWN_LAUNCH };
