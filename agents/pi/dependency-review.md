@@ -10,7 +10,7 @@ Update it whenever `agents/pi/pi-runtime/package-lock.json` changes.
 - npm integrity: `sha512-ncAqFrG+iybuPGOhMiZoEHkEzTpJgz3guYD32pD+M7ucc0WeHmauP6wa7qwP8V/KWvsZDVNa5XGsdZ7fkC7w7A==`
 - npm SHA-1: `e098cada629fdeeb9df6e77c6d480d43e1b2c553`
 - Lockfile: `agents/pi/pi-runtime/package-lock.json`
-- Lockfile SHA-256: `7a4666bbc7849be9ae1d71bd9b5672118230d57a2767d2453f9a18557871355f`
+- Lockfile SHA-256: `94524541bb59d198f174a0bf1aafd375ed4fb47dea4af674743a8b830c148c40`
 - Locked packages: 144
 - Historical audit command: `npm --prefix agents/pi/pi-runtime audit --registry=https://registry.yarnpkg.com --omit=dev`
 - Historical audit date: November 2, 2026, before the cross-spawn override below.

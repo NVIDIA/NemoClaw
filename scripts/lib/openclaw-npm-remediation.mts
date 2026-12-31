@@ -231,11 +231,11 @@ const BUNDLED_ZOD_VERSIONS: Readonly<Record<string, string>> = {
 
 export const PLUGIN_SECURITY_REPLACEMENTS = {
   ws: {
-    version: "8.23.2",
+    version: "8.23.4",
     integrity:
-      "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==",
-    tarball: "https://registry.npmjs.org/ws/-/ws-8.23.2.tgz",
-    tree: "sha512-HeFxEc4gqYtUtZni53u+6hv8sqRTXsbxU/MiPF6Qi6o3Rs9egPHip1NULbpDJhs3JItdhmU8H75tjaTRTlFgFg==",
+      "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==",
+    tarball: "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz",
+    tree: "sha512-3+C6QNKuILTrLObIa1N5dBOS15c9n5kyJh7Becs1cdmI1xR1o25RYztkygRYYxDxBefX6RSi7VicfUMh5cgiGw==",
   },
   undici: {
     version: "8.12.3",
@@ -302,25 +302,25 @@ const REMEDIATIONS: Readonly<Record<string, Remediation>> = Object.freeze({
     kind: "plugin-security",
     version: "2026.10.5",
     expectedPatchedTreeIntegrity:
-      "sha512-8kvzHb0bVapiszWvzs4iJLPPep5dEfaEA94Y3Vthw6fwlCC6SM6R4O1yvIk/56AtOZrD+3RfrXcZ+rs4Wy6SIA==",
+      "sha512-/tNdoy7oF3PWd4uXCjbgvP+3U6mhcSx3+vpCgly2/q5S1YtfAeowX85khlan3Vwa6Fh0D3asHc4e406aIiVGVw==",
   },
   "@openclaw/whatsapp@2026.9.2": {
     kind: "music-metadata",
     version: "2026.9.2",
     expectedPatchedTreeIntegrity:
-      "sha512-SJihQFdhLL3pSVQou75N3rtyfdEP3QylikVDX1tzgDJ36OrGFXI1qWQM69/bvGDc3NOSSpoqDfAsmomP5k0K0g==",
+      "sha512-FQnmRcTUptWy7KBYD34q0IcMAmxncreR5gwcAgpFchMpubcjEPA677oQ3eqX217V7q3lUpwJG+bMJP9VpcYSKw==",
   },
   "@openclaw/whatsapp@2026.9.5": {
     kind: "music-metadata",
     version: "2026.9.5",
     expectedPatchedTreeIntegrity:
-      "sha512-+AdaMXLJw3+5YjNT/1DTpLv7vAdjS4ONaFHO2cNoekk65jm+ESGdFMPuxtZYAaRsY+xKRGO+4CU5bEMzow6ipw==",
+      "sha512-5XDbpkFJDVx90J3urYuh2GNzzLopFsS/eZnlNkUBoUiOC3SMFVmtUNNVlbwkDqDFTy3LoLQ4UuUeBC+mzXOvFg==",
   },
   "@openclaw/discord@2026.10.5": {
     kind: "plugin-security",
     version: "2026.10.5",
     expectedPatchedTreeIntegrity:
-      "sha512-7GeUCCSAc/jQp4nV+eflyG853S4afEO/vJTX77rbd4rJabJO7IHyi/X86Bxoctxu4HryVxjsG5XYxaqB0fcA5w==",
+      "sha512-7ST+CoEHyUID0b/yzpYCvWZZcht7pJfnyzIq2OcA+JlX4AVZVcGIlFOMCa67+eBont9bp/QYv7eCwoiNjNMAXg==",
   },
   "@openclaw/googlechat@2026.10.5": {
     kind: "plugin-security",
@@ -342,13 +342,13 @@ const REMEDIATIONS: Readonly<Record<string, Remediation>> = Object.freeze({
   },
   "@openclaw/discord@2026.9.2": {
     expectedPatchedTreeIntegrity:
-      "sha512-4G1KPeHrn0OhSbONX9TEYeZ598E5eYF6++D+MQ+OI59qAlTiPX7JpHz5kHY/Rsbc+JxPK1/BT6tD5kvNBIdDTA==",
+      "sha512-0MZiizx1pre4MkgLCI1gbQExBRXJiCh9yx1eXmEQY2CVihgae79CS30GWjHLd5ClpohzJJcN68etBCzLeBs9dQ==",
     kind: "zod",
     version: "2026.9.2",
   },
   "@openclaw/discord@2026.9.5": {
     expectedPatchedTreeIntegrity:
-      "sha512-tmPYiUtKL9mUcJEYHbyVdQfH0JG5f6uZOmO7vUNODY81dvXwwv9tJQgBIkip2gwGNp3ezkjfYhjHRfA3Ws4fSA==",
+      "sha512-QTBxsN6HfCPaDYa4F+t9fMd/jqRYVPmYj4hxwlVrWyTi6RVFtpfX2CNEi4Yzx108Mg7wFITH67sGkcHiCBuM6Q==",
     kind: "zod",
     version: "2026.9.5",
   },
@@ -1823,7 +1823,7 @@ export function patchOpenClawBundledWebSocket(
   if (
     whatsapp
       ? owner.dependencies?.ws !== "^8.13.0"
-      : ![legacy ? "8.21.3" : "8.22.0", "8.23.0", "8.23.2"].includes(owner.dependencies?.ws)
+      : ![legacy ? "8.21.3" : "8.22.0", "8.23.0", "8.23.4"].includes(owner.dependencies?.ws)
   ) {
     throw new Error("OpenClaw WebSocket dependency declaration has drifted");
   }
@@ -1895,7 +1895,7 @@ function patchLegacyOpenClawBundledWebSocket(
   const manifestPath = join(packageDirectory, "package.json");
   const manifest = readSafeJson(manifestPath, "OpenClaw plugin manifest");
   // Baileys declares ^8.13.0 for WhatsApp; only Discord pins ws exactly.
-  if (manifest.name !== "@openclaw/discord" || manifest.dependencies?.ws === "8.23.2") return;
+  if (manifest.name !== "@openclaw/discord" || manifest.dependencies?.ws === "8.23.4") return;
   const originalManifest = JSON.stringify(manifest);
   manifest.dependencies.ws = PLUGIN_SECURITY_REPLACEMENTS.ws.version;
   rewriteRegularFile(manifestPath, "OpenClaw plugin manifest", (original) => {
