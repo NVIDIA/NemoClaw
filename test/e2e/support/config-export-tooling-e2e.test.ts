@@ -36,10 +36,16 @@ vi.mock("../../../src/lib/adapters/openshell/sandbox-policy-cli.ts", () => ({
 
 import {
   HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_MCP_ENV,
+  HERMES_TOOLING_MCP_SECRET,
   HERMES_TOOLING_SKILL_SECRET_CANARY,
   assertHermesToolingAndConfigExport,
 } from "../fixtures/hermes-tooling-config-export-live.ts";
-import { passesOpenClawToolingConfigExportLiveEvidence } from "../fixtures/openclaw-tooling-config-export-live.ts";
+import {
+  OPENCLAW_TOOLING_MCP_ENV,
+  passesOpenClawToolingConfigExportLiveEvidence,
+} from "../fixtures/openclaw-tooling-config-export-live.ts";
+import { validateMcpCredentialEnvName } from "../../../src/lib/actions/sandbox/mcp-bridge-validation.ts";
 import {
   inspectConfigExportArtifactSafety,
   parseConfigExport,
@@ -159,9 +165,13 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
 
   it.each([
     "agentMatches",
+    "cleanupSucceeded",
     "imageMatches",
     "credentialValuesOmitted",
     "harnessToolSettingsMatch",
+    "managedMcpIntegrationMatches",
+    "mcpBridgePolicyOmitted",
+    "mcpServersMatch",
     "reportLinesMatch",
     "skillsMatch",
   ] as const)("rejects OpenClaw live skills evidence when %s is false", (field) => {
@@ -173,7 +183,7 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
     ).toBe(false);
   });
 
-  it("stages Hermes skill expectations for assertHermesConfigExport and restores sandbox state", async () => {
+  it("stages Hermes skill and managed MCP expectations for assertHermesConfigExport and restores sandbox state", async () => {
     mocks.load.mockReturnValue({
       sandboxes: {
         alpha: {
@@ -188,6 +198,7 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
       },
     });
     const execShell = vi.fn().mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+    mocks.command.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
     const verifyExport = vi.fn().mockResolvedValue(true);
 
     const checked = await assertHermesToolingAndConfigExport({
@@ -204,12 +215,22 @@ describe("E2E config export skills schema and live fixture contracts (#15306)", 
 
     expect(checked).toBe(true);
     expect(execShell).toHaveBeenCalledTimes(2);
+    expect(mocks.command.mock.calls.map((call) => (call[1] as string[]).slice(1, 4))).toEqual([
+      ["alpha", "mcp", "add"],
+      ["alpha", "mcp", "remove"],
+    ]);
     expect(verifyExport).toHaveBeenCalledWith(
       expect.objectContaining({
         publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
-        redactionValues: ["existing-secret", HERMES_TOOLING_SKILL_SECRET_CANARY],
+        redactionValues: [
+          "existing-secret",
+          HERMES_TOOLING_SKILL_SECRET_CANARY,
+          HERMES_TOOLING_MCP_SECRET,
+        ],
       }),
     );
+    expect(() => validateMcpCredentialEnvName(OPENCLAW_TOOLING_MCP_ENV)).not.toThrow();
+    expect(() => validateMcpCredentialEnvName(HERMES_TOOLING_MCP_ENV)).not.toThrow();
   });
 
   it("executes generated Hermes live skill staging and restoration scripts end to end", async () => {
