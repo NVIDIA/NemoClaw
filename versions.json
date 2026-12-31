@@ -615,16 +615,8 @@
     },
     "vllm": {
       "uv-source.tar.gz": {
-        "url": "https://files.pythonhosted.org/packages/96/82/54c00536a763dfb8a6d8d6cf7841cf234a290f4f79ee37189d933f656cb0/uv-0.13.8.tar.gz",
-        "sha256": "55c0b405e75dea1d1c53efc9a8e0725f4031be0e219ec2a08b15d78ece9a616a"
-      },
-      "rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-APACHE": {
-        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/072c722cbe4632ac4e938fa53bf15ce27ad4d5df/LICENSE-APACHE",
-        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
-      },
-      "rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-MIT": {
-        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/072c722cbe4632ac4e938fa53bf15ce27ad4d5df/LICENSE-MIT",
-        "sha256": "860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c"
+        "url": "https://files.pythonhosted.org/packages/f1/93/11f5e8c341874dd0cbaa331c807bba5e677a87e9f800883fab2db50b297f/uv-0.14.0.tar.gz",
+        "sha256": "ba9580d7eb0a202728cbfbc727f3a67a56fcc148d81f3d5b7605e64782d7a16d"
       },
       "rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-APACHE": {
         "url": "https://raw.githubusercontent.com/rusticata/asn1-rs/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-APACHE",
@@ -634,21 +626,13 @@
         "url": "https://raw.githubusercontent.com/rusticata/asn1-rs/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-MIT",
         "sha256": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
       },
-      "rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-APACHE": {
-        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4/LICENSE-APACHE",
+      "rust-notice-axodotdev--axoupdater--752f746fb72fdfab65b23bd02a6e2b0efe242bb8--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/752f746fb72fdfab65b23bd02a6e2b0efe242bb8/LICENSE-APACHE",
         "sha256": "4fa01c2031933992a1f9b40bd8ecf6d0ecf5b702d8b2f3cd770b7f9a2aca048e"
       },
-      "rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-MIT": {
-        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4/LICENSE-MIT",
+      "rust-notice-axodotdev--axoupdater--752f746fb72fdfab65b23bd02a6e2b0efe242bb8--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/752f746fb72fdfab65b23bd02a6e2b0efe242bb8/LICENSE-MIT",
         "sha256": "46ef3b7986a58a36be4e559b9fcb7db2a9b0556705718e74e98efd692467b0eb"
-      },
-      "rust-notice-knurling-rs--defmt--4a8cdb44891ed57b8ff5a023b6bec7137c48708f--LICENSE-APACHE": {
-        "url": "https://raw.githubusercontent.com/knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-APACHE",
-        "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
-      },
-      "rust-notice-knurling-rs--defmt--4a8cdb44891ed57b8ff5a023b6bec7137c48708f--LICENSE-MIT": {
-        "url": "https://raw.githubusercontent.com/knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-MIT",
-        "sha256": "2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50"
       },
       "tokenizers-source.tar.gz": {
         "url": "https://files.pythonhosted.org/packages/e0/7c/2cabb2174e772636683008f2c5621949b645da7d303c596589e84516a184/tokenizers-0.23.3.tar.gz",
@@ -737,6 +721,22 @@
       "orjson-source.tar.gz": {
         "url": "https://files.pythonhosted.org/packages/f2/72/380b97dc45bd162d23afe5194721ef678d9eac7cfaa549fe2873f7f0a518/orjson-3.13.0.tar.gz",
         "sha256": "d1de5eb04485110c5da4c657e49168995d55e076b1ce60f1a042e254f4186c4f"
+      },
+      "dnspython-2.9.2-py3-none-any.whl": {
+        "url": "https://files.pythonhosted.org/packages/1e/0c/5346358b3a20275d256978c35203ddc2c8617f78c1b23795b79ba22ced6d/dnspython-2.9.2-py3-none-any.whl",
+        "sha256": "af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8"
+      },
+      "fsspec-2026.9.0-py3-none-any.whl": {
+        "url": "https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
+        "sha256": "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f"
+      },
+      "pyasn1-0.6.5-py3-none-any.whl": {
+        "url": "https://files.pythonhosted.org/packages/19/1f/3eefd5c84c35cae44549ce1c7f7e58f7945b34f5a6bce07a135438522073/pyasn1-0.6.5-py3-none-any.whl",
+        "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587"
+      },
+      "opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl": {
+        "url": "https://files.pythonhosted.org/packages/c2/be/cdf44e32b580af6c0e8f237665c538e6a5a37872f865e92e08fb854d5fd9/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl",
+        "sha256": "7d387d4a64abe0c737440d38b5a90822f9bbcc10c8ce06a35904d6ecf7a2fb30"
       }
     }
   },
