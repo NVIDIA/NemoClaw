@@ -1,19 +1,50 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-use crate::{CancellationToken, Error, hardware::Capacity, vllm::Service};
+use crate::{
+    CancellationToken, Error,
+    hardware::Capacity,
+    vllm::{Service, hardware_capacity},
+};
 use std::time::Duration;
 pub(crate) fn memory() -> Result<Capacity, Error> {
     crate::hardware::linux::memory()
 }
+async fn observe(cancel: &CancellationToken) -> Result<Capacity, Error> {
+    #[cfg(test)]
+    if let Some(capacity) = super::tests::simulated_host() {
+        return Ok(capacity);
+    }
+    let mut capacity = memory()?;
+    let gpu = crate::hardware::nvidia::populate(&mut capacity);
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Err(Error::Cancelled),
+        result = tokio::time::timeout(Duration::from_secs(30), gpu) => {
+            result.map_err(|_| Error::State("GPU availability observation timed out"))??
+        }
+    }
+    Ok(capacity)
+}
+
+pub(super) async fn before_prepare(
+    spec: &Service,
+    cancel: &CancellationToken,
+) -> Result<(), Error> {
+    // Inline recipes retain their own preparation and verification sequence.
+    if spec.hardware.is_some() {
+        hardware_capacity::check_compatibility(spec, &observe(cancel).await?)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn before_start(
     spec: &Service,
     cancel: &CancellationToken,
 ) -> Result<Capacity, Error> {
-    let mut capacity = memory()?;
-    let gpu = crate::hardware::nvidia::populate(&mut capacity);
-    tokio::select! { ()=cancel.cancelled()=>return Err(Error::Cancelled), result=tokio::time::timeout(Duration::from_secs(30),gpu)=>result.map_err(|_|Error::State("GPU availability observation timed out"))?? };
-    crate::vllm::hardware_capacity::check_memory(spec, &capacity, true)?;
-    if crate::vllm::hardware_capacity::uses_gpu_carveout(spec, &capacity) {
+    // Preparation can take hours. Check the GPU now visible and its current headroom.
+    let mut capacity = observe(cancel).await?;
+    hardware_capacity::check_memory(spec, &capacity, true)?;
+    if hardware_capacity::uses_gpu_carveout(spec, &capacity) {
         // Use the same CUDA memory view as vLLM. Python and torch already belong
         // to this serving image; the host-side collector needs neither.
         let mut command = tokio::process::Command::new("python3");
@@ -55,6 +86,13 @@ async fn cuda_total(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelled_hardware_observation_returns_interruption() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(matches!(observe(&cancel).await, Err(Error::Cancelled)));
+    }
 
     #[tokio::test]
     async fn cuda_observation_requires_a_successful_bounded_counter() {

@@ -163,7 +163,7 @@ pub fn serving_memory(service: &Service, capacity: &Capacity) -> Result<u64, Err
     }
 }
 
-fn check_compatibility(service: &Service, c: &Capacity) -> Result<(), Error> {
+pub(super) fn check_compatibility(service: &Service, c: &Capacity) -> Result<(), Error> {
     let gpus = c.selected_gpus()?;
     if gpus
         .iter()
