@@ -115,6 +115,31 @@ describe("OpenClaw bundled WebSocket repair", () => {
   });
 
   it.each([
+    ["discord", "2026.10.5"],
+    ["whatsapp", "2026.10.5"],
+    ["discord", "2026.9.5"],
+    ["whatsapp", "2026.9.5"],
+  ] as const)(
+    "upgrades an installed %s %s plugin already repaired with ws 8.23.0",
+    (name, version) => {
+      const f = fixture(name, version);
+      rmSync(f.ws, { recursive: true });
+      mkdirSync(f.ws);
+      execFileSync("tar", ["-xzf", archiveFor("8.23.0"), "--strip-components=1", "-C", f.ws]);
+      const ownerManifest = path.join(f.owner, "package.json");
+      const manifest = JSON.parse(readFileSync(ownerManifest, "utf8"));
+      const dependencies = name === "discord" ? { ws: "8.23.0" } : manifest.dependencies;
+      writeFileSync(ownerManifest, JSON.stringify({ ...manifest, dependencies }));
+      patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+      const consumerRequire = createRequire(path.join(f.owner, "package.json"));
+      expect(consumerRequire("ws/package.json").version).toBe("8.23.4");
+      const repaired = hashPackageTree(f.plugin);
+      patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+      expect(hashPackageTree(f.plugin)).toBe(repaired);
+    },
+  );
+
+  it.each([
     ["2026.10.5", "8.21.3"],
     ["2026.9.5", "8.22.0"],
   ] as const)("rejects a %s plugin carrying ws %s", (version, wrongWs) => {

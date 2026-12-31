@@ -285,6 +285,11 @@ const LEGACY_WEBSOCKET_PLUGIN_SPECS: ReadonlySet<string> = new Set(
 // as bundled unchanged by the retained 2026.9.2 and 2026.9.5 Discord and WhatsApp archives.
 const LEGACY_WEBSOCKET_SOURCE_TREE =
   "sha512-Le83inpUaAUDcM5or5lQ0uyKOwZv4ER2vjUcoSylQlqaaQCDzh//gD/rB7QYuA7EGY+ij1jl+SAE/hc3PvVp8A==";
+// ws 8.23.0 trees that earlier remediation wrote into installed plugins. Accept them as a source
+// so existing installs upgrade to the current replacement instead of failing as drifted.
+const PREVIOUS_WEBSOCKET_REPLACEMENT_TREE =
+  "sha512-qLN02dl9sZ73D6EXFYCV4Oh2WnGQQnDDu0f1ic6YyEK4vfFZyRFWQiED1WTuvsnG5sdo3zQH66FkRSZCX+mYEw==";
+const PREVIOUS_WEBSOCKET_REPLACEMENT_VERSION = "8.23.0";
 const PLUGIN_SECURITY_SOURCE_TREES: Readonly<Record<string, string>> = {
   ws: "sha512-EmlhhXQf+70YvNSpUjWd1pZ8kPfPAn1LFZwqmV2KLHcidzDQ/x8kylRtTUNvh09IQC3a5niS9oX+PLa81thAPA==",
   undici:
@@ -1817,7 +1822,9 @@ export function patchOpenClawBundledWebSocket(
   if (
     whatsapp
       ? owner.dependencies?.ws !== "^8.13.0"
-      : ![legacy ? "8.21.3" : "8.22.0", "8.23.4"].includes(owner.dependencies?.ws)
+      : ![legacy ? "8.21.3" : "8.22.0", PREVIOUS_WEBSOCKET_REPLACEMENT_VERSION, "8.23.4"].includes(
+          owner.dependencies?.ws,
+        )
   ) {
     throw new Error("OpenClaw WebSocket dependency declaration has drifted");
   }
@@ -1851,13 +1858,21 @@ export function patchOpenClawBundledWebSocket(
   // Every backup eligible for restoration must contain a complete reviewed tree.
   for (const directory of recovery) {
     const previous = hashPackageTree(join(directory, "previous"));
-    if (previous !== identity.tree && previous !== sourceTree)
+    if (
+      previous !== identity.tree &&
+      previous !== sourceTree &&
+      previous !== PREVIOUS_WEBSOCKET_REPLACEMENT_TREE
+    )
       throw new Error("OpenClaw bundled WebSocket source integrity mismatch");
   }
   const installed = missing ? join(recovery[0]!, "previous") : destination;
   const current = hashPackageTree(installed);
   if (missing || current !== identity.tree) {
-    if (current !== identity.tree && current !== sourceTree) {
+    if (
+      current !== identity.tree &&
+      current !== sourceTree &&
+      current !== PREVIOUS_WEBSOCKET_REPLACEMENT_TREE
+    ) {
       throw new Error("OpenClaw bundled WebSocket source integrity mismatch");
     }
     const root = mkdtempSync(join(workingDirectory, "plugin-websocket-"));
