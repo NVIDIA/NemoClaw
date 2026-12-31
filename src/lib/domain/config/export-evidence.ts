@@ -7,10 +7,8 @@ import { normalizeNativeLocalProviderAttachment } from "../../inference/native-l
 import type * as TypeBoxModule from "typebox" with { "resolution-mode": "import" };
 import {
   BoundedTextSchema,
-  NemoClawManagedVllmServingSchema,
   NemoClawOllamaServingSchema,
   CredentialEnvironmentReferenceNameSchema,
-  ImmutableImageReferenceSchema,
   InferenceEndpointSchema,
   LocalResourceNameSchema,
   NemoClawInferenceApiSchema,
@@ -26,6 +24,7 @@ import {
   SandboxNameSchema,
   TcpPortSchema,
   isCredentialEnvironmentReferenceName,
+  isImmutableImageReference,
   isValidNemoClawBoundedText,
   isValidNemoClawInferenceEndpoint,
   isValidNemoClawSandboxName,
@@ -45,6 +44,7 @@ import {
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,
 } from "./export-tooling-evidence";
+import type { VllmServiceExport } from "./export-vllm-service";
 import { retainedReadOnlyHostMountDeclarations } from "../../state/registry/host-mount";
 
 export {
@@ -113,6 +113,17 @@ export const EXPORT_REGISTRY_EVIDENCE_KEYS = [
 type ObservedExportRegistryKey = (typeof EXPORT_REGISTRY_EVIDENCE_KEYS)[number];
 
 export type ObservedExportRegistry = DeepReadonly<Pick<SandboxEntry, ObservedExportRegistryKey>>;
+
+/**
+ * True for a sandbox whose image NemoClaw built on this machine, as older releases always did.
+ * The export writes v1's own image, so it needs nothing from the local one.
+ */
+export function hasLocallyBuiltImage(entry: ObservedExportRegistry): boolean {
+  if (entry.fromDockerfile) return false;
+  return entry.workload
+    ? entry.workload.kind === "legacy-dockerfile"
+    : !isImmutableImageReference(entry.imageTag);
+}
 
 function hasNativeLocalExportCredential(
   entry: ObservedExportRegistry,
@@ -230,13 +241,13 @@ export interface ObservedExportWebSearchProvider {
   };
 }
 
-export interface ObservedManagedVllmRuntime {
-  readonly serving: import("../../config/model").NemoClawManagedVllmServing;
+export type ObservedManagedVllmRuntime = VllmServiceExport & {
   readonly containerId: string;
-  readonly imageId: string;
-  readonly networkId: string;
   readonly startedAt: string;
-}
+};
+
+/** The managed vLLM server, or the reason that v1 cannot run it. The command shows the reason. */
+export type ObservedManagedVllm = ObservedManagedVllmRuntime | { readonly unsupported: string };
 
 export interface ObservedExportInference {
   readonly topology: "hosted" | "managed" | "local" | "unknown";
@@ -283,7 +294,7 @@ export type ExportSnapshotReadStage =
 
 /** One complete, untrusted read from all export evidence owners. */
 export type RawExportSnapshot =
-  | Readonly<{ kind: "read-failed"; stage: ExportSnapshotReadStage }>
+  | Readonly<{ kind: "read-failed"; stage: ExportSnapshotReadStage; unsupported?: string }>
   | Readonly<{
       kind: "not-found";
       sandboxName: string;
@@ -364,7 +375,11 @@ const ExportInferenceSchema = Type.Union([
       provider: Type.Literal("vllm-local"),
       model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
       api: Type.Literal("openai-completions"),
-      serving: NemoClawManagedVllmServingSchema,
+      serving: Type.Object({
+        backend: Type.Literal("vllm"),
+        service: Type.Unsafe<VllmServiceExport["service"]>(Type.Object({})),
+        changes: Type.Unsafe<VllmServiceExport["changes"]>(Type.Array(Type.Object({}))),
+      }),
       overrides: Type.Optional(NemoClawInferenceTuningSchema),
     },
     { additionalProperties: false },
@@ -444,10 +459,11 @@ const exportSourceFields = {
   tools: Type.Optional(ExportAgentToolsSchema),
   agentTooling: Type.Optional(VerifiedExportAgentToolingSchema),
   auth: Type.Optional(Type.Object({ method: Type.Literal("api-key") })),
-  runtime: Type.Object({
-    provider: RuntimeProviderSchema,
-    imageRef: ImmutableImageReferenceSchema,
-  }),
+  runtime: Type.Object({ provider: RuntimeProviderSchema }),
+  /** The registry does not hold the agent settings of a sandbox that was built locally. */
+  locallyBuilt: Type.Optional(Type.Literal(true)),
+  /** Classic gave the agent's own tools a GPU: the named device, or one that OpenShell picked. */
+  sandboxGpu: Type.Optional(Type.Object({ device: Type.Optional(Type.String()) })),
   gateway: Type.Object({ name: LocalResourceNameSchema, port: TcpPortSchema }),
   proxy: Type.Optional(NemoClawManagedProxyConfigSchema),
   inference: ExportInferenceSchema,

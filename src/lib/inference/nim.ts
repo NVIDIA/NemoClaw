@@ -353,6 +353,18 @@ export function detectNvidiaPlatform(options: DetectNvidiaPlatformOptions = {}):
   return "linux";
 }
 
+/** Return the name of one NVIDIA GPU or of each one, or [] if nvidia-smi is unavailable. */
+export function listGpuNames(device?: string): string[] {
+  const options = { runCaptureImpl: runCapture };
+  const selected = device === undefined ? [] : [`--id=${device}`];
+  const query = [...selected, "--query-gpu=name", "--format=csv,noheader"];
+  const out = captureNvidiaSmi(query, options);
+  return out
+    .split("\n")
+    .map((name) => name.trim())
+    .filter(Boolean);
+}
+
 // Return the indices of NVIDIA GPUs whose name matches `pattern`. Returns
 // [] if nvidia-smi is unavailable or no GPU matches. Used to pin a Docker
 // container to a specific GPU on hosts with mixed configurations (e.g.

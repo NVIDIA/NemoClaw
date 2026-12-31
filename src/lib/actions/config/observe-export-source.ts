@@ -106,7 +106,13 @@ const LIVE_READ_SOURCE_LABELS = {
   "effective-policy": "effective OpenShell policy",
 } satisfies Readonly<Record<ExportSnapshotReadStage, string>>;
 
-function failedLiveRead(stage: ExportSnapshotReadStage): ObservationAttempt {
+function failedLiveRead(stage: ExportSnapshotReadStage, unsupported?: string): ObservationAttempt {
+  if (unsupported !== undefined) {
+    return {
+      kind: "rejected",
+      findings: [finding("spec.services", "unsupported", unsupported)],
+    };
+  }
   return {
     kind: "rejected",
     findings: [
@@ -124,9 +130,10 @@ async function observeAttempt(
   reader: ExportSnapshotReader,
 ): Promise<ObservationAttempt> {
   const observed = cloneAndDeepFreeze(await reader.read(sandboxName));
-  if (observed.kind === "read-failed") return failedLiveRead(observed.stage);
+  if (observed.kind === "read-failed") return failedLiveRead(observed.stage, observed.unsupported);
   const confirmed = cloneAndDeepFreeze(await reader.read(sandboxName));
-  if (confirmed.kind === "read-failed") return failedLiveRead(confirmed.stage);
+  if (confirmed.kind === "read-failed")
+    return failedLiveRead(confirmed.stage, confirmed.unsupported);
   if (!isDeepStrictEqual(observed, confirmed)) return { kind: "changed" };
   if (observed.kind === "not-found") {
     if (observed.sandboxName !== sandboxName) {

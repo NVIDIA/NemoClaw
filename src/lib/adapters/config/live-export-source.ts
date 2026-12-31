@@ -438,6 +438,12 @@ async function readToolingEvidence(
   return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
 }
 
+/** Classic records no agent for an OpenClaw sandbox that it built on this machine. */
+function recordedSandbox(sandboxName: string): SandboxEntry | null {
+  const entry = loadRegistry().sandboxes[sandboxName];
+  return entry ? { ...entry, agent: entry.agent ?? "openclaw" } : null;
+}
+
 export type LiveExportMcpObserver = (input: {
   readonly entry: Readonly<SandboxEntry>;
   readonly gatewayName: string;
@@ -488,9 +494,9 @@ async function readObservedSnapshot(
   const sandbox = sandboxIdentity(row);
   setStage("managed-serving");
   const managedServing =
-    entry.provider === "vllm-local"
-      ? observeManagedVllmForExport(entry.servingProfileProvenance)
-      : undefined;
+    entry.provider === "vllm-local" ? observeManagedVllmForExport(entry.nimContainer) : undefined;
+  if (managedServing && "unsupported" in managedServing)
+    return { kind: "read-failed", stage: "managed-serving", ...managedServing };
   setStage("inference-route");
   const inference = await inferenceFor(entry, setStage, signal, sandbox, managedServing);
   const webSearchProvider = await optionalWebSearchProvider(entry, gateway.name, signal, setStage);
@@ -531,7 +537,7 @@ async function readSnapshot(
     stage = nextStage;
   };
   try {
-    const entry = loadRegistry().sandboxes[sandboxName] ?? null;
+    const entry = recordedSandbox(sandboxName);
     if (!entry) return { kind: "not-found", sandboxName };
     return await readObservedSnapshot(sandboxName, entry, setStage, options);
   } catch {

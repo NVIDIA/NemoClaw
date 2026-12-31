@@ -542,7 +542,7 @@ describe("config export source verification (#10938)", () => {
       source: {
         sandboxName: "alpha",
         agent: "openclaw",
-        runtime: { provider: "docker", imageRef },
+        runtime: { provider: "docker" },
         inference: { api: "openai-responses" },
       },
     });
@@ -561,7 +561,7 @@ describe("config export source verification (#10938)", () => {
       source: {
         sandboxName: "alpha",
         agent: "hermes",
-        runtime: { provider: "docker", imageRef: hermesImageRef },
+        runtime: { provider: "docker" },
         inference: { api: "openai-responses" },
       },
     });
@@ -707,7 +707,6 @@ describe("config export source verification (#10938)", () => {
     { sandboxName: "alpha--beta" },
     { tools: { disclosure: "unknown" } },
     { tools: { disclosure: "direct", enabledGateways: [] } },
-    { runtime: { provider: "docker", imageRef: "registry/image:latest" } },
     { gateway: { name: "nemoclaw", port: 0 } },
     { inference: { provider: "e\u0301".repeat(257) } },
     { inference: { provider: "vllm-local" } },
@@ -731,7 +730,6 @@ describe("config export source verification (#10938)", () => {
       entry({
         agent: "unsupported-agent",
         fromDockerfile: "/tmp/Dockerfile",
-        sandboxGpuEnabled: true,
         observabilityEnabled: true,
         webSearchEnabled: true,
         messaging: { configured: {} } as never,
@@ -744,7 +742,6 @@ describe("config export source verification (#10938)", () => {
     ).toEqual(
       expect.arrayContaining([
         "spec.sandboxes[].runtime.customImage",
-        "spec.sandboxes[].runtime.gpu",
         "spec.sandboxes[].observability",
         "source.webSearch",
         "source.messaging",

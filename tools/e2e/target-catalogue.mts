@@ -548,6 +548,7 @@ const GPU_E2E_TARGET = dockerOnlyTarget("gpu-e2e", {
     "src/lib/config/schema.ts",
     "src/lib/config/v1alpha1-export.ts",
     "src/lib/domain/config/export-document.ts",
+    "src/lib/domain/config/export-vllm-service.ts",
     "src/lib/domain/config/verify-export-source.ts",
     "src/lib/inference/local-model-profile/cleanup.ts",
     "src/lib/inference/serving/vllm-export-runtime.ts",

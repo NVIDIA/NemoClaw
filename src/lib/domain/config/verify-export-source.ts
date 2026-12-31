@@ -25,8 +25,6 @@ import type { AgentToolingVerification } from "./verify-agent-tooling";
 import { sortCanonicalMappings } from "../../config/canonical-mapping";
 import {
   isCredentialEnvironmentReferenceName,
-  EXPORTED_VLLM_PROFILE_ID,
-  EXPORTED_VLLM_CONTEXT_WINDOW,
   isImmutableImageReference,
   isValidNemoClawBoundedText,
   isValidNemoClawInferenceEndpoint,
@@ -35,7 +33,6 @@ import {
   isValidNemoClawRuntimeProvider,
   isValidNemoClawSandboxName,
   isSupportedInferenceApi,
-  NemoClawManagedVllmServingSchema,
   NemoClawOllamaServingSchema,
   NemoClawAgentToolsConfigSchema,
   NemoClawOpenClawObservabilitySchema,
@@ -51,6 +48,7 @@ import {
   exportHostMountDeclarations,
   exportWebSearchBinding,
   exportNativeInferenceReceipt,
+  hasLocallyBuiltImage,
   normalizedHermesToolGateways,
 } from "./export-evidence";
 import {
@@ -404,11 +402,6 @@ function classifyExcludedCapabilities(entry: ObservedExportRegistry): ExportFind
       entry.fromDockerfile,
       "custom images and build contexts",
     ],
-    [
-      "spec.sandboxes[].runtime.gpu",
-      entry.sandboxGpuEnabled || entry.sandboxGpuDevice,
-      "direct sandbox GPU",
-    ],
     ["spec.sandboxes[].observability", entry.observabilityEnabled, "observability"],
     [
       "source.webSearch",
@@ -491,6 +484,7 @@ function classifyRegistryProvenance(entry: ObservedExportRegistry): ExportFindin
 }
 
 function classifyWorkload(entry: ObservedExportRegistry): ExportFinding[] {
+  if (hasLocallyBuiltImage(entry)) return [];
   if (!entry.workload) {
     return [
       finding(
@@ -505,7 +499,7 @@ function classifyWorkload(entry: ObservedExportRegistry): ExportFinding[] {
       finding(
         "spec.sandboxes[].runtime.image",
         "unsupported",
-        "V1 export requires a managed immutable release image.",
+        "This sandbox uses a custom image. V1 runs its own image, so the export would lose what the custom image adds.",
       ),
     ];
   }
@@ -665,12 +659,7 @@ function expectedManagedStartupProfile(
     messagingPlan,
     dcodeAutoApprovalMode: deepAgentsApprovalMode(agent),
     observabilityEnabled: deepAgentsObservability(agent),
-    environment:
-      entry.servingProfileProvenance?.preset.id === EXPORTED_VLLM_PROFILE_ID
-        ? {
-            NEMOCLAW_CONTEXT_WINDOW: String(EXPORTED_VLLM_CONTEXT_WINDOW),
-          }
-        : {},
+    environment: {},
     corporateCa: null,
   }).profile;
 }
@@ -756,10 +745,11 @@ function classifyToolDisclosureAgreement(
 }
 
 /**
- * Classic Ollama onboarding records the daemon context it raised to Hermes's minimum.
- * Accept that recorded window; any other Hermes tuning remains outside the supported profile.
+ * Classic Ollama onboarding records the daemon context it raised to Hermes's minimum, and vLLM
+ * onboarding records the server's context. Accept that recorded window; any other Hermes tuning
+ * remains outside the supported profile.
  */
-function hermesOllamaContextProfile(
+function hermesLocalContextProfile(
   profile: ManagedStartupProfile,
   expected: ManagedStartupProfile,
 ): ManagedStartupProfile {
@@ -767,7 +757,7 @@ function hermesOllamaContextProfile(
   if (
     contextWindow === null ||
     contextWindow < MIN_HERMES_OLLAMA_CONTEXT_WINDOW ||
-    expected.inference?.upstreamProvider !== "ollama-local"
+    !["ollama-local", "vllm-local"].includes(expected.inference?.upstreamProvider ?? "")
   ) {
     return expected;
   }
@@ -783,7 +773,7 @@ function supportedAgentSettingsProfile(
     agent === expected.agentConfig.agent &&
     (agent === "hermes" || agent === "langchain-deepagents-code")
   ) {
-    return agent === "hermes" ? hermesOllamaContextProfile(profile, expected) : expected;
+    return agent === "hermes" ? hermesLocalContextProfile(profile, expected) : expected;
   }
   const settings = projectAgentSettings(profile);
   if (
@@ -915,12 +905,8 @@ function expectedProfileWithObservedHostSettings(
       expectedManagedStartupProfile(entry, builtMessagingPlan(entry, profile)),
     );
     const servingPreset = profile.inference?.servingPreset;
-    if (
-      expected.inference &&
-      (servingPreset === undefined ||
-        servingPreset === null ||
-        servingPreset === EXPORTED_VLLM_PROFILE_ID)
-    ) {
+    // The export takes the model settings from the running server, not from the recorded preset.
+    if (expected.inference) {
       expected = { ...expected, inference: { ...expected.inference, servingPreset } };
     }
     // Managed workload authority validates the CA bundle and digest before this comparison.
@@ -935,6 +921,7 @@ function classifyManagedStartupProfile(
   entry: ObservedExportRegistry,
   built: ManagedStartupProfile,
 ): ExportFinding[] {
+  if (hasLocallyBuiltImage(entry)) return [];
   // Compare the messaging plan as the registry holds it after the build retired removed channels.
   const profile = { ...built, messaging: { ...built.messaging, plan: settledBuiltPlan(built) } };
   let expected = expectedProfileWithObservedHostSettings(entry, profile);
@@ -956,12 +943,7 @@ function classifyManagedStartupProfile(
     ...classifyToolDisclosureAgreement(entry, profile, expected),
   ];
   const supported = supportedAgentSettingsProfile(profile, expected);
-  if (
-    !supported ||
-    ((entry.servingProfileProvenance?.preset.id === EXPORTED_VLLM_PROFILE_ID ||
-      profile.inference?.servingPreset === EXPORTED_VLLM_PROFILE_ID) &&
-      profile.tuning.contextWindow !== EXPORTED_VLLM_CONTEXT_WINDOW)
-  ) {
+  if (!supported) {
     return [
       ...findings,
       finding(
@@ -1379,21 +1361,20 @@ function validateInferenceSelection(snapshot: QualifiedExportSnapshot): ExportFi
 
 function validateManagedVllmRepresentation(snapshot: QualifiedExportSnapshot): ExportFinding[] {
   const { inference } = snapshot;
-  const serving = inference.managedServing?.serving;
+  const serving = inference.managedServing?.service.serving;
   if (
     inference.provider !== "vllm-local" ||
     inference.api !== "openai-completions" ||
     inference.credentialEnv !== null ||
     !serving ||
-    !Check(NemoClawManagedVllmServingSchema, serving) ||
-    inference.model !== serving.model.servedName ||
-    inference.endpoint !== `http://host.openshell.internal:${String(serving.hostPort)}/v1`
+    inference.model !== serving.modelName ||
+    inference.endpoint !== `http://host.openshell.internal:${String(serving.port)}/v1`
   ) {
     return [
       finding(
         "spec.services",
         "missing-provenance",
-        "Managed vLLM export requires the fixed verified serving deployment.",
+        "The model and port of the running vLLM server must match the sandbox's registered route.",
       ),
     ];
   }
@@ -1640,12 +1621,24 @@ function validateAgreement(
   ];
 }
 
+/** The settings that the sandbox started with. */
+type WorkloadAuthority = Pick<
+  NonNullable<ReturnType<typeof readManagedWorkloadAuthority>>,
+  "profile" | "corporateCa"
+> | null;
+
+/** A locally built image has no recorded profile. The registry holds what the export needs. */
+function readWorkloadAuthority(entry: ObservedExportRegistry): WorkloadAuthority {
+  if (!hasLocallyBuiltImage(entry)) return readManagedWorkloadAuthority(entry);
+  return { profile: expectedManagedStartupProfile(entry, null), corporateCa: null };
+}
+
 function inspectWorkload(entry: ObservedExportRegistry) {
-  let authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null = null;
+  let authority: WorkloadAuthority = null;
   const findings: ExportFinding[] = [];
-  if (entry.workload?.kind === "managed-image") {
+  if (hasLocallyBuiltImage(entry) || entry.workload?.kind === "managed-image") {
     try {
-      authority = readManagedWorkloadAuthority(entry);
+      authority = readWorkloadAuthority(entry);
       if (authority) {
         if (
           authority.profile.agentConfig.agent === "openclaw" &&
@@ -1690,7 +1683,7 @@ function projectVerifiedInference(
     return { ...common, serving: snapshot.inference.ollamaServing?.serving };
   }
   return snapshot.inference.topology === "managed"
-    ? { ...common, serving: snapshot.inference.managedServing?.serving }
+    ? { ...common, serving: { backend: "vllm", ...snapshot.inference.managedServing } }
     : {
         ...common,
         endpoint: selected.endpointUrl,
@@ -1714,19 +1707,13 @@ function projectVerifiedWebSearch(entry: ObservedExportRegistry) {
   };
 }
 
-function projectVerifiedMessaging(
-  entry: ObservedExportRegistry,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
-) {
+function projectVerifiedMessaging(entry: ObservedExportRegistry, authority: WorkloadAuthority) {
   if (!authority) return {};
   const plan = readMessagingPlan(entry, messagingHydrationEnvironment(authority.profile));
   return plan ? { messaging: { channels: verifiedMessagingChannels(plan) } } : {};
 }
 
-function projectVerifiedTools(
-  _entry: ObservedExportRegistry,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
-) {
+function projectVerifiedTools(_entry: ObservedExportRegistry, authority: WorkloadAuthority) {
   if (authority === null) return {};
   const enabledGateways = authority.profile.tools.enabledGateways;
   return {
@@ -1742,17 +1729,32 @@ function projectVerifiedHostMounts(entry: ObservedExportRegistry) {
   return hostMounts && hostMounts.length > 0 ? { hostMounts } : {};
 }
 
+function projectVerifiedSandboxGpu({
+  sandboxGpuEnabled,
+  sandboxGpuDevice,
+}: ObservedExportRegistry) {
+  if (!sandboxGpuEnabled && !sandboxGpuDevice) return {};
+  return { sandboxGpu: sandboxGpuDevice ? { device: sandboxGpuDevice } : {} };
+}
+
 function verifiedHermesAuth(entry: ObservedExportRegistry) {
   return entry.agent === "hermes" && entry.hermesAuthMethod === "api_key"
     ? { auth: { method: "api-key" as const } }
     : {};
 }
 
-function projectHostSettings(
-  entry: ObservedExportRegistry,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
-) {
+function projectLocallyBuiltSettings(entry: ObservedExportRegistry) {
+  const { dashboardPort: port = 18_789, dashboardRemoteBindPrepared } = entry;
+  const bind = dashboardRemoteBindPrepared ? "0.0.0.0" : "127.0.0.1";
+  return {
+    locallyBuilt: true as const,
+    ...(entry.agent === "openclaw" ? { interfaces: { dashboard: { port, bind } } } : {}),
+  };
+}
+
+function projectHostSettings(entry: ObservedExportRegistry, authority: WorkloadAuthority) {
   if (!authority) return {};
+  if (hasLocallyBuiltImage(entry)) return projectLocallyBuiltSettings(entry);
   const interfaces = inspectAgentInterfaces(entry, authority.profile).interfaces;
   const proxy = authority.profile.proxy;
   return {
@@ -1766,14 +1768,16 @@ function projectHostSettings(
 function completeVerifiedSource(
   requestedSandboxName: string,
   snapshot: QualifiedExportSnapshot,
-  authority: NonNullable<ReturnType<typeof readManagedWorkloadAuthority>> | null,
+  authority: WorkloadAuthority,
   policy: CanonicalExportPolicy,
   agentTooling: VerifiedExportSource["agentTooling"],
 ): ExportSourceVerificationResult {
   const entry = snapshot.registry;
   const observability = authority ? exportedObservability(authority.profile) : undefined;
   const selected = normalizeInferenceSelection(entry);
-  const settings = authority ? projectAgentSettings(authority.profile) : {};
+  // The profile of a locally built sandbox holds defaults, not the settings it was built with.
+  const settings =
+    authority && !hasLocallyBuiltImage(entry) ? projectAgentSettings(authority.profile) : {};
   const values = {
     ...(observability ? { observability } : {}),
     ...(agentTooling ? { agentTooling } : {}),
@@ -1783,11 +1787,12 @@ function completeVerifiedSource(
     ...projectVerifiedWebSearch(entry),
     ...projectVerifiedMessaging(entry, authority),
     ...verifiedHermesAuth(entry),
-    runtime: { provider: entry.openshellDriver, imageRef: authority?.receipt.reference },
+    runtime: { provider: entry.openshellDriver },
     gateway: { name: snapshot.gateway.name, port: snapshot.gateway.port },
     ...projectVerifiedTools(entry, authority),
     ...projectHostSettings(entry, authority),
     ...projectVerifiedHostMounts(entry),
+    ...projectVerifiedSandboxGpu(entry),
     inference: projectVerifiedInference(snapshot, selected, settings),
   };
   if (!Check(ExportSourceValuesSchema, values)) {

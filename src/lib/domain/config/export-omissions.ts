@@ -66,6 +66,30 @@ function tuningOmissions(source: VerifiedExportSource): ExportOmission[] {
   }
   if (hasOllamaServing(source)) {
     found.push(...ollamaOmissions(source));
+  } else if ("serving" in source.inference && source.inference.serving.backend === "vllm") {
+    found.push(...source.inference.serving.changes);
+  }
+  return found;
+}
+
+function sandboxReview(source: VerifiedExportSource): ExportOmission[] {
+  const found: ExportOmission[] = [];
+  if (source.locallyBuilt) {
+    found.push({
+      field: "source.image",
+      kind: "review",
+      message:
+        "The YAML uses the image from the v1 release, not the one that NemoClaw built on this machine. The export cannot read the settings inside the old image. If you changed the token limit or timeout, set them again in v1. The export does not support image input, a corporate CA, a proxy, OpenTelemetry, or secondary agents, so v1 runs without them.",
+    });
+  }
+  if (source.sandboxGpu) {
+    const { device } = source.sandboxGpu;
+    found.push({
+      field: "gpus",
+      kind: "review",
+      message: `gpus gives the agent's own tools one GPU, as in Classic. The model does not need it. v1 needs CDI enabled in Docker for this. Remove gpus if the tools do not use a GPU.${device ? " Classic used the GPU named here. To select one in v1, set driverConfig.docker.cdi_devices." : ""}`,
+      ...(device ? { value: device } : {}),
+    });
   }
   return found;
 }
@@ -171,18 +195,24 @@ function hostMountOmissions(source: VerifiedExportSource): ExportOmission[] {
 export interface ExportImagePins {
   readonly agentImage: boolean;
   readonly ollamaProxyImage: boolean;
+  readonly vllmImage: boolean;
 }
 
-const NO_IMAGE_PINS: ExportImagePins = { agentImage: false, ollamaProxyImage: false };
+const NO_IMAGE_PINS: ExportImagePins = {
+  agentImage: false,
+  ollamaProxyImage: false,
+  vllmImage: false,
+};
 
 function serviceImageOmission(backend: "ollama" | "vllm", pins: ExportImagePins): ExportOmission[] {
   if (backend === "vllm") {
+    if (pins.vllmImage) return [];
     const field = `services.${VLLM_SERVICE_NAME}.image`;
     return [
       {
         field,
         kind: "placeholder",
-        message: `${field} is a placeholder: v0 has no v1 vLLM service image. Replace it with a v1 service image digest.`,
+        message: `${field} is a placeholder: automatic lookup found no Agent Configs vllm image pin. Replace it with the vllm image reference and digest from the release's version-pins.json.`,
       },
     ];
   }
@@ -489,6 +519,7 @@ export function exportOmissions(
     ...harnessOmissions(source),
     ...agentToolingOmissions(source, exportedSkillsDir),
     ...hostMountOmissions(source),
+    ...sandboxReview(source),
     ...tuningOmissions(source),
     ...fabricImageOmissions(source, pins),
     ...openClawSearchReview(source, documentUid),

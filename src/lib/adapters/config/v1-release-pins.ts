@@ -29,14 +29,13 @@ const ReleasePinsSchema = Type.Object({
   ),
 });
 
-/** The release's `ollama-proxy` component: the proxy v1 runs in front of an existing Ollama. */
-const OLLAMA_PROXY_IMAGE_PREFIX = `${RELEASE_IMAGE_PREFIX}ollama-proxy@`;
-
 export type V1ImagePin =
   | {
       readonly kind: "pinned";
       readonly reference: string;
+      /** The proxy v1 runs in front of an existing Ollama. */
       readonly ollamaProxyReference?: string;
+      readonly vllmReference?: string;
     }
   | { readonly kind: "asset-unavailable" | "no-suitable-pin" };
 
@@ -131,14 +130,20 @@ export async function lookupV1ImagePin(
   ) {
     return { kind: "no-suitable-pin" };
   }
-  return { kind: "pinned", reference, ...ollamaProxyPin(pins) };
+  return { kind: "pinned", reference, ...componentPins(pins) };
 }
 
-function ollamaProxyPin(pins: TypeBoxModule.Static<typeof ReleasePinsSchema>): {
-  readonly ollamaProxyReference?: string;
-} {
-  const image = pins.components?.["ollama-proxy"]?.image;
-  return isImmutableImageReference(image) && image.startsWith(OLLAMA_PROXY_IMAGE_PREFIX)
-    ? { ollamaProxyReference: image }
-    : {};
+/** The release's images for the services that an export can write. */
+function componentPins(pins: TypeBoxModule.Static<typeof ReleasePinsSchema>) {
+  const pin = (name: string) => {
+    const image = pins.components?.[name]?.image;
+    const official = image?.startsWith(`${RELEASE_IMAGE_PREFIX}${name}@`);
+    return official && isImmutableImageReference(image) ? image : undefined;
+  };
+  const ollamaProxyReference = pin("ollama-proxy");
+  const vllmReference = pin("vllm");
+  return {
+    ...(ollamaProxyReference ? { ollamaProxyReference } : {}),
+    ...(vllmReference ? { vllmReference } : {}),
+  };
 }
