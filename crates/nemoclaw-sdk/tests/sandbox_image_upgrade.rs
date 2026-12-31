@@ -126,7 +126,22 @@ async fn a_new_image_replaces_only_a_sandbox_that_keeps_its_files_unless_the_los
         "the refusal changed the saved record"
     );
 
-    // Accepting the loss replaces the sandbox.
+    // Accepting the loss lets plan show the replacement and apply make it.
+    let planned = deployment
+        .clone()
+        .with_discarded_sandbox_files(true)
+        .plan(&document(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(
+        planned
+            .changes
+            .iter()
+            .any(|change| change.resource == "openshell_sandbox.assistant"),
+        "{:?}",
+        planned.changes
+    );
+    assert_eq!(applies(&scripted), before, "plan applied");
     let discarded = deployment
         .clone()
         .with_discarded_sandbox_files(true)
