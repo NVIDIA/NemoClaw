@@ -124,6 +124,12 @@ def main():
     args = parser.parse_args()
     if not args.sboms and not args.lock and not args.sdist:
         parser.error("provide wheel SBOMs or a Cargo lockfile")
+    distributions = {}
+    for path in args.sdist:
+        name = "python/" + path.name
+        if name in distributions and not path.samefile(distributions[name]):
+            parser.error(f"conflicting source distributions: {path.name}")
+        distributions[name] = path
     sources = registry_sources(args.sboms, args.lock, args.sdist)
     args.cache.mkdir(parents=True, exist_ok=True)
 
@@ -151,7 +157,7 @@ def main():
             with gzip.GzipFile(filename="", fileobj=temp, mode="wb", mtime=epoch) as zipped:
                 with tarfile.open(fileobj=zipped, mode="w") as archive:
                     files = {name: args.cache / name for name in sources}
-                    files.update({"python/" + path.name: path for path in args.sdist})
+                    files.update(distributions)
                     files.update(supplemental)
                     for filename, path in sorted(files.items()):
                         data = path.read_bytes()

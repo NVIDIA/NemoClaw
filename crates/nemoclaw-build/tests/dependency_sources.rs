@@ -86,6 +86,37 @@ fn source_bundles_reject_bytes_that_do_not_match_the_sbom_pin() {
 }
 
 #[test]
+fn source_bundles_reject_source_distributions_with_colliding_archive_names() {
+    let root = tempfile::tempdir().unwrap();
+    let bundle = root.path().join("bundle.tar.gz");
+    fs::write(&bundle, b"previous bundle").unwrap();
+    let mut command = Command::new("python3");
+    command
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/fabric/dependency_sources.py"));
+    for directory in ["first", "second"] {
+        let dir = root.path().join(directory);
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("fixture.tar");
+        let mut archive = tar::Builder::new(fs::File::create(&source).unwrap());
+        archive.finish().unwrap();
+        command.arg("--sdist").arg(source);
+    }
+    let output = command
+        .arg("--cache")
+        .arg(root.path().join("cache"))
+        .arg("--output")
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("conflicting source distributions: fixture.tar")
+    );
+    assert_eq!(fs::read(bundle).unwrap(), b"previous bundle");
+}
+
+#[test]
 fn source_bundles_include_registry_dependencies_from_python_source_locks() {
     let root = tempfile::tempdir().unwrap();
     let original = b"upstream source bytes";
