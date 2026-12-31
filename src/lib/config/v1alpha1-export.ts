@@ -88,6 +88,13 @@ export interface V1Alpha1ExportTools {
   readonly blocked?: readonly string[];
 }
 
+export interface V1Alpha1ExportMcpServer {
+  readonly transport: "streamable-http";
+  readonly url: string;
+  readonly exposure: "harness_native";
+  readonly custom_headers: Readonly<Record<string, string>>;
+}
+
 export interface V1Alpha1ExportAgent {
   readonly name: string;
   readonly inference: Readonly<{
@@ -98,9 +105,10 @@ export interface V1Alpha1ExportAgent {
     }>[];
   }>;
   readonly auth?: Readonly<{ method: "api-key" }>;
-  readonly integrationRefs?: readonly V1Alpha1ExportIntegrationName[];
+  readonly integrationRefs?: readonly string[];
   readonly tools?: Readonly<V1Alpha1ExportTools>;
   readonly skills?: V1Alpha1ExportSkills;
+  readonly mcp?: Readonly<{ servers: Readonly<Record<string, V1Alpha1ExportMcpServer>> }>;
 }
 
 interface V1Alpha1ExportSandboxBase {
@@ -207,6 +215,9 @@ export type V1Alpha1ExportSandbox = V1Alpha1ExportSandboxBase &
 /** An OpenShell allow rule: the method and path glob the key is sent with. */
 export type V1Alpha1ExportApiRule = Readonly<{ allow: Readonly<{ method: string; path: string }> }>;
 
+/** An OpenShell MCP allow rule: the MCP method allowed on an integration's exact endpoint path. */
+export type V1Alpha1ExportMcpRule = Readonly<{ allow: Readonly<{ method: string }> }>;
+
 /** A key-authenticated HTTP API whose key OpenShell holds and sends only with the allowed requests. */
 export type V1Alpha1ExportIntegration = Readonly<{
   kind: "api";
@@ -219,8 +230,10 @@ export type V1Alpha1ExportIntegration = Readonly<{
   headerName?: string;
   /** An absolute path with `{credential}` once, such as Telegram's `/bot{credential}`. */
   pathTemplate?: string;
-  /** Omitted when an endpoint is a WebSocket: v1 then grants each endpoint's path subtree. */
+  /** Omitted when an endpoint is a WebSocket or MCP API: v1 then uses the subtree or `mcp.rules`. */
   rules?: readonly V1Alpha1ExportApiRule[];
+  /** Enforced MCP method allowlist compiled to `{ path: <exact>, protocol: mcp, enforcement: enforce, rules }`. */
+  mcp?: Readonly<{ rules: readonly V1Alpha1ExportMcpRule[] }>;
 }>;
 
 /** Producer-owned pre-release v1 shape emitted by v0. */
@@ -238,9 +251,7 @@ export interface V1Alpha1Export {
     inferenceProviders: Readonly<
       Record<string, Readonly<V1Alpha1HostedInferenceProvider | V1Alpha1ServiceInferenceProvider>>
     >;
-    integrations?: Readonly<
-      Partial<Record<V1Alpha1ExportIntegrationName, V1Alpha1ExportIntegration>>
-    >;
+    integrations?: Readonly<Record<string, V1Alpha1ExportIntegration>>;
     sandboxes: Readonly<Record<string, V1Alpha1ExportSandbox>>;
   }>;
 }

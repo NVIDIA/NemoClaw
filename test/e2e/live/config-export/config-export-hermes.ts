@@ -11,6 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { HERMES_INTERFACE_DEFAULTS } from "../../../../src/lib/config/model.ts";
+import { buildMcpBridgePolicyKey } from "../../../../src/lib/actions/sandbox/mcp-bridge-policy-render.ts";
 import { messagingChannelIds } from "../../../../src/lib/domain/config/export-messaging.ts";
 import {
   exportMessagingForEntry,
@@ -42,6 +43,13 @@ import {
   publishedIntegrationFields,
 } from "./config-export-validation.ts";
 
+export interface HermesExpectedMcpIntegration {
+  readonly endpoints: readonly string[];
+  readonly credentialReference: string;
+  readonly sandboxEnv: string;
+  readonly mcpMethods: readonly string[];
+}
+
 export interface HermesPublishedToolingExpectations {
   readonly skillDirectories?: ReadonlyArray<{ folder?: string; skill?: string }>;
   readonly exportedSkillNames?: readonly string[];
@@ -50,6 +58,9 @@ export interface HermesPublishedToolingExpectations {
     include?: readonly string[];
     exclude?: readonly string[];
   }>;
+  readonly mcpServers?: readonly string[];
+  readonly mcpServerSpecs?: Readonly<Record<string, unknown>>;
+  readonly mcpIntegrations?: Readonly<Record<string, HermesExpectedMcpIntegration>>;
   readonly reportSubstrings?: readonly string[];
 }
 
@@ -187,17 +198,48 @@ export function passesHermesConfigExportLiveEvidence(
   );
 }
 
-/** The integration fields of a Hermes export that publishes these channel integrations. */
+/** The integration fields of a Hermes export that publishes channel and MCP integrations. */
 function expectedHermesIntegrations(
   input: HermesConfigExportLiveInput,
   integrations: MessagingExport["integrations"],
 ): PublishedIntegrationFields {
+  const mcpIntegrations = input.publishedTooling?.mcpIntegrations ?? {};
   return {
-    integrationRefs: { [input.sandboxName]: Object.keys(integrations) },
-    credentialEnv: Object.fromEntries(
-      Object.entries(integrations).map(([name, integration]) => [name, integration.credential.env]),
-    ),
+    integrationRefs: {
+      [input.sandboxName]: [...Object.keys(integrations), ...Object.keys(mcpIntegrations)],
+    },
+    credentialEnv: {
+      ...Object.fromEntries(
+        Object.entries(integrations).map(([name, integration]) => [
+          name,
+          integration.credential.env,
+        ]),
+      ),
+      ...Object.fromEntries(
+        Object.entries(mcpIntegrations).map(([name, integration]) => [
+          name,
+          integration.credentialReference,
+        ]),
+      ),
+    },
   };
+}
+
+function mcpIntegrationsMatchDocument(
+  document: ConfigExportDocument,
+  mcpIntegrations: Readonly<Record<string, HermesExpectedMcpIntegration>>,
+): boolean {
+  return Object.entries(mcpIntegrations).every(([name, expected]) =>
+    isDeepStrictEqual(document.spec.integrations?.[name], {
+      kind: "api",
+      endpoints: [...expected.endpoints],
+      credential: { env: expected.credentialReference },
+      sandboxEnv: expected.sandboxEnv,
+      mcp: {
+        rules: expected.mcpMethods.map((method) => ({ allow: { method } })),
+      },
+    }),
+  );
 }
 
 /** Compare the integration fields in both launchers' YAML with those the source calls for. */
@@ -212,13 +254,16 @@ function checkHermesIntegrations(
     nemohermes: publishedIntegrationFields(documents.nemohermes),
   };
   const published = input.publishedChannels ?? Object.keys(integrations);
+  const expectedMcpIntegrations = input.publishedTooling?.mcpIntegrations ?? {};
   return {
     expected,
     actual,
     passed:
       isDeepStrictEqual(Object.keys(integrations), [...published]) &&
       isDeepStrictEqual(actual.nemoclaw, expected) &&
-      isDeepStrictEqual(actual.nemohermes, expected),
+      isDeepStrictEqual(actual.nemohermes, expected) &&
+      mcpIntegrationsMatchDocument(documents.nemoclaw, expectedMcpIntegrations) &&
+      mcpIntegrationsMatchDocument(documents.nemohermes, expectedMcpIntegrations),
   };
 }
 
@@ -455,8 +500,12 @@ export async function verifyHermesConfigExportLive(
   // messaging channels), not a second copy.
   const sourcePolicy = policy.ok ? YAML.parse(policy.value.document) : null;
   const messaging = exportMessagingForEntry(entry, sourcePolicy ?? {});
+  const migratedMcpPolicies = new Set(
+    (input.publishedTooling?.mcpServers ?? []).map((server) => buildMcpBridgePolicyKey(server)),
+  );
+  const droppedPolicies = new Set<string>([...messaging.droppedPolicies, ...migratedMcpPolicies]);
   const expectedPolicy = sourcePolicy
-    ? exportedExplicitPolicy(sourcePolicy, messaging.droppedPolicies, messaging.unboundPolicies)
+    ? exportedExplicitPolicy(sourcePolicy, droppedPolicies, messaging.unboundPolicies)
     : null;
   const integrations = checkHermesIntegrations(
     input,
@@ -537,10 +586,18 @@ export async function verifyHermesConfigExportLive(
   const bundledMatches =
     expectedBundled === undefined ||
     isDeepStrictEqual(sandbox.agent.skills?.bundled, expectedBundled);
+  const observedMcpServers = Object.keys(sandbox.agent.mcp?.servers ?? {}).sort();
+  const expectedMcpServers = [...(input.publishedTooling?.mcpServers ?? [])].sort();
+  const expectedMcpServerSpecs = input.publishedTooling?.mcpServerSpecs;
+  const mcpServersMatch =
+    isDeepStrictEqual(observedMcpServers, expectedMcpServers) &&
+    (expectedMcpServerSpecs === undefined ||
+      isDeepStrictEqual(sandbox.agent.mcp?.servers, expectedMcpServerSpecs));
   const toolingMatches =
     isDeepStrictEqual(observedSkills, expectedSkills) &&
     bundledMatches &&
     exportedSkillsPresent &&
+    mcpServersMatch &&
     expectedReportSubstrings.every(
       (line) => nemoclawRaw.includes(line) && nemohermesRaw.includes(line),
     );

@@ -114,6 +114,15 @@ const ExportSkillsSchema = Type.Object(
   },
   { additionalProperties: false, minProperties: 1 },
 );
+const ExportMcpServerSchema = Type.Object(
+  {
+    transport: Type.Literal("streamable-http"),
+    url: Type.String({ pattern: "^https://[^\\s]+$" }),
+    exposure: Type.Literal("harness_native"),
+    custom_headers: Type.Record(NonEmptyStringSchema, NonEmptyStringSchema, { minProperties: 1 }),
+  },
+  { additionalProperties: false },
+);
 const ExportAgentSchema = Type.Object(
   {
     name: LocalNameSchema,
@@ -125,25 +134,16 @@ const ExportAgentSchema = Type.Object(
       Type.Object({ method: Type.Literal("api-key") }, { additionalProperties: false }),
     ),
     integrationRefs: Type.Optional(
-      Type.Array(
-        Type.Union(
-          (
-            [
-              "brave-search",
-              "tavily-search",
-              "telegram",
-              "discord",
-              "slack",
-              "slack-app",
-              "teams",
-            ] as const
-          ).map((name) => Type.Literal(name)),
-        ),
-        { minItems: 1, maxItems: 6, uniqueItems: true },
-      ),
+      Type.Array(LocalNameSchema, { minItems: 1, maxItems: 64, uniqueItems: true }),
     ),
     tools: Type.Optional(ExportToolsSchema),
     skills: Type.Optional(ExportSkillsSchema),
+    mcp: Type.Optional(
+      Type.Object(
+        { servers: Type.Record(NonEmptyStringSchema, ExportMcpServerSchema, { minProperties: 1 }) },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 );
@@ -390,8 +390,30 @@ const MessagingIntegrationFields = {
   "slack-app": Type.Optional(SocketModeApiSchema),
   teams: Type.Optional(OneHostApiSchema),
 };
+const McpApiRuleSchema = Type.Object(
+  {
+    allow: Type.Object({ method: NonEmptyStringSchema }, { additionalProperties: false }),
+  },
+  { additionalProperties: false },
+);
+const McpApiIntegrationSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Tuple([Type.String({ pattern: "^https://[^\\s]+$" })]),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+    mcp: Type.Object(
+      { rules: Type.Array(McpApiRuleSchema, { minItems: 1 }) },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
 const ExportIntegrationsSchema = Type.Union([
-  Type.Object(MessagingIntegrationFields, { additionalProperties: false, minProperties: 1 }),
+  Type.Object(MessagingIntegrationFields, {
+    additionalProperties: McpApiIntegrationSchema,
+    minProperties: 1,
+  }),
   Type.Object(
     {
       ...MessagingIntegrationFields,
@@ -408,7 +430,7 @@ const ExportIntegrationsSchema = Type.Union([
         { additionalProperties: false },
       ),
     },
-    { additionalProperties: false },
+    { additionalProperties: McpApiIntegrationSchema },
   ),
   Type.Object(
     {
@@ -424,7 +446,7 @@ const ExportIntegrationsSchema = Type.Union([
         { additionalProperties: false },
       ),
     },
-    { additionalProperties: false },
+    { additionalProperties: McpApiIntegrationSchema },
   ),
 ]);
 const ExportSandboxSchema = Type.Object(

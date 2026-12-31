@@ -1839,7 +1839,11 @@ export function verifyExportSource(
       ),
     );
   }
-  if (policy) findings.push(...policyRepresentationFindings(policy, entry));
+  if (policy) {
+    findings.push(
+      ...policyRepresentationFindings(policy, entry, new Set(tooling.droppedPolicyKeys ?? [])),
+    );
+  }
   if (findings.length > 0 || !policy) return { kind: "rejected", findings: nonEmpty(findings) };
 
   return completeVerifiedSource(
