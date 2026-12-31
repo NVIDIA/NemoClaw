@@ -703,8 +703,8 @@ function whatsappRuntimeFixture() {
   ]);
   const archives = join(root, "archives");
   mkdirSync(archives);
-  const archive = join(archives, "ws-8.23.0.tgz");
-  copyFileSync(join(fixtures, "ws-8.23.0/ws-8.23.0.tgz"), archive);
+  const archive = join(archives, "ws-8.23.4.tgz");
+  copyFileSync(join(fixtures, "ws-8.23.4/ws-8.23.4.tgz"), archive);
   vi.stubEnv("NEMOCLAW_REVIEWED_NPM_ARCHIVE_DIR", archives);
   const lockfile = join(root, "package-lock.json");
   const wsLocation = `${location}/node_modules/baileys/node_modules/ws`;
@@ -727,11 +727,11 @@ describe("installed WhatsApp WebSocket remediation", () => {
     remediateOpenClawRuntimeDependencies(target.root, { updateLock: true });
     const consumerRequire = createRequire(join(target.consumer, "package.json"));
     expect(consumerRequire.resolve("ws/package.json")).toBe(join(target.ws, "package.json"));
-    expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+    expect(consumerRequire("ws/package.json").version).toBe("8.23.4");
     expect(typeof consumerRequire("ws").WebSocketServer).toBe("function");
     const lock = readFileSync(target.lockfile, "utf8");
     expect(JSON.parse(lock).packages[target.wsLocation]).toMatchObject({
-      version: "8.23.0",
+      version: "8.23.4",
       resolved: PLUGIN_SECURITY_REPLACEMENTS.ws.tarball,
       integrity: PLUGIN_SECURITY_REPLACEMENTS.ws.integrity,
     });

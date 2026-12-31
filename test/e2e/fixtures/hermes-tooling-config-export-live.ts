@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  MCP_BRIDGE_ALLOWED_METHODS,
+  buildMcpBridgePolicyKey,
+} from "../../../src/lib/actions/sandbox/mcp-bridge-policy-render.ts";
 import { EXPORTED_SKILLS_MOUNT_TARGET } from "../../../src/lib/domain/config/export-document.ts";
 import { V1_MIGRATION_WORKSPACE_FILES_URL } from "../../../src/lib/domain/config/export-omissions.ts";
 import { hasUnverifiableMessaging } from "../../../src/lib/domain/config/verify-export-source.ts";
@@ -11,24 +15,51 @@ import type {
 } from "../live/config-export/config-export-hermes.ts";
 import { resultText, shellQuote } from "./clients/command.ts";
 import { trustedSandboxShellScript } from "./clients/sandbox.ts";
+import { CLI_ENTRYPOINT, REPO_ROOT } from "./paths.ts";
 import { redactString } from "./redaction.ts";
 
 export const HERMES_TOOLING_SKILL_NAME = "e2e-export-skill";
 export const HERMES_TOOLING_SKILL_PATH = `/sandbox/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
 export const HERMES_TOOLING_SKILL_SECRET_CANARY = "test-fake-hermes-skill-body-secret-canary";
+export const HERMES_TOOLING_MCP_SERVER = "bookings";
+export const HERMES_TOOLING_MCP_URL = "https://api.githubcopilot.com/mcp";
+export const HERMES_TOOLING_MCP_ENV = "BOOKINGS_MCP_TOKEN";
+export const HERMES_TOOLING_MCP_SECRET = "test-fake-hermes-bookings-mcp-bridge-secret-canary";
+
+const HERMES_MCP_MUTATION_TIMEOUT_MS = 12 * 60_000;
+const HERMES_SKILL_OWNERSHIP_MARKER = ".nemoclaw-e2e-owned";
 
 export const HERMES_LIVE_PUBLISHED_TOOLING: HermesPublishedToolingExpectations = {
   skillDirectories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
   exportedSkillNames: [HERMES_TOOLING_SKILL_NAME],
   bundledSkills: { enabled: true },
+  mcpServers: [HERMES_TOOLING_MCP_SERVER],
+  mcpServerSpecs: {
+    [HERMES_TOOLING_MCP_SERVER]: {
+      transport: "streamable-http",
+      url: HERMES_TOOLING_MCP_URL,
+      exposure: "harness_native",
+      custom_headers: {
+        Authorization: `Bearer \${${HERMES_TOOLING_MCP_ENV}}`,
+      },
+    },
+  },
+  mcpIntegrations: {
+    [HERMES_TOOLING_MCP_SERVER]: {
+      endpoints: [HERMES_TOOLING_MCP_URL],
+      credentialReference: HERMES_TOOLING_MCP_ENV,
+      sandboxEnv: HERMES_TOOLING_MCP_ENV,
+      mcpMethods: [...MCP_BRIDGE_ALLOWED_METHODS],
+    },
+  },
   reportSubstrings: [
     "# review skills.directories",
     EXPORTED_SKILLS_MOUNT_TARGET,
     V1_MIGRATION_WORKSPACE_FILES_URL,
+    `# changed network_policies.${buildMcpBridgePolicyKey(HERMES_TOOLING_MCP_SERVER)}.endpoints[0].allowed_ips`,
+    `# changed network_policies.${buildMcpBridgePolicyKey(HERMES_TOOLING_MCP_SERVER)}.endpoints[0].mcp.max_body_bytes`,
   ],
 };
-
-const HERMES_SKILL_OWNERSHIP_MARKER = ".nemoclaw-e2e-owned";
 
 export function buildStageHermesToolingScript(sandboxRoot = "/sandbox"): string {
   const skillPath = `${sandboxRoot}/.hermes/skills/${HERMES_TOOLING_SKILL_NAME}`;
@@ -82,10 +113,15 @@ export async function assertHermesToolingAndConfigExport(
   if (!shouldStagePublishedHermesTooling(baseInput) || !baseInput.sandbox) {
     return verifyExport(baseInput);
   }
-  const allSecrets = [...baseInput.redactionValues, HERMES_TOOLING_SKILL_SECRET_CANARY];
+  const allSecrets = [
+    ...baseInput.redactionValues,
+    HERMES_TOOLING_SKILL_SECRET_CANARY,
+    HERMES_TOOLING_MCP_SECRET,
+  ];
   let primaryError: unknown = null;
   let checked = false;
-  let shouldRestore = true;
+  let shouldRestoreSkill = true;
+  let mcpAdded = false;
   try {
     const stage = await baseInput.sandbox.execShell(
       baseInput.sandboxName,
@@ -97,11 +133,40 @@ export async function assertHermesToolingAndConfigExport(
       },
     );
     if (stage.exitCode !== 0) {
-      if (stage.exitCode === 2) shouldRestore = false;
+      if (stage.exitCode === 2) shouldRestoreSkill = false;
       throw new Error(
         `staging Hermes skill fixture failed: ${redactString(resultText(stage), allSecrets).slice(0, 1_000)}`,
       );
     }
+    const addMcp = await baseInput.host.command(
+      "node",
+      [
+        CLI_ENTRYPOINT,
+        baseInput.sandboxName,
+        "mcp",
+        "add",
+        HERMES_TOOLING_MCP_SERVER,
+        "--url",
+        HERMES_TOOLING_MCP_URL,
+        "--env",
+        HERMES_TOOLING_MCP_ENV,
+        "--no-probe",
+      ],
+      {
+        artifactName: "hermes-tooling-mcp-add",
+        cwd: REPO_ROOT,
+        env: { ...baseInput.env, [HERMES_TOOLING_MCP_ENV]: HERMES_TOOLING_MCP_SECRET },
+        redactionValues: allSecrets,
+        timeoutMs: HERMES_MCP_MUTATION_TIMEOUT_MS,
+      },
+    );
+    if (addMcp.exitCode !== 0) {
+      throw new Error(
+        `Hermes mcp add failed: ${redactString(resultText(addMcp), allSecrets).slice(0, 1_000)}`,
+      );
+    }
+    mcpAdded = true;
+
     checked = await verifyExport({
       ...baseInput,
       publishedTooling: HERMES_LIVE_PUBLISHED_TOOLING,
@@ -111,8 +176,33 @@ export async function assertHermesToolingAndConfigExport(
     primaryError = error;
   }
 
-  let restoreError: Error | null = null;
-  if (shouldRestore) {
+  const cleanupErrors: string[] = [];
+  if (mcpAdded) {
+    try {
+      const removed = await baseInput.host.command(
+        "node",
+        [CLI_ENTRYPOINT, baseInput.sandboxName, "mcp", "remove", HERMES_TOOLING_MCP_SERVER],
+        {
+          artifactName: "hermes-tooling-mcp-remove",
+          cwd: REPO_ROOT,
+          env: baseInput.env,
+          redactionValues: allSecrets,
+          timeoutMs: HERMES_MCP_MUTATION_TIMEOUT_MS,
+        },
+      );
+      if (removed.exitCode !== 0) {
+        cleanupErrors.push(
+          `Hermes mcp remove failed (exit=${String(removed.exitCode)}): ${redactString(resultText(removed), allSecrets).slice(0, 1_000)}`,
+        );
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      cleanupErrors.push(
+        `Hermes mcp remove threw: ${redactString(msg, allSecrets).slice(0, 1_000)}`,
+      );
+    }
+  }
+  if (shouldRestoreSkill) {
     try {
       const restore = await baseInput.sandbox.execShell(
         baseInput.sandboxName,
@@ -124,25 +214,25 @@ export async function assertHermesToolingAndConfigExport(
         },
       );
       if (restore.exitCode !== 0) {
-        restoreError = new Error(
+        cleanupErrors.push(
           `restoring Hermes skill fixture failed (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(resultText(restore), allSecrets).slice(0, 1_000)}`,
         );
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      restoreError = new Error(
+      cleanupErrors.push(
         `restoring Hermes skill fixture threw (staged ${HERMES_TOOLING_SKILL_PATH} may remain on disk): ${redactString(msg, allSecrets).slice(0, 1_000)}`,
       );
     }
   }
 
-  if (primaryError && restoreError) {
+  if (primaryError && cleanupErrors.length > 0) {
     const primaryMsg = primaryError instanceof Error ? primaryError.message : String(primaryError);
     throw new Error(
-      `${redactString(primaryMsg, allSecrets)}; additionally, ${restoreError.message}`,
+      `${redactString(primaryMsg, allSecrets)}; additionally, ${cleanupErrors.join("; ")}`,
     );
   }
   if (primaryError) throw primaryError;
-  if (restoreError) throw restoreError;
+  if (cleanupErrors.length > 0) throw new Error(cleanupErrors.join("; "));
   return checked;
 }

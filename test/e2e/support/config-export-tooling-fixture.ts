@@ -6,6 +6,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import YAML from "yaml";
+import {
+  MCP_BRIDGE_ALLOWED_METHODS,
+  buildMcpBridgePolicyKey,
+} from "../../../src/lib/actions/sandbox/mcp-bridge-policy-render.ts";
+import { buildMcpBridgeProviderName } from "../../../src/lib/actions/sandbox/mcp-bridge-validation.ts";
 import {
   buildAgentToolingInspectCommand,
   parseAgentToolingInspectOutput,
@@ -21,6 +27,9 @@ import { MINIMUM_V1_RELEASE } from "../../../src/lib/domain/config/v1-release.ts
 import { V1_RELEASE_PINS } from "../../fixtures/v1-config-consumer/v0.1.0-agent-image-pins.ts";
 import {
   HERMES_LIVE_PUBLISHED_TOOLING,
+  HERMES_TOOLING_MCP_ENV,
+  HERMES_TOOLING_MCP_SERVER,
+  HERMES_TOOLING_MCP_URL,
   HERMES_TOOLING_SKILL_NAME,
   HERMES_TOOLING_SKILL_SECRET_CANARY,
   assertHermesToolingAndConfigExport,
@@ -28,6 +37,9 @@ import {
   buildStageHermesToolingScript,
 } from "../fixtures/hermes-tooling-config-export-live.ts";
 import {
+  OPENCLAW_TOOLING_MCP_ENV,
+  OPENCLAW_TOOLING_MCP_SERVER,
+  OPENCLAW_TOOLING_MCP_URL,
   type OpenClawToolingConfigExportPublishedEvidence,
   verifyOpenClawToolingConfigExportLive,
 } from "../fixtures/openclaw-tooling-config-export-live.ts";
@@ -39,12 +51,95 @@ const OPENCLAW_RELEASE_IMAGE = RELEASE_PINS.agentImages.find(({ adapters }) =>
   adapters.includes("nvidia.fabric.openclaw"),
 )!.reference;
 
+function withManagedBookingsMcp(
+  source: ReturnType<typeof toolingSnapshot> | ReturnType<typeof hermesSnapshot>,
+  server: string,
+  url: string,
+  credentialEnv: string,
+) {
+  const providerName = buildMcpBridgeProviderName("alpha", server);
+  const policyKey = buildMcpBridgePolicyKey(server);
+  const parsed = YAML.parse(source.policy.document) as {
+    network_policies: Record<string, unknown>;
+  };
+  const parsedUrl = new URL(url);
+  parsed.network_policies[policyKey] = {
+    name: policyKey,
+    endpoints: [
+      {
+        host: parsedUrl.hostname,
+        port: Number(parsedUrl.port || 443),
+        path: parsedUrl.pathname || "/",
+        protocol: "mcp",
+        enforcement: "enforce",
+        allowed_ips: ["140.82.114.6"],
+        credential_binding: { provider: providerName },
+        mcp: {
+          max_body_bytes: 131_072,
+          strict_tool_names: true,
+          allow_all_known_mcp_methods: false,
+        },
+        rules: MCP_BRIDGE_ALLOWED_METHODS.map((method) => ({ allow: { method } })),
+      },
+    ],
+    binaries: [{ path: "/usr/local/bin/openclaw" }],
+  };
+  return {
+    ...source,
+    sandbox: {
+      ...source.sandbox,
+      providerNames: [...source.sandbox.providerNames, providerName],
+    },
+    mcpProviders: [
+      ...(source.mcpProviders ?? []),
+      {
+        gatewayName: "nemoclaw",
+        workspace: "default",
+        name: providerName,
+        id: "mcp-provider-e2e-1",
+        resourceVersion: "1",
+        type: "nemoclaw-mcp-v1",
+        credentialKeys: [credentialEnv],
+        configKeys: [],
+      },
+    ],
+    policy: { ...source.policy, document: YAML.stringify(parsed) },
+    agentTooling: {
+      ...source.agentTooling!,
+      mcp: {
+        bridges: [
+          {
+            server,
+            integrationName: server,
+            url,
+            credentialEnv,
+            providerName,
+            providerId: "mcp-provider-e2e-1",
+            policyKey,
+            allowedMethods: [...MCP_BRIDGE_ALLOWED_METHODS],
+            hasAllowedIps: true,
+            hasMaxBodyBytes: true,
+            denyTools: [],
+          },
+        ],
+        omitted: [],
+      },
+    },
+  };
+}
+
 export async function renderToolingExport(
   agent: ToolingAgent,
   skillsDir = "/tmp/e2e-exported-skills",
   releaseLookup?: Parameters<typeof exportSnapshots>[3],
 ): Promise<string> {
-  const source = toolingSnapshot(agent);
+  const base = toolingSnapshot(agent);
+  const source = withManagedBookingsMcp(
+    base,
+    OPENCLAW_TOOLING_MCP_SERVER,
+    OPENCLAW_TOOLING_MCP_URL,
+    agent === "hermes" ? HERMES_TOOLING_MCP_ENV : OPENCLAW_TOOLING_MCP_ENV,
+  );
   const exported = await exportSnapshots([source], { kind: "stdout" }, undefined, releaseLookup, {
     skillsDir,
   });
@@ -58,9 +153,13 @@ export function passingOpenClawToolingEvidence(): OpenClawToolingConfigExportPub
   return {
     outcome: "published",
     agentMatches: true,
+    cleanupSucceeded: true,
     imageMatches: true,
     credentialValuesOmitted: true,
     harnessToolSettingsMatch: true,
+    managedMcpIntegrationMatches: true,
+    mcpBridgePolicyOmitted: true,
+    mcpServersMatch: true,
     reportLinesMatch: true,
     skillsMatch: true,
   };
@@ -122,7 +221,13 @@ export async function runMockedOpenClawToolingLiveFixture(options: {
       host: {
         command: async (_bin: string, args: string[]) => {
           hostCalls.push(args);
+          if (args[2] === "mcp") {
+            return { exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "" };
+          }
           const outIdx = args.indexOf("--output");
+          if (outIdx < 0 || !args[outIdx + 1]) {
+            throw new Error(`unexpected mocked host command without --output: ${args.join(" ")}`);
+          }
           const outPath = args[outIdx + 1]!;
           if ((options.endpointUrl ?? "https://").startsWith("http:")) {
             const leak = options.refusedDiagnosticLeaksTransport
@@ -206,8 +311,14 @@ export async function runLiveShellStagingRoundtrip() {
       { env, encoding: "utf8" },
     );
     const hermesTooling = parseAgentToolingInspectOutput("hermes", hermesStdout);
+    const hermesWithMcp = withManagedBookingsMcp(
+      { ...hermesSnapshot(), agentTooling: hermesTooling },
+      HERMES_TOOLING_MCP_SERVER,
+      HERMES_TOOLING_MCP_URL,
+      HERMES_TOOLING_MCP_ENV,
+    );
     const hermesExport = await exportSnapshots(
-      [{ ...hermesSnapshot(), agentTooling: hermesTooling }],
+      [hermesWithMcp],
       { kind: "stdout" },
       undefined,
       undefined,
