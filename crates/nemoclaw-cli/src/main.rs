@@ -20,10 +20,12 @@ use std::{io::Write, process::ExitCode};
 
 /// Cancels `cancel` at the first interrupt and `force_stop` at the second: the
 /// first lets OpenTofu finish the resource operations in progress, the second
-/// ends it at once.
+/// ends it at once. With `hangups`, a SIGHUP counts as the first but never as
+/// the second: when a terminal closes, the kernel and the shell can each send one.
 fn interrupts(
     cancel: CancellationToken,
     force_stop: CancellationToken,
+    #[cfg_attr(not(unix), allow(unused_variables, reason = "only Unix has SIGHUP"))] hangups: bool,
 ) -> std::io::Result<impl std::future::Future<Output = ()>> {
     #[cfg(unix)]
     {
@@ -32,11 +34,16 @@ fn interrupts(
         // inside the spawned task leaves a window for default signal handling.
         let mut interruption = signal(SignalKind::interrupt())?;
         let mut termination = signal(SignalKind::terminate())?;
+        let mut hangup = hangups.then(|| signal(SignalKind::hangup())).transpose()?;
+        let mut hung_up = async move || match &mut hangup {
+            Some(hangup) => hangup.recv().await,
+            None => std::future::pending().await,
+        };
         Ok(async move {
-            for token in [cancel, force_stop] {
-                tokio::select! {_=interruption.recv()=>{},_=termination.recv()=>{}}
-                token.cancel();
-            }
+            tokio::select! {_=interruption.recv()=>{},_=termination.recv()=>{},_=hung_up()=>{}}
+            cancel.cancel();
+            tokio::select! {_=interruption.recv()=>{},_=termination.recv()=>{}}
+            force_stop.cancel();
         })
     }
     #[cfg(not(unix))]
@@ -49,6 +56,22 @@ fn interrupts(
         })
     }
 }
+
+/// Whether this process started with SIGHUP ignored, as `nohup` starts a command
+/// that must outlive its terminal. Handling the signal would undo that. A child
+/// inherits it, so a shell that hangs itself up succeeds only when it is ignored.
+/// Call this before handling SIGHUP, which a child does not inherit.
+fn ignores_hangups() -> bool {
+    cfg!(unix)
+        && std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -s HUP $$"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+}
+
 fn main() -> ExitCode {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -96,7 +119,7 @@ async fn run() -> ExitCode {
     let output_format = cli.command.output_format();
     let context = formatting::RenderContext::new(&cli);
     let (cancel, force_stop) = (CancellationToken::new(), CancellationToken::new());
-    let interruption = match interrupts(cancel.clone(), force_stop.clone()) {
+    let interruption = match interrupts(cancel.clone(), force_stop.clone(), !ignores_hangups()) {
         Ok(interruption) => interruption,
         Err(error) => {
             return report_error(&error, output_format, &context);
@@ -132,7 +155,7 @@ async fn run() -> ExitCode {
     .await;
     reporter.finish();
     signals.abort();
-    // Stopped by an interrupt or a termination signal.
+    // Stopped by an interrupt, a termination signal, or a hangup.
     let stopped = cancel.is_cancelled();
     let ended = operation.and_then(|operation| match &result {
         Ok(dispatch::CommandResult::Operation(result)) => {
@@ -197,4 +220,29 @@ fn report_error(
         return ExitCode::FAILURE;
     }
     ExitCode::from(formatting::error_exit_code(error))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use nix::sys::signal::{Signal, raise};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn only_an_interrupt_or_termination_after_a_hangup_forces_a_stop() {
+        let (cancel, force_stop) = (CancellationToken::new(), CancellationToken::new());
+        let handled = tokio::spawn(interrupts(cancel.clone(), force_stop.clone(), true).unwrap());
+        raise(Signal::SIGHUP).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), cancel.cancelled())
+            .await
+            .expect("a hangup interrupts the operation");
+        raise(Signal::SIGHUP).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!force_stop.is_cancelled(), "a second hangup forced a stop");
+        raise(Signal::SIGTERM).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), force_stop.cancelled())
+            .await
+            .expect("a termination signal after a hangup forces a stop");
+        handled.await.unwrap();
+    }
 }

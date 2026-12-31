@@ -3,7 +3,8 @@
 //! Several OpenClaw agents in one deployment, each in its own sandbox, through
 //! the SDK and the bundle's CLI against the fixture gateway: one agent's
 //! rejected start, sandboxes deleted outside NemoClaw, another owner's label on
-//! one sandbox, and a first apply killed while their sandboxes are created. The HCL integration scenario
+//! one sandbox, and a first apply killed, or whose terminal closes, while their
+//! sandboxes are created. The HCL integration scenario
 //! kubernetes-external-three-agents owns one agent's replacement and restart
 //! leaving the others unchanged.
 use crate::deployment::Lifecycle;
@@ -365,7 +366,8 @@ async fn a_foreign_owner_on_one_agent_stops_planning_without_touching_the_others
     lifecycle.destroy();
 }
 
-/// A first apply whose OpenTofu is killed. Unix only: the test ends
+/// A first apply whose OpenTofu is killed or whose terminal closes. Unix only:
+/// the tests signal processes and use a pseudo-terminal, and the first ends
 /// OpenTofu's process group, which the SDK creates there.
 #[cfg(unix)]
 mod killed_apply {
@@ -499,5 +501,84 @@ mod killed_apply {
             unbound.is_empty(),
             "the killed first apply lost the bindings of gateway objects {unbound:?}"
         );
+    }
+
+    /// A closed terminal, such as a dropped SSH session, hangs up the CLI and
+    /// takes its output away. The apply finishes the creations in progress and
+    /// records them, so applying again and destroying work. The kernel and the
+    /// shell can each send the hangup, so a second one must not end OpenTofu.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE"]
+    async fn an_apply_whose_terminal_closes_records_what_it_created() {
+        let lifecycle = Lifecycle::start(&three_agents().yaml().unwrap()).await;
+        let fixture = &lifecycle.fixture;
+        fixture.state.lock().unwrap().sandbox_create_permits = Some(0);
+        let inputs = tempfile::tempdir().unwrap();
+        let input = inputs.path().join("deployment.yaml");
+        fs::write(&input, lifecycle.document.yaml().unwrap()).unwrap();
+        let size = nix::pty::Winsize {
+            ws_row: 24,
+            ws_col: 100,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let terminal = nix::pty::openpty(Some(&size), None).unwrap();
+        // The CLI must not inherit the master, which would keep its terminal open.
+        nix::fcntl::fcntl(
+            std::os::fd::AsRawFd::as_raw_fd(&terminal.master),
+            nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC),
+        )
+        .unwrap();
+        let mut cli = Command::new(lifecycle.bundle.join("bin/nemoclaw"))
+            .args(["apply", "--non-interactive", "--state-dir"])
+            .arg(lifecycle.directory.path())
+            .arg(&input)
+            .env("TERM", "xterm-256color")
+            .env("NEMOCLAW_DISABLE_TELEMETRY", "1")
+            .stdin(terminal.slave.try_clone().unwrap())
+            .stdout(terminal.slave.try_clone().unwrap())
+            .stderr(terminal.slave)
+            .spawn()
+            .unwrap();
+        wait_until("all three sandbox creations are held", || {
+            fixture.state.lock().unwrap().active_sandbox_creates == 3
+        })
+        .await;
+        drop(terminal.master);
+        for _ in 0..2 {
+            nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(i32::try_from(cli.id()).unwrap()),
+                nix::sys::signal::Signal::SIGHUP,
+            )
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let waiting = cli.try_wait().unwrap().is_none();
+        fixture.state.lock().unwrap().sandbox_create_permits = None;
+        assert!(waiting, "the CLI ended before the creations in progress");
+        let mut ended = None;
+        wait_until("the CLI ends", || {
+            ended = cli.try_wait().unwrap();
+            ended.is_some()
+        })
+        .await;
+        // It can't write its result to the closed terminal, so its exit status
+        // reports an output failure; a signal must not have ended it.
+        assert!(ended.unwrap().code().is_some(), "{ended:?}");
+
+        let created: BTreeSet<String> = super::sandbox_ids(&lifecycle).into_values().collect();
+        assert_eq!(created.len(), 3);
+        let bound = bound_ids(&lifecycle.directory.path().join("terraform.tfstate"));
+        assert!(
+            bound.is_superset(&created),
+            "the state lost sandboxes {:?}",
+            created.difference(&bound)
+        );
+        lifecycle
+            .deployment
+            .apply(&lifecycle.document, &lifecycle.cancel)
+            .await
+            .unwrap();
+        lifecycle.destroy();
     }
 }

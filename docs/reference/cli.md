@@ -333,11 +333,13 @@ Diagnostics identify the operation, cause, and confirmed retention where availab
 They do not imply rollback or cleanup when resource state is unknown.
 Short protected values cause child error details and resource and download progress to be withheld.
 Refer to [diagnostic disclosure](../security/security.md#diagnostic-disclosure).
-On Unix, SIGINT and SIGTERM cancel ongoing work, including credential prompts.
+On Unix, SIGINT, SIGTERM, and SIGHUP cancel ongoing work, including credential prompts.
+A terminal that closes, such as when an SSH session drops, sends SIGHUP.
 During an apply or destroy, the first signal stops OpenTofu from starting further resource operations.
 The command waits until those in progress finish and the state records them, which takes as long as the slowest of them, such as a Helm install that waits for its gateway.
-A second signal stops OpenTofu immediately.
+A second SIGINT or SIGTERM stops OpenTofu immediately; a repeated SIGHUP doesn't.
 A resource that it was creating can then be missing from the state.
+A command started with SIGHUP ignored, as `nohup` does, keeps running after its terminal closes.
 Interruption preserves the recorded recovery boundary.
 Follow [recovery](../build-deploy/usage.md#updates-and-recovery) before retrying.
 The CLI exits with one of these codes:
