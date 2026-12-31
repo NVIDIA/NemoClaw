@@ -119,15 +119,23 @@ pub async fn run(cancel: &CancellationToken, trip: &CancellationToken) -> Result
     }
 }
 
+pub(super) fn data_root() -> &'static Path {
+    #[cfg(test)]
+    if std::env::var_os("NEMOCLAW_TEST_VLLM_CHILD").is_some() {
+        return Path::new(".");
+    }
+    Path::new("/data")
+}
+
 pub(super) fn report(phase: &str, detail: &str, pid: u32) -> Result<(), Error> {
-    report_at(Path::new("/data"), phase, detail, pid)
+    report_at(data_root(), phase, detail, pid)
 }
 
 /// Record that this runtime holds the storage lock and hasn't started its
 /// service yet, replacing any status an earlier container left on retained
 /// storage, so nothing reads that status as this runtime's.
 pub(super) fn begin() -> Result<(), Error> {
-    begin_at(Path::new("/data"))
+    begin_at(data_root())
 }
 
 fn begin_at(root: &Path) -> Result<(), Error> {

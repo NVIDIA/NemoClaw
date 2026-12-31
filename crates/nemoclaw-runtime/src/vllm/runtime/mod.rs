@@ -8,11 +8,16 @@ mod inline_recipe;
 mod process;
 mod recipe;
 mod routes;
+#[cfg(test)]
+mod tests;
 
+use crate::execution::data_root;
+pub(super) use crate::execution::report;
 use crate::execution::supervisor;
 use crate::{
     CancellationToken, Error,
-    vllm::{Service, arguments},
+    hardware::HardwareDiagnostic,
+    vllm::{Service, ServiceHardware, arguments},
 };
 use process_wrap::tokio::{KillOnDrop, ProcessGroup};
 use std::{
@@ -20,8 +25,6 @@ use std::{
     path::Path,
     time::Duration,
 };
-const ROOT: &str = "/data";
-pub(super) use crate::execution::report;
 
 pub(crate) async fn run(
     spec: &Service,
@@ -29,7 +32,7 @@ pub(crate) async fn run(
     trip: &CancellationToken,
 ) -> Result<(), Error> {
     let _writer = crate::execution::lock(
-        &Path::new(ROOT).join("runtime.lock"),
+        &data_root().join("runtime.lock"),
         "cannot open persistent runtime lock",
         "persistent storage already has a writer or locking failed",
     )?;
@@ -55,7 +58,20 @@ pub(crate) async fn run(
     let result = run_owned(spec, supplied, cancel, trip).await;
     if let Err(error) = &result {
         // Only the holder of the persistent writer lock may publish status.
-        let _ = report("stopped", &error.to_string(), 0);
+        // The profile's host memory floor can fail before GPU family matching.
+        let detail = match (error, &spec.hardware) {
+            (
+                Error::Hardware(HardwareDiagnostic::Minimum { required, .. }),
+                Some(ServiceHardware::Profile { profile, .. }),
+            ) if *required == profile.min_host_memory_bytes() => {
+                format!(
+                    "hardware.profile requires {}: {error}",
+                    profile.gpu_family()
+                )
+            }
+            _ => error.to_string(),
+        };
+        let _ = report("stopped", &detail, 0);
     }
     result
 }
@@ -70,7 +86,8 @@ async fn run_owned(
         (Some(_), Some(key)) => Some(key),
         (Some(_), None) => Some(authentication::load(Path::new("/credentials"))?),
     };
-    let prepared = recipe::prepare(spec, Path::new(ROOT), cancel).await?;
+    hardware::before_prepare(spec, cancel).await?;
+    let prepared = recipe::prepare(spec, data_root(), cancel).await?;
     if trip.is_cancelled() {
         return Err(Error::Conflict(
             "memory protection tripped by operator; reapply required",
