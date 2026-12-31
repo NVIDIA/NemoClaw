@@ -96,7 +96,7 @@ pub(crate) enum Command {
         /// Fail instead of prompting for missing credential values.
         #[arg(long)]
         non_interactive: bool,
-        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on mounted volumes, deleting their files and conversations.
+        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on volumes the new sandboxes mount again, deleting their files and conversations or starting them without them.
         #[arg(long, conflicts_with = "destroy")]
         discard_sandbox_files: bool,
     },
@@ -114,7 +114,7 @@ pub(crate) enum Command {
         /// Fail instead of prompting for missing credential values.
         #[arg(long)]
         non_interactive: bool,
-        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on mounted volumes, deleting their files and conversations.
+        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on volumes the new sandboxes mount again, deleting their files and conversations or starting them without them.
         #[arg(long)]
         discard_sandbox_files: bool,
     },

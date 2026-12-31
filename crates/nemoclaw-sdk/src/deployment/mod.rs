@@ -205,7 +205,8 @@ pub struct Deployment {
     /// Asks a managed gateway's Docker engine whether it is Docker Desktop.
     engine_probe: Arc<dyn EngineProbe>,
     /// Whether a new image may replace a sandbox whose files and
-    /// conversations aren't on mounted volumes, deleting them.
+    /// conversations aren't on volumes the new sandbox mounts again, deleting
+    /// them or starting the new sandbox without them.
     discard_sandbox_files: bool,
 }
 pub use nemoclaw_discovery::EngineProbe;
@@ -259,7 +260,8 @@ impl Deployment {
         self
     }
     /// Lets a new image replace a sandbox whose files and conversations
-    /// aren't on mounted volumes, deleting them. Without it, plan and apply
+    /// aren't on volumes the new sandbox mounts again, deleting them or
+    /// starting the new sandbox without them. Without it, plan and apply
     /// refuse that replacement before changing anything.
     pub fn with_discarded_sandbox_files(mut self, discard: bool) -> Self {
         self.discard_sandbox_files = discard;

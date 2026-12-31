@@ -1401,6 +1401,17 @@ mod sandbox_file_tests {
     }
 
     #[test]
+    fn adding_mounts_with_a_new_image_still_deletes_the_old_files() {
+        // The old sandbox's files are in its writable layer, so the new
+        // sandbox's volumes start empty: add the mounts first.
+        let mounts = docker_mounts(&["/sandbox/workspace", "/sandbox/artifacts"]);
+        refused(check(
+            &changed(&["delete", "create"], Some((OLD, "")), (NEW, &mounts)),
+            ComputeDriver::Docker,
+        ));
+    }
+
+    #[test]
     fn a_new_image_cant_mount_other_storage_at_the_kept_paths() {
         let replace = ["delete", "create"];
         let subpath = |workspace: Option<&str>| {

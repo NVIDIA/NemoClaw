@@ -66,7 +66,7 @@ They do not upgrade it.
 The crate is not published.
 Generate its API reference locally as [the SDK guide](sdk.md#package-distribution-and-api-reference) describes.
 No hosted reference is published.
-`Deployment::plan` and `Deployment::apply` refuse a new image that would delete a sandbox's unmounted files unless `Deployment::with_discarded_sandbox_files(true)` is set.
+`Deployment::plan` and `Deployment::apply` refuse a new image that would delete a sandbox's unmounted files, or start the new sandbox without them, unless `Deployment::with_discarded_sandbox_files(true)` is set.
 
 ## Derived Agent Images
 
