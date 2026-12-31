@@ -191,7 +191,8 @@ const NODE_OPENCLAW_COLLECTOR = [
   "}",
   "const pluginLoadPaths = Array.isArray(pluginsObj.load?.paths) ? pluginsObj.load.paths.filter((p) => typeof p === 'string') : [];",
   "const pluginInstalls = pluginsObj.installs && typeof pluginsObj.installs === 'object' ? Object.keys(pluginsObj.installs).sort() : [];",
-  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, rawTools: { enabledTools, blockedTools, openclawToolSearch, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls } }));",
+  "const mcpServerNames = cfg.mcp && typeof cfg.mcp === 'object' && cfg.mcp.servers && typeof cfg.mcp.servers === 'object' && !Array.isArray(cfg.mcp.servers) ? Object.keys(cfg.mcp.servers).sort() : [];",
+  "process.stdout.write(JSON.stringify({ skills: { enabledSkills, configuredFolders, unresolvedDirectories, disabledSkills, ...(bundled ? { bundled } : {}), ...(unsupportedBundledReason ? { unsupportedBundledReason } : {}) }, rawTools: { enabledTools, blockedTools, openclawToolSearch, openclawCodeMode, openclawNotifyOnExit, extraToolKeys }, rawPlugins: { memoryCoreDreaming, pluginEntries, pluginLoadPaths, pluginInstalls }, mcpServerNames }));",
 ];
 
 function buildOpenClawInspectNodeScript(sandboxRoot = "/sandbox"): string {
@@ -350,7 +351,8 @@ const PYTHON_HERMES_TOOLS_AND_PLUGINS_SECTION = [
   "controls = {}",
   "for ck in ('auto_apply', 'auto_update_check_hours', 'clone_timeout_seconds', 'hook_callback_timeout', 'isolation', 'load_timeout_seconds'):",
   "    if ck in plugins_cfg and isinstance(plugins_cfg[ck], (bool, int, float, str)): controls[ck] = plugins_cfg[ck]",
-  "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': configured_folders, 'unresolvedDirectories': unresolved, 'disabledSkills': disabled_skills}, 'rawTools': {'blockedTools': blocked, 'extraToolKeys': extra_tool_keys}, 'rawPlugins': {'enabledPlugins': enabled_plugins, 'pluginEntries': plugin_entries, 'pluginDirs': plugin_dirs, 'controls': controls}}",
+  "mcp_server_names = sorted([k for k in (cfg.get('mcp_servers') or {}).keys() if isinstance(k, str)]) if isinstance(cfg.get('mcp_servers'), dict) else []",
+  "out = {'skills': {'enabledSkills': enabled_skills, 'configuredFolders': configured_folders, 'unresolvedDirectories': unresolved, 'disabledSkills': disabled_skills}, 'rawTools': {'blockedTools': blocked, 'extraToolKeys': extra_tool_keys}, 'rawPlugins': {'enabledPlugins': enabled_plugins, 'pluginEntries': plugin_entries, 'pluginDirs': plugin_dirs, 'controls': controls}, 'mcpServerNames': mcp_server_names}",
   "if bundled: out['skills']['bundled'] = bundled",
   "if unsupported_bundled: out['skills']['unsupportedBundledReason'] = unsupported_bundled",
   "sys.stdout.write(json.dumps(out))",
@@ -616,8 +618,14 @@ export function parseAgentToolingInspectOutput(
   const rawSkills = isRecord(parsed.skills) ? parsed.skills : {};
   const rawTools = isRecord(parsed.rawTools) ? parsed.rawTools : {};
   const rawPlugins = isRecord(parsed.rawPlugins) ? parsed.rawPlugins : {};
+  const prefix = agent === "hermes" ? "mcp_servers." : "mcp.servers.";
+  const configuredMcpServers = stringList(parsed.mcpServerNames).map((server) => ({
+    server,
+    sourceField: `${prefix}${server}`,
+  }));
   return {
     skills: parseSkillsSection(rawSkills),
     toolSettings: parseToolSettingsSection(agent, rawTools, rawPlugins),
+    ...(configuredMcpServers.length > 0 ? { configuredMcpServers } : {}),
   };
 }

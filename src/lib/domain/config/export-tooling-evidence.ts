@@ -103,10 +103,46 @@ export const VerifiedToolSettingsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const V1_CONFIGURING_MCP_SERVERS_URL =
+  "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/agents-inference/agents.md#configuring-mcp-servers";
+
+export const VerifiedExportMcpServerSchema = Type.Object(
+  {
+    server: BoundedString,
+    integrationName: BoundedString,
+    url: BoundedProseString,
+    credentialEnv: BoundedString,
+    policyKey: BoundedString,
+    allowedMethods: Type.Array(BoundedString, { minItems: 1, maxItems: 64 }),
+    hasAllowedIps: Type.Boolean(),
+    hasMaxBodyBytes: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+
+export const VerifiedOmittedMcpServerSchema = Type.Object(
+  {
+    server: BoundedString,
+    sourceField: BoundedString,
+    reason: BoundedProseString,
+  },
+  { additionalProperties: false },
+);
+
+export const VerifiedExportMcpStateSchema = Type.Object(
+  {
+    servers: Type.Array(VerifiedExportMcpServerSchema, { maxItems: 64 }),
+    omitted: Type.Array(VerifiedOmittedMcpServerSchema, { maxItems: 128 }),
+    droppedPolicyKeys: Type.Array(BoundedString, { maxItems: 64 }),
+  },
+  { additionalProperties: false },
+);
+
 export const VerifiedExportAgentToolingSchema = Type.Object(
   {
     skills: VerifiedExportSkillsSchema,
     toolSettings: VerifiedToolSettingsSchema,
+    mcp: Type.Optional(VerifiedExportMcpStateSchema),
   },
   { additionalProperties: false },
 );
@@ -128,6 +164,35 @@ export interface ObservedSkillEntry {
   readonly name: string;
   readonly path: string;
   readonly files: readonly string[];
+}
+
+export interface ObservedExportMcpBridge {
+  readonly server: string;
+  readonly integrationName: string;
+  readonly url: string;
+  readonly credentialEnv: string;
+  readonly providerName: string;
+  readonly providerId?: string;
+  readonly policyKey: string;
+  readonly allowedMethods: readonly string[];
+  readonly hasAllowedIps: boolean;
+  readonly hasMaxBodyBytes: boolean;
+  readonly denyTools: readonly string[];
+  readonly trustedPrivateHost?: string;
+  readonly policyConflict?: string;
+}
+
+export interface ObservedOmittedMcpServer {
+  readonly server: string;
+  readonly sourceField: string;
+  readonly reason: string;
+}
+
+export interface ObservedExportMcpState {
+  readonly bridges: readonly ObservedExportMcpBridge[];
+  readonly omitted: readonly ObservedOmittedMcpServer[];
+  readonly omittedProviderNames?: readonly string[];
+  readonly omittedPolicyKeys?: readonly string[];
 }
 
 export interface ObservedExportAgentTooling {
@@ -170,6 +235,11 @@ export interface ObservedExportAgentTooling {
       reason: string;
     }>[];
   }>;
+  readonly configuredMcpServers?: readonly Readonly<{
+    server: string;
+    sourceField: string;
+  }>[];
+  readonly mcp?: ObservedExportMcpState;
 }
 
 export interface ObservedExportMcpProvider {

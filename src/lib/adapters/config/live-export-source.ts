@@ -28,6 +28,7 @@ import {
   exportWebSearchBinding,
 } from "../../domain/config/export-evidence";
 import { deriveHermesToolGatewayProviderName } from "../../domain/mcp-credential-target";
+import type { ObservedExportMcpState } from "../../domain/config/export-tooling-evidence";
 import { observeLiveAgentTooling } from "./live-export-agent-tooling";
 import type {
   ExportSnapshotReadStage,
@@ -421,7 +422,10 @@ async function readMcpProviders(
   signal: AbortSignal,
 ): Promise<readonly ObservedExportMcpProvider[] | undefined> {
   const gatewayProvider = deriveHermesToolGatewayProviderName(sandboxName);
-  const candidates = [...new Set(providerNames)].filter((name) => name === gatewayProvider).sort();
+  const mcpPrefix = `${sandboxName}-mcp-`;
+  const candidates = [...new Set(providerNames)]
+    .filter((name) => name === gatewayProvider || name.startsWith(mcpPrefix))
+    .sort();
   if (candidates.length === 0) return undefined;
   const providers = createProviders();
   const observed: ObservedExportMcpProvider[] = [];
@@ -476,7 +480,94 @@ async function readToolingEvidence(
   return { ...(mcpProviders === undefined ? {} : { mcpProviders }), agentTooling };
 }
 
-async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
+export type LiveExportMcpObserver = (input: {
+  readonly entry: Readonly<SandboxEntry>;
+  readonly gatewayName: string;
+  readonly policyDocument: string;
+  readonly providerNames: readonly string[];
+  readonly deadlineMs: number;
+}) => Promise<ObservedExportMcpState | undefined>;
+
+export interface LiveExportSnapshotReaderOptions {
+  readonly observeMcp?: LiveExportMcpObserver;
+}
+
+async function attachObservedMcp(
+  entry: Readonly<SandboxEntry>,
+  gatewayName: string,
+  policyDocument: string,
+  providerNames: readonly string[],
+  deadlineMs: number,
+  agentTooling: ObservedExportAgentTooling,
+  observeMcp: LiveExportMcpObserver | undefined,
+  setStage: (stage: ExportSnapshotReadStage) => void,
+): Promise<ObservedExportAgentTooling> {
+  if (!observeMcp) return agentTooling;
+  setStage("agent-tooling");
+  const mcp = await observeMcp({ entry, gatewayName, policyDocument, providerNames, deadlineMs });
+  return mcp ? { ...agentTooling, mcp } : agentTooling;
+}
+
+async function readObservedSnapshot(
+  sandboxName: string,
+  entry: Readonly<SandboxEntry>,
+  setStage: (stage: ExportSnapshotReadStage) => void,
+  options?: LiveExportSnapshotReaderOptions,
+): Promise<RawExportSnapshot> {
+  setStage("gateway-binding");
+  const gateway = gatewayFor(entry);
+  setStage("sandbox-inventory");
+  const budget = createSnapshotBudget();
+  const { signal } = budget;
+  const row = await createSandboxes().get({
+    target: namedOpenShellGateway(gateway.name),
+    workspace: "default",
+    name: sandboxName,
+    signal,
+  });
+  if (!row) throw new Error("The live sandbox is missing.");
+  setStage("sandbox-identity");
+  const sandbox = sandboxIdentity(row);
+  setStage("managed-serving");
+  const managedServing =
+    entry.provider === "vllm-local"
+      ? observeManagedVllmForExport(entry.servingProfileProvenance)
+      : undefined;
+  setStage("inference-route");
+  const inference = await inferenceFor(entry, setStage, signal, sandbox, managedServing);
+  const webSearchProvider = await optionalWebSearchProvider(entry, gateway.name, signal, setStage);
+  const tooling = await readToolingEvidence(entry, sandbox, gateway.name, budget, setStage);
+  setStage("effective-policy");
+  const { configuration, ...policy } = await effectivePolicy(gateway, row, signal);
+  const agentTooling = await attachObservedMcp(
+    entry,
+    gateway.name,
+    policy.document,
+    sandbox.providerNames,
+    budget.deadlineMs,
+    tooling.agentTooling,
+    options?.observeMcp,
+    setStage,
+  );
+  return {
+    kind: "observed",
+    sandboxName,
+    registry: registryEvidence(entry),
+    gateway,
+    sandbox,
+    inference,
+    ...(webSearchProvider === undefined ? {} : { webSearchProvider }),
+    ...(tooling.mcpProviders === undefined ? {} : { mcpProviders: tooling.mcpProviders }),
+    agentTooling,
+    policy,
+    configuration,
+  };
+}
+
+async function readSnapshot(
+  sandboxName: string,
+  options?: LiveExportSnapshotReaderOptions,
+): Promise<RawExportSnapshot> {
   let stage: ExportSnapshotReadStage = "registry";
   const setStage = (nextStage: ExportSnapshotReadStage): void => {
     stage = nextStage;
@@ -484,60 +575,15 @@ async function readSnapshot(sandboxName: string): Promise<RawExportSnapshot> {
   try {
     const entry = loadRegistry().sandboxes[sandboxName] ?? null;
     if (!entry) return { kind: "not-found", sandboxName };
-    stage = "gateway-binding";
-    const gateway = gatewayFor(entry);
-    stage = "sandbox-inventory";
-    const budget = createSnapshotBudget();
-    const { signal } = budget;
-    const row = await createSandboxes().get({
-      target: namedOpenShellGateway(gateway.name),
-      workspace: "default",
-      name: sandboxName,
-      signal,
-    });
-    if (!row) throw new Error("The live sandbox is missing.");
-    stage = "sandbox-identity";
-    const sandbox = sandboxIdentity(row);
-    stage = "managed-serving";
-    const managedServing =
-      entry.provider === "vllm-local"
-        ? observeManagedVllmForExport(entry.servingProfileProvenance)
-        : undefined;
-    stage = "inference-route";
-    const inference = await inferenceFor(entry, setStage, signal, sandbox, managedServing);
-    const webSearchProvider = await optionalWebSearchProvider(
-      entry,
-      gateway.name,
-      signal,
-      setStage,
-    );
-    const toolingEvidence = await readToolingEvidence(
-      entry,
-      sandbox,
-      gateway.name,
-      budget,
-      setStage,
-    );
-    stage = "effective-policy";
-    const { configuration, ...policy } = await effectivePolicy(gateway, row, signal);
-    return {
-      kind: "observed",
-      sandboxName,
-      registry: registryEvidence(entry),
-      gateway,
-      sandbox,
-      inference,
-      ...(webSearchProvider === undefined ? {} : { webSearchProvider }),
-      ...toolingEvidence,
-      policy,
-      configuration,
-    };
+    return await readObservedSnapshot(sandboxName, entry, setStage, options);
   } catch {
     return { kind: "read-failed", stage };
   }
 }
 
 /** Concrete read-only bindings for one complete export snapshot. */
-export function createLiveExportSnapshotReader(): ExportSnapshotReader {
-  return { read: readSnapshot };
+export function createLiveExportSnapshotReader(
+  options?: LiveExportSnapshotReaderOptions,
+): ExportSnapshotReader {
+  return { read: (sandboxName) => readSnapshot(sandboxName, options) };
 }

@@ -881,19 +881,6 @@ test(
       },
     );
 
-    const configExportChecked = await assertHermesToolingAndConfigExport({
-      artifacts,
-      cleanup,
-      enabled: securityPostureEnabled() || hermesDashboardE2eEnabled(),
-      dashboardEnabled: hermesDashboardE2eEnabled(),
-      sandbox,
-      env: commandEnv(),
-      host,
-      redactionValues,
-      sandboxName: SANDBOX_NAME,
-      verifyExport: assertHermesConfigExport,
-    });
-
     if (rootSupervisorTopology) {
       try {
         const introduceConfigDrift = await sandbox.execShell(
@@ -952,6 +939,19 @@ test(
         expect(restoreConfiguration.exitCode, resultText(restoreConfiguration)).toBe(0);
       }
     }
+
+    const configExportChecked = await assertHermesToolingAndConfigExport({
+      artifacts,
+      cleanup,
+      enabled: securityPostureEnabled() || hermesDashboardE2eEnabled(),
+      dashboardEnabled: hermesDashboardE2eEnabled(),
+      sandbox,
+      env: commandEnv(),
+      host,
+      redactionValues,
+      sandboxName: SANDBOX_NAME,
+      verifyExport: assertHermesConfigExport,
+    });
 
     // Exercise packaged native Switchyard through OpenShell, not a loopback-only transport.
     // Hosted adaptive onboarding is a separate owner; this phase uses native provider endpoints.
