@@ -204,6 +204,10 @@ pub struct Deployment {
     pod_environment: fn(&str) -> Option<String>,
     /// Asks a managed gateway's Docker engine whether it is Docker Desktop.
     engine_probe: Arc<dyn EngineProbe>,
+    /// Whether a new image may replace a sandbox whose files and
+    /// conversations aren't on volumes the new sandbox mounts again, deleting
+    /// them or starting the new sandbox without them.
+    discard_sandbox_files: bool,
 }
 pub use nemoclaw_discovery::EngineProbe;
 /// The probe of a caller that supplies none: every engine is unknown.
@@ -227,6 +231,7 @@ impl Deployment {
             bundle: Arc::default(),
             pod_environment: |name| std::env::var(name).ok(),
             engine_probe: Arc::new(UnknownEngines),
+            discard_sandbox_files: false,
         }
     }
     pub fn with_secrets(mut self, secrets: Arc<dyn Secrets>) -> Self {
@@ -252,6 +257,14 @@ impl Deployment {
     /// Docker engine.
     pub fn with_engine_probe(mut self, probe: Arc<dyn EngineProbe>) -> Self {
         self.engine_probe = probe;
+        self
+    }
+    /// Lets a new image replace a sandbox whose files and conversations
+    /// aren't on volumes the new sandbox mounts again, deleting them or
+    /// starting the new sandbox without them. Without it, plan and apply
+    /// refuse that replacement before changing anything.
+    pub fn with_discarded_sandbox_files(mut self, discard: bool) -> Self {
+        self.discard_sandbox_files = discard;
         self
     }
     /// Ask a managed Docker gateway's engine whether it is Docker Desktop,
@@ -440,6 +453,15 @@ impl Deployment {
             .saved_plan(&bundle, &store, &environment, "apply.plan", cancel)
             .await?;
         runtime::preserve_docker_models(&document, &plan)?;
+        // A sandbox with a placeholder image reports it as a deferral instead;
+        // apply refuses it before planning.
+        if !self.discard_sandbox_files {
+            plan::keep_sandbox_files(
+                &plan,
+                document.spec.gateway.compute_driver(),
+                &document.placeholder_image_sandboxes().collect(),
+            )?;
+        }
         let changes = check_plan(
             &plan,
             &with_observations(&expected, &compile::observations(&compiled.graph)),

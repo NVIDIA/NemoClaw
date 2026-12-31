@@ -96,6 +96,9 @@ pub(crate) enum Command {
         /// Fail instead of prompting for missing credential values.
         #[arg(long)]
         non_interactive: bool,
+        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on volumes the new sandboxes mount again, deleting their files and conversations or starting them without them.
+        #[arg(long, conflicts_with = "destroy")]
+        discard_sandbox_files: bool,
     },
     /// Apply a configuration read from a file or standard input.
     #[command(
@@ -111,6 +114,9 @@ pub(crate) enum Command {
         /// Fail instead of prompting for missing credential values.
         #[arg(long)]
         non_interactive: bool,
+        /// Let a new image replace sandboxes whose /sandbox/workspace and /sandbox/artifacts aren't on volumes the new sandboxes mount again, deleting their files and conversations or starting them without them.
+        #[arg(long)]
+        discard_sandbox_files: bool,
     },
     /// Export observed configuration without secret values, or write OpenTofu projects in HCL with --format hcl.
     #[command(
@@ -533,6 +539,20 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::DisplayHelp);
             assert!(!error.to_string().trim().is_empty());
         }
+    }
+
+    #[test]
+    fn only_plans_and_applies_of_a_file_can_discard_sandbox_files() {
+        for command in ["plan", "apply"] {
+            assert!(
+                Cli::try_parse_from(["nemoclaw", command, "--discard-sandbox-files", "spark.yaml"])
+                    .is_ok()
+            );
+        }
+        assert!(
+            Cli::try_parse_from(["nemoclaw", "plan", "--destroy", "--discard-sandbox-files"])
+                .is_err()
+        );
     }
 
     #[test]
