@@ -41,7 +41,11 @@ def registry_sources(sboms, locks, sdists):
 
     for root in sboms:
         for path in sorted(root.glob("**/*.dist-info/sboms/*.json")):
-            for component in json.loads(path.read_text()).get("components", []):
+            try:
+                sbom_data = json.loads(path.read_text())
+            except json.JSONDecodeError as e:
+                raise ValueError(f"invalid SBOM JSON at {path}: {e}") from e
+            for component in sbom_data.get("components", []):
                 is_openssl = component.get("name") == "openssl" and component.get(
                     "purl", ""
                 ).startswith("pkg:generic/openssl@")
